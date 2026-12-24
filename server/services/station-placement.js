@@ -84,12 +84,15 @@ const homeOf = (visit) => (visit.home_lat == null || visit.home_lng == null ? nu
 
 const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db);
 
-const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
+const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${visit.window_start || '99'} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
+// They use the bait station form at a home whose stations are already in the ground, ours or not.
+const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement'];
 const DONE_OR_UNDERWAY = ['completed', 'on_site', 'en_route'];
 
 // A visit with a second form on it (pest and stations in one) keeps the full form, which has no plan to show: it is not asked
 // about, but it does count as the home's install here.
 async function isInstall(visit, program, now) {
+  if (NEVER_INSTALLS.includes((await profileOf(visit)).serviceKey)) return false;
   if (await db('termite_stations').where({ customer_id: visit.customer_id, program }).first('id')) return false;
   const others = await db('scheduled_services as ss')
     .where('ss.customer_id', visit.customer_id)
@@ -99,8 +102,9 @@ async function isInstall(visit, program, now) {
     .modify(stationWork)
     .select('ss.*');
   for (const other of others.filter((row) => !rowIsHeld(row) || DONE_OR_UNDERWAY.includes(row.status))) {
-    const first = DONE_OR_UNDERWAY.includes(other.status) || orderOf(other) < orderOf(visit);
-    if (first && stationProgramForProfile(await profileOf(other)) === program) return false;
+    const profile = await profileOf(other);
+    const first = DONE_OR_UNDERWAY.includes(other.status) || (!NEVER_INSTALLS.includes(profile.serviceKey) && orderOf(other) < orderOf(visit));
+    if (first && stationProgramForProfile(profile) === program) return false;
   }
   return true;
 }
@@ -112,7 +116,8 @@ async function installOf(row, now) {
   return await isInstall(visit, row.program, now) ? visit : null;
 }
 
-// The number of stations on the visit's estimate, or null. Every saved estimate shape keeps it on the program's own line.
+// The number of stations on the visit's estimate, or null: from the mapped result, else the program's own line.
+const MAPPED = { termite: (results) => results?.tmBait?.sta, rodent: (results) => results?.rodBait?.stations };
 const LINES = { termite: /^termite_bait/, rodent: /^rodent_bait/ };
 function countIn(node, program) {
   if (!node || typeof node !== 'object') return null;
@@ -127,7 +132,8 @@ async function quotedCount(visit, program) {
   if (!visit.source_estimate_id) return null;
   const row = await db('estimates').where({ id: visit.source_estimate_id }).first('estimate_data', 'pricing_authority');
   // A repriced estimate keeps the old result beside the one that counts.
-  return countIn(storedEstimateContainer(row?.estimate_data, { pricingAuthority: row?.pricing_authority }), program);
+  const result = storedEstimateContainer(row?.estimate_data, { pricingAuthority: row?.pricing_authority });
+  return Number(MAPPED[program](result?.results)) || countIn(result, program);
 }
 
 // ── Telling the office ────────────────────────────────────────────────────
@@ -135,6 +141,7 @@ async function quotedCount(visit, program) {
 const REASONS = {
   roof_hidden: 'Trees hide the roof in the photo', shared_roof: 'The roof is shared with another home', off_the_map: 'The home does not fit the map picture',
   other_roof: 'The photo reading landed on another roof',
+  too_many: 'The home needs more stations than a map holds',
   no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up',
 };
 async function tellOffice(visit, program, action, why, doneWhen) {
@@ -250,8 +257,10 @@ async function hasRow(visit, program) {
 async function takeOver(visit, program, now) {
   const paid = homeOf(visit) && await db(`${TABLE} as p`).leftJoin('scheduled_services as ss', 'ss.id', 'p.scheduled_service_id')
     .where({ 'p.home': homeOf(visit), 'p.program': program }).where('p.cost_cents', '>', 0)
-    // Another customer's open visit at the same point (two units of one building) keeps its own.
-    .where((q) => q.whereNull('ss.id').orWhere('ss.customer_id', visit.customer_id).orWhereNotIn('ss.status', ['pending', 'confirmed']))
+    .whereIn('p.status', ['submitted', 'planned', 'blank', 'unused'])
+    // Another customer's visit at the same point (two units of one building) keeps its own, unless it was called off.
+    .where((q) => q.whereNull('ss.id').orWhere('p.status', 'unused').orWhere('ss.customer_id', visit.customer_id)
+      .orWhereNotIn('ss.status', ['pending', 'confirmed', ...DONE_OR_UNDERWAY]))
     .orderBy('p.created_at', 'desc').first('p.*');
   if (!paid) return false;
   const moved = { scheduled_service_id: visit.id, status: 'submitted', reason: null, spots: null };

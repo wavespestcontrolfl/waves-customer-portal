@@ -49,7 +49,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
 
   beforeAll(async () => {
     database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL });
-    services = Object.fromEntries((await database('services').whereIn('service_key', ['rodent_bait_quarterly', 'termite_bait'])).map((s) => [s.service_key, s]));
+    services = Object.fromEntries((await database('services').whereIn('service_key', ['rodent_bait_quarterly', 'termite_bait', 'termite_monitoring', 'termite_cartridge_replacement'])).map((s) => [s.service_key, s]));
     const roof = await sharp({ create: { width: 260, height: 173, channels: 3, background: '#c8b8a8' } }).png().toBuffer();
     photo = await sharp({ create: { width: 866, height: 866, channels: 3, background: '#3c6e3c' } }).composite([{ input: roof, gravity: 'centre' }]).jpeg().toBuffer();
   });
@@ -316,6 +316,44 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     await visit(await home(), { source_estimate_id: estimate });
     await runStationPlacement(NOON);
     expect(await plans()).toMatchObject([{ quoted_count: 5 }]);
+  });
+
+  test('monitoring and cartridge visits are never installs, and do not stand in for one that is booked', async () => {
+    const customerId = await home();
+    await visit(customerId, { scheduled_date: day(1) }, 'termite_monitoring');
+    await visit(customerId, { scheduled_date: day(1) }, 'termite_cartridge_replacement');
+    await runStationPlacement(NOON);
+    expect(await plans()).toEqual([]);
+    const install = await visit(customerId, {}, 'termite_bait');
+    await runStationPlacement(NOON);
+    expect((await plans()).map((p) => p.scheduled_service_id)).toEqual([install]);
+  });
+
+  test('two visits on one day: the earlier appointment is the install, whichever was booked first', async () => {
+    const customerId = await home();
+    await visit(customerId, { window_start: '14:00', created_at: new Date(NOON.getTime() - 86400000) });
+    const morning = await visit(customerId, { window_start: '09:00' });
+    await runStationPlacement(NOON);
+    expect((await plans()).map((p) => p.scheduled_service_id)).toEqual([morning]);
+  });
+
+  test('another customer at the same point never takes a plan that is in use', async () => {
+    const mine = await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer());
+    await runStationPlacement(NOON);
+    await trx('scheduled_services').where({ id: mine }).update({ status: 'en_route' });
+    await visit(await home());
+    await runStationPlacement(NOON);
+    expect(await trx('station_placement_plans').where({ scheduled_service_id: mine })).toMatchObject([{ status: 'planned' }]);
+    expect(await plans()).toHaveLength(2);
+  });
+
+  test('an older termite estimate that keeps the count only in its mapped result', async () => {
+    const [{ id: estimate }] = await trx('estimates').insert({ estimate_data: JSON.stringify({ result: { results: { tmBait: { sta: 9 } } } }) }).returning('id');
+    await visit(await home(), { source_estimate_id: estimate }, 'termite_bait');
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ quoted_count: 9 }]);
   });
 
   test('outside 7 AM to 8 PM nothing runs', async () => {

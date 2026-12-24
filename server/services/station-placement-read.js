@@ -9,6 +9,7 @@ const sharp = require('sharp');
 const R = require('./roof-imagery-geometry');
 const G = require('./station-placement-geometry');
 const { FRAME: MAP, photoName, countyFrameUrl } = require('./station-map-photo');
+const { MAX_ACTIVE_STATIONS } = require('./termite-stations');
 const { rodentBaitBracketFor } = require('./pricing-engine/service-pricing');
 
 const CROP_METERS = 66;
@@ -179,8 +180,8 @@ function spotsFor(program, { house, by, door, cover, count }) {
  */
 function readSpots(answer, { frame, program, quoted = null }) {
   if (!validAnswer(answer)) return { blank: 'bad_answer' };
-  if (answer.home === 'attached') return { blank: 'shared_roof' };
-  if (answer.home === 'hidden' || answer.hidden_tenths >= HIDDEN_TENTHS) return { blank: 'roof_hidden' };
+  const unread = answer.hidden_tenths >= HIDDEN_TENTHS ? 'roof_hidden' : { attached: 'shared_roof', hidden: 'roof_hidden' }[answer.home];
+  if (unread) return { blank: unread };
   const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
   const house = answer.roof.map(feet);
   // Crossed walls or a sliver is not a house: spots around it would be nonsense.
@@ -191,6 +192,7 @@ function readSpots(answer, { frame, program, quoted = null }) {
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
   const spots = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) }).map((spot) => pinAt(frame, spot));
   if (!spots.length || (program === 'rodent' && spots.length < count)) return { blank: 'no_room' };
+  if (spots.length > MAX_ACTIVE_STATIONS) return { blank: 'too_many' };
   if (spots.some((pin) => Math.min(pin.cx, pin.cy) < EDGE || Math.max(pin.cx, pin.cy) > 1 - EDGE)) return { blank: 'off_the_map' };
   return { spots };
 }

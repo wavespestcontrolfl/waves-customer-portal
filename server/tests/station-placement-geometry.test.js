@@ -102,4 +102,8 @@ test('a roof that is not the booked home\'s is never used', () => {
     { frame: { lat: 27.44, lng: -82.46, photo: 'manatee_2026_rgb/27.44000,-82.46000', x: 0, y: 0 }, program: 'termite' });
   expect(read(roof(710, 400, 970, 600))).toEqual({ blank: 'other_roof' });
   expect(read(roof(300, 367, 700, 633)).spots.length).toBeGreaterThan(4);
+  // A comb of a roof: its walls need more than the 80 stations a home's map holds.
+  const teeth = Array.from({ length: 5 }, (_, i) => 40 + i * 190).flatMap((x) => [{ x, y: 30 }, { x: x + 80, y: 30 }, { x: x + 80, y: 900 }, { x: x + 190, y: 900 }]);
+  const comb = [...teeth.slice(0, -1), { x: 880, y: 970 }, { x: 40, y: 970 }];
+  expect(read(comb)).toEqual({ blank: 'too_many' });
 });
