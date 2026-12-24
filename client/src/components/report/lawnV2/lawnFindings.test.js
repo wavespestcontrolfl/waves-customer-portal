@@ -9,9 +9,9 @@ const WEEDS = 'Treated weeds stop growing within hours, then yellow or redden an
 const DRY = 'Stay off treated areas until the application has dried.';
 const PURPOSE = { fungicide: 'Fungus control application', herbicide: 'Targeted weed treatment', preemergent: 'Weed prevention application', insecticide: 'Lawn insect control', fertilizer: 'Lawn nutrient application', micros: 'Lawn nutrient application' };
 const purposeOf = (app) => PURPOSE[app.product.category] || 'Lawn treatment application';
-const zones = [{ id: 'a' }, { id: 'b' }];
+const zones = [{ id: 'a', label: 'Front yard' }, { id: 'b', label: 'Back yard' }, { id: 'c', label: 'Side yards' }];
 const product = (category, { method = 'broadcast_spray', targets = [], ...facts } = {}) => ({
-  method, targets, zone_ids: ['a', 'b'], product: { name: `Test ${category}`, category, reentry_hours: 0, reentry_summary: DRY, ...facts },
+  method, targets, zone_ids: ['a', 'b', 'c'], product: { name: `Test ${category}`, category, reentry_hours: 0, reentry_summary: DRY, ...facts },
 });
 const FUNGICIDE = product('fungicide', { targets: ['Large patch', 'Gray leaf spot'] });
 const SPOT_SEDGE = product('herbicide', { method: 'spot_treatment', targets: ['Yellow nutsedge', 'Kyllinga'] });
@@ -51,6 +51,19 @@ describe('what we found and what we did', () => {
     const did = (extra) => story({ findings: [LEAF], applications: [{ ...FUNGICIDE, ...extra }] }).cards[0].did;
     expect(did({ zone_ids: ['a'] })).toBe('Treated them with fungus control.');
     expect(did({ methodInferred: true })).toBe('Treated them with fungus control.');
+  });
+
+  it('zones that list only the areas serviced are not proof of the whole lawn', () => {
+    const did = (...labels) => story({ findings: [LEAF], zones: labels.map((label, i) => ({ id: 'abcd'[i], label })), applications: [{ ...FUNGICIDE, zone_ids: ['a', 'b', 'c', 'd'].slice(0, labels.length) }] }).cards[0].did;
+    const plain = 'Treated them with fungus control.';
+    const whole = 'Treated the whole lawn with fungus control.';
+    expect(did('Front yard', 'Left side yard')).toBe(plain);
+    expect(did('Front yard', 'Back yard')).toBe(plain);
+    expect(did('Front yard', 'Back yard', 'Left side yard')).toBe(plain);
+    expect(did('Front yard', 'Back yard', 'Left side')).toBe(plain);
+    expect(did('Front perimeter', 'Rear perimeter', 'Left perimeter', 'Right perimeter')).toBe(plain);
+    expect(did('Front yard', 'Back yard', 'Side yards')).toBe(whole);
+    expect(did('Front yard', 'Back yard', 'Left side yard', 'Right side yard')).toBe(whole);
   });
 
   it('a suspected finding keeps its hedge, and a library finding with no treatment keeps the technician\'s statement', () => {
@@ -124,9 +137,10 @@ describe('walking on the lawn: the strictest product decides', () => {
     expect(walkOn([product('insecticide', { irrigation_required: true })]).text).toBe(STORY_COPY.wateredText);
   });
 
-  it('a frozen condition is never loosened', () => {
+  it('the condition saved with the visit decides, in both directions', () => {
     expect(walkOn([FUNGICIDE], { condition: { rule: 'watered_in_and_dry', text: 'x' } }).text).toBe(STORY_COPY.wateredText);
-    expect(walkOn([GRANULES], { condition: { rule: 'dry', text: 'x' } }).text).toBe(STORY_COPY.wateredText);
+    // a granule whose label says to hold the water, or none, is saved as plain "dry"
+    expect(walkOn([product('fertilizer', { method: 'granular_broadcast' })], { condition: { rule: 'dry', text: 'x' } }).text).toBe(STORY_COPY.dryText);
     expect(walkOn([FUNGICIDE], { condition: { text: 'Stay off until your technician calls.' } })).toBeNull();
   });
 
