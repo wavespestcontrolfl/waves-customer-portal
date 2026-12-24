@@ -44,6 +44,7 @@ const { withNewTermiteBaitOffer, soldQuarterlyBait } = require('../pricing-engin
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
+const { cardBackups } = require('../../utils/protocol-backup-product');
 const { storedKeyOrder } = require('./pending-actions');
 const { GET_ESTIMATE_DETAIL_TOOL, getEstimateDetail } = require('./estimate-detail');
 const { readSyncedPricingLaborRate, resolveConfiguredLaborRate } = require('../labor-rate');
@@ -855,10 +856,13 @@ function protocolProductGroups(serviceKey, lawnTrack) {
     if (names.length) groups.push(names);
   };
   addGroup(protocol.requiredProducts);
-  for (const visit of Array.isArray(protocol.visits) ? protocol.visits : []) {
+  // A re-service card is not part of the plan being quoted, and a backup product covers its first choice's step.
+  for (const visit of (Array.isArray(protocol.visits) ? protocol.visits : []).filter((item) => !item?.reserviceCard)) {
+    const backups = cardBackups(visit);
     for (const treatment of Object.values(visit?.lineMeta || {})) {
-      if (treatment?.treatmentApplied === false) continue;
-      addGroup(treatment?.catalogProductHints);
+      if (treatment?.treatmentApplied === false || treatment?.backupFor) continue;
+      const hints = treatment?.catalogProductHints || [];
+      addGroup([...hints, ...backups.filter((backup) => hints.includes(backup.backupFor)).map((backup) => backup.name)]);
     }
   }
   const seen = new Set();

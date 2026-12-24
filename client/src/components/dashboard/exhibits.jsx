@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-// Report charts: a short name, the one number that matters, the rest of its sentence, then rounded bars with
-// each number beside its bar. Same type, colors and track as the Dashboard's SliderCard. Sentences come from fixed rules: lib/chartHeadlines.js.
+// Report charts: a headline, one gray line, then rounded bars with each number beside its bar, or a SmoothLine for
+// anything over time. Same type, colors and track as the Dashboard's SliderCard. The words come from fixed rules: lib/chartHeadlines.js.
 import { Card, CardBody, UiSurface, cn } from "../ui";
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, DrawIn } from "./chartPrimitives";
 
@@ -14,14 +14,14 @@ const share = (n, most) => `${Math.max(0, Math.min(100, (n / most) * 100 || 0))}
 // The last bar starts at 300ms and draws for 400ms, so a chart is finished within the 700ms the contract allows.
 const delay = (i, total) => ({ animationDelay: `${Math.round((i / Math.max(1, total - 1)) * 300)}ms` });
 
-// `headline` is { figure, line, bad }. `card={false}` inside a card that is already there, such as a folded Dashboard card.
-export function Exhibit({ label, headline, card = true, className, children }) {
+// `headline` is { say, sub, bad }: what the chart shows, then one gray line on what it is. `card={false}` inside a card
+// that is already there, such as a folded Dashboard card.
+export function Exhibit({ headline: { say, sub, bad }, card = true, className, children }) {
   const chart = (
     <figure className={cn("m-0", !card && className)}>
       <figcaption className="mb-4">
-        <span className="mb-2 block text-16 font-medium text-zinc-900">{label}</span>
-        <strong className={cn("u-nums block text-28 font-semibold leading-tight", headline.bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{headline.figure}</strong>
-        <span className="block text-14 text-ink-secondary">{headline.line}</span>
+        <strong className={cn("block text-22 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{say}</strong>
+        <span className="mt-1 block text-14 text-[var(--text-secondary)]">{sub}</span>
       </figcaption>
       <DrawIn>{children}</DrawIn>
     </figure>
@@ -71,26 +71,5 @@ export function BarRows({ rows, max }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-// Columns over time from a zero base, each with its number. Up to 8 fit a phone. Only the ends are dated.
-export function BarColumns({ rows, format }) {
-  const most = Math.max(...rows.map((row) => row.value), 0) || 1;
-  const last = rows.length - 1;
-  return (
-    <div>
-      <ol className="m-0 flex h-44 list-none items-end gap-1.5 p-0">
-        {rows.map((row, i) => (
-          <li key={row.key} aria-label={`${row.label}: ${format(row.value)}`} className="flex h-full min-w-0 flex-1 flex-col justify-end">
-            <span aria-hidden="true" className="u-nums mb-1.5 self-center whitespace-nowrap text-14 font-medium leading-none text-zinc-900">{format(row.value)}</span>
-            <span aria-hidden="true" className="waves-chart-rise w-full max-w-14 self-center rounded-[10px]" style={{ height: `${(row.value / most) * 85}%`, background: TONE.main, ...delay(i, rows.length) }} />
-          </li>
-        ))}
-      </ol>
-      <div aria-hidden="true" className="mt-2 flex gap-1.5 text-14 text-ink-secondary">
-        {rows.map((row, i) => <span key={row.key} className="flex min-w-0 flex-1 justify-center whitespace-nowrap">{(i === 0 || i === last) && row.label}</span>)}
-      </div>
-    </div>
   );
 }

@@ -13,6 +13,8 @@ jest.mock('../routes/reports-public', () => ({
   },
 }));
 
+// No linked jobs here (linked-day-release-postgres.test.js covers a day that has some).
+jest.mock('../services/linked-day-messages', () => ({ listPath: jest.fn(async () => null) }));
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { _test } = require('../services/messaging/push-channel-routing');

@@ -13,6 +13,8 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
+// No linked jobs here (linked-day-release-postgres.test.js runs that check on a real database).
+jest.mock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) }));
 const db = require('../models/db');
 const { applyAccountCreditToInvoice, customerAutoApplyEnabled } = require('../services/customer-credit');
 

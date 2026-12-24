@@ -846,6 +846,7 @@ async function createVisitCompletionInvoice(packetId, database = db) {
 
 module.exports = {
   createVisitCompletionInvoice,
+  buildMemberLines,
   deferredSetupClaimStillQueued,
   memberHasUnrecordedChemicalAddOn,
   _test: {

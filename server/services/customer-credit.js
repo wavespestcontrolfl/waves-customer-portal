@@ -351,9 +351,7 @@ async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fu
           .forUpdate()
           .first('id', 'customer_id', 'is_recurring', 'estimated_price', 'is_callback', 'prepaid_method', 'prepaid_amount', 'status', 'service_type', 'source_call_log_id');
         if (!lockedSvc) return { applied: 0, skipped: 'service_missing' };
-        if (String(lockedSvc.customer_id) !== String(invoice.customer_id)) {
-          return { applied: 0, skipped: 'customer_mismatch' };
-        }
+        if (String(lockedSvc.customer_id) !== String(invoice.customer_id)) return { applied: 0, skipped: 'customer_mismatch' };
         // One-time-lane revalidation UNDER the locks (Codex #3153 r24 P1)
         // — mirrors chargeInvoiceWithSavedCard's requireOneTimeLane: a
         // billing-lane change (membership, annual prepay, per-application)
@@ -428,6 +426,7 @@ async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fu
     if (invoice.payer_id) return { applied: 0, skipped: 'payer_billed' };
     try {
       require('./invoice-helpers').assertInvoiceCollectible(invoice);
+      await require('./linked-day-jobs').assertSharedBill(t, invoice);
       await require('./call-billing-payer-guard').assertInvoiceVisitNotBillingHeld(t, invoice, requireSelfPayScheduledServiceId, logger);
     } catch {
       return { applied: 0, skipped: 'uncollectible' };

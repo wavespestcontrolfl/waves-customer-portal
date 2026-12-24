@@ -127,7 +127,9 @@ describePg('visit call notes', () => {
       expect(body.offers).toEqual([]);
       asOffice();
       const office = await api(id);
-      expect(withoutIds(office.body)).not.toContain('4471');
+      // The offer's key is a hash and its phone number is random here: either can hold a 4471 by chance.
+      const officeText = withoutIds(office.body).replace(/contact:[0-9a-f]{16}/g, 'contact:key').replaceAll(office.body.offers[0].person.phone, 'phone');
+      expect(officeText).not.toContain('4471');
       expect(office.body.offers[0].person.phone).toContain(PERSON.slice(-4));
     });
 

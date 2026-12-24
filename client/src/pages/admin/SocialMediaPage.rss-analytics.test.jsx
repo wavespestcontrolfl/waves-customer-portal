@@ -146,7 +146,7 @@ describe("Analytics tab", () => {
     expect(await screen.findByText(/Analytics unavailable/)).toBeInTheDocument();
     expect(screen.queryByText("No analytics data yet")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByText(/sent, none failed$/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("No posts failed")).toBeInTheDocument());
   });
 
   it("keeps the empty message for a successful empty response", async () => {
@@ -179,7 +179,7 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    await screen.findByText("Posts each week");
+    await screen.findByText("Google Business gets the most posts");
     expect(screen.getAllByLabelText(/^Week of/).map((point) => point.getAttribute("aria-label"))).toEqual([
       "Week of Nov 1: 3 posts", "Week of Nov 8: 0 posts", "Week of Nov 15: 1 post",
     ]);
@@ -202,7 +202,7 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    expect(await screen.findByText(/posts failed, all on Google Business$/)).toBeInTheDocument();
+    expect(await screen.findByText("Google Business has all the failed posts")).toBeInTheDocument();
     expect(screen.getByText("5 posted, 2 failed, 1 scheduled, 1 draft")).toBeInTheDocument();
     expect(screen.getByText("11/2/2026, 1 like, 2 comments")).toBeInTheDocument();
     expect(screen.getByText("Score 7")).toBeInTheDocument();
