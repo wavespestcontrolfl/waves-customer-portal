@@ -914,10 +914,11 @@ jobs:
       - name: Wait for both lanes (fails if either failed)
         wait-all:
 
-  # Step 1 of the two-step design: the full jest suite WITHOUT DATABASE_URL
+  # Step 1 of the two-step design: the jest suite WITHOUT DATABASE_URL
   # (no Postgres service here, on purpose). It was the long pole of the whole
-  # run (~16 of the server job's ~22 minutes), so it runs as four parallel
-  # shards (three until 2026-11-20). `--shard` with the time-balanced sequencer
+  # run (~16 of the server job's ~22 minutes), so it runs as parallel shards:
+  # five, and six until 2026-12-24, when tests/helpers/unit-test-filter.js began
+  # to leave out the ~920 suites that only skip themselves without a database. `--shard` with the time-balanced sequencer
   # (server/tests/helpers/time-balanced-sequencer.js) splits the test files by
   # recorded time: every file runs in exactly one shard. Split by path hash,
   # the three shards ran 342, 287 and 502 s on 2026-11-20. fail-fast is off so
@@ -930,7 +931,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5]
     env:
       NODE_ENV: test
       JWT_SECRET: ci-only-test-secret
@@ -962,7 +963,7 @@ jobs:
         # this file grows that large.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/5 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
 
   client:
     needs: scope
