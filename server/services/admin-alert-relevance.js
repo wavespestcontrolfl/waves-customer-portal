@@ -390,8 +390,10 @@ function contactRefs(kind, row, data, cls) {
   if (kind === 'customer') {
     const customerId = uuidOrNull(refs.meta.customerId);
     if (customerId) return { customerId };
-    // An unfinished-booking bell for a visitor with no customer on file: matched by the phone the bell carries.
-    const phone = String(refs.meta.dedupeKey || '').startsWith(UNFINISHED_BOOKING_PREFIX) ? String(refs.meta.contactPhone || '').trim() : '';
+    // An unfinished-booking bell or an estimate bell (attention-bell-kinds.js) for someone with no customer on file:
+    // matched by the phone the bell carries.
+    const byPhone = cls?.key === 'attention_contacted' || String(refs.meta.dedupeKey || '').startsWith(UNFINISHED_BOOKING_PREFIX);
+    const phone = byPhone ? String(refs.meta.contactPhone || '').trim() : '';
     return phone ? { customerId: null, phone } : null;
   }
   return leadContactRefs(refs, data, cls);

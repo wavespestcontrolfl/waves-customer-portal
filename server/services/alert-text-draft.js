@@ -98,7 +98,7 @@ async function textDraftFor(notificationId) {
     to,
     // The send refuses a customer whose own number is not the one texted.
     customerId: customer && normalizePhone(customer.phone) === to ? customer.id : null,
-    body: `Hi${first ? ` ${first}` : ''}, this is Waves Pest Control. ${kind.words({ work, link })}`,
+    body: `Hi${first ? ` ${first}` : ''}, this is Waves. ${kind.words({ work, link })}`,
   };
 }
 

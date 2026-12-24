@@ -393,8 +393,8 @@ async function loadCardExpiryExemptions(horizon) {
 }
 
 // Auto Pay cards that expire within `days`: the unrun query (wrapped, or awaiting this would run it). Shared by the
-// count below and the bells of attention-bell-kinds.js.
-async function expiringCardsQuery(days) {
+// count below and the bells of attention-bell-kinds.js, which also ask for the ones already expired (`expiredToo`).
+async function expiringCardsQuery(days, { expiredToo = false } = {}) {
   const horizon = etDateString(addETDays(new Date(), days));
   const { coveredIds, partiallyCoveredIds, chargeMethodIds } = await loadCardExpiryExemptions(horizon);
   let expiringQuery = db('payment_methods')
@@ -413,7 +413,7 @@ async function expiringCardsQuery(days) {
   const query = expiringQuery
     .whereRaw(
       "(make_date(payment_methods.exp_year::int, payment_methods.exp_month::int, 1) + INTERVAL '1 month - 1 day')::date "
-        + "BETWEEN (NOW() AT TIME ZONE 'America/New_York')::date "
+        + `BETWEEN ${expiredToo ? "'-infinity'::date" : "(NOW() AT TIME ZONE 'America/New_York')::date"} `
         + "AND ((NOW() AT TIME ZONE 'America/New_York')::date + (? * INTERVAL '1 day'))",
       [days],
     );

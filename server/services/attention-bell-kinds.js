@@ -51,9 +51,11 @@ function item({ id, area, name, templates, why, link, subject, doneWhen, custome
 }
 
 const estimateLink = (id) => `/admin/estimates?estimateId=${id}`;
+// A prospect with no customer on file: a call or text to the estimate's own number still counts as contact.
 const estimateItem = (row, { templates, why, doneWhen, link = estimateLink(row.id) }) => item({
   id: row.id, area: 'Estimates', name: row.customer_name || 'A customer', templates, why, doneWhen, link,
-  subject: { type: 'estimate', id: String(row.id) }, customerId: row.customer_id, refs: { estimateId: String(row.id) },
+  subject: { type: 'estimate', id: String(row.id) }, customerId: row.customer_id,
+  refs: { estimateId: String(row.id), ...(!row.customer_id && row.customer_phone ? { contactPhone: row.customer_phone } : {}) },
 });
 
 /* Why an estimate bell is done, read from the estimate itself. */
@@ -111,7 +113,7 @@ async function loadExpiring() {
     .whereRaw("(e.expires_at AT TIME ZONE 'America/New_York')::date <= ?::date", [etDateString(addETDays(now, 1))])
     // A self-serve quote nobody delivered carries a no-follow-up contract (dashboard-alerts.js, C4).
     .where(require('./self-serve-estimates').whereNotUndeliveredSelfServe('e'))
-    .select('e.id', 'e.customer_id', 'e.customer_name', 'e.monthly_total', 'e.onetime_total', 'e.expires_at', 'e.viewed_at', 'c.first_name', 'c.last_name');
+    .select('e.id', 'e.customer_id', 'e.customer_name', 'e.customer_phone', 'e.monthly_total', 'e.onetime_total', 'e.expires_at', 'e.viewed_at', 'c.first_name', 'c.last_name');
   return rows.filter((row) => !isTest(row.customer_name) && !isTest(nameOf(row))).map((row) => {
     const day = dayLabel(etDateString(new Date(row.expires_at)));
     return estimateItem(row, {
@@ -171,7 +173,7 @@ async function loadOverdueVisits() {
   return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
     id: row.id, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
     why: joined([row.service_type, `Was set for ${dayLabel(row.day)}`]),
-    link: `/admin/schedule?appointment=${row.id}`, subject: { type: 'visit', id: String(row.id) },
+    link: `/admin/schedule?date=${row.day}&appointment=${row.id}`, subject: { type: 'visit', id: String(row.id) },
     doneWhen: 'visit_closed_or_moved', customerId: row.customer_id, refs: { scheduledServiceId: String(row.id) },
   }));
 }
@@ -184,8 +186,7 @@ const productItem = (row, { templates, why, link, doneWhen }) => item({
 // At or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
 async function loadLowStock() {
   const forecast = await db('admin_alerts').where({ dedupe_key: 'waveguard_inventory_forecast', status: 'open' }).first('metadata');
-  const needed = new Map((forecast?.metadata?.topProducts || []).filter((row) => row.status === 'short')
-    .map((row) => [String(row.productId), row]));
+  const needed = new Map((forecast?.metadata?.shortProducts || []).map((row) => [String(row.productId), row]));
   const rows = await db('products_catalog').whereNotNull('inventory_on_hand')
     .where((q) => q.whereRaw('inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
     .select('id', 'name', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold');
@@ -240,6 +241,13 @@ async function loadExpiringCards() {
   }));
 }
 
+// An expired card still on Auto Pay is not done: it left the list above only because its month ended.
+async function cardsDone(_conn, ids) {
+  const { query } = await require('./dashboard-alerts').expiringCardsQuery(CARD_DAYS, { expiredToo: true });
+  const waiting = new Set((await query.whereIn('payment_methods.id', ids).select('payment_methods.id')).map((row) => String(row.id)));
+  return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'Card was updated or is no longer used']));
+}
+
 // The dashboard check already counts these every few minutes; a count of zero (or no row) is none.
 async function loadDuplicates() {
   const row = await db('dashboard_alert_state').where({ alert_id: 'customer_duplicates_review' }).first('current_count');
@@ -252,7 +260,8 @@ const WORK_THE_LIST = 'Open the list to work through them.';
 const KINDS = [
   { prefix: 'estimate-viewed:', category: 'estimate', raises: false, settled: estimatesSettledBy(viewedDone) },
   { prefix: 'estimate-declined:', category: 'estimate', raises: false, settled: estimatesSettledBy(declinedDone) },
-  { prefix: 'estimate-expiring:', category: 'estimate', load: loadExpiring, settled: estimatesSettledBy(expiringDone) },
+  { prefix: 'estimate-expiring:', category: 'estimate', load: loadExpiring, settled: estimatesSettledBy(expiringDone), backlog: true,
+    group: { area: 'Estimates', action: (n) => `${plural(n, 'more estimate expires', 'more estimates expire')} by tomorrow`, link: '/admin/pipeline?tab=estimates' } },
   // The morning unsent-drafts digest counts the older ones.
   { prefix: 'estimate-unsent:', category: 'estimate', load: loadUnsent, settled: estimatesSettledBy(unsentDone), backlog: true, coveredBy: 'estimateId' },
   { prefix: 'needs-estimate:', category: 'lead', load: loadNeedsEstimate, backlog: true, coveredBy: 'leadId', done: 'No longer waiting for an estimate',
@@ -267,7 +276,7 @@ const KINDS = [
     group: { area: 'Inventory', action: (n) => `${plural(n, 'more product needs', 'more products need')} a unit`, link: '/admin/inventory?tab=unit-review' } },
   { prefix: 'may-cancel:', category: 'customer', load: loadMayCancel, backlog: true, done: 'No longer at risk',
     group: { area: 'Customers', action: (n) => `${plural(n, 'more customer', 'more customers')} may cancel`, link: '/admin/customers?healthRisk=at_risk' } },
-  { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, done: 'Card was updated or is no longer used',
+  { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
   { prefix: 'customer-duplicate:', category: 'customer', load: loadDuplicates, groupOnly: true, done: 'Duplicates were reviewed',
     group: { area: 'Customers', action: (n) => `${plural(n, 'possible duplicate', 'possible duplicates')} to review`, link: '/admin/customers/duplicates' } },

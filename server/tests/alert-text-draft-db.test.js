@@ -39,7 +39,7 @@ maybeDescribe('text draft for an admin bell row (live Postgres)', () => {
     const bell = await row({ dedupeKey: `estimate-declined:${est.id}`, estimateId: est.id, customerId: customer.id });
     expect(await textDraftFor(bell.id)).toEqual({
       to: '+19415550142', customerId: customer.id,
-      body: 'Hi Pat, this is Waves Pest Control. Thanks for letting us know about your estimate for termite treatment. Is there anything we can change to make it work for you?',
+      body: 'Hi Pat, this is Waves. Thanks for letting us know about your estimate for termite treatment. Is there anything we can change to make it work for you?',
     });
   });
 
@@ -64,7 +64,7 @@ maybeDescribe('text draft for an admin bell row (live Postgres)', () => {
 
   test('a customer with nothing left to pay is not quoted a figure or a link', async () => {
     const bell = await row({ dedupeKey: 'invoice-overdue:none', customerId: customer.id }, { category: 'billing' });
-    expect((await textDraftFor(bell.id)).body).toBe('Hi Pat, this is Waves Pest Control. Your balance is past due.');
+    expect((await textDraftFor(bell.id)).body).toBe('Hi Pat, this is Waves. Your balance is past due.');
   });
 
   test.each([

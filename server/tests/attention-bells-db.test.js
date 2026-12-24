@@ -39,6 +39,12 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     monthly_total: 49, expires_at: addETDays(new Date(), 20), ...patch,
   });
 
+  // A bell already standing, raised when its record still qualified.
+  const eventBellFor = (prefix, id) => require('../services/attention-bells').raiseBell('billing', `${prefix}${id}`, {
+    area: 'Billing', severity: 'needs-you', who: 'person', action: "Pat Fixture's card is expiring", why: 'Auto Pay stops.', link: '/admin/customers',
+    subject: { type: 'customer', id: String(customer.id) }, doneWhen: 'card_updated',
+  });
+
   // Opens on the first run, stands quietly on the second, and is done with `reason` once `settle` ran.
   const opensThenClears = async (prefix, id, settle, reason) => {
     await run(prefix);
@@ -156,7 +162,9 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     const visit = await insert('scheduled_services', {
       customer_id: customer.id, scheduled_date: etDateString(addETDays(new Date(), -2)), service_type: 'General Pest Control', status: 'confirmed',
     });
-    await opensThenClears('visit-overdue:', visit.id, () => change('scheduled_services', visit, { status: 'completed' }), 'Visit was closed or moved');
+    const opened = await opensThenClears('visit-overdue:', visit.id, () => change('scheduled_services', visit, { status: 'completed' }), 'Visit was closed or moved');
+    // Schedule opens a visit from another day only when the link names that day.
+    expect(opened.link).toBe(`/admin/schedule?date=${etDateString(addETDays(new Date(), -2))}&appointment=${visit.id}`);
   });
 
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {
@@ -184,6 +192,35 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await opensThenClears('card-expiring:', card.id, () => change('payment_methods', card, { exp_year: String(year + 2) }), 'Card was updated or is no longer used');
   });
 
+  test('a card that expired while still on Auto Pay is not called updated', async () => {
+    const card = await insert('payment_methods', { customer_id: customer.id, autopay_enabled: true, exp_year: '2020', exp_month: '1' });
+    await change('customers', customer, { autopay_enabled: true });
+    await eventBellFor('card-expiring:', card.id);
+    await run('card-expiring:');
+    expect((await bell(`card-expiring:${card.id}`)).done_at).toBeNull();
+    await change('payment_methods', card, { autopay_enabled: false });
+    await run('card-expiring:');
+    expect(await bell(`card-expiring:${card.id}`)).toMatchObject({ resolution: 'Card was updated or is no longer used' });
+  });
+
+  test('stock the forecast is short of rings however many other products are short', async () => {
+    const product = await insert('products_catalog', { name: 'Fixture Product Ninth', inventory_on_hand: 3, inventory_unit: 'gal' });
+    const products = Array.from({ length: 9 }, (_, i) => ({
+      productId: i === 8 ? product.id : `00000000-0000-4000-8000-00000000000${i}`, productName: `Fixture ${i}`, status: 'short', committedDemand: 7, inventoryUnit: 'gal',
+    }));
+    const today = etDateString();
+    const saved = await db('admin_alerts').where({ dedupe_key: 'waveguard_inventory_forecast' }).first();
+    await require('../services/waveguard-inventory-forecast').syncForecastAlert(db, {
+      products, statusCounts: { short: 9 }, startDate: today, endDate: today, days: 1, generatedAt: new Date().toISOString(),
+    });
+    try {
+      await opensThenClears('stock-low:', product.id, () => change('products_catalog', product, { inventory_on_hand: 8 }), 'Back in stock');
+    } finally {
+      await db('admin_alerts').where({ dedupe_key: 'waveguard_inventory_forecast' }).del();
+      if (saved) await db('admin_alerts').insert(saved);
+    }
+  });
+
   test('the first run counts what was already waiting in one bell, and only a new one rings by name', async () => {
     await db('system_settings').where({ key: BACKLOG_KEY }).del();
     const product = (name) => insert('products_catalog', { name, inventory_on_hand: 0, low_stock_threshold: 5, inventory_unit: 'gal' });
@@ -202,6 +239,14 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await db('products_catalog').whereIn('id', [old.id, fresh.id]).update({ inventory_on_hand: 9 });
     await run('stock-low:');
     expect(await bell('attention-group:stock-low')).toMatchObject({ resolution: 'All of them are done' });
+  });
+
+  test('more than five estimates expiring at once ring one counted bell', async () => {
+    const rows = [];
+    for (let i = 0; i < 6; i += 1) rows.push(await estimate({ expires_at: endOfETDay(new Date()) }));
+    await run('estimate-expiring:');
+    expect(await bell(`estimate-expiring:${rows[0].id}`)).toBeUndefined();
+    expect((await bell('attention-group:estimate-expiring')).title).toMatch(/more estimates expire by tomorrow/);
   });
 
   test('more than five at once join the counted bell', async () => {
@@ -251,6 +296,20 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
       customer_id: customer.id, direction: 'outbound', from_phone: '+15555559000', to_phone: customer.phone, message_body: 'Any questions?',
       message_type: 'manual', status: 'delivered', twilio_sid: `SMfixture${Date.now()}`, metadata: JSON.stringify({ human_authored: true }),
       created_at: new Date(Date.now() - HOUR / 2),
+    });
+    await require('../services/admin-alert-relevance').runAdminAlertRelevanceSweep();
+    expect((await bell(`estimate-viewed:${row.id}`)).done_at).not.toBeNull();
+  });
+
+  test('texting a prospect with no customer on file closes the viewed bell', async () => {
+    const phone = '+19415550142';
+    const row = await estimate({ customer_id: null, customer_name: 'Robin Prospect', customer_phone: phone });
+    await eventBells.ringEstimateViewed(row);
+    const opened = await bell(`estimate-viewed:${row.id}`);
+    await db('notifications').where({ id: opened.id }).update({ created_at: new Date(Date.now() - HOUR) });
+    await insert('sms_log', {
+      direction: 'outbound', from_phone: '+15555559000', to_phone: phone, message_body: 'Any questions?', message_type: 'manual', status: 'delivered',
+      twilio_sid: `SMprospect${Date.now()}`, metadata: JSON.stringify({ human_authored: true }), created_at: new Date(Date.now() - HOUR / 2),
     });
     await require('../services/admin-alert-relevance').runAdminAlertRelevanceSweep();
     expect((await bell(`estimate-viewed:${row.id}`)).done_at).not.toBeNull();
