@@ -17590,7 +17590,7 @@
       "tools": [
         "apply_account_credit"
       ],
-      "domainOperation": "routes/admin-invoices.applyCreditHandler (applyCreditFromBar)",
+      "domainOperation": "routes/admin-invoices POST /:id/apply-credit, the registered handler (applyCreditFromBar)",
       "permission": "Owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), narrower than the route. Dark behind GATE_IB_APPLY_CREDIT, which needs GATE_IB_PLATFORM.",
       "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The balance due, credit balance, linked visit, payment plan and pay-page session are pinned and re-derived at Confirm; any difference refuses as preview_changed, and the amount is checked again under the invoice lock.",
       "inputsAndEffects": "invoice_id. Uses the customer's account credit for the whole balance due, marks the invoice prepaid, stops its reminders, completes an active payment plan and runs the page's follow-ups (linked visit, review enrollment). No card charge, no receipt.",

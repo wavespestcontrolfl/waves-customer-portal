@@ -3353,8 +3353,7 @@ async function runApplyCreditPostCommitEffects({
   return final;
 }
 
-// Named so the Intelligence Bar's apply_account_credit card (applyCreditFromBar, below) runs this very handler.
-const applyCreditHandler = async (req, res, next) => {
+router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
   try {
     const { id } = req.params;
     const { waiveSetupFee = false, note } = req.body || {};
@@ -3568,8 +3567,7 @@ const applyCreditHandler = async (req, res, next) => {
     logger.error(`[admin-invoices] apply-credit failed: ${err.message}`);
     next(err);
   }
-};
-router.post('/:id/apply-credit', requireAdmin, applyCreditHandler);
+});
 
 // POST /:id/reverse-prepaid — undo a prepaid invoice: restore the consumed
 // account credit to the customer and reopen the invoice for collection. This
@@ -4447,7 +4445,9 @@ function recordPaymentFromBar({ invoiceId, body, actor, approvedPayment }) {
 
 // apply_account_credit: approvedCredit is { dueCents, closeout } as the card showed them. The bar offers it to the owner login only.
 function applyCreditFromBar({ invoiceId, actor, approvedCredit }) {
-  return runInvoiceHandler(applyCreditHandler, barRequest(invoiceId, {}, actor, {
+  // The page's own handler, as registered above.
+  const { route } = router.stack.find((layer) => layer.route?.path === '/:id/apply-credit');
+  return runInvoiceHandler(route.stack.at(-1).handle, barRequest(invoiceId, {}, actor, {
     techRole: 'admin', technician: { name: actor?.name || null, email: actor?.email || null }, ibApprovedCredit: approvedCredit,
   }));
 }

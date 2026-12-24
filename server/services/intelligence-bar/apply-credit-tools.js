@@ -68,7 +68,7 @@ const closeoutPin = (visit) => (visit ? {
 } : null);
 
 async function buildPlan(input) {
-  if (!UUID_RE.test(String(input.invoice_id || ''))) return refusal('A valid invoice_id is required', 'invalid_target');
+  if (!UUID_RE.test(String(input.invoice_id))) return refusal('A valid invoice_id is required', 'invalid_target');
   const invoice = await db('invoices').where({ id: input.invoice_id }).first();
   if (!invoice) return refusal('Invoice not found', 'invoice_not_found');
   const refused = invoiceRefusal(invoice) || await visitRefusal(invoice);
@@ -84,7 +84,7 @@ async function buildPlan(input) {
     tool: 'apply_account_credit',
     invoice_id: invoice.id,
     invoice_number: invoice.invoice_number,
-    customer_name: [customer?.first_name, customer?.last_name].filter(Boolean).join(' ') || customer?.company_name || null,
+    customer_name: [customer.first_name, customer.last_name].filter(Boolean).join(' ') || customer.company_name,
     credit_used: dollars(due),
     credit_left: dollars(balance - due),
     closes_visit: closeout ? `${closeout.serviceType || 'visit'} on ${closeout.date}` : null,
