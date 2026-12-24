@@ -49,6 +49,16 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await list()).find((p) => p.productId === id).visits.map((v) => v.date)).toEqual(['2026-12-22']);
   }));
 
+  test('visits a count already covers never use up the list', () => rolledBack(async ({ trx, product, visit, list }) => {
+    const [counted, open] = [await product(), await product()];
+    await trx('product_inventory_movements').insert({
+      product_id: counted, movement_type: 'correction', quantity: 50, unit: 'lb', metadata: { source: 'owner_count', countedAt: '2026-12-23T15:00:00Z' },
+    });
+    await visit('2026-12-22', Array.from({ length: 501 }, () => miss(counted)));
+    await visit('2026-12-10', [miss(open)]);
+    expect((await list()).map((p) => p.productId)).toContain(open);
+  }));
+
   test('leaves out visits over 30 days old and retired products', () => rolledBack(async ({ product, visit, list }) => {
     const [old, retired] = [await product(), await product({ active: false })];
     await visit('2026-11-01', [miss(old)]);

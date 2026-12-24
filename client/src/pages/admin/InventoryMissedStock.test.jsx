@@ -16,7 +16,7 @@ const mount = () => render(<MemoryRouter><MissedStockTab /></MemoryRouter>);
 
 const visit = (extra) => ({ recordId: 'r1', date: '2026-12-20', customer: 'Synthetic Customer', amount: 20, unit: 'lb', ...extra });
 
-it('names the visit, the amount and why, and links to the count and the unit fix', async () => {
+it('names the visit, the amount and why, and links to the product', async () => {
   answers = [reply({ days: 30, products: [
     { productId: 'p1', name: 'Synthetic Fertilizer', stockUnit: 'bags', visits: [visit({ reason: 'unit' })] },
     { productId: 'p2', name: 'Synthetic Gel', stockUnit: 'g', visits: [visit({ reason: 'no_amount', amount: null, unit: null })] },
@@ -25,8 +25,9 @@ it('names the visit, the amount and why, and links to the count and the unit fix
   expect(await screen.findByText('Logged in lb, stocked in bags')).toBeInTheDocument();
   expect(screen.getByText(/Dec 20 · Synthetic Customer · 20 lb/)).toBeInTheDocument();
   expect(screen.getByText('No amount entered')).toBeInTheDocument();
-  expect(screen.getAllByRole('link', { name: 'Count it' })[0]).toHaveAttribute('href', '/admin/inventory?tab=products&productId=p1');
-  expect(screen.getAllByRole('link', { name: 'Fix the unit' })).toHaveLength(1);
+  // Both open the product itself: its Edit form holds the count and the stock unit.
+  expect(screen.getByRole('link', { name: 'Count it or fix its unit' })).toHaveAttribute('href', '/admin/inventory?tab=products&productId=p1');
+  expect(screen.getByRole('link', { name: 'Count it' })).toHaveAttribute('href', '/admin/inventory?tab=products&productId=p2');
 });
 
 it('says so when nothing was missed', async () => {

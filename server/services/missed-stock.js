@@ -32,7 +32,6 @@ function missedLines(conn, since) {
     .where('p.active', true)
     .whereRaw("line.deduction->>'status' = ANY(?)", [MISSED])
     .orderBy([{ column: 'sr.service_date', order: 'desc' }, { column: 'sr.id' }])
-    .limit(LINE_LIMIT + 1)
     .select('sr.id as record_id', 'sr.service_date', 'sr.started_at', 'sr.service_type', 'c.first_name', 'c.last_name',
       'ss.arrived_at', 'ss.check_in_time', 'ss.actual_start_time', 'ss.scheduled_date',
       'p.id as product_id', 'p.name as product_name', 'p.inventory_unit', 'line.deduction');
@@ -49,19 +48,19 @@ const visitOf = (row) => ({
 });
 
 async function listMissedStock({ conn = db, now = new Date() } = {}) {
-  const found = await missedLines(conn, etDateString(addETDays(now, -DAYS)));
-  const rows = found.slice(0, LINE_LIMIT);
-  const productIds = [...new Set(rows.map((row) => row.product_id))];
+  const missed = await missedLines(conn, etDateString(addETDays(now, -DAYS)));
+  const productIds = [...new Set(missed.map((row) => row.product_id))];
   const counts = new Map(await Promise.all(productIds.map(async (id) => [id, await latestCount(conn, id)])));
+  // Capped only after counted visits are out, so they never hide an older miss that is still open.
+  const open = missed.filter((row) => !usedBeforeCount({ scheduledService: row, serviceRecord: row }, counts.get(row.product_id)));
   const products = new Map();
-  for (const row of rows) {
-    if (usedBeforeCount({ scheduledService: row, serviceRecord: row }, counts.get(row.product_id))) continue;
+  for (const row of open.slice(0, LINE_LIMIT)) {
     if (!products.has(row.product_id)) {
       products.set(row.product_id, { productId: row.product_id, name: row.product_name, stockUnit: row.inventory_unit || null, visits: [] });
     }
     products.get(row.product_id).visits.push(visitOf(row));
   }
-  return { days: DAYS, truncated: found.length > LINE_LIMIT, products: [...products.values()].sort((a, b) => b.visits.length - a.visits.length) };
+  return { days: DAYS, truncated: open.length > LINE_LIMIT, products: [...products.values()].sort((a, b) => b.visits.length - a.visits.length) };
 }
 
 module.exports = { listMissedStock };

@@ -20,7 +20,7 @@ const visitText = (visit) => [
 ].filter(Boolean).join(" · ");
 
 function MissedProduct({ product }) {
-  const fixUnit = product.visits.some((visit) => visit.reason === "unit");
+  const wrongUnit = product.visits.some((visit) => visit.reason === "unit");
   return (
     <li className="border-t border-solid border-zinc-200 py-3">
       <BesideProductPhoto productId={product.productId}>
@@ -33,10 +33,9 @@ function MissedProduct({ product }) {
             </li>
           ))}
         </ul>
-        <div className="mt-1 flex gap-4 text-ui-body">
-          <Link className="u-focus-ring underline text-zinc-900" to={`/admin/inventory?tab=products&productId=${product.productId}`}>Count it</Link>
-          {fixUnit && <Link className="u-focus-ring underline text-zinc-900" to="/admin/inventory?tab=unit-review">Fix the unit</Link>}
-        </div>
+        <Link className="mt-1 inline-block text-ui-body u-focus-ring underline text-zinc-900" to={`/admin/inventory?tab=products&productId=${product.productId}`}>
+          {wrongUnit ? "Count it or fix its unit" : "Count it"}
+        </Link>
       </BesideProductPhoto>
     </li>
   );
