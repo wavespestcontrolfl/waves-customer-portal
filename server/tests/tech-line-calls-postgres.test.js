@@ -163,6 +163,14 @@ describeDb('missed calls on a technician\'s own number', () => {
       expect(pushed()).toEqual([[tech, 'Voicemail from (555) 555-0111', 'tech_line_voicemail']]);
     });
 
+    test('a wave of robocalls never crowds out an older real call', async () => {
+      const spam = { addons: { results: { nomorobo_spamscore: { status: 'successful', result: { score: 1 } } } } };
+      await call({ ...old, duration_seconds: 20, created_at: new Date(Date.now() - 60 * 60e3) });
+      for (let n = 0; n < 20; n += 1) await call({ ...old, duration_seconds: 20, from_phone: `+155555502${10 + n}`, metadata: spam });
+      await sweep();
+      expect(pushed()).toEqual([[tech, 'Missed call from (555) 555-0111', 'tech_line_call']]);
+    });
+
     test('stays quiet on a day off, and for an admin, who gets the office alert', async () => {
       await call(voicemail);
       off = true;

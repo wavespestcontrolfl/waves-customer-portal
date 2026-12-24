@@ -31,10 +31,8 @@ const freshCalls = (tech, line) => ownMissedCalls(tech.id, line)
 
 // The office's own rules, asked here as well: its pass runs beside this one and may not have marked the call yet. A quiet
 // call is left unmarked, so a message that lands late still rings.
-async function likelyRobocall(call) {
-  if (call.voicemail) return false;
-  const row = await db('call_log').where({ id: call.id }).first();
-  if (row.customer_id) return false;
+async function likelyRobocall(row) {
+  if (row.has_message || row.customer_id) return false;
   return !unknownCallerAllowed(row, { unknownCallers: true }) || Boolean((await quietVerdict(row)).quietAs);
 }
 
@@ -42,13 +40,21 @@ async function likelyRobocall(call) {
 const claim = (callId) => db('call_log').where({ id: callId }).whereRaw(`${ALERTED} IS NULL`)
   .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('tech_line_alerted_at', now()::text)") });
 
+// Robocalls come out before namedCalls cuts its list to one page, so a wave of them never crowds out a real caller.
+async function callsToTell(tech, line) {
+  const rows = await freshCalls(tech, line).select('call_log.*', db.raw(`(call_log.recording_url IS NOT NULL AND ${FROM_RECORDER}) AS has_message`));
+  const ids = [];
+  for (const row of rows) if (!(await likelyRobocall(row))) ids.push(row.id);
+  return ids.length ? namedCalls({ technicianId: tech.id, techRole: tech.role }, db('call_log').whereIn('call_log.id', ids)) : [];
+}
+
 async function alertTechnician(tech, line) {
-  const calls = await namedCalls({ technicianId: tech.id, techRole: tech.role }, freshCalls(tech, line));
+  const calls = await callsToTell(tech, line);
   if (!calls.length) return 0;
   const off = await holderOffToday(tech, { onError: false });
   let sent = 0;
   for (const call of calls) {
-    if (await likelyRobocall(call) || !(await claim(call.id)) || off) continue;
+    if (!(await claim(call.id)) || off) continue;
     await require('./push-notifications').sendToAdminUser(tech.id, {
       title: call.voicemail ? `Voicemail from ${call.caller}` : `Missed call from ${call.caller}`,
       body: 'On your Waves number.',
