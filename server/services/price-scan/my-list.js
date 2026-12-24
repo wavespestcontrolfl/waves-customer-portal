@@ -44,9 +44,21 @@ function decisionFinder(rows) {
 
 const only = (list) => (list.length === 1 ? list[0] : null);
 
-// SiteOne Partners points, with the day the monthly check read them.
+// SiteOne Partners points, with the day the monthly check read them (null when it kept an earlier reading).
 const pointsOf = (snapshot) => (snapshot?.points?.available == null ? null
-  : { available: snapshot.points.available, readOn: snapshot.takenAt ? etDateString(new Date(snapshot.takenAt)) : null });
+  : { available: snapshot.points.available, readOn: snapshot.takenAt && !snapshot.points.carriedForward ? etDateString(new Date(snapshot.takenAt)) : null });
+
+// Saved by the list: only purchases since he acted on the item, only from invoices, and each one once.
+function savedByList(decisions, { savedByItem, familyOf, lineOf }) {
+  const actedOn = new Map(); // family -> the first day he acted on the brand or its generic
+  for (const row of decisions.filter((r) => r.actedAt)) {
+    const family = familyOf.get(row.key) ?? familyOf.get(lineOf(row)?.key);
+    const day = etDateString(new Date(row.actedAt));
+    if (!(actedOn.get(family) <= day)) actedOn.set(family, day);
+  }
+  const saved = [...actedOn].flatMap(([family, day]) => (savedByItem.get(family) || []).filter((purchase) => purchase.on >= day));
+  return Math.round(saved.reduce((sum, purchase) => sum + purchase.dollars, 0) * 100) / 100;
+}
 
 /** Everything the Price Match page and the Monday note show. */
 async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRows } = {}) {
@@ -54,26 +66,28 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
     runInvoiceCheck({ conn, now, days, scoreVendorRows }), runPriceWatch({ conn, now }), conn(TABLE).orderBy('decided_at', 'desc').select('*'),
     loadProgramHistory(conn, { months: 1 }),
   ]);
-  const { top, rest, checkItems, savedByItem, ...totals } = check;
+  const { top, rest, checkItems, savedByItem, familyOf, ...totals } = check;
   const decisions = rows.map(toRow);
   const decisionOf = decisionFinder(decisions);
   const since = addETDays(now, -SKIP_DAYS);
   // SiteOne's item number of a finding: the one listing whose last purchase is the finding's.
   const numberOf = ({ key, latest }) => only(watch.lines.filter((line) => line.key === key && line.last?.on === latest.on && line.last.price === latest.price))?.itemNumber ?? null;
-  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: numberOf(finding) }))
-    .filter((finding) => !isSettled(finding.latest, decisionOf(finding.key, finding.itemNumber), since));
+  const all = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: numberOf(finding) }));
+  const findings = all.filter((finding) => !isSettled(finding.latest, decisionOf(finding.key, finding.itemNumber), since));
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
-  // Saved by the list: only purchases since he acted on the item, and only from invoices.
-  const savedFromList = decisions.filter((row) => row.actedAt).flatMap((row) => (savedByItem.get(row.key) || [])
-    .filter((saved) => saved.on >= etDateString(new Date(row.actedAt)))).reduce((sum, saved) => sum + saved.dollars, 0);
-  const lineOf = (row) => only(watch.lines.filter((line) => (row.itemNumber ? line.itemNumber === row.itemNumber : line.key === row.key)));
+  // SiteOne's price of today for a decision. One saved without an item number takes it from the same finding, so another
+  // size of the product never clears it.
+  const lineOf = (row) => {
+    const number = row.itemNumber ?? all.find((finding) => finding.key === row.key && finding.latest.price === row.seenPrice)?.itemNumber;
+    return number ? watch.lines.find((line) => line.itemNumber === number) : null;
+  };
   const myList = decisions.filter((row) => LIVE.includes(row.status))
     .map((row) => ({ ...row, priceNow: lineOf(row)?.price ?? null, readOn: lineOf(row)?.readOn ?? null }));
   // What went up and is not said already: neither one of this week's items nor one he decided about.
   const said = (line) => week.some((finding) => finding.key === line.key && (!finding.itemNumber || finding.itemNumber === line.itemNumber));
   const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, decisionOf(line.key, line.itemNumber), since);
   return {
-    ...totals, savedFromList: Math.round(savedFromList * 100) / 100, week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
+    ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf, lineOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
     points: pointsOf(history[0]),
     watch: {
       readOn: watch.readOn, read: watch.read, notRead: watch.notRead, endingSoon: watch.endingSoon,

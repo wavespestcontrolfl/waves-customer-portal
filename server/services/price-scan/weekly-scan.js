@@ -19,7 +19,7 @@ const { quantityToOz } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
-const { addETDays, etDateString } = require('../../utils/datetime-et');
+const { addETDays, etDateString, etParts } = require('../../utils/datetime-et');
 
 // A pack size is only usable if it normalizes to oz — that's exactly what verifyMatch's
 // size gate and the per-unit ($/oz) comparison need. In practice vendor_pricing.quantity
@@ -38,6 +38,10 @@ function realPackSize(v) {
 // across every scrapable vendor, so this bounds total live page loads.
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
 const WEEKLY_LIMIT = 10;
+
+// The date when this is the Monday run or its rerun a day later, else undefined: the catch-up also reruns a check that
+// was started by hand on another day, and that one carries no note.
+const mondayRun = (now = new Date()) => ([1, 2].includes(etParts(now).dayOfWeek) ? now : undefined);
 
 // The Monday run checks the ten products we spend most on, and a quarter of the others: over four Mondays, all of them.
 // `ranked` is biggest first. Never more than DEFAULT_LIMIT in one run.
@@ -580,6 +584,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
 module.exports = {
   runWeeklyScan,
   mondayShare,
+  mondayRun,
   selectScanProducts,
   assembleScanSpecs,
   toScanSpec,

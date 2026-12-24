@@ -6,6 +6,7 @@ const actedAt = require('../models/migrations/20261224132000_price_match_list_ac
 const { loadWeek, decide, clearMatched, mondayNote } = require('../services/price-scan/my-list');
 const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
 const { runPriceWatch } = require('../services/price-scan/price-watch');
+const { loadProgramHistory } = require('../services/procurement/siteone-programs-check');
 
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/price-scan/invoice-check', () => ({ runInvoiceCheck: jest.fn() }));
@@ -32,9 +33,9 @@ describeDb('the Price Match week through PostgreSQL', () => {
   const week = (at = now) => loadWeek({ conn: knex, now: at });
   const names = (rows) => rows.map((row) => row.name);
 
-  function setFindings(findings, { lines = [], endingSoon = [], saved = [] } = {}) {
+  function setFindings(findings, { lines = [], endingSoon = [], saved = [], family = [] } = {}) {
     runInvoiceCheck.mockResolvedValue({
-      from: '2026-11-29', to: '2026-12-28', spent: 1000, overpaid: 30, overpaidPct: 0.03, saved: 50, savedFrom: '2026-12-24', savedByItem: new Map(saved),
+      from: '2026-11-29', to: '2026-12-28', spent: 1000, overpaid: 30, overpaidPct: 0.03, saved: 50, savedFrom: '2026-12-24', savedByItem: new Map(saved), familyOf: new Map([...saved.map(([key]) => [key, key]), ...family]),
       top: findings.slice(0, 5), rest: findings.slice(5), checkItems: [], skipped: [],
     });
     runPriceWatch.mockResolvedValue({ readOn: '2026-12-27', read: lines.length, lines, wentUp: lines, endingSoon, notRead: [] });
@@ -95,6 +96,32 @@ describeDb('the Price Match week through PostgreSQL', () => {
     expect(await week()).toMatchObject({ saved: 50, savedFromList: 30, points: { available: 2000, readOn: '2026-12-01' } });
     await decide({ key: 'A', name: 'A', status: 'skipped' }, { conn: knex, now: new Date(now.getTime() + DAY) });
     expect((await week()).savedFromList).toBe(30);
+  });
+
+  test('a decision on the generic counts what was saved on the brand, once', async () => {
+    const saved = [['brand', [{ on: '2026-12-28', dollars: 12 }]]];
+    setFindings([], { saved, family: [['generic', 'brand']], lines: [watched('ZX-1', { key: 'brand' })] });
+    await decide({ key: 'generic', name: 'Generic', status: 'bought' }, { conn: knex, now });
+    expect((await week()).savedFromList).toBe(12);
+    await decide({ key: 'brand', name: 'Brand', status: 'asked' }, { conn: knex, now });
+    expect((await week()).savedFromList).toBe(12);
+    await knex('price_match_list').del();
+    await decide({ key: 'item:ZX-1', name: 'Brand', itemNumber: 'ZX-1', status: 'asked' }, { conn: knex, now }); // from "Went up"
+    expect((await week()).savedFromList).toBe(12);
+  });
+
+  test('without an item number, another size of the product does not clear the item', async () => {
+    await decide({ key: 'p1', name: 'Quart', status: 'asked', seenPrice: 100, wantedPrice: 80 }, { conn: knex, now: new Date(now.getTime() - DAY) });
+    setFindings([finding('p1')], { lines: [watched('PINT', { key: 'p1', price: 50, readOn: '2026-12-28' })] });
+    const read = await week();
+    expect(read.myList).toMatchObject([{ name: 'Quart', priceNow: null }]);
+    expect(await clearMatched(read, { conn: knex, now })).toEqual([]);
+  });
+
+  test('points kept from an earlier month show no reading day', async () => {
+    loadProgramHistory.mockResolvedValueOnce([{ takenAt: '2026-12-01T14:00:00Z', points: { available: 900, carriedForward: true } }]);
+    setFindings([]);
+    expect((await week()).points).toEqual({ available: 900, readOn: null });
   });
 
   test('a finding carries its item number, so its decision knows the price of today', async () => {

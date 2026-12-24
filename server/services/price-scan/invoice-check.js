@@ -329,17 +329,19 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
   };
 }
 
-// Switching to an approved generic is a saving on the brand, so for savings the two are one item.
+// Switching to an approved generic is a saving on the brand, so for savings the two are one item: `familyOf` says which
+// one an item's savings are kept under.
 function savedPerItem(lines, lookup, generics) {
   const brandOf = (product) => generics.find((g) => g.active && !g.former_name && g.product_id && g.product_id !== product.id
     && isGenericProduct(product, g))?.product_id || product.id;
-  const families = new Map();
+  const [families, familyOf] = [new Map(), new Map()];
   for (const [key, group] of groupLines(lines, lookup)) {
     const family = group.product ? String(brandOf(group.product)) : key;
+    familyOf.set(key, family);
     families.set(family, [...(families.get(family) || []), ...group.lines]);
   }
   const inOrder = (group) => group.sort((a, b) => a.paidOn.localeCompare(b.paidOn));
-  return new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))]).filter(([, saved]) => saved.length));
+  return { familyOf, savedByItem: new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))])) };
 }
 
 function groupLines(lines, lookup) {
@@ -380,7 +382,7 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
   const lookup = { catalog, listingKeys, byId, generics };
-  const savedByItem = savedPerItem(allLines, lookup, generics);
+  const { savedByItem, familyOf } = savedPerItem(allLines, lookup, generics);
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
   const items = [...groupLines(allLines, lookup)].flatMap(([key, group]) => {
@@ -392,7 +394,7 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
     if (parts.length === 1) return [summary(bought, group.lines)];
     return parts.map((part) => summary(part, group.lines)).map((item) => ({ ...item, name: item.title }));
   });
-  return { items, lines, skipped, savedByItem, fromDay };
+  return { items, lines, skipped, savedByItem, familyOf, fromDay };
 }
 
 /**
@@ -401,7 +403,7 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
  */
 async function runInvoiceCheck(options = {}) {
   const { now = new Date() } = options;
-  const { items, lines, skipped, savedByItem, fromDay } = await loadItems(options);
+  const { items, lines, skipped, savedByItem, familyOf, fromDay } = await loadItems(options);
   const spent = cents(sumOf(lines.filter((l) => l.paidOn >= fromDay), (l) => l.amount));
   const overpaid = cents(sumOf(items, (item) => item.overpaidInWindow));
   const worth = items.filter((i) => i.yearlySaving > 0 || i.overpaidInWindow > 0)
@@ -409,7 +411,7 @@ async function runInvoiceCheck(options = {}) {
   const top = worth.filter((i) => i.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   return {
     from: fromDay, to: etDateString(now), spent, overpaid, overpaidPct: spent > 0 ? overpaid / spent : null,
-    saved: cents(sumOf([...savedByItem.values()].flat(), (saved) => saved.dollars)), savedFrom: SAVED_FROM, savedByItem,
+    saved: cents(sumOf([...savedByItem.values()].flat(), (saved) => saved.dollars)), savedFrom: SAVED_FROM, savedByItem, familyOf,
     top, rest: worth.filter((i) => !top.includes(i)),
     checkItems: items.filter((i) => i.checkItem),
     skipped: skipped.filter((s) => s.receivedOn >= fromDay),

@@ -360,6 +360,12 @@ test('every Monday checks the ten biggest products; four Mondays check all of th
   expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct })).toHaveLength(25);
 });
 
+test('the Monday run and its rerun on Tuesday count as Monday; a rerun on another day does not (Eastern time)', () => {
+  const { mondayRun } = require('../services/price-scan/weekly-scan');
+  const day = (iso) => mondayRun(new Date(iso)) !== undefined;
+  expect(['2027-01-04T11:00:00Z', '2027-01-05T11:00:00Z', '2027-01-06T04:00:00Z', '2027-01-06T11:00:00Z', '2027-01-04T03:00:00Z'].map(day)).toEqual([true, true, true, false, false]);
+});
+
 describe('the Monday note', () => {
   const product = { id: '1', name: 'A' };
   const specs = [{ product, vendors: VENDORS, spend: 5000 }];

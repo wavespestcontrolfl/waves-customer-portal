@@ -2827,8 +2827,8 @@ function initScheduledJobs() {
   // deploy interrupted, or that mostly hit fetch failures, throws here so job_health
   // records 'failed' (it used to record 'success' with nothing scanned, 2026-10-26).
   const runPriceScanBody = async () => {
-    const { runWeeklyScan, throwIfScanFailed } = require('./price-scan/weekly-scan');
-    const result = await runWeeklyScan({ monday: new Date() });
+    const { runWeeklyScan, mondayRun, throwIfScanFailed } = require('./price-scan/weekly-scan');
+    const result = await runWeeklyScan({ monday: mondayRun() });
     logger.info(`[price-scan] cron run: ${JSON.stringify(result)}`);
     throwIfScanFailed(result);
   };
