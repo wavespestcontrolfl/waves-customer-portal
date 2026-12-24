@@ -96,14 +96,21 @@ const CONTROL = { fungus: 'fungus control', weed: 'weed control', prevention: 'w
 
 export const isSpotTreatment = (app) => String(app?.method || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_') === 'spot_treatment';
 
+// The visit's zones may list only the areas serviced, so "whole lawn" needs the front, the back and both sides named.
+function zonesCoverLawn(zones) {
+  const labels = zones.map((zone) => String(zone?.label || '').toLowerCase()).filter((label) => !label.includes('perimeter')).join('|');
+  return /front/.test(labels) && /back|rear/.test(labels) && (/\bsides\b|\bside yards\b/.test(labels) || (/left/.test(labels) && /right/.test(labels)));
+}
+
 function visitProducts(data, purposeOf) {
-  const zones = (data.zones || []).length;
+  const zones = data.zones || [];
+  const wholeLawn = zonesCoverLawn(zones);
   return (data.applications || []).filter(isProductApplication).map((app) => ({
     app,
     kind: PURPOSE_KIND[purposeOf(app, 'lawn')] || 'other',
     targets: (app.targets || []).filter(isText).map(singular),
     spot: isSpotTreatment(app),
-    whole: app.methodInferred !== true && !isSpotTreatment(app) && zones > 1 && new Set(app.zone_ids || []).size >= zones,
+    whole: app.methodInferred !== true && !isSpotTreatment(app) && wholeLawn && new Set(app.zone_ids || []).size >= zones.length,
   }));
 }
 
@@ -220,8 +227,10 @@ function walkOnFor(data, products) {
   if (context.condition && !['dry', 'watered_in_and_dry'].includes(rule)) return null;
   const longWait = (context.targets || []).some((target) => Number(target?.durationMin) > 60);
   if (!rule && (longWait || products.some(({ app }) => hasOwnWait(app)))) return null;
-  // The strictest product on the visit decides.
-  return rule === 'watered_in_and_dry' || products.some(({ app }) => needsWaterIn(app))
+  // The condition saved with the visit decides (the server already took the strictest label, and a granule its label says
+  // to hold stays "dry"); with none saved, the strictest product does.
+  const wateredIn = rule ? rule === 'watered_in_and_dry' : products.some(({ app }) => needsWaterIn(app));
+  return wateredIn
     ? { badge: COPY.wateredBadge, text: COPY.wateredText } : { badge: COPY.dryBadge, text: COPY.dryText };
 }
 
