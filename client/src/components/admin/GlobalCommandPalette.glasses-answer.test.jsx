@@ -63,7 +63,7 @@ it('works again for the next notification while the same page is open', async ()
 it('nothing to show any more: says so', async () => {
   last = null;
   open('/admin/schedule?ask=latest');
-  expect(await screen.findByText(/not available any more/)).toBeInTheDocument();
+  expect(await screen.findByText('That answer is gone. Ask again here.')).toBeInTheDocument();
 });
 
 it('the restock page keeps its own ?ask=', async () => {

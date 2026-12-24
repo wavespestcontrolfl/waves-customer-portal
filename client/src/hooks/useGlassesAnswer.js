@@ -3,8 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { adminFetch } from '../lib/adminFetch';
 
 /**
- * A tap on "Your answer from the glasses is ready." opens ?ask=latest (server glasses-commands.js, tellPhone): show the
- * newest spoken command in Ask Waves, with its card. `show({ taskId, sessionId })`: a spoken command was saved in a
+ * A tap on "Your answer is ready." opens ?ask=latest (server glasses-commands.js, tellPhone): show the
+ * newest spoken command in Ask Waves, with its card. `show({ taskId, sessionId })`, or `show(null, running)`: a spoken command was saved in a
  * session of its own, so it is read with that one. The mark leaves the address first, because the box starts clean
  * whenever the address changes.
  */
@@ -26,7 +26,7 @@ export default function useGlassesAnswer(show) {
     wanted.current = false;
     adminFetch('/admin/glasses/last')
       .then((response) => (response.ok ? response.json() : {}))
-      .then(({ last }) => showRef.current(last || null))
+      .then(({ last, running }) => showRef.current(last || null, running === true))
       .catch(() => showRef.current(null));
   }, [location.pathname, location.search, location.hash, navigate]);
 }

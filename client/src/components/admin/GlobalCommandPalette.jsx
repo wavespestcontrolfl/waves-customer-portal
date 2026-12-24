@@ -862,9 +862,9 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     }
   };
 
-  useGlassesAnswer((last) => {
+  useGlassesAnswer((last, running) => {
     setPanelOpen(true);
-    if (!last) { setResponse("The answer from the glasses is not available any more. Ask again here."); return; }
+    if (!last) { setResponse(running ? "Waves is still working on it." : "That answer is gone. Ask again here."); return; }
     taskSessionsRef.current[last.taskId] = last.sessionId;
     void refreshTask(last.taskId);
   });
