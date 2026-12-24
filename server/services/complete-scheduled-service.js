@@ -9531,9 +9531,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
           }
         }
 
-        // The traps a setup visit puts out have no product line (trap-stock-usage.js), so they come off stock here.
-        inventoryDeductions.push(...await require('./trap-stock-usage').takeSetupTraps(trx, {
-          isIncompleteVisit, visitPerformed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+        // The traps a visit puts out or brings back have no product line (trap-stock-usage.js), so stock moves here.
+        inventoryDeductions.push(...await require('./trap-stock-usage').moveVisitTraps(trx, {
+          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
           deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
         }));
 
