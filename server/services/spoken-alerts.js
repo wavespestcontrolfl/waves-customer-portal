@@ -218,14 +218,17 @@ async function openReports(mine, current, names) {
 }
 
 // What needs no saying. Speech off: what a dry run already counted. Speech on: what the phone reported as heard, and
-// what is on its way to the phone at this moment.
-async function heardIds(trx, technicianId, now, speaking) {
+// what is on its way to the phone at this moment. `firstSentIn`: the first message each id went out in.
+async function alreadySaid(trx, technicianId, now, speaking) {
   const rows = await trx('spoken_alerts').where({ technician_id: technicianId })
-    .where('created_at', '>=', dayStart(now)).select('items', 'outcome', 'heard', 'expires_at');
+    .where('created_at', '>=', dayStart(now)).orderBy('created_at', 'desc').select('id', 'items', 'outcome', 'heard', 'sent_at', 'expires_at');
   const idsOf = (row) => row.items.map((item) => item.id);
-  if (!speaking) return new Set(rows.filter((row) => row.outcome === 'dry_run').flatMap(idsOf));
+  if (!speaking) return { heard: new Set(rows.filter((row) => row.outcome === 'dry_run').flatMap(idsOf)), firstSentIn: new Map() };
   const onItsWay = (row) => ['sending', 'sent'].includes(row.outcome) && new Date(row.expires_at) > now;
-  return new Set(rows.flatMap((row) => row.heard || (onItsWay(row) ? idsOf(row) : [])));
+  return {
+    heard: new Set(rows.flatMap((row) => row.heard || (onItsWay(row) ? idsOf(row) : []))),
+    firstSentIn: new Map(rows.filter((row) => row.sent_at).flatMap((row) => idsOf(row).map((id) => [id, row.id]))),
+  };
 }
 
 const writeRow = (conn, row) => conn('spoken_alerts')
@@ -236,13 +239,14 @@ const writeRow = (conn, row) => conn('spoken_alerts')
   })
   .onConflict('dedupe_key').ignore().returning('id');
 
-// Read again right before the push: his truck has not started since, every customer in the message is still on his route,
+// Read again right before the push: it is still the same truck and it has not started since, every customer in the message is still on his route,
 // and a note about a house, a report or the stop itself belongs to that very visit, still his and still open. Otherwise
 // nothing goes out.
-async function stillTrue({ technician_id: technicianId, scheduled_service_id: here }, items, { atStop, offAtMs = 0 }, now) {
+async function stillTrue({ technician_id: technicianId, scheduled_service_id: here }, items, { imei, atStop, offAtMs }, now) {
   const truck = await db('technicians').where({ id: technicianId }).first('bouncie_imei');
-  const engine = truck?.bouncie_imei ? await engineState(truck.bouncie_imei, now) : null;
-  if (!truck?.bouncie_imei || (engine?.on && engine.atMs >= offAtMs)) return false;
+  const engine = await engineState(imei, now);
+  // An engine off is its own proof of the stop; a text or a call needs a known state.
+  if (truck?.bouncie_imei !== imei || (engine ? engine.on && !(engine.atMs < offAtMs) : !offAtMs)) return false;
   const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
   const isOpen = (id, customer) => mine.some((visit) => visit.id === id && visit.customer_id === customer && visit.status !== 'completed');
   if (atStop && !mine.some((visit) => visit.id === here && visit.status !== 'completed')) return false;
@@ -255,12 +259,12 @@ async function stillTrue({ technician_id: technicianId, scheduled_service_id: he
 
 // A text and an engine off can decide at the same moment. What he already heard is read and the row is written under
 // one lock per technician, so one text is never announced by both. The push goes out after the lock is gone.
-async function writeUnheard({ speech, ...row }, now) {
+async function writeUnheard({ speech, ...row }, now, clock) {
   const phones = speech && row.outcome === 'dry_run' ? await spokenPush.speakingPhones(row.technician_id) : [];
   const message = await db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`spoken-alerts:${row.technician_id}`]);
-    const heard = await heardIds(trx, row.technician_id, now, phones.length > 0);
-    const { sentences, items, dropped } = composeMessage(row.items.filter((item) => !heard.has(item.id)));
+    const { heard, firstSentIn } = await alreadySaid(trx, row.technician_id, now, phones.length > 0);
+    const { sentences, items, dropped } = composeMessage(row.items.filter((item) => !heard.has(item.id)).map((item) => ({ ...item, sentIn: firstSentIn.get(item.id) })));
     if (!items.length) {
       if (row.kind === 'parked') await writeRow(trx, { ...row, items, outcome: 'nothing_to_say' });
       return null;
@@ -269,7 +273,9 @@ async function writeUnheard({ speech, ...row }, now) {
     const [written] = await writeRow(trx, { ...row, items, dropped, ...sending });
     return written && { id: written.id, sentences, items };
   });
-  if (message && phones.length) await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillTrue: () => stillTrue(row, message.items, speech, now) });
+  if (!message || !phones.length) return;
+  const isStillTrue = async () => await stillTrue(row, message.items, speech, now) && clock() <= speech.validUntilMs;
+  await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillTrue });
 }
 
 const customersOf = (visits) => new Set(visits.map((visit) => visit.customer_id));
@@ -294,7 +300,7 @@ async function decideNow(entry, route, now) {
   return {
     ...row, items: [named(entry, namesOn(route))], engine_event_at: new Date(engine.atMs),
     outcome: now.getTime() > validUntilMs ? 'expired' : 'dry_run',
-    speech: engine.verified ? { validUntilMs, atStop: false } : null,
+    speech: engine.verified ? { imei: tech.bouncie_imei, validUntilMs, atStop: false } : null,
   };
 }
 
@@ -347,7 +353,7 @@ async function decideParked(tech, { endedMs: statedMs, point, verified }, now) {
   // Seen at that house, the phone may trust the truck for the first seconds. Anywhere else it asks its own sensor.
   const atStop = Boolean(current) && isFresh(point) && metersFrom(current, point) !== null;
   const validUntilMs = endedMs + VALID_MS;
-  const row = { scheduled_service_id: current?.id || null, items, speech: verified ? { validUntilMs, atStop, offAtMs: endedMs } : null };
+  const row = { scheduled_service_id: current?.id || null, items, speech: verified ? { imei: tech.bouncie_imei, validUntilMs, atStop, offAtMs: endedMs } : null };
   if (!items.length) return { ...row, outcome: 'nothing_to_say' };
   // Too late, or he already drove off: these items stay unheard for the next engine off.
   const engine = await engineState(tech.bouncie_imei, now);
@@ -358,11 +364,12 @@ async function decideParked(tech, { endedMs: statedMs, point, verified }, now) {
 // `speech` is null when nobody proved that the event came from the truck: such a decision is written down, never sent.
 // Only the error's code or class is logged: a database error's message can hold the statement and its values.
 async function record(base, now, decide) {
+  const startedAt = Date.now();
   try {
     const decision = await decide();
     if (!decision) return;
     const { speech, ...row } = { ...base, ...decision };
-    await (row.items?.length ? writeUnheard({ ...row, speech }, now) : writeRow(db, row));
+    await (row.items?.length ? writeUnheard({ ...row, speech }, now, () => now.getTime() + Date.now() - startedAt) : writeRow(db, row));
   } catch (err) {
     logger.warn(`[spoken-alerts] ${base.kind} decision failed (${err.code || err.name || 'error'})`);
     await writeRow(db, { ...base, outcome: 'error' }).catch(() => {});

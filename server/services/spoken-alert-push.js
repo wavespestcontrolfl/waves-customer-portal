@@ -48,9 +48,9 @@ async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUnt
     },
   };
   const decided = () => db('spoken_alerts').where({ id, outcome: 'sending' });
-  // No longer true: it never counts as sent, so his list does not name the customer.
-  if (!await isStillTrue().catch(() => false)) return void await decided().update({ outcome: 'not_sent', sent_at: null });
   const phones = await speakingPhones(technicianId);
+  // No longer true, or too late: it never counts as sent, so his list does not name the customer.
+  if (!await isStillTrue().catch(() => false)) return void await decided().update({ outcome: 'not_sent', sent_at: null });
   const results = await Promise.all(phones.map((phone) => push.sendToPhone(phone, notification)));
   // A receipt that came first stands.
   await decided().update({ outcome: results.some((result) => result.sent) ? 'sent' : 'not_sent' });

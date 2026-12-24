@@ -68,11 +68,12 @@ const SENTENCE = {
 
 // In the order given; the texts of one person, and their calls, share the first one's place. A group holds only what
 // pressing twice can read out in full, so no text counts as heard with its words left out. A new text only joins that
-// person's latest group: a correction is never read before what it corrects.
+// person's latest group: a correction is never read before what it corrects. Nor one that was sent before (`sentIn`): the
+// phone knows whether it said that one, and skips it whole.
 function groupItems(items) {
   const groups = [];
   const latest = new Map();
-  const hasRoom = (group, item) => group.length < GROUP_MAX_ITEMS && Boolean(group[0].private) === Boolean(item.private)
+  const hasRoom = (group, item) => group.length < GROUP_MAX_ITEMS && group[0].sentIn === item.sentIn && Boolean(group[0].private) === Boolean(item.private)
     && !(item.body && wholeOf([...group, item]).length > MORE_MAX_CHARS);
   for (const item of items) {
     const kind = kindOf(item);

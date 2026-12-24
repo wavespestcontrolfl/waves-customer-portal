@@ -581,6 +581,8 @@ describeDb('spoken alerts dry run', () => {
       ['moved to somebody else', (visit, other) => trx('scheduled_services').where({ id: visit }).update({ technician_id: other.id })],
       ['left behind, the truck drives again', () => logTrip('trip-start', -2, 'trip-9')],
       ['cancelled', (visit) => trx('scheduled_services').where({ id: visit }).update({ status: 'cancelled' })],
+      ['given another truck', () => trx('technicians').where({ id: tech.id }).update({ bouncie_imei: 'IMEI-new' })],
+      ['waiting too long', () => jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 90000)],
     ])('the visit was %s between the decision and the send: nothing goes out, and the row says so', async (_, change) => {
       const customer = await addCustomer('+12025550101');
       const visit = await addVisit(customer);
@@ -591,7 +593,7 @@ describeDb('spoken alerts dry run', () => {
       const real = spokenPush.sendSpoken;
       const send = jest.spyOn(spokenPush, 'sendSpoken');
       send.mockImplementation(async (...args) => { await change(visit, other); return real(...args); });
-      try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); }
+      try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); if (jest.isMockFunction(Date.now)) Date.now.mockRestore(); }
       expect(apns.send).not.toHaveBeenCalled();
       expect(await rows()).toMatchObject([{ outcome: 'not_sent', sent_at: null }]);
       expect((await spokenPush.speechSettings(tech.id)).today).toEqual([]);
@@ -777,6 +779,19 @@ describeDb('spoken alerts dry run', () => {
       expect(await byTrip('trip-3')).toMatchObject({ outcome: 'spoken', heard: [id], spoken_at: at(42), app_started: true });
       expect(await off(400, 'trip-5')).toMatchObject({ outcome: 'nothing_to_say' });
       expect(apns.send).toHaveBeenCalledTimes(3);
+    });
+
+    test('no receipt yet, and she texts again: the first text stays by itself, so the phone can skip it', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const first = await addText(customer, 'The gate is open', { seconds: -400 });
+      await engineOff(await logTrip('trip-end', -300, 'trip-1'), at(-295));
+      const second = await addText(customer, 'The dog is out', { seconds: -100 });
+      const third = await addText(customer, 'And the cat', { seconds: -90 });
+      await engineOff(await logTrip('trip-end', -5, 'trip-2'));
+      expect(pushes().map(({ speak }) => speak.items.map((item) => item.ids))).toEqual([[[`text:${first}`]], [[`text:${first}`], [`text:${second}`, `text:${third}`]]]);
     });
 
     test('a list of receipts the page may not count as saved is refused whole', async () => {
