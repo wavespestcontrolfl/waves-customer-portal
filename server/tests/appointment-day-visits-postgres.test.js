@@ -157,8 +157,12 @@ postgres('the appointment page lists a customer\'s day', () => {
   test('a rental with the home\'s street and unit in another city is still a rental', async () => {
     const c = await makeCustomer();
     await mockPg('customer_properties').where({ id: c.props[1] }).update({ address_line1: '1 Example Court', city: 'Venice', zip: '34285' });
-    const [a] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { service_type: 'Lawn Care', service_address_line1: null })];
-    expect((await dayVisitsField(a, await keyOf(a))).lawnPrep).toBeUndefined();
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { service_type: 'Lawn Care', service_address_line1: null })];
+    const key = await keyOf(a);
+    expect((await dayVisitsField(a, key)).lawnPrep).toBeUndefined();
+    // A stamp with the street alone says no city either: its property does.
+    await mockPg('scheduled_services').where({ id: b.id }).update({ service_address_line1: '1 Example Court' });
+    expect((await dayVisitsField(a, key)).lawnPrep).toBeUndefined();
   });
 
   test('the address is where the technician goes: the visit\'s own stamp before its property', async () => {
