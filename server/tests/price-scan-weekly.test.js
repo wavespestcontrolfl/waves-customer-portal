@@ -329,6 +329,13 @@ describe('fetch-failure classification', () => {
   });
 });
 
+test('the Monday run checks ten products, and all of them on the first Monday of the month (Eastern time)', () => {
+  const { mondayLimit } = require('../services/price-scan/weekly-scan');
+  expect(mondayLimit(new Date('2027-01-04T11:00:00Z'))).toBe(25);
+  expect(mondayLimit(new Date('2027-01-11T11:00:00Z'))).toBe(10);
+  expect(mondayLimit(new Date('2027-02-01T03:00:00Z'))).toBe(10); // still January 31 here
+});
+
 describe('the Monday note', () => {
   const product = { id: '1', name: 'A' };
   const specs = [{ product, vendors: VENDORS, spend: 5000 }];

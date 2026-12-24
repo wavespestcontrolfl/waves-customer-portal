@@ -36,6 +36,13 @@ function realPackSize(v) {
 // How many top-spend products to scan per run. Kept modest — each product is scraped
 // across every scrapable vendor, so this bounds total live page loads.
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
+const WEEKLY_LIMIT = 10;
+
+// The Monday run checks the ten products we spend most on. The first Monday of the month it checks them all.
+function mondayLimit(now = new Date()) {
+  const dayOfMonth = Number(etDateString(now).slice(8));
+  return dayOfMonth <= 7 ? DEFAULT_LIMIT : Math.min(WEEKLY_LIMIT, DEFAULT_LIMIT);
+}
 
 // The spend a product ranks on: the material cost job costing booked for it over the last
 // 12 months (owner 2026-11-20, *scan*). It replaced the hand-typed
@@ -565,6 +572,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
 
 module.exports = {
   runWeeklyScan,
+  mondayLimit,
   selectScanProducts,
   assembleScanSpecs,
   toScanSpec,
