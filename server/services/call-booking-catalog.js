@@ -1762,7 +1762,7 @@ function followUpProbeEnd(windowStart, windowEnd, estimatedDurationMinutes) {
 //
 // options.holdOfficeHour (a night tool's move): a child in an hour the office gave two customers keeps its date and is
 // reported (reason 'office_hour'). Its own days are locked too, so the hour cannot change before the commit.
-async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate, toDate, occupancyHeld = false, plan = null, report = null, shiftLive = false, holdOfficeHour = false, noticeActorId = null, suppressTechNotice = false }) {
+async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate, toDate, occupancyHeld = false, plan = null, report = null, shiftLive = false, holdOfficeHour, noticeActorId = null, suppressTechNotice = false }) {
   const fromStr = callBookingDateOnly(fromDate);
   const toStr = callBookingDateOnly(toDate);
   if (!parentServiceId || !fromStr || !toStr || fromStr === toStr) return 0;
@@ -1798,7 +1798,6 @@ async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate
     // concurrent window/tech edit between here and the UPDATE misses
     // instead of moving an unprobed block.
     const lockedById = new Map((await planCallFollowUpShift({ conn: trx, parentServiceId, fromDate, toDate })).map((k) => [String(k.id), k]));
-    let shifted = 0;
     const skipped = [];
     const shiftedRows = [];
     // A child that appeared AFTER the plan (a call-recording reprocess
@@ -1869,7 +1868,6 @@ async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate
           updated_at: trx.fn.now(),
         });
       if (Number(wrote) === 1) {
-        shifted += 1;
         // The window the visit keeps, read once: for the caller's report and for its technician's notice.
         const keptWindow = { windowStart: k.window_start || null, windowEnd: k.window_end || null };
         shiftedRows.push({ id: k.id, previousDate: k.day, date: k.new_day, ...keptWindow });
@@ -1912,7 +1910,7 @@ async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate
         }
       }
     }
-    return shifted;
+    return shiftedRows.length;
   };
   const shiftedCount = await (conn.isTransaction ? run(conn) : conn.transaction(run));
   // Tech-facing move cards for the children that moved with the parent
