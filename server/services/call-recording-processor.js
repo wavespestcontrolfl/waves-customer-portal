@@ -22733,7 +22733,7 @@ const CallRecordingProcessor = {
                     },
                   });
                   primaryRow = await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped });
-                  primaryRow = await addRenterNoteToVisit(trx, primaryRow, { renterBooking: v2RenterBooking, skip: primaryRowSkipped });
+                  primaryRow = await addRenterNoteToVisit(trx, primaryRow, { renterBooking: v2RenterBooking, callId: call.id, skip: primaryRowSkipped });
                   if (!primaryRowSkipped && (!isFreeReServiceBookingRow(primaryRow) || callQuotePromised)) {
                     await convertCallLeadOnPhoneBooking(trx, {
                       leadId,
@@ -22988,7 +22988,7 @@ const CallRecordingProcessor = {
                   // unheld to a caller who just disclaimed their ANI. Same trx
                   // as the attach update, so it commits or rolls back with it.
                   await stampCallbackNumberHoldForCall();
-                  const primaryRow = await addRenterNoteToVisit(trx, stamped, { renterBooking: v2RenterBooking });
+                  const primaryRow = await addRenterNoteToVisit(trx, stamped, { renterBooking: v2RenterBooking, callId: call.id });
                   // The deal still closed — same idempotent, ownership-guarded
                   // conversion as the reuse path above, same re-service
                   // exception ($0 callback, not a sale — judged from the
@@ -23757,7 +23757,7 @@ const CallRecordingProcessor = {
                   await stampCallbackNumberHoldForCall();
                   await commitBillingHoldInTrx(existingByKey);
                   const notedByKey = await appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped });
-                  return addRenterNoteToVisit(trx, notedByKey, { renterBooking: v2RenterBooking, skip: existingByKeySkipped });
+                  return addRenterNoteToVisit(trx, notedByKey, { renterBooking: v2RenterBooking, callId: call.id, skip: existingByKeySkipped });
                 }
                 throw new Error('Idempotency conflict but no existing row found by key — unexpected state');
               }).catch(heldResult);

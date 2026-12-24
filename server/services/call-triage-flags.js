@@ -8,7 +8,7 @@ const { sharedAddressResolverLive } = require('../config/feature-gates');
 const { parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, normalizeStreetLine, normalizeState, normalizeUnitLine, unitLineValueKey, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../utils/address-normalizer');
 const { isAuthorizedRodentInspectionArrangerBooking } = require('./call-realtor-buyer');
 const { detectAiCallerRelay } = require('./call-ai-caller');
-const { renterAgreedTimeWithStaff } = require('./call-renter-booking');
+const { renterAgreedTimeWithStaff, renterApprovalOpen } = require('./call-renter-booking');
 
 // Owner ruling 2026-09-30: DeSoto County (Arcadia) is NOT served; owner ruling
 // 2026-10-22: the city of Punta Gorda (inside Charlotte County) is NOT served, and
@@ -2986,7 +2986,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // office still gets the advisory card. Live miss (2026-09-23 audit): a
     // confirmed $100 commercial booking fell to the lead-response flow.
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if ((f === 'caller_not_authorized' && !isAiCallerRelayOpts(extraction, opts)) || f === 'commercial_requires_quote') { failedOpenFlags.push(f); return false; }
+      if ((f === 'caller_not_authorized' && !isAiCallerRelayOpts(extraction, opts) && !renterApprovalOpen(extraction, opts.transcript)) || f === 'commercial_requires_quote') { failedOpenFlags.push(f); return false; }
       return true;
     });
   }

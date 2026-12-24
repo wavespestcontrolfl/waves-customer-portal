@@ -59,6 +59,8 @@ describe('what still holds', () => {
     ['only requested', { status: 'requested', confirmed_start_at: null }],
     ['confirmed with no start', { confirmed_start_at: null }],
     ['the renter did not accept the time', { caller_accepted_slot: null }],
+    ['staff did not commit', { agent_committed_booking: false }],
+    ['staff were still checking', { definite_commitment: false }],
   ])('%s', (_name, scheduling) => expectHeld(route(renter({ scheduling }))));
 
   test.each([
@@ -82,6 +84,12 @@ describe('what still holds', () => {
     'My landlord said no to that.',
     'The property manager hasn\u2019t approved it yet.',
     'I have to get approval.',
+    'My landlord has to approve it first.',
+    'They need to okay it before anyone comes.',
+    'We can do it once the property manager says yes.',
+    'I am waiting on my landlord.',
+    'I don\u2019t have permission yet.',
+    'I didn\u2019t get approval from them.',
   ])('approval owed or refused: %s', (words) => {
     expect(approvalWithheld(`Agent: Hi.\nCaller: ${words}`)).toBe(true);
     expectHeld(route(renter(), { transcript: `${TALK}\nCaller: ${words}` }));
@@ -92,10 +100,55 @@ describe('what still holds', () => {
     'I texted the landlord and he never had a problem.',
     'I will email the landlord the bill.',
     'We read the lease and we are responsible for pest control.',
+    'I do not need approval.',
+    'They should be okay with five.',
+    'I don\u2019t need to ask my landlord.',
+    'I don\u2019t have to get permission for this.',
+    'My landlord doesn\u2019t have to approve it.',
+    'After my landlord approved it I called you.',
+    'The landlord said no problem, go ahead.',
   ])('ordinary renter talk is not a refusal: %s', (words) => expect(approvalWithheld(`Caller: ${words}`)).toBe(false));
 
   test('staff wording is not the renter wording', () => {
     expect(approvalWithheld('Agent: Do you need to ask your landlord?\nCaller: No, they said I could call.')).toBe(false);
+  });
+
+  test.each([
+    'Agent: My landlord said no.',
+    'Agent: I need to ask my landlord first.',
+    'Speaker 2: The property manager won\u2019t allow it.',
+  ])('swapped or missing speaker labels do not hide it: %s', (line) => {
+    expectHeld(route(renter(), { transcript: `${TALK}\n${line}` }));
+  });
+
+  test.each([
+    'Agent: I will call the property manager when we get there.',
+    'Agent: Did your landlord say no?',
+  ])('staff talk that settles nothing does not hold it: %s', (line) => {
+    expect(route(renter(), { transcript: `${TALK}\n${line}` })).toMatchObject({ allowed: true, renterBooking: true });
+  });
+
+  describe('a grounded staff commitment (the older path that also clears caller_not_authorized)', () => {
+    const COMMIT = 'We will see you Thursday, December 24 at 5 PM.';
+    const committed = (relationship = 'tenant') => renter({
+      caller: { relationship_to_property: relationship },
+      scheduling: { agent_committed_booking: true },
+      evidence: [{ field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: COMMIT }],
+    });
+    // Nothing but a sign-off may follow the commitment, so the renter's words come first.
+    const talk = (words) => `Agent: Waves, this is Sam.\nCaller: ${words}\nAgent: ${COMMIT}\nCaller: Thank you.`;
+    const commitRoute = (extraction, words) => route(extraction, {
+      agentCommitFailOpen: true, transcriptLabelsTrusted: true, callStartedAt: '2026-12-22T15:00:00-05:00', transcript: talk(words),
+    });
+    test('books a renter with nothing outstanding, with the note', () => {
+      expect(commitRoute(committed(), 'There is a dead animal smell.')).toMatchObject({ allowed: true, renterBooking: true });
+    });
+    test('does not overrule a landlord who said no', () => expectHeld(commitRoute(committed(), 'My landlord said no.')));
+    test('is unchanged for every other caller', () => {
+      const r = commitRoute(committed('real_estate_agent'), 'My landlord said no.');
+      expect(r.allowed).toBe(true);
+      expect(r.renterBooking).toBeUndefined();
+    });
   });
 
   test('every other brake: bad address, off-hour start, do not contact', () => {
@@ -125,7 +178,27 @@ describe('staffOnCall', () => {
 });
 
 describe('the job-card note', () => {
-  const trxFor = (sent) => () => ({ where: () => ({ update: (patch) => { sent.push(patch); return { returning: async () => [{ id: 'v1', ...patch }] }; } }) });
+  // One stored visit; the write is applied to what is stored then, as Postgres would.
+  const store = (stored) => {
+    const writes = [];
+    const trx = () => {
+      let open = true;
+      const q = {
+        where: () => q,
+        whereNotIn: (col, list) => { open = open && !list.includes(stored[col]); return q; },
+        whereRaw: (_sql, [note]) => { open = open && !String(stored.notes || '').includes(note); return q; },
+        update: ({ notes }) => {
+          if (open) { writes.push(notes.sql); stored.notes = [notes.bindings[0], stored.notes].filter(Boolean).join(' '); }
+          return { returning: async () => (open ? [{ ...stored }] : []) };
+        },
+      };
+      return q;
+    };
+    trx.raw = (sql, bindings) => ({ sql, bindings });
+    return { trx, writes, stored };
+  };
+  const visit = (over = {}) => ({ id: 'v1', status: 'confirmed', source_call_log_id: 'c1', notes: 'Gate on the left.', ...over });
+  const booking = { renterBooking: true, callId: 'c1' };
 
   test('only a renter booking gets it', () => {
     expect(renterVisitNote(true)).toBe('Call the property manager from the site before starting: confirm approval, the price and who gets the bill.');
@@ -133,19 +206,36 @@ describe('the job-card note', () => {
   });
 
   test('an existing visit gets it once, ahead of its own notes', async () => {
-    const sent = [];
-    const row = await addRenterNoteToVisit(trxFor(sent), { id: 'v1', notes: 'Gate on the left.' }, { renterBooking: true });
+    const db = store(visit());
+    const row = await addRenterNoteToVisit(db.trx, visit(), booking);
     expect(row.notes).toBe(`${RENTER_VISIT_NOTE} Gate on the left.`);
-    expect(await addRenterNoteToVisit(trxFor(sent), row, { renterBooking: true })).toBe(row);
-    expect(sent).toHaveLength(1);
+    await addRenterNoteToVisit(db.trx, row, booking);
+    expect(db.stored.notes).toBe(`${RENTER_VISIT_NOTE} Gate on the left.`);
+    expect(db.writes).toHaveLength(1);
   });
 
-  test('no write for another caller or a skipped visit', async () => {
-    const sent = [];
-    const row = { id: 'v1', notes: 'x' };
-    expect(await addRenterNoteToVisit(trxFor(sent), row, { renterBooking: false })).toBe(row);
-    expect(await addRenterNoteToVisit(trxFor(sent), row, { renterBooking: true, skip: true })).toBe(row);
-    expect(sent).toHaveLength(0);
+  test('a note staff saved after the visit was read is kept', async () => {
+    const db = store(visit({ notes: 'Gate on the left. Dog in yard.' }));
+    await addRenterNoteToVisit(db.trx, visit(), booking);
+    expect(db.stored.notes).toBe(`${RENTER_VISIT_NOTE} Gate on the left. Dog in yard.`);
+    expect(db.writes[0]).toContain('|| notes');
+  });
+
+  test.each([
+    ['another caller', visit(), { renterBooking: false }],
+    ['a skipped visit', visit(), { ...booking, skip: true }],
+    ['a completed visit', visit({ status: 'completed' }), booking],
+    ['a visit another call booked', visit({ source_call_log_id: 'c2' }), booking],
+  ])('no write for %s', async (_name, row, opts) => {
+    const db = store({ ...row });
+    expect(await addRenterNoteToVisit(db.trx, row, opts)).toBe(row);
+    expect(db.writes).toHaveLength(0);
+  });
+
+  test('no write when the visit was completed after it was read', async () => {
+    const db = store(visit({ status: 'completed' }));
+    await addRenterNoteToVisit(db.trx, visit(), booking);
+    expect(db.writes).toHaveLength(0);
   });
 
   test('the office card says the call is not held', () => {
@@ -170,6 +260,10 @@ describe('processor wiring', () => {
     expect(count('await addRenterNoteToVisit(trx, primaryRow, {')).toBe(1);
     expect(count('await addRenterNoteToVisit(trx, stamped, {')).toBe(1);
     expect(count('return addRenterNoteToVisit(trx, notedByKey, {')).toBe(1);
+  });
+  test('every existing-visit write names its call', () => {
+    expect(source.match(/addRenterNoteToVisit\(trx, [^)]*\)/g)).toHaveLength(3);
+    for (const call of source.match(/addRenterNoteToVisit\(trx, [^)]*\)/g)) expect(call).toContain('callId: call.id');
   });
   test('the contract is versioned', () => {
     expect(V2_DECISION_VERSIONS.indexOf('v2-1.55.0')).toBe(V2_DECISION_VERSIONS.indexOf('v2-1.54.0') + 1);
