@@ -128,7 +128,7 @@ Avoid negative margins and page-specific viewport-width calculations unless the 
 
 - Use `components/ui` inside `UiSurface` with `comfortable` density by default. Use `touch` for field work. The catalog at `/admin/_design-system` shows the primitives.
 - Apply `admin-waves.css` and `admin-dark.css` through the shared shell. Use semantic `--surface-*`, `--border-*`, `--text-*` and `--waves-*` variables, including in overlays. Theme custom portals explicitly. Tailwind `darkMode: false` disables `dark:` utilities. Use `data-admin-theme="dark"`.
-- Use Waves blues for navigation, selection and progress. Use gold (`--waves-gold`, #FFD700) with navy (`--waves-gold-ink`, #04395E) for actions. Reserve alert red for warnings, errors and status. Use `currentColor` or theme variables in SVGs.
+- Use Waves blues for navigation, selection and progress. Use gold (`--waves-gold`, #FFD700) with navy (`--waves-gold-ink`, #04395E) for actions. Reserve alert red for warnings, errors and status. On a card, a warning is red words on the plain background, never a yellow or amber one: yellow is for buttons (owner 2026-12-24). Use `currentColor` or theme variables in SVGs.
 - Use 14px corners on shared cards and panels. Let each shared control own its radius and focus ring. Avoid page-specific overrides, hardcoded light backgrounds and decorative borders or shadows.
 - Keep Customers health, tier and stage indicators, Autopilot green, Schedule route colors and the Messages unread badge.
 

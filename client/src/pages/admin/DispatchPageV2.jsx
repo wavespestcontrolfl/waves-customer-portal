@@ -90,7 +90,7 @@ import RouteFocus, { PendingDayControls, selectRouteFocus } from "../../componen
 import BetweenStops from "../../components/schedule/BetweenStops";
 import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import { TapPaidReviewCode } from "../../components/tech/VisitReviewCode";
-import QuickActionMenu from "../../components/schedule/QuickActionMenu";
+import StopMenu from "../../components/schedule/StopMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
 import OrderCart from "../../components/schedule/OrderCart";
@@ -2928,7 +2928,7 @@ export default function DispatchPageV2({
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
       />
-      <QuickActionMenu
+      <StopMenu staffId={fastCompleteOperatorId}
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay, routeFocus, services, date, stopMenuService, technicians, office: isAdminRole,
           onProtocol: setProtocolService, onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}
