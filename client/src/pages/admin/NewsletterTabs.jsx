@@ -1161,7 +1161,8 @@ const SOURCE_WORDS = {
 };
 const sourceWord = (source) => SOURCE_WORDS[source] || String(source || "").replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-// One subscriber: the address, a mark for a state that needs a look or for a customer, then who, from where and since when (Eastern).
+// One subscriber: the address, a mark only for a state that needs a look, then who, from where and since when (Eastern).
+// Most active subscribers are customers, so that is not marked.
 // Nothing is cut short: a long address or name wraps, and on a phone Unsubscribe sits under the text, not beside it.
 function SubscriberRow({ subscriber: s, onUnsubscribe }) {
   const name = `${s.first_name || ""} ${s.last_name || ""}`.trim();
@@ -1174,7 +1175,6 @@ function SubscriberRow({ subscriber: s, onUnsubscribe }) {
           {s.status === "unsubscribed" && <Badge tone="neutral">Unsubscribed</Badge>}
           {s.status === "pending" && <Badge tone="neutral">Pending</Badge>}
           {s.bounce_count > 0 && <Badge tone="alert">{plural(s.bounce_count, "bounce")}</Badge>}
-          {s.customer_id && <Badge tone="neutral">Customer</Badge>}
         </div>
         <div className="text-ui-body text-ink-tertiary">
           {[name, sourceWord(s.source), joined].filter(Boolean).join(" · ")}

@@ -401,7 +401,9 @@ describe('Newsletter subscriber list reads', () => {
     expect(within(blake).queryByRole('button')).not.toBeInTheDocument();
 
     const casey = await row('casey@example.invalid');
-    ['Pending', '2 bounces', 'Customer', 'New source word · Jan 2, 2030'].forEach((text) => expect(casey).toHaveTextContent(text));
+    ['Pending', '2 bounces', 'New source word · Jan 2, 2030'].forEach((text) => expect(casey).toHaveTextContent(text));
+    // Most active subscribers are customers: that is not a mark.
+    expect(casey).not.toHaveTextContent('Customer');
     expect(within(casey).queryByRole('button')).not.toBeInTheDocument();
     // The stored words and the old labels are not printed.
     expect(document.body).not.toHaveTextContent(/astro-website|beehiiv_migration|new_source_word|Source:|Joined/);
