@@ -191,7 +191,7 @@ function LabelSheet({ email, labels, onClose, onPick }) {
     <SheetBody className="space-y-4">
       <Button className="w-full" onClick={() => onPick()}>Let AI choose</Button>
       {labels.length > 0 && <div role="group" aria-label="Labels" className="grid grid-cols-2 gap-2">
-        {labels.map((label) => <Button key={label} variant="secondary" aria-pressed={label === email.classification} onClick={() => onPick(label)}>{CATEGORY_LABELS[label] || label}</Button>)}
+        {labels.map((label) => <Button key={label} aria-pressed={label === email.classification} onClick={() => onPick(label)}>{CATEGORY_LABELS[label] || label}</Button>)}
       </div>}
     </SheetBody>
   </Sheet>;

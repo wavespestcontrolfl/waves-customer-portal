@@ -41,7 +41,6 @@ const STILL_BESIDE = [
   "components/dashboard/AiChartsPanel.jsx",
   "components/tech/FastCompleteParts.jsx",
   "components/tech/TechIntelligenceBar.jsx",
-  "pages/admin/email/MessageEditor.jsx",
 ];
 
 describe("DictationButton data-own-mic coverage guard", () => {
