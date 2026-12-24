@@ -6095,7 +6095,9 @@ a row that is live for the customer and was reopened before
 serves it in full. A live row that was never reopened, or that a fixed date or
 the pricing verdict now refuses, stays the generic 404. A hold, fixed date, pricing refusal or call-side block (all judged again on the
 locked row, the call as if the row were open, since some verdicts spare an
-expired one), a staff resend in flight (a `sending` claim under 15 minutes old), or a row that was accepted, declined, archived or unpublished
+expired one), a staff resend in flight on an expired row (a `sending` claim under 15 minutes
+old; a row reopened before and still open answers the 200 with its date, resend
+or not), or a row that was accepted, declined, archived or unpublished
 since the preflight, is the generic 404; any other failure is a 500 and
 the card says to call. `extension_auto_granted_at` is when the estimate was
 last reopened (the returning-visitor strip reads it) and limits nothing;

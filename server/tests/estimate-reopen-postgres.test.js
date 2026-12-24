@@ -273,6 +273,14 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
     const inFlight = await seed({ status: 'sending', updated_at: new Date() });
     expect(await tap(inFlight)).toEqual({ status: 404, body: BARE });
     expect(await rowOf(inFlight)).toEqual(inFlight);
+    jest.clearAllMocks();
+    // Reopened before and still open: open is what the tap asks for, resend or not.
+    const open = await seed({ status: 'sending', updated_at: new Date(), extension_auto_granted_at: ago(DAY_MS), expires_at: new Date(Date.now() + DAY_MS) });
+    expect(await tap(open)).toEqual({
+      status: 200, body: { success: true, autoExtended: true, expiresAt: open.expires_at.toISOString(), smsSent: false, emailSent: false },
+    });
+    expect(await rowOf(open)).toEqual(open);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   describe('a quote drafted from a call', () => {
