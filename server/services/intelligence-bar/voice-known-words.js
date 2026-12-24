@@ -14,7 +14,7 @@ const MANNER = `a an the this that it its s i m we we're us me my you your he sh
 const KINDS = 'control care treatment'; // "pest control": the kind itself (pest, lawn, mosquito) must be one the model heard too
 const VISIT = 'visit appointment appt stop service job next upcoming coming booked scheduled schedule calendar books';
 const KNOWN = {
-  cancel_visit: set(`${MANNER} ${VISIT} ${KINDS} cancel canceled cancelled canceling cancelling called off take taken out remove drop scratch kill route`),
+  cancel_visit: set(`${MANNER} ${VISIT} ${KINDS} cancel canceled cancelled canceling cancelling called off take taken out remove drop scratch kill`),
   next_visit: set(`${MANNER} ${VISIT} ${KINDS} when what day date time which see seeing again back due there out find show tell am anything anywhere`),
 };
 const TOLD_WHOLE = /\bcall(?=(?: \w+){0,4} off\b)|\bnot happening\b/gi; // "call it off"; "call her" is something else

@@ -268,16 +268,34 @@ test('"next" with a long name of the service is the next one, whichever is open;
   expect((await check(words, { action: 'cancel_visit', open_record: true, service: 'quarterly pest control' }, over)).toolUse?.input.appointment_id).toBe('jane-pest');
   for (const asked of ['Jane Doe, is her appointment canceled?', "Jane Doe's visit canceled?", "Jane Doe's visit is canceled?"]) expect((await check(asked, { action: 'cancel_visit', person: 'Jane Doe' })).kind).toBe('full_bar');
   expect((await check("I need Jane Doe's visit canceled", { action: 'cancel_visit', person: 'Jane Doe' })).toolUse.input.appointment_id).toBe('jane-pest');
-  expect(await check('what time is this appointment', { action: 'next_visit', open_record: true }, over)).toMatchObject({ kind: 'full_bar', reason: 'another_question' });
+  for (const asked of ['what time is this appointment', 'what time is that appointment']) expect(await check(asked, { action: 'next_visit', open_record: true }, over)).toMatchObject({ kind: 'full_bar', reason: 'another_question' });
 });
 
 test('a name inside the message is not who gets it', async () => {
+  expect((await check('text this customer, Jane Doe is on the way', { action: 'text_customer', person: 'Jane Doe', message: 'Jane Doe is on the way' }, { screen: 'tom' })).kind).toBe('full_bar');
   for (const message of ['Jane Doe is on the way', 'is on the way']) expect(await check('text him that Jane Doe is on the way', { action: 'text_customer', person: 'Jane Doe', message }, { screen: 'tom' })).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
 });
 
 test('a time to send it is not part of the message, even when the model says so', async () => {
-  const message = "at 5 tonight that we're confirmed for tomorrow";
-  expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+  for (const message of ["at 5 tonight that we're confirmed for tomorrow", "at 5 tonight saying we're on our way"]) expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+});
+
+test('a last word the model left out is not lost', async () => {
+  const late = (message) => check("text Jane Doe we'll call you", { action: 'text_customer', person: 'Jane Doe', message });
+  expect(await late("we'll call")).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+  expect((await late("we'll call you")).toolUse.input.message).toBe("We'll call you");
+});
+
+test('off his route is not canceled', async () => {
+  for (const words of ['take Jane Doe off my route tomorrow', 'take Jane Doe off the route tomorrow', 'remove Jane Doe from my schedule tomorrow']) {
+    expect((await check(words, { action: 'cancel_visit', person: 'Jane Doe', current_day: '2026-12-22' })).kind).toBe('full_bar');
+  }
+});
+
+test('a termite inspection when he asks for the termite visit is no "none booked"', async () => {
+  const find = { ...World.find, comingVisits: async (id) => (await World.find.comingVisits(id)).map((v) => ({ ...v, service_type: 'Annual Termite Inspection' })) };
+  expect(await check("when is Jane Doe's next termite visit", { action: 'next_visit', person: 'Jane Doe', service: 'termite' }, { find })).toMatchObject({ kind: expect.stringMatching(/^(?:full_bar|answer)$/) });
+  expect((await check("when is Jane Doe's next termite visit", { action: 'next_visit', person: 'Jane Doe', service: 'termite' }, { find })).reply || '').not.toContain('has no');
 });
 
 test('the open customer lives where he says, or it is somebody else', async () => {
@@ -303,7 +321,7 @@ test('a message keeps the point of a number', async () => {
   expect((await check('text Jane Doe .5 inches of water is enough', { action: 'text_customer', person: 'Jane Doe', message: '.5 inches of water is enough' })).toolUse.input.message).toBe('.5 inches of water is enough');
 });
 
-test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes', 'pets can go outside in 30 minutes', 'the spray is pet safe once it dries', 'You can return indoors 30 minutes after treatment', "it's safe once it dries", 'the spray is EPA-approved', 'the treatment is non-toxic', "we're ten minutes out, the dog can go out in an hour"])('what the label decides goes to the usual path: %s', async (message) => {
+test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes', 'pets can go outside in 30 minutes', 'the spray is pet safe once it dries', 'You can return indoors 30 minutes after treatment', "it's safe once it dries", 'the spray is EPA-approved', 'the spray will be safe an hour out', 'the treatment is non-toxic', "we're ten minutes out, the dog can go out in an hour"])('what the label decides goes to the usual path: %s', async (message) => {
   expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'label_facts_first' });
 });
 

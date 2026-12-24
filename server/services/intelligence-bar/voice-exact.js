@@ -21,7 +21,7 @@ const AFTER_THAT = new Set('was is will would should looks look sounds works one
 // "Text her the invoice", "text Jane Doe her gate code": something to send, not the words to send.
 const A_THING = /^(?:her|his|their)\b|^(?:the|a|an|my|our)(?: \w+){1,2}$/;
 // "Ask her if the dog is inside", "when I am done", "about the invoice": told to Waves, not to the customer.
-const TOLD_TO_WAVES = /^(?:(?:ask|tell|remind|let|thank|warn|wish|give|invite|see|check|find out) (?:her|him|them|if|whether|when|what|where|which|how|about|for)|(?:something|anything)(?: \w+){0,2} (?:about|for|to|like|saying)|if|whether|about|when|once|after|before|as soon as|later|(?:at|on|in|by|around|tonight|tomorrow|today|this|next|first)(?: \w+){0,5} that)\b/;
+const TOLD_TO_WAVES = /^(?:(?:ask|tell|remind|let|thank|warn|wish|give|invite|see|check|find out) (?:her|him|them|if|whether|when|what|where|which|how|about|for)|(?:something|anything)(?: \w+){0,2} (?:about|for|to|like|saying)|if|whether|about|when|once|after|before|as soon as|later|(?:at|on|in|by|around|tonight|tomorrow|today|this|next|first)(?: \w+){0,5} (?:that|says?|saying))\b/;
 const notAMessage = (text) => A_THING.test(text) || TOLD_TO_WAVES.test(text);
 // The request has an order. "I need", "can you" stand before its verb, and after the person only these lead to a message:
 // "text Jane Doe I can be there at 3" says "I can" to the customer.
@@ -42,7 +42,7 @@ function onlyTheRequest(kind, before, names) {
   if (gap.some(({ word }, i) => word === 'please' && VERB.has(gap[i + 1]?.word))) return false;
   return gap.every(({ word }, i) => TO_THE_MESSAGE.has(word) || (i === 0 && word === 'one')); // "the Venice one"
 }
-const POLITE = new Set(['please', 'thanks', 'thank', 'you', 'okay', 'ok']);
+const POLITE = /^(?:(?:please|thanks|thank you|okay|ok)(?: |$))*$/; // a "you" alone is his: "we'll call you"
 
 // Takes "Jon Carver on River Road" off the front of the words.
 function dropNames(wanted, names) {
@@ -91,7 +91,7 @@ function saidExactly(kind, value, words, known) {
   const { end } = said[start + wanted.length - 1];
   if (/\bat one\b/i.test(`${words.slice(0, said[start].index)}|${words.slice(end)}`)) return null; // "text her at one that ...": a time, and the card sends now
   // The request comes first, or all of it comes after: "we're ten minutes out, send that as a text to Jane Doe".
-  if (!said.slice(0, start).every(isRequest) || !after.every(start ? ({ word }) => POLITE.has(word) : isRequest) || !onlyTheRequest(kind, said.slice(0, start), names)) return null;
+  if (!said.slice(0, start).every(isRequest) || !(start ? POLITE.test(after.map(({ word }) => word).join(' ')) : after.every(isRequest)) || !onlyTheRequest(kind, said.slice(0, start), names)) return null;
   // "Text her please unlock the gate": that "please" is for the customer. "Please text her" and "text Jane please, ..." are not.
   const please = start > 1 && said[start - 1].word === 'please' && /^\s+$/.test(words.slice(said[start - 1].end, said[start].index));
   const exact = words.slice(said[start - Number(please)].index, end) + /^[.?!]*/.exec(words.slice(end))[0];

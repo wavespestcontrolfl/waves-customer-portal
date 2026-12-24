@@ -138,7 +138,7 @@ function withoutHisWords(fields, words) {
   const [, afterName] = fields.person && norm(fields.message).startsWith(`${norm(fields.person)} `) ? fields.message.split(new RegExp(`^${norm(fields.person).replace(/ /g, '\\W+')}\\W+`, 'i')) : []; // the model may put the name in with them
   const request = withoutSaid(afterName || fields.message, words);
   // "Text him that Jane Doe is on the way": Jane is in the message, and somebody else gets it.
-  return request && fields.person && /\b(?:him|her|them)\b|\b(?:that|says?|saying) $/.test(norm(request).split(norm(fields.person))[0]) ? null : request;
+  return request && fields.person && /\b(?:him|her|them|customer)\b|\b(?:that|says?|saying) $/.test(norm(request).split(norm(fields.person))[0]) ? null : request;
 }
 
 async function customerOnScreen(fields, words, screen, find) {
@@ -362,7 +362,7 @@ const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 function cancelsOneVisit(words, { said, pointed }) {
   const plain = norm(words);
-  return CANCELS.test(plain) && !A_QUESTION.test(plain)
+  return CANCELS.test(plain) && !A_QUESTION.test(plain) && (/\bcancel/.test(plain) || !/\bmy\b/.test(plain)) // "take her off my route": somebody else can still go
     && Boolean(ONE_VISIT.test(plain) || pointed || said.currentDay || said.currentTime);
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
@@ -374,7 +374,8 @@ const knownWords = (fields, { customer }) => [fields.person, `${norm(fields.pers
 
 // What a text may say about a treatment is the label's matter: our own checks of customer copy and of the texting AI read it, and
 // today's path has the facts. They hold any time at all, so when we arrive and "keep the dog inside" with no time are taken out first.
-const A_WHILE = '(?:(?:about|maybe|like|another|only|just) )*(?:\\w+(?:[- ]\\w+)?|half an) (?:minutes?|mins?|hours?)';
+const A_NUMBER = `(?:\\d+|an?|few|couple(?: of)?|half|${Words.NUMBER_WORDS.join('|')})`;
+const A_WHILE = `(?:(?:about|maybe|like|another|only|just) )*${A_NUMBER}(?:[- ]${A_NUMBER})? (?:minutes?|mins?|hours?)`;
 const NOT_THE_LABEL = new RegExp([`(?:['’](?:m|re|s)|\\b(?:am|are|is|be|running)) ${A_WHILE} (?:out|late|behind|away|early)\\b(?! of)`, `\\b(?:late|behind)(?: by)? ${A_WHILE}\\b`,
   `\\b(?:i|we)(?:['’](?:ll|m|re)| will| can| am| are)(?: be)?(?: there| over| back| at \\w+ \\w+| on (?:my|our) way)?,? (?:in|within) ${A_WHILE}\\b`,
   '\\b(?:put|keep|have|get|lock) (?:the|your) \\w+ (?:in|inside|up|away)(?= please|[.,!?]|$)'].join('|'), 'gi');
@@ -399,13 +400,15 @@ const BUILD = {
     if (unknownWords('cancel_visit', { ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
-  async next_visit(fields, { customer, visits, words, now, technicianId, pointed }) {
-    if (pointed) return bar('another_question'); // "what time is this appointment": the open one, not the next
+  async next_visit(fields, { customer, visits, words, now, technicianId, pointed, screen }) {
+    if (pointed || (screen.visitId && !/\b(?:next|again|upcoming|due)\b/.test(norm(words)))) return bar('another_question'); // "what time is that appointment": the open one
     const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
     const time = Words.timesIn(day.rest);
     if (day.days.length || day.unsupported || time.times.length || time.unsupported || unknownWords('next_visit', { words, fields, customer, now }).length) return bar('another_question');
     const next = visits.find((v) => !fields.service || sameService(v, fields.service));
     if (HIS_OWN.test(norm(words)) && next && String(next.technician_id) !== String(technicianId)) return bar('another_question');
+    const kinds = norm(fields.service).match(KIND) || [];
+    if (!next && visits.some((v) => kinds.some((kind) => norm(v.service_type).includes(kind)))) return bar('another_question'); // a termite inspection, when he asks for "termite"
     return reply(nextVisit(customer, visits, fields.service, next));
   },
   async move_visit(fields, { said, visit }) {
