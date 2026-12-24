@@ -1,7 +1,7 @@
 // Gate and access codes on the office schedule (owner ruling 2026-10-26; lines from lib/schedule-access.js).
 //   ScheduleAccessLine     — one line on the Schedule list row
 //   ScheduleAccessSection  — "Access" in the Details sheet (variant "sheet",
-//                            with Wrong code / Add gate code / Report gate
+//                            with Worked / Wrong code / Add gate code / Report gate
 //                            issue on gated stops) and in the
 //                            desktop side panel (variant "panel", read only)
 // The section also lists the codes the office accepted for this stop (door,
@@ -125,6 +125,7 @@ function useGateActions(visitId, onChanged, onFresh) {
     note,
     clearNote: () => setNote(null),
     reportWrong: (line) => post(`/${encodeURIComponent(line.entryId)}/wrong`, { code: line.entryCode }, 'Reported. The office will check that code.'),
+    reportWorked: (line) => post(`/${encodeURIComponent(line.entryId)}/worked`, { code: line.entryCode }, 'Saved. That code is shown first from now on.'),
     // A home in no neighborhood keeps the code itself (the server says which).
     add: (code) => post('', { code }, (saved) => (saved?.scope === 'home' ? 'Saved to this home.' : "Saved to this neighborhood's gate codes.")),
   };
@@ -170,7 +171,7 @@ function WrongCodeConfirm({ line, actions, onDone }) {
 // Rows in Details → Access are split by a bottom hairline only. Preflight is
 // off, so the style is set explicitly (border-solid) with every other side at
 // 0; `border-hairline` would draw a full box with the code against its edge.
-function SheetLine({ line, actions, confirming, onConfirming }) {
+function SheetLine({ line, actions, canSayWorked, confirming, onConfirming }) {
   const label = [line.label, lineTag(line)].filter(Boolean).join(' · ');
   return (
     <div className="py-2 border-0 border-b-hairline border-solid border-zinc-200">
@@ -179,7 +180,16 @@ function SheetLine({ line, actions, confirming, onConfirming }) {
           <div className="text-ink-secondary" style={{ fontSize: 14, color: line.unconfirmed ? WARN.text : undefined }}>{label}</div>
           <div className={valueClass(line.codeLike)} style={{ fontSize: line.codeLike ? 18 : 15, overflowWrap: 'anywhere' }}>{line.value}</div>
         </div>
-        {actions && line.entryId && <WrongCodeControl line={line} actions={actions} onAsk={() => onConfirming(line.key)} />}
+        {actions && line.entryId && (
+          <div className="flex items-center gap-2" style={{ flexShrink: 0 }}>
+            {canSayWorked && (
+              <button type="button" className={sheetButton} style={{ padding: '6px 12px', fontSize: 14 }} aria-label={`${line.value} worked`} disabled={actions.busy} onClick={() => actions.reportWorked(line)}>
+                Worked
+              </button>
+            )}
+            <WrongCodeControl line={line} actions={actions} onAsk={() => onConfirming(line.key)} />
+          </div>
+        )}
       </div>
       {actions && confirming && <WrongCodeConfirm line={line} actions={actions} onDone={() => onConfirming(null)} />}
     </div>
@@ -309,6 +319,8 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
   const rows = acceptedRowsFor(current, accepted.rows, lines);
   const act = actions && !panel ? gate : null;
   const tools = gateToolsOf(current, act);
+  // With one code there is nothing to choose between, so Worked is offered only from two (owner 2026-12-24).
+  const canSayWorked = new Set(lines.map((line) => line.entryId).filter(Boolean)).size > 1;
 
   if (!lines.length && !rows.length && !tools && !accepted.failed && !gate.note) return null;
 
@@ -316,7 +328,7 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
     <div data-testid={`schedule-access-${variant}`}>
       {lines.map((line) => (panel
         ? <PanelLine key={line.key} line={line} />
-        : <SheetLine key={line.key} line={line} actions={act} confirming={confirming === line.key} onConfirming={setConfirming} />))}
+        : <SheetLine key={line.key} line={line} actions={act} canSayWorked={canSayWorked} confirming={confirming === line.key} onConfirming={setConfirming} />))}
       {rows.map((row) => <AcceptedRow key={row.id} row={row} panel={panel} />)}
       {accepted.failed && <LoadFailed onRetry={accepted.retry} />}
       {tools && <GateTools tools={tools} actions={gate} service={current} />}

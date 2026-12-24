@@ -14,6 +14,7 @@
  */
 
 const db = require('../models/db');
+const { LAST_WORKED_SQL } = require('./gate-code-results');
 const {
   lookupCountyParcelByPoint, lookupSarasotaPlatNames, lookupCountyParcelsByAddress, subdivisionBaseName,
 } = require('./property-lookup/county-parcel-gis');
@@ -959,7 +960,8 @@ async function neighborhoodGateEntriesForVisits(conn, visits) {
     .whereIn('neighborhood_id', conn('neighborhoods').where({ active: true }).select('id'))
     .where((w) => w.where('status', 'active')
       .orWhere((q) => q.where('status', 'needs_confirm').where('access_type', 'keypad').whereNotNull('code')))
-    .orderBy([{ column: 'status' }, { column: 'gate_label' }, { column: 'code' }])
+    // The code that worked last comes first; one reported wrong since comes last.
+    .orderByRaw(`flagged_wrong_at IS NOT NULL, ${LAST_WORKED_SQL} DESC NULLS LAST, status, gate_label, code`)
     .select('id', 'neighborhood_id', 'gate_label', 'access_type', 'code', 'instructions', 'status', 'flagged_wrong_at');
   const byNeighborhood = new Map();
   for (const e of entries) byNeighborhood.set(e.neighborhood_id, [...(byNeighborhood.get(e.neighborhood_id) || []), e]);

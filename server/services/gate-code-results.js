@@ -1,0 +1,46 @@
+'use strict';
+
+/**
+ * Which neighborhood gate codes work, as staff find out at the gate (owner 2026-12-24). Two codes in one neighborhood can
+ * both be right (residents and vendors), so nothing here retires a code: the one that worked last is shown first, and one
+ * that failed on two visits since it last worked rings the office by name of the neighborhood, never with the code.
+ */
+
+const db = require('../models/db');
+const { fitAction } = require('./admin-alert-names');
+
+const FAILED_VISITS = 2;
+
+// The last time this entry's code, as it is now, worked.
+const LAST_WORKED_SQL = `(SELECT max(r.tried_at) FROM gate_code_results r
+  WHERE r.neighborhood_access_id = neighborhood_access.id AND r.worked AND lower(r.code) = lower(neighborhood_access.code))`;
+
+/** One answer per code and visit: a second tap on the same visit replaces the first. */
+async function recordResult(trx, { entryId, visitId, staffId, code, worked }) {
+  await trx('gate_code_results')
+    .insert({ neighborhood_access_id: entryId, scheduled_service_id: visitId, technician_id: staffId, code, worked, tried_at: trx.fn.now() })
+    .onConflict(['neighborhood_access_id', 'scheduled_service_id', 'code']).merge(['technician_id', 'worked', 'tried_at']);
+}
+
+// Reported wrong and not answered by the office yet, with failures on two different visits since it last worked.
+async function loadFailingCodes(conn = db) {
+  const { rows } = await conn.raw(`SELECT neighborhood_access.id, n.id AS neighborhood_id, n.name
+    FROM neighborhood_access JOIN neighborhoods n ON n.id = neighborhood_access.neighborhood_id AND n.active
+    WHERE neighborhood_access.status <> 'retired' AND neighborhood_access.flagged_wrong_at IS NOT NULL
+      AND (SELECT count(*) FROM gate_code_results f WHERE f.neighborhood_access_id = neighborhood_access.id AND NOT f.worked
+        AND lower(f.code) = lower(neighborhood_access.code) AND f.tried_at > COALESCE(${LAST_WORKED_SQL}, '-infinity')) >= ?
+    ORDER BY neighborhood_access.id`, [FAILED_VISITS]);
+  return rows.map((row) => ({
+    id: String(row.id), metadata: { neighborhoodId: row.neighborhood_id },
+    spec: {
+      area: 'Schedule', severity: 'needs-you', who: 'person', action: fitAction('Schedule', row.name, [(name) => `check a gate code at ${name}`]),
+      why: 'It did not work on two visits in a row.', link: '/admin/dispatch?tab=gate-codes',
+      subject: { type: 'check', id: `gate-code:${row.id}` }, doneWhen: 'code_answered',
+    },
+  }));
+}
+
+// An entry for attention-bell-kinds.js: it closes itself once the code works again, is changed, confirmed or retired.
+const FAILING_CODE_KIND = { prefix: 'gate-code-failing:', category: 'schedule', load: () => loadFailingCodes(), done: 'The code was checked, changed, or worked again' };
+
+module.exports = { LAST_WORKED_SQL, recordResult, loadFailingCodes, FAILING_CODE_KIND };
