@@ -85,8 +85,16 @@ async function sectionFor(section, rows, viewer) {
 }
 
 /** The page for one login. A technician gets the Tech lane, with the office alerts that reach technicians in one section. */
+// One person's choices change one at a time, and a read waits for a save still being written: a page whose save timed out
+// reads the settings again, and must see what that save left.
+const PREFS_LOCK = (adminUserId) => [`admin_push_prefs:${adminUserId}`];
+
 async function readAlertSettings(adminUserId, viewer) {
-  const rows = new Map((await db('notification_preferences').where({ admin_user_id: adminUserId })).map((r) => [r.trigger_key, r]));
+  const stored = await db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock_shared(hashtext(?))', PREFS_LOCK(adminUserId));
+    return trx('notification_preferences').where({ admin_user_id: adminUserId });
+  });
+  const rows = new Map(stored.map((r) => [r.trigger_key, r]));
   const build = async (sections) => {
     const built = [];
     for (const section of sections) built.push(await sectionFor(section, rows, viewer));
@@ -112,6 +120,7 @@ async function saveAlertChoice(adminUserId, viewer, { id, level }) {
   if (group) {
     if (viewer.role !== 'admin' || !groupOptions(group).includes(level)) return false;
     await db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', PREFS_LOCK(adminUserId));
       for (const category of group.categories) {
         const key = `category:${category}`;
         if (level === 'main') await trx('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: key }).del();
@@ -123,7 +132,10 @@ async function saveAlertChoice(adminUserId, viewer, { id, level }) {
   }
   const row = ALERTS.get(id);
   if (!row || !mayChoose(id, viewer) || !alertOptions(row).includes(level)) return false;
-  await saveRow(db, adminUserId, id, { ...FLAGS[level], level });
+  await db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', PREFS_LOCK(adminUserId));
+    await saveRow(trx, adminUserId, id, { ...FLAGS[level], level });
+  });
   return true;
 }
 
