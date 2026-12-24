@@ -55,12 +55,16 @@ function withoutNameNumbers(text, names) {
   const own = lower(names.join(' ')).match(/\d[\w./-]*/g) || [];
   const strengths = new RegExp(`\\b${N}\\s*(?:%|percent\\b|(?:${CODES}|se|me|sp|tg|f)\\b)`, 'g');
   return own.reduce((words, number) => words.replace(new RegExp(`(?<![\\w.])${number.replace(/[.\\/-]/g, '\\$&')}(?![\\w]|\\.\\d|\\s*(?:fl|oz|ounce|gal|quart|qt|pint|pt|pound|lb|gram|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b)`, 'g'), ' '),
-    lower(text)).replace(ANALYSIS_RE, ' ').replace(strengths, ' ');
+    lower(text)).replace(ANALYSIS_RE, ' ').replace(strengths, ' ').replace(/\b[a-z]+\d[a-z0-9]*\b/g, ' '); // "In2Mix", "XLR8"
 }
+
+// Nothing but the number, the product and small words: "3 traps", never "3 cases".
+const SMALL_WORDS = new Set(['the', 'of', 'and', 'a', 'an', 'we', 'i', 'have', 'got', 'has', 'is', 'are', 'there', 'on', 'in', 'at', 'here', 'now', 'left', 'only', 'just', 'total', 'shelf', 'truck', 'shop']);
+const isBare = (words, names) => (words.match(/[a-z]+/g) || []).every((word) => SMALL_WORDS.has(word) || lower(names.join(' ')).includes(word.replace(/s$/, '')));
 
 /**
  * The one amount in the words: { amount, unit, size }, where unit is a stock unit or 'container' and size is what he said one
- * container holds. Otherwise { ask: 'none' | 'unit' | 'several', amount }.
+ * container holds. Otherwise { ask: 'none' | 'unit' | 'several', amount, bare }; bare: he named no other kind of container.
  */
 function readAmount(text, names) {
   const words = STEPS.reduce((said, [pattern, to]) => said.replace(pattern, to), withoutNameNumbers(text, names)).replace(/\s+/g, ' ');
@@ -72,18 +76,20 @@ function readAmount(text, names) {
   const numbers = words.match(new RegExp(N, 'g')) || [];
   if (!numbers.length) return NONE_RE.test(words) ? { amount: 0, unit: null, size: null } : { ask: 'none' };
   if (found.length || numbers.length > 1) return { ask: 'several' };
-  return Number(numbers[0]) === 0 ? { amount: 0, unit: null, size: null } : { ask: 'unit', amount: Number(numbers[0]) };
+  return Number(numbers[0]) === 0 ? { amount: 0, unit: null, size: null } : { ask: 'unit', amount: Number(numbers[0]), bare: isBare(words, names) };
 }
 
 const COUNTED_RE = new RegExp(`^(?:\\d|(?:${[...ONES, ...TENS].join('|')}|hundred|dozen|couple|half|quarters?)$)`);
+// Words that make a number a purchase, a use or a "not", and so no count: "bought two jugs", "I don't have 3".
+const NOT_A_COUNT_RE = /\b(?:bought|buy(?:ing)?|purchased?|order(?:ed|ing)?|receiv(?:ed|ing)|deliver(?:ed|y)|arrived|restock(?:ed|ing)?|picked|took|used|using|sprayed|threw|tossed|lost|spilled|leaked|damaged|gave|sold|return(?:ed|ing)|not|never|dont|doesnt|didnt|isnt|arent|wasnt|werent|than|without|except|should|if)\b|\badd(?:ed|ing)?\b(?! (?:this |these |the |a |my |our )?(?:stock |shelf |inventory )?counts?\b)/;
 const LINKS = new Set(['and', 'a', 'an', 'of', 'plus']);
 /** The words, each with whether a comma or a full stop stands before it. */
 function spoken(text) {
-  const found = STEPS.slice(0, 5).reduce((said, [pattern, to]) => said.replace(pattern, to), lower(text)).match(/\d+(?:\.\d+)?(?:\/\d+)?[a-z]*|[a-z0-9]+|[,;.!?\n]/g) || [];
+  const found = STEPS.slice(0, 5).reduce((said, [pattern, to]) => said.replace(pattern, to), lower(text).replace(/['’]/g, '')).match(/\d+(?:\.\d+)?(?:\/\d+)?[a-z]*|[a-z0-9]+|[,;:.!?\n]/g) || [];
   return found.map((word, i) => ({ word, apart: i > 0 && word !== 'and' && /^\W$/.test(found[i - 1]) })).filter(({ word }) => /\w/.test(word));
 }
 /**
- * Do his words hold this quote, and all of its amount? "two ounces" is not a quote of "forty two ounces", nor "a jug" of
+ * Do his words hold this quote as a count, with all of its amount? "two ounces" is not a quote of "forty two ounces", nor "a jug" of
  * "a jug and a half". `others` are the quotes of his other counts: a number that belongs to one of them is no part of this one.
  */
 function quotedIn(text, quote, others = []) {
@@ -96,7 +102,12 @@ function quotedIn(text, quote, others = []) {
     while (joined() && LINKS.has(said[i].word)) i += step;
     return Boolean(joined() && COUNTED_RE.test(said[i].word));
   };
-  return places(spoken(quote)).some(([start, end]) => !cut(start - 1, -1) && !cut(end, 1));
+  const counts = (start, end) => {
+    const from = said.findLastIndex(({ apart }, i) => apart && i <= start);
+    const to = said.findIndex(({ apart }, i) => apart && i >= end);
+    return !NOT_A_COUNT_RE.test(said.slice(Math.max(from, 0), to < 0 ? undefined : to).map(({ word }) => word).join(' '));
+  };
+  return places(spoken(quote)).some(([start, end]) => !cut(start - 1, -1) && !cut(end, 1) && counts(start, end));
 }
 const sameWords = (a, b) => spoken(a).map(({ word }) => word).join(' ') === spoken(b).map(({ word }) => word).join(' ');
 

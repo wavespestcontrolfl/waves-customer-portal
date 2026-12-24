@@ -172,6 +172,28 @@ jest.setTimeout(60000);
   ])('in "%s", "%s" is a whole quote: %s', (text, quote, whole) => {
     expect(quotedIn(text, quote)).toBe(whole);
   });
+  test.each([
+    ['we bought two jugs of zorvex', 'two jugs of zorvex', false], ["I don't have 3 jugs of zorvex", '3 jugs of zorvex', false], ['no more than 2 jugs of zorvex', '2 jugs of zorvex', false], ['zorvex is not empty', 'zorvex is not empty', false],
+    ['add 2 jugs of zorvex', '2 jugs of zorvex', false], ['add these counts: zorvex 2 jugs', 'zorvex 2 jugs', true], ["we're out of zorvex", "we're out of zorvex", true], ['We used the merit. Zorvex, 2 jugs left', 'zorvex, 2 jugs', true],
+  ])('in "%s", "%s" is a count: %s', (text, quote, counts) => {
+    expect(quotedIn(text, quote)).toBe(counts);
+  });
+  test('a digit inside a name is never the amount, and a case is never a piece', () => {
+    expect(readAmount('In2Mix', ['In2Care In2Mix Refill Sachets'])).toEqual({ ask: 'none' });
+    expect(readAmount('XLR8 2 jugs', ['Drive XLR8'])).toMatchObject({ amount: 2, unit: 'container' });
+    expect(readAmount('3 traps left', ['Snap Trap'])).toMatchObject({ amount: 3, bare: true });
+    expect(readAmount('3 cases of snap traps', ['Snap Trap'])).toMatchObject({ amount: 3, bare: false });
+  });
+  test('a pack of several containers is asked about, and one unclear answer cannot fill two products', async () => {
+    await db('products_catalog').where({ id: ids.quillTl }).update({ container_size: '2 x 1 gal jugs' });
+    expect((await preview({ said: 'quillrite TL, two jugs' })).needs_answer[0].ask).toMatch(/isn't clear on file/);
+    const both = await preview({ said: 'quillrite TL', said_amount: 'quillrite 2 lb' }, { said: 'quillrite wdg', said_amount: 'quillrite 2 lb' });
+    jest.spyOn(require('../services/intelligence-bar/threads'), 'recentOperatorTurns').mockResolvedValue(['quillrite TL and quillrite wdg', 'the TL']);
+    expect(both.lines.every((line) => line.amount_names_product === false)).toBe(true);
+    // "the TL" was said before the count it would settle.
+    const old = await preview({ said: 'quillrite 2 gallons', said_pick: 'the TL' });
+    expect(await tools.groundedInWords({ preview: old, prompt: 'quillrite 2 gallons', actorId: null, threadId: 't', threadSeq: 3 })).toMatchObject({ failed: true });
+  });
   test("a number beside the quote is fine when it belongs to another count's quote", () => {
     expect(quotedIn('2 jugs of zorvex and 3 bags of fernbrook', '2 jugs of zorvex')).toBe(false);
     expect(quotedIn('2 jugs of zorvex and 3 bags of fernbrook', '2 jugs of zorvex', ['3 bags of fernbrook'])).toBe(true);
