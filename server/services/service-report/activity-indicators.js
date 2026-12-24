@@ -1881,6 +1881,24 @@ function baitStationSentence(projectType, values = {}) {
   return sentence;
 }
 
+// The visit that put its planned stations in (station-plan.js) checked none: the built snapshot's own copy says installed.
+const NOTHING_FOUND_YET = {
+  'No termite activity was observed in the accessible bait stations today.': 'Your termite bait stations are in place.',
+  'No bait consumption or visible rodent evidence was observed today.': 'Your rodent bait stations are in place.',
+};
+function asStationInstall(snapshot) {
+  const { headline, body } = snapshot.todaysResult;
+  return {
+    ...snapshot,
+    findings: snapshot.findings.map((item) => (item.fieldKey === 'stations_checked' ? { ...item, customerLabel: 'Stations installed' } : item)),
+    todaysResult: {
+      ...snapshot.todaysResult,
+      headline: NOTHING_FOUND_YET[headline] || headline,
+      body: String(body || '').replace(/^We (?:inspected|checked(?: and serviced)?) (?=\d+ (?:termite|exterior rodent) bait station)/, 'We installed '),
+    },
+  };
+}
+
 function composedWorkSentence(projectType, values = {}) {
   // Inspection visits compose from the areas covered instead of work chips.
   if (projectType === 'pest_inspection') {
@@ -4561,6 +4579,7 @@ module.exports = {
   trendDirection,
   buildTodaysResult,
   buildTypedReportSnapshot,
+  asStationInstall,
   typedBodyContradictions,
   typedStoryAcceptsBody,
   technicianReportDrivesSummary,

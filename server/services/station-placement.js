@@ -17,7 +17,7 @@ const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
-const { HOME_LAT, HOME_LNG, homeKey } = require('./station-plan');
+const { HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey } = require('./station-plan');
 const { stationSheetProgramFor, stationFastCompleteEnabled } = require('./visit-station-facts');
 const { stationProgramForProfile } = require('./termite-stations');
 const { excludeHeld, rowIsHeld } = require('./visit-hold');
@@ -90,9 +90,6 @@ const homeOf = (visit) => homeKey(visit.home_lat, visit.home_lng);
 const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db, { strict: true });
 
 const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${visit.window_start || '99'} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
-// They use the bait station form at a home whose stations are already in the ground (services catalog). A termite install is
-// booked as termite_bait or termite_installation_setup.
-const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly'];
 const DONE_OR_UNDERWAY = ['completed', 'on_site', 'en_route'];
 
 // A visit with a second form on it (pest and stations in one) keeps the full form, which has no plan to show: it is not asked
@@ -175,10 +172,12 @@ const closeNotice = (row) => NotificationService._private.openToCloser(db('notif
   .whereRaw("metadata->>'dedupeKey' = ?", [noticeKey(row.scheduled_service_id, row.program)])
   .update(NotificationService._private.doneColumns({ by: 'station-placement', resolution: 'The station plan changed', at: new Date(), keepExisting: true, conn: db }));
 
-// Never once the technician is on the way or the visit is done, whatever this run read a moment ago: the sheet has the plan then.
+// Never a finished plan once the technician is on the way or the visit is done, whatever this run read a moment ago: the sheet
+// has it then.
 async function setAside(row) {
   const done = await db(TABLE).where({ id: row.id }).whereNot('status', 'recorded')
-    .whereNotExists(db('scheduled_services as v').where('v.id', row.scheduled_service_id).whereIn('v.status', DONE_OR_UNDERWAY))
+    .where((q) => q.whereNot('status', 'planned')
+      .orWhereNotExists(db('scheduled_services as v').where('v.id', row.scheduled_service_id).whereIn('v.status', DONE_OR_UNDERWAY)))
     .update({ status: 'unused', notice: null, updated_at: db.fn.now() });
   if (done) await closeNotice(row);
 }
@@ -352,8 +351,10 @@ async function runStationPlacement(now = new Date()) {
   if (hour < OPEN_HOURS[0] || hour >= OPEN_HOURS[1]) return { skipped: true };
   await each(await db(TABLE).whereIn('status', ['claimed', 'submitted']).select('*'), (row) => collect(row, now));
   await setAsideWrong(now);
+  // The sheet shows its map only to staff who have it on: with nobody, a plan would be paid for and never seen.
+  const mapIsOn = await db('user_feature_flags').where({ flag_key: 'station-map-v1', enabled: true }).first('user_id');
   let asked = 0;
-  await each(await upcomingVisits(now), async (visit) => {
+  await each(mapIsOn ? await upcomingVisits(now) : [], async (visit) => {
     if (asked >= PER_RUN) return;
     const profile = await profileOf(visit);
     // Nothing is paid for while the sheet that shows a plan is off.

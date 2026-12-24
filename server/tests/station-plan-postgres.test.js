@@ -125,6 +125,31 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect(await stations()).toEqual([]);
   });
 
+  test('a plan is refused once the visit is changed to a service that never installs', async () => {
+    const monitoring = await trx('services').where({ service_key: 'termite_monitoring' }).first('id', 'name');
+    await trx('scheduled_services').where({ id: visitId }).update({ service_id: monitoring.id, service_type: monitoring.name });
+    await trx('station_placement_plans').where({ scheduled_service_id: visitId }).update({ program: 'termite' });
+    expect(await StationPlan.planCovers(trx, { visitId, program: 'termite', entries: entries(0.3, 0.6) })).toBe(false);
+  });
+
+  test('the frozen report says installed, never inspected or checked, and only for the install', () => {
+    const { buildTypedReportSnapshot } = require('../services/service-report/activity-indicators');
+    const sent = { visitOutcome: 'completed', entries: entries(0.3, 0.6), stationRosterSeen: [] };
+    for (const [projectType, values, kind] of [
+      ['rodent_bait_station', { stations_checked: '2', bait_consumption: 'None' }, 'exterior rodent'],
+      ['termite_bait_station', { stations_checked: '2', stations_with_activity: '0', termite_activity: 'None observed', bait_consumption: 'None — bait intact' }, 'termite'],
+    ]) {
+      const built = buildTypedReportSnapshot({ projectType, values, activity: { score: 0 } });
+      const copy = StationPlan.installCopy(built, sent);
+      const words = JSON.stringify([copy.todaysResult, copy.findings.map((item) => item.customerLabel)]);
+      expect(copy.todaysResult.body).toMatch(new RegExp(`^We installed 2 ${kind} bait stations`));
+      expect(words).toContain('Stations installed');
+      expect(words).not.toMatch(/inspected|checked|was observed/i);
+      expect(StationPlan.installCopy(built, { ...sent, stationRosterSeen: ['a'] })).toBe(built);
+      expect(StationPlan.installCopy(built, { visitOutcome: 'completed' })).toBe(built);
+    }
+  });
+
   test('the report writer is told the stations were installed, never that they were checked', async () => {
     const lines = () => Facts.stationChecksWriterLinesForVisit(trx, { scheduledServiceId: visitId, structuredFindings: { type: 'rodent_bait_station' }, stationChecks: [] });
     expect((await lines()).completed).toMatch(/2 rodent bait stations installed on this visit/);

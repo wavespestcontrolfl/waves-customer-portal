@@ -72,6 +72,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     SHEET_GATES.forEach((gate) => { process.env[gate] = 'true'; });
     // Only this suite's own visits may be picked up.
     await trx('scheduled_services').whereIn('status', ['pending', 'confirmed']).update({ status: 'cancelled' });
+    await trx('user_feature_flags').insert({ user_id: (await trx('technicians').first('id')).id, flag_key: 'station-map-v1', enabled: true });
     Object.assign(google, { posts: [], reply: null, postStatus: 200, readStatus: 200, photoStatus: 200 });
     mockPrice = { input: 1.5, output: 7.5, cacheRead: null, cacheWrite: null, reasoning: null, tiers: [] };
     global.fetch = jest.fn(async (url, opts = {}) => {
@@ -432,6 +433,25 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     mockConnection = trx;
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(2);
+  });
+
+  test('nothing is paid for while nobody on staff has the station map on', async () => {
+    await visit(await home());
+    await trx('user_feature_flags').where({ flag_key: 'station-map-v1' }).update({ enabled: false });
+    await runStationPlacement(NOON);
+    expect([google.posts.length, (await plans()).length]).toEqual([0, 0]);
+  });
+
+  test('a technician on the way: a finished plan stands, and an answer still out is set aside', async () => {
+    const [first, second] = [await visit(await home()), await visit(await home({ latitude: 27.5 }))];
+    await runStationPlacement(NOON);
+    answered(answer());
+    await trx('scheduled_services').where({ id: second }).update({ status: 'en_route' });
+    await runStationPlacement(NOON);
+    await trx('scheduled_services').where({ id: first }).update({ status: 'en_route' });
+    await runStationPlacement(NOON);
+    const statusOf = async (id) => (await trx('station_placement_plans').where({ scheduled_service_id: id }).first()).status;
+    expect([await statusOf(first), await statusOf(second)]).toEqual(['planned', 'unused']);
   });
 
   test('nothing is paid for while the sheet that shows the plan is off', async () => {

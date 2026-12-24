@@ -8696,6 +8696,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               // the body a person reviewed and overrode.
               reconcileConfirmed: reportReconcileConfirmed === true,
             });
+            serviceData.typedReportSnapshot = require('./station-plan').installCopy(serviceData.typedReportSnapshot, { visitOutcome, entries: termiteStations, stationRosterSeen });
           }
           // Companion typed sections: one immutable snapshot per validated
           // companion, each carrying its frozen delivery posture. Trend
