@@ -62,6 +62,16 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/tech-visit-texts.js',
+    snippet: "const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn(column, ids).select('id', 'from_phone', 'message_body', 'created_at', 'twilio_sid');",
+    reason: "numberPieceIds: inbound rows named by their own id or MessageSid; a send reservation is always an outbound row. It returns ids only.",
+  },
+  {
+    file: 'services/tech-visit-texts.js',
+    snippet: "const logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])",
+    reason: "numberPieces: inbound-only, and a send reservation is always an outbound row. It answers yes or no; no message is shown.",
+  },
+  {
     file: 'services/spoken-alerts.js',
     snippet: "const query = db('sms_log as s')",
     reason: 'speakableTexts: inbound-only (s.direction inbound), and a send reservation is always an outbound row. Only the message id and a topic code are kept; it presents rows to nobody.',
@@ -120,6 +130,11 @@ const ALLOWLIST = [
     file: 'services/contact-report-text.js',
     snippet: "const existing = await trx('sms_log')",
     reason: 'queueContactReportTexts: existence check for THIS report\'s own queued or sent contact text (message_type contact_report_ready + its contact_report_key), the one-text-per-contact-per-report dedupe under the customer row lock. A review-ask or reply reservation never carries that message type or key, and a row in any state (in flight included) must count as already queued.',
+  },
+  {
+    file: 'services/refund-text.js',
+    snippet: "const existing = await trx('sms_log')",
+    reason: 'queueRefundText: existence check, under the refund\'s advisory lock, for THIS refund\'s own text (message_type refund_issued + its notificationEventKey), the one-text-per-refund dedupe. Nothing is presented as a message. A review-ask or reply reservation never carries that type or key, and a row in any state (in flight included) must count as already queued.',
   },
   {
     file: 'services/payer-invoice-sms.js',

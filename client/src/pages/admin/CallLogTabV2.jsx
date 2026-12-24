@@ -118,7 +118,9 @@ function useScrollToLinkedCall(active, focusCallId) {
   });
 }
 import { CallLogFilterBars, PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
+import CallRow, { CallContact, CallWords } from "./calls/CallRow";
 import VoicemailQueue from "./calls/VoicemailQueue";
+import { DisclosureRow } from "./accounting/LedgerRows";
 import CallTranscriptSync, {
   parseTranscriptSegments,
   segmentsMatchTranscript,
@@ -132,7 +134,7 @@ import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constan
 import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatETDate, formatETDateTime, formatETTime } from "../../lib/timezone";
-import { hadConversation, isReallyMissed, isScreenAbandoned } from "./callClassification";
+import { callStatus, isDeadAirVm, hadConversation, isReallyMissed, isScreenAbandoned, isVoicemailCall } from "./callClassification";
 
 // A 409 from the process route is the documented blocked-claim conflict and
 // carries a classifiable body. Any other non-2xx — an expired session, a
@@ -147,9 +149,7 @@ const receivedNewest = "received_desc";
 const historyGrid = "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1.25fr)_minmax(6rem,.55fr)_minmax(0,1fr)_6.5rem]";
 
 const CALL_PAGE = 200;
-const DIRECTION_TONE = { outbound: "strong", inbound: "neutral" };
-const DIRECTION_LABEL = { outbound: "Outbound", inbound: "Inbound" };
-const recordingLength = (s) => (s ? ` (${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")})` : "");
+const recordingLength = (s) => (s ? ` ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
 const CALL_GONE = "The linked call is not in the call log.";
 
 function callListQuery(search, limit = CALL_PAGE) {
@@ -279,17 +279,6 @@ const WAVES_NUMBERS = [
   ...REPLY_LINE_NUMBERS.map((n) => n.number),
 ];
 const WAVES_PHONE_KEYS = new Set(WAVES_NUMBERS.map((number) => phoneKey(number)));
-
-// Transcription sentinels the recording processor writes when a voicemail
-// recording contains no usable speech (see call-recording-processor.js:
-// the [NO SPEECH]/[VOICEMAIL] transcriber outputs and the implausible-
-// transcription rejection sentinel).
-const DEAD_AIR_TRANSCRIPTS = new Set(["[NO SPEECH]", "[VOICEMAIL]"]);
-const DEAD_AIR_REJECTED_PREFIX = "[Recording had no usable speech";
-// A voicemail row with no recording AND no transcript is a hang-up at the
-// greeting — but Twilio's recording callback can lag the call row, so a
-// fresh call gets a grace window before it's treated as dead air.
-const DEAD_AIR_GRACE_MS = 10 * 60 * 1000;
 
 async function adminFetch(path, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -638,6 +627,7 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
+const NO_ROWS = []; // one array, so playback does not re-read every transcript
 // The Voicemail filter's own list (/ai/admin/calls?voicemail=1): every voicemail in the last 30 days
 // (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
 // minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
@@ -661,7 +651,7 @@ function useVoicemailList(view, active, refreshKey) {
     const timer = setInterval(() => { if (document.visibilityState !== "hidden") setTick((n) => n + 1); }, VOICEMAIL_POLL_MS);
     return () => clearInterval(timer);
   }, [enabled]);
-  return { rows: list.rows || [], loaded: list.rows !== null, error: list.error, version: list.version, reload: () => setTick((n) => n + 1) };
+  return { rows: list.rows || NO_ROWS, loaded: list.rows !== null, error: list.error, version: list.version, reload: () => setTick((n) => n + 1) };
 }
 
 function useRetainedCallsRefresh(active, loadCalls) {
@@ -682,7 +672,8 @@ const FAILED_PASS = new Set(["extraction_failed", "no_transcription"]);
 // Process: a recording with no transcript yet (the server's claim guard keeps a live pass safe). Reprocess: a failed
 // pass, which is unfinished work and so not forced, or a call already marked processed, which is.
 function processActionFor(call) {
-  if (!call.twilio_call_sid) return null;
+  // Nothing was recorded on a missed call, so there is nothing to run.
+  if (!call.twilio_call_sid || isReallyMissed(call)) return null;
   if (call.recording_available && !call.transcription) return { label: "Process", force: false };
   if (call.processing_status === "processed") return { label: "Reprocess", force: true };
   return FAILED_PASS.has(call.processing_status) && call.transcription ? { label: "Reprocess", force: false } : null;
@@ -696,6 +687,60 @@ function CallProcessButton({ call, processingCallSid, onProcess }) {
   return action && (
     <Button size="sm" disabled={!!processingCallSid} onClick={() => onProcess(call.twilio_call_sid, action.force)}>{action.label}</Button>
   );
+}
+
+function processButton(call, processingCallSid, onProcess) {
+  const action = processActionFor(call);
+  if (!action) return null;
+  const running = processingCallSid === call.twilio_call_sid;
+  return { key: "process", label: running ? "Processing…" : action.label, disabled: !!processingCallSid, onClick: () => onProcess(call.twilio_call_sid, action.force) };
+}
+
+// What the closed row says: what to do next, else the voicemail, else what the call was about.
+function callPreview(call, promise) {
+  const step = nextStepFor(call);
+  const todo = step?.nextStep || promise || step?.promises[0];
+  if (todo) return { text: todo, strong: true };
+  if (isVoicemailCall(call) && call.transcription) return { text: displayTranscript(call) };
+  const summary = callSummaryFor(call);
+  if (summary) return { text: summary.text };
+  if (FAILED_PASS.has(call.processing_status) && call.transcription) return { text: "Processing failed" };
+  return { text: call.recording_available && !call.transcription ? "No transcript yet" : "" };
+}
+
+// The follow-along transcripts of the rows a list shows, by call. The last copy of a call wins.
+function syncSegments(rows) {
+  const map = new Map();
+  for (const c of rows) {
+    map.delete(c.id);
+    if (!c.recording_available || !c.transcript_structured) continue;
+    const segs = parseTranscriptSegments(c.transcript_structured);
+    if (segs.length && segmentsMatchTranscript(segs, c.transcription)) map.set(c.id, segs);
+  }
+  return map;
+}
+
+function CallTranscript({ call, segments, currentMs, onSeek, highlight }) {
+  // A Jump marks its quote in the plain text; closing the transcript brings the follow-along back.
+  if (segments && !highlight) return <div className="px-3 py-2"><CallTranscriptSync segments={segments} currentMs={currentMs} onSeek={onSeek} /></div>;
+  return (
+    <p className="m-0 whitespace-pre-line px-4 py-3 text-14 leading-relaxed text-ink-primary">
+      {renderTranscriptWithHighlight(displayTranscript(call), highlight, call.id)}
+    </p>
+  );
+}
+
+// The last Process and Call results that belong to this call. A rerun's result shows beside its button, in Details.
+function callNotes(call, processResult, callbackResult) {
+  const note = processResult?.callSid === String(call.twilio_call_sid) ? processResult : null;
+  const inDetails = note?.forced && isFinishedCall(call);
+  return {
+    row: [
+      note && !inDetails && <RowResult key="process" severity={note.severity}>{note.text}</RowResult>,
+      callbackResult?.callId === call.id && <RowResult key="call" severity={callbackResult.ok ? "ok" : "failed"}>{callbackResult.text}</RowResult>,
+    ].filter(Boolean),
+    details: inDetails ? note : null,
+  };
 }
 
 function RowResult({ severity, className, children }) {
@@ -715,9 +760,9 @@ function CallRouteReview({ call, result, saving, onFeedback }) {
           </div>
         </div>
         <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
-          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "accept")} disabled={saving}
+          <Button variant="primary" onClick={() => onFeedback(call, "accept")} disabled={saving}
             title="Save this routing decision as correct training feedback">Right</Button>
-          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "deny")} disabled={saving}
+          <Button variant="primary" onClick={() => onFeedback(call, "deny")} disabled={saving}
             title="Save this routing decision as incorrect training feedback">Wrong</Button>
         </div>
       </div>
@@ -745,7 +790,7 @@ function useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCal
     `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first — press 1 to connect.`,
     { confirmLabel: "Call" },
   );
-  const askFeedback = (call) => ask(call,
+  const askFeedback = (call) => (shown === "voicemail" ? voicemail.ask : ask)(call,
     "What was wrong with the call routing decision?",
     { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" }, "feedback",
   );
@@ -788,18 +833,15 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const callToSearchSeqRef = useRef(0);
   const callToAbortRef = useRef(null);
   // Dead-air voicemails are hidden from the voicemail bucket by default;
-  // the disclosure chip on the voicemail card flips this to reveal them.
+  // the Dead air button under the list flips this to reveal them.
   const [showDeadAir, setShowDeadAir] = useState(false);
-  // Transcript expand/collapse per call id. Default to expanded so the
-  // operator sees the preview the moment it lands.
-  const [expandedTranscripts, setExpandedTranscripts] = useState(
-    () => new Set(),
-  );
-  const toggleTranscript = (id) =>
-    setExpandedTranscripts((prev) => {
+  // What is open: a call by its id, and inside it "<id>:transcript" and "<id>:details".
+  const [opened, setOpened] = useState(() => new Set());
+  const openAll = (...keys) => setOpened((prev) => new Set([...prev, ...keys]));
+  const toggleOpen = (key) =>
+    setOpened((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (!next.delete(key)) next.add(key);
       return next;
     });
   // Audio-synced transcript: one player handle per call id for click-to-seek,
@@ -841,16 +883,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // the list, and parsing 200 structured transcripts on each tick would
   // stutter the highlight.
   const [callsError, setCallsError] = useState(false);
-  const syncedSegmentsById = useMemo(() => {
-    const map = new Map();
-    if (callsError) return map;
-    for (const c of calls.concat(sortedHistory?.rows || [])) {
-      if (!c?.recording_available || !c.transcript_structured) continue;
-      const segs = parseTranscriptSegments(c.transcript_structured);
-      if (segs.length && segmentsMatchTranscript(segs, c.transcription)) map.set(c.id, segs);
-    }
-    return map;
-  }, [calls, sortedHistory, callsError]);
+  const voicemailList = useVoicemailList(view, active, calls);
+  const syncedSegmentsById = useMemo(
+    () => syncSegments(view === "voicemail" ? voicemailList.rows : callsError ? [] : calls.concat(sortedHistory?.rows || [])),
+    [view, calls, sortedHistory, callsError, voicemailList.rows],
+  );
   // Evidence "Jump": the intelligence panel hands a verbatim quote to the
   // transcript, which opens and marks it so the office can check a promise
   // against the words in seconds instead of replaying the audio.
@@ -904,7 +941,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   }, [focusCallId, calls, loading, pinnedRetry]);
   const jumpToQuote = (id, quote) => {
     setTranscriptHighlights((prev) => new Map(prev).set(id, quote));
-    setExpandedTranscripts((prev) => new Set(prev).add(id));
+    openAll(`${id}:transcript`);
     setTimeout(() => {
       document.getElementById(`call-transcript-mark-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
     }, 0);
@@ -1157,45 +1194,15 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // A call is only "missed" if Twilio didn't classify it AND nothing was
   // captured — no duration, no recording, no transcript. Otherwise a real
   // conversation happened and it should show as "Discussion".
-  const isVoicemailCall = (c) =>
-    c.answered_by === "voicemail" || c.call_outcome === "voicemail";
-  // Dead-air voicemail suppression: spoofed-number robocall waves leave
-  // dozens of unknown-caller voicemails a week with nothing to hear —
-  // either a hang-up at the greeting (no recording ever arrives) or a
-  // silent recording the transcriber affirmatively rejected. Hide them
-  // from the voicemail bucket; the card's disclosure chip shows the count
-  // and reveals them on demand. Known customers and outbound calls are
-  // never suppressed.
-  const isDeadAirVm = (c) => {
-    if (c.direction !== "inbound" || c.customer_id || !isVoicemailCall(c))
-      return false;
-    const t = (c.transcription || "").trim();
-    if (DEAD_AIR_TRANSCRIPTS.has(t) || t.startsWith(DEAD_AIR_REJECTED_PREFIX))
-      return true;
-    // The authenticated feed passes through installStaffCallRecordingPrivacy,
-    // which strips recording_url and exposes recording_available instead —
-    // a row with a recording awaiting transcript is NOT dead air.
-    return (
-      !c.recording_available &&
-      !c.recording_url &&
-      !t &&
-      Date.now() - new Date(c.created_at).getTime() > DEAD_AIR_GRACE_MS
-    );
-  };
   // Screen-abandoned & missed-call predicates live in ./callClassification.js
   // so Needs you and CallLogTabV2 share identical missed-call filtering.
   const isAiHandled = (c) => c.answered_by === "ai_agent";
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
   const missed = calls.filter(isReallyMissed).length;
-  const voicemailList = useVoicemailList(view, active, calls);
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
   const voicemailCalls = voicemailList.rows.filter(
     (c) => isVoicemailCall(c) && (showDeadAir || !isDeadAirVm(c)),
   );
-  const voicemailWithoutTranscript = voicemailCalls.filter(
-    (c) => c.recording_available && !(c.transcription && c.transcription.length > 0),
-  ).length;
-
   const sortedResult = sortedHistory?.sort === historySort && sortedHistory.search === loadedSearch ? sortedHistory : null;
   const alternateSort = historySort !== receivedNewest;
   const historyPending = alternateSort && !sortedResult && !callsError;
@@ -1210,29 +1217,89 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
     return true;
   });
   const { confirmCall, askFeedback, dialog } = useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCalls, calls });
-  // The run button of an unfinished call; a finished one has it under its details.
-  const processAction = (c) => {
-    if (c.twilio_call_sid && processingCallSid === c.twilio_call_sid) return { key: "process", label: "Processing…", disabled: true };
-    const action = processActionFor(c);
-    return action && { key: "process", label: action.label, onClick: () => handleProcessCall(c.twilio_call_sid, action.force), disabled: !!processingCallSid };
-  };
-  const callAndText = (c, fromVoicemail) => (getCallBackTarget(c) ? [
-    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call", onClick: () => handleCallBack(c, fromVoicemail),
-      disabled: !!callbackCallingId, title: "Call via Waves: rings your phone first, press 1 to connect" },
-    { key: "text", label: "Text", onClick: () => handleTextBack(c) },
-  ] : []);
-  const callRowActions = (c, finished) => [
-    ...callAndText(c),
-    canCreateLead(c, technician) && { key: "lead", label: "Lead", onClick: () => handleCreateLead(getCallBackTarget(c),
-      c.direction === "outbound" ? "" : c.caller_city, c.direction === "outbound" ? "" : c.caller_state) },
-    !finished && processAction(c),
-  ];
   if (loading)
     return (
       <div className="p-10 text-center text-ink-tertiary text-14">
         Loading calls…
       </div>
     );
+  // Call, then Done, then the rest (owner 2026-12-22).
+  const contactActions = (c, vm, doneAction) => {
+    const target = getCallBackTarget(c);
+    if (!target) return [doneAction];
+    const place = c.direction === "outbound" ? [] : [c.caller_city, c.caller_state];
+    return [
+      { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call", onClick: () => handleCallBack(c, vm),
+        disabled: !!callbackCallingId, title: "Call via Waves: rings your phone first, press 1 to connect" },
+      doneAction,
+      { key: "text", label: "Text", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
+      !vm && canCreateLead(c, technician) && { key: "lead", label: "Lead", onClick: () => handleCreateLead(target, ...place) },
+    ];
+  };
+  const runAction = (c) => !isFinishedCall(c) && processButton(c, processingCallSid, handleProcessCall);
+  const renderDetails = (c, processNote) => (
+    <div className="space-y-4 px-4 py-3 text-14 text-ink-primary">
+      <CallContact name={getCallDisplayName(c)} phone={formatPhone(c.direction === "outbound" ? c.to_phone : c.from_phone)} place={[c.caller_city, c.caller_state].filter(Boolean).join(", ")} />
+      {c.direction === "inbound" && <CallSource call={c} technician={technician} />}
+      <CallIntelligencePanel
+        callId={c.id}
+        onJumpToQuote={c.transcription ? (quote) => jumpToQuote(c.id, quote) : null}
+        onPlayAt={c.recording_available ? (ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000) : null}
+        onCallChanged={loadCalls}
+        refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
+      >
+        {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}
+        {isFinishedCall(c) && <ActionSlider label="Processing" actions={[processButton(c, processingCallSid, handleProcessCall)]} />}
+        {processNote && <RowResult severity={processNote.severity}>{processNote.text}</RowResult>}
+      </CallIntelligencePanel>
+    </div>
+  );
+  const renderOpened = (c, promise, detailsNote) => (
+    <div className="pb-2">
+      <div className="space-y-4 px-4 pb-3 empty:hidden">
+        <CallWords step={nextStepFor(c)} promise={promise} summary={callSummaryFor(c)} voicemail={isVoicemailCall(c) && displayTranscript(c)} />
+        {c.recording_available && (
+          <AuthenticatedCallAudio
+            ref={playerRefFor(c.id)}
+            active={active}
+            recordingId={c.recording_sid || c.id}
+            playOnLoad
+            loadLabel={`Listen${recordingLength(c.recording_duration_seconds)}`}
+            className="h-11 w-full"
+            onTimeUpdate={syncedSegmentsById.has(c.id) ? (seconds) => setPlaybackById((prev) => ({ ...prev, [c.id]: seconds * 1000 })) : undefined}
+          />
+        )}
+        <SpokenNotesCard metadata={c.metadata} />
+        <SandyTransferCard handoff={parseJsonObject(c.metadata)?.relay_handoff} />
+      </div>
+      {c.transcription && (!isVoicemailCall(c) || syncedSegmentsById.has(c.id) || transcriptHighlights.has(c.id)) && (
+        <DisclosureRow title="Transcript" open={opened.has(`${c.id}:transcript`)} onToggle={() => { toggleOpen(`${c.id}:transcript`); setTranscriptHighlights((prev) => new Map(prev).set(c.id, null)); }}>
+          <CallTranscript call={c} segments={syncedSegmentsById.get(c.id)} currentMs={playbackById[c.id] ?? -1} highlight={transcriptHighlights.get(c.id)}
+            onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} />
+        </DisclosureRow>
+      )}
+      <DisclosureRow title="Details" open={opened.has(`${c.id}:details`)} onToggle={() => toggleOpen(`${c.id}:details`)}>{renderDetails(c, detailsNote)}</DisclosureRow>
+    </div>
+  );
+  const renderCall = (c, { vm = false, quiet = false, promise, doneAction, returned }) => {
+    const open = opened.has(c.id);
+    const preview = callPreview(c, promise);
+    const notes = callNotes(c, processResult, callbackResult);
+    return (
+      <CallRow
+        key={c.id} id={c.id} name={getCallDisplayName(c)} at={c.created_at} preview={preview.text} strong={preview.strong}
+        status={returned ? { label: returned } : callStatus(c, { deadAir: isDeadAirVm(c), vm })}
+        quiet={quiet} open={open} onToggle={() => toggleOpen(c.id)} note={notes.row.length > 0 && notes.row}
+        actions={[
+          ...contactActions(c, vm, doneAction),
+          runAction(c),
+          open && openableCustomer(c) && { key: "profile", label: "Profile", onClick: () => setSelected360Id(c.customer_id) },
+        ]}
+      >
+        {open && renderOpened(c, promise, notes.details)}
+      </CallRow>
+    );
+  };
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-clip">
       {dialog}
@@ -1246,55 +1313,13 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       {view === "voicemail" ? (
         <VoicemailQueue
           voicemails={voicemailCalls}
-          awaitingTranscript={voicemailWithoutTranscript}
           deadAirCount={deadAirVoicemails.length}
           showDeadAir={showDeadAir}
           onToggleDeadAir={() => setShowDeadAir((v) => !v)}
           displayName={getCallDisplayName}
           loadState={voicemailList}
           refreshKey={voicemailList.version}
-          renderRow={(c, doneAction) => {
-            const transcriptText = displayTranscript(c);
-            const isProcessing = processingCallSid === c.twilio_call_sid;
-            return (
-              <div key={`voicemail-${c.id}`} className="py-3 first:pt-0 last:pb-0">
-                <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
-                  <div className="min-w-0">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <CallCallerLabel customerId={openableCustomer(c)} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
-                      {c.direction === "outbound" && <Badge tone={DIRECTION_TONE.outbound}>{DIRECTION_LABEL.outbound}</Badge>}
-                      {isDeadAirVm(c) && <Badge tone="neutral">Dead air</Badge>}
-                    </div>
-                    <div className="text-14 text-ink-tertiary">{getWavesLineLabel(c)} · {timeAgo(c.created_at)}</div>
-                  </div>
-                  <ActionSlider label="Voicemail actions" actions={((contact) => [contact[0], doneAction, contact[1]])(callAndText(c, true))} />
-                </div>
-                {c.recording_available && (
-                  <div className="mt-2">
-                    <AuthenticatedCallAudio active={active} recordingId={c.recording_sid || c.id} playOnLoad className="w-full"
-                      loadLabel={`Listen${recordingLength(c.recording_duration_seconds)}`} />
-                  </div>
-                )}
-                {transcriptText ? (
-                  <div className="mt-2 text-14 text-ink-secondary italic leading-relaxed line-clamp-3">"{transcriptText}"</div>
-                ) : c.recording_available && (
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="text-14 text-ink-tertiary">{isProcessing ? "Transcribing…" : "No transcript yet"}</span>
-                    {c.twilio_call_sid && (
-                      <Button size="sm" onClick={() => handleProcessCall(c.twilio_call_sid)} disabled={!!processingCallSid}>Process</Button>
-                    )}
-                  </div>
-                )}
-                {callbackResult?.callId === c.id && (
-                  <div className={cn("mt-2 text-14", callbackResult.ok ? "text-ink-secondary" : "text-alert-fg")}>{callbackResult.text}</div>
-                )}
-                {/* String(): a row with no call sid never matches an empty result. */}
-                {processResult?.callSid === String(c.twilio_call_sid) && (
-                  <div className={cn("mt-2 text-14", PROCESS_RESULT_CLASS[processResult.severity])}>{processResult.text}</div>
-                )}
-              </div>
-            );
-          }}
+          renderRow={(c, options) => renderCall(c, { vm: true, ...options })}
         />
       ) : (
         <>
@@ -1425,11 +1450,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       </PhoneSectionDisclosure>
       {/* Call history */}
       {view !== "voicemail" && <Card className="min-w-0 overflow-hidden">
-        {" "}
         <CardBody className="p-3 sm:p-4">
-          {" "}
           <div className="mb-3 flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            {" "}
             <div className="text-16 font-medium text-ink-primary">
               Call History
             </div>{" "}
@@ -1499,7 +1521,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                 const finished = isFinishedCall(c);
                 const processNote = processResult && processResult.callSid === c.twilio_call_sid ? processResult : null;
                 const noteInside = finished && processNote?.forced;
-                const processButton = <CallProcessButton call={c} processingCallSid={processingCallSid} onProcess={handleProcessCall} />;
+                const processAgain = <CallProcessButton call={c} processingCallSid={processingCallSid} onProcess={handleProcessCall} />;
 
                 return (
                   <div
@@ -1511,7 +1533,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                         : "border-l-[3px] border-l-transparent",
                     )}
                   >
-                    {" "}
                     <div className={historyGrid}>
                       <div className="order-1 flex min-w-0 items-start gap-2">
                         <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600">
@@ -1546,7 +1567,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                         ) : <span className="text-14 text-ink-secondary">Outbound call</span>}
                       </div>
                       <div className="order-2 flex flex-col items-end gap-1 md:order-4">
-                        {" "}
                         <Badge tone={badgeTone}>{answeredLabel}</Badge>{" "}
                         {isDeadAirVm(c) && (
                           <Badge tone="neutral">Dead air</Badge>
@@ -1556,7 +1576,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                     {/* Action row — Lead for unknown inbound callers.
                         Processing runs by itself in the background: a button to
                         run it shows here only when it failed or left no transcript. */}
-                    <ActionSlider className="mt-1 md:ml-7" label={`Actions for ${displayName}`} actions={callRowActions(c, finished)} />
+                    <ActionSlider className="mt-1 md:ml-7" label={`Actions for ${displayName}`} actions={[...contactActions(c), runAction(c)]} />
                     {processNote && !noteInside && <RowResult severity={processNote.severity} className="mt-1 ml-8">{processNote.text}</RowResult>}
                     {callbackResult?.callId === c.id && (
                       <RowResult severity={callbackResult.ok ? "ok" : "failed"} className="mt-1 ml-8">{callbackResult.text}</RowResult>
@@ -1624,7 +1644,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                         keep them out of the way until the admin wants them. */}
                     {c.transcription &&
                       (() => {
-                        const open = expandedTranscripts.has(c.id);
+                        const open = opened.has(`${c.id}:transcript`);
                         const shown = displayTranscript(c);
                         const syncedSegments = syncedSegmentsById.get(c.id) || [];
                         const synced = syncedSegments.length > 0;
@@ -1634,14 +1654,12 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                             : shown;
                         return (
                           <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                            {" "}
                             <button
                               type="button"
-                              onClick={() => toggleTranscript(c.id)}
+                              onClick={() => toggleOpen(`${c.id}:transcript`)}
                               className="w-full min-h-11 flex items-center justify-between gap-2 p-2 text-left u-focus-ring"
                               aria-expanded={open}
                             >
-                              {" "}
                               <span className="text-14 text-ink-tertiary font-medium">
                                 Transcription
                                 {shown.length > 120
@@ -1686,7 +1704,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                       refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
                     >
                       {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}
-                      {finished && processButton}
+                      {finished && processAgain}
                       {noteInside && <RowResult severity={processNote.severity}>{processNote.text}</RowResult>}
                     </CallIntelligencePanel>
                   </div>

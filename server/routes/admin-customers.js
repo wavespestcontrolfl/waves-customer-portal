@@ -1119,6 +1119,51 @@ function authoredProposalScheduleLines(estimate) {
   return lines;
 }
 
+function sellsOfficeFourVisitShrubs(estimate) {
+  try {
+    return require('./estimate-public').soldOfficeFourVisits(parseJsonObject(estimate.estimate_data));
+  } catch { return false; } // unreadable quote data: the list below already fails soft on it
+}
+
+// An office 4x shrub quote (owner 2026-12-22) books every recurring line at the price the
+// quote shows, after discounts. The shrub line uses the quarterly catalog row, which is
+// retired for every other sale, so the booking window keeps it by this mark; with no
+// provable quoted price it stays blank for staff, never a total from the quote.
+function bookingLinesFromEstimate(estimate, serviceIndex, options = {}) {
+  const lines = scheduleLinesFromEstimate(estimate, serviceIndex, options);
+  if (!sellsOfficeFourVisitShrubs(estimate)) return lines;
+  const { recurringServiceKey } = require('./estimate-public');
+  return lines.map((line) => {
+    if (line.source !== 'recurring') return line;
+    const quoted = line.perApplicationPrice ?? null;
+    if (recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel }) !== 'tree_shrub') return { ...line, price: quoted ?? line.price };
+    // Without the quarterly catalog row, no other shrub program's row stands in for it.
+    const exact = line.serviceKey === 'tree_shrub_quarterly' ? {} : { serviceId: null, serviceKey: null, name: line.estimateLabel, cadence: 'quarterly', visitsPerYear: 4 };
+    return { ...line, ...exact, officeFourVisit: true, price: quoted };
+  });
+}
+
+// The booking window's prices for an office 4x quote are the ones an online accept bills.
+// A recurring price that cannot be read stays blank for staff to enter.
+async function priceLikeOnlineAccept(estimate, lines) {
+  if (!lines.some((line) => line.officeFourVisit)) return lines;
+  const { recurringServiceKey } = require('./estimate-public');
+  const { acceptedVisitPrices } = require('../services/office-four-visit-quote');
+  const { publicFirstVisitDiscountView } = require('../services/estimate-first-visit-discount');
+  const prices = await acceptedVisitPrices(estimate.id).catch((err) => {
+    logger.warn(`[admin-customers] 4x quote ${estimate.id}: visit prices unavailable, left blank: ${err.message}`);
+    return new Map();
+  });
+  const keyOf = (line) => recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel });
+  // A first-visit discount comes off one bill, once: separate series would lose part of it.
+  const oneFirstBill = !!publicFirstVisitDiscountView(parseJsonObject(estimate.estimate_data));
+  return lines.map((line) => {
+    if (line.source !== 'recurring') return { ...line, price: line.acceptedOneTimePrice ?? line.price };
+    const price = prices.get(keyOf(line)) ?? null;
+    return { ...line, price, perApplicationPrice: price, priceRequired: true, oneFirstBill };
+  });
+}
+
 function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines = false } = {}) {
   const authoredLines = authoredProposalScheduleLines(estimate);
   if (authoredLines) return authoredLines;
@@ -3671,7 +3716,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
     const serviceIndex = indexServicesForSchedule(serviceRows);
     const { summarizeEstimateDeposit } = require('../services/estimate-deposits');
     const out = await Promise.all(estimates.map(async (estimate) => {
-      const lines = scheduleLinesFromEstimate(estimate, serviceIndex);
+      const lines = await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex));
       const linked = linkedByEstimate.get(estimate.id) || null;
       const monthlyTotal = estimate.monthly_total != null ? Number(estimate.monthly_total) : null;
       const annualTotal = estimate.annual_total != null ? Number(estimate.annual_total) : null;
@@ -3988,7 +4033,7 @@ router.get('/:id', async (req, res, next) => {
       c, currentYear, sources,
       deps: {
         etDateString, invoiceAmountDue, AwayWatch, dateOnlyForApi,
-        scheduleLinesFromEstimate, indexServicesForSchedule,
+        scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule,
         documentRequiresSignature, mapAnnualPrepayTerm,
         cancelFlowV2Enabled: require('../services/cancellation-resolution').cancelFlowV2Enabled,
       },
@@ -7486,7 +7531,8 @@ router._private = {
   parseAnnualPrepayVisitCount,
   annualPrepayRetiredPlanLabels,
   deliverySettledLiveCredit,
-  scheduleLinesFromEstimate,
+  scheduleLinesFromEstimate: bookingLinesFromEstimate,
+  priceLikeOnlineAccept,
   serviceCatalogMatch,
   // Namespace constant for the per-customer annual-prepay term-creation
   // advisory lock (Codex GitHub r4 P1) — exported so a consumer needing to

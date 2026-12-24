@@ -1,10 +1,13 @@
-import { Textarea, CardBody, cn } from "../../../components/ui";
+// admin-ui-standard: v1
+import { CardBody, cn } from "../../../components/ui";
 import {
   codeWords,
   DecisionButtons,
   Tag,
   linkTagTone,
-  Field,
+  Facts,
+  ReviewNote,
+  reasonText,
   formatDate,
   ExternalAnchor,
   LinkContext,
@@ -23,12 +26,7 @@ import {
 function LinkDecisions({ linkReviewNote, setLinkReviewNote, selectedLink, linkActionPending, submitLinkDecision }) {
   return (
     <div className="flex flex-col gap-3 border-t border-zinc-200 pt-4">
-      <Textarea
-        value={linkReviewNote}
-        onChange={(e) => setLinkReviewNote(e.target.value)}
-        placeholder="Reviewer note (optional)"
-        rows={3}
-      />
+      <ReviewNote value={linkReviewNote} onChange={setLinkReviewNote} />
       <DecisionButtons
         actions={[
           { decision: "requeue", label: "Requeue" },
@@ -40,6 +38,42 @@ function LinkDecisions({ linkReviewNote, setLinkReviewNote, selectedLink, linkAc
         onDecision={submitLinkDecision}
       />
     </div>
+  );
+}
+
+const checked = (label, value) => (value == null || value === "" ? "" : `${label} ${value}`);
+const joined = (...parts) => parts.filter(Boolean).join(" · ");
+
+// Only the checks that have run; no section when none has.
+function LinkValidation({ link }) {
+  const rows = [
+    ["Target", joined(checked("HTTP", link.target_http_status), checked("indexable", yesNo(link.target_indexable)), checked("canonical", yesNo(link.target_canonical_matches)))],
+    ["Source", joined(checked("HTTP", link.source_http_status), checked("indexable", yesNo(link.source_indexable)), checked("canonical", yesNo(link.source_canonical_matches)))],
+    ["Links", joined(checked("source", link.source_existing_internal_links_count), checked("target inlinks", link.target_existing_inlinks_count))],
+  ];
+  return rows.some(([, value]) => value) && <Section title="Validation"><Facts rows={rows} /></Section>;
+}
+
+function LinkRow({ item, active, openLink }) {
+  return (
+    <RowCard active={active} onClick={() => openLink(item.id)}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-14 font-medium text-ink-primary">{item.anchor_text || "Untitled link"}</div>
+          <div className="mt-0.5 truncate text-14 text-ink-secondary">
+            {joined(item.anchor_type, scorePercent(item.topical_relevance_score))}
+          </div>
+        </div>
+        <Tag tone={linkTagTone(item.status)} className="shrink-0">{codeWords(item.status)}</Tag>
+      </div>
+      <div className="mt-2 grid grid-cols-1 gap-0.5 text-14 text-ink-secondary">
+        {item.target_url && <div className="truncate">→ {item.target_url}</div>}
+        <div className="flex items-center gap-2">
+          <span className="truncate">{item.source_url || item.source_file}</span>
+          <span className="ml-auto shrink-0">{formatDate(item.updated_at || item.planned_at)}</span>
+        </div>
+      </div>
+    </RowCard>
   );
 }
 
@@ -58,23 +92,22 @@ function LinkDetail({
           {selectedLink.anchor_text || "Untitled link"}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <Tag tone={linkTagTone(selectedLink.status)}>{selectedLink.status}</Tag>
+          <Tag tone={linkTagTone(selectedLink.status)}>{codeWords(selectedLink.status)}</Tag>
           {selectedLink.anchor_type && <Tag>{selectedLink.anchor_type}</Tag>}
           {selectedLink.topic_cluster && <Tag>{selectedLink.topic_cluster}</Tag>}
         </div>
       </div>
 
-      <div className="grid gap-2">
-        <Field label="Source" value={selectedLink.source_url || selectedLink.source_file || "—"} />
-        <Field label="Target" value={selectedLink.target_url || "—"} />
-        <Field label="Source file" value={selectedLink.source_file || "—"} />
-        <Field label="Target file" value={selectedLink.target_file || "—"} />
-        <Field
-          label="Reason"
-          value={selectedLink.failure_reason || selectedLink.skip_reason || selectedLink.dismissed_reason || "—"}
-        />
-        <Field label="Verified" value={formatDate(selectedLink.verified_at)} />
-      </div>
+      <Facts
+        rows={[
+          ["Source", selectedLink.source_url || selectedLink.source_file],
+          ["Target", selectedLink.target_url],
+          ["Source file", selectedLink.source_file],
+          ["Target file", selectedLink.target_file],
+          ["Reason", reasonText(selectedLink.failure_reason || selectedLink.skip_reason || selectedLink.dismissed_reason)],
+          ["Verified", formatDate(selectedLink.verified_at)],
+        ]}
+      />
 
       {selectedLink.astro_pr_url && <ExternalAnchor href={selectedLink.astro_pr_url} label="Open Astro PR" />}
 
@@ -89,22 +122,7 @@ function LinkDetail({
       <LinkContext title="Before" value={selectedLink.link_context_before || selectedLink.context_snippet} />
       <LinkContext title="After" value={selectedLink.link_context_after} />
 
-      <Section title="Validation">
-        <div className="grid gap-1 text-14 text-ink-secondary">
-          <div>
-            Target: HTTP {selectedLink.target_http_status ?? "—"} · indexable {yesNo(selectedLink.target_indexable)} ·
-            canonical {yesNo(selectedLink.target_canonical_matches)}
-          </div>
-          <div>
-            Source: HTTP {selectedLink.source_http_status ?? "—"} · indexable {yesNo(selectedLink.source_indexable)} ·
-            canonical {yesNo(selectedLink.source_canonical_matches)}
-          </div>
-          <div>
-            Links: source {selectedLink.source_existing_internal_links_count ?? "—"} · target inlinks{" "}
-            {selectedLink.target_existing_inlinks_count ?? "—"}
-          </div>
-        </div>
-      </Section>
+      <LinkValidation link={selectedLink} />
 
       {selectedLink.reviewer_notes && (
         <Section title="Reviewer notes">
@@ -154,30 +172,7 @@ export default function LinksTab({
           ) : (
             <div className="flex flex-col gap-2.5">
               {linkItems.map((item) => (
-                <RowCard key={item.id} active={item.id === selectedLinkId} onClick={() => openLink(item.id)}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-14 font-medium text-ink-primary">{item.anchor_text || "—"}</div>
-                      <div className="mt-0.5 truncate text-14 text-ink-secondary">
-                        {[item.anchor_type, scorePercent(item.topical_relevance_score)].filter(Boolean).join(" · ")}
-                      </div>
-                    </div>
-                    <Tag tone={linkTagTone(item.status)} className="shrink-0">
-                      {codeWords(item.status)}
-                    </Tag>
-                  </div>
-                  <div className="mt-2 grid grid-cols-1 gap-0.5 text-14 text-ink-secondary">
-                    <div className="truncate">
-                      <span className="text-ink-secondary">→</span> {item.target_url || "—"}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="truncate">{item.source_url || item.source_file || "—"}</span>
-                      <span className="ml-auto shrink-0 text-ink-secondary">
-                        {formatDate(item.updated_at || item.planned_at)}
-                      </span>
-                    </div>
-                  </div>
-                </RowCard>
+                <LinkRow key={item.id} item={item} active={item.id === selectedLinkId} openLink={openLink} />
               ))}
             </div>
           )}

@@ -1,118 +1,50 @@
 // admin-ui-standard: v1
-// Inventory > Vendors: one line per vendor, laid out like the products. A tap opens the saved login.
-import { useEffect, useState } from "react";
+// Inventory > Vendors: one line per vendor, the products not linked to a vendor listing yet, and the
+// price updates vendors sent in.
+import { useCallback, useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { BrandLogo } from "../../components/admin/BrandLogo";
-import { ActionFeedback, Button, Card, Field, Input, SearchInput, cn } from "../../components/ui";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { BrandLogo, BrandName } from "../../components/admin/BrandLogo";
+import {
+  ActionFeedback, Badge, Button, Card, Field, Input, SearchInput, Table, TBody, TD, TH, THead, TR, Textarea, cn, useConfirmDialog,
+} from "../../components/ui";
+import { formatETDate } from "../../lib/timezone";
 import { matchesEquipmentSearch } from "./EquipmentListFilters";
 import { LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
 
-const LINK = "u-focus-ring inline-flex min-h-11 items-center break-all text-ink-primary underline underline-offset-2";
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-// "manufacturer_direct" reads "Manufacturer direct".
-const typeText = (type) => { const words = String(type || "").replace(/_/g, " "); return words.charAt(0).toUpperCase() + words.slice(1); };
+const spaced = (value) => String(value || "").replaceAll("_", " ");
+const HeadRow = ({ labels }) => <THead><TR>{labels.map((label) => <TH key={label}>{label}</TH>)}</TR></THead>;
 
-// A blank password keeps the saved one, so its box asks for a new password.
-const LOGIN_FIELDS = [
-  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
-  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
-  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
-];
-// What an opened vendor shows, in order. A blank one is left out.
-const DETAILS = [["Website", "website"], ["Username", "loginUsername"], ["Email", "loginEmail"], ["Account number", "accountNumber"], ["Login page", "loginUrl"]];
-
-function VendorForm({ vendor, onSave, onCancel }) {
-  const [form, setForm] = useState(() => Object.fromEntries(
-    LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
-  ));
-  const [saving, setSaving] = useState(false);
-  const save = async () => {
-    setSaving(true);
-    await onSave(vendor.id, form);
-    setSaving(false);
-  };
-  return (
-    <div className="grid gap-3">
-      <div className="grid gap-3 md:grid-cols-2">
-        {LOGIN_FIELDS.map(([key, label, input]) => (
-          <Field key={key} label={label}>
-            {/* A phone must not capitalise or correct a login. */}
-            <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
-          </Field>
-        ))}
-      </div>
-      <div className="grid grid-cols-2 gap-2 md:flex">
-        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" disabled={saving} onClick={save}>Save login</Button>
-      </div>
-    </div>
-  );
+// The login record and the price status of one vendor come from two reads; the row shows them together.
+async function readVendors() {
+  const [logins, prices] = await Promise.all([
+    adminFetch("/admin/inventory/vendors"),
+    adminFetch("/admin/inventory/price-sync/vendors"),
+  ]);
+  const statusById = new Map((prices.vendors || []).map((status) => [status.id, status]));
+  return (logins.vendors || []).map((vendor) => ({ ...vendor, status: statusById.get(vendor.id) }));
 }
 
-function VendorDetails({ vendor, onEdit }) {
-  const lines = DETAILS.filter(([, key]) => vendor[key]);
-  return (
-    <>
-      {vendor.bestPriceCount > 0 && <div className="inv-line"><span className="text-ink-secondary">Best prices</span><span>{vendor.bestPriceCount}</span></div>}
-      {lines.map(([label, key]) => {
-        const href = ["website", "loginUrl"].includes(key) && safeExternalHref(vendor[key]);
-        return (
-          <div key={key} className="inv-line items-center">
-            <span className="text-ink-secondary">{label}</span>
-            {href
-              ? <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{vendor[key]}</a>
-              : <span className="break-all">{vendor[key]}</span>}
-          </div>
-        );
-      })}
-      <Button variant="primary" className="mt-3 w-full md:w-auto" onClick={onEdit}>Edit login</Button>
-    </>
-  );
-}
-
-function VendorRow({ vendor, open, onToggle, children }) {
-  return (
-    <li className="border-t border-zinc-200 first:border-t-0">
-      <button type="button" aria-expanded={open} onClick={onToggle} className="u-focus-ring flex min-h-[64px] w-full items-center gap-3 border-0 bg-transparent px-3 py-2 text-left">
-        <BrandLogo name={vendor.name} website={vendor.website} />
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          <span className="block text-16 font-semibold text-ink-primary">
-            {vendor.name}
-            {!vendor.active && <span className="font-medium text-ink-secondary"> · Inactive</span>}
-          </span>
-          {vendor.type && <span className="block text-14 text-ink-secondary">{typeText(vendor.type)}</span>}
-        </span>
-        {vendor.productCount > 0 && <span className="shrink-0 text-14 font-semibold text-ink-primary u-nums">{plural(vendor.productCount, "product")}</span>}
-        <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", open && "rotate-90")} />
-      </button>
-      {open && <div className="px-3 pb-3">{children}</div>}
-    </li>
-  );
-}
-
-export default function VendorsTab({ showToast }) {
+export function VendorsTab({ showToast }) {
   const [vendors, setVendors] = useState([]);
   const [search, setSearch] = useState("");
   const [opened, setOpened] = useState(null);
   const [editing, setEditing] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
-  const load = async () => {
-    // The read had no catch, so a non-2xx left "Loading vendors..." up
-    // forever (operations audit OP-10).
+  const [mappingIds, setMappingIds] = useState(() => new Set());
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const load = useCallback(async () => {
     try {
-      const d = await adminFetch("/admin/inventory/vendors");
-      setVendors(d.vendors || []);
+      setVendors(await readVendors());
       setLoadError(null);
     } catch (e) {
       setLoadError(e?.message || "Request failed");
     } finally {
       setLoading(false);
     }
-  };
-  useEffect(() => {
-    load();
   }, []);
+  useEffect(() => { load(); }, [load]);
   const save = async (id, form) => {
     try {
       await adminFetch(`/admin/inventory/vendors/${id}`, { method: "PUT", body: JSON.stringify(form) });
@@ -123,6 +55,22 @@ export default function VendorsTab({ showToast }) {
       showToast("Failed: " + e.message);
     }
   };
+  const autoMap = async ({ id, name }) => {
+    if (!(await confirm(`Search the web for up to 8 products at ${name}? This is a paid AI search.`, { confirmLabel: "Auto-map" }))) return;
+    setMappingIds((prev) => new Set(prev).add(id));
+    try {
+      const result = await adminFetch("/admin/inventory/price-sync/auto-map", {
+        method: "POST",
+        body: JSON.stringify({ vendorId: id, limit: 8 }),
+      });
+      showToast(result.message || `Auto-mapped ${result.mapped || 0} products`);
+      await load();
+    } catch (e) {
+      showToast(`Auto-map failed: ${e.message}`);
+    } finally {
+      setMappingIds((prev) => new Set([...prev].filter((other) => other !== id)));
+    }
+  };
   if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
   // A login being typed stays on screen through a search. Inactive vendors come last.
@@ -131,6 +79,7 @@ export default function VendorsTab({ showToast }) {
     .sort((a, b) => Number(!a.active) - Number(!b.active));
   return (
     <>
+      {confirmDialog}
       <div className="inv-search-sticky">
         <SearchInput aria-label="Search vendors" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
@@ -141,13 +90,303 @@ export default function VendorsTab({ showToast }) {
               // A tap on the row never closes a login being typed; Cancel does.
               <VendorRow key={v.id} vendor={v} open={opened === v.id || editing === v.id} onToggle={() => setOpened(opened === v.id ? null : v.id)}>
                 {editing === v.id
-                  ? <VendorForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
-                  : <VendorDetails vendor={v} onEdit={() => { setOpened(v.id); setEditing(v.id); }} />}
+                  ? <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
+                  : <VendorDetails vendor={v} mapping={mappingIds.has(v.id)} onAutoMap={autoMap} onEdit={() => { setOpened(v.id); setEditing(v.id); }} />}
               </VendorRow>
             ))}
           </ul>
         </Card>
       )}
     </>
+  );
+}
+
+const LINK = "u-focus-ring inline-flex min-h-11 items-center break-all text-ink-primary underline underline-offset-2";
+// "manufacturer_direct" reads "Manufacturer direct".
+const typeText = (type) => { const words = spaced(type); return words.charAt(0).toUpperCase() + words.slice(1); };
+// The next step is said on the row only while something is left to do on a vendor in use.
+const stepLeft = ({ active, status }) => (active && status?.nextAction !== "Ready for manual seed review" ? status?.nextAction : null);
+
+function VendorRow({ vendor, open, onToggle, children }) {
+  const step = stepLeft(vendor);
+  const second = step || typeText(vendor.type);
+  return (
+    <li className="border-t border-zinc-200 first:border-t-0">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="u-focus-ring flex min-h-[64px] w-full items-center gap-3 border-0 bg-transparent px-3 py-2 text-left">
+        <BrandLogo name={vendor.name} website={vendor.website} />
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span className="block text-16 font-semibold text-ink-primary">
+            {vendor.name}
+            {!vendor.active && <span className="font-medium text-ink-secondary"> · Inactive</span>}
+          </span>
+          {second && <span className={cn("block text-14", step ? "font-medium text-ink-primary" : "text-ink-secondary")}>{second}</span>}
+        </span>
+        {vendor.productCount > 0 && <span className="shrink-0 text-14 font-semibold text-ink-primary u-nums">{vendor.productCount} product{vendor.productCount === 1 ? "" : "s"}</span>}
+        <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", open && "rotate-90")} />
+      </button>
+      {open && <div className="px-3 pb-3">{children}</div>}
+    </li>
+  );
+}
+
+const Line = ({ label, children }) => <div className="inv-line items-center"><span className="text-ink-secondary">{label}</span><span className="break-all text-right u-nums">{children}</span></div>;
+const WebLink = ({ value }) => {
+  const href = safeExternalHref(value);
+  return href ? <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{value}</a> : value;
+};
+// The saved login, in order. A blank one is left out.
+const SAVED = [["Website", "website"], ["Username", "loginUsername"], ["Email", "loginEmail"], ["Account number", "accountNumber"], ["Login page", "loginUrl"]];
+
+function VendorDetails({ vendor, mapping, onAutoMap, onEdit }) {
+  const { status } = vendor;
+  return (
+    <>
+      {stepLeft(vendor) && vendor.type && <Line label="Type">{typeText(vendor.type)}</Line>}
+      {status && <VendorPriceStatus status={status} />}
+      {SAVED.filter(([, key]) => vendor[key]).map(([label, key]) => (
+        <Line key={key} label={label}>{["website", "loginUrl"].includes(key) ? <WebLink value={vendor[key]} /> : vendor[key]}</Line>
+      ))}
+      <div className="mt-3 flex gap-2">
+        {["Needs mapping", "Verify mappings"].includes(status?.nextAction) && (
+          <Button variant="primary" className="flex-1 md:flex-none" disabled={mapping} onClick={() => onAutoMap(vendor)}>{mapping ? "Mapping…" : "Auto-map"}</Button>
+        )}
+        <Button variant="primary" className="flex-1 md:flex-none" onClick={onEdit}>Edit login</Button>
+      </div>
+    </>
+  );
+}
+
+function VendorPriceStatus({ status }) {
+  return (
+    <>
+      <Line label="Prices">{status.currentPrices} current · {status.bestPrices} best</Line>
+      <Line label="Products">{status.mappedProducts} mapped · {status.verifiedMappings} verified</Line>
+      {status.pendingApprovals > 0 && <Line label="Approvals">{status.pendingApprovals} pending</Line>}
+      {status.connections?.length > 0 && (
+        <Line label="Connections">
+          <span className="flex flex-wrap justify-end gap-1">
+            {status.connections.map((connection) => (
+              <Badge key={connection.id} title={`${connection.approvalStatus} / ${connection.credentialStatus}`}
+                tone={connection.credentialStatus === "missing" ? "warn" : "neutral"}>
+                {spaced(connection.type)}
+              </Badge>
+            ))}
+          </span>
+        </Line>
+      )}
+    </>
+  );
+}
+
+// A blank password keeps the saved one, so its box asks for a new password.
+const VENDOR_LOGIN_FIELDS = [
+  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
+  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
+  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
+];
+function VendorEditForm({ vendor, onSave, onCancel }) {
+  const [form, setForm] = useState(() => Object.fromEntries(
+    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
+  ));
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    await onSave(vendor.id, form);
+    setSaving(false);
+  };
+  return (
+    <div className="grid gap-3">
+      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
+        <Field key={key} label={label}>
+          {/* A phone must not capitalise or correct a login. */}
+          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
+        </Field>
+      ))}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
+      </div>
+    </div>
+  );
+}
+
+// Products with no verified vendor listing, and the CSV files that link them.
+export function MappingTab({ showToast }) {
+  const [products, setProducts] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [exported, setExported] = useState(null);
+  const load = useCallback(async () => {
+    try {
+      const data = await adminFetch("/admin/inventory/price-sync/needs-mapping");
+      setProducts(data.products || []);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e.message);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const exportCsv = async (mode) => {
+    try {
+      const data = await adminFetch(`/admin/inventory/price-sync/mappings/export?mode=${mode}`);
+      setExported({ csv: data.csv || "", name: data.filename || "price-sync.csv" });
+    } catch (e) {
+      showToast(`CSV failed: ${e.message}`);
+    }
+  };
+  if (loadError) return <LoadRetry what="products to map" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
+  if (!products) return <ActionFeedback>Loading products to map...</ActionFeedback>;
+  return (
+    <div className="grid gap-3">
+      <ActionSlider
+        label="Mapping files"
+        actions={[
+          { key: "import", label: "Import CSV", "aria-expanded": importOpen, onClick: () => setImportOpen((open) => !open) },
+          { key: "needs", label: "Export needs mapping", onClick: () => exportCsv("needs_mapping") },
+          { key: "existing", label: "Export mappings", onClick: () => exportCsv("existing") },
+        ]}
+      />
+      {importOpen && <MappingImport showToast={showToast} onImported={load} onClose={() => setImportOpen(false)} />}
+      {exported && <MappingExport file={exported} showToast={showToast} onClose={() => setExported(null)} />}
+      {products.length > 0 && <h2 className="inv-detail-title u-nums">{products.length} products</h2>}
+      <Card>
+        {products.length === 0
+          ? <div className="p-4 text-ui-body text-ink-secondary">All active products have verified mappings.</div>
+          : <NeedsMappingTable products={products} />}
+      </Card>
+    </div>
+  );
+}
+
+function MappingExport({ file, showToast, onClose }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(file.csv);
+      showToast(`${file.name} copied`);
+    } catch {
+      showToast("Copy failed. Select the text and copy it by hand.");
+    }
+  };
+  return (
+    <Card className="grid gap-2 p-4">
+      <Textarea readOnly aria-label={file.name} value={file.csv} className="w-full min-h-[260px]" />
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onClose}>Close</Button>
+        <Button variant="primary" className="w-full" onClick={copy}>Copy</Button>
+      </div>
+    </Card>
+  );
+}
+
+function MappingImport({ showToast, onImported, onClose }) {
+  const [csv, setCsv] = useState("");
+  const [result, setResult] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const importMappings = async () => {
+    if (!csv.trim()) {
+      showToast("Paste mapping CSV first");
+      return;
+    }
+    setImporting(true);
+    try {
+      const data = await adminFetch("/admin/inventory/price-sync/mappings/import", { method: "POST", body: JSON.stringify({ csv }) });
+      setResult(data);
+      showToast(data.message || "Mapping import finished");
+      await onImported();
+    } catch (e) {
+      showToast(`Import failed: ${e.message}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+  return (
+    <Card className="grid gap-2 p-4">
+      <Field label="Mapping CSV to import">
+        <Textarea value={csv} onChange={(e) => setCsv(e.target.value)} className="w-full min-h-[180px]" />
+      </Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" disabled={importing} onClick={onClose}>Close</Button>
+        <Button variant="primary" className="w-full" disabled={importing} onClick={importMappings}>{importing ? "Importing…" : "Import mappings"}</Button>
+      </div>
+      {/* ActionFeedback wraps its children in a span, which cannot hold these rows. */}
+      {result && (
+        <div role="status" className="rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-body text-zinc-900">
+          <div>Imported {result.imported || 0} of {result.rowsReceived || 0} rows.</div>
+          {(result.rowErrors || []).slice(0, 8).map((err) => (
+            <div key={err.row} className="mt-1 text-alert-fg">Row {err.row}: {(err.errors || []).join("; ")}</div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function NeedsMappingTable({ products }) {
+  return (
+    <Table layout="records" aria-label="Products that need mapping">
+      <HeadRow labels={["Product", "Category", "SKU", "Package", "Status", "Mapped", "Verified", "Package Maps"]} />
+      <TBody>
+        {products.map((product) => (
+          <TR key={product.id}>
+            <TD className="font-medium text-zinc-900">{product.name}</TD>
+            <TD data-label="Category">{product.category || "—"}</TD>
+            <TD data-label="SKU">{product.sku || "—"}</TD>
+            <TD data-label="Package">{product.containerSize || "—"}</TD>
+            <TD data-label="Status">
+              <div><Badge tone="warn">{spaced(product.bestPriceStatus || "needs_mapping")}</Badge></div>
+            </TD>
+            <TD nums data-label="Mapped">{product.mappedVendors}</TD>
+            <TD nums data-label="Verified">{product.verifiedMappings}</TD>
+            <TD nums data-label="Package maps">{product.completePackageMaps}</TD>
+          </TR>
+        ))}
+      </TBody>
+    </Table>
+  );
+}
+
+const dollars = (value) => (value == null ? "—" : `$${value.toFixed(2)}`);
+const percent = (value, digits) => (value == null ? "—" : `${value.toFixed(digits)}%`);
+// Price updates kept in their own list on the server (price_approval_events), apart from the approvals
+// above them. Shown only when there are some, or when the read failed.
+export function VendorPriceUpdates() {
+  const [updates, setUpdates] = useState([]);
+  const [loadError, setLoadError] = useState(null);
+  const load = useCallback(async () => {
+    try {
+      const data = await adminFetch("/admin/inventory/price-sync/review-queue");
+      setUpdates(data.approvals || []);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e.message);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (loadError) return <div className="mt-4"><LoadRetry what="vendor price updates" error={loadError} onRetry={() => { setLoadError(null); load(); }} /></div>;
+  if (!updates.length) return null;
+  return (
+    <section className="mt-4">
+      <h2 className="inv-detail-title">Vendor price updates (view only)</h2>
+      <Card>
+        <Table layout="records" aria-label="Vendor price updates">
+          <HeadRow labels={["Product", "Vendor", "Old", "New", "Change", "Source", "Confidence", "Reason", "Captured"]} />
+          <TBody>
+            {updates.map((update) => (
+              <TR key={update.id}>
+                <TD className="font-medium text-zinc-900">{update.productName}</TD>
+                <TD data-label="Vendor"><BrandName name={update.vendorName} /></TD>
+                <TD nums data-label="Old">{dollars(update.oldPrice)}</TD>
+                <TD nums data-label="New">{dollars(update.newPrice)}</TD>
+                <TD nums data-label="Change">{percent(update.changePercent, 1)}</TD>
+                <TD data-label="Source">{spaced(update.sourceType) || "—"}</TD>
+                <TD nums data-label="Confidence">{percent(update.confidence == null ? null : update.confidence * 100, 0)}</TD>
+                <TD data-label="Reason">{update.approvalReason || "—"}</TD>
+                <TD nums data-label="Captured">{update.capturedAt ? formatETDate(new Date(update.capturedAt)) : "—"}</TD>
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      </Card>
+    </section>
   );
 }

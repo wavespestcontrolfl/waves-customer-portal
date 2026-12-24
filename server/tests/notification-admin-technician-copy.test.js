@@ -58,6 +58,29 @@ test('a technician reads that a text with card details came, not its words, wher
   expect(asStored.body).toBe(words);
 });
 
+test('a row from before the billing mark hides a masked number; a marked row with a phone number keeps its words', async () => {
+  const masked = 'Use ***9012 for it each month';
+  mockRows = [
+    { ...REPLY, body: masked, metadata: { triggerKey: 'sms_reply', payload: { message: masked } } },
+    { ...REPLY, body: `“${masked}”`, metadata: { triggerKey: 'sms_operational_followup' } },
+    { ...REPLY, body: 'Call my wife at ***0123', metadata: { triggerKey: 'sms_reply', payload: { message: 'Call my wife at ***0123', billing: false } } },
+  ];
+  const rows = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(JSON.stringify(rows.slice(0, 2))).not.toContain('9012');
+  expect(rows[2]).toEqual(mockRows[2]);
+});
+
+test('a rebuilt row does not keep the long text in its detail', async () => {
+  const words = 'Move it, my card is 4242 4242 4242 4242';
+  mockRows = [
+    { ...VOICEMAIL, detail: 'Test Caller asked about a long story' },
+    { ...VOICEMAIL, detail: 'Test Caller asked about a long story', metadata: { triggerKey: 'customer_voicemail_callback' } },
+    { ...REPLY, body: 'short', detail: words, metadata: { triggerKey: 'appointment_reschedule_intent', payload: { customerId: 'c-1', name: 'Pat Example', message: words, billing: true } } },
+  ];
+  const rows = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(rows.map((row) => row.detail)).toEqual([null, null, null]);
+});
+
 test('a reschedule request that also carries card details keeps the request and the visit, not the words', async () => {
   const ask = (message, extra = {}) => ({ id: message, category: 'schedule', title: 'Reschedule request: Pat Example', body: `${message} — Next visit: Jan 5`, link: '/admin/communications?thread=c-1',
     metadata: { triggerKey: 'appointment_reschedule_intent', payload: { customerId: 'c-1', name: 'Pat Example', visitDate: 'Jan 5', message, ...extra } } });

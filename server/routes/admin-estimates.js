@@ -6368,7 +6368,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       );
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
 
-    const { indexServicesForSchedule, scheduleLinesFromEstimate } = require('./admin-customers')._private;
+    const { indexServicesForSchedule, scheduleLinesFromEstimate, priceLikeOnlineAccept } = require('./admin-customers')._private;
     const serviceRows = await db('services')
       .where({ is_active: true })
       .select(
@@ -6378,7 +6378,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       )
       .catch(() => []);
     const serviceIndex = indexServicesForSchedule(serviceRows);
-    const lines = scheduleLinesFromEstimate(estimate, serviceIndex);
+    const lines = await priceLikeOnlineAccept(estimate, scheduleLinesFromEstimate(estimate, serviceIndex));
 
     // Already linked to a live appointment?
     let linked = null;

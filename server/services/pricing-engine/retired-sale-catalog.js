@@ -98,7 +98,20 @@ function isRetiredTreeShrubTier(tier) {
   const key = normalizedTierKey(tier);
   if (!key) return false;
   if (REMOVED_TREE_SHRUB_TIER_ALIASES.has(key)) return true;
-  return ownTier(key)?.hidden === true;
+  const entry = ownTier(key);
+  return entry?.hidden === true && entry.officeOnly !== true;
+}
+
+// A program the office may quote but no public, phone or AI surface offers
+// (four_x, owner 2026-12-22). Neither retired nor sellable: those surfaces read
+// isSellableTreeShrubTier, which stays false for it.
+function isOfficeOnlyTreeShrubTier(tier) {
+  return ownTier(normalizedTierKey(tier))?.officeOnly === true;
+}
+
+// What a staff quote may price.
+function isStaffTreeShrubTier(tier) {
+  return isSellableTreeShrubTier(tier) || isOfficeOnlyTreeShrubTier(tier);
 }
 
 // Positive form for a boundary that must accept ONLY a currently-sold tier
@@ -169,5 +182,7 @@ module.exports = {
   retiredSaleServiceKeys,
   isRetiredLawnStandard,
   isRetiredTreeShrubTier,
+  isOfficeOnlyTreeShrubTier,
+  isStaffTreeShrubTier,
   isSellableTreeShrubTier,
 };

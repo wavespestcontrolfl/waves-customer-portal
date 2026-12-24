@@ -169,6 +169,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
         body: JSON.stringify({ body }),
       });
       setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, body } : t)));
+      setIssuesAttempt((n) => n + 1);
       // Text typed while the save ran stays open.
       setDrafts((prev) => (prev[id] === body ? { ...prev, [id]: undefined } : prev));
     } catch (err) {
@@ -344,9 +345,8 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
         method: "PUT",
         body: JSON.stringify({ is_active: !t.is_active }),
       });
-      setTemplates((prev) =>
-        prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)),
-      );
+      setTemplates((prev) => prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)));
+      setIssuesAttempt((n) => n + 1);
     } catch (err) {
       setToggleError(`Could not update ${t.name}: ${err.message || "Request failed"}`);
     } finally {
@@ -401,14 +401,14 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
       {toggleError ? <ActionFeedback error>{toggleError}</ActionFeedback> : null}
       {issuesError ? (
         <ActionFeedback error onRetry={() => setIssuesAttempt((n) => n + 1)}>
-          Recent template issues are unavailable.
+          Text template problems could not load.
         </ActionFeedback>
       ) : null}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
         {/* A phone or tablet shows the list or the open template; a desktop shows both. */}
         <div className={cn("flex min-w-0 flex-col gap-4", selected && "max-lg:hidden")}>
           {templateIssues.length ? (
-            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} onRefresh={() => setIssuesAttempt((n) => n + 1)} />
+            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} />
           ) : null}
           <SmsTemplateList
             templates={templates}

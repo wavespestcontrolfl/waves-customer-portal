@@ -190,15 +190,19 @@ function focusStripKey(event, container) {
   buttons[nextIdx].scrollIntoView?.({ inline: "nearest", block: "nearest" });
 }
 
-export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
-  const stripRef = useRef(null);
+export function InventorySectionHeader({ visibleTabs, vendorTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
+  const headerRef = useRef(null);
+  // A count that loads later widens its label and can push the open section off a phone, so it is revealed again.
+  const labels = visibleTabs.map(leafLabel).join();
   useLayoutEffect(() => {
-    const activeEl = stripRef.current?.querySelector('[aria-current="page"]');
-    activeEl?.scrollIntoView?.({ inline: "center", block: "nearest" });
-  }, [tab]);
+    headerRef.current?.querySelectorAll('[aria-current="page"]')
+      .forEach((el) => el.scrollIntoView?.({ inline: "center", block: "nearest" }));
+  }, [tab, labels]);
+  const inVendors = vendorTabs.includes(tab);
+  const sections = visibleTabs.filter((key) => key === "vendors" || !vendorTabs.includes(key));
 
   return (
-    <header className="inv-header">
+    <header ref={headerRef} className="inv-header">
       <div className="inv-header-top">
         <h1 className="inv-header-title sr-only md:not-sr-only">Inventory</h1>
         {tab === "products" && isAdminRole && (
@@ -215,13 +219,12 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
         )}
       </div>
       <nav
-        ref={stripRef}
         aria-label="Inventory section"
         className="inv-section-strip u-scroll-strip"
         onKeyDown={(event) => focusStripKey(event, event.currentTarget)}
       >
-        {visibleTabs.map((key) => {
-          const active = tab === key;
+        {sections.map((key) => {
+          const active = tab === key || (key === "vendors" && inVendors);
           return (
             <button
               key={key}
@@ -235,6 +238,16 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
           );
         })}
       </nav>
+      {inVendors && (
+        <nav aria-label="Vendors section" className="inv-tabs-row u-scroll-strip" onKeyDown={(event) => focusStripKey(event, event.currentTarget)}>
+          {vendorTabs.map((key) => (
+            <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => onSelectTab(key)}
+              className={cn("inv-tab-btn u-focus-ring", tab === key && "inv-tab-active")}>
+              {key === "vendors" ? "All vendors" : leafLabel(key)}
+            </button>
+          ))}
+        </nav>
+      )}
     </header>
   );
 }

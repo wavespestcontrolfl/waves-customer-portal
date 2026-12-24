@@ -252,7 +252,7 @@ postgres('moving PR 2b: the move pause (live Postgres)', () => {
     });
     const [y, m, d] = day(5).split('-').map(Number);
     const pretty = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${d}, ${y}`;
-    expect(input.body).toBe(`Hi Pat, you move out on ${pretty}. We pause your Waves visits after that until we have your new address.\n\nAdd it here: ${input.body.split('Add it here: ')[1]}`);
+    expect(input.body).toBe(`Hi Pat, you move out ${pretty}. Your Waves visits then pause until we have your new address.\n\nAdd it here: ${input.body.split('Add it here: ')[1]}`);
     expect(input.body).toContain(`/moving/${s.move.token}`);
     const after = await moveRow(s.move.id);
     expect(after.pause_reminder_at).not.toBeNull();
