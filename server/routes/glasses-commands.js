@@ -55,14 +55,12 @@ async function command(req, res, next) {
   try {
     const { refused, ...said } = readCommand(req.body);
     if (refused) return res.status(refused[0]).json(refused[1]);
-    let late = false;
-    const phoneWaits = () => !late && !res.destroyed;
-    const work = Commands.run(req.glassesPass, said, phoneWaits);
-    const answer = await Promise.race([work, after(ANSWER_WITHIN_MS)]);
-    late = !answer;
-    if (!res.destroyed) res.json(answer || { say: Commands.SAY.later, ends: 'phone' });
-    if (!phoneWaits()) {
-      void work.then(() => Commands.tellPhone(req.glassesPass)).catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
+    const work = Commands.run(req.glassesPass, said);
+    const done = await Promise.race([work, after(ANSWER_WITHIN_MS)]);
+    if (done && !res.destroyed) await Commands.willBeHeard(done);
+    if (!res.destroyed) res.json(done?.answer || { say: Commands.SAY.later, ends: 'phone' });
+    if (!done || res.destroyed) {
+      void work.then(() => Commands.tellPhone(req.glassesPass, said.id)).catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
     }
     return undefined;
   } catch (err) { return next(err); }

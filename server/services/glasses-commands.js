@@ -69,7 +69,7 @@ function cardAnswer(payload) {
   const cards = payload.pendingActions;
   const [card] = cards;
   const ends = cards.length === 1 ? endsFor(payload) : 'phone';
-  const label = card.plain?.title || card.contract?.action_label;
+  const label = card.contract?.plain?.title || card.contract?.action_label;
   const what = payload.voiceFast ? payload.response.replace(/ Nothing changes until you confirm\.$/, '') : label && `${label.replace(/[.?!]$/, '')}.`;
   const say = cards.length > 1 ? `${cards.length} changes wait on your phone.` : [what, ends === 'phone' && SAY.card].filter(Boolean).join(' ');
   return { outcome: 'card', say, ends, cardId: card.id, cardHash: card.contract_hash, action: card.tool };
@@ -147,9 +147,8 @@ async function tellLimitReached() {
 }
 
 /** The words through the bar. A long answer pays for each step before it (voice-spend.js) and ends where the money does. */
-async function askBar(holder, body) {
+async function askBar(holder, body, wallet) {
   const { queryHandler } = require('../routes/admin-intelligence-bar');
-  const wallet = { lane: FULL_LANE, keepUsd: KEPT_FOR_SHORT_PATH_USD };
   try {
     const answered = await Wallet.within(wallet, () => answerOf(queryHandler, barRequest(holder, body, (taskId) => Spend.openWallet(wallet, taskId))));
     if (!wallet.refused) return answered;
@@ -162,24 +161,30 @@ async function askBar(holder, body) {
   return { status: 200, body: { spokenLimit: true, taskId: wallet.taskId } };
 }
 
-/** One command. `phoneWaits()` = he still hears the answer: only a question he heard may be answered by the next command. */
-async function run(holder, { id, words, visitId }, phoneWaits = () => true) {
+/** One command: { answer, seq, asksAloud }, `answer` = what the phone gets. */
+async function run(holder, { id, words, visitId }) {
   const startedAt = Date.now();
   const [row] = await db('glasses_commands').insert({ pass_id: holder.passId, request_id: id }).onConflict(['pass_id', 'request_id']).ignore().returning('seq');
-  if (!row) return { say: SAY.repeat, ends: 'phone' };
+  if (!row) return { answer: { say: SAY.repeat, ends: 'phone' } };
   let answered = { status: 500, body: null };
+  const wallet = { lane: FULL_LANE, keepUsd: KEPT_FOR_SHORT_PATH_USD };
   try {
     answered = await askBar(holder, { prompt: words, context: 'schedule', session_id: holder.passId, request_key: id,
       // Always, whatever the phone sends: this mark puts a card on every change (owner-direct.js, DICTATED WORDS).
       dictation_used: true,
-      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq) });
+      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq) }, wallet);
   } catch (err) {
     logger.error(`[glasses-commands] command failed (${err.code || err.name || 'error'})`);
   }
   const answer = spokenAnswer(answered.body, answered.status);
-  await db('glasses_commands').where({ seq: row.seq }).update({ ...logged(answer), task_id: answered.body?.taskId || null,
-    asked_aloud: answer.asksAloud === true && phoneWaits(), total_ms: Date.now() - startedAt });
-  return { say: answer.say, ends: answer.ends, ...(answer.cardId ? { cardId: answer.cardId, cardHash: answer.cardHash } : {}) };
+  await db('glasses_commands').where({ seq: row.seq }).update({ ...logged(answer), task_id: answered.body?.taskId || wallet.taskId || null, total_ms: Date.now() - startedAt });
+  return { seq: row.seq, asksAloud: answer.asksAloud === true,
+    answer: { say: answer.say, ends: answer.ends, ...(answer.cardId ? { cardId: answer.cardId, cardHash: answer.cardHash } : {}) } };
+}
+
+/** This answer goes to a phone that still waits. Only a question he hears may be answered by the next command. */
+async function willBeHeard({ seq, asksAloud }) {
+  if (asksAloud) await db('glasses_commands').where({ seq }).update({ asked_aloud: true });
 }
 
 const logged = ({ outcome, action = null, ends, cardId = null, cardHash = null }) => ({ outcome, action, ends, card_id: cardId, card_hash: cardHash,
@@ -210,18 +215,18 @@ async function press(holder, { cardId, cardHash }) {
 
 // ── The answer came after the phone stopped waiting ─────────────────
 
-/** One quiet notification on the iPhone that asked, under the sign-in of its pass. It names nobody. The page's own sign-in
- * lasts 12 hours, the pass a week: here the pass must stand, also now that the answer is ready. */
-async function tellPhone(holder) {
+/** One quiet notification on the iPhone that asked, under the sign-in of its pass. It names nobody and opens this command
+ * (`requestId`), also when he has said another one since. The page's own sign-in lasts 12 hours, the pass a week: here the pass must stand, also now that the answer is ready. */
+async function tellPhone(holder, requestId) {
   const apns = require('./apns');
   const rows = await require('./tech-visit-notifications').namedDeviceRows(holder.tech.id, db, 'true')
     .whereRaw("ps.subscription_data::jsonb->>'session_sid' = ?", [holder.sid])
     .whereExists(db('glasses_passes').where({ id: holder.passId, session_sid: holder.sid }).whereNull('ended_at').where('expires_at', '>', db.fn.now()).select(db.raw('1')));
   for (const row of rows) {
     const { topic, environment } = typeof row.subscription_data === 'string' ? JSON.parse(row.subscription_data) : row.subscription_data;
-    await apns.send(row.device_token, { title: 'Waves', body: 'Your answer is ready.', url: '/admin/schedule?ask=latest', silent: true, tag: 'glasses-answer' },
+    await apns.send(row.device_token, { title: 'Waves', body: 'Your answer is ready.', url: `/admin/schedule?ask=${requestId}`, silent: true, tag: 'glasses-answer' },
       { topic, production: environment === 'production' });
   }
 }
 
-module.exports = { UUID_RE, SAY, run, press, tellPhone, spokenAnswer, FULL_LANE };
+module.exports = { UUID_RE, SAY, run, willBeHeard, press, tellPhone, spokenAnswer, FULL_LANE };

@@ -49,7 +49,7 @@ beforeEach(() => {
   last = { taskId: TASK, sessionId: SPOKEN, cardId: CARD, threadId: 'thread-1', outcome: 'card' };
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const path = String(url);
-    if (path.endsWith('/admin/glasses/last')) { await slow; return ok({ last }); }
+    if (/\/admin\/glasses\/last(\?command=|$)/.test(path)) { await slow; return ok({ last }); }
     if (path.includes(`/tasks/${TASK}`)) { await slowTask; return path.includes(SPOKEN) ? ok(task()) : { ok: false, status: 404, json: async () => ({ error: 'Task not found' }) }; }
     if (path.includes('/threads/latest')) return ok({ thread: resumed });
     return ok({ actions: [], tasks: [], threads: [], waiting: [] });
@@ -111,6 +111,13 @@ it('the last conversation, which the box loads by itself when it opens, does not
   await act(async () => { answer(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
   expect(asked('/threads/latest')).toHaveLength(0);
+});
+
+it('a late answer opens the command it belongs to, not the newest', async () => {
+  const command = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+  open(`/admin/schedule?ask=${command}`);
+  expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
+  expect(asked(`/admin/glasses/last?command=${command}`)).toHaveLength(1);
 });
 
 it('New chat puts the answer away for good, also when the page changes after it', async () => {

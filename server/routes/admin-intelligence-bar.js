@@ -3969,7 +3969,8 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
 
 // A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
 // limit it ends here, with nothing proposed. True = answered.
-const spokenLimitReply = (activeTask, historyBase = []) => ({ response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+const LIMIT_REACHED = 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.';
+const spokenLimitReply = (activeTask, historyBase = [], response = LIMIT_REACHED) => ({ response, spokenLimit: true,
   toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
 async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
   if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
@@ -3984,7 +3985,8 @@ async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
 function stoppedTask(err, activeTask, proposals, failureTurn) {
   if (!err?.notSent) return { state: 'outcome_unknown' };
   const state = proposals.length ? 'awaiting_approval' : 'responded';
-  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase), taskState: state } };
+  const why = err.code === 'SPOKEN_LIMIT' ? LIMIT_REACHED : 'This one was not finished from the glasses. Ask it here.'; // our own error, or a call that is only for the phone
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase, why), taskState: state } };
 }
 
 const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);

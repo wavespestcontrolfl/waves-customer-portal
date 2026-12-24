@@ -246,7 +246,8 @@ suite('commands from the glasses', () => {
       let answer;
       mockModel.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(moveOf('Eve')); }));
       const gone = new AbortController();
-      const asked = send('POST', '/api/glasses/command', pass, { id: uuid(), words: `Move Eve ${name} to tomorrow at three`, at: Date.now() }, gone.signal).catch(() => 'gone');
+      const id = uuid();
+      const asked = send('POST', '/api/glasses/command', pass, { id, words: `Move Eve ${name} to tomorrow at three`, at: Date.now() }, gone.signal).catch(() => 'gone');
       const until = async (check) => { for (let i = 0; i < 200 && !check(); i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); }); };
       await until(() => answer);
       gone.abort();
@@ -257,21 +258,26 @@ suite('commands from the glasses', () => {
       expect(mockPush).toHaveBeenCalledTimes(1);
       const [token, notice, route] = mockPush.mock.calls[0];
       expect(token).toBe(`this-${tag}`);
-      expect(notice).toMatchObject({ silent: true, body: 'Your answer is ready.' });
+      expect(notice).toMatchObject({ silent: true, body: 'Your answer is ready.', url: `/admin/schedule?ask=${id}` });
       expect(JSON.stringify(notice)).not.toContain(name);
       expect(route).toEqual({ topic: STAFF_APP_BUNDLE_ID, production: true });
       const holder = await require('../services/glasses-pass').holderOf(pass);
       await send('DELETE', '/api/admin/glasses/pass', staff);
-      await require('../services/glasses-commands').tellPhone(holder);
+      await require('../services/glasses-commands').tellPhone(holder, id);
       expect(mockPush).toHaveBeenCalledTimes(1); // turned off meanwhile: that iPhone hears nothing more
     }, 30000);
 
     test('a question he never heard is not answered by his next command', async () => {
       const Commands = require('../services/glasses-commands');
       const holder = await require('../services/glasses-pass').holderOf(pass);
-      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
-      expect((await Commands.run(holder, { id: uuid(), words: 'how much do we have' }, () => false)).say).toBe('Which product do you mean?');
+      const question = () => mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
+      question();
+      const done = await Commands.run(holder, { id: uuid(), words: 'how much do we have' }); // saved, and the 24 seconds end before the answer goes out
+      expect(done.answer.say).toBe('Which product do you mean?');
       expect((await rows())[0]).toMatchObject({ outcome: 'answered', asked_aloud: false });
+      question();
+      expect((await say('how much do we have')).body.say).toBe('Which product do you mean?');
+      expect((await rows())[0]).toMatchObject({ outcome: 'answered', asked_aloud: true });
     }, 30000);
 
     test('the page gets the newest command with the session it ran in, so it can open what waits on the phone', async () => {
@@ -285,6 +291,10 @@ suite('commands from the glasses', () => {
       // A newer command without a task of its own (it runs still, or it failed at once) never shows the older card.
       const [newer] = await db('glasses_commands').insert({ pass_id: row.pass_id, request_id: uuid() }).returning('seq');
       expect((await send('GET', '/api/admin/glasses/last', staff)).body).toEqual({ last: null, running: true });
+      // The notification of the older one opens the older one.
+      expect((await send('GET', `/api/admin/glasses/last?command=${row.request_id}`, staff)).body.last).toMatchObject({ taskId: row.task_id, cardId });
+      expect((await send('GET', `/api/admin/glasses/last?command=${uuid()}`, staff)).body).toEqual({ last: null, running: false });
+      expect((await send('GET', '/api/admin/glasses/last?command=x', staff)).status).toBe(400);
       await db('glasses_commands').where({ seq: newer.seq }).update({ outcome: 'failed' });
       expect((await send('GET', '/api/admin/glasses/last', staff)).body).toEqual({ last: null, running: false });
     }, 30000);
@@ -316,6 +326,18 @@ suite('commands from the glasses', () => {
       expect(await db('notifications').whereRaw("metadata->>'dedupeKey' = 'ib:model-failure'")).toHaveLength(0);
       const task = await db('ib_tasks').where({ id: (await rows())[0].task_id }).first('state', 'response');
       expect(task).toMatchObject({ state: 'responded', response: { spokenLimit: true, response: expect.stringMatching(/reached their limit/) } });
+    }, 30000);
+
+    test('an error of our own is not called the limit of the month', async () => {
+      const llmCost = require('../services/llm-cost');
+      const { loadPrices } = llmCost;
+      let asked = 0; // for the short path, for the dollar paid ahead, then for the first long call
+      const prices = jest.spyOn(llmCost, 'loadPrices').mockImplementation(async (...args) => { asked += 1; if (asked === 3) throw new Error('connection lost'); return loadPrices(...args); });
+      mockModel.mockResolvedValueOnce(unknown());
+      try { expect((await say('what is low on stock')).body.ends).toBe('phone'); } finally { prices.mockRestore(); }
+      expect(longCalls()).toHaveLength(0);
+      const task = await db('ib_tasks').where({ id: (await rows())[0].task_id }).first('state', 'response');
+      expect(task.response.response).toBe('This one was not finished from the glasses. Ask it here.');
     }, 30000);
 
     test('a card made before the money ran out still waits on the phone', async () => {
