@@ -6381,6 +6381,10 @@ function AnalyticsTab() {
   const [dataManagerResult, setDataManagerResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
+  const loadVisits = () =>
+    adminFetch(`/admin/analytics/trends?period=${days * 2 + 5}`)
+      .then((v) => setVisits(visitWindows(v?.daily, days)))
+      .catch(() => setVisits({ failed: true }));
   useEffect(() => {
     setLoading(true);
     Promise.all([
@@ -6405,11 +6409,10 @@ function AnalyticsTab() {
       adminFetch(`/admin/analytics/data-manager/readiness?period=${days}`).catch((e) => ({
         error: e.message,
       })),
-      adminFetch(`/admin/analytics/trends?period=${days * 2 + 5}`).catch(() => null),
+      loadVisits(),
     ])
-      .then(([o, t, p, l, dm, v]) => {
+      .then(([o, t, p, l, dm]) => {
         setOverview(o);
-        setVisits(visitWindows(v?.daily, days));
         setTraffic(t);
         setPages(p);
         setLocalPerformance(l);
@@ -6758,14 +6761,11 @@ function AnalyticsTab() {
           </UiCard>
         </>
       )}
-      <VisitsExhibit windows={visits} days={days} />
+      <VisitsExhibit windows={visits} days={days} onRetry={loadVisits} />
       {/* KPI Row */}
       <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px]">
         {[
-          {
-            label: "Sessions",
-            value: fmt(data.sessions),
-          },
+          { label: "Sessions", value: fmt(data.sessions) },
           {
             label: "Users",
             value: fmt(data.users),
@@ -6794,7 +6794,7 @@ function AnalyticsTab() {
               ? Number(data.pageviewsPerSession).toFixed(1)
               : "—",
           },
-        ].filter((k) => !visits || k.label !== "Sessions").map((k) => (
+        ].filter((k) => !visits?.now || k.label !== "Sessions").map((k) => (
           <KpiCard
             key={k.label}
             label={k.label}

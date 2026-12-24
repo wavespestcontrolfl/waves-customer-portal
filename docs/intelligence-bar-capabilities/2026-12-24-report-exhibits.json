@@ -4,7 +4,7 @@
     "module": "seo",
     "ui": {
       "file": "client/src/pages/admin/seo/SeoExhibits.jsx",
-      "line": 53,
+      "line": 58,
       "handler": "GoogleClicksExhibit"
     },
     "operation": {
@@ -20,12 +20,12 @@
     }
   },
   {
-    "id": "70b0aba21cf1d1647a6839f1",
+    "id": "1748ee93454fc391a8b65719",
     "module": "SEOPage.jsx",
     "ui": {
       "file": "client/src/pages/admin/SEOPage.jsx",
-      "line": 6409,
-      "handler": "AnalyticsTab"
+      "line": 6385,
+      "handler": "loadVisits"
     },
     "operation": {
       "method": "GET",

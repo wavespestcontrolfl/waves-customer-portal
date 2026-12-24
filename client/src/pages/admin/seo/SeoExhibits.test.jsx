@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch }));
-import { GoogleClicksExhibit, RankingsExhibit, visitWindows } from "./SeoExhibits";
+import { GoogleClicksExhibit, RankingsExhibit, VisitsExhibit, visitWindows } from "./SeoExhibits";
 
 afterEach(() => {
   cleanup();
@@ -45,4 +45,14 @@ it("offers Retry when Google clicks do not load, then draws them", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Weekly clicks from Google are up 43% since Dec 1")).toBeInTheDocument();
   expect(screen.getByText("+43%")).toBeInTheDocument();
+});
+
+it("says so when website visits did not load, and stays out of the way when there is too little to compare", () => {
+  const onRetry = vi.fn();
+  const { container, rerender } = render(<VisitsExhibit windows={{ failed: true }} days={30} onRetry={onRetry} />);
+  expect(screen.getByText("Website visits could not be loaded.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(onRetry).toHaveBeenCalledOnce();
+  rerender(<VisitsExhibit windows={null} days={30} onRetry={onRetry} />);
+  expect(container).toBeEmptyDOMElement();
 });

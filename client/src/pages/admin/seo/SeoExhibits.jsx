@@ -96,8 +96,9 @@ export function visitWindows(daily, days, today = etDateString()) {
   return { before: runningTotal(values.slice(0, days)), now: runningTotal(values.slice(days)), start: dayBefore(latest, days - 1), end: latest };
 }
 
-export function VisitsExhibit({ windows, days }) {
+export function VisitsExhibit({ windows, days, onRetry }) {
   if (!windows) return null;
+  if (windows.failed) return <ActionFeedback error onRetry={onRetry}>Website visits could not be loaded.</ActionFeedback>;
   const { now, before, start, end } = windows;
   return (
     <Exhibit title={visitsTitle({ now: now.at(-1), before: before.at(-1), days })}>
