@@ -503,7 +503,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     threadEpochRef.current += 1;
     pageResetsRef.current += 1;
     submittingRef.current = false; setLoading(false);
-    setActiveTask(null);
+    setActiveTask(null); live.clear(); // a late card read never lands on the next page
     setChoices(null);
     // With threads on, the visible reply stays with the thread it belongs to:
     // clearing it would look like a new conversation while the next prompt

@@ -138,8 +138,7 @@ describe('llm call-ledger coverage', () => {
 // `await ledgerCall('anthropic', model, () => client.messages.create({...}),
 // { laneId: '<lane>' })`, then set the lane's policy to ledger: 'call').
 const KNOWN_UNWRAPPED = {
-  'services/intelligence-bar/answer-stream.js': [1, 'the streamed form of the call in fast-mode.js: only createIbMessage calls it, inside the same ledgerCall'],
-  'services/intelligence-bar/fast-mode.js': [1, 'the IB call helper: admin-intelligence-bar.js wraps createIbMessage in ledgerCall (ib_admin / ib_tech)'],
+  'services/intelligence-bar/fast-mode.js': [2, 'the IB call helper, whole or streamed: admin-intelligence-bar.js wraps createIbMessage in ledgerCall (ib_admin / ib_tech)'],
   'services/llm/call.js': [2, 'the adapter itself — records each leg through recordCall'],
   'services/voice-agent/relay-conversation.js': [1, 'voice_relay streams; each finished round is recorded through recordStreamedMessage'],
   'services/collections/outbound-voice/collections-conversation.js': [1, 'voice_relay_collections streams; each finished or failed round is recorded through recordStreamedMessage'],
