@@ -62,29 +62,40 @@ function liveStopReason(live, launch) {
 }
 // `env`: the branch this pass buys from (its store, pickup words and Chrome).
 function withLiveSwitches(adapter, { readLive = readLiveRailwayVars, launch = process.env, env = process.env } = {}) {
+  const live = (args) => ({
+    ...args,
+    beforeSubmit: async (cents, what) => {
+      const reason = liveStopReason(await readLive(), launch);
+      if (reason) { const e = new Error(`${JOB}: stopped — ${reason}`); e.runLevel = true; e.switchChanged = true; throw e; }
+      return args.beforeSubmit(cents, what);
+    },
+  });
   return {
     ...adapter,
-    place: (args, opts) => adapter.place({
-      ...args,
-      beforeSubmit: async (cents, what) => {
-        const reason = liveStopReason(await readLive(), launch);
-        if (reason) { const e = new Error(`${JOB}: stopped — ${reason}`); e.runLevel = true; e.switchChanged = true; throw e; }
-        return args.beforeSubmit(cents, what);
-      },
-    }, { env, ...opts }),
+    place: (args, opts) => adapter.place(live(args), { env, ...opts }),
+    quoteOrder: (args, opts) => adapter.quoteOrder(live(args), { env, ...opts }),
   };
 }
 
 function summarize(result) {
   const results = (result && result.results) || [];
   const count = (pred) => results.filter(pred).length;
-  return `${JOB}: ${count((r) => r.status === 'placed')} placed, ${count((r) => r.status === 'needs_review')} parked, ${count((r) => r.skipped)} skipped of ${results.length}${result && result.skipped ? ` (${result.skipped})` : ''}`;
+  return `${JOB}: ${count((r) => r.status === 'placed')} placed, ${count((r) => r.status === 'needs_review')} parked, ${count((r) => r.skipped)} skipped of ${results.length}, ${result?.priced || 0} priced${result && result.skipped ? ` (${result.skipped})` : ''}`;
+}
+
+// The first tap of an order, at each branch: the store's total for what waits for one. Resolves how many were answered.
+async function priceWaiting({ quotes, registryFor, env }) {
+  const { branchEnvs } = require('../services/procurement/siteone-branches');
+  const askStores = quotes || require('../services/procurement/cart-quote').runQuotes;
+  let priced = 0;
+  for (const branchEnv of branchEnvs(env)) priced += (await askStores({ adapter: registryFor(branchEnv).siteone, env: branchEnv })).length;
+  return priced;
 }
 
 // One environment for everything: the runner switch, the caps, the gates AND the adapter's dry-run
 // and approved-account settings all come from process.env (the adapter reads it too), so a caller can
 // never pair a dry-run setting here with a live one inside the adapter.
-async function run({ adapters = null, runExclusive = null, dispatch = null } = {}) {
+async function run({ adapters = null, runExclusive = null, dispatch = null, quotes } = {}) {
   const env = process.env;
   const { runVendorOrderDispatch, _internals: { siteoneRunsOnMac } } = require('../services/procurement/order-dispatch');
   const { branchEnvs } = require('../services/procurement/siteone-branches');
@@ -114,7 +125,8 @@ async function run({ adapters = null, runExclusive = null, dispatch = null } = {
       } catch (err) { failures.push(`store ${branchEnv.SITEONE_APPROVED_STORE_ID}: ${err.message}`); }
     }
     if (failures.length) throw new Error(failures.join('; '));
-    return { ...(skipped ? { skipped } : {}), results };
+    // Orders first, then what waits for a price: one login, so one walk at a time.
+    return { ...(skipped ? { skipped } : {}), results, priced: await priceWaiting({ quotes, registryFor, env }) };
   };
   const result = await exclusive(JOB, everyBranch, { waitForSlot: false });
   if (result && result.skipped === true) throw new Error(`${JOB}: skipped (${result.reason || 'lease held'})`);

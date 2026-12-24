@@ -66,6 +66,7 @@ function makeWorld(over = {}) {
     attrs: {
       'data-itemnumber': row.sku,
       'data-cartentry': row.entry || '',
+      'data-homestoreqty': w.stock?.[row.sku] ?? '',
       // A getter: a test can flip the quantity between two reads of the same row.
       get 'data-requestedqty'() {
         if (w.flipOnRead) { w.flipCount += 1; if (w.flipCount === w.flipOnRead) row.qty = 9; }
@@ -1215,7 +1216,8 @@ describe('one order for several products', () => {
   });
 
   test('a price check reads the total, never clicks or types a PO, and empties the cart, with the dry run switched off', async () => {
-    const { w, result } = await run(shown, { ...three, how: 'quoteOrder' });
+    const { w, result } = await run({ ...shown, stock: { [SKU]: '2', [B]: '14' } }, { ...three, how: 'quoteOrder' });
+    expect(result.inStock).toBe(2); // the third shows no count, so it is not claimed
     expect(ENV.SITEONE_BOT_DRY_RUN).toBe('false');
     expect(result).toMatchObject({ totalCents: 11040, evidence: { cleanup: 'row_removed' } });
     expect(result.externalOrderNumber).toBeUndefined();
@@ -1227,6 +1229,7 @@ describe('one order for several products', () => {
   test.each([
     ['is not sold at the branch', { soldOut: [B] }, 'not_available'],
     ['never lands in the cart', { lands: (sku) => sku !== B }, 'cart_mismatch'],
+    ['the branch has too few of', { stock: { [B]: '0' } }, 'not_available'],
   ])('a second product that %s buys nothing, names it, and takes the first one out again', async (_what, over, refuse) => {
     const { w, error } = await run({ ...shown, ...over }, three);
     expect(error).toMatchObject({ refuse, vendorSku: B });
@@ -1234,6 +1237,12 @@ describe('one order for several products', () => {
     expect([w.cart, w.placed]).toEqual([[], 0]);
     expect(w.clicks).not.toContain('continue-checkout');
     expectSafe(w);
+  });
+
+  test('an earlier product that ran short while the next one was added is the one that is named', async () => {
+    const { w, error } = await run({ ...shown, stock: { [SKU]: '9' }, lands(sku) { if (sku === B) this.stock[SKU] = '1'; return true; } }, { ...three, how: 'quoteOrder' });
+    expect(error).toMatchObject({ refuse: 'not_available', vendorSku: SKU });
+    expect(w.cart).toEqual([]);
   });
 
   test('cleanup takes out this run\'s lines, newest first, and leaves a line someone else added', async () => {
