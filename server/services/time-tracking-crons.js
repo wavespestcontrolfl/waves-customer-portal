@@ -62,8 +62,8 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
       title: headline,
-      body: 'Open Today for details.',
-      url: '/tech',
+      body: 'Open Waves for details.',
+      url: require('./field-links').NOTICES_URL,
       tag: dedupeKey,
       alertRef: require('./shown-alerts').alertRef('card', inserted[0].id),
       expiresAt,

@@ -2997,7 +2997,7 @@
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "In2Care Mosquito Station"
+              "In2Care In2Mix Refill Sachets"
             ],
             "completionApplicationMethod": "station_check"
           }
@@ -3010,9 +3010,9 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The In2Care station add-on. Stations are off the barrier card's defaults, not out of service.",
+        "notes": "The In2Care station add-on. Stations are off the barrier card's defaults, not out of service. Each serviced station uses one In2Mix sachet; log a new station as its own product.",
         "completionDefaultProducts": [
-          "In2Care Mosquito Station"
+          "In2Care In2Mix Refill Sachets"
         ]
       }
     ]

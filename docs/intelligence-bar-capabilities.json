@@ -21922,7 +21922,24 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "gCQsdGqv-BQ9q6UymDPWTRZNlza5JCSyf3ek7eNaV2U",
-      "status": "unmapped"
+      "status": "verified",
+      "reviewedFingerprint": "gCQsdGqv-BQ9q6UymDPWTRZNlza5JCSyf3ek7eNaV2U",
+      "tools": [
+        "split_visit"
+      ],
+      "domainOperation": "services/visit-groups splitChild, the function behind POST /admin/visits/:visitId/split",
+      "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_SPLIT_VISIT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct; marked irreversible because grouping is retired. The stop and every live service on it are pinned, read again at Confirm and compared once more under the stop's lock.",
+      "inputsAndEffects": "appointment_id. Separates one service from its stop into its own visit; the stop dissolves when one service, or no connected times, remain. Nothing is sent.",
+      "verifiedScopes": [
+        "administrator: separate one live service from a stop the split rules allow"
+      ],
+      "remainingScopes": [],
+      "evidence": [
+        "server/tests/intelligence-bar-split-visit.test.js",
+        "server/tests/intelligence-bar-split-visit-postgres.test.js",
+        "server/services/visit-groups.js"
+      ]
     },
     {
       "id": "8330ea5541fd483fe5e863f1",
