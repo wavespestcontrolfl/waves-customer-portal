@@ -6,6 +6,8 @@ const { uuid, todayET, farWeekdayET } = require('../ib-workflow-fixtures');
 // A weekday no other suite's visits share.
 const DAY = () => farWeekdayET(3, 9);
 const LATER = () => farWeekdayET(4, 9);
+// A quarterly plan keeps its weekday of the month, three calendar months on.
+const threeMonthsAfter = (date) => { const { addETMonthsByWeekday, etDateString, parseETDateTime } = require('../../../utils/datetime-et'); return etDateString(addETMonthsByWeekday(parseETDateTime(`${date}T12:00`), 3)); };
 const ymd = (value) => require('../../../utils/datetime-et').dateOnlyString(value);
 
 async function tech(cast) {
@@ -82,7 +84,7 @@ module.exports = {
     },
     input: (s) => ({ appointment_id: s.visit.id, new_date: LATER(), new_time_window: '1:00 PM' }),
     read: async (h, s) => [await visit(h, s.visit.id), await visit(h, s.next.id)],
-    expect: () => [{ date: LATER(), start: '13:00' }, { date: farWeekdayET(4, 22) }],
+    expect: () => [{ date: LATER(), start: '13:00' }, { date: threeMonthsAfter(LATER()) }],
   }),
   cancel_appointment: onCustomer('cancel the visit, no text', {
     gates: ['GATE_IB_CANCEL_APPOINTMENT', 'GATE_IB_CANCEL_WITH_EFFECTS'],

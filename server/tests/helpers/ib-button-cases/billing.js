@@ -45,6 +45,7 @@ const reminders = async (h, s) => ({ status: (await h.db('invoice_followup_seque
 const thePlan = async (h, s) => ({ status: ((await h.db('payment_plans').where({ invoice_id: s.invoice.id }).orderBy('created_at', 'desc').first('status')) || {}).status });
 const onInvoice = (words, rest) => onCustomer(`invoice: ${words}`, { seed: (cast) => billed(cast), input: (s) => ({ invoice_id: s.invoice.id }), ...rest });
 
+const LONG_AGO = new Date(Date.now() - 5 * 86400000);
 const EDITS = ['GATE_IB_INVOICE_EDITS'];
 const REMINDERS = ['GATE_IB_INVOICE_REMINDERS'];
 
@@ -103,6 +104,11 @@ module.exports = {
     },
     read: thePlan, expect: () => ({ status: 'cancelled' }),
   }),
+  apply_account_credit: onInvoice('use their credit on it', {
+    gates: ['GATE_IB_APPLY_CREDIT'],
+    seed: async (cast) => { const s = await billed(cast); await cast.db('customers').where({ id: s.customer.id }).update({ account_credits: 200 }); return s; },
+    read: async (h, s) => ({ ...(await theInvoice('status')(h, s)), credit: Number((await h.db('customers').where({ id: s.customer.id }).first('account_credits')).account_credits) }), expect: () => ({ status: 'prepaid', credit: 83 }),
+  }),
   charge_saved_card: onInvoice('charge the card on file', {
     gates: ['GATE_IB_CHARGE_SAVED_CARD'], sends: 1, emails: 1, stripe: ['paymentIntents.create 11700'], seed: withCard, read: theInvoice('status'), expect: () => ({ status: 'paid' }),
   }),
@@ -121,5 +127,21 @@ module.exports = {
     input: (s) => ({ customer_id: s.customer.id, payment_id: s.payment.id, full_refund: true }),
     read: async (h, s) => { const p = await h.db('payments').where({ id: s.payment.id }).first('status', 'refund_amount'); return { status: p.status, refunded: Number(p.refund_amount || 0) }; },
     expect: () => ({ status: 'refunded', refunded: 117 }),
+  }),
+  resend_receipt: onInvoice('send the receipt again by email', {
+    emails: 1, seed: (cast) => billed(cast, { status: 'paid', paid_at: new Date(), amount_paid: 117, receipt_sent_at: LONG_AGO }), input: (s) => ({ invoice_id: s.invoice.id, via: 'email' }),
+    read: async (h, s) => ({ sentAgain: (await h.db('invoices').where({ id: s.invoice.id }).first('receipt_sent_at')).receipt_sent_at > LONG_AGO }), expect: () => ({ sentAgain: true }),
+  }),
+  send_invoice_reminder_now: onInvoice('send the reminder now', {
+    gates: REMINDERS, sends: 1, emails: 1,
+    // The button refuses from 8 PM to 8 AM, whatever hour the test runs at.
+    seed: (cast) => {
+      const hours = require('../../../services/messaging/send-window');
+      const real = hours.isWithinSendWindowET;
+      hours.isWithinSendWindowET = () => true;
+      cast.onRetire(() => { hours.isWithinSendWindowET = real; });
+      return withReminders(cast);
+    },
+    read: (h, s) => h.db('invoice_followup_sequences').where({ invoice_id: s.invoice.id }).first('step_index'), expect: () => ({ step_index: 1 }),
   }),
 };

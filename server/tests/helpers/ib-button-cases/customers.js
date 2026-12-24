@@ -1,6 +1,7 @@
 'use strict';
 
 const { person, onCustomer, row, phone, nameOf, LAST } = require('./common');
+const { uuid } = require('../ib-workflow-fixtures');
 
 const customerRow = (...columns) => row('customers', (s) => s.customer.id, ...columns);
 const pair = async (cast) => {
@@ -63,6 +64,15 @@ module.exports = {
     read: familyOf,
     expect: () => ({ linked: true }),
   },
+  unlink_customer_family: onCustomer('take them out of the family', {
+    seed: async (cast) => {
+      const s = await pair(cast);
+      const family = uuid();
+      await cast.db('multi_home_family_members').insert([s.customer, s.other].map((c) => ({ customer_id: c.id, family_id: family })));
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id }), read: familyOf, expect: () => ({ linked: false }),
+  }),
   merge_customers: {
     seed: twice, ...aboutBoth('Merge the second into the first'), gates: ['GATE_IB_MERGE_CUSTOMERS'],
     input: (s) => ({ winner_customer_id: s.customer.id, loser_customer_id: s.other.id }),
@@ -79,7 +89,8 @@ module.exports = {
       return s;
     },
     input: (s) => ({ customer_id: s.other.id }),
-    read: async (h, s) => { const c = await h.db('customers').where({ id: s.other.id }).first('deleted_at'); return { gone: !c || !!c.deleted_at }; },
-    expect: () => ({ gone: true }),
+    // Archived, never erased; the record it duplicates stays.
+    read: async (h, s) => (await h.db('customers').whereIn('id', [s.other.id, s.customer.id]).orderBy('first_name').select('first_name', 'deleted_at')).map((c) => ({ name: c.first_name, archived: !!c.deleted_at })),
+    expect: () => [{ name: 'Twice', archived: false }, { name: 'Unknown', archived: true }],
   }),
 };

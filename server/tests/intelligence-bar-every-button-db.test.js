@@ -8,16 +8,19 @@
  *
  * A new write tool with no case fails the first test below, with or without a database.
  */
+const { randomUUID } = require('crypto');
+
 const mockModel = jest.fn();
 const mockSendViaTwilio = jest.fn();
 const mockSendOne = jest.fn();
 const mockStripe = require('./helpers/ib-button-stripe');
+const mockOutside = require('./helpers/ib-button-outside');
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('stripe', () => jest.fn(() => mockStripe.client));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/email/gmail-client', () => ({ ...jest.requireActual('../services/email/gmail-client'), sendMessage: jest.fn(), getSendAsSignature: jest.fn(async () => '<b>Waves</b>'), getAuthClient: jest.fn(async () => ({})), listAllMessages: jest.fn(async () => ({ messages: [] })) }));
 const mockGmailFilters = { create: jest.fn(async () => ({ data: { id: 'stub-filter' } })), delete: jest.fn(async () => ({})) };
-jest.mock('googleapis', () => ({ google: { ...jest.requireActual('googleapis').google, gmail: () => ({ users: { settings: { filters: mockGmailFilters } } }) } }));
+jest.mock('googleapis', () => ({ google: { ...jest.requireActual('googleapis').google, searchconsole: () => mockOutside.searchConsole, gmail: () => ({ users: { settings: { filters: mockGmailFilters } } }) } }));
 jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true, sendOne: (...args) => mockSendOne(...args) }));
 // The non-production mail fallback opens a socket the harness does not block: refuse it.
 jest.mock('nodemailer', () => ({ createTransport: () => { throw new Error('no SMTP in this suite'); } }));
@@ -40,7 +43,7 @@ describe('every write button has a case', () => {
   test('the list of buttons still to cover only names real tools without a case, and only shrinks', () => {
     expect(NOT_YET.filter((name) => CASES[name] || !WRITE_TOOLS.includes(name))).toEqual([]);
     expect(Object.keys(CASES).filter((name) => !WRITE_TOOLS.includes(toolOf(name)))).toEqual([]);
-    expect(NOT_YET.length).toBeLessThanOrEqual(43);
+    expect(NOT_YET.length).toBeLessThanOrEqual(11);
   });
 });
 
@@ -56,8 +59,11 @@ suite('every write button works from card to saved row (scripted model)', () => 
   beforeAll(async () => {
     // The suite edits shared catalogs, so it takes only a database of its own.
     if (!/^\/waves_ib_workflow_[a-z0-9_]+$/.test(new URL(databaseUrl).pathname)) throw new Error('An isolated waves_ib_workflow_* database is required');
-    h = await bootHarness({ databaseUrl, mockModel, providers: { sms: mockSendViaTwilio } });
+    h = await bootHarness({ databaseUrl, mockModel, providers: { sms: mockSendViaTwilio }, routes: { '/admin/dispatch': 'admin-dispatch' } });
+    require('../config').port = new URL(h.origin).port;
     h.providers.gmail = require('../services/email/gmail-client').sendMessage;
+    const blocked = global.fetch;
+    global.fetch = async (input, init) => mockOutside.handle(input, init) || blocked(input, init);
     await sweepStale(h.db, Object.values(h.actors).map((a) => a.id));
   }, 90000);
   afterAll(async () => { if (h) await h.close(); });
@@ -66,19 +72,42 @@ suite('every write button works from card to saved row (scripted model)', () => 
     mockSendOne.mockReset().mockResolvedValue({ messageId: 'stub-message' });
     h.providers.gmail.mockReset().mockResolvedValue({ id: 'stub-gmail', threadId: 'stub-thread' });
     mockStripe.calls.length = 0;
+    mockOutside.asked.length = 0;
   });
+
+  const emails = () => h.providers.gmail.mock.calls.length + mockSendOne.mock.calls.length;
+  // The five owner-only buttons have no card: the owner's yes goes straight to /execute.
+  const pressOwnerOnly = async (tool, c, s, before) => {
+    const body = { action: tool, params: c.params(s), idempotency_key: `fixture-${randomUUID()}` };
+    expect((await h.api(h.actors.owner, 'POST', '/execute', body)).status).toBe(400);
+    expect((await h.api(h.actors.admin, 'POST', '/execute', { ...body, confirmed: true })).status).toBe(403);
+    expect(await c.read(h, s)).toEqual(before);
+    expect(mockStripe.writes()).toEqual([]);
+    const pressed = await h.api(h.actors.owner, 'POST', '/execute', { ...body, confirmed: true });
+    if (!pressed.body?.success) throw new Error(`Refused: ${pressed.status} ${JSON.stringify(pressed.body).slice(0, 700)}`);
+    // A second press of the same yes does nothing more.
+    await h.api(h.actors.owner, 'POST', '/execute', { ...body, confirmed: true });
+  };
 
   test.each(Object.keys(CASES).filter((name) => !only || only.includes(toolOf(name))))('%s', async (name) => {
     const c = CASES[name];
     const tool = toolOf(name);
+    const ownerOnly = CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES.has(tool);
     const cast = new Cast(h.db);
     const ctx = h.newContext({ mode: c.direct ? 'owner_direct_on' : 'off' }, cast);
     const actor = h.actors[c.actor || 'owner'];
-    const gates = Object.fromEntries((c.gates || []).map((name) => [name, process.env[name]]));
-    for (const name of Object.keys(gates)) process.env[name] = 'true';
+    const settings = { ...c.env, ...Object.fromEntries((c.gates || []).map((name) => [name, 'true'])) };
+    const held = Object.keys(settings).map((name) => [name, process.env[name]]);
+    Object.assign(process.env, settings);
     try {
       const s = await c.seed(cast, h);
       const before = await c.read(h, s);
+      if (ownerOnly) {
+        await pressOwnerOnly(tool, c, s, before);
+        expect(await c.read(h, s)).toMatchObject(c.expect(s));
+        expect([await h.settle(), emails(), mockStripe.writes()]).toEqual([0, 0, c.stripe || []]);
+        return;
+      }
       const turn = await h.turn(actor, { prompt: c.ask(s), page: c.page ? c.page(s) : {}, context: c.context, rounds: [{ tools: [[tool, c.input(s)]] }] }, ctx);
       const proposed = turn.toolCalls.map((t) => t.result);
       if (turn.cards.length !== 1) throw new Error(`no card: ${turn.status} ${JSON.stringify(proposed).slice(0, 700)} ${turn.toolCalls.length ? '' : JSON.stringify(turn.body).slice(0, 700)}`);
@@ -90,6 +119,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
       expect(h.providers.gmail).not.toHaveBeenCalled();
       expect(mockStripe.writes()).toEqual([]);
 
+      if (c.model) mockModel.mockImplementation(async () => c.model(s));
       const confirmed = await h.confirm(actor, turn.card);
       if (!confirmed.body?.success) throw new Error(`Confirm refused: ${confirmed.status} ${JSON.stringify(confirmed.body).slice(0, 700)}`);
       const receipt = await h.receipt(actor, turn.card);
@@ -99,15 +129,14 @@ suite('every write button works from card to saved row (scripted model)', () => 
       const after = await c.read(h, s);
       expect(after).toMatchObject(c.expect(s));
       expect(after).not.toEqual(before);
-      const emails = () => h.providers.gmail.mock.calls.length + mockSendOne.mock.calls.length;
       for (let i = 0; i < 50 && emails() < (c.emails || 0); i += 1) await new Promise((r) => setTimeout(r, 100));
-      expect(await h.settle({ expect: c.sends || 0 })).toBe(c.sends || 0);
-      // The same card cannot run twice, and the emails and Stripe writes are exactly the declared ones, once.
+      // The same card cannot run twice: the texts, emails and Stripe writes are exactly the declared ones, once.
       expect((await h.confirm(actor, turn.card)).status).toBe(409);
+      expect(await h.settle({ expect: c.sends || 0 })).toBe(c.sends || 0);
       expect(emails()).toBe(c.emails || 0);
       expect(mockStripe.writes()).toEqual(c.stripe || []);
     } finally {
-      for (const [name, value] of Object.entries(gates)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      for (const [name, value] of held) if (value === undefined) delete process.env[name]; else process.env[name] = value;
       expect(await cast.retire()).toEqual([]);
     }
   }, 60000);

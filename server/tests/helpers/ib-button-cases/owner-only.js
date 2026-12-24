@@ -1,0 +1,33 @@
+'use strict';
+
+const { uuid } = require('../ib-workflow-fixtures');
+
+/** The five buttons the owner alone presses, through /execute and an explicit yes; `params` is what the button sends. */
+const payouts = async (h) => ({ payouts: (await h.db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).select('status', 'amount')).map((p) => ({ status: p.status, amount: Number(p.amount) })) });
+const noPayout = async (cast) => { cast.onRetire(async (db) => { await db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).del(); await db('stripe_payout_idempotency_attempts').where({ stripe_payout_id: 'po_test_new' }).del(); }); return {}; };
+const payOut = (writes) => ({ seed: noPayout, params: () => ({ amount: 250 }), stripe: writes, read: payouts, expect: () => ({ payouts: [{ status: 'pending', amount: 250 }] }) });
+
+module.exports = {
+  request_standard_payout: payOut(['payouts.create 25000']),
+  request_instant_payout: payOut(['payouts.create 25000']),
+  cancel_pending_payout: {
+    seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
+    params: () => ({ payout_id: 'po_test_new' }), stripe: ['payouts.cancel'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250 }] }),
+  },
+  approve_seo_action: {
+    seed: async (cast) => {
+      const s = { action: { id: uuid(), url: 'https://fixture.example.invalid/page', issue_type: 'fixture', action_type: 'fixture', approval_status: 'pending', status: 'open' } };
+      await cast.db('seo_actions').insert(s.action);
+      cast.onRetire(async (db) => { await db('seo_decisions').where({ target_url: s.action.url }).del(); await db('seo_actions').where({ id: s.action.id }).del(); });
+      return s;
+    },
+    params: (s) => ({ action_id: s.action.id }), read: (h, s) => h.db('seo_actions').where({ id: s.action.id }).first('approval_status'), expect: () => ({ approval_status: 'approved' }),
+  },
+  run_seo_pipeline: {
+    // Queued for the worker: the run itself belongs to the pipeline's own tests.
+    env: { SEO_PIPELINE_QUEUE_ONLY: 'true' },
+    seed: async (cast) => { const s = { since: new Date() }; cast.onRetire((db) => db('seo_pipeline_runs').where('created_at', '>=', s.since).del()); return s; },
+    params: () => ({ domain: 'wavespestcontrol.com' }), read: async (h, s) => ({ runs: await h.db('seo_pipeline_runs').where('created_at', '>=', s.since).select('domain', 'status') }),
+    expect: () => ({ runs: [{ domain: 'wavespestcontrol.com', status: 'queued' }] }),
+  },
+};
