@@ -119,6 +119,7 @@ function makeDbStub(tables = {}) {
         }
         return chain;
       },
+      leftJoin() { return chain; },
       orderBy() { return chain; },
       limit(n) { rows = rows.slice(0, n); return chain; },
       forUpdate() { return chain; },

@@ -121,6 +121,51 @@ jest.setTimeout(60000);
     await expect(undo(second)).rejects.toMatchObject({ code: 'check_deposit_linked' });
   });
 
+  test('two checks with different numbers never add up to one deposit; a repeated or missing number still can', async () => {
+    const first = await makeBill(60);
+    await pay(first, { reference: '13' });
+    await pay(await makeBill(40, { customerId: first.customer_id }), { reference: '14' });
+    await deposit(100);
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0 });
+    await pay(await makeBill(40, { customerId: first.customer_id }), { reference: null });
+    expect((await reconcile()).matched).toBe(1);
+    expect((await knex('check_deposits').where({ status: 'deposited' })).map((c) => c.check_number)).toEqual(['13']);
+  });
+
+  test('an open deposit card cannot settle another bill once waiting checks add up to that deposit', async () => {
+    const { recordCheckDeposit } = require('../services/check-deposits');
+    const open = await makeBill(100, { first: 'Casey', last: 'Openbill' });
+    await deposit(100);
+    await reconcile({ selfPayFn: async () => true });
+    const [card] = await orphans();
+    const first = await makeBill(60);
+    await pay(first);
+    await pay(await makeBill(40, { customerId: first.customer_id }));
+    await expect(recordCheckDeposit({ invoiceIds: [open.id], amountCents: 10000, orphanId: card.id, receivedDate: day(0), database: knex })).rejects.toThrow(/already awaiting Capital One match/);
+    expect((await knex('invoices').where({ id: open.id }).first()).status).toBe('sent');
+  });
+
+  test('picking a Record check row never sends a receipt, and a card dismissed meanwhile matches nothing', async () => {
+    const { matchDepositByPerson } = require('../services/check-deposit-reconciler');
+    await pay(await makeBill(117));
+    await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+    await knex('check_deposits').update({ source: 'record_check' });
+    const bank = await deposit(117);
+    await reconcile();
+    const [card] = await orphans();
+    const pick = { deposit: bank, checkIds: card.candidates[0].check_deposit_ids, database: knex, watchFrom: day(-60), env: { ...process.env, GATE_CHECK_DEPOSIT_RECEIPTS: 'true' } };
+    const dismissing = await knex.transaction();
+    await dismissing('check_deposit_orphans').update({ status: 'dismissed' });
+    const match = matchDepositByPerson(pick);
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+    await dismissing.commit();
+    expect(await match).toBe(false);
+    expect((await checks()).map((c) => c.status)).toEqual(['received', 'received']);
+    await knex('check_deposit_orphans').update({ status: 'open' });
+    expect(await matchDepositByPerson(pick)).toBe(true);
+    expect(await knex('receipt_delivery_jobs')).toHaveLength(0);
+  });
+
   test('two checks of one amount and one deposit: a question by name, the pick matches it, the second deposit matches by itself', async () => {
     const avery = await makeBill(117);
     const jordan = await makeBill(117, { first: 'Jordan', last: 'Sample' });
@@ -248,6 +293,18 @@ jest.setTimeout(60000);
       // A second deposit of that amount is not explained by one payment.
       await deposit(117);
       expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(1);
+    });
+
+    test('statements of different payers are not added up, and a test customer payment explains nothing', async () => {
+      const statement = (amount) => ({ id: randomUUID(), customer_id: null, status: 'paid', amount, payment_date: day(0), description: 'Payer statement S-1 settlement (check)', metadata: JSON.stringify({ payment_method: 'check' }) });
+      await knex.raw('ALTER TABLE payments ALTER COLUMN customer_id DROP NOT NULL');
+      await knex('payments').insert([statement(60), statement(40)]);
+      await makeBill(100, { first: 'Casey', last: 'Openbill' });
+      await deposit(100);
+      await pay(await makeBill(55, { first: 'Adam', last: 'Martinez' }));
+      await makeBill(55, { first: 'Riley', last: 'Openbill' });
+      await deposit(55);
+      expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(2);
     });
 
     test('it competes with a waiting check: asked, never matched on a guess', async () => {

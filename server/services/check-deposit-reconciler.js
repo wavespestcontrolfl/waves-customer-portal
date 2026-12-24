@@ -18,7 +18,8 @@ const { closeAdminAlertKeys, raiseAdminAlertWithReopen } = require('./admin-aler
 const { enqueueReceiptDelivery, scheduleReceiptDeliveryDrain } = require('./receipt-delivery-queue');
 const { checkDepositReceiptsMode } = require('../config/feature-gates');
 const { AUTOMATIC_CHECK_SOURCE } = require('./check-deposit-auto');
-const { toDay, shiftEtDay, inCheckWindow, windowOf, depositId, depositCents, readingKey, planDeposits, MARKED_PAID_WINDOW } = require('./check-deposit-plan');
+const { isInternalTestContact } = require('./internal-test-customers');
+const { toDay, shiftEtDay, windowOf, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW } = require('./check-deposit-plan');
 
 const DEFAULT_WATCH_FROM = '2026-12-15';
 const WINDOWS = { depositLookback: 30, orphanLookback: 14, unseenBizDays: 5, unseenMaxAge: 30, returnLookback: 14, returnCheckDays: 30, plaidFreshHours: 24 };
@@ -178,7 +179,7 @@ async function loadClaimedPlaidIds(conn) {
 
 async function loadWaitingChecks(conn) {
   const checks = await conn('check_deposits as cd').leftJoin('customers as c', 'c.id', 'cd.customer_id').where({ 'cd.status': 'received' })
-    .select('cd.id', 'cd.customer_id', 'cd.amount_cents', 'cd.received_date', 'cd.source', 'c.first_name', 'c.last_name');
+    .select('cd.id', 'cd.customer_id', 'cd.amount_cents', 'cd.received_date', 'cd.source', 'cd.check_number', 'c.first_name', 'c.last_name');
   if (!checks.length) return [];
   const links = await conn('check_deposit_invoices as cdi').join('invoices as i', 'i.id', 'cdi.invoice_id').whereIn('cdi.check_deposit_id', checks.map((c) => c.id)).select('cdi.check_deposit_id', 'cdi.invoice_id', 'i.invoice_number');
   return checks.map((check) => {
@@ -186,11 +187,16 @@ async function loadWaitingChecks(conn) {
     return { ...check, invoice_id: bills[0]?.invoice_id || null, invoice_number: bills.map((l) => l.invoice_number).join(', '), customer_name: [check.first_name, check.last_name].filter(Boolean).join(' ') };
   });
 }
-// Check payments with no check record: recorded before the bill wrote one by itself, a payer statement, or an account credit.
+// Check payments with no check record: recorded before the bill wrote one by itself, a payer statement, or an account credit. The owner's own
+// test customers are left out: their checks never reach the bank.
 async function loadUnrecordedCheckPayments(conn, sinceDay) {
   const rows = await conn('payments').where({ status: 'paid' }).whereNull('processor').where('payment_date', '>=', sinceDay).whereRaw("(LOWER(description) LIKE ? OR LOWER(COALESCE(metadata::jsonb->>'payment_method', '')) = 'check')", ['% — check%']).select('id', 'customer_id', 'amount', 'payment_date', 'metadata');
-  return rows.filter((p) => !parseMeta(p.metadata).check_deposit_id).map((p) => ({ id: p.id, customer_id: p.customer_id, invoice_id: parseMeta(p.metadata).invoice_id || p.id, amount_cents: Math.round(Number(p.amount || 0) * 100), received_date: p.payment_date }));
+  const customers = await conn('customers').whereIn('id', rows.map((p) => p.customer_id).filter(Boolean)).select('id', 'first_name', 'last_name', 'email', 'phone');
+  const testIds = new Set(customers.filter((c) => isInternalTestContact({ customerId: c.id, firstName: c.first_name, lastName: c.last_name, email: c.email, phone: c.phone })).map((c) => c.id));
+  return rows.filter((p) => !parseMeta(p.metadata).check_deposit_id && !testIds.has(p.customer_id)).map((p) => ({ id: p.id, customer_id: p.customer_id, invoice_id: parseMeta(p.metadata).invoice_id || p.id, amount_cents: Math.round(Number(p.amount || 0) * 100), received_date: p.payment_date }));
 }
+// Whether a review card is still open and offers exactly these checks as one answer.
+const cardOffers = (card, key) => card?.status === 'open' && (Array.isArray(card.candidates) ? card.candidates : []).some((c) => c.check_deposit_ids?.length && [...c.check_deposit_ids].sort().join('+') === key);
 const checkIdsOf = (candidates) => (Array.isArray(candidates) ? candidates : []).flatMap((c) => c.check_deposit_ids || []).map(String);
 // A dismissed "which check is this?" means none of the checks it listed.
 async function loadNotThese(conn, deposits) {
@@ -224,7 +230,7 @@ async function foldIntoOneCheck(trx, checks, amountCents) {
   await trx('check_deposit_invoices').whereIn('check_deposit_id', ids).update({ check_deposit_id: kept.id });
   await trx('payments').whereRaw("metadata::jsonb ->> 'check_deposit_id' = ANY(?::text[])", [ids]).update({ metadata: trx.raw("metadata::jsonb || jsonb_build_object('check_deposit_id', ?::text)", [String(kept.id)]), updated_at: trx.fn.now() });
   await trx('check_deposits').whereIn('id', ids).update({ status: 'voided', notes: `Part of one check with record ${kept.id}.`, updated_at: trx.fn.now() });
-  await trx('check_deposits').where({ id: kept.id }).update({ amount_cents: amountCents });
+  await trx('check_deposits').where({ id: kept.id }).update({ amount_cents: amountCents, check_number: checks.find((c) => c.check_number)?.check_number || null });
   return kept;
 }
 async function liveDepositAccount(conn, env, nowMs) {
@@ -233,7 +239,10 @@ async function liveDepositAccount(conn, env, nowMs) {
   if (!designated || !designatedDepositSyncFresh(designated, nowMs)) return null;
   return { designatedAccountId: String(designated.account_id), metaById: new Map(accounts.map((a) => [String(a.account_id), a])) };
 }
-async function lockDepositAndChecks(trx, { deposit, checkIds, account, env }) {
+// Card first, the order the Record check window uses, so a Dismiss waits for this match or is seen by it.
+async function lockDepositAndChecks(trx, { deposit, checkIds, account, env, byPerson }) {
+  const card = await trx('check_deposit_orphans').where({ plaid_transaction_id: deposit.plaid_transaction_id }).forUpdate().first();
+  if (byPerson && !cardOffers(card, [...checkIds].sort().join('+'))) return null;
   const bank = await trx('bank_transactions as bt').where({ 'bt.id': deposit.id, 'bt.direction': 'credit', 'bt.status': 'unmatched' }).whereRaw(BANK_CHANGE_NONE_SQL).forUpdate().first(BANK_TXN_COLS);
   if (!bank || !isMobileDepositCredit(withAccountMeta(bank, account.metaById), env, account.designatedAccountId) || depositCents(bank) !== depositCents(deposit)) return null;
   const checks = await trx('check_deposits').whereIn('id', checkIds).where({ status: 'received' }).orderBy('id').forUpdate().select('*');
@@ -245,7 +254,7 @@ async function applyMatchedDeposit({ deposit, checkIds, byPerson = false, techId
   const committed = await database.transaction(async (trx) => {
     if (typeof trx.raw === 'function') await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['check-deposit-match', cents]);
     const account = await liveDepositAccount(trx, env, nowMs);
-    const locked = account && await lockDepositAndChecks(trx, { deposit, checkIds, account, env });
+    const locked = account && await lockDepositAndChecks(trx, { deposit, checkIds, account, env, byPerson });
     if (!locked) return false;
     const plan = await loadDepositPlan(trx, { env, watchFrom, today: etDateString(new Date(nowMs)), ...account });
     if (!planAllows(plan, deposit.id, readingKey(locked.checks), byPerson)) return false;
@@ -433,10 +442,11 @@ async function reconcileCheckDeposits(opts = {}) {
   const returnAlerts = await alertPossibleReturnedChecks({ database, today, watchFrom: effectiveWatchFrom, raiseAlertFn, env, metaById, designatedAccountId });
   return { matched, receiptsQueued, ambiguousAlerts, orphansCreated, notDepositedAlerts, returnAlerts };
 }
-// A person answered "which check is this?" on the Invoices page. False = the deposit or a check changed since the page loaded.
+// A person answered "which check is this?" on the Invoices page. False = the card, deposit or a check changed since the page loaded.
+// Never a receipt, like the other hand-settled deposit cards.
 async function matchDepositByPerson({ deposit, checkIds, techId, now = Date.now(), env = process.env, ...opts }) {
   const cfg = { ...DEFAULT_DEPS, ...opts };
-  const out = await applyMatchedDeposit({ deposit, checkIds, byPerson: true, techId, database: cfg.database, mode: cfg.receiptMode || checkDepositReceiptsMode(env), enqueueFn: cfg.enqueueFn, scheduleDrainFn: cfg.scheduleDrainFn, resolvePayerFn: cfg.resolvePayerFn, nowMs: now, watchFrom: cfg.watchFrom || watchStartDate(env), env });
+  const out = await applyMatchedDeposit({ deposit, checkIds, byPerson: true, techId, database: cfg.database, mode: 'off', nowMs: now, watchFrom: cfg.watchFrom || watchStartDate(env), env });
   return out.committed;
 }
 function btMatchesOrphanBasics(bt, orphan, amountCents) {
@@ -446,9 +456,8 @@ function btMatchesOrphanBasics(bt, orphan, amountCents) {
 async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents, { env = process.env, nowMs = Date.now(), allowDuplicateCheck = false } = {}) {
   if (!btMatchesOrphanBasics(bt, orphan, amountCents)) return { ok: false, reason: 'This bank deposit changed or was already claimed — refresh the page' };
   const depDate = toDay(bt.txn_date) || toDay(orphan.txn_date);
-  const [accounts, claimedIds, pendingChecks, unrecorded] = await Promise.all([
-    loadPlaidBankAccounts(conn), loadClaimedPlaidIds(conn),
-    conn('check_deposits').where({ status: 'received', amount_cents: amountCents }).select('id', 'received_date', 'source'),
+  const [accounts, claimedIds, waiting, unrecorded] = await Promise.all([
+    loadPlaidBankAccounts(conn), loadClaimedPlaidIds(conn), loadWaitingChecks(conn),
     allowDuplicateCheck ? [] : loadUnrecordedCheckPayments(conn, shiftEtDay(depDate, -MARKED_PAID_WINDOW.after)),
   ]);
   const designated = resolveDesignatedDepositAccount(accounts, env);
@@ -456,9 +465,10 @@ async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents,
   const metaById = new Map(accounts.map((a) => [String(a.account_id), a]));
   const bankRow = { ...withAccountMeta(bt, metaById), suggestion: parseMeta(bt.suggestion) };
   if (!isMobileDepositCredit(bankRow, env, String(designated.account_id)) || claimedIds.has(bt.plaid_transaction_id)) return { ok: false, reason: 'This bank deposit changed or was already claimed — refresh the page' };
-  if (pendingChecks.some((c) => inCheckWindow(depDate, c))) return { ok: false, reason: 'A pending paper check for this amount is already awaiting Capital One match — wait for reconciliation first' };
-  const directDup = unrecorded.some((p) => p.amount_cents === amountCents && inCheckWindow(depDate, p));
-  if (directDup) return { ok: false, duplicateWarning: 'A recent check payment for this amount was already recorded directly' };
+  // The matcher's own readings: one check of this amount, or several of one customer that add up to it.
+  const deposit = { amount: bt.amount, txn_date: depDate };
+  if (readingsFor(deposit, waiting).length) return { ok: false, reason: 'A pending paper check for this amount is already awaiting Capital One match — wait for reconciliation first' };
+  if (readingsFor(deposit, unrecorded).length) return { ok: false, duplicateWarning: 'A recent check payment for this amount was already recorded directly' };
   return { ok: true, depDate };
 }
-module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, loadClaimedPlaidIds, validateBankDepositForManualOrphan, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, computeDepositScanFloor, reconcileCheckDeposits, matchDepositByPerson, loadDepositPlan, depositAlertKeys };
+module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, loadClaimedPlaidIds, validateBankDepositForManualOrphan, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, computeDepositScanFloor, reconcileCheckDeposits, matchDepositByPerson, cardOffers, depositAlertKeys };

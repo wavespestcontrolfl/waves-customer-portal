@@ -3,7 +3,7 @@
  * fresh reads under its locks before it writes (owner 2026-12-24 "fix checks").
  *
  * A READING of a deposit is one waiting check of the same amount, or two or more automatic checks of ONE customer (different bills,
- * marked paid one by one) that add up to it. Then:
+ * marked paid one by one, never two different check numbers) that add up to it. Then:
  *   match     one reading, and none of its checks could be another deposit; or as many deposits as same-amount checks: paired in date
  *             order, so no question is left hanging once every deposit has arrived.
  *   question  anything else that has a reading: a person says which check it is.
@@ -36,10 +36,12 @@ const centsOf = (check) => Number(check.amount_cents);
 const readingKey = (checks) => checks.map((c) => String(c.id)).sort().join('+');
 const byDate = (field) => (a, b) => String(toDay(a[field])).localeCompare(String(toDay(b[field]))) || String(a.id).localeCompare(String(b.id));
 
-// Every set of two or more checks for different bills that adds up to exactly `target` cents.
+// Parts of one piece of paper: different bills, and no two different check numbers.
+const canBeOneCheck = (a, b) => a.invoice_id !== b.invoice_id && (!a.check_number || !b.check_number || a.check_number === b.check_number);
+// Every set of two or more such checks that adds up to exactly `target` cents.
 function sumsTo(checks, target, picked = []) {
   if (target === 0) return picked.length > 1 ? [picked] : [];
-  return checks.flatMap((check, i) => (centsOf(check) > target || picked.some((p) => p.invoice_id === check.invoice_id)
+  return checks.flatMap((check, i) => (centsOf(check) > target || !picked.every((p) => canBeOneCheck(p, check))
     ? [] : sumsTo(checks.slice(i + 1), target - centsOf(check), [...picked, check])));
 }
 
@@ -48,7 +50,7 @@ function readingsFor(deposit, checks) {
   const near = checks.filter((check) => inCheckWindow(toDay(deposit.txn_date), check));
   const byCustomer = new Map();
   for (const check of near) {
-    if (check.source === RECORD_CHECK_SOURCE || !check.invoice_id) continue;
+    if (check.source === RECORD_CHECK_SOURCE || !check.invoice_id || !check.customer_id) continue;
     const key = `${check.customer_id}:${Boolean(check.unrecorded)}`;
     byCustomer.set(key, [...(byCustomer.get(key) || []), check]);
   }
@@ -121,4 +123,4 @@ function planDeposits({ deposits, checks, unrecorded = [], notThese = new Map(),
   return plan;
 }
 
-module.exports = { toDay, shiftEtDay, inCheckWindow, windowOf, depositId, depositCents, readingKey, planDeposits, MARKED_PAID_WINDOW };
+module.exports = { toDay, shiftEtDay, windowOf, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW };
