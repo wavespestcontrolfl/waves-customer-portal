@@ -460,7 +460,7 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
     dedupeKey: key,
     detail: fresh ? detail : `${detail}\nThe night re-plan left no numbers this morning, so days with two or more stops are not listed.`,
     // Owner 2026-12-15 ("ok go", Noise Factory Shutdown): keep daily open-hours
-    // summaries in Activity (and on the Open Hours board) without ringing the main bell.
+    // summaries in Activity without ringing the main bell.
     metadata: { feed: 'activity', openMin: sum.totalMin, slots: sum.slots, freedMin: sum.freedMin, blocks: sum.blocks.length, replayed: sum.replayed, pickDiffers: sum.pickDiffers, fill: fillMetadata(fill, listed), rain: rainMetadata(rain) },
   });
   // notifyAdmin answers null when its write fails. Then no morning row exists: keep the earlier rows open and fail

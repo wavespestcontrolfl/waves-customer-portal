@@ -15,12 +15,6 @@
  */
 
 jest.mock('../models/db', () => jest.fn());
-jest.mock('../services/pest-pressure/orchestrate', () => ({
-  runAndSwallowErrors: jest.fn().mockResolvedValue(null),
-}));
-jest.mock('../services/pest-pressure/store', () => ({
-  loadActiveConfig: jest.fn().mockResolvedValue({ allowTechnicianClientRatingEntry: true, enabledServiceLines: ['pest', 'mosquito'] }),
-}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/job-status', () => ({ transitionJobStatus: jest.fn().mockResolvedValue() }));
 jest.mock('../services/track-transitions', () => ({
@@ -30,6 +24,10 @@ jest.mock('../services/track-transitions', () => ({
 jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: jest.fn().mockResolvedValue({ sent: true }),
 }));
+jest.mock('../services/technician-activity-rating', () => {
+  const actual = jest.requireActual('../services/technician-activity-rating');
+  return { ...actual, loadActivityRatingSettings: jest.fn(actual.loadActivityRatingSettings) };
+});
 jest.mock('../services/completion-recap', () => ({
   ...jest.requireActual('../services/completion-recap'),
   generateRecap: jest.fn().mockResolvedValue({ recap: 'Service complete.', source: 'test' }),
@@ -328,7 +326,6 @@ describe('pest recap idempotency (Codex P1)', () => {
 
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    expect(require('../services/pest-pressure/orchestrate').runAndSwallowErrors).not.toHaveBeenCalled();
     // Exactly one service_records row across both submits.
     expect(store.records).toHaveLength(1);
     // The text went out exactly once.
@@ -364,11 +361,6 @@ describe('pest recap idempotency (Codex P1)', () => {
     expect((await submitRecap({ ...args, clientPestRating: 2 })).ok).toBe(true);
     const ratingPatch = (store.recordUpdates || []).find((patch) => 'client_pest_rating' in patch);
     expect(ratingPatch).toMatchObject({ client_pest_rating: 2, client_pest_rating_source: 'technician' });
-    // Each rating write rescores Pest Pressure so the report never keeps the
-    // old value (codex r2 P2).
-    const { runAndSwallowErrors } = require('../services/pest-pressure/orchestrate');
-    expect(runAndSwallowErrors).toHaveBeenCalledTimes(2);
-    expect(runAndSwallowErrors).toHaveBeenLastCalledWith(store.records[0].id, knex);
   });
 
   test('a staff recap rating always clears client_pest_rating_defaulted — recap has no first-visit-default concept (owner ruling 2026-09-29)', async () => {
@@ -398,9 +390,9 @@ describe('pest recap idempotency (Codex P1)', () => {
     expect(ratingPatch).toMatchObject({ client_pest_rating: 3, client_pest_rating_defaulted: false });
   });
 
-  test('with technician rating entry switched off, a recap rating is ignored and nothing rescores (follow-up to #4741)', async () => {
-    const { loadActiveConfig } = require('../services/pest-pressure/store');
-    loadActiveConfig.mockResolvedValueOnce({ allowTechnicianClientRatingEntry: false, enabledServiceLines: ['pest'] });
+  test('with technician rating entry switched off, a recap rating is ignored (follow-up to #4741)', async () => {
+    require('../services/technician-activity-rating').loadActivityRatingSettings
+      .mockResolvedValueOnce({ entryAllowed: false, enabledServiceLines: ['pest'] });
     const store = {
       serviceStatus: 'scheduled',
       records: [],
@@ -421,7 +413,6 @@ describe('pest recap idempotency (Codex P1)', () => {
     expect(result.ok).toBe(true);
     expect(store.recordInserts[0]).not.toHaveProperty('client_pest_rating');
     expect(store.recordInserts[0]).not.toHaveProperty('client_pest_rating_source');
-    expect(require('../services/pest-pressure/orchestrate').runAndSwallowErrors).not.toHaveBeenCalled();
   });
 
   test('a recap-created record freezes the report identity snapshot from in-trx reads (codex P2 #3742)', async () => {

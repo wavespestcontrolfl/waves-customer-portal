@@ -4,6 +4,7 @@
  *   GET  /api/tech/dictation/availability  -> { available, everyBox, liveWords }
  *   POST /api/tech/dictation                -> { text }
  *        multipart: audio (the clip), duration_seconds; query: customer_id?, service_id?
+ *   POST /api/tech/dictation/when           -> { values, missing }: the day and time in words already heard
  *
  * Every staff mic (client/src/hooks/useSpeechDictation.js) records a clip and
  * posts it here instead of using the browser's speech recognition, which on an
@@ -58,6 +59,7 @@ const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 const { formatDictationDeterministic, formatSmsNumbers, normalizeSmsPunctuation } = require('../utils/dictation-format');
 const { buildDictationSuggestions } = require('../utils/dictation-suggestions');
+const { readWhen } = require('../services/dictation-when');
 const { withPilotClip } = require('../services/dictation-pilot-storage');
 
 const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'search', 'general']);
@@ -255,6 +257,17 @@ router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : re
       return res.json({ ...dictationAnswer(finalText, { rawText: raw, cleaned, suggestions }), cleaned });
     } catch (err) { return next(err); }
   });
+
+// Reads the day and time in words already transcribed, for a date, time or send-time box. Code only: nothing is
+// paid, stored or logged. It shares the zero-cost limiter below the paid one.
+const WHEN_KINDS = new Set(['date', 'time', 'datetime']);
+const shortText = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+router.post('/when', (req, res, next) => (gateOn() ? next() : res.status(404).json(NOT_AVAILABLE)), outcomeLimiter, (req, res) => {
+  const { text, kind, min, max, current, future } = req.body || {};
+  const words = shortText(text, 400);
+  if (!words || !WHEN_KINDS.has(kind)) return res.status(400).json({ error: 'text and kind are required' });
+  return res.json(readWhen(words, { kind, min: shortText(min, 16), max: shortText(max, 16), current: shortText(current, 16), future: future === true }));
+});
 
 // Zero-PII single-event dictation edit telemetry (owner 2026-12-20): counts & enums only, never text/ids.
 router.post('/outcome', outcomeLimiter, (req, res) => {

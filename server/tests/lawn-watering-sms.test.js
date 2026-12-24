@@ -106,7 +106,7 @@ describe('lawnWateringSmsAlreadyHandled', () => {
 });
 
 describe('sendLawnWateringSms (completion path wiring, mocked IO)', () => {
-  const ENV_KEYS = ['GATE_LAWN_WATERING_SMS', 'GATE_LAWN_WATERING_RULE'];
+  const ENV_KEYS = ['GATE_LAWN_WATERING_SMS', 'GATE_LAWN_WATERING_RULE', 'GATE_LAWN_WATERING_NO_PHOTOS'];
   let saved;
   beforeEach(() => {
     saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -168,6 +168,28 @@ describe('sendLawnWateringSms (completion path wiring, mocked IO)', () => {
       expect.any(Object),
       { requiredVars: ['watering_lines'] },
     );
+  });
+
+  // Owner 2026-12-24: a visit finished without photos, one-time or recurring, gets its text from the products used.
+  test('no confirmed photos, gate on: the steps made from the products alone are texted, once; gate off: nothing', async () => {
+    const steps = { ...HOLD, completedAt: new Date().toISOString() };
+    const notes = { lawnWateringFreeze: null, reportRelevance: { v: 1, wateringInstruction: steps } };
+    const off = harness({ notes });
+    expect(await sendLawnWateringSms(off.state, off.deps)).toEqual({ status: 'skip_no_instruction' });
+    expect(off.sendCustomerMessage).not.toHaveBeenCalled();
+    process.env.GATE_LAWN_WATERING_NO_PHOTOS = 'true';
+    const h = harness({ notes });
+    expect(await sendLawnWateringSms(h.state, h.deps)).toEqual({ status: 'sent' });
+    expect(h.sendCustomerMessage.mock.calls[0][0].body).toBe("Watering after today's visit: Skip watering until 8:00 PM tonight. Water normally after that.");
+    expect(await sendLawnWateringSms(h.state, h.deps)).toEqual({ status: 'skip_already_sent' });
+    expect(h.sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('the lawn report\'s own steps win over the product-only ones', async () => {
+    process.env.GATE_LAWN_WATERING_NO_PHOTOS = 'true';
+    const h = harness({ notes: { reportRelevance: { wateringInstruction: { ...HOLD, lines: ['Other steps.'], completedAt: new Date().toISOString() } } } });
+    await sendLawnWateringSms(h.state, h.deps);
+    expect(h.sendCustomerMessage.mock.calls[0][0].body).not.toContain('Other steps.');
   });
 
   test('claims before the provider call, then stamps sent and keeps the in-memory notes in sync', async () => {
@@ -539,7 +561,7 @@ describe('every lawn visit gets a watering text or an office alert', () => {
     ['same_day_too_late', ['Dylox 6.2 G Granular Insecticide'], /Dylox.*must be watered in today/],
     ['inputs_unreadable', [], /watering settings could not be read/],
     // The report was built, with no tech-confirmed photo read: the alert says that, not that the report failed.
-    ['no_lawn_read', [], /No lawn photo read was confirmed for this visit/],
+    ['no_lawn_read', [], /Watering steps could not be made for this visit/],
     ['report_not_built', [], /lawn report for this visit could not be built/],
   ])('no instruction (%s): one marker, one office alert that meets the notification rules', async (reason, products, why) => {
     const h = harness({ noClaim: { reason, products } });
@@ -553,7 +575,7 @@ describe('every lawn visit gets a watering text or an office alert', () => {
     expect(spec.why).toMatch(why);
     expect(spec.why.length).toBeLessThanOrEqual(110);
     expect(opts).toMatchObject({ dedupeKey: 'lawn-watering-no-instruction:rec-1', metadata: { reason, products } });
-    expect(opts.detail).toContain(products[0] || (reason === 'no_lawn_read' ? 'No lawn photo read was confirmed' : 'could not be'));
+    expect(opts.detail).toContain(products[0] || (reason === 'no_lawn_read' ? 'no confirmed lawn photos' : 'could not be'));
     const fix = {
       inputs_unreadable: /check the products logged on this visit\.$/,
       report_not_built: /check the products logged on this visit\.$/,

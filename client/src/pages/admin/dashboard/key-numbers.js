@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// The dashboard's Key numbers (owner 2026-12-22): five numbers that show whether Waves is growing, and today at a glance,
+// The dashboard's Key numbers (owner 2026-12-22): four numbers that show whether Waves is growing, and today at a glance,
 // built from feeds the dashboard already loads. Pure: no React, no fetches.
 // A number is { id, label, when, value, sub, caveat?, tone?, state?, mini, views }; a caveat always shows beside the value. A view is { name, kind, data, head, rows }: `kind`
 // picks the chart (KeyNumberChart.jsx), and `head` with `rows` are the same figures as a table.
@@ -18,29 +18,6 @@ function blank(item, feed, failed) {
   let state = feed == null ? "loading" : "none";
   if (failed) state = "unavailable";
   return { ...item, value: DASH, sub: MISSING_SUB[state], state, mini: null, views: [] };
-}
-
-function recurringRevenue({ recurringPlansBridge: bridge }, errors) {
-  const item = { id: "growth", label: "Recurring revenue", when: "This month" };
-  if (!bridge?.months?.length) return blank(item, bridge, errors.recurringPlansBridge);
-  const data = bridge.months.map((m) => ({
-    label: fmtMonth(m.month), full: m.inProgress ? `${fullMonth(m.month)} so far` : fullMonth(m.month),
-    gained: m.added.monthly, lost: -m.lost.monthly, net: m.net, total: m.monthly, added: m.added.count, left: m.lost.count,
-  }));
-  const now = data[data.length - 1];
-  return {
-    ...item,
-    value: signedMoney(now.net),
-    sub: `${now.added} added, ${now.left} lost`,
-    tone: now.net < 0 ? "bad" : undefined,
-    mini: { kind: "bars", values: data.map((d) => d.net) },
-    views: [
-      { name: "Gained and lost", kind: "gainedLost", data, months: true, head: ["Month", "Added", "Lost", "Net"],
-        rows: data.map((d) => [d.label, `${d.added} (${money(d.gained)})`, `${d.left} (${money(-d.lost)})`, signedMoney(d.net)]) },
-      { name: "Total", kind: "total", data, months: true, head: ["Month", "Total", "Change"],
-        rows: data.map((d) => [d.label, money(d.total), signedMoney(d.net)]) },
-    ],
-  };
 }
 
 function routeDay({ opsMetrics }, errors) {
@@ -151,7 +128,7 @@ function profitAfterPay({ buyerView }, errors) {
 }
 
 export function buildKeyNumbers(feeds, errors = {}) {
-  return [recurringRevenue, routeDay, costToWin, planRevenueKept, profitAfterPay].map((build) => build(feeds, errors));
+  return [routeDay, costToWin, planRevenueKept, profitAfterPay].map((build) => build(feeds, errors));
 }
 
 // Leads waiting for a first contact, or null when that check could not run (no entry means nobody waits).

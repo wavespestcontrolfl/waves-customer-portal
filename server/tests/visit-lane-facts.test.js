@@ -78,9 +78,10 @@ beforeEach(() => {
 });
 
 describe('the lanes, the schema and the prompt', () => {
-  test('every lane read is one the shared closeouts define, the lawn jobs and misting included', () => {
+  test('every lane read is one the shared closeouts define, the lawn jobs, misting and area add-ons included', () => {
     for (const laneKey of Object.keys(VOICE_LANES)) expect(SPECIALTY_SERVICE_CLOSEOUTS[laneKey]).toBeTruthy();
-    for (const laneKey of ['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test', 'mosquito_misting_service', 'mosquito_misting_install']) {
+    for (const laneKey of ['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test', 'mosquito_misting_service', 'mosquito_misting_install',
+      'area_addon_bed_pre_emergent', 'area_addon_fire_ant_yard', 'area_addon_hardscape_weed', 'area_addon_lawn_insect_preventive', 'area_addon_lawn_insect_spot', 'area_addon_web_sweep']) {
       expect(voiceLaneFor({ profile: { serviceKey: laneKey } })).toBe(laneKey);
     }
   });

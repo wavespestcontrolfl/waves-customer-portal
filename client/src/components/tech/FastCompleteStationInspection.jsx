@@ -1,8 +1,8 @@
 // client/src/components/tech/FastCompleteStationInspection.jsx
 //
 // How a bait station or rodent trapping visit ended, on its Complete service sheet
-// (owner 2026-12-23, 2026-12-24): Completed, Inspection only or Customer declined, the
-// full form's own outcomes. On an inspection only, just the stations or traps the tech
+// (owner 2026-12-23, 2026-12-24): Completed, Inspection only or, for bait stations,
+// Customer declined, the full form's own outcomes. On an inspection only, just the stations or traps the tech
 // tapped (or the note named) count as checked.
 import React, { useId } from 'react';
 import { Button } from '../ui';
@@ -12,13 +12,13 @@ import { checkedStatuses, pinNoun, stationStatusLabel } from '../../lib/station-
 import { VISIT_OUTCOME_CHOICES } from '../../lib/visit-outcome-choice';
 
 // `notBilled`: this outcome mints no invoice (a bait station inspection only).
-export function VisitOutcomeChoice({ service, value, onChange, notBilled = false, locked = false }) {
+export function VisitOutcomeChoice({ service, choices = VISIT_OUTCOME_CHOICES, value, onChange, notBilled = false, locked = false }) {
   const titleId = useId();
   return (
     <section className="tech-visit-choice-section" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">Visit</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{service?.outcomeTitle || 'Visit'}</h3>
       <div className="tech-visit-tile-grid" role="group" aria-labelledby={titleId}>
-        {VISIT_OUTCOME_CHOICES.map((choice) => (
+        {choices.map((choice) => (
           <Chip key={choice.value} label={choice.label} pressed={value === choice.value} disabled={locked} onClick={() => onChange(choice.value)} />
         ))}
       </div>

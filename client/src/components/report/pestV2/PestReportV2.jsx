@@ -6,8 +6,8 @@
 //
 // The reframe vs lawn: pest value is mostly INVISIBLE protection, and the customer's
 // real questions are "am I protected?" / "is there a problem?". So the hero leads
-// with a STATUS (Protected / We're watching / Action needed), and the numeric
-// pest-pressure reading is supporting evidence, not the headline.
+// with a STATUS (Protected / We're watching / Action needed), and a typed
+// visit's activity reading is supporting evidence, not the headline.
 //
 // Honest-copy: no internal A/B/C/D zone letters (stripped server-side too), and the
 // section renders nothing when its payload is absent (flag off / not a pest visit).
@@ -16,15 +16,12 @@ import { useState, useEffect, useId, useRef } from 'react';
 import { COLORS, FONTS } from '../../../theme-brand';
 import TracedTreatmentZoneMap from '../TracedTreatmentZoneMap';
 import ReportText from '../ReportSections';
-import { staffViewTokens } from '../panels/reportPanelUtils';
 import ForecastComparison from '../ForecastComparison';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import {
   ProtectionStreakChip,
   TechCareStrip,
 } from '../livingVisuals/LivingVisuals';
-
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 // ── Surface tokens (shared with the lawn V2 / public estimate surface) ──────────
 const TEXT = 'var(--text)'; // report ink var — resolves per theme (glass navy / doc ink); was CUSTOMER_SURFACE.text (old marketing navy)
@@ -98,14 +95,9 @@ const eyebrow = {
   marginBottom: 8,
 };
 
-// Trend arrow across the two vocabularies this dashboard receives: the
-// seasonal forecast emits up/down/flat, while Pest Pressure trends
-// (pest-pressure/trend.js) emit improving / increasing /
-// significant_increase / stable / first_marker / insufficient_data — the
-// old up/down-only check rendered a worsening "increasing" pressure trend
-// as a green down arrow (same codex finding as Mosquito V2). Directional
-// reads: UP = more pests (red), DOWN = fewer (green); non-directional
-// states render nothing.
+// Trend arrow. The seasonal forecast emits up/down/flat; an activity reading
+// emits improving / stable / worsening. UP = more pests (red), DOWN = fewer
+// (green); a non-directional state renders nothing.
 const TREND_UP = new Set(['up', 'worsening', 'increasing', 'significant_increase']);
 const TREND_DOWN = new Set(['down', 'improving', 'decreasing', 'significant_decrease']);
 function TrendArrow({ trend }) {
@@ -119,63 +111,19 @@ function TrendArrow({ trend }) {
 }
 
 // ── Hero: protection status first ───────────────────────────────────────────────
-export function PestStatusHero({ status, supportingMetric, aiSummary, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null, protectionStreak = null, techCareCard = null }) {
+export function PestStatusHero({ status, supportingMetric, aiSummary, mode = 'live', tracedMap = null, reportSections = null, nextVisitLabel = null, protectionStreak = null, techCareCard = null }) {
   const tracedLive = mode === 'live';
-  // The embedded trend chart is built from the page's ORIGINAL payload — a
-  // successful rating submit recalculates the score, so the chart's current
-  // point goes stale the moment the metric refreshes. Hide it then (same
-  // rule as PestPressureCard's post-rating fallback).
-  const [trendStale, setTrendStale] = useState(false);
-  // The rating POST returns a recalculated pestPressure (possibly turning an
-  // insufficient reading into a real score) — hold the displayed metric in
-  // state so a successful submit can refresh it without a full reload (the
-  // standalone PestPressureCard that used to own this is suppressed when the
-  // dashboard renders). Parity with the same codex finding on Mosquito V2.
-  const [metric, setMetric] = useState(supportingMetric);
-  useEffect(() => { setMetric(supportingMetric); }, [supportingMetric]);
   if (!status) return null;
   const narrative = aiSummary?.body;
-  if (![tracedMap, narrative, supportingMetric, pressureTrendSlot, protectionStreak, techCareCard].some(Boolean)) return null;
+  if (![tracedMap, narrative, supportingMetric, protectionStreak, techCareCard].some(Boolean)) return null;
   const t = tone(status.tone);
-  const refreshFromPestPressure = (pestPressure) => {
-    if (!pestPressure) return;
-    const score = pestPressure.displayScore ?? pestPressure.score;
-    if (score == null) return;
-    setTrendStale(true);
-    setMetric((prev) => ({
-      ...(prev || { kind: 'pressure', caption: 'Pest pressure', rating: null, submittedRating: null }),
-      kind: 'pressure',
-      score: String(score),
-      max: pestPressure.maxScore || 5,
-      label: pestPressure.label || null,
-      trend: pestPressure.trend || null,
-    }));
-  };
   return (
     <section data-glass="card" style={{ ...card, background: t.wash, border: `1px solid ${t.border}` }}>
       {/* What the visit found and did, in the technician's reviewed words. No status word, no "strong position"
           line and no house badge (owner 2026-12-24). A four-section report brings its own headings. */}
       <ProtectionStreakChip streak={protectionStreak} />
       <TechCareStrip techCare={techCareCard} />
-      {/* The score pill hides when the reading is still insufficient (score
-          null) — the metric may then exist solely to carry the rating picker. */}
-      {metric && (metric.score != null || metric.label)
-        ? <SupportingMetric metric={metric} />
-        : null}
-      {/* Cross-visit pressure trend rides inside the hero (owner 2026-07-30:
-          status + reading + trend + narrative + map = ONE block; the
-          standalone trend card below is suppressed when this fills). Hidden
-          after a rating submit — the chart's current point is pre-recalc. */}
-      {pressureTrendSlot && !trendStale ? (
-        <div style={{ marginTop: 12 }}>{pressureTrendSlot}</div>
-      ) : null}
-      <PestPressureRating
-        metric={supportingMetric}
-        token={token}
-        live={mode === 'live'}
-        onRefreshed={refreshFromPestPressure}
-        onSettled={() => setTrendStale(true)}
-      />
+      {supportingMetric ? <SupportingMetric metric={supportingMetric} /> : null}
       <ReportText
         heading="What we found and did"
         text={narrative}
@@ -253,73 +201,6 @@ function SupportingMetric({ metric }) {
       </span>
       {metric.label && metric.score != null ? <span style={{ fontSize: 14, color: MUTED }}>· {metric.label}</span> : null}
       <TrendArrow trend={metric.trend} />
-    </div>
-  );
-}
-
-// One-shot customer calibration (replaces the suppressed legacy PestPressureCard
-// picker). Posts to the same token route; live mode only; hides once submitted.
-function PestPressureRating({ metric, token, live, onRefreshed, onSettled }) {
-  const [submitted, setSubmitted] = useState(Boolean(metric && metric.submittedRating != null));
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  // Client-side navigation to another /report/:token reuses this mounted
-  // component — re-derive the one-shot state from the new report's payload so
-  // a rating submitted on the previous report doesn't hide this one's picker
-  // (matches the legacy PestPressureCard's token reset; same codex finding
-  // as Mosquito V2).
-  useEffect(() => {
-    setSubmitted(Boolean(metric && metric.submittedRating != null));
-    setBusy(false);
-    setFailed(false);
-  }, [token, metric && metric.submittedRating]);
-  if (!metric || metric.kind !== 'pressure') return null;
-  if (submitted) {
-    return <div style={{ marginTop: 12, fontSize: 14, color: COLORS.glassNavy, fontWeight: 600 }}>Thanks — your input helps us calibrate your protection plan.</div>;
-  }
-  // The rating is the customer's own and is taken once, so staff are not offered it.
-  if (!metric.rating || !token || !live || staffViewTokens.has(token)) return null;
-  const submit = async (n) => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(false);
-    try {
-      const res = await fetch(`${API_BASE}/reports/${token}/pest-pressure/client-rating`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating: n }),
-      });
-      // 409 = already recorded (another tab/device) — show the thank-you,
-      // not a dead picker.
-      if (res.ok || res.status === 409) {
-        setSubmitted(true);
-        // Accepted OR duplicate (another tab/device won the one-shot): a
-        // rating exists server-side either way, so the page's original
-        // trend chart is pre-recalc and must hide (codex P2 #3100) —
-        // notify BEFORE the body parse so the 409's empty body can't skip it.
-        if (onSettled) onSettled();
-        // The route recalculates the score with the new signal and returns
-        // the updated pestPressure — surface it (legacy card parity).
-        if (res.ok && onRefreshed) {
-          const body = await res.json().catch(() => null);
-          if (body?.pestPressure) onRefreshed(body.pestPressure);
-        }
-      } else setFailed(true);
-    } catch { setFailed(true); } finally { setBusy(false); }
-  };
-  return (
-    <div style={{ marginTop: 14, padding: '12px 14px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 12 }}>
-      <div style={{ fontSize: 14, fontWeight: 600, color: TEXT, marginBottom: 8 }}>{metric.rating.question}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6 }}>
-        {[0, 1, 2, 3, 4, 5].map((n) => (
-          <button key={n} type="button" disabled={busy} onClick={() => submit(n)} aria-label={`Rating ${n} of 5`}
-            style={{ padding: '10px 0', borderRadius: 9, border: `1px solid ${BORDER}`, background: COLORS.white, color: TEXT, fontWeight: 600, fontSize: 16, cursor: busy ? 'wait' : 'pointer' }}>{n}</button>
-        ))}
-      </div>
-      <div style={{ fontSize: 14, color: MUTED, marginTop: 6 }}>0 = none · 5 = a lot</div>
-      {failed && (
-        <div style={{ fontSize: 14, color: '#991B1B', marginTop: 8 }}>
-          Couldn&rsquo;t save your rating — please tap a number to try again.
-        </div>
-      )}
     </div>
   );
 }

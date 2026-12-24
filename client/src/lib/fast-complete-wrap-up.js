@@ -123,7 +123,8 @@ export function wrapUpBilling(service, notBilled, visitOutcome = 'completed') {
   const activeCardHold = lane.activeCardHold === true;
   const canSkipCardCharge = lane.canSkipCardCharge === true && !activeCardHold && !payer && isChargeableSkipOutcome(visitOutcome);
   return {
-    willInvoice,
+    // `alsoInvoices`: the visit finished on the same sheet sends the customer a bill (FastCompleteBothVisits.jsx).
+    willInvoice: willInvoice || visit.alsoInvoices === true,
     reviewAwaitsPayment,
     payerBanner,
     ...(activeCardHold ? { activeCardHold: true } : {}),
@@ -136,7 +137,12 @@ const seedSide = (value) => {
   const minutes = Number(value);
   return Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
 };
-export const reentrySeedsFrom = (data) => ({ exteriorMinutes: seedSide(data?.exteriorMinutes), interiorMinutes: seedSide(data?.interiorMinutes) });
+// `labelTime` is what the picked products' labels say (the lawn sheets).
+export const reentrySeedsFrom = (data) => ({
+  exteriorMinutes: seedSide(data?.exteriorMinutes),
+  interiorMinutes: seedSide(data?.interiorMinutes),
+  ...(data?.labelTime ? { labelTime: String(data.labelTime) } : {}),
+});
 
 // A side whose seed drops to 0 hides its stepper, so its value follows to 0; a side the tech never
 // moved adopts the new seed; a moved side is never clobbered.
@@ -321,3 +327,6 @@ export function wrapUpFooterStatus(wrapUp) {
     notes: footerNotesOf(wrapUp.view),
   };
 }
+
+// The lawn sheets' picked products with the method each row records (`<id>:<method>`), as the re-entry read takes them.
+export const reentryProductsOf = (rows) => rows.filter((row) => row.productId).map((row) => `${row.productId}${row.method ? `:${row.method}` : ''}`).sort().join(',');

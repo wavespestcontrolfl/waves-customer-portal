@@ -13,7 +13,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import FastCompleteLawnSheet, { LAWN_CONDITION_OPTIONS, plainRefusalMessage } from './FastCompleteLawnSheet';
+import FastCompleteLawnSheet, { plainRefusalMessage } from './FastCompleteLawnSheet';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
@@ -1292,13 +1292,18 @@ describe('products', () => {
     await warnedInWords();
   });
 
-  test.each([
-    ['a lookup estimate from imagery', { lawn: { sqft: 4100, source: 'imagery', reviewedAt: null } }],
-    ['a computed county estimate', { lawn: { sqft: 4100, source: 'computed', reviewedAt: null } }],
-    ['a recorded area of zero', { lawn: { sqft: 0, source: 'recorded', reviewedAt: null } }],
-  ])('%s is not a saved area: warns in words without blocking', async (_label, areas) => {
-    propertyAreasAnswer = areasAnswer(areas);
+  test('a recorded area of zero is no lawn area: warns in words without blocking', async () => {
+    propertyAreasAnswer = areasAnswer({ lawn: { sqft: 0, source: 'recorded', reviewedAt: null } });
     await warnedInWords();
+  });
+
+  test.each(['imagery', 'computed'])('the %s estimate is the lawn area, with no card asking about it (owner 2026-12-24)', async (source) => {
+    propertyAreasAnswer = areasAnswer({ lawn: { sqft: 18500, source, reviewedAt: null } });
+    await openSheet({ request: makeRequest({ ctx: plannedOne('broadcast_spray') }) });
+    await analyzeAndComplete();
+    expect(screen.queryByText('Property areas')).toBeNull();
+    expect(completeCalls()[0].body.products[0]).toMatchObject({ areaValue: 18500, areaUnit: 'sqft' });
+    expect(completeCalls()[0].body.propertyServiceArea).toEqual({ propertyId: 'prop-1', version: VERSION, kind: 'lawn', treatedSqft: 18500 });
   });
 
   test.each([
@@ -1420,16 +1425,11 @@ describe('products', () => {
     expect(completeCalls()).toHaveLength(1);
   });
 
-  test('a lawn with no recorded area takes the area the technician sets for this visit, and says so', async () => {
+  test('a lawn with no area at all offers the estimate and never asks for the area treated', async () => {
     propertyAreasAnswer = areasAnswer({ lawn: null });
     await openSheet({ request: makeRequest({ ctx: plannedOne('broadcast_spray') }) });
-    await analyze();
-    expect(await screen.findByText('The lawn area is not on file for Talak 7.9%. Tell the office.')).toBeTruthy();
-    fireEvent.change(await screen.findByLabelText('Area treated today (sq ft)'), { target: { value: '3000' } });
-    await waitFor(() => expect(screen.queryByText('The lawn area is not on file for Talak 7.9%. Tell the office.')).toBeNull());
-    await submit();
-    expect(completeCalls()[0].body.products[0]).toMatchObject({ areaValue: 3000, areaUnit: 'sqft' });
-    expect(completeCalls()[0].body.propertyServiceArea).toEqual({ propertyId: 'prop-1', version: VERSION, kind: 'lawn', treatedSqft: 3000, explicitVisitArea: true });
+    expect(await screen.findByRole('button', { name: 'Get area estimate' })).toBeTruthy();
+    expect(screen.queryByLabelText('Area treated today (sq ft)')).toBeNull();
   });
 
   test('a recorded lawn shows no Property areas card and no area box', async () => {
@@ -1507,19 +1507,41 @@ describe('a product the plan lists twice', () => {
   });
 });
 
-describe('the one-time lawn condition (a server requirement)', () => {
-  test('a one-time lawn visit asks for the lawn condition, after the products, and sends it as typed findings', async () => {
-    const request = makeRequest({ ctx: { ...ONE_TIME(), findingsType: 'one_time_lawn_treatment' } });
-    await openSheet({ request });
+describe('a one-time lawn service (owner 2026-12-24)', () => {
+  const oneTime = (extra = {}) => ({ ...ONE_TIME(), findingsType: 'one_time_lawn_treatment', mowDayCapture: true, ...extra });
+  const headings = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+
+  test('completes with no photos and no lawn condition, and claims no assessment', async () => {
+    await openSheet({ request: makeRequest({ ctx: oneTime() }) });
+    expect(headings()).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer']);
+    expect(screen.queryByText(/· Required/)).toBeNull();
     await addProductByName('Iron Plus');
-    await analyze();
-    await waitFor(() => expect(footerNote()).toBe('Pick the lawn condition.'));
-    expect(completeButton().disabled).toBe(true);
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Lawn condition', 'Customer']);
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
-    expect(completeCalls()[0].body.structuredFindings).toEqual({ type: 'one_time_lawn_treatment', values: { lawn_condition: 'Good' } });
+    const { body } = completeCalls()[0];
+    expect(body.structuredFindings).toEqual({ type: 'one_time_lawn_treatment', values: {} });
+    expect(body).not.toHaveProperty('lawnAssessmentId');
+  });
+
+  test('photos that are added are still confirmed and sent', async () => {
+    await openSheet({ request: makeRequest({ ctx: oneTime() }) });
+    await addProductByName('Iron Plus');
+    await analyzeOnly();
+    await waitFor(() => expect(completeButton().textContent).toBe('Confirm photos'));
+    await confirm();
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    await submit();
+    expect(completeCalls()[0].body.lawnAssessmentId).toBe('assessment-1');
+  });
+
+  test('asks for neither the sprinklers nor the mowing day; a recurring visit still does', async () => {
+    await openSheet({ request: makeRequest({ ctx: oneTime() }) });
+    expect(screen.queryByText('Mowing day')).toBeNull();
+    expect(requests.some((r) => /customer-info/.test(r.path))).toBe(false);
+    cleanup();
+    requests.length = 0;
+    await openSheet({ request: makeRequest({ ctx: context({ mowDayCapture: true }) }) });
+    await waitFor(() => expect(requests.some((r) => /customer-info/.test(r.path))).toBe(true));
   });
 
   test('a recurring visit sends no typed findings', async () => {
@@ -1528,14 +1550,11 @@ describe('the one-time lawn condition (a server requirement)', () => {
     expect(completeCalls()[0].body).not.toHaveProperty('structuredFindings');
   });
 
-  test('the condition list is the server\'s one_time_lawn_treatment list', () => {
-    const field = PROJECT_TYPES.one_time_lawn_treatment.findingsFields.find((f) => f.key === 'lawn_condition');
-    expect(LAWN_CONDITION_OPTIONS).toEqual(field.options);
-  });
-
   test('typed findings come from the context only: null there means no row, whatever the schedule row says', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { service: { ...SERVICE, findingsType: 'one_time_lawn_treatment' } } });
-    expect(screen.queryByRole('heading', { name: 'Lawn condition' })).toBeNull();
+    await addProductByName('Iron Plus');
+    await analyzeAndComplete();
+    expect(completeCalls()[0].body).not.toHaveProperty('structuredFindings');
   });
 
   test('the key absent (an older server) is handed to the parent instead of guessed; a findings type that is not the lawn one too', async () => {
@@ -3361,6 +3380,15 @@ describe('suggested from this lawn', () => {
       await suggested();
       expect(within(addons()).getByRole('button', { name: 'Add weed spots' })).toBeTruthy();
     });
+  });
+
+  test('a one-time lawn with no photos has no guide to wait for: the weed spots can be added at once, until a photo is', async () => {
+    await open(guideContext({ visitType: 'one_time', findingsType: 'one_time_lawn_treatment' }));
+    expect(within(addons()).queryByText('Confirm the photos first.')).toBeNull();
+    expect(within(addons()).getByRole('button', { name: 'Add weed spots' }).disabled).toBe(false);
+    await analyzeOnly();
+    await waitFor(() => expect(within(addons()).getAllByText('Confirm the photos first.').length).toBeGreaterThan(0));
+    expect(completeButton().textContent).toBe('Confirm photos');
   });
 
   describe('the guide-governed taps wait for the fresh guide', () => {

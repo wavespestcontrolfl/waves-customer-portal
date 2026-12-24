@@ -182,6 +182,20 @@ postgres('the termite short forms, through the real completion', () => {
     } finally { await cleanup(f); }
   });
 
+  test('a trapping setup completes with no activity level: no activity point, and the report says what was set', async () => {
+    const f = await seedVisit('rodent_trapping');
+    const values = { species: 'Unknown', trap_visit_type: 'Initial setup', traps_checked: '8' };
+    try {
+      const out = await complete(f, values, [], 'rodent_trapping', [], { activityScore: undefined });
+      expect([out.status, out.body.code]).toEqual([200, undefined]);
+      expect(await mockPg('service_activity_scores').where({ customer_id: f.customerId })).toEqual([]);
+      const { service_data: saved } = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      const { typedReportSnapshot: report } = typeof saved === 'string' ? JSON.parse(saved) : saved;
+      expect(report).toMatchObject({ values, activity: null });
+      expect(report.todaysResult.body).toBe('We set 8 traps today. We return to check them, record what they catch, and adjust placements from there.');
+    } finally { await cleanup(f); }
+  });
+
   test('a mosquito plan visit and a one-time spray complete with no mosquito level, and keep their amounts', async () => {
     const [plan, event] = [await seedVisit('mosquito_monthly'), await seedVisit('mosquito_one_time')];
     const poly = await mockPg('products_catalog').where({ name: 'Suspend Polyzone' }).first('id');

@@ -1,7 +1,6 @@
 const SERVICE_ID = '11111111-1111-4111-8111-111111111111';
 const mockProvider = jest.fn(async () => ({ ok: true, text: 'WHAT WE DID\n\nReviewed the submitted tree photographs.\n\nWHAT WE FOUND\n\nThe reviewed photos show sparse foliage.' }));
 jest.mock('../services/llm/call', () => ({ callOpenAI: (...args) => mockProvider(...args), callAnthropic: (...args) => mockProvider(...args) }));
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: async () => null }));
 jest.mock('../services/service-completion-profiles', () => ({
   ...jest.requireActual('../services/service-completion-profiles'),
   resolveCompletionProfileForScheduledService: async () => ({ serviceKey: 'tree_shrub_program', findingsType: 'tree_shrub' }),

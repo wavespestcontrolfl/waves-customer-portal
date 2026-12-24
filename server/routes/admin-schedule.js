@@ -140,8 +140,7 @@ const AREA_ADDON_LOOKUP_FAILED = Object.freeze({
 // companion sections are required at completion and the flow has none).
 function fastCompleteReportOffered(completionProfile) {
   return require('../config/feature-gates').fastCompleteReportLive()
-    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType
-    && !isAreaAddOnCatalogKey(completionProfile?.serviceKey);
+    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType;
 }
 const trackTransitions = require('../services/track-transitions');
 const {
@@ -6388,7 +6387,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // two bait station forms (a trap check keeps the full form) and never a
       // combined visit. The client also needs the map known on
       // (pest-fast-complete.js isTypedReportEligible).
-      stationFastCompleteEnabled: require('../services/visit-station-facts').stationFastCompleteEnabled(completionProfile),
+      stationFastCompleteEnabled: require('../services/visit-station-facts').stationFastCompleteEnabled(completionProfile), finishWithPestEnabled: require('../services/finished-together').finishWithPestOffered(completionProfile),
       // Every tech opens the one-screen lawn re-service sheet (instead of the
       // typed Dispatch form); constant true for pre-deploy client tabs.
       lawnReserviceFastCompleteEnabled: true,
@@ -7236,15 +7235,6 @@ router.get('/on-hold', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/schedule/open-hours-fill — interactive Fill Open Hours board (read-only, $0).
-router.get('/open-hours-fill', requireAdmin, async (req, res, next) => {
-  try {
-    res.set('Cache-Control', 'private, no-store');
-    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
-    return res.json(board);
-  } catch (err) { return next(err); }
-});
-
 // GET /api/admin/schedule/forgotten-money — daily forgotten-money net (stuck on_site visits,
 // dropped confirmed phone bookings, forgotten promised phone quotes >24h). Admin-only, read-only, $0.
 router.get('/forgotten-money', requireAdmin, async (req, res, next) => {
@@ -7254,15 +7244,6 @@ router.get('/forgotten-money', requireAdmin, async (req, res, next) => {
     const offset = req.query.offset !== undefined ? Number(req.query.offset) : undefined;
     const snapshot = await require('../services/forgotten-money-net').getForgottenMoneySnapshot({ conn: db, limit, offset });
     return res.json(snapshot);
-  } catch (err) { return next(err); }
-});
-
-// POST /api/admin/schedule/open-hours-fill/refresh — same-day re-read after cancellations ($0).
-router.post('/open-hours-fill/refresh', requireAdmin, async (req, res, next) => {
-  try {
-    res.set('Cache-Control', 'private, no-store');
-    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
-    return res.json(board);
   } catch (err) { return next(err); }
 });
 
@@ -7927,7 +7908,7 @@ router.get('/', async (req, res, next) => {
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
         typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
         // GATE_STATION_FAST_COMPLETE — see loadProjectCompletionContextByServiceId.
-        stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
+        stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true, finishWithPestEnabled: projectCompletionContext.finishWithPestEnabled === true,
         // A resolver OUTAGE must reach the client's omit-the-field guard
         // (Codex #3178 r34 P2, mirroring the dispatch feed) — without it a
         // hidden credit toggle falls through to a fabricated default
@@ -8571,7 +8552,7 @@ router.get('/week', async (req, res, next) => {
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
           typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
-          stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
+          stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true, finishWithPestEnabled: projectCompletionContext.finishWithPestEnabled === true,
           // Resolver-outage marker — same contract as the day view (r34 P2).
           completionProfileLookupFailed: projectCompletionContext.completionProfileLookupFailed === true,
           findingsSchema: projectCompletionContext.findingsSchema || null,
@@ -20129,8 +20110,7 @@ const { guardOpenPaymentIntentForPrepaid } = require('../services/prepaid-pi-gua
 // dispatch completion mint shares it — see that module's header). Re-imported
 // here for the local callers and the _test export.
 const { mintScheduledServiceInvoiceWithDeposit } = require('../services/scheduled-invoice-mint');
-const { activityScaleNames } = require('../services/pest-pressure/label');
-const { loadActiveConfig: loadPestPressureActiveConfig } = require('../services/pest-pressure/store');
+const { ACTIVITY_SCALE_NAMES } = require('../services/technician-activity-rating');
 
 // Mint-or-reuse the invoice for a scheduled visit at the visit's standard price
 // (no operator extras — that's the Charge-now sheet's job, which is why that
@@ -28512,8 +28492,7 @@ function reportCopyRejection(report) {
   const text = String(report || '').trim();
   if (!text) return 'empty';
   // The prompt forbids quoting the internal 0–5 activity rating as a number
-  // ("2/5") — the customer report shows its own pressure gauge on a different
-  // scale and a second number reads as a contradiction. The prompt instruction
+  // ("2/5") — the report prints no score. The prompt instruction
   // alone is soft; a model that echoes the numeric RATING is rejected and
   // regenerated. Scoped to rating language, and a fraction that is a
   // DENOMINATOR of counted things ("2/5 bait stations", "4/5 zones") is not a
@@ -29316,12 +29295,7 @@ router.post('/generate-report', async (req, res) => {
       });
     }
 
-    // Same names as the report gauge: the ACTIVE Pest Pressure labels
-    // (owner ruling 2026-09-24), default six-band scale as fallback.
-    const pestActivityScale = activityScaleNames(
-      (await loadPestPressureActiveConfig(db).catch(() => null))?.labels,
-    );
-    const PEST_ACTIVITY_LABELS = Object.fromEntries(pestActivityScale.map((name, n) => [n, name]));
+    const PEST_ACTIVITY_LABELS = Object.fromEntries(ACTIVITY_SCALE_NAMES.map((name, n) => [n, name]));
 
     const primaryModel = MODELS.TEXT_POLICIES.report.primary.model;
     const backupModel = MODELS.TEXT_POLICIES.report.fallback.model;
@@ -29354,7 +29328,7 @@ The two sections are:
 - **WHAT WE DID** — a treatment summary
 - **WHAT WE FOUND** — a follow-up setting expectations
 
-You are given the technician's structured inputs for THIS visit and, when available, a GROUNDING CONTEXT block of real facts about this specific customer (prior visits, pest-pressure trend, weather, product label data, season, household notes). Turn those into copy that reads hand-written for this exact visit.
+You are given the technician's structured inputs for THIS visit and, when available, a GROUNDING CONTEXT block of real facts about this specific customer (prior visits, weather, product label data, season, household notes). Turn those into copy that reads hand-written for this exact visit.
 
 ## THE RULE THAT MATTERS MOST: BE SPECIFIC TO THIS VISIT
 
@@ -29385,7 +29359,7 @@ A generic report is a failed report. Build both sections around the concrete det
 
 9. **Active ingredients come only from Products applied.** Never infer an active ingredient or product from an action label or area (e.g. "Exterior perimeter band" does not imply bifenthrin). If Products applied is empty, use functional descriptions only.
 
-10. **Pest activity rating** is 0–5 (0 = ${pestActivityScale[0]} … 5 = ${pestActivityScale[5]}). Reflect it honestly in WHAT WE FOUND when present; a 0 means no visible activity noted — do not imply a problem. Never invent a rating that wasn't provided. **Describe the rating in words only ("light activity", "no visible activity") — never quote the number ("2/5").** The customer report already shows the rating on its pest-pressure gauge, and a second number in the copy reads as repetition.
+10. **Pest activity rating** is 0–5 (0 = ${ACTIVITY_SCALE_NAMES[0]} … 5 = ${ACTIVITY_SCALE_NAMES[5]}). Reflect it honestly in WHAT WE FOUND when present; a 0 means no visible activity noted — do not imply a problem. Never invent a rating that wasn't provided. **Describe the rating in words only ("light activity", "no visible activity") — never quote the number ("2/5").** The customer report already shows the rating on its pest-pressure gauge, and a second number in the copy reads as repetition.
 
 11. **No invented tenure or timeframes.** Never state how long someone has been a customer, how many visits they've had, or "X years/seasons" unless that number is explicitly provided. Do not default to stock recovery windows like "7–14 days" or "10–14 days" — give a timeframe only when a specific product or the grounding context justifies one, and make it fit the situation.
 
@@ -29406,7 +29380,6 @@ The GROUNDING CONTEXT block beneath the inputs holds real, customer-specific fac
 - **Targets tagged today**: when the context lists the specific targets the technician tagged per product, NAME them in the copy — "ghost ants and big-headed ants along the foundation," "brown patch in the front turf" — instead of generic categories ("ants," "pests," "disease"). For fertilization goals ("iron chlorosis," "nitrogen green-up"), state the nutritional objective in plain words. Use only the tagged names when describing today's targets or findings; never invent a visit target or observed species. A tagged target is what the product was applied to CONTROL — if the observations do not record that pest or condition as seen, frame the application as protection ("targeting chinch bugs ahead of their peak season"), never as activity that was found. Do not write "no concerns were observed" and "the activity we found" about the same visit.
 - **Product labeled coverage**: for a recurring or general pest report, when the separate PRODUCT LABELED COVERAGE block contains approved facts for products selected on this visit, add one concise broader-capability sentence using the phrase "also helps control other labeled crawling pests in the treated areas." You may add only a few examples that appear in that block. Keep them separate from today's tagged targets and observations: they are product capabilities, not pests found or proof each species was treated. Treat the city as context only, never as proof a pest is endemic or present. Never sum overlapping product lists, state a numeric coverage total, or imply termite, rodent, or mosquito service is included merely because a product label names one of those pests.
 - **Prior visits**: do NOT repeat the prior wording — say something fresh, and note what has CHANGED since (an improvement, a recurring pest, a previously-noted concern that has eased). If the same pest recurs across visits, acknowledge it honestly rather than implying it is brand new.
-- **Pest pressure trend**: if it shows real movement, reflect it ("pest pressure has trended down across recent visits") instead of a vague statement. Claim only what the grounding states — do not invent a "first visit" or all-time baseline it doesn't provide.
 - **Weather (at service + recent rain)**: use it to explain a method choice, timing, or rainfast guidance — not as small talk.
 - **Product safety / re-entry**: when label REI / rainfast data is given, ground re-entry and rainfast guidance in it. Never invent a number that isn't there.
 - **Season**: set expectations that fit the SW Florida season — don't promise off-season behavior.
@@ -29552,7 +29525,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
     // Re-derived from the technician-filtered captions once grounding is known.
     let photoGroundingUsed = cappedPhotoCaptions.length > 0;
 
-    // Assemble real, customer-specific grounding (prior visits, pressure trend,
+    // Assemble real, customer-specific grounding (prior visits,
     // weather, product label data, season, household notes). Fail-soft: if it
     // throws or returns nothing, we still generate from the technician's inputs.
     // Derive the grounding customer from the scheduled service SERVER-SIDE and
@@ -29566,7 +29539,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
     let fallbackServiceType = serviceType;
     let groundingServiceDate = serviceDate;
     let reportPromptContext = { requireCanonical: Boolean(scheduledServiceId) };
-    let groundingSuppressPressure = false;
     let typedFindingsBlock = '';
     let authorizedCompanionTypes = [];
     // Primary typed input may hold the final input gate open only once the
@@ -29668,14 +29640,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
           // client builds serviceDate from new Date()). Fall back to the client
           // value only if the row has no scheduled_date.
           groundingServiceDate = svc.scheduled_date || serviceDate;
-          // Typed specialty completions (profile.findingsType set) hide Pest
-          // Pressure on the real report even though their type can detect to the
-          // pest line — suppress the pressure trend in the grounding to match.
-          // One-time-billed untyped profiles (bed_bug post-20260731400000, the
-          // untyped pest family) are suppressed FORM-INDEPENDENTLY, mirroring
-          // the completion path's oneTimePressureExcluded rule: their real
-          // report hides one-time pressure, so the draft prompt must not be
-          // grounded in the customer's unrelated recurring trend (codex P2 r1).
           let profileResolutionFailed = false;
           const completionProfile = await resolveCompletionProfileForScheduledService(svc)
             .catch(() => { profileResolutionFailed = true; return null; });
@@ -29729,12 +29693,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               retryable: true,
             });
           }
-          groundingSuppressPressure = Boolean(completionProfile && (
-            completionProfile.findingsType
-            || (String(completionProfile.billingType || '').toLowerCase() === 'one_time'
-              && completionProfile.serviceKey !== 'pest_re_service'
-              && !svc.is_callback)
-          ));
           // Structured typed findings reach the prompt only when the
           // appointment's profile confirms the client-declared type — a
           // crafted type must not steer customer-facing copy (the
@@ -29913,7 +29871,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
         treeShrubReviewGrounding,
         serviceType: groundingServiceType,
         serviceLine: null, // derived from the server-side service type, not the body
-        suppressPressureTrend: groundingSuppressPressure,
         products: Array.isArray(products) ? products : [],
         productNames: fallbackProductNames,
         serviceDate: groundingServiceDate,

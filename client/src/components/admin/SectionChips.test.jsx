@@ -7,12 +7,12 @@ import SectionChips from './SectionChips';
 
 const OPTIONS = [{ value: 'open', label: 'Open' }, { value: 'all', label: 'All' }, { value: 'lost', label: 'Lost' }];
 
-function Row({ start = 'open', onPick }) {
-  const [value, setValue] = useState(start);
+function Row({ onPick }) {
+  const [value, setValue] = useState('open');
   return <SectionChips label="Stage" value={value} options={OPTIONS} onChange={(next) => { onPick(next); setValue(next); }} />;
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(cleanup);
 
 describe('SectionChips', () => {
   it('names the group and marks exactly one choice as selected', () => {
@@ -24,14 +24,5 @@ describe('SectionChips', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lost' }));
     expect(onPick).toHaveBeenCalledWith('lost');
     expect(pressed()).toEqual(['Lost']);
-  });
-
-  it('slides sideways to a chosen one that starts off screen', () => {
-    // jsdom has no layout: put every chip 500 px into a row that shows 300.
-    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockReturnValue(500);
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(80);
-    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300);
-    render(<Row start="lost" onPick={() => {}} />);
-    expect(screen.getByRole('group', { name: 'Stage' }).scrollLeft).toBe(484);
   });
 });

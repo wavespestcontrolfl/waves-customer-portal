@@ -28,6 +28,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
+import ItemLookup from "./InventoryItemLookup";
 import { OrderAddCard } from "./InventoryOrderSection";
 import MissedStockTab from "./InventoryMissedStock";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
@@ -51,7 +52,7 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
-import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
+import PhotoEditor from "../../components/admin/PhotoEditor";
 import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
@@ -1530,7 +1531,7 @@ const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
 const NEW_PRODUCT = {
-  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
+  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
 };
 export function ProductsTab({
@@ -1764,7 +1765,7 @@ export function ProductsTab({
       {canAuthor && showAddForm && (
         <Card className="mb-4">
           <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
-            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct} />
+            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct}><ItemLookup form={newProduct} setForm={setNewProduct} /></ProductForm>
         </Card>
       )}
       <div className="inv-products-table-wrap">
@@ -2638,40 +2639,6 @@ function ProductFacts({ product }) {
   );
 }
 
-// The office's photo of the product: the schedule's low-stock tiles show it. Staff only.
-function PhotoEditor({ product, showToast, onInventoryChanged }) {
-  const input = useRef(null);
-  const [saving, setSaving] = useState(false);
-  const savePhoto = async (event) => {
-    const [file] = event.target.files;
-    event.target.value = "";
-    if (!file) return;
-    const form = new FormData();
-    form.append("photo", file);
-    setSaving(true);
-    try {
-      // Inventory's own helper always says JSON; a file needs its own content type.
-      await adminFetchFile(`/admin/inventory/${product.id}/photo`, { method: "POST", body: form });
-      forgetProductPhotos();
-      showToast?.("Photo saved");
-      onInventoryChanged?.();
-    } catch (e) {
-      showToast?.(`Failed: ${e.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <div className="flex items-center gap-3 pb-3">
-      <ProductPhoto url={product.photoUrl} size={72} />
-      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
-      <Button onClick={() => input.current?.click()} disabled={saving}>
-        {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
-      </Button>
-    </div>
-  );
-}
-
 // Everything below the facts is authored by the owner only: the server refuses a
 // technician's write and sends them no prices (owner 2026-10-03, "narrow").
 function ExpandedProduct({
@@ -2696,7 +2663,11 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
-      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
+      {canAuthor
+        // The schedule's low-stock tiles show this photo too.
+        ? <PhotoEditor url={product.photoUrl} name={product.name} path={`/admin/inventory/${product.id}/photo`} showToast={showToast}
+          onSaved={() => { forgetProductPhotos(); onInventoryChanged?.(); }} />
+        : <ProductPhoto url={product.photoUrl} size={72} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />

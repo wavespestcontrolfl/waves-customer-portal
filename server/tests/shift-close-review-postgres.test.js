@@ -353,6 +353,22 @@ describeDb('shift close review on PostgreSQL (GATE_SHIFT_CLOSE_REVIEW)', () => {
       expect(PushService.sendToAdminUser.mock.calls.filter(([id]) => id === tech)).toHaveLength(1);
     });
 
+    test('gate on: the evening open-visits card already said it, so 9 PM adds nothing', async () => {
+      const { dedupeKeyFor } = require('../services/tech-open-visit-nudge');
+      const { etDateString } = require('../utils/datetime-et');
+      const evening = async (label, payload) => {
+        const tech = await makeTech(label, '+19415550105');
+        await openShift(tech, hoursAgo(10));
+        await db('tech_notifications').insert({ technician_id: tech, type: 'tech_open_visit_nudge', message: 'QA', dedupe_key: dedupeKeyFor(tech, etDateString(new Date())), payload: JSON.stringify(payload) });
+        return tech;
+      };
+      const told = await evening('evening-told', { clock_out: true });
+      const notTold = await evening('evening-visits-only', {});
+      await job('0 21 * * *')();
+      expect(await cards(told, 'tech_clock_out_reminder')).toHaveLength(0);
+      expect(await cards(notTold, 'tech_clock_out_reminder')).toHaveLength(1);
+    });
+
     test('gate on, the owner: an internal text to the owner cell, no card', async () => {
       const tech = await makeTech('owner-remind', OWNER_PHONE);
       await openShift(tech, hoursAgo(9));

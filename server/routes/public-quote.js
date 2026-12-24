@@ -192,6 +192,7 @@ async function findPriorOpenWizardLeadId(dbh, { email, phone, address, serviceKe
   return prior ? prior.id : null;
 }
 const { COCKROACH_PACKAGE_VISITS, publicSelectableService, quoteServicesForKey, mergeKeyedRequestOptions, LAWN_TRACKS } = require('../services/public-services-menu');
+const { NEW_TERMITE_BAIT_OFFER, savedTermitePlanFields } = require('../services/pricing-engine/new-termite-bait-offer');
 const logger = require('../services/logger');
 const { generateEstimate, normalizeRoachType, constants: pricingConstants } = require('../services/pricing-engine');
 const { commercialLowConfidenceRequiresSiteQuote } = require('../services/estimate-delivery-options');
@@ -1421,6 +1422,7 @@ function publicDraftExtraLineFields(item) {
   const preserveKnobs = item?.pricingKnobs
     && (item.service === 'plugging' || item.service === 'area_addon' || item.service === 'area_addon_fire_ant_yard');
   return {
+    ...savedTermitePlanFields(item),
     ...(item?.addOnKey ? { addOnKey: item.addOnKey } : {}),
     ...(item?.visitContext ? { visitContext: item.visitContext } : {}),
     ...(item?.pluggingV2 === true ? { pluggingV2: true } : {}),
@@ -1669,7 +1671,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       try {
         // Scope decision: lookup-callers.js (public_quote: customer surface, never suite sizing).
         const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false }));
+        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false, termiteBaitWalls: !normalizedAddress.line2 }));
         if (serverLookup?.enriched) {
           trustedTurf = serverLookup.enriched;
           trustedRecord = serverLookup.propertyRecord || null;
@@ -2167,16 +2169,11 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     }
     if (services.termite) {
       engineInput.services.termite = {
-        // FORCED, not defaulted (codex P1): this route mints NEW quotes
-        // from an unauthenticated body, so a caller-supplied 'advance' /
-        // 'sentricon' must not buy an off-menu program — Trelona-only
-        // (owner 2026-07-28). Replay compatibility lives in the stored-
-        // estimate paths, never here.
-        system: 'trelona',
-        monitoringTier: 'basic',
-        // Station rental is the website's termite number (owner 2026-08-29);
-        // only the literal 'rent' passes, and only a keyed request sends it.
-        ...(String(services.termite.ownership || '').toLowerCase() === 'rent' ? { ownership: 'rent' } : {}),
+        // FORCED, not defaulted (codex P1): this route mints NEW quotes from an
+        // unauthenticated body, so nothing the caller sends (system, rental,
+        // bond, plan) picks the program. Replay compatibility lives in the
+        // stored-estimate paths, never here.
+        ...NEW_TERMITE_BAIT_OFFER,
       };
     }
     if (services.rodentBait) {
@@ -2517,9 +2514,10 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // below) strips the setup from the draft AND from this outer total, so
     // the persisted estimates.onetime_total scalar and the API response
     // never show a waived setup (codex #3591 r27 P1).
+    const termiteSetupAmount = quoteRequired ? 0 : estimate.summary.installationTotal || 0;
     let oneTimeTotal = quoteRequired ? 0 : (
       Number(estimate?.summary?.oneTimeTotal || 0) +
-      Number(estimate?.summary?.specialtyTotal || 0)
+      Number(estimate.summary.specialtyTotal || 0) + termiteSetupAmount
     );
 
     if (!quoteRequired && !monthly && !annual && !oneTimeTotal) {
@@ -4083,7 +4081,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         // token attached this form to. The new-lead re-alert (new-lead-reminder.js intakeMarked) then counts a person's
         // contact from the lead's creation, not only from this bell, and only within 15 minutes of that creation.
         // bannerKind: a row that rings also sends ONE phone banner, at any hour, like a web form lead (bell-banners.js
-        // kind new_lead_quote). The option is never stored, so the bell row is written exactly as without it.
+        // kind new_lead_quote); the row keeps it as `choiceKey`, for that alert's own setting.
         { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
       );
     } catch (e) {
@@ -4663,6 +4661,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     if (setupFeeQuote?.kind === 'rodent_bait_setup' && Number(setupFeeQuote.amount) > 0 && draftEstimateId) {
       response.rodent_setup_amount = setupFeeQuote.amount;
     }
+    if (termiteSetupAmount) response.termite_setup_amount = termiteSetupAmount;
     const perApplication = derivePerApplication(estimate);
     if (perApplication) {
       response.per_application = perApplication.amount;

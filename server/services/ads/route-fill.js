@@ -8,7 +8,6 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const featureGates = require('../../config/feature-gates');
 const { etDateString } = require('../../utils/datetime-et');
-const { raiseAdminAlert } = require('../admin-alert-compose');
 const routeAreas = require('./route-areas');
 const portfolioSpendWatch = require('./portfolio-spend-watch');
 const routeFillCpa = require('./route-fill-cpa');
@@ -176,11 +175,9 @@ function cpaAlertWhy(outcome) {
   if (outcome === 'paused') return 'A Route Fill search campaign hit its spend guard and was paused on Google.';
   return 'A Route Fill search campaign hit its spend guard while live control is off, review in Ads.';
 }
-async function notifyCpaGuardTripped(campaign, pushResult, liveGateOn, now) {
-  const [monthKey, pauseOutcome] = [etDateString(now).slice(0, 7), cpaAlertOutcome(pushResult, liveGateOn)];
-  try {
-    await raiseAdminAlert('lead', { area: 'Leads', severity: 'needs-you', action: 'Route Fill ad hit CPA guard', why: cpaAlertWhy(pauseOutcome), subject: { type: 'check', id: campaign.id }, doneWhen: 'pause_campaign', who: 'person', link: '/admin/ppc?tab=route-fill' }, { bell: true, dedupeKey: `ads-route-fill:cpa-guard:${campaign.id}:${monthKey}`, metadata: { pauseOutcome }, refreshOnDedupe: true, bumpOnRefresh: true, ringOnRefresh: (_row, meta) => (meta?.pauseOutcome || null) !== pauseOutcome });
-  } catch (err) { logger.warn(`[ads-route-fill] CPA guard alert failed for ${campaign.campaign_name}: ${err.message}`); }
+function cpaGuardIssue(campaign, pushResult, liveGateOn) {
+  const outcome = cpaAlertOutcome(pushResult, liveGateOn);
+  return { key: `cost:${campaign.id}:${outcome}`, short: 'a campaign over its cost limit', action: 'Route Fill ad hit CPA guard', why: cpaAlertWhy(outcome) };
 }
 /** Loads separated live/shadow controller state from system_settings. Returns null on read failure (fail closed). */
 async function loadControllerState(conn) {
@@ -510,14 +507,12 @@ async function applyLivePushes(evaluated, bucketState, portfolio, problems, now,
     const todayEt = etDateString(now);
     for (const item of evaluated) bucketState[String(item.campaign.id)] = nextShadowState(item, bucketState[String(item.campaign.id)], todayEt, now);
   }
-  for (const item of evaluated) {
-    if (item.decision.cpa_guard?.tripped) {
-      await notifyCpaGuardTripped(item.campaign, item.entry.push, liveGateOn, now);
-    } else if (item.decision.cpa_guard?.earlyZeroWinWarning) {
-      await routeFillCpa.notifyEarlyZeroWinWarning(item.campaign, item.decision.cpa_guard, now);
-    }
+  const issues = [];
+  for (const { campaign, entry, decision } of evaluated) {
+    if (decision.cpa_guard?.tripped) issues.push(cpaGuardIssue(campaign, entry.push, liveGateOn));
+    else if (decision.cpa_guard?.earlyZeroWinWarning) issues.push(routeFillCpa.zeroWinIssue(campaign));
   }
-  await portfolioSpendWatch.notifyPortfolioSpend(portfolio, { liveGateOn, pauseSummary, now });
+  await portfolioSpendWatch.notifyPortfolioSpend(portfolio, { liveGateOn, pauseSummary, now, issues });
 }
 
 async function saveLastOnly(conn, run, now, problems) {

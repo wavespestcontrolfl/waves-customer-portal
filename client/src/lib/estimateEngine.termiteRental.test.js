@@ -107,12 +107,12 @@ describe("termite station rental — client fallback engine", () => {
     // ti, not ai — renting recovers the Trelona install.
     expect(rentalRow(rent).perTreatment).toBe(Math.round(own.results.tmBait.ti / 20));
     // Per-system spacing (owner 2026-07-28): Trelona installs FEWER stations
-    // (label 15-ft vs Advance 10-ft), so despite the pricier per-station
+    // (20 ft vs Advance 10 ft), so despite the pricier per-station
     // hardware ($24.00 vs $13.16) its install can undercut Advance. Pin the
     // structure — each system priced off its OWN station count — instead of
     // the retired "Trelona always costs more" ordering.
     const perim = own.results.tmBait.perim;
-    const staTre = Math.max(8, Math.ceil(perim / 15));
+    const staTre = Math.max(8, Math.ceil((perim + 12) / 20));
     const staAdv = Math.max(8, Math.ceil(perim / 10));
     expect(own.results.tmBait.sta).toBe(staTre);
     expect(own.results.tmBait.ti).toBe(Math.round(staTre * (24.00 + 5.25 + 0.75) * 1.45));
@@ -120,7 +120,7 @@ describe("termite station rental — client fallback engine", () => {
     // Quote-time stamp (plan §A1 replay rule): a CLIENT_FALLBACK save
     // carries the station cost it priced under, so the server reader never
     // mistakes a new $24 quote for a pre-A1 $22.05 one.
-    expect(own.results.tmBait.pricingKnobs).toEqual({ system: 'trelona', stationCost: 24, stationCostSource: 'config', laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8 });
+    expect(own.results.tmBait.pricingKnobs).toEqual({ system: 'trelona', stationCost: 24, stationCostSource: 'config', laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8, spacingFt: 20, lineAllowanceFt: 12 });
     expect(own.results.tmBait.materialCostSource).toEqual({ station: 'config', cartridge: 'config' });
   });
 
@@ -132,9 +132,9 @@ describe("termite station rental — client fallback engine", () => {
         { trelona_station_cost: 22.5, trelona_station_cost_source: 'catalog', cartridge_cost_source: 'catalog', labor_material_per_station: 5.25, misc_per_station: 0.75, install_multiplier: 1.45 },
       );
       const own = calculateEstimate(termiteInput({ termiteBaitSystem: "trelona" }));
-      const staTre = Math.max(8, Math.ceil(own.results.tmBait.perim / 15));
+      const staTre = Math.max(8, Math.ceil((own.results.tmBait.perim + 12) / 20));
       expect(own.results.tmBait.ti).toBe(Math.round(staTre * (22.5 + 5.25 + 0.75) * 1.45));
-      expect(own.results.tmBait.pricingKnobs).toEqual({ system: 'trelona', stationCost: 22.5, stationCostSource: 'catalog', laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8 });
+      expect(own.results.tmBait.pricingKnobs).toEqual({ system: 'trelona', stationCost: 22.5, stationCostSource: 'catalog', laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8, spacingFt: 20, lineAllowanceFt: 12 });
       expect(own.results.tmBait.materialCostSource).toEqual({ station: 'catalog', cartridge: 'catalog' });
       // Row-only (no effective block) reads the row; null resets the default.
       applyServerTermiteInstallPricingConfig({ multiplier: 1.45, trelona_bait: 23 }, null);
@@ -149,12 +149,12 @@ describe("termite station rental — client fallback engine", () => {
     const { applyServerTermiteMonitoringPricingConfig } = await import("./estimateEngine");
     // Bracket formula: $19 base (≤10 stations) + $5 per further 5-station
     // bracket — mirrors the server exactly. Station counts follow each
-    // system's label spacing (Trelona 15 ft, Advance 10 ft).
+    // system's spacing (Trelona 20 ft, Advance 10 ft).
     const bracketMonthly = (sta, base = 19, step = 5) =>
       Math.round((base + Math.max(0, Math.ceil(sta / 5) - 2) * step) * 100) / 100;
     const tre = calculateEstimate(termiteInput({ termiteBaitSystem: "trelona" }));
     const perim = tre.results.tmBait.perim;
-    expect(tre.results.tmBait.sta).toBe(Math.max(8, Math.ceil(perim / 15)));
+    expect(tre.results.tmBait.sta).toBe(Math.max(8, Math.ceil((perim + 12) / 20)));
     expect(tre.results.tmBait.monMonthly).toBe(bracketMonthly(tre.results.tmBait.sta));
     const adv = calculateEstimate(termiteInput({ termiteBaitSystem: "advance" }));
     expect(adv.results.tmBait.sta).toBe(Math.max(8, Math.ceil(perim / 10)));
@@ -207,7 +207,7 @@ describe("termite station rental — client fallback engine", () => {
   });
 
   it("prices annual_monitoring at $30/sta setup and $249/$299/$349/yr without rental or bond", () => {
-    // 2,000 sf standard perimeter -> 15 Trelona stations: $450 setup + $299/yr.
+    // 2,000 sf standard perimeter -> 12 Trelona stations: $360 setup + $299/yr.
     const annual = calculateEstimate(termiteInput({
       homeSqFt: 2000,
       termiteBaitComplexity: "standard",
@@ -218,9 +218,9 @@ describe("termite station rental — client fallback engine", () => {
     }));
     expect(annual.results.tmBait).toMatchObject({
       plan: "annual_monitoring",
-      sta: 15,
-      ti: 450,
-      setupFee: 450,
+      sta: 12,
+      ti: 360,
+      setupFee: 360,
       setupPerStation: 30,
       annualFee: 299,
       visitsPerYear: 1,
@@ -230,7 +230,7 @@ describe("termite station rental — client fallback engine", () => {
     expect(annual.results.tmBait.stationRental).toBeUndefined();
     expect(annual.results.tmBait.bondOptions).toEqual([]);
     expect(annual.results.tmBond).toBeUndefined();
-    expect(annual.oneTime.total).toBe(450);
+    expect(annual.oneTime.total).toBe(360);
     expect(annual.recurring.annualTotal).toBe(299);
     expect(annual.recurring.services).toHaveLength(1);
     expect(annual.recurring.services[0]).toMatchObject({
@@ -260,9 +260,9 @@ describe("termite station rental — client fallback engine", () => {
         termitePlan: "annual_monitoring",
       }));
       expect(updated.results.tmBait).toMatchObject({
-        sta: 15,
-        ti: 525,
-        setupFee: 525,
+        sta: 12,
+        ti: 420,
+        setupFee: 420,
         setupPerStation: 35,
         annualFee: 339,
       });
@@ -274,7 +274,7 @@ describe("termite station rental — client fallback engine", () => {
         bracketStations: 5,
         bracketFloor: 10,
       });
-      expect(updated.oneTime.total).toBe(525);
+      expect(updated.oneTime.total).toBe(420);
       expect(updated.recurring.annualTotal).toBe(339);
     } finally {
       applyServerTermiteAnnualPlanPricingConfig(null);
@@ -285,7 +285,7 @@ describe("termite station rental — client fallback engine", () => {
       termiteBaitSystem: "trelona",
       termitePlan: "annual_monitoring",
     }));
-    expect(reset.results.tmBait.setupFee).toBe(450);
+    expect(reset.results.tmBait.setupFee).toBe(360);
     expect(reset.results.tmBait.annualFee).toBe(299);
   });
 });

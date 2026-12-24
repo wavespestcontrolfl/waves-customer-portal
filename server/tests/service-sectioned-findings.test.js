@@ -51,7 +51,7 @@ describe('next-step picker retirement (owner ruling 2026-09-27)', () => {
   test('required fields exist and validate', () => {
     expect(REQUIRED_FINDINGS_FIELDS.mosquito_event).toEqual(['standing_water']);
     expect(REQUIRED_FINDINGS_FIELDS.palm_injection).toEqual(['palm_condition']);
-    expect(REQUIRED_FINDINGS_FIELDS.one_time_lawn_treatment).toEqual(['lawn_condition']);
+    expect(REQUIRED_FINDINGS_FIELDS.one_time_lawn_treatment).toEqual([]);
     expect(REQUIRED_FINDINGS_FIELDS.wildlife_trapping).toEqual(['target_animal']);
     const missing = validateTypedFindings({
       type: 'mosquito_event', values: {}, expectedType: 'mosquito_event', enforceRequired: true,

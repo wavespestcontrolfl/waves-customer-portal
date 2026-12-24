@@ -110,6 +110,32 @@ describe('a plan-start quote reopens on its frozen snapshot', () => {
   });
 });
 
+// The yearly home bait plan (owner 2026-12-23): one $299 application a year reads $24.92 a month, which is $299.04 over
+// twelve. The mint publishes only a page that shows the card's own amounts, so a yearly plan must pass that check.
+describe('a yearly termite bait start sells what the card showed', () => {
+  const { generateEstimate } = require('../services/pricing-engine');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const { quoteAmountFromLine, optionServices, variantsForService } = require('../services/customer-pricing-ai');
+  const { planStartQuoteMismatch } = require('../services/cancellation-resolution/restart')._test;
+
+  test('the mint publishes it, and the page shows one $299 application and the $360 setup', async () => {
+    const [option] = variantsForService('termite', '', false);
+    const engineInputs = { homeSqFt: 2000, lotSqFt: 8000, stories: 1, propertyType: 'single_family', services: optionServices(option, {}) };
+    const engineResult = generateEstimate(engineInputs);
+    const line = engineResult.lineItems.find((item) => item.service === 'termite_bait');
+    const shown = { ...quoteAmountFromLine(line), setupFee: null };
+    expect(shown).toMatchObject({ monthly: 24.92, perVisit: 299, dueAtStart: 360 });
+    const data = {
+      engineInputs, engineResult, result: mapV1ToLegacyShape(engineResult),
+      planStart: { families: ['termite_bait'], serviceKey: 'termite', optionId: option.id, mintedAt: '2026-12-24T12:00:00.000Z' },
+    };
+    const row = planStartRow('ps-bait', data, { monthly_total: 24.92, annual_total: 299, onetime_total: 360 });
+    const bundle = await page(row);
+    expect(displayedPerApplication(openingEntryForService(bundle, 'termite_bait'))).toEqual({ amount: 299, visits: 1 });
+    expect(planStartQuoteMismatch({ bundle, row, data, family: 'termite_bait', shown, servesAsIs: sentSnapshotServesAsIs })).toBeNull();
+  });
+});
+
 // The server copy of the price card's per-application headline (client PriceCard
 // perApplicationNetForFrequency, with the card's quote and range guards).
 describe('displayedPerApplication reads the price card\'s per-application headline', () => {

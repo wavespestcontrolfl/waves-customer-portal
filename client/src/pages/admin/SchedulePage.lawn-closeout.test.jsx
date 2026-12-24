@@ -2217,7 +2217,7 @@ it('a palm feed added by hand never takes or follows the shared lawn area under 
   expect(screen.getAllByPlaceholderText('Sq ft')[0].value).toBe('4200');
 });
 
-it.each([null, { sqft: 4200, source: 'imagery', reviewedAt: null }, { sqft: 0, source: 'field', reviewedAt: '2026-09-27' }, { sqft: 0, source: 'recorded', reviewedAt: null }])('a missing, estimate-only or zero shared lawn area (no recorded whole lawn) keeps the area card and clears planner quantities without an invalid request: %j', async lawn => {
+it.each([null, { sqft: 0, source: 'field', reviewedAt: '2026-09-27' }, { sqft: 0, source: 'recorded', reviewedAt: null }])('a missing or zero shared lawn area keeps the area card and clears planner quantities without an invalid request: %j', async lawn => {
   enableDefaults();
   propertyAreas = { enabled: true, propertyId: 'property-a', version: 'a'.repeat(64), areas: {
     lawn, beds: null, mosquito: null,
@@ -2232,5 +2232,19 @@ it.each([null, { sqft: 4200, source: 'imagery', reviewedAt: null }, { sqft: 0, s
     expect(JSON.parse(requests.at(-1)[1].body).lawnSqft).toBeNull();
   });
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['', '']));
-  expect(screen.getByLabelText('Area treated today (sq ft)').value).toBe(lawn?.reviewedAt ? String(lawn.sqft) : '');
+  expect(screen.queryByLabelText('Area treated today (sq ft)')).toBeNull();
+});
+
+it('plans on the satellite lawn estimate when nothing better is on file (owner 2026-12-24)', async () => {
+  enableDefaults();
+  propertyAreas = { enabled: true, propertyId: 'property-a', version: 'a'.repeat(64), areas: {
+    lawn: { sqft: 4200, source: 'imagery', reviewedAt: null }, beds: null, mosquito: null,
+  } };
+  mount();
+  await waitFor(() => {
+    const requests = fetch.mock.calls.filter(([url, options]) => url.includes('treatment-plans') && options?.body);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(JSON.parse(requests.at(-1)[1].body).lawnSqft).toBe(4200);
+  });
+  expect(screen.queryByText('Property areas')).toBeNull();
 });

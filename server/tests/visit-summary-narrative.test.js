@@ -28,15 +28,6 @@ function input(overrides = {}) {
     recap: `${RECAP} (case ${seq})`,
     serviceTypeDisplay: 'Quarterly Pest Control',
     areasServiced: ['Perimeter', 'Entry points'],
-    pestPressure: {
-      enabled: true,
-      displayScore: 1.8,
-      maxScore: 5,
-      label: 'Low',
-      trend: 'improving',
-      trendDelta: -0.6,
-      summary: 'Pest Pressure is trending down since your last visit.',
-    },
     findings: [{ title: 'Ant trail at garage threshold', severity: 'medium', recommendation: 'Keep the threshold clear' }],
     nextAppointment: { serviceType: 'Quarterly Pest Control Service', scheduledDate: '2026-10-02', windowStart: '08:00' },
     ...overrides,
@@ -62,13 +53,10 @@ test('formatNextVisitDate / formatArrivalWindow render the customer-facing forms
 
 test('groundingFacts keeps only usable facts', () => {
   const facts = groundingFacts(input());
-  expect(facts.pressure).toMatchObject({ displayScore: 1.8, trend: 'improving' });
+  expect(facts).not.toHaveProperty('pressure');
   expect(facts.findings).toHaveLength(1);
   expect(facts.nextVisit).toEqual({ date: 'Friday, October 2', window: '8–10 AM' });
 
-  // pressure hidden when the view is disabled or has no score
-  expect(groundingFacts(input({ pestPressure: { enabled: true, displayScore: null } })).pressure).toBeNull();
-  expect(groundingFacts(input({ pestPressure: null })).pressure).toBeNull();
   // findings without titles drop; list caps at 3
   const many = Array.from({ length: 5 }, (_, i) => ({ title: `Finding ${i}` }));
   expect(groundingFacts(input({ findings: [...many, { title: '' }] })).findings).toHaveLength(3);

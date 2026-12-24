@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Quiet customer app (motion audit 2026-11-02, owner pick 3A): the lawn ring
-// and bars draw their real values on the first render, the Service Today tile
+// Quiet customer app (motion audit 2026-11-02, owner pick 3A): the lawn
+// bars draw their real values on the first render, the Service Today tile
 // is static, and the More sheet slides only when a pointer opened it.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -41,7 +41,7 @@ vi.mock('../hooks/useAuth', () => ({
 }));
 
 import api from '../utils/api';
-import PortalPage, { LawnHealthCard, ScheduleTab, ScoreRing } from './PortalPage';
+import PortalPage, { LawnHealthCard, ScheduleTab } from './PortalPage';
 
 const ORIGINAL_INNER_WIDTH = window.innerWidth;
 
@@ -72,16 +72,6 @@ afterEach(() => {
 });
 
 describe('lawn charts draw at once', () => {
-  it('ScoreRing renders the real score on the first render, with no sweep transition', () => {
-    const { container } = render(<ScoreRing score={80} size={90} stroke={7} label="OVERALL" />);
-    const circles = container.querySelectorAll('circle');
-    const arc = circles[1];
-    const circumference = ((90 - 7) / 2) * 2 * Math.PI;
-    expect(Number(arc.getAttribute('stroke-dashoffset'))).toBeCloseTo(circumference * 0.2, 5);
-    expect(arc.style.transition).toBe('');
-    expect(screen.getByText('80')).toBeInTheDocument();
-  });
-
   it('LawnHealthCard shows the visit, the photo and the tip, and no score', () => {
     const { container } = render(<LawnHealthCard
       embedded

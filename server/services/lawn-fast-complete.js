@@ -1238,7 +1238,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     service,
     visitDate: etCalendarDayOf(svc.scheduled_date),
     // The completion profile's typed findings form (null when it has none). A one-time lawn
-    // visit carries 'one_time_lawn_treatment', and /complete then requires lawn_condition.
+    // visit carries 'one_time_lawn_treatment': its photos are optional (preflightLawnFastCompletion).
     findingsType: profile.findingsType || null,
     // The height-of-cut capture is a lawn-visit feature the typed lawn form
     // never renders (mirrors /complete's turfHeightApplicable).
@@ -1558,6 +1558,49 @@ function tetrinoRatePer1000(row) {
   return (flOz / area) * 1000;
 }
 
+// Why the submitted assessment cannot complete this visit, or null.
+async function assessmentRefusal({ knex, svc, lawnAssessmentId }) {
+  // lawn_assessments.id is a uuid column: a malformed id is not this visit's
+  // assessment (and must not reach the query as a 22P02 500).
+  const assessment = isUuid(lawnAssessmentId)
+    ? await knex('lawn_assessments')
+      .where({ id: lawnAssessmentId, service_id: svc.id, customer_id: svc.customer_id })
+      .first('id', 'confirmed_by_tech')
+    : null;
+  if (!assessment) {
+    return {
+      status: 400,
+      payload: {
+        error: 'Analyze and confirm the lawn assessment before completing this visit.',
+        code: 'lawn_fast_assessment_required',
+      },
+    };
+  }
+  if (assessment.confirmed_by_tech !== true) {
+    return {
+      status: 400,
+      payload: {
+        error: 'Confirm the lawn assessment before completing this service so it appears in the customer report.',
+        code: 'lawn_assessment_unconfirmed',
+        lawnAssessmentId: assessment.id,
+      },
+    };
+  }
+  // The customer report must be able to use it: the SAME property-scope verdict the
+  // context reports (assessmentUsableForReport). A failed check throws, never passes.
+  if (!(await assessmentUsableForReport(svc, assessment, knex))) {
+    return {
+      status: 400,
+      payload: {
+        error: 'This lawn assessment was captured for a different property than this visit. Analyze and confirm it again for this visit.',
+        code: 'lawn_fast_assessment_required',
+        reason: 'property_scope',
+      },
+    };
+  }
+  return null;
+}
+
 async function preflightLawnFastCompletion({ knex = db, svc, lawnAssessmentId = null, isIncompleteVisit = false, expectedVisit = null, lawnFast = null, products = null, technicianNotes } = {}) {
   // The dark gate comes FIRST: any /complete carrying a lawnFast block is refused while
   // the gate is off, whatever its outcome.
@@ -1620,44 +1663,10 @@ async function preflightLawnFastCompletion({ knex = db, svc, lawnAssessmentId = 
   // can never equal a successful recompute, so it is refused as changed too.
   const typeRefusal = visitTypeRefusal(verdict, lawnFast);
   if (typeRefusal) return typeRefusal;
-  // lawn_assessments.id is a uuid column: a malformed id is not this visit's
-  // assessment (and must not reach the query as a 22P02 500).
-  const assessment = isUuid(lawnAssessmentId)
-    ? await knex('lawn_assessments')
-      .where({ id: lawnAssessmentId, service_id: svc.id, customer_id: svc.customer_id })
-      .first('id', 'confirmed_by_tech')
-    : null;
-  if (!assessment) {
-    return {
-      status: 400,
-      payload: {
-        error: 'Analyze and confirm the lawn assessment before completing this visit.',
-        code: 'lawn_fast_assessment_required',
-      },
-    };
-  }
-  if (assessment.confirmed_by_tech !== true) {
-    return {
-      status: 400,
-      payload: {
-        error: 'Confirm the lawn assessment before completing this service so it appears in the customer report.',
-        code: 'lawn_assessment_unconfirmed',
-        lawnAssessmentId: assessment.id,
-      },
-    };
-  }
-  // The customer report must be able to use it: the SAME property-scope verdict the
-  // context reports (assessmentUsableForReport). A failed check throws, never passes.
-  if (!(await assessmentUsableForReport(svc, assessment, knex))) {
-    return {
-      status: 400,
-      payload: {
-        error: 'This lawn assessment was captured for a different property than this visit. Analyze and confirm it again for this visit.',
-        code: 'lawn_fast_assessment_required',
-        reason: 'property_scope',
-      },
-    };
-  }
+  // A one-time lawn service may complete with no photos (owner 2026-12-24). An assessment that is sent is judged like any other.
+  const photosOptional = verdict.profile?.findingsType === 'one_time_lawn_treatment';
+  const refusal = photosOptional && !lawnAssessmentId ? null : await assessmentRefusal({ knex, svc, lawnAssessmentId });
+  if (refusal) return refusal;
   const productIds = (Array.isArray(products) ? products : []).map((row) => row?.productId).filter(isUuid);
   const tetrino = productIds.length ? await knex('products_catalog').whereIn('id', productIds).where({ name: TETRINO_NAME }).first('id') : null;
   // Tetrino without the May scout record, or at the high rate without high chinch pressure: a warning in the log, never a

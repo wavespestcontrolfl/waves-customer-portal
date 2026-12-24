@@ -94,6 +94,10 @@ describe('re-entry seeds and billing facts', () => {
     expect(adoptSeed(35, 30, 0)).toBe(0);
   });
 
+  test('the label time rides the seeds', () => {
+    expect(reentrySeedsFrom({ exteriorMinutes: 30, labelTime: 'Once dry' })).toEqual({ exteriorMinutes: 30, interiorMinutes: 0, labelTime: 'Once dry' });
+  });
+
   test('a step stays between 0 and 1440', () => {
     expect(stepReentry(-5)(3)).toBe(0);
     expect(stepReentry(15)(1435)).toBe(1440);

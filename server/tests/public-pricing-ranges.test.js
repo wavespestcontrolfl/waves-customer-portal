@@ -70,6 +70,16 @@ describe('public pricing ranges', () => {
   });
 
 
+  test('termite bait is published as the yearly plan: one setup, one yearly fee, and never called quarterly (owner 2026-12-23)', () => {
+    const row = (key) => computePublicPricingRanges({ refresh: true }).services.find((svc) => svc.key === key);
+    const [setup, yearly] = [row('termite_bait_install'), row('termite_bait_monitoring')];
+    expect([yearly.low, yearly.high]).toEqual([249, 349]);
+    expect([setup.low, setup.high]).toEqual([270, 450]);
+    // The website reads the plan off this note: "once a year" in it means yearly words, and "quarterly" would mean the old plan.
+    expect(yearly.notes).toMatch(/\b(once|check|inspection) (a|each|every) year\b/i);
+    for (const { notes } of [setup, yearly]) expect(notes).not.toMatch(/quarterly/i);
+  });
+
   test('rodent bait note tracks the live setup fee to the cent and disappears when the fee is disabled (codex #3591 r10 P2)', () => {
     const constants = require('../services/pricing-engine/constants');
     const original = constants.RODENT.baitSetupFee;

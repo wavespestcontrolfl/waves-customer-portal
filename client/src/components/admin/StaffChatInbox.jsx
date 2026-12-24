@@ -95,20 +95,20 @@ export function StaffChatRows({ threads, onOpen }) {
 }
 
 // Technicians waiting on the owner come first, under the same heading as the texts that wait for a reply.
-function StaffWaitingRows({ chat, waiting }) {
+function StaffWaitingRows({ chat, waiting, updating }) {
   if (!chat.waiting.length) return null;
   return <>
-    <SmsThreadSectionHeader waiting={waiting + chat.waiting.length} index={0} />
+    <SmsThreadSectionHeader waiting={waiting + chat.waiting.length} index={0} updating={updating} />
     <StaffChatRows threads={chat.waiting} onOpen={chat.open} />
   </>;
 }
 
 // Starts a section of the text list: the waiting technicians first of all, the heading, and the answered
 // technicians right after the texts that wait.
-export function InboxSectionStart({ chat, waiting, index }) {
+export function InboxSectionStart({ chat, waiting, index, updating }) {
   return <>
-    {index === 0 && <StaffWaitingRows chat={chat} waiting={waiting} />}
-    <SmsThreadSectionHeader waiting={waiting} index={index} staffWaiting={chat.waiting.length} />
+    {index === 0 && <StaffWaitingRows chat={chat} waiting={waiting} updating={updating} />}
+    <SmsThreadSectionHeader waiting={waiting} index={index} staffWaiting={chat.waiting.length} updating={updating} />
     {index === waiting && <StaffChatRows threads={chat.handled} onOpen={chat.open} />}
   </>;
 }

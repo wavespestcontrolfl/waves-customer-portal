@@ -26,10 +26,10 @@ async function phonesThatSpeak(technicianId) {
   return rows.filter((row) => data(row)?.speaks === true).map((row) => ({ ...row, platform: 'ios' }));
 }
 
-// Off until he turns it on.
+// Off until he turns it on, and while he has every alert turned off (alert-choices.js ALL_OFF).
 async function isOn(technicianId) {
-  const row = await db('notification_preferences').where({ admin_user_id: technicianId, trigger_key: PREFERENCE_KEY }).first('push_enabled');
-  return row?.push_enabled === true;
+  const rows = await db('notification_preferences').where({ admin_user_id: technicianId }).whereIn('trigger_key', [PREFERENCE_KEY, 'all']).select('push_enabled');
+  return rows.length === 1 && rows[0].push_enabled === true;
 }
 
 // Read at every send.

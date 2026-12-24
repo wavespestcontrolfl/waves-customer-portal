@@ -1,5 +1,5 @@
 const { customerHasPriorVisitOnLine } = require('../routes/admin-dispatch')._test;
-const { firstVisitDefaultRating, FIRST_VISIT_DEFAULT_RATING } = require('../services/pest-pressure/first-visit');
+const { firstVisitDefaultRating, FIRST_VISIT_DEFAULT_RATING } = require('../services/technician-activity-rating');
 
 function fakeKnex(firstResult) {
   const calls = { where: [], whereRaw: [], table: null };
@@ -61,7 +61,7 @@ describe('firstVisitDefaultRating — server-side first-visit 5 (codex r4 P2)', 
     clientPestRatingCleared: false,
     visitOutcome: 'completed',
     completionAllowsRating: true,
-    configAllowsRating: async () => true,
+    settingsAllowRating: async () => true,
     customerId: 'c1',
     serviceLine: 'pest',
     ...overrides,
@@ -98,7 +98,7 @@ describe('firstVisitDefaultRating — server-side first-visit 5 (codex r4 P2)', 
     await expect(firstVisitDefaultRating(base({ clientPestRatingCleared: true }))).resolves.toBeNull();
     await expect(firstVisitDefaultRating(base({ visitOutcome: 'incomplete' }))).resolves.toBeNull();
     await expect(firstVisitDefaultRating(base({ completionAllowsRating: false }))).resolves.toBeNull();
-    await expect(firstVisitDefaultRating(base({ configAllowsRating: async () => false }))).resolves.toBeNull();
+    await expect(firstVisitDefaultRating(base({ settingsAllowRating: async () => false }))).resolves.toBeNull();
     await expect(firstVisitDefaultRating(base({ knex: fakeKnex({ id: 'sr-1' }).knex }))).resolves.toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
@@ -38,52 +39,49 @@ import GBPManagementPanel from "./GBPManagement";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-// Flat leaf sections (one per content tab). `activeTab` holds a LEAF key, so
-// every {activeTab === "..."} render block below is unchanged.
-const REVIEWS_LEAF_SECTIONS = [
+// The five sections and each one's second-row views. ?tab= names the open view (a section's first
+// view answers to its key). The reply queues keep the names a review bell sends as ?responded=.
+const REVIEWS_SECTIONS = [
   {
     key: "reviews",
     label: "Reviews",
+    views: [
+      { key: "reviews", label: "Open", queue: "needs-reply" },
+      { key: "responded", label: "Replied", queue: "responded" },
+      { key: "removed", label: "Removed", queue: "removed" },
+      { key: "all", label: "All", queue: "all" },
+    ],
   },
   {
-    key: "gbp",
-    label: "GBP",
-  },
-  {
-    key: "outreach",
+    key: "requests",
     label: "Requests",
+    views: [
+      { key: "requests", label: "Dashboard", view: "dashboard" },
+      { key: "pipeline", label: "Pipeline", view: "pipeline" },
+      { key: "never", label: "Unasked", view: "never-asked", ownerOnly: true },
+      { key: "activity", label: "Activity", view: "log" },
+    ],
   },
-  {
-    key: "incentives",
-    label: "Incentives",
-  },
-  {
-    key: "drafts",
-    label: "Texts",
-  },
-];
-
-// The flat leaf bar is grouped into parent sections, each revealing its leaf
-// tabs in a sub-row. The primary "reviews" group stays first.
-const REVIEWS_TAB_GROUPS = [
-  {
-    key: "reviews",
-    label: "Reviews",
-    tabs: ["reviews"],
-  },
-  {
-    key: "outreach",
-    label: "Outreach",
-    tabs: ["outreach", "incentives", "drafts"],
-  },
+  { key: "incentives", label: "Incentives", views: [] },
+  { key: "texts", label: "Texts", views: [] },
   {
     key: "gbp",
     label: "GBP",
-    tabs: ["gbp"],
+    views: [
+      { key: "gbp", label: "Overview", view: "overview" },
+      { key: "info", label: "Info", view: "info" },
+      { key: "hours", label: "Hours", view: "hours" },
+      { key: "services", label: "Services", view: "services" },
+      { key: "photos", label: "Photos", view: "photos" },
+      { key: "queue", label: "Queue", view: "updates" },
+      { key: "history", label: "History", view: "history" },
+    ],
   },
 ];
-const REVIEWS_LEAF_BY_KEY = Object.fromEntries(
-  REVIEWS_LEAF_SECTIONS.map((s) => [s.key, s]),
+const REVIEWS_NAV = new Map(
+  REVIEWS_SECTIONS.flatMap((section) =>
+    [{ key: section.key }, ...section.views].map((v) => [v.key, { ...v, section }]),
+  ),
 );
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -379,16 +377,16 @@ function autoReplyStatusNote(autoReply) {
 
 const POSTABLE_DRAFT_STATUSES = new Set(["drafted", "parked", "failed", "queued"]);
 const RECONCILE_PARK_REASONS = new Set(["google_uncertain", "persist_failed"]);
+// A park that waits on Google: the pipeline's own reply may already be live there.
+const isReconcilePark = (autoReply) =>
+  autoReply?.status === "parked" && RECONCILE_PARK_REASONS.has(autoReply.reason);
 
 function shouldShowAutoReplyBanner(review, autoReply) {
   if (!autoReply || review.draftReply) return false;
   if (autoReply.status === "queued" || autoReply.status === "failed") {
     return true;
   }
-  return (
-    autoReply.status === "parked" &&
-    RECONCILE_PARK_REASONS.has(autoReply.reason)
-  );
+  return isReconcilePark(autoReply);
 }
 
 function ReviewAutoReplyPanel({
@@ -407,6 +405,12 @@ function ReviewAutoReplyPanel({
   const postNowTitle = hasVisibleDraft
     ? "Post to Google now (skips the delay and shadow mode)"
     : "No draft text is ready to preview — wait for a draft or write a reply below";
+  const postNow = { key: "post", label: postNowLabel, title: postNowTitle, onClick: onRequestPostNow, disabled: postNowDisabled };
+  // The server refuses Skip until the next sync settles such a park, so it is not offered.
+  const skipAuto = !isReconcilePark(autoReply) && {
+    key: "skip", label: "Skip auto", quiet: true, onClick: onSkipAuto, disabled: autoBusy,
+    title: "Take this review out of the automatic reply pipeline",
+  };
   if (review.draftReply && !editing) {
     const showAutoActions = Boolean(
       autoReply && POSTABLE_DRAFT_STATUSES.has(autoReply.status),
@@ -431,18 +435,7 @@ function ReviewAutoReplyPanel({
           className="mt-[8px]"
           actions={[
             { key: "use", label: "Use Draft", onClick: onUseDraft },
-            showAutoActions && {
-              key: "post", label: postNowLabel, title: postNowTitle,
-              onClick: onRequestPostNow, disabled: postNowDisabled,
-            },
-            showAutoActions && {
-              key: "skip",
-              label: "Skip auto",
-              quiet: true,
-              onClick: onSkipAuto,
-              disabled: autoBusy,
-              title: "Take this review out of the automatic reply pipeline",
-            },
+            ...(showAutoActions ? [postNow, skipAuto] : []),
           ]}
         />
       </Card>
@@ -465,19 +458,7 @@ function ReviewAutoReplyPanel({
       <ActionSlider
         label="Automatic reply actions"
         className="mt-[8px]"
-        actions={[
-          {
-            key: "post", label: postNowLabel, title: postNowTitle,
-            onClick: onRequestPostNow, disabled: postNowDisabled,
-          },
-          {
-            key: "skip",
-            label: "Skip auto",
-            quiet: true,
-            onClick: onSkipAuto,
-            disabled: autoBusy,
-          },
-        ]}
+        actions={[postNow, skipAuto]}
       />
     </div>
   );
@@ -491,7 +472,8 @@ const LOCATION_LABELS = {
 };
 
 function canDismissReview(review, onDismiss) {
-  if (!onDismiss || review.missingSince) return false;
+  // The server refuses to dismiss a review whose reply may be live on Google, so it is not offered.
+  if (!onDismiss || review.missingSince || isReconcilePark(review.autoReply)) return false;
   if (
     review.autoReply?.status === "posted" &&
     !["human", "agent_ops"].includes(review.autoReply?.version)
@@ -1018,11 +1000,12 @@ function ReviewFilters({ search, onSearch, onUnpin, filters }) {
   );
 }
 
-function ReviewSelect({ value, onChange, options, label }) {
+function ReviewSelect({ value, onChange, options, label, disabled }) {
   return (
     <UiSelect
       aria-label={label}
       value={value}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
       className="w-full sm:!w-auto sm:min-w-[170px] bg-white border-hairline border-zinc-200 rounded-md text-zinc-900 text-ui-body cursor-pointer"
     >
@@ -1642,8 +1625,7 @@ function ReviewIncentivesPanel() {
       (summary.unattributedGoogleReviews || 0) +
         (summary.unattributedReviewRequests || 0);
   const confirmedGoogleReviews = Number(summary.confirmedGoogleReviews || 0);
-  const programStartsAt =
-    policy.programStartsAt || data?.period?.programStartsAt || null;
+  const programStartsAt = policy.programStartsAt || data?.period?.programStartsAt;
   const programStartLabel = fmtDateTime(programStartsAt) || "Not configured";
   const policyEnabled = policy.enabled !== false;
   const noEligiblePostLaunchReviews =
@@ -1659,13 +1641,13 @@ function ReviewIncentivesPanel() {
             Technician Review Incentives
           </div>
           <div className="text-ui-body text-ink-secondary mt-[2px]">
-            Flat {money(policy.amountCents ?? 1500)} bonus per confirmed Google
-            review.
+            {data && `Flat ${money(policy.amountCents)} bonus per confirmed Google review.`}
           </div>
         </div>
         <div className="flex gap-[8px] items-center flex-wrap">
+          {/* A run answers for the window it started with, so the window waits for it. */}
           <ReviewSelect
-            label="Time window" value={days}
+            label="Time window" value={days} disabled={running}
             onChange={setDays}
             options={[
               {
@@ -1716,11 +1698,12 @@ function ReviewIncentivesPanel() {
       )}
       <PaidNotice text={paidNotice} />
 
+      {/* A first read that failed shows its error and Retry alone: no totals, start date or cap. */}
       {loading ? (
         <div className="text-ink-secondary p-[48px] text-center">
           Loading review incentives...
         </div>
-      ) : (
+      ) : data && (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[10px] mb-[14px]">
             <PolicyInfoCard
@@ -2077,26 +2060,6 @@ function ReviewIncentivesPanel() {
 // MAIN COMPONENT
 // =============================================================================
 
-function readReviewsDeepLink() {
-  try {
-    const q = new URLSearchParams(window.location.search);
-    const responded = q.get("responded");
-    return {
-      responded: ["responded", "needs-reply", "all", "removed"].includes(
-        responded,
-      )
-        ? responded
-        : null,
-      review: q.get("review") || null,
-    };
-  } catch {
-    return {
-      responded: null,
-      review: null,
-    };
-  }
-}
-
 function applyReplyToReviewsData(prev, reviewId, replyText) {
   const target = (prev.reviews || []).find((r) => r.id === reviewId);
   const wasUnresponded = Boolean(target && !target.reply);
@@ -2165,7 +2128,12 @@ function matchesReviewFilters(
 
 export default function ReviewsPage() {
   const { dialog, inform } = useAdminDialogs();
-  const [activeTab, setActiveTab] = useState("reviews");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const nav = REVIEWS_NAV.get(searchParams.get("tab") || searchParams.get("responded"))
+    || REVIEWS_NAV.get("reviews");
+  const activeTab = nav.section.key;
+  // The Unasked list is for the owner's login; the Requests read says whose login this is.
+  const [ownerList, setOwnerList] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -2173,26 +2141,25 @@ export default function ReviewsPage() {
   // Filters
   const [filterLocation, setFilterLocation] = useState("all");
   const [filterRating, setFilterRating] = useState("all");
-  // Default to "needs-reply" so the queue shows only the reviews still
-  // waiting on a portal response. Deep links from auto-reply bells:
-  // ?responded=responded|needs-reply|all picks the view and ?review=<id>
-  // pins/scrolls to that card until the user changes any filter or search.
-  const initialDeepLinkRef = useRef(null);
-  if (initialDeepLinkRef.current === null) {
-    initialDeepLinkRef.current = readReviewsDeepLink();
-  }
-  const [pinnedReviewId, setPinnedReviewId] = useState(() => initialDeepLinkRef.current.review);
-  const [filterResponded, setFilterResponded] = useState(
-    () => initialDeepLinkRef.current.responded || "needs-reply",
-  );
+  // A bell link names its queue and its review (?review=<id>): that card is pinned and scrolled
+  // to until the user changes the tab, the queue, a filter or the search.
+  const filterResponded = nav.queue || "needs-reply";
+  const pinnedReviewId = searchParams.get("review");
+  const openTab = (tab) => {
+    const next = new URLSearchParams(searchParams);
+    for (const name of ["tab", "responded", "review"]) next.delete(name);
+    if (tab !== "reviews") next.set("tab", tab);
+    setSearchParams(next, { replace: true });
+  };
+  const unpinReview = () => pinnedReviewId && openTab(nav.key);
   const [search, setSearch] = useState("");
-  const scrolledToRef = useRef(false);
+  const scrolledToRef = useRef(null);
   useEffect(() => {
-    if (!pinnedReviewId || scrolledToRef.current || !data?.reviews?.length)
+    if (!pinnedReviewId || scrolledToRef.current === pinnedReviewId || !data?.reviews?.length)
       return;
     const el = document.getElementById(`review-${pinnedReviewId}`);
     if (el) {
-      scrolledToRef.current = true;
+      scrolledToRef.current = pinnedReviewId;
       el.scrollIntoView?.({
         block: "center",
       });
@@ -2365,6 +2332,8 @@ export default function ReviewsPage() {
       }
       setData((prev) => ({
         ...prev,
+        // A dismissed review no longer counts as waiting on a reply.
+        stats: { ...prev.stats, unresponded: Math.max(0, (prev.stats.unresponded || 0) - prev.reviews.filter((r) => r.id === reviewId && !r.reply).length) },
         reviews: prev.reviews.filter((r) => r.id !== reviewId),
       }));
       return { ok: true };
@@ -2482,27 +2451,7 @@ export default function ReviewsPage() {
       label: "1 Star",
     },
   ];
-  const respondedOptions = [
-    {
-      value: "all",
-      label: "All Reviews",
-    },
-    {
-      value: "responded",
-      label: "Responded",
-    },
-    {
-      value: "needs-reply",
-      label: "Needs Reply",
-    },
-    {
-      value: "removed",
-      label: "Removed from Google",
-    },
-  ];
-  const activeGroup =
-    REVIEWS_TAB_GROUPS.find((g) => g.tabs.includes(activeTab)) ||
-    REVIEWS_TAB_GROUPS[0];
+  const sectionViews = nav.section.views.filter((v) => !v.ownerOnly || ownerList);
   const fallbackLocations = locations.filter(
     (l) => l.reviewsSource === "places_fallback",
   );
@@ -2517,20 +2466,14 @@ export default function ReviewsPage() {
         variant="workspace"
         title="Reviews"
         icon={Star}
-        sections={REVIEWS_TAB_GROUPS.map((g) => ({
-          key: g.key,
-          label: g.label,
-        }))}
-        activeKey={activeGroup.key}
-        onSectionChange={(key) => {
-          const g = REVIEWS_TAB_GROUPS.find((x) => x.key === key);
-          if (g) setActiveTab(g.tabs[0]);
-        }}
+        sections={REVIEWS_SECTIONS}
+        activeKey={activeTab}
+        onSectionChange={(key) => key !== activeTab && openTab(key)}
         ariaLabel="Reviews section"
-        secondarySections={activeGroup.tabs.length > 1 ? activeGroup.tabs.map((key) => ({ key, label: REVIEWS_LEAF_BY_KEY[key].label })) : []}
-        secondaryActiveKey={activeTab}
-        onSecondaryChange={setActiveTab}
-        navGridClassName="grid-cols-1 md:grid-cols-3"
+        secondarySections={sectionViews}
+        secondaryActiveKey={nav.key}
+        onSecondaryChange={openTab}
+        secondaryAriaLabel={`${nav.section.label} views`}
       />
       {/* ====================== TAB: REVIEWS ====================== */}
       {activeTab === "reviews" && (
@@ -2635,11 +2578,10 @@ export default function ReviewsPage() {
               <Card className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white p-3">
                 {" "}
                 <ReviewFilters
-                  search={search} onSearch={setSearch} onUnpin={() => setPinnedReviewId(null)}
+                  search={search} onSearch={setSearch} onUnpin={unpinReview}
                   filters={[
                     { label: "Location", value: filterLocation, set: setFilterLocation, options: locationOptions },
                     { label: "Rating", value: filterRating, set: setFilterRating, options: ratingOptions },
-                    { label: "Reply status", value: filterResponded, set: setFilterResponded, options: respondedOptions },
                   ]}
                 />
                 <span className="text-ui-body text-ink-secondary" role="status">
@@ -2693,10 +2635,12 @@ export default function ReviewsPage() {
         </div>
       )}
       {/* ====================== TAB: REVIEW OUTREACH ====================== */}
-      {activeTab === "gbp" && <GBPManagementPanel />}
-      {activeTab === "outreach" && <ReviewVelocityEngine />}
+      {activeTab === "gbp" && <GBPManagementPanel view={nav.view} />}
+      {activeTab === "requests" && (
+        <ReviewVelocityEngine view={nav.view} onOpenPipeline={() => openTab("pipeline")} onOwnerList={setOwnerList} />
+      )}
       {activeTab === "incentives" && <ReviewIncentivesPanel />}
-      {activeTab === "drafts" && <ReviewDraftsPanel />}
+      {activeTab === "texts" && <ReviewDraftsPanel />}
     </UiSurface>
   );
 }
