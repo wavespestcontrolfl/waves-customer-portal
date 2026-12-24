@@ -18,6 +18,8 @@ const VIEW_PX = 1024;
 const PIN_RADIUS = 0.035;
 const HIDDEN_TENTHS = 5;
 const MAX_OUTPUT_TOKENS = 4000;
+// The roof read must be the booked home's: the middle of its outline (or its map point) is on that roof or this close to it.
+const HOME_WITHIN_FT = 15;
 const EDGE = 0.02;
 const MIN_HOUSE_SQFT = 300;
 // The roof-read's Sarasota source covers only the city; the county's own covers all of it.
@@ -183,6 +185,8 @@ function readSpots(answer, { frame, program, quoted = null }) {
   const house = answer.roof.map(feet);
   // Crossed walls or a sliver is not a house: spots around it would be nonsense.
   if (G.polygonArea(house) < MIN_HOUSE_SQFT || !G.isSimplePolygon(house)) return { blank: 'bad_answer' };
+  const target = { x: frame.x, y: frame.y };
+  if (!G.pointInPolygon(target, house) && G.distanceToPolygonEdge(target, house) > HOME_WITHIN_FT) return { blank: 'other_roof' };
   const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
   const spots = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) }).map((spot) => pinAt(frame, spot));

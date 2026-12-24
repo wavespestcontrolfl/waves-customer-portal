@@ -94,3 +94,12 @@ test('a map photo is named by its source and centre, and covers exactly the map\
   expect(((x1 - x0) * Math.cos((27.44 * Math.PI) / 180)) / 0.3048).toBeCloseTo(640 * FT_PER_PX, 0);
   expect((x1 - x0) / (y1 - y0)).toBeCloseTo(640 / 340, 2);
 });
+
+test('a roof that is not the booked home\'s is never used', () => {
+  const { readSpots } = require('../services/station-placement-read');
+  const roof = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const read = (points) => readSpots({ home: 'one', hidden_tenths: 1, roof: points, areas: [], door: [], cover: [] },
+    { frame: { lat: 27.44, lng: -82.46, photo: 'manatee_2026_rgb/27.44000,-82.46000', x: 0, y: 0 }, program: 'termite' });
+  expect(read(roof(710, 400, 970, 600))).toEqual({ blank: 'other_roof' });
+  expect(read(roof(300, 367, 700, 633)).spots.length).toBeGreaterThan(4);
+});
