@@ -65,7 +65,7 @@ export function SavedRecord({ receipt }) {
   return (
     <>
       {receipt?.summary && <div className={BODY}>{receipt.summary}</div>}
-      {receipt?.href?.startsWith("/admin/") && <a href={receipt.href} className="inline-flex items-center min-h-11 text-[14px] underline text-zinc-900">Open saved record</a>}
+      {/^\/admin\//.test(receipt?.href) && <a href={receipt.href} className="inline-flex items-center min-h-11 text-[14px] underline text-zinc-900">Open saved record</a>}
     </>
   );
 }
