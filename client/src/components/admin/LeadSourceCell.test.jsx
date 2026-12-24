@@ -18,6 +18,10 @@ it.each([
   [{ kind: 'unknown', label: 'Source unknown', strength: 'unknown' }, 'Source unknown', 'Source unknown'],
   [{ kind: 'self_reported', label: 'Yelp (customer said)', strength: 'said', said }, 'Yelp (customer said)', 'Yelp (customer said)'],
   [{ kind: 'google_ads', label: 'Google Ads' }, 'Google Ads', 'Google Ads'],
+  [{ kind: 'google_business', label: 'Google Business Profile', detail: 'GBP — Parrish', strength: 'proven' },
+    'Google Business ProfileParrishProven', 'Google Business Profile · Parrish · Proven'],
+  [{ kind: 'google_business', label: 'Google Business Profile', detail: 'Profile website visit' },
+    'Google Business ProfileProfile website visit', 'Google Business Profile'],
 ])('says how sure we are: %o', (evidence, full, compact) => {
   expect(shown(evidence)).toBe(full);
   cleanup();

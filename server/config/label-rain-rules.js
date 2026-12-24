@@ -39,6 +39,7 @@ const DRY_4H = 'Avoid making applications when rainfall is expected before the p
 
 const LABEL_RAIN_RULES = Object.freeze({
   '53883-279': { product: 'Taurus SC', label: '053883-00279-20200617.pdf', duringRain: { page: 16, quote: 'Do not make treatments during times of precipitation.' } },
+  '93182-23': { product: 'Navigator SC', label: '093182-00023-20240708.pdf', duringRain: { page: 19, quote: 'DO NOT make treatments during times of precipitation.' } },
   '91234-145': { product: 'Atticus Talak 7.9 F', label: '083520-00003-20130321.pdf', olderLabel: true, duringRain: { page: 3, quote: 'Do not make applications during rain.' } },
   // Read 2026-11-18 from the label PDF the catalog row's label_url names (SiteOne item D00001542; PDF pages). Owner 2026-11-18:
   // LESCO Crosscheck Plus is the house bifenthrin now; the Talak rule above stays for old records and leftover stock.

@@ -20,6 +20,7 @@ vi.mock('../../components/AddressAutocomplete', () => ({
 }));
 
 import { TeamTab } from './staff/TeamTab';
+import { personButton } from './staff/rosterTestKit';
 
 const BASE_TECH = {
   id: 'tech-1', name: 'River Tech', email: 'river@example.com', role: 'technician',
@@ -54,7 +55,7 @@ describe('TeamTab supply store', () => {
 
   it('shows the saved store on Edit and sends the typed text on Save (the server trims it)', async () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     const input = screen.getByLabelText('Supply store');
     expect(input).toHaveValue('Synthetic Supply North');
     fireEvent.change(input, { target: { value: '  Synthetic Supply South ' } });
@@ -65,7 +66,7 @@ describe('TeamTab supply store', () => {
 
   it('a store that was never set sends nothing; one the office clears sends empty text, which the server stores as none', async () => {
     const puts = setup(BASE_TECH);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     expect(screen.getByLabelText('Supply store')).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -74,7 +75,7 @@ describe('TeamTab supply store', () => {
 
   it('clearing a saved store sends empty text', async () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.change(screen.getByLabelText('Supply store'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -83,7 +84,7 @@ describe('TeamTab supply store', () => {
 
   it('an edit of another field leaves the store out of the save, so a store another admin just set is never overwritten', async () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.change(screen.getByDisplayValue('River Tech'), { target: { value: 'River T.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -93,7 +94,7 @@ describe('TeamTab supply store', () => {
 
   it('typing the loaded store back unchanged sends nothing for it', async () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.change(screen.getByLabelText('Supply store'), { target: { value: 'Synthetic Supply North' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));

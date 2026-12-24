@@ -406,6 +406,15 @@ async function recordUploadSuccess(momentId, videoId, knex) {
     });
 }
 
+// When each Short went up, newest weeks only. Deleting the clip here later does not undo the post.
+async function listUploadTimes({ days, knex = db }) {
+  const rows = await knex('visual_service_moments')
+    .whereRaw("metadata->>'youtube_video_id' IS NOT NULL")
+    .whereRaw("metadata->>'youtube_uploaded_at' >= ?", [new Date(Date.now() - days * 86400000).toISOString()])
+    .select(knex.raw("metadata->>'youtube_uploaded_at' AS uploaded_at"));
+  return rows.map((row) => row.uploaded_at);
+}
+
 async function releaseUploadClaimOnPreUploadFailure(momentId, knex) {
   try {
     await knex('visual_service_moments')
@@ -850,6 +859,7 @@ async function fetchYouTubeChannelStats({
 
 module.exports = {
   uploadShortClip,
+  listUploadTimes,
   listEligibleFieldClips,
   fetchYouTubeChannelStats,
   validateClipMetadata,

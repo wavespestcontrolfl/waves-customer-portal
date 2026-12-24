@@ -279,7 +279,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
     // Only the sheet's first read asks for the most-used aggregate; the stock
     // re-read (and the recap modal, which shares the endpoint) never does.
     const contextReads = request.calls.map((c) => c.path).filter((p) => p.includes('/pest-recap/context'));
@@ -398,7 +398,7 @@ describe('FastCompleteSheet added product amounts', () => {
   test('the house mix keeps its own units: a usual unit never relabels a house total', async () => {
     // Taurus usually logged in gal: its house 0.292 fl oz must not open as 0.292 gal.
     const request = await openSheet(makeRequest({ commonProducts: [{ productId: 'taurus', visits: 120, usualUnit: 'gal', usualAmount: 1 }] }));
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
     // The surfactant's 0.125 fl oz is ¾ tsp on its tile and in Edit amounts.
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
@@ -520,6 +520,34 @@ describe('FastCompleteSheet added product amounts', () => {
     const body = await completeBody(request);
     expect(productIn(body, 'alpine')).toBeUndefined();
     expect(body.products.map((p) => p.productId).sort()).toEqual(['crosscheck', 'lesco', 'taurus']);
+  });
+});
+
+describe('gallons sprayed from the two pest tanks', () => {
+  const tank = (name) => screen.getByRole('group', { name: `${name} tank: gallons sprayed?` });
+
+  test('nothing is picked in advance, and a visit closed without a tap records no gallons', async () => {
+    const request = await openSheet();
+    for (const name of ['Taurus', 'Crosscheck']) {
+      expect(within(tank(name)).queryAllByRole('button', { pressed: true })).toEqual([]);
+      expect(within(tank(name)).getByRole('status').textContent).toMatch(/^Planned .+ gal\. Tap what you sprayed\.$/);
+    }
+    fillVisit();
+    const body = await completeBody(request);
+    for (const id of ['taurus', 'crosscheck', 'lesco']) {
+      expect(productIn(body, id).totalAmount).toBeGreaterThan(0);
+      expect(productIn(body, id)).not.toHaveProperty('sprayedGallons');
+    }
+  });
+
+  test('one tap records the whole tank: Crosscheck and its surfactant, not Taurus', async () => {
+    const request = await openSheet();
+    fireEvent.click(within(tank('Crosscheck')).getByRole('button', { name: '4' }));
+    fillVisit();
+    const body = await completeBody(request);
+    expect(productIn(body, 'crosscheck')).toMatchObject({ sprayedGallons: 4, totalAmount: 2.5, rate: 0.625, rateUnit: 'fl_oz/gal' });
+    expect(productIn(body, 'lesco')).toMatchObject({ sprayedGallons: 4, totalAmount: 0.25 });
+    expect(productIn(body, 'taurus')).not.toHaveProperty('sprayedGallons');
   });
 });
 

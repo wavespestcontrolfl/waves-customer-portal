@@ -24,6 +24,7 @@ function generatedEstimate(overrides = {}) {
     customer_phone: '+19415550101',
     customer_email: 'lead@example.com',
     created_at: new Date(now.getTime() - 10 * 60 * 1000).toISOString(),
+    updated_at: new Date(now.getTime() - 10 * 60 * 1000).toISOString(),
     estimate_data: {
       automation: {
         leadEstimateAutomation: {
@@ -395,7 +396,7 @@ describe('claimLeadEstimateAutoSend — the claim itself re-asserts engine-autho
     const chain = {
       where: () => chain,
       whereNull: () => chain,
-      whereRaw: (sql) => { rawGuards.push(String(sql)); return chain; },
+      whereRaw: (sql, bindings = []) => { rawGuards.push([String(sql), ...bindings].join(' ')); return chain; },
       update: (p) => { patch = p; return chain; },
       returning: async () => [{ id: 'estimate-1', status: 'sending', ...(patch || {}) }],
     };
@@ -411,6 +412,8 @@ describe('claimLeadEstimateAutoSend — the claim itself re-asserts engine-autho
     expect(rawGuards).toEqual(expect.arrayContaining([
       expect.stringContaining("UPPER(pricing_authority) = 'SERVER'"),
       expect.stringContaining("estimate_data->'proposal' IS NULL"),
+      // Only the version eligibility judged: a re-price in between must lose the claim.
+      "date_trunc('milliseconds', updated_at) = ?::timestamptz 2026-05-26T11:50:00.000Z",
     ]));
   });
 });

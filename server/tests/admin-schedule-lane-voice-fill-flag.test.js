@@ -52,7 +52,7 @@ describe('laneVoiceFillEnabled', () => {
   test('gate exactly "true": on only for a lane the reader reads', async () => {
     process.env.GATE_LANE_VOICE_FILL = 'true';
     expect(await flags()).toEqual({
-      bed_bug: true, fire_ant: true, pest: false, mosquito_event: false, dethatching: false, no_profile: false,
+      bed_bug: true, fire_ant: true, pest: false, mosquito_event: false, dethatching: true, no_profile: false,
     });
   });
 

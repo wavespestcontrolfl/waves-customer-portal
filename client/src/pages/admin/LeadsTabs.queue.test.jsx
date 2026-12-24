@@ -65,7 +65,7 @@ describe('Pipeline queue navigation', () => {
     expect(name).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(name);
     expect(await screen.findByText('Contact form')).toBeVisible();
-    expect(screen.getByText('+19415550123')).toBeVisible();
+    expect(screen.getByText('(941) 555-0123')).toBeVisible();
     expect(name).toHaveAttribute('aria-expanded', 'true');
   });
 
@@ -497,6 +497,21 @@ describe('Actions on an open lead', () => {
     fireEvent.click(popup.getByRole('button', { name: 'Delete lead' }));
     await waitFor(() => expect(deletes().map(({ path }) => path)).toEqual(['/api/admin/leads/lead-qa']));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'QA Prospect' })).toBeNull());
+  });
+
+  it('sets a builder warranty from Details, on a lead that has none and on one that has it', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Warranty' }));
+    expect(await screen.findByRole('dialog', { name: 'Builder termite warranty' })).toBeVisible();
+    cleanup();
+    serveLead({ builder_warranty_provider: 'Example Homes', builder_warranty_expires_on: '2027-03-03T00:00:00.000Z' });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Warranty' }));
+    const popup = within(await screen.findByRole('dialog', { name: 'Builder termite warranty' }));
+    expect(popup.getByDisplayValue('Example Homes')).toBeVisible();
+    expect(popup.getByDisplayValue('2027-03-03')).toBeVisible();
   });
 
   it('offers five stages, plus the one a lead already has', async () => {
