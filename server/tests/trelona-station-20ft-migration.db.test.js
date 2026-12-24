@@ -15,12 +15,13 @@ const SKIP = !process.env.DATABASE_URL;
       await trx('products_catalog').where({ name: NAME }).update({ active: false });
       await trx('service_product_usage').where({ service_type: 'Termite Bait' }).del();
       const [{ id }] = await trx('products_catalog').insert({ name: NAME, category: 'termite', active: true, default_rate: '1', default_unit: unit }).returning('id');
-      await trx('service_product_usage').insert({ service_type: 'Termite Bait', product_id: id, usage_amount: 1, usage_unit: 'station', is_primary: true, notes });
+      const [usageRow] = await trx('service_product_usage').insert({ service_type: 'Termite Bait', product_id: id, usage_amount: 1, usage_unit: 'station', is_primary: true, notes }).returning('id');
       await migration.up(trx);
       await migration.up(trx);
       const product = await trx('products_catalog').where({ id }).first('default_rate', 'default_unit');
       const usage = await trx('service_product_usage').where({ service_type: 'Termite Bait' }).first('notes');
-      const events = await trx('audit_log').where('action', 'like', 'migration:20261224150500_trelona_station_20ft:%');
+      const events = await trx('audit_log').where('action', 'like', 'migration:20261224150500_trelona_station_20ft:%')
+        .whereIn('resource_id', [String(id), String(usageRow.id)]); // the CI database already ran the migration once
       check({ rate: `${product.default_rate} ${product.default_unit}`, notes: usage.notes, events });
       throw rollback;
     })).rejects.toBe(rollback);
