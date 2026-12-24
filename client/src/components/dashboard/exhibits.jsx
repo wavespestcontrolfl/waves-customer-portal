@@ -21,7 +21,7 @@ export function Exhibit({ headline: { say, sub, bad }, card = true, className, c
     <figure className={cn("m-0", !card && className)}>
       <figcaption className="mb-4">
         <strong className={cn("block text-22 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{say}</strong>
-        <span className="mt-1 block text-14 text-ink-secondary">{sub}</span>
+        <span className="mt-1 block text-14 text-[var(--text-secondary)]">{sub}</span>
       </figcaption>
       <DrawIn>{children}</DrawIn>
     </figure>
