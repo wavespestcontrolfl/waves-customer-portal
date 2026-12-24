@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import EstimateToolViewV2 from '../admin/EstimateToolViewV2';
 import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { TECHNICIAN_HOME } from '../../lib/fieldView';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -308,8 +309,8 @@ export default function TechWalkupEstimatePage() {
     return (
       <div className="p-4 space-y-3">
         <ActionFeedback error onRetry={loadIntake}>{error || 'Walk-up intake not found.'}</ActionFeedback>
-        <Button type="button" variant="ghost" className="min-h-[44px]" onClick={() => navigate('/admin/today')}>
-          Back to Today
+        <Button type="button" variant="ghost" className="min-h-[44px]" onClick={() => navigate(TECHNICIAN_HOME)}>
+          Back
         </Button>
       </div>
     );
@@ -319,6 +320,7 @@ export default function TechWalkupEstimatePage() {
     <>
       <EstimateToolViewV2
         key={intake.intakeId}
+        sayIt
         initialAddress={intake.address}
         initialCustomerName={intake.customerName}
         initialCustomerPhone={intake.phone}
@@ -330,7 +332,7 @@ export default function TechWalkupEstimatePage() {
             setIntake((prev) => (prev ? { ...prev, estimateId: savedEstimateId } : prev));
           }
         }}
-        onBack={() => navigate('/admin/today')}
+        onBack={() => navigate(TECHNICIAN_HOME)}
       />
       <WalkupSendDialog
         open={sendModal.open}

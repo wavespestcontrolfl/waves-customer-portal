@@ -20,7 +20,7 @@
  *      from `knowledge/customer-safe-categories.js` (currently `[]` -> zero DB
  *      reads until the owner explicitly allowlists customer-safe categories).
  *   4. NEVER touches internal corpora (`wiki`, `ops_rule`, `resolution`,
- *      `call_research`, `protocol`, `lawn_module`, `service`, `product_label`).
+ *      `protocol`, `lawn_module`, `service`, `product_label`).
  *      Product timing comes exclusively from per-customer `sms-label-facts.js`.
  *
  * Every emitted snippet passes deterministic customer-safety screening:

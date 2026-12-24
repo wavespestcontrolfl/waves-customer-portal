@@ -153,7 +153,7 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
     expect(screen.queryByDisplayValue("Jane Veteran")).toBeNull();
   });
 
-  it("returns to Quotes (estimates tab) when ← Back to Pipeline is clicked from editEstimateId, and fetches viewed/expired copied-link quotes", async () => {
+  it("returns to Quotes (estimates tab) when Back is clicked from editEstimateId, and fetches viewed/expired copied-link quotes", async () => {
     render(
       <MemoryRouter initialEntries={["/admin/pipeline?editEstimateId=est-1&tab=estimates"]}>
         <Routes>
@@ -162,7 +162,7 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
       </MemoryRouter>,
     );
     await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 });
-    fireEvent.click(screen.getByRole("button", { name: /Back to Pipeline/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => {
       const urls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
       expect(urls.some((u) => u.includes("/admin/estimates?status=viewed"))).toBe(true);

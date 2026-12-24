@@ -10,6 +10,7 @@ import { gallonsText, pestHomeSize, pickedFeetByStop, pickerFeet } from '../../l
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
+import { rowAmount } from '../../lib/fast-complete-products';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';
@@ -17,7 +18,7 @@ import { Chip, isSendableRateUnit } from './FastCompleteParts';
 /** What a product's line says: "1½ gal · 0.6 fl oz", or just the amount. */
 export function rowAmountText(row) {
   if (!hasAmount(row)) return 'How much?';
-  const amount = amountText(row.totalAmount, row.amountUnit);
+  const amount = rowAmount(row);
   return gallonsOf(row) ? `${gallonsText(gallonsOf(row))} · ${amount}` : amount;
 }
 

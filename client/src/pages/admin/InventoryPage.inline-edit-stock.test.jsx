@@ -56,7 +56,7 @@ describe('ProductsTab inline edit and the stock count', () => {
 
   it('a changed count names the count it started from', async () => {
     await openEditor();
-    fireEvent.change(screen.getByLabelText('On hand'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText(/^On hand/), { target: { value: '12' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(putBodies()).toHaveLength(1));
     expect(putBodies()[0]).toEqual({ inventoryOnHand: '12', inventoryOnHandBefore: 10 });
@@ -65,7 +65,7 @@ describe('ProductsTab inline edit and the stock count', () => {
   it('a refused count (409) closes the row, says the stock moved, and reloads the list', async () => {
     putStatus = 409;
     const showToast = await openEditor();
-    fireEvent.change(screen.getByLabelText('On hand'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText(/^On hand/), { target: { value: '12' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(
       'Stock changed after you opened this product. Edit it again to see the current count.',

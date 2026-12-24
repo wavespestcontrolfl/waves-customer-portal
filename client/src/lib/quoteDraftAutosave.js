@@ -23,6 +23,7 @@ export const QUOTE_DRAFT_PERSISTED_KEYS = [
   'customerPhone',
   'customerEmail',
   'notes',
+  'clientNoteShown',
   'grassType',
   'lawnFreq',
   'pestFreq',

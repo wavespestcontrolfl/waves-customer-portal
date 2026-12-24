@@ -99,6 +99,7 @@ function useGlassesController({ forceVisible, initialStatus, onCaptureReady }) {
         setNotice({ severity: 'warn', text: res.message || `${label} failed.` });
       } else if (res?.status === 'ok') {
         setStatus((p) => applyActionResultToStatus(p, label, res));
+        if (res.action === 'glassesPair' && res.message) setNotice({ severity: 'info', text: res.message });
         if (res.action === 'clipStarted') refresh();
         if (res.dataBase64) await persistCapture({ ...res, ...(captureMeta || {}) }, `Saved ${label}.`);
       }

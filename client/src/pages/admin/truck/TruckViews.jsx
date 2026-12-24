@@ -1,14 +1,14 @@
 // admin-ui-standard: v1
 // One truck, the same for its technician and for the office. Stock is never red.
 import ProductPhoto from '../../../components/ProductPhoto';
-import { BatteryCharging, Check, Flashlight, Fuel, Hand, KeyRound, Package, SprayCan, Wrench } from 'lucide-react';
-import { BrandLogo } from '../../../components/admin/BrandLogo';
+import { BatteryCharging, Check, Flashlight, Hand, KeyRound, Package, SprayCan, Wrench } from 'lucide-react';
 import { Badge, Button, Card, CardBody, buttonStyles, cn, useUiDensity } from '../../../components/ui';
 import SlideRow, { Slide } from '../../../components/schedule/SlideRow';
 import SegmentBar from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
 import { useProductPhoto } from '../../../lib/productPhotos';
+import StopSlide from './StopSlide';
 import { CHARGED, amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
 
@@ -68,11 +68,6 @@ function ProductPicture({ productId }) {
   return url ? <ProductPhoto url={url} size={96} /> : <Icon of={Package} />;
 }
 
-function ErrandTile({ errand }) {
-  if (errand.key === 'gas') return <Slide picture={<Icon of={Fuel} />} name={`Get gas (${errand.gas}% left)`} />;
-  return <Slide picture={<BrandLogo name={errand.store.name} website={errand.store.website} size="lg" />} name={`Stop at ${errand.store.name}`} />;
-}
-
 const gearPicture = ({ key, photo }) => {
   const url = photo || (key === 'flowzone_battery' ? '/brands/flowzone.jpg' : null);
   return url ? <ProductPhoto url={url} size={96} /> : <Icon of={GEAR_ICONS[key] || Wrench} />;
@@ -81,10 +76,10 @@ const gearPicture = ({ key, photo }) => {
 const gearName = ({ key, name }, later) => (later && CHARGED.has(key) ? `Charge the ${name}` : name);
 
 // Gas when it is low and a store with an order waiting, then what the day is low on (owner 2026-12-24).
-export function TruckFirst({ row, isAdmin }) {
+export function TruckFirst({ row, isAdmin, plan }) {
   return (
     <>
-      {row.errands.length > 0 && <Section title="Stops">{row.errands.map((errand) => <ErrandTile key={errand.key} errand={errand} />)}</Section>}
+      {row.errands.length > 0 && <Section title="Stops">{row.errands.map((errand) => <StopSlide key={errand.key} errand={errand} technicianId={row.technicianId} plan={plan} />)}</Section>}
       {row.stock.length > 0 && <Low row={row} isAdmin={isAdmin} />}
     </>
   );
@@ -96,7 +91,7 @@ export function TruckNeeds({ row, isAdmin, later }) {
   const load = row.products.filter((product) => !low.has(product.productId));
   return (
     <>
-      {!row.stops.length && <div className="text-ink-secondary">No stops.</div>}
+      {!row.stops.length && !row.errands.length && <div className="text-ink-secondary">No stops.</div>}
       {row.tools.length + row.gates.length > 0 && (
         <Section title="Missing">
           {row.tools.map((tool) => <Slide key={tool} picture={<Icon of={Wrench} />} name={tool} />)}
