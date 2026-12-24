@@ -534,9 +534,11 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
     .leftJoin('notification_prefs as np', 'ss.customer_id', 'np.customer_id')
     .whereNotNull('ss.held_at')
     .whereIn('ss.status', HOLDABLE_STATUSES)
+    .whereNotNull('ss.customer_id')
+    .whereNull('c.deleted_at')
     .select(
       'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.held_at',
-      'c.first_name', 'c.phone', 'c.deleted_at',
+      'c.first_name', 'c.phone',
       'np.sms_enabled',
     )
     .orderBy('ss.held_at').orderBy('ss.scheduled_date').orderBy('ss.id');
@@ -551,7 +553,7 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
   for (const row of due) {
     const sourceRef = `${DRAFT_REF_PREFIX}${row.id}`;
     if (existingRefs.has(sourceRef)) continue;
-    if (!row.customer_id || row.deleted_at || row.sms_enabled === false) continue;
+    if (row.sms_enabled === false) continue;
     if (existing.some((d) => d.customer_id === row.customer_id && checkinCoversHold(d, row.held_at, heldIds))) continue;
     if (!isValidNanpNumber(row.phone)) continue;
     const toPhone = toE164(row.phone);
