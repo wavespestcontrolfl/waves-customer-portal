@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyPropertySizedPestRows,
-  largeHomePestChip,
-  pestTankTierForProperty,
   productSizingBadge,
   servicedOrActiveStationCount,
   suggestedSpecialtyDose,
@@ -41,38 +39,6 @@ describe('suggestedSpecialtyDose', () => {
       { name: 'LESCO Crosscheck Plus' },
       { programKey: 'pest', visitReason: 'tick_service', dosageHints: { lawnSqft: 2500, lawnSqftEstimated: false } },
     )).toEqual({ amount: '2.5', unit: 'fl_oz', label: '~2.5 gal · 2,500 sq ft' });
-  });
-});
-
-describe('largeHomePestChip', () => {
-  const baseRows = [
-    { productId: '1', name: 'Taurus SC', totalAmount: '1.6', active: true },
-    { productId: '2', name: 'LESCO Crosscheck Plus', totalAmount: '2.5', active: true },
-    { productId: '3', name: 'LESCO 90/10 Nonionic Surfactant', totalAmount: '0.25', active: true },
-  ];
-
-  it('stays hidden <= 3,500 sf and toggles cleanly between 4-gal and 6-gal 1.5x above 3,500 sf while preserving Taurus 0.4 rate', () => {
-    expect(largeHomePestChip(baseRows, 3500)).toBeNull();
-    const scaleUp = largeHomePestChip(baseRows, 3850);
-    expect(scaleUp.isScaled).toBe(false);
-    expect(scaleUp.patches).toEqual({
-      1: { totalAmount: '2.4', rateInput: '0.4', rateMethod: null },
-      2: { totalAmount: '3.75' },
-      3: { totalAmount: '0.375' },
-    });
-
-    const scaledRows = baseRows.map((r) => ({ ...r, ...scaleUp.patches[r.productId] }));
-    const scaleBack = largeHomePestChip(scaledRows, 3850);
-    expect(scaleBack.isScaled).toBe(true);
-    expect(scaleBack.patches['1']).toEqual({ totalAmount: '1.6', rateInput: null, rateMethod: null });
-
-    // P0 guard: never match a gal-unit row (0.0125 gal == 1.6 fl oz) and overwrite it with fl oz numbers.
-    const galRows = [
-      { ...baseRows[0], totalAmount: '0.0125', amountUnit: 'gal' },
-      baseRows[1],
-      baseRows[2],
-    ];
-    expect(largeHomePestChip(galRows, 3850)).toBeNull();
   });
 });
 
@@ -123,50 +89,27 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
     )).toEqual({ amount: '4', unit: 'each', label: '2 serviced/active × 2' });
   });
 
-  it('sizes General Pest tank mix from home sq ft + linear perimeter feet and displays both on the badge', () => {
-    // 2,500 sq ft ranch with 265 ft sprawling perimeter upsizes from 4 gal to 6 gal
-    const tierBoth = pestTankTierForProperty({ homeSqft: 2500, linearFtPerimeter: 265 });
-    expect(tierBoth.known).toBe(true);
-    expect(tierBoth.gal).toBe(6);
+  const mix = [
+    { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '0.292', amountUnit: 'fl_oz' },
+    { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '1.25', amountUnit: 'fl_oz' },
+  ];
 
-    // Linear perimeter alone sizes even when homeSqft is missing
-    const tierLinearOnly = pestTankTierForProperty({ homeSqft: null, linearFtPerimeter: 215 });
-    expect(tierLinearOnly.known).toBe(true);
-    expect(tierLinearOnly.gal).toBe(4);
-
-    const rows = [
-      { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '1.6', amountUnit: 'fl_oz' },
-      { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '2.5', amountUnit: 'fl_oz' },
-    ];
-    const sized = applyPropertySizedPestRows(rows, { homeSqft: 2500, linearFtPerimeter: 265 });
-    expect(sized[0].totalAmount).toBe('2.4');
-    expect(sized[1].totalAmount).toBe('3.75');
-    expect(productSizingBadge({
-      houseMix: true,
-      rows: sized,
-      dosageHints: { homeSqft: 2500, linearFtPerimeter: 265 },
-    })).toEqual({ text: 'Auto · 6 gal · 2,500 sq ft · 265 ft perimeter', tank: '6 gal', size: '2,500 sq ft, 265 ft perimeter', unknown: false });
+  it('gives Taurus and Crosscheck their own tanks, sized by the feet around the home', () => {
+    const hints = { homeSqft: 2500, linearFtPerimeter: 265 };
+    const sized = applyPropertySizedPestRows(mix, { propertySizedAutofill: true, dosageHints: hints });
+    expect(sized[0]).toMatchObject({ totalAmount: '0.292', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
+    expect(sized[1]).toMatchObject({ totalAmount: '1.4', amountUnit: 'fl_oz', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
+    expect(productSizingBadge({ houseMix: true, rows: sized, dosageHints: hints })).toEqual({
+      text: 'Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 2,500 sq ft · 265 ft around',
+      tank: 'Taurus ¾ gal, then Crosscheck 2¼ gal', size: 'Home 2,500 sq ft · 265 ft around', unknown: false,
+    });
+    expect(productSizingBadge({ houseMix: true, rows: [{ ...sized[0], active: false }, sized[1]], dosageHints: hints }).tank).toBe('Crosscheck 2¼ gal');
+    expect(productSizingBadge({ houseMix: true, rows: [{ ...sized[0], totalAmount: '0.9' }, sized[1]], dosageHints: hints }).tank).toBe('Custom');
   });
 
-  it('preserves 0.625 fl_oz/gal pest dilution on 4-gal and unknown-size Crosscheck Plus rows (never falls back to lawn 0.5 rate)', () => {
-    const rows = [
-      { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '1.6', amountUnit: 'fl_oz' },
-      { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '2.5', amountUnit: 'fl_oz' },
-    ];
-    const fourGal = applyPropertySizedPestRows(rows, { homeSqft: 1941 });
-    expect(fourGal[1]).toMatchObject({
-      totalAmount: '2.5',
-      amountUnit: 'fl_oz',
-      rateInput: '0.625',
-      rateUnitOverride: 'fl_oz/gal',
-      rateAutoSized: true,
-    });
-
-    const unknownSize = applyPropertySizedPestRows(rows, { homeSqft: null });
-    expect(unknownSize[1]).toMatchObject({
-      rateInput: '0.625',
-      rateUnitOverride: 'fl_oz/gal',
-      rateAutoSized: true,
-    });
+  it('keeps the per-gallon strengths when the home size is unknown (never the lawn 0.5 rate)', () => {
+    const unknown = applyPropertySizedPestRows(mix, { propertySizedAutofill: true, dosageHints: { homeSqft: null } });
+    expect(unknown[1]).toMatchObject({ totalAmount: '1.25', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
+    expect(productSizingBadge({ houseMix: true, rows: unknown, dosageHints: { homeSqft: null } })).toEqual({ text: 'Default · size unknown', unknown: true });
   });
 });

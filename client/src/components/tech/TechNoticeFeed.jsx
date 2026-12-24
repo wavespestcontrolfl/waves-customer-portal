@@ -69,12 +69,12 @@ const TEXT_TYPES = new Set(['tech_line_sms']);
 // en_route/arrived stamp, so it stays until the tech taps the X (or the
 // server-side alert clears and the card falls out of the poll).
 const TRACKING_TYPES = new Set(['follow_through_tracking']);
-// The 7 PM open-visits reminder (tech-open-visit-nudge.js) is kept too: it is
+// The evening open-visits reminder (tech-open-visit-nudge.js) is kept too: it is
 // the durable copy when the push reaches no device. The 9 PM clock-out
 // reminder and the 11 PM automatic clock-out notice (time-tracking-crons.js,
 // GATE_SHIFT_CLOSE_REVIEW) use the same card: headline + server message. So does the one
 // summary card a series handover sends the new technician (ops/agents/second-tech-handover-execute.js).
-const NUDGE_TYPES = new Set(['tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder']);
+const NUDGE_TYPES = new Set(['tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'truck_left_stop', 'onsite_assessment_visit1']);
 // A customer's visit-prep photo submission (visit-prep-tech-alert.js) —
 // kept until the X the same way, so it isn't lost to the 5-min auto-
 // dismiss timer before the tech has opened the stop.
@@ -135,6 +135,29 @@ function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replySt
   return gone.length === 0 && fresh.length === 0 && !refreshed ? prev : [...kept, ...fresh];
 }
 
+// The cards that wait for a tap. `collapsed`: the page shows its own line for them (FieldNotices) and none show here.
+// Storm and heat warnings are not among them, so they stay on screen.
+function pickVisitCards(ranked, replyStates, collapsed) {
+  // Only one milestone at a time, even when every pending notice is a win.
+  const limit = WIN_TYPES.has(ranked[0]?.type) ? 1 : MAX_VISIT_CARDS;
+  const shownVisits = collapsed ? [] : ranked.slice(0, limit);
+  // A text card with an open Reply stays on screen beside the capped cards:
+  // newer cards must not unmount its compose box and lose the draft or a
+  // send in flight (pre-push audit P1).
+  const replying = ranked.slice(shownVisits.length).filter((n) => replyStates.has(n.id));
+  return { shownVisits, replying, hiddenVisitCount: collapsed ? 0 : ranked.length - shownVisits.length - replying.length };
+}
+
+// A reply or report being written on one card holds the buttons of the others. One that is only `kept` (sent) holds none.
+const writing = (state) => Boolean(state?.open || state?.sending);
+const heldByReply = (replyStates, id) => !writing(replyStates.get(id)) && [...replyStates.values()].some(writing);
+
+// How many cards wait for a tap, and how many of them are a visit with no arrival marked.
+function useNoticeCount(active, total, onCount) {
+  const late = active.filter((n) => n.type === 'follow_through_tracking' && n.payload?.stage === 2).length;
+  useEffect(() => { onCount?.({ total, late }); }, [total, late, onCount]);
+}
+
 function useTrackingNoticesSync({ active, dismiss, loaded, error, refresh, onChange }) {
   useEffect(() => {
     if (!onChange) return;
@@ -183,7 +206,7 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
   return { feedLoaded, feedError, poll };
 }
 
-export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange }) {
+export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange, collapsed, onCount }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -198,9 +221,9 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   const setReplyState = useCallback((id, state) => {
     setReplyStates((prev) => {
       const cur = prev.get(id);
-      const active = state.open || state.sending;
+      const active = state.open || state.sending || state.kept;
       if (!active && !cur) return prev;
-      if (cur && active && cur.open === state.open && cur.sending === state.sending) return prev;
+      if (cur && active && cur.open === state.open && cur.sending === state.sending && cur.kept === state.kept) return prev;
       const next = new Map(prev);
       if (active) next.set(id, state); else next.delete(id);
       return next;
@@ -232,7 +255,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   // Storm cards are capped so a burst of alerts can never bury the home
   // screen: one card per stop (newest wins when the sweep re-alerts), at
   // most MAX_STORM_CARDS on screen, the rest summarized in one line.
-  const { cards, hiddenStormCount, hiddenVisitCount, waitingCount } = useMemo(() => {
+  const { cards, hiddenStormCount, hiddenVisitCount, waitingCount, keptCount } = useMemo(() => {
     const stormByJob = new Map();
     const otherCards = [];
     const visitCards = [];
@@ -257,7 +280,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
       return {
         cards: [],
         hiddenStormCount: 0, hiddenVisitCount: 0,
-        waitingCount: visitCards.length + stormAlerts.length,
+        waitingCount: visitCards.length + stormAlerts.length, keptCount: 0,
       };
     }
     const shownStorms = stormAlerts.slice(0, MAX_STORM_CARDS);
@@ -269,22 +292,17 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : WIN_TYPES.has(n.type) ? -1 : 0);
     const visitsRanked = visitCards.sort((a, b) => trackingTier(b) - trackingTier(a)
       || new Date(b.created_at || 0) - new Date(a.created_at || 0));
-    // Only one milestone at a time, even when every pending notice is a win.
-    const shownVisits = visitsRanked.slice(0, WIN_TYPES.has(visitsRanked[0]?.type) ? 1 : MAX_VISIT_CARDS);
-    // A text card with an open Reply stays on screen beside the capped cards:
-    // newer cards must not unmount its compose box and lose the draft or a
-    // send in flight (pre-push audit P1).
-    const replying = visitsRanked.slice(shownVisits.length).filter((n) => replyStates.has(n.id));
+    const { shownVisits, replying, hiddenVisitCount } = pickVisitCards(visitsRanked, replyStates, collapsed);
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below
     // something that waits for a tap.
     return {
       cards: [...otherCards, ...shownStorms, ...shownVisits, ...replying],
       hiddenStormCount: stormAlerts.length - shownStorms.length,
-      hiddenVisitCount: visitsRanked.length - shownVisits.length - replying.length,
-      waitingCount: 0,
+      hiddenVisitCount,
+      waitingCount: 0, keptCount: visitsRanked.length,
     };
-  }, [active, inlineScheduleChanges, elsewhere, replyStates]);
+  }, [active, inlineScheduleChanges, elsewhere, replyStates, collapsed]);
 
   // Superseded same-stop storm alerts are duplicates of information the tech
   // IS seeing (the newest card for that stop) — mark them read immediately so
@@ -347,6 +365,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   }, []);
 
   useTrackingNoticesSync({ active, dismiss: dismissVisitCard, loaded: feedLoaded, error: feedError, refresh: poll, onChange: onTrackingNoticesChange });
+  useNoticeCount(active, keptCount, onCount);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));
@@ -360,7 +379,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     {showStack && <div data-testid="notice-stack" data-placement="page" className="tf-notice-stack">
       {shownCards.map((n) => (
         <SeenOnScreen key={n.id} id={n.id} onSeen={markSeen}>
-          <TechNotice n={n} tools={tools} busy={navigationBusy || (replyStates.size > 0 && !replyStates.has(n.id))}
+          <TechNotice n={n} tools={tools} busy={navigationBusy || heldByReply(replyStates, n.id)}
             onDismiss={() => (KEPT_TYPES.has(n.type) ? dismissVisitCard(n.id) : removeCard(n.id))} onDone={() => removeCard(n.id, { silent: true })} />
         </SeenOnScreen>
       ))}

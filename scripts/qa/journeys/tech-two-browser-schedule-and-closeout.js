@@ -28,21 +28,10 @@ async function assertTechApiIsolation(page, ctx, today) {
   assert.ok(mine, 'Tech #2 today feed must include his assigned pest visit');
   assert.equal(collectDayVisitIds(todayFeed).has(String(fixture.techTwoOwnerTodayLawnAppointmentId)), false, 'Tech #2 must not see owner tech lawn visit');
   assert.deepEqual((todayFeed.technicians || []).map((t) => String(t.id)), [String(fixture.technicianId)], 'Tech #2 feed must list only himself in technicians[]');
-  for (const hiddenKey of ['monthlyRate', 'leadScore', 'discountAmount', 'pricingProvenance']) {
+  // A technician sees the prices on his visits (owner 2026-12-23); the lead score and who else pays stay with the office.
+  assert.equal(Number(mine.monthlyRate), 55, 'Tech #2 today row must carry the plan rate');
+  for (const hiddenKey of ['leadScore', 'payerId', 'poNumber', 'selfPayOverride']) {
     assert.equal(Object.prototype.hasOwnProperty.call(mine, hiddenKey), false, `Tech #2 today row must strip ${hiddenKey}`);
-  }
-  if (mine.billingLane) {
-    assert.equal(Object.prototype.hasOwnProperty.call(mine.billingLane, 'monthlyRate'), false, 'Tech #2 today row billingLane must strip monthlyRate');
-  }
-
-  const futureFeed = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${fixture.nextDate}`, { headers: techHeaders }));
-  const futureList = Array.isArray(futureFeed) ? futureFeed : (futureFeed.services || futureFeed.appointments || []);
-  for (const row of futureList) {
-    assert.equal(Object.prototype.hasOwnProperty.call(row, 'monthlyRate'), false, 'Future-day rows must strip monthlyRate for techs');
-    if (row.billingLane?.prediction) {
-      assert.equal(row.billingLane.prediction.amount, null, 'Future-day rows must redact prediction.amount for techs');
-      assert.equal(row.billingLane.prediction.grossAmount, null, 'Future-day rows must redact prediction.grossAmount for techs');
-    }
   }
 
   const catalog = await json(await page.request.get(`${baseUrl}/api/admin/dispatch/products/catalog`, { headers: techHeaders }));
@@ -62,11 +51,11 @@ async function completeVisitInBrowser(page, ctx) {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id, name: 'QA Technician', role: 'technician' }));
   }, { token: ctx.techToken, id: fixture.technicianId });
 
-  // Deep link to admin-only /admin/dashboard must bounce to the technician's first screen, the
-  // Scoreboard tab of Schedule (owner 2026-12-21).
+  // Deep link to admin-only /admin/dashboard must bounce to the technician's first screen, their
+  // stops on Schedule (owner 2026-12-23).
   await page.goto(`${baseUrl}/admin/dashboard`);
-  await page.waitForURL((url) => url.pathname === '/admin/dispatch' && url.searchParams.get('tab') === 'scoreboard');
-  await page.getByLabel('Ask Waves AI', { exact: true }).waitFor();
+  await page.waitForURL((url) => url.pathname === '/admin/dispatch' && url.searchParams.get('tab') === 'schedule');
+  await page.getByRole('button', { name: /QA Sibling/ }).first().waitFor();
   assert.equal(await page.getByText('QA Unrelated').count(), 0, 'Owner tech customer must not appear on Tech #2 first screen');
 
   await page.goto(`${baseUrl}/admin/today`);
@@ -76,7 +65,6 @@ async function completeVisitInBrowser(page, ctx) {
   const visibleText = await page.evaluate(() => document.body.innerText);
   assert.equal(visibleText.includes('QA Unrelated'), false, 'Owner tech customer must not appear on Tech #2 Today screen');
   assert.equal(visibleText.includes('Held from calls'), false, 'Admin held-calls banner must stay hidden from techs');
-  assert.equal(visibleText.includes('$55'), false, 'Customer monthly_rate must not leak into Tech #2 Today UI');
 
   await stopButton.click();
   await page.getByRole('button', { name: 'En route', exact: true }).waitFor();

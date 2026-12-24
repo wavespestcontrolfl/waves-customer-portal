@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND): 1-tap Screen 1 Complete & send,
+// PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND): 1-tap Screen 1 Send and finish,
 // subtle Preview report secondary action, immediate sheet close into quiet
 // 60s Undo pill, server activeStagedHold hydration, and Matt 30-day preview guard.
 import React from 'react';
@@ -119,8 +119,8 @@ function mockRequest({ undoSend, lane = null, stagedResponse = null, wrapUp = fa
   return { request: fn, calls };
 }
 
-describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
-  test('oneTapSend=true shows Complete & send + Preview report on Screen 1, stages with autoGenerateReport, and closes sheet immediately', async () => {
+describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
+  test('oneTapSend=true shows Send and finish + Preview report on Screen 1, stages with autoGenerateReport, and closes sheet immediately', async () => {
     const onOneTapStaged = vi.fn();
     const { request, calls } = mockRequest({
       undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, directAllowed: true, oneTapSend: true, serviceLine: 'pest', pending: null },
@@ -142,7 +142,7 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
       />,
     );
 
-    const completeBtn = await screen.findByRole('button', { name: 'Complete & send' });
+    const completeBtn = await screen.findByRole('button', { name: 'Send and finish' });
     const previewBtn = screen.getByRole('button', { name: 'Preview report' });
     expect(screen.queryByRole('button', { name: 'Generate AI report' })).toBeNull();
     await waitFor(() => expect(completeBtn.disabled).toBe(false));
@@ -203,7 +203,7 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     );
 
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     expect(screen.getByText(/New technician preview guard \(first 30 days\)/i)).toBeTruthy();
   });
 
@@ -243,7 +243,7 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
       />,
     );
 
-    await screen.findByRole('button', { name: 'Undo / Edit' });
+    await screen.findByRole('button', { name: 'Undo' });
     expect(screen.getByRole('button', { name: 'Send now' })).toBeTruthy();
     expect(onOneTapStaged).not.toHaveBeenCalled();
   });
@@ -354,7 +354,7 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
 
     // Edit note and resubmit: replaces IndexedDB atomically with fresh idempotencyKey while preserving picker product, method, tip, and wrap-up opt-outs.
     fireEvent.change(noteInput, { target: { value: 'Treated foundation, swept webs, and spot-treated kitchen entry.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(onOneTapStaged).toHaveBeenCalledTimes(1));
     const stageCall = calls.find((c) => c.path.endsWith('/stage-complete'));
     expect(stageCall.body.idempotencyKey).not.toBe('idem-undo-1');
@@ -384,7 +384,18 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     expect(inferredRows[0].methodInput).toBeUndefined();
   });
 
-  test('buildVisitFooterConfig blocks one-tap Complete & send when voiceHolds has pending product confirms or checks', () => {
+  test('Undo brings back the gallons sent, and none where none were sent', () => {
+    const restored = (sent) => hydrateProductRowsFromUndo(
+      [{ productId: 'taurus', active: true, totalAmount: '0.3', amountUnit: 'fl_oz', sprayedGallons: 0.75 }],
+      { autoGenerateReport: true, products: [{ productId: 'taurus', totalAmount: 1, amountUnit: 'fl_oz', ...sent }],
+        autoReportContext: { productMeta: [{ productId: 'taurus', methodInput: null, rateInput: '0.8' }] } },
+    )[0];
+    expect(restored({ sprayedGallons: 1.5 })).toMatchObject({ sprayedGallons: 1.5, gallonsOther: false, mixRate: '0.8' });
+    expect(restored({ sprayedGallons: 1.25 })).toMatchObject({ sprayedGallons: 1.25, gallonsOther: true });
+    expect(restored({})).toMatchObject({ sprayedGallons: '', gallonsOther: false });
+  });
+
+  test('buildVisitFooterConfig blocks one-tap Send and finish when voiceHolds has pending product confirms or checks', () => {
     const baseCfg = {
       ctx: { undoSend: { oneTapSend: true, directAllowed: true }, houseMix: true, traceOnReport: true },
       mode: null,
@@ -426,7 +437,7 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     expect(checkHeld.footer.reason).toBe('Check what I couldn\'t fill.');
     const clean = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 0, checks: 0 } });
     expect(clean.footer.reason).toBe('');
-    expect(clean.footer.label).toBe('Complete & send');
+    expect(clean.footer.label).toBe('Send and finish');
 
     // Storage persistence failure MUST display storageWarning and switch the action label to "Send anyway".
     const storageBypass = buildVisitFooterConfig({

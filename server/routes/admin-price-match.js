@@ -9,6 +9,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const draftSvc = require('../services/price-scan/price-match-draft');
 const { runWeeklyScan, throwIfScanFailed } = require('../services/price-scan/weekly-scan');
+const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
 const { runExclusive } = require('../utils/cron-lock');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -32,6 +33,14 @@ router.get('/drafts/:id', async (req, res, next) => {
     const draft = await draftSvc.getDraft(db, Number(req.params.id));
     if (!draft) return res.status(404).json({ error: 'not_found' });
     return res.json({ draft });
+  } catch (err) { return next(err); }
+});
+
+// GET /api/admin/price-match/invoice-check?days=30: what we paid SiteOne against the best price we know. Read-only.
+router.get('/invoice-check', async (req, res, next) => {
+  try {
+    const days = Math.min(365, Math.max(1, Math.floor(Number(req.query.days)) || 30));
+    return res.json(await runInvoiceCheck({ days }));
   } catch (err) { return next(err); }
 });
 

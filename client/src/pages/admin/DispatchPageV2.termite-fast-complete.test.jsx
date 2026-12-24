@@ -21,12 +21,18 @@ vi.mock('./SchedulePage', () => ({
 vi.mock('../../components/tech/FastCompleteTermiteTreatmentSheet', () => ({
   default: ({ service, onCompleted, onFullForm }) => (
     <div>
-      Termite sheet for {service.id}
+      Termite sheet for {service.id} <span data-testid="sheet-phone">{service.customerPhone}</span>
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoicePaymentActionRequired: true })}>Sheet completed unpaid</button>
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoiceStatus: 'paid' })}>Sheet completed paid</button>
       <button type="button" onClick={onFullForm}>Sheet full form</button>
     </div>
   ),
+}));
+vi.mock('../../components/tech/FastCompleteRodentTrappingSheet', () => ({
+  default: ({ service, onFullForm }) => <div>Trapping sheet for {service.id}<button type="button" onClick={onFullForm}>Trapping full form</button></div>,
+}));
+vi.mock('../../components/tech/FastCompleteMosquitoSheet', () => ({
+  default: ({ service, onFullForm }) => <div>Mosquito sheet for {service.id}<button type="button" onClick={onFullForm}>Mosquito full form</button></div>,
 }));
 vi.mock('../../components/tech/FastCompleteTermiteInspectionSheet', () => ({
   default: ({ service, onCompleted, onFullForm }) => (
@@ -76,9 +82,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('Dispatch completion routing for termite treatments', () => {
   it('opens the sheet, not CompletionPanel, for an eligible open visit', async () => {
-    mount([visit('svc-termite-on')]);
+    mount([visit('svc-termite-on', { customerPhone: '+19415550100' })]);
     fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-termite-on' }));
     expect(await screen.findByText('Termite sheet for svc-termite-on')).toBeInTheDocument();
+    expect(screen.getByTestId('sheet-phone')).toHaveTextContent('+19415550100');
     expect(screen.queryByText(/Completion panel/)).not.toBeInTheDocument();
   });
 
@@ -137,4 +144,20 @@ describe('Dispatch completion routing for termite inspections', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Inspection completed unpaid' }));
     expect(await screen.findByText('Payment sheet for inv-fixture (svc-insp-unpaid)')).toBeInTheDocument();
   });
+});
+
+it('opens the trapping sheet for a trapping visit, and its Full form', async () => {
+  mount([visit('svc-trap', { serviceType: 'Rodent Trapping Service', completionProfile: { category: 'rodent', serviceKey: 'rodent_trapping', findingsType: 'rodent_trapping' } })]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-trap' }));
+  expect(await screen.findByText('Trapping sheet for svc-trap')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Trapping full form' }));
+  expect(await screen.findByText('Completion panel for svc-trap')).toBeInTheDocument();
+});
+
+it('opens the mosquito sheet for a mosquito plan visit, and its Full form', async () => {
+  mount([visit('svc-mosq', { serviceType: 'Mosquito Control', completionProfile: { category: 'mosquito', serviceKey: 'mosquito_monthly', findingsType: null } })]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-mosq' }));
+  expect(await screen.findByText('Mosquito sheet for svc-mosq')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Mosquito full form' }));
+  expect(await screen.findByText('Completion panel for svc-mosq')).toBeInTheDocument();
 });

@@ -265,7 +265,7 @@ export default function TechPhotoMarksModal({ serviceId, photo, darkSurface, onC
               loading={saving}
               disabled={saving || loading || !kinds.length || imageFailed}
             >
-              Save marks
+              Save
             </Button>
           </div>
         </footer>

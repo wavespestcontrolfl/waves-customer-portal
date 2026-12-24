@@ -21,13 +21,15 @@ jest.mock('../config', () => ({
   twilio: { accountSid: 'AC_test', authToken: 'auth_test' },
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+let mockRole = 'admin';
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
-    req.techRole = 'admin';
-    req.technicianId = 'admin-1';
+    req.techRole = mockRole;
+    req.technicianId = 'staff-1';
     next();
   },
-  requireAdmin: (_req, _res, next) => next(),
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
+  requireTechOrAdmin: (req, res, next) => (['admin', 'technician'].includes(req.techRole) ? next() : res.status(403).json({ error: 'Staff access required' })),
 }));
 
 const express = require('express');
@@ -138,6 +140,29 @@ describe('C2-02: sms-media HMAC validation & safe URLs', () => {
     ]);
     expect(signed[0].url).toBeNull();
     expect(signed[1].url).toBe('https://cdn.example.com/good.jpg');
+  });
+});
+
+describe('POST /attach roles', () => {
+  afterEach(() => { mockRole = 'admin'; });
+  const upload = (base) => {
+    const form = new FormData();
+    form.append('attachments', new Blob(['jpeg'], { type: 'image/jpeg' }), 'lawn.jpg');
+    return fetch(`${base}/attach`, { method: 'POST', body: form });
+  };
+  test('a technician uploads a photo the send routes accept; a login with no staff role does not', async () => {
+    await withAttachServer(async (base) => {
+      mockRole = 'technician';
+      const res = await upload(base);
+      expect(res.status).toBe(200);
+      const { attachments } = await res.json();
+      expect(await smsMedia.resolveStaffTextMedia({ mediaAttachments: attachments })).toMatchObject({
+        media: [{ fileName: 'lawn.jpg' }], metadata: { allowMediaUrls: true },
+      });
+      mockRole = 'customer';
+      expect((await upload(base)).status).toBe(403);
+    });
+    expect(require('../middleware/technician-scope').technicianMayReach('POST', '/api/admin/communications/attach')).toBeTruthy();
   });
 });
 

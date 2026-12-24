@@ -994,66 +994,10 @@ describe('lawn fungicide purpose copy', () => {
   });
 });
 
-// Nutrient why-used correlates to today's tech-confirmed photo diagnosis
-// (owner 2026-08-04): the generic program line was identical on every
-// fertilizer card while the same page's assessment carried the reason. The
-// claims stay within the record — category status/label are the server-derived
-// diagnosis the Turf Health section already renders; no "chosen because"
-// causality, no observed-condition wording.
-describe('lawn nutrient purpose copy — diagnosis correlation', () => {
-  const iron = {
-    method: 'broadcast_spray',
-    targets: [],
-    product: { name: 'LESCO Chelated Iron Plus', category: 'Fertilizer', active_ingredient: 'Iron + N (foliar)' },
-  };
-  const potassium = {
-    method: 'broadcast_spray',
-    targets: [],
-    product: { name: 'LESCO K-Flow 0-0-25 17% S', category: 'Fertilizer', active_ingredient: 'Potassium 0-0-25 + sulfur' },
-  };
-  const GENERIC = 'Used to support turf density, color, and recovery within the documented lawn program.';
-  const diagnosis = (colorStatus, stressStatus) => ([
-    { key: 'color_vigor', label: 'Color & Vigor', status: colorStatus },
-    { key: 'damage_disease_signals', label: 'Stress / Damage Signals', status: stressStatus },
-  ]);
-
-  it('iron cites a flagged Color & Vigor category', () => {
-    const why = applicationPurposeCopy(iron, 'lawn', { diagnosis: diagnosis('watch', 'healthy') });
-    expect(why).toContain('Color & Vigor');
-    expect(why).toContain('area to watch');
-    // Recorded-diagnosis claims only — never observed/chosen-because wording.
-    expect(why).not.toMatch(/observed|found|because|chosen/i);
-  });
-
-  it('potassium cites flagged stress signals', () => {
-    const why = applicationPurposeCopy(potassium, 'lawn', { diagnosis: diagnosis('healthy', 'watch') });
-    expect(why).toContain('Stress / Damage Signals');
-    expect(why).toContain('potassium');
-  });
-
-  it('an un-flagged matching category fails closed to the generic line', () => {
-    expect(applicationPurposeCopy(iron, 'lawn', { diagnosis: diagnosis('healthy', 'watch') })).toBe(GENERIC);
-    expect(applicationPurposeCopy(potassium, 'lawn', { diagnosis: diagnosis('watch', 'strong') })).toBe(GENERIC);
-  });
-
-  it('no diagnosis context (older payloads / PDF fallback) keeps the generic line', () => {
-    expect(applicationPurposeCopy(iron, 'lawn')).toBe(GENERIC);
-    expect(applicationPurposeCopy(iron, 'lawn', { diagnosis: [] })).toBe(GENERIC);
-  });
-
-  it('an unrecognized nutrient product never borrows a diagnosis line', () => {
-    const lime = { method: 'broadcast_spray', targets: [], product: { name: 'Pelletized Lime', category: 'Fertilizer', active_ingredient: 'Calcium carbonate 15-0-0' } };
-    expect(applicationPurposeCopy(lime, 'lawn', { diagnosis: diagnosis('watch', 'watch') })).toBe(GENERIC);
-  });
-
-  it('a potassium chelate takes the potassium reason, not the chelate/color one (codex P2 r4)', () => {
-    const kChelate = { method: 'broadcast_spray', targets: [], product: { name: 'K-Boost', category: 'Fertilizer', active_ingredient: 'Potassium chelate' } };
-    const why = applicationPurposeCopy(kChelate, 'lawn', { diagnosis: diagnosis('watch', 'watch') });
-    expect(why).toContain('Stress / Damage Signals');
-    expect(why).not.toContain('Color & Vigor');
-    // Only Color flagged → the potassium rule matches first, its category is
-    // un-flagged, and the copy fails closed rather than borrowing color.
-    expect(applicationPurposeCopy(kChelate, 'lawn', { diagnosis: diagnosis('watch', 'healthy') })).toBe(GENERIC);
+describe('lawn nutrient purpose copy', () => {
+  it('states the program purpose and never a photo rating', () => {
+    const iron = { method: 'broadcast_spray', targets: [], product: { name: 'LESCO Chelated Iron Plus', category: 'Fertilizer', active_ingredient: 'Iron + N (foliar)' } };
+    expect(applicationPurposeCopy(iron, 'lawn')).toBe('Used to support turf density, color, and recovery within the documented lawn program.');
   });
 });
 
@@ -1107,6 +1051,21 @@ describe('fungicide vocabulary covers the oomycete catalog prefills', () => {
   });
 });
 
+describe('smartStatusSummary — a visit the customer declined', () => {
+  const declined = { serviceType: 'Rodent Trapping Service', visitOutcome: 'customer_declined', applications: [] };
+
+  it('never says the service is complete', () => {
+    const status = smartStatusSummary(declined, 'static');
+    expect(status).toMatchObject({ heading: 'about your visit', status: 'Not completed', result: 'Service was not completed today.' });
+    expect(JSON.stringify(status)).not.toMatch(/is complete|completed the visit|areas? completed/i);
+  });
+
+  it('a re-service keeps its own wording for that outcome', () => {
+    const status = smartStatusSummary({ ...declined, reserviceReport: { outcome: 'customer_declined', heading: 'your visit is complete!', result: 'We returned for your re-service; treatment was not performed at this visit.' } }, 'static');
+    expect(status.result).toBe('We returned for your re-service; treatment was not performed at this visit.');
+  });
+});
+
 describe('smartStatusSummary — re-service (callback) branch', () => {
   const reservicePest = {
     serviceLine: 'pest',
@@ -1154,11 +1113,11 @@ describe('smartStatusSummary — re-service (callback) branch', () => {
     expect(status.detail).not.toMatch(/\$0\.00/);
   });
 
-  it('an honest needs-attention V2 snapshot outranks the re-service headline', () => {
+  it('a V2 snapshot that is watching something outranks the re-service headline', () => {
     const status = smartStatusSummary({
       serviceType: 'Lawn Care Re-Service',
       reserviceReport: { ...reservicePest, serviceLine: 'lawn' },
-      reportV2: { snapshot: { status: 'needs_attention', peaceOfMind: 'We noted fungus in the back lawn — details below.' } },
+      reportV2: { snapshot: { watching: ['Fungus in the back lawn'], peaceOfMind: 'We noted fungus in the back lawn — details below.' } },
       applications: [],
     }, 'static');
     expect(status.heading).toBe('your service is complete!');
@@ -1431,17 +1390,17 @@ describe('smartStatusSummary — re-service (callback) branch', () => {
 
 describe('lawn report lead status card', () => {
   const lawn = (reportV2) => ({ serviceType: 'Lawn Care', serviceLine: 'lawn', applications: [], reportV2 });
-  const snapshot = { status: 'watch', statusHeadline: 'Stable — watching thin edges' };
+  const snapshot = { watching: ['Thin edges'], statusHeadline: 'Thin edges by the driveway' };
   const GENERIC = 'Service completed — we noted items to keep an eye on; details are below.';
 
   it('does not repeat the snapshot headline the lead prints right below', () => {
-    const status = smartStatusSummary(lawn({ snapshot, lead: { headline: 'Stable — watching thin edges' } }), 'static');
+    const status = smartStatusSummary(lawn({ snapshot, lead: { headline: 'Thin edges by the driveway' } }), 'static');
     expect(status.result).toBe(GENERIC);
   });
 
   it('without a lead the status card keeps the snapshot headline', () => {
     const status = smartStatusSummary(lawn({ snapshot }), 'static');
-    expect(status.result).toBe('Stable — watching thin edges');
+    expect(status.result).toBe('Thin edges by the driveway');
   });
 
   it('a peace-of-mind line (tree & shrub) still wins and is unchanged', () => {

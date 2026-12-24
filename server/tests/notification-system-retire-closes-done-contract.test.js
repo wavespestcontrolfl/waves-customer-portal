@@ -35,6 +35,7 @@ const PERSON_OR_OTHER_TABLE = {
     { includes: 'retargetOrClearUnknownSenderBell', reason: 'a person opened the thread in Communications; the unknown-sender bell is read, not done' },
   ],
   'services/notification-service.js': [
+    { includes: 'const listedAsRead =', reason: 'a quiet-list alert is born read and stays open work in the bell list (admin-alert-levels.js); nothing is retired' },
     { includes: 'async markRead(', reason: 'a customer (or a person) marking one notification read' },
     { includes: 'async markReadAdmin(', reason: 'a person marking one admin bell read' },
     { includes: 'async markAllReadAdmin(', reason: 'a person marking every admin bell read' },

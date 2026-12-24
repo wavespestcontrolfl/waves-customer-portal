@@ -41,6 +41,7 @@ const {
   updateAutoSendMetadata,
   AUTO_SEND_BLOCK_STILL_NOT_SERVER_SQL,
 } = require('../lead-estimate-auto-send');
+const { estimateCarriesHeldScope } = require('../auto-send-held-scope');
 const { staleCallLinkageReason } = require('../admin-estimate-persistence');
 const { staleAiRowSql } = require('../call-commitments');
 const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('../voice-agent/relay-transcript');
@@ -54,7 +55,6 @@ const PAGE_SIZE_FLOOR = 30;
 const DEFAULT_STALE_CLAIM_MINUTES = 30;
 const DEFAULT_SEND_METHOD = 'email'; // $0 email-only in Wave 1B
 
-const TERMITE_OR_COMMERCIAL_RE = /\b(termite|termites|wdo|wood[\s-]?destroying|subterranean|drywood|tenting|fumigation|bora[\s-]?care|sentricon|trelona|commercial|restaurant|warehouse|office\s+building|property\s+management|hoa|condo\s+association|apartment\s+complex|multi[\s-]?family|bid|rfp|proposal)\b/i;
 const SIMPLE_EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const EMAIL_ALLOWED_CHANNELS = new Set(['', 'email', 'unknown']);
 const DEFER_SKIP_REASONS = new Set([
@@ -157,17 +157,6 @@ function serviceKeysFromEstimateData(data) {
     ...Object.keys(parseJsonObject(data?.services)),
   ];
   return [...new Set(keys)];
-}
-
-function estimateCarriesHeldScope(estimate, data) {
-  const serviceKeys = serviceKeysFromEstimateData(data);
-  const combined = [
-    estimate.service_interest,
-    estimate.serviceInterest,
-    estimate.category,
-    ...serviceKeys,
-  ].filter(Boolean).join(' ');
-  return data.isCommercial === true || data.is_commercial === true || TERMITE_OR_COMMERCIAL_RE.test(combined);
 }
 
 function propertyFactsCarryFallback(engine) {
@@ -298,9 +287,7 @@ function callExtractionBlocksSend(callRow) {
   if (isPureVoicemailCall(callRow, v1, v2)) {
     return 'voicemail_spoken_address_manual_review';
   }
-  if (require('../call-crm-address-link').isCallLinkedByCrmAddressMeta(callRow, callRow.customer_id)) {
-    return 'pending_crm_address_link';
-  }
+  if (isUnconfirmedLink(callRow)) return 'pending_crm_address_link';
   const extractions = [v1, v2];
   if (extractions.some((x) => x.consent?.do_not_contact_request === true || x.do_not_contact_request === true)) {
     return 'do_not_contact_requested';
@@ -338,10 +325,12 @@ function evaluateCallQuotePromise(commitmentRows, now = new Date()) {
   return ready ? { ok: true, commitment: ready } : { ok: false, reason: 'promised_earliest_time_not_reached' };
 }
 
+// Linked by the stated address, or by a second phone staff saved: the office sends that estimate, not this lane.
+const isUnconfirmedLink = (callRow) => require('../call-crm-address-link').isCallLinkedByCrmAddressMeta(callRow, callRow.customer_id)
+  || require('../call-second-phone').isSecondPhoneLinked(callRow);
+
 async function verifyCustomerOwnerEmail(trx, estimate, callRow, estEmail) {
-  if (require('../call-crm-address-link').isCallLinkedByCrmAddressMeta(callRow, callRow.customer_id)) {
-    return { ok: false, reason: 'pending_crm_address_link' };
-  }
+  if (isUnconfirmedLink(callRow)) return { ok: false, reason: 'pending_crm_address_link' };
   if (String(estimate.customer_id || '') !== String(callRow.customer_id)) {
     return { ok: false, reason: 'call_owner_customer_mismatch' };
   }

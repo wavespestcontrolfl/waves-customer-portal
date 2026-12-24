@@ -23,7 +23,7 @@ function UnfinishedCard({ visit, busy }) {
       ]}>
       <NoticeButtons label={visit.customerName} busy={busy} actions={[
         { key: 'finish', label: 'Finish', run: () => navigate(finishVisitUrl(visit.id, visit.scheduledDate)) },
-        { key: 'open', label: 'Open visit', run: () => navigate(appointmentUrl(visit.id, visit.scheduledDate)) },
+        { key: 'open', label: 'Open', run: () => navigate(appointmentUrl(visit.id, visit.scheduledDate)) },
       ]} />
     </NoticeCard>
   );
@@ -38,28 +38,34 @@ export function UnfinishedPriorVisitsStrip({ visits = [], busy = false }) {
   return (
     <section className="tf-notice-stack" aria-label="Unfinished visits from prior days">
       {shown.map((visit) => <UnfinishedCard key={visit.id} visit={visit} busy={busy} />)}
-      {ordered.length > shown.length && <button type="button" className="tf-button tf-primary" onClick={() => setShowAll(true)}>{`Show ${ordered.length - shown.length} more unfinished`}</button>}
+      {ordered.length > shown.length && <button type="button" className="tf-button tf-primary" aria-label={`Load ${ordered.length - shown.length} more unfinished`} onClick={() => setShowAll(true)}>Load</button>}
     </section>
   );
 }
 
 // The same list for the pages that do not read the route themselves. The server sends a technician
-// their own visits only. It is read again while something is still open, so a finished visit leaves.
-export default function UnfinishedVisits({ busy }) {
+// their own visits only; `onDay` gets today's from the same read (null when it failed) and when that read began. It is read again while something is still open, so a finished visit leaves.
+export default function UnfinishedVisits({ busy, collapsed = false, onCount, onDay }) {
   const [visits, setVisits] = useState([]);
   const [checks, setChecks] = useState(0);
   const waiting = visits.length > 0;
   useEffect(() => {
     let live = true;
+    const readAt = Date.now();
     adminFetch(`/admin/schedule?date=${etDateString()}`)
-      .then((d) => { if (live) setVisits(Array.isArray(d?.unfinishedPriorVisits) ? d.unfinishedPriorVisits : []); })
-      .catch(() => {}); // keep what is known
+      .then((d) => {
+        if (!live) return;
+        setVisits(Array.isArray(d?.unfinishedPriorVisits) ? d.unfinishedPriorVisits : []);
+        onDay?.(Array.isArray(d?.services) ? d.services : [], readAt);
+      })
+      .catch(() => { if (live) onDay?.(null, readAt); }); // keep what is known
     return () => { live = false; };
-  }, [checks]);
+  }, [checks, onDay]);
   useEffect(() => {
     if (!waiting) return undefined;
     const timer = setInterval(() => { if (!document.hidden) setChecks((n) => n + 1); }, RECHECK_MS);
     return () => clearInterval(timer);
   }, [waiting]);
-  return <UnfinishedPriorVisitsStrip visits={visits} busy={busy} />;
+  useEffect(() => { onCount?.(visits.length); }, [visits.length, onCount]);
+  return collapsed ? null : <UnfinishedPriorVisitsStrip visits={visits} busy={busy} />;
 }

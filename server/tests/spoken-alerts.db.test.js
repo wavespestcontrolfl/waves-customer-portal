@@ -20,6 +20,7 @@ const { randomUUID } = require('crypto');
 const logger = require('../services/logger');
 const { openVisitPromises } = require('../services/service-report/visit-promises');
 const spokenAlerts = require('../services/spoken-alerts');
+const { withoutIds } = require('./helpers/without-ids');
 
 const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
@@ -126,7 +127,7 @@ describeDb('spoken alerts dry run', () => {
     expect(written[0].engine_event_at).toEqual(at(-600));
     // No word of the text, no name and no phone number, in the table or in the log.
     const everything = JSON.stringify(written) + JSON.stringify(Object.values(logger).flatMap((fn) => fn.mock.calls));
-    expect(everything).not.toMatch(/4821|Zanzibar|gate|2025550101/);
+    expect(withoutIds(everything)).not.toMatch(/4821|Zanzibar|gate|2025550101/);
   });
 
   test('a customer who is not on the route: nothing', async () => {
@@ -371,7 +372,7 @@ describeDb('spoken alerts dry run', () => {
     // He moves the truck on the same visit.
     await engineOff(await logTrip('trip-end', -2, 'trip-2'));
     expect(await byTrip('trip-2')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
-    expect(JSON.stringify(await rows()) + logged()).not.toMatch(/4821|Zanzibar|dogs|gate on|street|Beehive/i);
+    expect(withoutIds(JSON.stringify(await rows()) + logged())).not.toMatch(/4821|Zanzibar|dogs|gate on|street|Beehive/i);
   });
 
   test('house facts: the promise and the house note fill the room that is left', async () => {

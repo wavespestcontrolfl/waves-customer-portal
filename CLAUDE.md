@@ -51,7 +51,7 @@ Three interfaces:
 9. **Native infra only.** Never reference Zapier, Make, Elementor, NitroPack, or RankMath in new code (`check:domain-rules`).
 10. **Plan first for non-trivial work.** Present a plan and get sign-off before coding; an approved plan needs no re-approval unless scope/risk/effect shifts. For authorized shipping tasks, own review follow-through, clean merges (`waves-ship` §§4–5), and explicit stop conditions.
 11. **When a mistake is caught, diagnose the cause.** Follow `.claude/commands/lesson.md` to strengthen a rule, skill, or regression check plus a scheduled read-only live check (or state `no check yet: <reason>`).
-12. **No unasked customer comms** (SMS, email, calls) — see global rules. Before any prod DB action, check `scheduled_services` triggers so edits/completions do not fire texts.
+12. **No unasked customer comms** (SMS, email, calls) — see "Always ask Adam" below. Before any prod DB action, check `scheduled_services` triggers so edits/completions do not fire texts.
 13. **Never test on real customers' live records** (slot holds block real bookings). Use `adminDraftPreview` or owner-created test records; read-only inspection is fine.
 14. **Hands-off + exception-based by default.** Deterministic green checks auto-apply with an audit trail; exceptions park and keep an env kill switch. Warn instead of hard-blocking field/tech workflows unless safety, compliance, or billing integrity requires a hard stop (owner 2026-11-27). Human approvals use the at-most-once tokenized email-reply pattern (`newsletter-proof.js`, `content/email-approvals.js`), never for customer comms, money, or gate flips.
 15. **Extend the existing canonical mechanism (`docs/audits/admin-simplification/capabilities.md`).** Canonical paths: `computeChargeAmount` (`stripe-pricing.js`), `track-transitions.js`, `datetime-et.js` / `client/src/lib/timezone.js` (`date-arithmetic-home-ratchet.test.js`), `admin-auth.js`, `feature-flags.js` (`useFeatureFlag`), `feature-gates.js` (`GATE_*`), and IB `TOOLS` + `executeTool`.
@@ -62,8 +62,27 @@ Three interfaces:
 20. **When a complexity or file-size fence fires, delete a branch or case.** Never extract a one-use helper just to pass the count; name observable behavior in tests (`waves-test-audit` for sweeps). For any new test guarding money, billing, or SMS/customer comms, prove it fails on a local production break first before pushing (owner 2026-12-02).
 21. **New or changed admin notifications follow `docs/admin-notifications.md`.** Use `raiseAdminAlert` / `composeAdminAlert` (`admin-alert-compose.js`), never raw `notifyAdmin(` (`admin-alert-raw-callsite-ratchet.test.js`).
 22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
-23. **Spending money needs the owner's yes, every time** (per global rules — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
+23. **Spending money needs the owner's yes, every time** (see "Always ask Adam" below — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
 24. **AI code fences (owner 2026-12-06 "fence now"):** Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
+
+## Always ask Adam (every session, including phone and cloud)
+
+Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are written here (owner 2026-12-23 "share rules").
+
+- **Settle small things yourself.** If it costs nothing, touches only staff or our own tools, and can be undone, do it and say so in one line.
+- **One yes covers the whole job** (build, merge, switch on), except anything below that the yes did not name. If the result differs from the yes, ask only about the difference.
+- **Always Adam's decision, even partway through a job:**
+  - money or anything paid; prices and bills
+  - staff pay, hiring and new duties
+  - messages to customers or outsiders; customers' visits and records
+  - deleting data, or anything that cannot be undone
+  - logins and access
+  - new public pages or routes, ads, reviews and social posts
+  - law, license, safety and chemical rates
+  - a new look Adam has not seen (a small change made of parts our screens already have is not new)
+  - facts only Adam knows; Adam's standing rules and what agents may do
+- If one of these waits on Adam, say so and finish the rest.
+- **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. GitHub shows the result as the `ready to merge` check, whose text says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
 
 ## Admin UI & Design Systems
 

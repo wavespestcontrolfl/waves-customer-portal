@@ -3,7 +3,6 @@ import { normalizeTableColumns } from "../../lib/adminTableViewStorage";
 export const CUSTOMER_TABLE_COLUMNS = [
   { id: "customer", label: "Customer", required: true },
   { id: "property", label: "Property" },
-  { id: "tier", label: "WaveGuard Tier" },
   { id: "nextService", label: "Next service" },
   { id: "attention", label: "Attention" },
   { id: "actions", label: "Actions", required: true },

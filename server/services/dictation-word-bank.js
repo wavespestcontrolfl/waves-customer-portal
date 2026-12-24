@@ -178,7 +178,8 @@ function addCatalogRowTerms(entryMap, row, aliases) {
     recordEntry(entryMap, name, { source: 'product_catalog', domain: dom, priority: 3, structured: true });
   }
   if (!row.active_ingredient) return;
-  for (const ing of String(row.active_ingredient).split(/[,/+]/)) {
+  // Spoken without its strength: "indoxacarb", never "Indoxacarb 0.6%".
+  for (const ing of String(row.active_ingredient).replace(/\s*\d+(?:\.\d+)?\s*%/g, '').split(/[,/+]/)) {
     recordEntry(entryMap, ing, { source: 'product_catalog', domain: 'chemical', priority: 3, structured: true });
   }
 }

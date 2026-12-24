@@ -57,46 +57,26 @@ const dayKey = (v) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 };
 
-// ── weed card ───────────────────────────────────────────────────────────────
-// The value is how clear the lawn is of weeds (Strong = few weeds), so "Weed Pressure: Strong"
-// read as strong weeds. Owner 2026-10-24: one name for this score everywhere, "Weed control"
-// (the tech screen's name). lawn-visual-diagnosis now builds the card with that name, so this
-// stays as the gate-on pin.
-const WEED_CARD_LABEL = 'Weed control';
-
-function fixWeedLabel(v2) {
-  const card = (v2.diagnosis || []).find((c) => c && c.key === 'weed_pressure');
-  if (card) card.label = WEED_CARD_LABEL;
-}
-
 // ── seasonal color lines ────────────────────────────────────────────────────
 // The cool-season notes talk about color and growth easing off.
 const COOL_SEASON_NOTE_SEASONS = new Set(['shoulder', 'dormant']);
 
-// The rule's inputs: this visit's month, its overall score and the prior visit's (the latest
-// earlier trend row with a score). `allowed(base)` also compares against a base visit's score.
-function colorLineRule(lawnAssessment) {
+// Internal use of the saved scores: did color ease off since the prior visit? Nothing is printed from them.
+function seasonalLineAllowed(lawnAssessment) {
   const visitDay = dayKey(lawnAssessment.assessmentDate);
   const month = visitDay ? dateOnlyToNoonUtc(visitDay).getUTCMonth() + 1 : null;
   const current = num(lawnAssessment.scores && lawnAssessment.scores.overallScore);
   const earlier = (Array.isArray(lawnAssessment.trend) ? lawnAssessment.trend : [])
     .filter((r) => visitDay && dayKey(r.date) && dayKey(r.date) < visitDay && num(r.overallScore) !== null);
   const priorScore = earlier.length ? num(earlier[earlier.length - 1].overallScore) : null;
-  return {
-    currentOnly: seasonalColorLineAllowed({ month, currentScore: current, priorScore }),
-    allowed: (baseScore) => seasonalColorLineAllowed({ month, currentScore: current, priorScore, baseScore: num(baseScore) }),
-  };
+  return seasonalColorLineAllowed({ month, currentScore: current, priorScore });
 }
 
 function fixSeasonalLines(v2, lawnAssessment) {
-  const rule = colorLineRule(lawnAssessment);
   const trend = Array.isArray(lawnAssessment.trend) ? lawnAssessment.trend : [];
   const season = (lawnAssessment.scores && lawnAssessment.scores.season) || (trend[0] && trend[0].season) || null;
   const { snapshot } = v2;
-  if (snapshot && snapshot.seasonalNoteSource !== 'program' && COOL_SEASON_NOTE_SEASONS.has(season) && !rule.currentOnly) snapshot.seasonalNote = null;
-  const before = lawnAssessment.beforeAfter && lawnAssessment.beforeAfter.before;
-  if (v2.progressionNote && !rule.allowed(before && before.overallScore)) v2.progressionNote = null;
-  if (v2.trends && v2.trends.seasonalNote && !rule.allowed(trend[0] && trend[0].overallScore)) delete v2.trends.seasonalNote;
+  if (snapshot && snapshot.seasonalNoteSource !== 'program' && COOL_SEASON_NOTE_SEASONS.has(season) && !seasonalLineAllowed(lawnAssessment)) snapshot.seasonalNote = null;
 }
 
 // ── stale charts ────────────────────────────────────────────────────────────
@@ -168,7 +148,6 @@ function fixWaterTargetNote(v2, lawnAssessment) {
  */
 function applyLawnCopyFixes(v2, ctx) {
   const { lawnAssessment } = ctx;
-  fixWeedLabel(v2);
   if (v2.snapshot && v2.snapshot.treatmentSummary) v2.snapshot.treatmentSummary = buildCategoryTreatmentSummary(v2.treatment);
   fixSeasonalLines(v2, lawnAssessment);
   fixStaleCharts(v2, lawnAssessment, ctx);
@@ -183,6 +162,5 @@ module.exports = {
   lawnTreatmentNarrative,
   applyLawnCopyFixes,
   WATER_TARGET_NOTES,
-  WEED_CARD_LABEL,
   STALE_CHART_DAYS,
 };

@@ -41,9 +41,9 @@ const { acquireScheduledInvoiceMintLock } = require('../services/scheduled-invoi
 const { createScheduledService } = require('../services/booking/create-scheduled-service');
 const { closeAssessment } = require('../services/assessment-estimate-closeout');
 const { notifyAdmin } = require('../services/notification-service');
-jest.mock('../services/tech-notify', () => ({ sendTechNotification: jest.fn().mockResolvedValue(true) }));
+jest.mock('../services/tech-notify', () => ({ sendTechNotification: jest.fn().mockResolvedValue(true), pushFieldTechnician: jest.fn() }));
 jest.mock('../services/package-followup-booking', () => ({ ensurePackageFollowUpVisit: jest.fn().mockResolvedValue(null) }));
-const { sendTechNotification } = require('../services/tech-notify');
+const { sendTechNotification, pushFieldTechnician } = require('../services/tech-notify');
 const { ensurePackageFollowUpVisit } = require('../services/package-followup-booking');
 
 const svc = require('../services/onsite-assessment-treat-today');
@@ -451,9 +451,10 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
       expect.objectContaining({
         type: 'onsite_assessment_visit1',
         message: expect.stringContaining('Jordan E.'),
-        payload: expect.objectContaining({ visitId: 'visit-fresh-v1', assessmentId: 'visit-assess-1', assessmentClosed: true }),
+        payload: expect.objectContaining({ visit_id: 'visit-fresh-v1', customer_name: 'Jordan E.', assessmentId: 'visit-assess-1', assessmentClosed: true }),
       }),
     );
+    expect(pushFieldTechnician).toHaveBeenCalledWith('tech-1', expect.objectContaining({ title: 'Jordan E. approved Treat today' }));
     expect(notifyAdmin).not.toHaveBeenCalled();
 
     // If closeAssessment refuses, raise an actionable office alert so two visits never linger unnoticed

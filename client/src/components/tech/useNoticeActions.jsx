@@ -11,6 +11,8 @@ import { confirmEnRouteWithOpenOnSiteStop } from '../schedule/DispatchStagedHold
 import RainOutSheet from '../schedule/RainOutSheet';
 import { appointmentUrl, canMarkEnRoute, canRescheduleVisit, finishVisitUrl, scheduleDayUrl } from '../schedule/visitActions';
 
+const CLOCK_PAGES = new Set(['/admin/today', '/admin/schedule', '/admin/dispatch']);
+
 const readDay = (request, date) => request(`/admin/schedule?date=${encodeURIComponent(date)}`);
 const inDay = (day, id) => (day?.services || []).find((s) => String(s.id) === String(id)) || null;
 
@@ -75,12 +77,14 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
 
   const go = (key, label, url) => ({ key, label, run: () => navigate(url) });
   const actions = {
-    open: (visit) => visit && go('open', 'Open visit', appointmentUrl(visit.id, visit.date)),
+    open: (visit) => visit && go('open', 'Open', appointmentUrl(visit.id, visit.date)),
     finish: (visit) => visit && visit.status !== 'completed' && go('finish', 'Finish', finishVisitUrl(visit.id, visit.date)),
-    messages: () => go('messages', 'Open messages', '/admin/communications'),
-    scoreboard: () => go('scoreboard', 'View scoreboard', '/admin/dispatch?tab=scoreboard'),
-    clock: () => window.location.pathname !== '/admin/today' && go('clock', 'Open time clock', '/admin/today'),
-    day: (date) => ({ key: 'day', label: 'See schedule', run: () => {
+    closeOut: (visit, minutes) => visit && go('close-out', 'Close out', finishVisitUrl(visit.id, visit.date, minutes)),
+    messages: () => go('messages', 'Messages', '/admin/communications'),
+    scoreboard: () => go('scoreboard', 'Scoreboard', '/admin/dispatch?tab=scoreboard'),
+    // Today and Schedule show the clock themselves.
+    clock: () => !CLOCK_PAGES.has(window.location.pathname) && go('clock', 'Clock', '/admin/dispatch?tab=schedule'),
+    day: (date) => ({ key: 'day', label: 'Schedule', run: () => {
       navigate(scheduleDayUrl(date || etDateString()));
       // The alerts sit above the schedule, which may already show that day.
       document.querySelector('[aria-label="Schedule content"]')?.scrollIntoView?.({ behavior: 'smooth' });
@@ -97,7 +101,7 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
       return call.canCall && { key: 'call', label: 'Call', disabled: call.busy, run: call.onCall };
     },
     quickMove: (visit, reason, onMoved) => visit && canRescheduleVisit(visit) && visit.status !== 'on_site' && {
-      key: 'move', label: 'Quick Move', run: () => (onQuickMove
+      key: 'move', label: 'Move', run: () => (onQuickMove
         ? onQuickMove(visit, reason)
         : setMove({ service: { id: visit.id, customerName: visit.customerName }, reason, onMoved })),
     },

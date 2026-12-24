@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Phone, MessageSquare, X } from "lucide-react";
@@ -631,23 +632,6 @@ function Tag({ type, children }) {
           : "neutral";
   return <Badge tone={tone}>{children}</Badge>;
 }
-function Btn({ variant = "ghost", onClick, disabled, children }) {
-  const sharedVariant =
-    variant === "success"
-      ? "primary"
-      : variant === "danger"
-        ? "danger"
-        : variant === "warn"
-          ? "secondary"
-          : variant === "primary"
-            ? "primary"
-            : "secondary";
-  return (
-    <Button onClick={onClick} disabled={disabled} variant={sharedVariant}>
-      {children}
-    </Button>
-  );
-}
 const SENTIMENT_TAGS = {
   happy: "grn",
   issue: "red",
@@ -1084,7 +1068,7 @@ export default function ReviewVelocityEngine() {
         <Card className="p-[14px] text-ui-body text-alert-fg mb-[14px] flex justify-between items-center">
           {" "}
           <span>Couldn't load candidates: {loadError}</span>{" "}
-          <Btn onClick={loadCandidates}>Retry</Btn>{" "}
+          <Button onClick={loadCandidates}>Retry</Button>{" "}
         </Card>
       )}
       {/* Pages */}
@@ -1292,7 +1276,7 @@ function Dashboard({
             Outreach numbers could not be loaded: {analyticsError}.
             {analytics ? " Showing the last numbers loaded." : ""}
           </span>
-          <Btn onClick={onRetryAnalytics}>Retry</Btn>
+          <Button onClick={onRetryAnalytics}>Retry</Button>
         </Card>
       )}
       {/* KPIs */}
@@ -1463,12 +1447,12 @@ function Dashboard({
                 className="cursor-pointer p-[14px] sm:p-[18px]"
               >
                 {" "}
-                <div className="mb-[10px] flex items-start justify-between sm:mb-[14px]">
+                <div className="mb-[10px] flex flex-wrap items-start justify-between gap-x-2 sm:mb-[14px]">
                   {" "}
                   <div className="text-ui-body font-medium">
                     {loc.name}
                   </div>{" "}
-                  <Tag type="acc">{locCusts.length} customers</Tag>{" "}
+                  <Tag type="acc">{locCusts.length} {locCusts.length === 1 ? "customer" : "customers"}</Tag>{" "}
                 </div>
                 {/* Stat strip — 2×2 on phones, 4-col single row on desktop so each
                     number gets more horizontal space and reads cleanly at a glance. */}
@@ -1622,12 +1606,12 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
         </p>
       </DialogBody>
       <DialogFooter>
-        <Btn onClick={onCancel} disabled={busy}>
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
           Cancel
-        </Btn>
-        <Btn variant="success" onClick={onConfirm} disabled={busy}>
+        </Button>
+        <Button variant="primary" onClick={onConfirm} disabled={busy}>
           {busy ? "Sending…" : "Send SMS"}
-        </Btn>
+        </Button>
       </DialogFooter>
     </Dialog>
   );
@@ -1762,11 +1746,10 @@ function Pipeline({
           <span className="text-ui-body font-medium text-zinc-900">
             {selectedIds.size} selected
           </span>{" "}
-          <div className="w-[1px] h-[20px] bg-[var(--border-strong)]" />{" "}
-          <Btn variant="primary" onClick={() => setBatchModal(true)}>
+          <Button variant="primary" onClick={() => setBatchModal(true)}>
             Batch Send
-          </Btn>{" "}
-          <Btn onClick={() => setSelectedIds(new Set())}>Clear</Btn>{" "}
+          </Button>{" "}
+          <Button variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button>{" "}
         </Card>
       )}
       {/* Table */}
@@ -2003,7 +1986,7 @@ function ActivityLogPage({ activityLog, error, onRetry }) {
       {error && (
         <Card className="mb-[14px] flex items-center justify-between gap-3 p-[14px] text-ui-body text-alert-fg">
           <span>{error}</span>
-          <Btn onClick={onRetry}>Retry</Btn>
+          <Button onClick={onRetry}>Retry</Button>
         </Card>
       )}
       <ActivityList log={activityLog} max={100} />{" "}
@@ -2182,8 +2165,7 @@ function CustomerDrawer({
         <Button
           onClick={onClose}
           disabled={sending || seqStarting}
-          variant="primary"
-          className="text-[18px]"
+          variant="ghost"
           aria-label="Close outreach details"
         >
           <X size={18} />
@@ -2203,7 +2185,7 @@ function CustomerDrawer({
               aria-label="Review readiness score"
             />{" "}
           </div>{" "}
-          <div className="grid grid-cols-2 gap-1 text-ui-body">
+          <div className="grid gap-x-6 gap-y-1 text-ui-body sm:grid-cols-2">
             {[
               {
                 l: "Sentiment",
@@ -2341,10 +2323,10 @@ function CustomerDrawer({
                 Private check-in — bypasses the review ask cap/cooldown.
               </div>
             )}
-            <div className="flex gap-[6px] mt-[8px] flex-wrap">
+            <div className="flex gap-[6px] mt-[8px] u-mobile-slider">
               {" "}
-              <Btn
-                variant="success"
+              <Button
+                variant="primary"
                 onClick={sendSms}
                 disabled={sending || !canSendSelected}
               >
@@ -2353,8 +2335,8 @@ function CustomerDrawer({
                   : selectedIsNoLink
                     ? "Send Check-In"
                     : "Send Review Request"}
-              </Btn>{" "}
-              <Btn
+              </Button>{" "}
+              <Button
                 variant="primary"
                 disabled={!c.phone}
                 onClick={async () => {
@@ -2383,25 +2365,25 @@ function CustomerDrawer({
                 }}
               >
                 Call
-              </Btn>{" "}
+              </Button>{" "}
               {c.sequence ? (
-                <Btn disabled>
+                <Button variant="ghost" disabled>
                   In cadence ({c.seqStep}/{c.seqTotal})
-                </Btn>
-              ) : null}{" "}
-              {c.sequence ? (
-                <div className="text-ui-body text-zinc-900 mt-[6px]">
-                  {decisionLine(c.sequence, sequencesEnabled)}
-                </div>
+                </Button>
               ) : sequencesEnabled ? (
-                <Btn
+                <Button
                   onClick={startSequence}
                   disabled={seqStarting || !c.cadenceable}
                 >
                   {seqStarting ? "Starting…" : "Start Cadence"}
-                </Btn>
+                </Button>
               ) : null}{" "}
             </div>{" "}
+            {c.sequence && (
+              <div className="text-ui-body text-zinc-900 mt-[6px]">
+                {decisionLine(c.sequence, sequencesEnabled)}
+              </div>
+            )}
           </Card>{" "}
         </DrawerSection>{" "}
       </SheetBody>{" "}
@@ -2510,16 +2492,16 @@ function BatchModal({
         )}
         <DialogFooter>
           {" "}
-          <Btn onClick={onClose} disabled={sending}>
+          <Button variant="ghost" onClick={onClose} disabled={sending}>
             Cancel
-          </Btn>{" "}
-          <Btn
-            variant="success"
+          </Button>{" "}
+          <Button
+            variant="primary"
             onClick={confirm}
             disabled={sending || eligibleTargets.length === 0}
           >
             {sending ? "Sending…" : "Confirm & Send"}
-          </Btn>{" "}
+          </Button>{" "}
         </DialogFooter>
       </DialogBody>
     </Dialog>

@@ -1,0 +1,3 @@
+[
+  {"id":"3e119ddd80278268eb1ccaea","module":"shared admin","ui":{"file":"client/src/components/schedule/CartParts.jsx","line":121,"handler":"buyAt"},"operation":{"method":"POST","endpoint":"/admin/inventory/order-cart/buy","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"KwbgoQnLu8jc7aH_rWzXEGM9dkEw0n3F9ntkBWyBNxk","evidence":["client/src/components/schedule/OrderCart.test.jsx","server/tests/cart-quote.db.test.js"],"exception":{"review":"Buy in the office's cart (owner 2026-12-23): traced to server/services/procurement/tech-cart.js buyQuote; admin-only.","reason":"The office's tap on Buy at the store's own total, which spends money. Spending stays a person's tap; not offered to the assistant."}}
+]

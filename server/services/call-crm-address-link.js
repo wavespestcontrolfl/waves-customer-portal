@@ -232,13 +232,18 @@ function hasPendingCrmAddressContactOnly(row, canonKey) {
   return autoLinkedContactsOf(parseJsonObject(row.service_preferences)).some((e) => e.source === AUTO_LINK_SOURCE && phoneIdentityKey(e.phone_key || e.phone) === canonKey);
 }
 const rowOwnsCanonKey = (row, canonKey) => KNOWN_CALLER_PHONE_COLS.some((c) => phoneIdentityKey(row[c]) === canonKey) || autoLinkedContactsOf(parseJsonObject(row.service_preferences)).some((e) => phoneIdentityKey(e.phone_key || e.phone) === canonKey);
-async function inspectExistingPhoneOwnership(conn, callerAni) {
-  const canonKey = phoneIdentityKey(callerAni);
-  const forms = phoneMatchDigits(callerAni);
-  if (!canonKey || !forms.length) return { phoneOwnedElsewhere: false, alreadyHeldCustomerId: null };
+// Every live customer (up to five) who has this number in any way, one still waiting to be confirmed included.
+async function phoneOwners(conn, phone) {
+  const canonKey = phoneIdentityKey(phone);
+  const forms = phoneMatchDigits(phone);
+  if (!canonKey || !forms.length) return [];
   const colFrag = KNOWN_CALLER_PHONE_COLS.map((c) => `regexp_replace(COALESCE(${c}, ''), '[^0-9]', '', 'g') = ANY(?::text[])`).join(' OR ');
   const rows = await conn('customers').whereNull('deleted_at').whereRaw(`(${colFrag} OR ${AUTO_LINK_PHONE_SQL})`, [...KNOWN_CALLER_PHONE_COLS.map(() => forms), forms]).select('id', 'service_preferences', ...KNOWN_CALLER_PHONE_COLS).limit(5);
-  const owners = (rows || []).filter((r) => rowOwnsCanonKey(r, canonKey));
+  return (rows || []).filter((r) => rowOwnsCanonKey(r, canonKey));
+}
+async function inspectExistingPhoneOwnership(conn, callerAni) {
+  const canonKey = phoneIdentityKey(callerAni);
+  const owners = await phoneOwners(conn, callerAni);
   if (!owners.length) return { phoneOwnedElsewhere: false, alreadyHeldCustomerId: null };
   if (owners.length === 1 && hasPendingCrmAddressContactOnly(owners[0], canonKey)) return { phoneOwnedElsewhere: false, alreadyHeldCustomerId: String(owners[0].id) };
   return { phoneOwnedElsewhere: true, alreadyHeldCustomerId: null };
@@ -261,9 +266,11 @@ function resolveBookingGateForPending(pending, { v2SmsBlocked, v2EmailBlocked, g
   const fallbackReason = isOutbound ? 'outbound_call' : (genericBookingUnbookable ? 'generic_service_fallback_unavailable' : serviceResolution.reason);
   return { v2SmsBlocked: pending || v2SmsBlocked, v2EmailBlocked: pending || v2EmailBlocked, canCreate: !genericBookingUnbookable && !held && (inboundCanCreate || outboundCanCreate), mayPickFlexTime: !genericBookingUnbookable && !pending && (inboundCanCreate || outboundCanCreate), skippedReason: held ? 'pending_crm_address_link' : fallbackReason };
 }
-function resolvePendingCrmLinkState({ call, customerId, linkedThisPass = false, callerPhoneUnverified = false, callSecondaryContacts = [], bookingAllowed = false }) {
-  const pending = isCallLinkedByCrmAddress(call, customerId, linkedThisPass);
-  return { pending, verifiedCustomerId: pending ? null : customerId, callerPhoneUnverified: pending ? true : Boolean(callerPhoneUnverified), callSecondaryContacts: pending ? [] : callSecondaryContacts, verifiedOnly: (fn) => (pending ? null : fn()), verifiedProcToken: (token) => (pending ? null : token), applyCommsHold: (sms, email) => (pending ? { v2SmsBlocked: true, v2EmailBlocked: true } : { v2SmsBlocked: sms, v2EmailBlocked: email }), resolveBookingGate: (args) => resolveBookingGateForPending(pending, args, bookingAllowed), shouldFileSkippedBookingCard: () => pending, mayMoveVisit: (makeup) => !pending && makeup.action === 'apply' };
+// `secondPhone`: a link by a staff-saved second phone (call-second-phone.js) is held the same way.
+function resolvePendingCrmLinkState({ call, customerId, linkedThisPass = false, secondPhone = {}, callerPhoneUnverified = false, callSecondaryContacts = [], bookingAllowed = false }) {
+  const pending = secondPhone.held || isCallLinkedByCrmAddress(call, customerId, linkedThisPass);
+  const mayBook = secondPhone.mayBook || bookingAllowed;
+  return { pending, secondPhone, verifiedCustomerId: pending ? null : customerId, callerPhoneUnverified: pending ? true : Boolean(callerPhoneUnverified), callSecondaryContacts: pending ? [] : callSecondaryContacts, verifiedOnly: (fn) => (pending ? null : fn()), verifiedProcToken: (token) => (pending ? null : token), applyCommsHold: (sms, email) => (pending ? { v2SmsBlocked: true, v2EmailBlocked: true } : { v2SmsBlocked: sms, v2EmailBlocked: email }), resolveBookingGate: (args) => resolveBookingGateForPending(pending, args, mayBook), shouldFileSkippedBookingCard: () => pending, mayMoveVisit: (makeup) => !pending && makeup.action === 'apply' };
 }
 function buildPendingCallContactPrefs(rawPrefs, { e164, key, extracted, decision, callId }) {
   const prefs = { ...parseJsonObject(rawPrefs) };
@@ -362,6 +369,6 @@ async function executeCallCrmAddressLink(ctx) {
 }
 
 module.exports = {
-  AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, currentCrmLinkDecision, lockCallStillLinked, numberStateOn, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, inspectExistingPhoneOwnership, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
+  AGENT_ROLES, AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, currentCrmLinkDecision, lockCallStillLinked, phoneOwners, numberStateOn, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, inspectExistingPhoneOwnership, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
   _test: { EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES, corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly, scrubAddressAndAgentSpeech, buildPendingCallContactPrefs },
 };

@@ -11,7 +11,8 @@ vi.mock('./ScheduleSaveNotice', async (importOriginal) => ({
   showScheduleSaveNotice: () => {},
 }));
 
-vi.mock('../../hooks/useStaffRole', () => ({
+vi.mock('../../hooks/useStaffRole', async (importOriginal) => ({
+  ...(await importOriginal()),
   useIsStaffAdmin: () => true,
 }));
 

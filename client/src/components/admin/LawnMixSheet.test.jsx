@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import React from "react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { amountText, coversText, spotText } from "../../lib/lawn-doses";
+import { visitProtocolForAsk } from "../../lib/visit-product-rates";
+import LawnMixSheet from "./LawnMixSheet";
+
+afterEach(cleanup);
+
+const dose = (extra) => ({ dry: false, sqft: 8800, waterGal: 17.6, rate: null, reason: null, required: [], notes: [], skip: null, ...extra });
+const MICROS = { id: "m", name: "Micros", verdict: "ok", planned: { amount: 52.8, unit: "fl oz" }, lawnDose: dose({ rate: { ratePer1000: 6, unit: "fl oz", galPer1000: 2 } }) };
+const BAG = { id: "b", name: "24-0-11", verdict: "ok", planned: { amount: 18.48, unit: "lb" }, spreader: { text: "Spreader: LESCO #5." }, lawnDose: dose({ dry: true, waterGal: null, required: ["Hold the application if a tropical storm or hurricane is forecast."] }) };
+const ARENA = { id: "a", name: "Arena 50 WDG", verdict: "ok", conditional: true, planOption: true, planned: null, lawnDose: dose({ sqft: null, waterGal: null, reason: "Chinch bugs at the edge", rate: { ratePer1000: 0.4, unit: "oz", galPer1000: 4 }, notes: ["Do not water this in."] }) };
+const cardWith = (products, extra = {}) => ({ enabled: true, serviceLine: "lawn", serviceId: "visit-1", products, protocol: { procedure: null, addons: [] }, planBlocks: [], ...extra });
+const show = (products, { pending, ...extra } = {}) => render(<LawnMixSheet colors={{}} card={cardWith(products, extra)} lawn={{ pending }}><p>Full cards</p></LawnMixSheet>);
+const amountBeside = (row, name) => row.getByText(name).closest("[data-line]").lastChild;
+const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
+
+describe("the lawn mix sheet", () => {
+  it("gives a sprayed product for this lawn, its water, and a full rig tank", () => {
+    show([MICROS]);
+    const spray = section("Spray the lawn");
+    expect(spray.getByText("8,800 sq ft")).toBeInTheDocument();
+    expect(spray.getByText("This lawn takes 17.6 gal of water.")).toBeInTheDocument();
+    expect(amountBeside(spray, "Micros")).toHaveTextContent("52 fl oz");
+    expect(spray.getByText("In a full 110 gal tank: 2 gal + 74 fl oz")).toBeInTheDocument();
+    expect(screen.queryByText("Full cards")).toBeNull();
+  });
+
+  it("splits a lawn past one tank into equal fills, never the whole amount in one", () => {
+    show([{ ...MICROS, planned: { amount: 600, unit: "fl oz" }, lawnDose: dose({ sqft: 100000, waterGal: 200 }) }]);
+    expect(screen.getByText("Fill 100 gal, 2 times. Same amounts each time.")).toBeInTheDocument();
+    expect(amountBeside(screen, "Micros")).toHaveTextContent("2 gal + 44 fl oz");
+    expect(screen.queryByText(/In a full/)).toBeNull();
+  });
+
+  it("keeps the part of a gallon a small lawn takes", () => {
+    show([{ ...MICROS, planned: { amount: 1.2, unit: "fl oz" }, lawnDose: dose({ sqft: 200, waterGal: 0.4 }) }]);
+    expect(screen.getByText("This lawn takes 0.4 gal of water.")).toBeInTheDocument();
+  });
+
+  it("does not put products sprayed at different volumes in one tank", () => {
+    show([MICROS, { ...MICROS, id: "d", name: "Dimension", lawnDose: dose({ waterGal: 8.8 }) }]);
+    expect(screen.getAllByRole("heading", { name: "Spray the lawn" })).toHaveLength(2);
+  });
+
+  it("gives a granular in pounds with its spreader setting and what must be true first", () => {
+    show([BAG]);
+    const spread = section("Spread");
+    expect(amountBeside(spread, "24-0-11")).toHaveTextContent("18.4 lb");
+    expect(spread.getByText("Spreader: LESCO #5.")).toBeInTheDocument();
+    expect(spread.getByRole("alert")).toHaveTextContent("tropical storm");
+  });
+
+  it("says under a spot product how much of its year is used, in red once a warning comes with it", () => {
+    const yearUse = (text, alert = null) => ({ text, alert, details: [] });
+    show([MICROS, { ...ARENA, yearUse: yearUse("1 of 2 used this year") }, { ...ARENA, id: "c", name: "Certainty", yearUse: yearUse("2 of 2 used", "Yearly limit reached.") }]);
+    const spots = section("Only if you see it");
+    expect(spots.getByText("1 of 2 used this year")).not.toHaveAttribute("role");
+    expect(spots.getByRole("alert")).toHaveTextContent("2 of 2 used. Yearly limit reached.");
+    // A warning, never a block: the amount stays.
+    expect(amountBeside(spots, "Certainty")).toHaveTextContent(/oz|g/);
+  });
+
+  it("says a limit that could not be read, and nothing for a product with no yearly limit", () => {
+    show([MICROS, { ...ARENA, yearUse: { text: null, alert: "Yearly limit could not be checked.", details: [] } }, { ...ARENA, id: "n", name: "No limit" }]);
+    expect(screen.getAllByRole("alert").map((el) => el.textContent)).toEqual(["Yearly limit could not be checked."]);
+  });
+
+  it("gives a spot product its rate for the picked backpack", () => {
+    show([MICROS, ARENA]);
+    const spots = section("Only if you see it");
+    expect(spots.getByText("Chinch bugs at the edge")).toBeInTheDocument();
+    expect(amountBeside(spots, "Arena 50 WDG")).toHaveTextContent(new RegExp(`^${spotText(ARENA.lawnDose, 4).replace(" in 4 gal", "")}$`));
+    expect(spots.getByText("Amount in 4 gal")).toBeInTheDocument();
+    expect(spots.getByText("4 gal covers 1,000 sq ft")).toBeInTheDocument();
+    fireEvent.click(spots.getByRole("button", { name: "1 gal" }));
+    expect(spots.getByText("1 gal covers 250 sq ft")).toBeInTheDocument();
+    expect(amountBeside(spots, "Arena 50 WDG")).toHaveTextContent(spotText(ARENA.lawnDose, 1, { bare: true }));
+    expect(spots.getByText("Do not water this in.")).toBeInTheDocument();
+  });
+
+  it("puts products the program mixes together in one row, and others in their own", () => {
+    const spot = (id, name, notes, conditions) => ({ ...ARENA, id, name, lawnDose: { ...ARENA.lawnDose, reason: "Weed spots", notes, conditions } });
+    show([spot("n", "Surfactant", ["Tank mix with Celsius WG."]), spot("c", "Celsius WG", [], ["Watered turf only"]), spot("v", "Velista", [])]);
+    const mix = within(screen.getAllByText("Weed spots")[0].parentElement);
+    expect(mix.getByText("One mix in 4 gal")).toBeInTheDocument();
+    expect(mix.getByText("Celsius WG")).toBeInTheDocument();
+    expect(mix.getByText("Surfactant")).toBeInTheDocument();
+    expect(mix.getByText("Watered turf only")).toBeInTheDocument();
+    expect(mix.queryByText("Velista")).toBeNull();
+    expect(screen.queryByText(/Tank mix with/)).toBeNull();
+  });
+
+  it("leaves out a spot product for another grass, unless its line names this one too", () => {
+    const rust = { ...ARENA, id: "r", name: "Gravex 20 EW", line: "rust on zoysia", lawnDose: { ...ARENA.lawnDose, reason: "Rust on zoysia" } };
+    show([rust, { ...rust, id: "v", name: "Velista", line: "rust on zoysia; leaf spot on bermuda" }], { lawnGrass: { grassType: "bermuda" } });
+    expect(screen.queryByText("Gravex 20 EW")).toBeNull();
+    expect(screen.getByText("Velista")).toBeInTheDocument();
+    cleanup();
+    const otherUses = { ...ARENA.lawnDose, conditions: ["Water in within 4 hours", "Rust on zoysia, 0.3 oz per 1,000 sq ft"] };
+    show([{ ...ARENA, lawnDose: otherUses }], { lawnGrass: { grassType: "st_augustine" } });
+    expect(screen.getByText("Water in within 4 hours")).toBeInTheDocument();
+    expect(screen.queryByText(/Rust on zoysia/)).toBeNull();
+    cleanup();
+    show([rust], { lawnGrass: { grassType: "mixed" } });
+    expect(screen.getByText("Gravex 20 EW")).toBeInTheDocument();
+  });
+
+  it("says a held product is off today, and a scout visit has nothing for the whole lawn", () => {
+    show([{ ...BAG, planned: null, lawnDose: dose({ dry: true, skip: "An application limit is reached." }) }]);
+    expect(section("Skip today").getByText("An application limit is reached.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Spread" })).toBeNull();
+    cleanup();
+    show([ARENA]);
+    expect(screen.getByText("Nothing today. Look the lawn over and treat spots only.")).toBeInTheDocument();
+    cleanup();
+    show([ARENA], { planBlocks: [{ code: "missing_turf_profile", message: "No profile" }] });
+    expect(screen.queryByText(/Nothing today/)).toBeNull();
+  });
+
+  it("shows no amount while a tick is re-read, and leaves other visits' cards as they were", () => {
+    show([MICROS], { pending: true });
+    expect(screen.getByRole("status")).toHaveTextContent("Checking the amounts");
+    expect(screen.queryByText("Micros")).toBeNull();
+    cleanup();
+    show([{ id: "x", name: "Pest product" }]);
+    expect(screen.getByText("Full cards")).toBeInTheDocument();
+  });
+
+  it("sends Waves AI the same water and spot rates", () => {
+    const [micros, arena] = visitProtocolForAsk(cardWith([MICROS, ARENA])).products;
+    expect(micros).toMatchObject({ lawn_sqft: 8800, water_gal: 17.6 });
+    expect(arena).toMatchObject({ for: "Chinch bugs at the edge", spot_coverage: "1 gal covers 250 sq ft", spot_rate: [spotText(ARENA.lawnDose, 1), spotText(ARENA.lawnDose, 4)] });
+  });
+
+  it("never rounds over the plan, and reads a surfactant as its share of the tank", () => {
+    expect(amountText({ amount: 0.129, unit: "lb" })).toBe("0.12 lb");
+    expect(amountText({ amount: 256, unit: "fl oz" })).toBe("2 gal");
+    expect(spotText({ rate: { percent: 0.25 } }, 4)).toBe("1.28 fl oz in 4 gal");
+    expect(coversText({ rate: { ratePer1000: 0.085, unit: "oz", galPer1000: 2 } }, 4)).toBe("4 gal covers 2,000 sq ft");
+    expect(coversText({ dry: true, rate: { ratePer1000: 3, unit: "lb" } }, 4)).toBeNull();
+    expect(spotText({ dry: true, rate: { ratePer1000: 3, unit: "lb" } }, 4)).toBe("3 lb per 1,000 sq ft");
+  });
+});

@@ -84,9 +84,9 @@ jest.mock('../routes/admin-contracts', () => ({
   unsignableContractReason: jest.fn(async () => null),
   shareLinkWritableStatuses: (c) => (c?.contract_type === 'document_template' ? ['draft', 'sent', 'viewed', 'expired'] : ['draft', 'sent', 'viewed']),
 }));
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn(async (_s3, cmd) => `https://cdn/${cmd.input.Key}`) }));
 jest.mock('../services/sms-media', () => ({
-  mediaFromOutboundAttachments: jest.fn(() => []),
-  resolveVerifiedOutboundAttachments: jest.fn(async () => ({ media: [], mediaUrls: [] })),
+  ...jest.requireActual('../services/sms-media'),
   signMediaForClient: jest.fn(async (media) => media),
 }));
 jest.mock('../services/twilio-failure-alerts', () => ({
@@ -216,7 +216,14 @@ const communicationsRouter = require('../routes/admin-communications');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { hasActiveAutoSendClaim } = require('../services/sms-auto-send');
 const suggestMode = require('../services/sms-suggest-mode');
-const smsMedia = require('../services/sms-media');
+const config = require('../config');
+config.jwt = { ...config.jwt, secret: 'test-jwt-secret' };
+config.s3 = { ...config.s3, bucket: 'test-bucket' };
+const { createAttachmentToken } = require('../services/sms-media');
+const photo = (name, size) => {
+  const file = { key: `sms-attachments/${name}`, size, mimeType: 'image/jpeg' };
+  return { ...file, attachmentToken: createAttachmentToken(file) };
+};
 
 function makeQueryBuilder(rows = []) {
   const calls = { limit: [], offset: [] };
@@ -442,6 +449,30 @@ describe('admin communications SMS route', () => {
       expect(policy.fallback).toBe(MODELS.TEXT_POLICIES.customerCopy.fallback);
       expect(payload).toMatchObject({ jsonMode: false, maxTokens: 500 });
     } finally {
+      dispatchSpy.mockRestore();
+    }
+  });
+
+  // Owner 2026-12-23: the on-site contact's text box has Rewrite for a technician too.
+  test.each([
+    ['of a visit in their scope', { target: 'onsite', to: '+15551234567' }, 200],
+    ['of a visit that is not theirs', { status: 403, error: 'Not assigned to this visit' }, 404],
+  ])('a technician rewrites a text to the on-site contact %s', async (_label, target, status) => {
+    const visitTarget = jest.spyOn(require('../services/tech-line-texts'), 'visitTarget').mockResolvedValue(target);
+    const dispatchSpy = jest.spyOn(require('../services/llm/call'), 'dispatchWithFallback').mockResolvedValue({ ok: true, text: 'We are on our way.' });
+    try {
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/communications/rewrite-sms`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: 'omw', onSiteVisitId: 'visit-1' }),
+        });
+        expect(res.status).toBe(status);
+      });
+      expect(visitTarget).toHaveBeenCalledWith(expect.objectContaining({ techRole: 'technician' }), 'visit-1', 'onsite');
+      expect(dispatchSpy).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    } finally {
+      visitTarget.mockRestore();
       dispatchSpy.mockRestore();
     }
   });
@@ -787,9 +818,9 @@ describe('admin communications SMS route', () => {
     }
     const stamps = [];
     beforeEach(() => { stamps.length = 0; });
-    const send = (baseUrl, extra = { customerId: 'cust-A' }) => fetch(`${baseUrl}/admin/communications/sms`, {
+    const send = (baseUrl, extra = { customerId: 'cust-A' }, login = 'admin') => fetch(`${baseUrl}/admin/communications/sms`, {
       method: 'POST',
-      headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${login}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ to: '+15551234567', body: SECURE_BODY, messageType: 'manual', ...extra }),
     });
 
@@ -858,10 +889,37 @@ describe('admin communications SMS route', () => {
         expect(claim.sent).toBe(0); // claimed before dispatch
         // The canonical funnel was re-run at the send, then the service's own finalizer marked the request.
         const { requestCardForAppointment, markCardLinkSendOutcome } = require('../services/appointment-card-request');
-        expect(requestCardForAppointment).toHaveBeenCalledWith({ scheduledServiceId: 'v-77', trigger: 'admin', delivery: 'inline' });
+        expect(requestCardForAppointment).toHaveBeenCalledWith({ scheduledServiceId: 'v-77', trigger: 'admin', delivery: 'inline', skipAutoSecure: false });
         expect(markCardLinkSendOutcome).toHaveBeenCalledWith('v-77', claim.payload.card_link_sent_at);
         expect(stamps.filter((s) => s.table === 'scheduled_services')).toHaveLength(1); // never released
       });
+    });
+
+    test('a technician sending a card request never uses a card saved since they inserted it', async () => {
+      const gates = require('../config/feature-gates');
+      gates.techQuickLinkTextsLive = () => true;
+      const { requestCardForAppointment } = require('../services/appointment-card-request');
+      requestCardForAppointment.mockClear();
+      requestCardForAppointment.mockResolvedValueOnce({ requested: false, action: 'skipped', reason: 'saved_card_on_file' });
+      wireCardDb();
+      // The technician's own-route check chains more builder methods than the card reads do.
+      const wired = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        const chain = new Proxy(wired(table), { get: (target, key) => (key in target || key === 'then' ? target[key] : () => chain) });
+        return chain;
+      });
+      try {
+        await withServer(async (baseUrl) => {
+          const res = await send(baseUrl, { customerId: 'cust-A' }, 'tech');
+          expect((await res.json()).error).toMatch(/already has a saved card.*remove the card request link/);
+          expect(res.status).toBe(409);
+        });
+      } finally {
+        delete gates.techQuickLinkTextsLive;
+      }
+      expect(requestCardForAppointment).toHaveBeenCalledTimes(1);
+      expect(requestCardForAppointment).toHaveBeenCalledWith(expect.objectContaining({ skipAutoSecure: true }));
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
     test('the funnel refusing at the send (visit repriced to $0 meanwhile) refuses BEFORE any claim or provider call', async () => {
@@ -2489,11 +2547,6 @@ describe('admin communications SMS route', () => {
   test('rejects an MMS whose media exceeds Twilio\'s 5MB total per-message cap', async () => {
     // Six sub-5MB images individually pass the per-file cap but blow the 5MB
     // aggregate Twilio enforces — guard before the send instead of bouncing.
-    smsMedia.resolveVerifiedOutboundAttachments.mockResolvedValueOnce({
-      media: Array.from({ length: 6 }, (_, i) => ({ key: `sms-attachments/${i}.jpg`, url: null, size: 1024 * 1024 })),
-      mediaUrls: Array.from({ length: 6 }, (_, i) => `https://cdn/${i}.jpg`),
-    });
-
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/communications/sms`, {
         method: 'POST',
@@ -2504,7 +2557,7 @@ describe('admin communications SMS route', () => {
         body: JSON.stringify({
           to: '+15551234567',
           body: 'See attached',
-          mediaAttachments: Array.from({ length: 6 }, (_, i) => ({ key: `sms-attachments/${i}.jpg`, size: 1024 * 1024 })),
+          mediaAttachments: Array.from({ length: 6 }, (_, i) => photo(`${i}.jpg`, 1024 * 1024)),
           messageType: 'manual',
         }),
       });
@@ -2537,10 +2590,6 @@ describe('admin communications SMS route', () => {
   });
 
   test('rejects mediaAttachments when HMAC verification fails (C2-02)', async () => {
-    smsMedia.resolveVerifiedOutboundAttachments.mockResolvedValueOnce({
-      error: 'Invalid or unverified media attachment',
-      status: 400,
-    });
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/communications/sms`, {
         method: 'POST',
@@ -2561,13 +2610,6 @@ describe('admin communications SMS route', () => {
   });
 
   test('allows an MMS whose media stays within the 5MB total cap', async () => {
-    smsMedia.resolveVerifiedOutboundAttachments.mockResolvedValueOnce({
-      media: [
-        { key: 'sms-attachments/a.jpg', url: null, size: 2 * 1024 * 1024 },
-        { key: 'sms-attachments/b.jpg', url: null, size: 2 * 1024 * 1024 },
-      ],
-      mediaUrls: ['https://cdn/a.jpg', 'https://cdn/b.jpg'],
-    });
     sendCustomerMessage.mockResolvedValue({ sent: true, blocked: false, providerMessageId: 'SM999' });
 
     await withServer(async (baseUrl) => {
@@ -2581,15 +2623,17 @@ describe('admin communications SMS route', () => {
           to: '+15551234567',
           body: 'See attached',
           mediaAttachments: [
-            { key: 'sms-attachments/a.jpg', size: 2 * 1024 * 1024 },
-            { key: 'sms-attachments/b.jpg', size: 2 * 1024 * 1024 },
+            photo('a.jpg', 2 * 1024 * 1024),
+            photo('b.jpg', 2 * 1024 * 1024),
           ],
           messageType: 'manual',
         }),
       });
 
       expect(res.status).toBe(200);
-      expect(sendCustomerMessage).toHaveBeenCalled();
+      expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
+        metadata: expect.objectContaining({ allowMediaUrls: true, mediaUrls: ['https://cdn/sms-attachments/a.jpg', 'https://cdn/sms-attachments/b.jpg'] }),
+      }));
     });
   });
 

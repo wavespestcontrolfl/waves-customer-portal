@@ -283,4 +283,13 @@ describe('buildMosquitoReportV2 — assembly and guards', () => {
     });
     expect(out.aiSummary).toEqual({ headline: null, body: REPORT });
   });
+
+  it('water that could not be removed never reads as no breeding sites', () => {
+    const read = (observation) => JSON.stringify(buildMosquitoReportV2({
+      premiumExperience: premium(), findings: [{ title: observation, detail: observation }], observations: [observation], applications: [FOG_APP],
+    }));
+    const clean = /found no conditions|No standing-water breeding sites/i;
+    expect(read('Breeding source could not be removed')).not.toMatch(clean);
+    expect(read('Removable standing water found')).not.toMatch(clean);
+  });
 });

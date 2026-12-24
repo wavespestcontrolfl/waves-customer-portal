@@ -8,10 +8,12 @@ const mockFetch = vi.fn();
 vi.mock('../../utils/admin-fetch', async (real) => ({ ...await real(), adminFetch: (...args) => mockFetch(...args) }));
 vi.mock('qrcode', () => ({ default: { toDataURL: async () => 'data:image/png;base64,MOCKQR' } }));
 import { SavedView } from './FastCompleteParts';
-import { SentVisitCode } from './VisitReviewCode';
+import { TapPaidReviewCode } from './VisitReviewCode';
+import { markPaidByTap } from '../../lib/tap-paid-visits';
 
 let code; let texting;
 beforeEach(() => {
+  markPaidByTap('visit-1');
   code = { url: 'https://example.test/r/abc' };
   texting = false;
   mockFetch.mockReset().mockImplementation(async (path) => {
@@ -22,8 +24,24 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 const NAME = 'QR code: Scan to leave a Google review';
-const show = (props) => render(<SavedView service={{ id: 'visit-1', address: '12 Heron Way' }} summary="Saved." onCompleted={() => {}} {...props} />);
+const show = (props) => render(<SavedView service={{ id: 'visit-1', address: '12 Heron Way' }} onCompleted={() => {}} {...props} />);
 const settle = () => act(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); });
+
+it('a visit not paid by Tap to Pay asks for no code; the tap brings it up', async () => {
+  render(<SavedView service={{ id: 'visit-2' }} onCompleted={() => {}} />);
+  await settle();
+  expect(mockFetch).not.toHaveBeenCalled();
+  expect(screen.queryByRole('img', { name: NAME })).not.toBeInTheDocument();
+  act(() => markPaidByTap('visit-2'));
+  expect(await screen.findByRole('img', { name: NAME })).toBeInTheDocument();
+});
+
+it('names no address, products, report or bill on a visit that went through; a warning still shows', async () => {
+  show({ notice: 'Clear the saved copy.' });
+  await settle();
+  expect(screen.queryByText(/12 Heron Way/)).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Clear the saved copy.');
+});
 
 it('comes up by itself, and Next stop stays', async () => {
   show();
@@ -40,7 +58,7 @@ it.each([['no code', { url: null }], ['no answer', new Error('Failed to fetch')]
   await settle();
   expect(screen.queryByRole('img', { name: NAME })).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  expect(screen.getByText('Saved.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Next stop' })).toBeInTheDocument();
 });
 
 it('an assessment asks for no code', async () => {
@@ -58,33 +76,29 @@ it('texting switched on: Text the link, and back to the code', async () => {
   expect(await screen.findByRole('img', { name: NAME })).toBeInTheDocument();
 });
 
-it('after a one-tap finish the home screen offers the code; one tap shows it, Dismiss clears it', async () => {
+it('paid after the finish: the code opens by itself, and Close closes it', async () => {
   const onClose = vi.fn();
-  render(<SentVisitCode visit={{ id: 'visit-1', customerName: 'Pat Rivera' }} onClose={onClose} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Show Pat Rivera the review code' }));
+  render(<TapPaidReviewCode visit={{ id: 'visit-1' }} onClose={onClose} />);
   expect(await screen.findByRole('img', { name: NAME })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  expect(screen.queryByRole('img', { name: NAME })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-it('closed while writing a text, it opens on the code again, not on the staff screen', async () => {
-  texting = true;
-  render(<SentVisitCode visit={{ id: 'visit-1', customerName: 'Pat Rivera' }} onClose={() => {}} />);
-  const line = await screen.findByRole('button', { name: 'Show Pat Rivera the review code' });
-  fireEvent.click(line);
-  fireEvent.click(await screen.findByRole('button', { name: 'Text the link' }));
-  expect(await screen.findByRole('button', { name: 'Show the code' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  fireEvent.click(line);
-  expect(await screen.findByRole('img', { name: NAME })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Show the code' })).not.toBeInTheDocument();
+it('Close clears the visit on the page behind it, which stays up; the next visit never shows the last one\'s code', async () => {
+  const { container, rerender } = render(<TapPaidReviewCode visit={{ id: 'visit-1' }} onClose={() => {}} />);
+  await screen.findByRole('img', { name: NAME });
+  rerender(<TapPaidReviewCode visit={{ id: 'visit-cash' }} onClose={() => {}} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  rerender(<TapPaidReviewCode visit={{ id: 'visit-1' }} onClose={() => {}} />);
+  await screen.findByRole('img', { name: NAME });
+  rerender(<TapPaidReviewCode visit={null} onClose={() => {}} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(container).toBeEmptyDOMElement();
 });
 
-it.each([['no visit', null, 'https://example.test/r/abc'], ['no code', { id: 'visit-1' }, null]])('the home screen stays as it was: %s', async (_label, visit, url) => {
-  code = { url };
-  const { container } = render(<SentVisitCode visit={visit} onClose={() => {}} />);
+it.each([['no visit', null], ['paid another way', { id: 'visit-cash' }]])('no code opens: %s', async (_label, visit) => {
+  const { container } = render(<TapPaidReviewCode visit={visit} onClose={() => {}} />);
   await settle();
   expect(container).toBeEmptyDOMElement();
+  expect(mockFetch).not.toHaveBeenCalled();
 });

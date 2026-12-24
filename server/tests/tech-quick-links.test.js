@@ -134,16 +134,34 @@ describe('a technician makes a link only for their own customer', () => {
   });
 });
 
-describe('a technician never gets a link to a page with prices', () => {
-  test.each(['estimate', 'receipt', 'statement', 'contract', 'card_request'])('%s is refused as a code and as a text, with the switch on', async (kind) => {
+describe('links to pages with prices (owner 2026-12-23: technicians may see prices)', () => {
+  const KINDS = ['estimate', 'receipt', 'statement', 'contract', 'card_request'];
+  beforeEach(() => { account = [MINE]; });
+  test.each(KINDS)('%s: a technician texts it while the switch is on; never a code, and nothing while it is off', async (kind) => {
+    expect((await mint(kind, { use: 'text' })).status).toBe(403);
     process.env[GATE] = 'true';
-    for (const use of ['code', 'text']) {
-      const res = await mint(kind, { use });
-      expect(res.status).toBe(403);
-      expect(JSON.stringify(res.body)).not.toMatch(/\/l\//);
-    }
-    expect(db).not.toHaveBeenCalled();
+    expect((await mint(kind, { use: 'code' })).status).toBe(403);
     nothingMade();
+    const res = await mint(kind, { use: 'text' });
+    expect(res.status).toBe(200);
+    expect(res.body.url).toMatch(/\/l\//);
+  });
+
+  test('a technician\'s card request never secures the visit from a saved card; the office\'s may', async () => {
+    process.env[GATE] = 'true';
+    await mint('card_request', { use: 'text' });
+    expect(links.buildCardRequestLink).toHaveBeenLastCalledWith(null, { skipAutoSecure: true });
+    await mint('card_request', { use: 'text' }, 'admin');
+    expect(links.buildCardRequestLink).toHaveBeenLastCalledWith(null);
+  });
+
+  test('a technician\'s statement link needs the picked customer\'s own number, so it cannot reach another payer', async () => {
+    process.env[GATE] = 'true';
+    const other = { use: 'text', phone: '+15559990000' };
+    expect((await mint('statement', other)).status).toBe(400);
+    expect(links.buildStatementLink).not.toHaveBeenCalled();
+    await mint('statement', other, 'admin');
+    expect(links.buildStatementLink).toHaveBeenCalled();
   });
 });
 

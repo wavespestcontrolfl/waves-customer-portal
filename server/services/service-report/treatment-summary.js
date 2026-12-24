@@ -7,6 +7,8 @@
  * names them too; the no-product-names rule governs AI free-text only.
  */
 
+const { activeNamesWithoutStrength } = require('./active-ingredient-names');
+
 const METHOD_PHRASES = {
   soil_drench: 'soil drench',
   foliar_spray: 'foliar spray',
@@ -74,7 +76,7 @@ function buildTreatmentSummary(treatment, { noTiming = false } = {}) {
     const fertilizer = segments.find((s) => NPK_SEGMENT.test(s));
     const others = segments.filter((s) => !NPK_SEGMENT.test(s)).join(' + ');
     const combined = fertilizer && /\d\s*%/.test(others);
-    const active = (combined ? others : raw).replace(/\s*\d+(\.\d+)?\s*%.*$/, '').trim();
+    const active = activeNamesWithoutStrength(combined ? others : raw).join(' + ');
     if (!active) return p.name;
     if (combined) return `${smartLower(active)} with ${fertilizer} fertilizer`;
     if (p.kind === 'pre_emergent' && !fertilizer && !/\d{1,2}-\d{1,2}-\d{1,2}/.test(raw)) {

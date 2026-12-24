@@ -271,7 +271,7 @@ describe('Customer 360 Access section', () => {
     stubFetch(route);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-    expect(await screen.findByText('Access & Preferences')).toBeInTheDocument();
+    expect(await screen.findByText('Access')).toBeInTheDocument();
     expect(screen.queryByText('Synthetic Oaks')).toBeNull();
     expect(calls.some((c) => c.path === PROPS_URL)).toBe(false);
   });

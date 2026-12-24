@@ -137,7 +137,7 @@ function SignoffForm({ techName, weekly, weekStart, reviewToken, onSigned }) {
         className="tf-button tf-primary tf-sheet-submit"
         style={submitting ? { cursor: 'wait' } : undefined}
       >
-        {submitting ? 'Signing…' : 'Sign Timecard'}
+        {submitting ? 'Signing…' : 'Sign'}
       </button>
       {feedback && (
         <div className={`tf-alert tf-signoff-feedback ${feedback.isError ? 'tf-error' : 'tf-signoff-ok'}`}>{feedback.message}</div>

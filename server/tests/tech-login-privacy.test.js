@@ -81,14 +81,26 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     await triggerNotification('sms_reply', { ...ownText, message: 'The gate is open' });
     const stored = NotificationService.notifyAdmin.mock.calls.map((c) => c[3].metadata.payload);
     expect(JSON.stringify(stored[0])).not.toContain('123456789012');
-    expect(stored.map((p) => p.billing)).toEqual([true, undefined]);
+    expect(stored.map((p) => p.billing)).toEqual([true, false]);
   });
 
-  test.each(['Did my card go through?', 'I mailed a check yesterday'])('a text about money rings the office only, gate on or off: %s', async (message) => {
+  test('a text the sender marked as billing (one piece of a card number) rings the office only', async () => {
+    await triggerNotification('sms_reply', { ...ownText, message: '4242', billing: true });
+    expect(pushedIds()).toEqual([['admin-1']]);
+    expect(NotificationService.notifyAdmin.mock.calls.at(-1)[3].metadata.payload.billing).toBe(true);
+  });
+
+  test.each(['My card is 4242 4242 4242 4242', 'My account number is changing'])('a text with card or account details rings the office only, gate on or off: %s', async (message) => {
     await triggerNotification('sms_reply', { ...ownText, message });
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     await triggerNotification('sms_reply', { ...ownText, message });
     expect(pushedIds()).toEqual([['admin-1'], ['admin-1']]);
+  });
+
+  test.each(['Did my card go through?', 'I mailed a check yesterday'])('a text about a payment rings that customer\'s technician too: %s', async (message) => {
+    process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
+    await triggerNotification('sms_reply', { ...ownText, message });
+    expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
   });
 
   test('gate on: a text about a later visit stays in the technician\'s list and leaves that phone quiet', async () => {
@@ -116,17 +128,17 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(pushedIds()).toEqual([['admin-1']]);
   });
 
-  test('a reschedule request about money rings the technician without the customer\'s words', async () => {
-    await triggerNotification('appointment_reschedule_intent', { customerId: 'customer-own', name: 'Dana Example', message: 'Move it, I mailed a check yesterday' });
+  test('a reschedule request with account details rings the technician without the customer\'s words', async () => {
+    await triggerNotification('appointment_reschedule_intent', { customerId: 'customer-own', name: 'Dana Example', message: 'Move it, my account number is changing' });
     const [ids, build] = PushService.sendToAdminUsers.mock.calls[0];
     expect(ids).toContain('tech-own');
-    expect(JSON.stringify(build('tech-own'))).not.toContain('mailed a check');
-    expect(JSON.stringify(build('admin-1'))).toContain('mailed a check');
+    expect(JSON.stringify(build('tech-own'))).not.toContain('account number');
+    expect(JSON.stringify(build('admin-1'))).toContain('account number');
   });
 
-  test('gate on: the service report alerts carry scopeCustomerId and follow the same rule', async () => {
+  test('gate on: the service report alert that pushes carries scopeCustomerId and follows the same rule', async () => {
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
-    await triggerNotification('service_report_delivery_failed', { scopeCustomerId: 'customer-own', customerName: 'Dana Example' });
+    await triggerNotification('service_report_pdf_failed', { scopeCustomerId: 'customer-own', customerName: 'Dana Example' });
     expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
     PushService.sendToAdminUsers.mockClear();
     await triggerNotification('service_report_pdf_failed', { scopeCustomerId: 'customer-elsewhere', customerName: 'Dana Example' });

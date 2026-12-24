@@ -509,7 +509,20 @@ async function createDraft(to, subject, body, threadId = null, inReplyTo = null)
   const requestBody = { message: { raw } };
   if (threadId) requestBody.message.threadId = threadId;
   const res = await gmail.users.drafts.create({ userId: 'me', requestBody });
-  return res.data;
+  return { ...res.data, message_id: res.data?.message?.id };
+}
+
+/** A saved draft as Gmail has it now. `mime_type` is its outermost part's. */
+async function getDraft(draftId) {
+  const gmail = await getGmail();
+  const { data: { message } } = await gmail.users.drafts.get({ userId: 'me', id: draftId, format: 'full' });
+  return { ...parseMessage(message), mime_type: message.payload?.mimeType };
+}
+
+/** Permanent: Gmail does not put a deleted draft in Trash. */
+async function deleteDraft(draftId) {
+  const gmail = await getGmail();
+  await gmail.users.drafts.delete({ userId: 'me', id: draftId });
 }
 
 // The Gmail "send as" signature for the shared inbox (owner-controlled Gmail settings HTML). Cached 60 minutes, and only
@@ -587,6 +600,8 @@ module.exports = {
   listMessageFiles,
   sendMessage,
   createDraft,
+  getDraft,
+  deleteDraft,
   ensureLabel,
   getThread,
   getSendAsSignature,

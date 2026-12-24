@@ -118,12 +118,20 @@ function customerName(row) {
   return fullName(row) || tidyName(row.company_name) || 'the customer';
 }
 
+// The headline and why once someone asked the customer on the year's last visit (prepaid-year-ask.js).
+const ANSWERED = Object.freeze({
+  yes: { action: (n) => `send ${n} next year's prepay`, why: (due) => `Said yes at the visit; the prepaid year ends ${due}.` },
+  no: { action: (n) => `ask ${n} about paying per visit`, why: (due, then) => `Said no to next year at the visit; if nobody acts by ${due}, ${then}.` },
+  unsure: { action: (n) => `call ${n} about next year's prepay`, why: (due, then) => `Unsure at the visit; if nobody acts by ${due}, ${then}.` },
+});
+
 function alertSpec(row, consequence) {
   const due = shortDateET(dayDate(row.term_end));
+  const answered = ANSWERED[row.next_year_answer];
   return {
     area: 'Billing',
-    action: fitAction('Billing', customerName(row), [(n) => `send ${n} next year's prepay`, (n) => `send ${n} a prepay invoice`]),
-    why: `Prepaid year ends ${due}; if nobody acts, ${consequence}.`,
+    action: fitAction('Billing', customerName(row), answered ? [answered.action] : [(n) => `send ${n} next year's prepay`, (n) => `send ${n} a prepay invoice`]),
+    why: answered ? answered.why(due, consequence) : `Prepaid year ends ${due}; if nobody acts, ${consequence}.`,
     severity: 'needs-you',
     link: `/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`,
     subject: { type: 'customer', id: String(row.customer_id) },
@@ -156,21 +164,24 @@ function inRaiseWindow(row, today) {
   return toEnd <= TERM_END_LEAD_DAYS && toEnd >= -LATE_RAISE_DAYS;
 }
 
-// The years inside the raise window, plus every year that still has an open bell.
-async function candidateTerms(conn, today, openTermIds = []) {
+function bellTerms(conn) {
   return conn('annual_prepay_terms as t')
     .join('customers as c', 'c.id', 't.customer_id')
     .whereNull('t.annual_plan_version')
-    .where((scope) => {
-      scope.whereRaw('t.term_end between ?::date - ?::int and ?::date + ?::int', [today, LATE_RAISE_DAYS, today, TERM_END_LEAD_DAYS]);
-      if (openTermIds.length) scope.orWhereIn('t.id', openTermIds);
-    })
     .select(
-      't.id', 't.customer_id', 't.status', 't.renewal_decision', 't.prepay_amount', 't.coverage_service_type',
+      't.id', 't.next_year_answer', 't.next_year_answered_at', 't.customer_id', 't.status', 't.renewal_decision', 't.prepay_amount', 't.coverage_service_type',
       conn.raw("to_char(t.term_start, 'YYYY-MM-DD') as term_start"),
       conn.raw("to_char(t.term_end, 'YYYY-MM-DD') as term_end"),
       'c.first_name', 'c.last_name', 'c.company_name', 'c.billing_mode', 'c.deleted_at as customer_deleted_at',
     );
+}
+
+// The years inside the raise window, plus every year that still has an open bell.
+async function candidateTerms(conn, today, openTermIds = []) {
+  return bellTerms(conn).where((scope) => {
+    scope.whereRaw('t.term_end between ?::date - ?::int and ?::date + ?::int', [today, LATE_RAISE_DAYS, today, TERM_END_LEAD_DAYS]);
+    if (openTermIds.length) scope.orWhereIn('t.id', openTermIds);
+  });
 }
 
 // Non-termite terms that are paid and live, per customer, from the same query the completion gate
@@ -221,11 +232,27 @@ function isNextYearOf(later, row) {
 const hasLaterPaidTerm = (row, byCustomer) => (byCustomer.get(row.customer_id) || [])
   .some((later) => isNextYearOf(later, row));
 
-async function raiseOne(conn, row) {
-  const consequence = await consequenceFor(conn, row.id).catch((err) => {
-    logger.warn(`${LOG} term ${row.id}: the visit price check failed: ${err.message}`);
+function consequenceOrCheck(conn, termId) {
+  return consequenceFor(conn, termId).catch((err) => {
+    logger.warn(`${LOG} term ${termId}: the visit price check failed: ${err.message}`);
     return CHECK_PRICE;
   });
+}
+
+async function raiseOne(conn, row) {
+  return postBell(conn, row, await consequenceOrCheck(conn, row.id));
+}
+
+// The customer's answer rings now, at any distance from the year's end. It rewrites the year's one bell, even one the
+// office already closed: the answer is news. The daily run then finds that bell standing and leaves it alone.
+async function raiseAnswered(trx, termId, consequence) {
+  const row = await bellTerms(trx).where('t.id', termId).first();
+  return postBell(trx, row, consequence, {
+    refreshOnDedupe: true, bumpOnRefresh: true, dedupeVersion: `answer:${row.next_year_answer}:${new Date(row.next_year_answered_at).getTime()}`,
+  });
+}
+
+async function postBell(conn, row, consequence, refresh = {}) {
   // Throws on a rule break (the caller logs it per term): a malformed bell never goes out.
   const composed = composeAdminAlert(alertSpec(row, consequence));
   // Through the episode helper: a bell this job closed rings again when the year needs a person again
@@ -237,6 +264,7 @@ async function raiseOne(conn, row) {
     detail: alertDetail(row),
     dedupeKey: alertKey(row.id, row.term_end),
     metadata: { ...composed.metadata, customerId: row.customer_id, termId: row.id, termEnd: row.term_end },
+    ...refresh,
     ...(conn.isTransaction ? { trx: conn } : {}),
   });
   return Boolean(posted?.rang);
@@ -283,7 +311,7 @@ async function runPrepayYearEndBell({ conn = db, today = etDateString() } = {}) 
 }
 
 module.exports = {
-  runPrepayYearEndBell,
+  runPrepayYearEndBell, raiseAnswered, consequenceOrCheck, isNextYearOf, TERM_END_LEAD_DAYS, LATE_RAISE_DAYS,
   _private: {
     alertKey, termIdOfKey, alertSpec, alertDetail, consequenceFor, ongoingRoots, settledReason, inRaiseWindow, hasLaterPaidTerm, isNextYearOf,
     STOPS, CHECK_PRICE, TERM_END_LEAD_DAYS, LATE_RAISE_DAYS,

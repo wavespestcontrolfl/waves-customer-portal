@@ -4,8 +4,17 @@
 import { useEffect, useState } from 'react';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import { serviceLabelOf } from '../../pages/tech/sameDrivewayFlow';
+import { cn } from '../ui';
 
-function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
+// `name`: the customer the finished stop was for, on the Schedule; Today names the service.
+function holdLabel({ hold, name, sec, failed, committing }) {
+  const what = name || hold.serviceName;
+  if (failed) return `${what} not sent — tap to fix`;
+  if (committing) return `Sending ${what}…`;
+  return name ? `${name} finished. Sending in ${sec}s` : `Sending ${what} in ${sec}s`;
+}
+
+function HoldPill({ hold, name = '', onOpenService, onCancelHold, cancelling = false }) {
   const [sec, setSec] = useState(() => computeSecondsLeft(hold.sendAfter));
   useEffect(() => {
     setSec(computeSecondsLeft(hold.sendAfter));
@@ -15,13 +24,9 @@ function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
   }, [hold.sendAfter, hold.status]);
   const failed = hold.status === 'failed';
   const committing = hold.status === 'committing' || (!failed && sec === 0);
-  const label = failed
-    ? `${hold.serviceName} not sent — tap to fix`
-    : committing
-      ? `Sending ${hold.serviceName}…`
-      : `Sending ${hold.serviceName} in ${sec}s`;
+  const label = holdLabel({ hold, name, sec, failed, committing });
   return (
-    <div className={failed ? 'tf-open-row tf-hold-pill tf-error' : 'tf-open-row tf-hold-pill'} role="status">
+    <div className={cn('tf-open-row tf-hold-pill', failed && 'tf-error', name && !failed && 'tf-hold-pill--finished')} role="status">
       <button type="button" className="tf-hold-pill-main" onClick={() => onOpenService?.(hold.serviceRow)} disabled={cancelling}>
         <strong>{label}</strong>
         {failed && hold.error ? <span className="tf-muted"> · {hold.error}</span> : null}
@@ -32,7 +37,7 @@ function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
           className="tf-hold-pill-undo"
           disabled={cancelling}
           onClick={() => onCancelHold(hold)}
-          aria-label={`Undo ${hold.serviceName}`}
+          aria-label={`Undo ${name || hold.serviceName}`}
         >
           {cancelling ? 'Undoing…' : 'Undo'}
         </button>
@@ -41,7 +46,7 @@ function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
   );
 }
 
-export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null, cancellingId = null }) {
+export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null, cancellingId = null, nameOf = null, canCancel = null }) {
   if (!Array.isArray(holds) || !holds.length) return null;
   return (
     <section className="tf-open" aria-label="Held closeouts">
@@ -50,7 +55,8 @@ export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null,
           key={h.serviceId}
           hold={h}
           onOpenService={onOpenService}
-          onCancelHold={onCancelHold}
+          name={nameOf?.(h)}
+          onCancelHold={!canCancel || canCancel(h) ? onCancelHold : null}
           cancelling={cancellingId === h.serviceId}
         />
       ))}

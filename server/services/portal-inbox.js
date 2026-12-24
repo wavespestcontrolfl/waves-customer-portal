@@ -302,17 +302,60 @@ function messageItem(row) {
   };
 }
 
-async function listMessages(cutoff, op) {
-  const rows = await openMessages()
+// Every word a chat, request or message row would put on the screen, before the item cuts it to a preview.
+const ROW_WORDS = {
+  chat: (r) => [r.customer_message, r.summary, r.reason, r.assistant_reply],
+  request: (r) => [r.category, r.subject, r.description, r.requested_service],
+  message: (r) => [r.unanswered, r.last_answer, r.ai_reply?.body],
+};
+// Card and account details stay with the office, by the one rule texts use.
+const isOfficeRow = (kind, row) => kind !== 'booking' && require('./tech-visit-texts').hasCardCredentials(ROW_WORDS[kind](row).filter(Boolean).join('\n').replace(/_/g, ' '));
+
+// The open rows of one kind with every column their item needs. The caller adds which ones and how many.
+function messageRows(base = openMessages()) {
+  return base
     .leftJoin('customers as c', 'c.id', 'cv.customer_id')
-    .where('cv.last_inbound_at', op, cutoff)
-    .orderBy('cv.last_inbound_at', 'desc')
-    .limit(LIST_CAP)
     .select('cv.id', 'cv.last_inbound_at as created_at', 'cv.customer_id', 'c.first_name', 'c.last_name', 'c.phone',
       db.raw(HAS_TEXTS_SQL), db.raw(`${UNANSWERED_SQL} AS unanswered`), db.raw(`${LAST_ANSWER_SQL} AS last_answer`),
       db.raw(`${AI_REPLY_SQL} AS ai_reply`), db.raw(`${THROUGH_SQL} AS through_id`));
-  return rows.map(messageItem);
 }
+
+function chatRows(base = openChats()) {
+  return base
+    .leftJoin('customers as c', 'c.id', 'e.customer_id')
+    .select('e.id', 'e.created_at', 'e.customer_id', 'e.customer_message', 'e.summary', 'e.reason',
+      'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL), db.raw(`${REPLY_SQL} AS assistant_reply`));
+}
+
+function requestRows(base = openRequests()) {
+  return base
+    .leftJoin('customers as c', 'c.id', 'r.customer_id')
+    .select('r.id', 'r.created_at', 'r.customer_id', 'r.category', 'r.subject', 'r.description',
+      'r.requested_service', 'r.source', 'r.urgency', 'r.status', 'r.metadata', 'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL));
+}
+
+// One portal item by its id, open or not. Anything that is not a portal item (another assistant's hand-off, a request
+// staff entered, a text thread) has no row here.
+const ONE_ROW = {
+  chat: (id) => chatRows(db('ai_escalations as e').join('agent_sessions as s', 's.id', 'e.conversation_id').where('s.channel', 'portal_chat')).where('e.id', id),
+  request: (id) => requestRows(db('service_requests as r').whereRaw("coalesce(r.source, '') <> 'admin'")).where('r.id', id),
+  message: (id) => messageRows(db('conversations as cv').where({ 'cv.channel': 'portal', 'cv.our_endpoint_id': 'portal' }).whereNotNull('cv.customer_id')).where('cv.id', id),
+};
+
+// Is this an item a technician may not touch? One with card details, whatever its state, and any id that is not a portal
+// item. An answer lands in the customer's portal thread and closes what is open there, so answering a chat or a
+// request also looks at that thread (`answering`).
+async function isOfficeOnly(kind, id, { answering = false } = {}) {
+  const row = await ONE_ROW[kind](id).first();
+  if (!row || isOfficeRow(kind, row)) return true;
+  if (!answering || kind === 'message' || !row.customer_id || !messagesLive()) return false;
+  const thread = await messageRows().where('cv.customer_id', row.customer_id);
+  return thread.some((message) => isOfficeRow('message', message));
+}
+
+const messagesOn = (op, cutoff) => messageRows().where('cv.last_inbound_at', op, cutoff).orderBy('cv.last_inbound_at', 'desc');
+const chatsOn = (op, cutoff) => chatRows().where('e.created_at', op, cutoff).orderBy('e.created_at', 'desc');
+const requestsOn = (op, cutoff) => requestRows().where('r.created_at', op, cutoff).orderBy('r.created_at', 'desc');
 
 // The bell's content version (notification-service NOTIFICATION_VERSION_SQL), read on the `n` alias: the
 // customers join also has a metadata column. Same values, same md5, so the Done route accepts it.
@@ -320,39 +363,56 @@ function bookingVersionSql() {
   return require('./notification-service')._private.NOTIFICATION_VERSION_SQL.replace(/\b(title|body|link|detail|metadata)\b/g, 'n.$1');
 }
 
-async function listBookings(cutoff, op) {
-  const rows = await openBookings()
+function bookingsOn(op, cutoff) {
+  return openBookings()
     .joinRaw("LEFT JOIN customers c ON c.id::text = n.metadata->>'customerId'")
     .where('n.created_at', op, cutoff)
     .orderBy('n.created_at', 'desc')
-    .limit(LIST_CAP)
     .select('n.id', 'n.created_at', 'n.metadata', db.raw(`${bookingVersionSql()} AS version`),
       'c.id as customer_id', 'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL));
-  return rows.map(bookingItem);
 }
+
+const newestFirst = (items) => items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
 // Open items on one side of the cutoff, newest first, at most LIST_CAP of each
 // kind: `recent` is strictly after it, otherwise at or before it.
 async function listOpen(cutoff, recent) {
   const op = recent ? '>' : '<=';
-  const chatRows = await openChats()
-    .leftJoin('customers as c', 'c.id', 'e.customer_id')
-    .where('e.created_at', op, cutoff)
-    .orderBy('e.created_at', 'desc')
-    .limit(LIST_CAP)
-    .select('e.id', 'e.created_at', 'e.customer_id', 'e.customer_message', 'e.summary', 'e.reason',
-      'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL), db.raw(`${REPLY_SQL} AS assistant_reply`));
-  const requestRows = await openRequests()
-    .leftJoin('customers as c', 'c.id', 'r.customer_id')
-    .where('r.created_at', op, cutoff)
-    .orderBy('r.created_at', 'desc')
-    .limit(LIST_CAP)
-    .select('r.id', 'r.created_at', 'r.customer_id', 'r.category', 'r.subject', 'r.description',
-      'r.requested_service', 'r.source', 'r.urgency', 'r.status', 'r.metadata', 'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL));
-  const bookingItems = await listBookings(cutoff, op);
-  const messageItems = messagesLive() ? await listMessages(cutoff, op) : [];
-  return [...chatRows.map(chatItem), ...requestRows.map(requestItem), ...bookingItems, ...messageItems]
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const chats = await chatsOn(op, cutoff).limit(LIST_CAP);
+  const requests = await requestsOn(op, cutoff).limit(LIST_CAP);
+  const bookings = await bookingsOn(op, cutoff).limit(LIST_CAP);
+  const messages = messagesLive() ? await messagesOn(op, cutoff).limit(LIST_CAP) : [];
+  return newestFirst([...chats.map(chatItem), ...requests.map(requestItem), ...bookings.map(bookingItem), ...messages.map(messageItem)]);
+}
+
+// The same side of the cutoff for a technician (tech-messages.js): no item about a bill or a payment, and no estimate
+// record (an admin's). The billing rule reads words the database cannot, so every open row is read, then counted, and
+// only then capped: a run of billing items never hides the ones behind it, and the totals are true.
+async function listOpenForTechnician(cutoff, recent) {
+  const op = recent ? '>' : '<=';
+  const rows = {
+    chat: await chatsOn(op, cutoff), request: await requestsOn(op, cutoff), booking: await bookingsOn(op, cutoff),
+    message: messagesLive() ? await messagesOn(op, cutoff) : [],
+  };
+  const items = [];
+  const totals = {};
+  for (const [kind, toItem] of Object.entries({ chat: chatItem, request: requestItem, booking: bookingItem, message: messageItem })) {
+    const shown = rows[kind].filter((row) => !isOfficeRow(kind, row));
+    totals[kind] = shown.length;
+    items.push(...shown.slice(0, LIST_CAP).map(toItem).map(({ estimateId, ...item }) => item));
+  }
+  return { items: newestFirst(items), totals };
+}
+
+async function listForTechnician(now = new Date()) {
+  const cutoff = windowCutoff(now);
+  const [recent, older] = await Promise.all([listOpenForTechnician(cutoff, true), listOpenForTechnician(cutoff, false)]);
+  const { chat, request, booking, message } = older.totals;
+  return {
+    cutoff: cutoff.toISOString(), items: recent.items, olderItems: older.items,
+    total: Object.values(recent.totals).reduce((sum, n) => sum + n, 0),
+    older: { chats: chat, requests: request, bookings: booking, messages: message },
+  };
 }
 
 // `total` is every open item in the window; `items` holds at most LIST_CAP of
@@ -659,6 +719,8 @@ module.exports = {
   windowCutoff,
   summary,
   list,
+  listForTechnician,
+  isOfficeOnly,
   closeOlder,
   closeAlerts,
   closeAlertsWhenHandled,

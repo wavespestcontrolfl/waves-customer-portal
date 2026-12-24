@@ -5,14 +5,13 @@ import { Tabs, TabList, Tab } from "../ui";
 export const CUSTOMER_WORKSPACE_SECTIONS = [
   { key: "overview", label: "Summary" },
   { key: "comms", label: "Activity" },
-  { key: "billing", label: "Billing", needsBilling: true },
+  { key: "billing", label: "Billing" },
   { key: "property", label: "Property" },
   { key: "contacts", label: "Contacts" },
   { key: "contracts", label: "Documents", officeOnly: true },
 ];
 
-// A technician who handles billing (useCanHandleBilling) also gets Billing, with payments and refunds only.
-export const customerSectionsFor = ({ isAdmin, canBill }) => CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !(section.officeOnly || (section.needsBilling && !canBill)));
+export const customerSectionsFor = (isAdmin) => CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !section.officeOnly);
 
 export default function Customer360Sections({ active, onChange, contentId, sections }) {
   const id = useId();

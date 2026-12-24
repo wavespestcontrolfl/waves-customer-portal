@@ -611,14 +611,11 @@ describe("CustomerSmsPanel", () => {
     expect(document.querySelector('div[aria-hidden="true"]')).toBeInTheDocument();
   });
 
-  it("shows no quick-reply chips and gives a long or multi-line draft a taller box", async () => {
+  it("shows no quick-reply chips", async () => {
     adminFetch.mockResolvedValue({ comms: [] });
     render(<CustomerSmsPanel customer={CUSTOMER_A} layout="sheet" open onClose={vi.fn()} />);
-    const box = await screen.findByLabelText(/Message to Avery Sample/);
+    await screen.findByLabelText(/Message to Avery Sample/);
     expect(screen.queryByRole("group", { name: "Quick replies" })).not.toBeInTheDocument();
-    expect(box).toHaveAttribute("rows", "2");
-    fireEvent.change(box, { target: { value: "Line 1\nLine 2" } });
-    expect(box).toHaveAttribute("rows", "4");
   });
 
   it("pins mobile sheet to visual viewport on composer focus, delays blur collapse, blurs on close, and keeps Send tap from blurring", async () => {
@@ -804,6 +801,19 @@ describe("CustomerSmsProvider (Phase 3 shell host)", () => {
     expect(await screen.findByText("Tech thread")).toBeInTheDocument();
     expect(adminFetch.mock.calls.some(([p]) => p === "/admin/communications/messages/read")).toBe(false);
     expect(adminFetch.mock.calls.some(([p]) => p.includes("/comms"))).toBe(false);
+  });
+
+  it("lets a technician who may use office messages text a number with no customer, still as a technician", async () => {
+    adminFetch.mockResolvedValue({ messages: [{ id: "m1", direction: "inbound", body: "Do you treat roaches?", isRead: false, status: "received", createdAt: "2026-09-05T14:00:00Z" }] });
+    render(
+      <CustomerSmsProvider isAdmin={false} textsUnknownNumbers markReadOnOpen={false} userId="tech-1">
+        <Harness customer={{ firstName: "PhoneOnly", phone: "+19415550199" }} />
+      </CustomerSmsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
+    expect(await screen.findByText("Do you treat roaches?")).toBeInTheDocument();
+    expect(adminFetch.mock.calls[0][0]).toBe("/admin/communications/log?phone=%2B19415550199&limit=100");
+    expect(adminFetch.mock.calls.some(([p]) => p === "/admin/communications/messages/read")).toBe(false);
   });
 
   it("closes on userId change without remounting children", async () => {

@@ -12,14 +12,14 @@
 //      ("0.1 g/spot", "4 fl_oz/100gal", …)
 // A product whose label rate is kept in mL takes none of these but the house
 // default: nothing on a completion is in mL (resolveRatePrefill).
-import { normalizeApplicationMethod } from "@application-method";
+import { methodsForProduct, normalizeApplicationMethod } from "@application-method";
 import { TSP_PER_FL_OZ, isMlUnit } from "./measure-units";
 import { PEST_DEFAULT_MIX } from "./pest-default-mix";
 
 // A "/"-suffixed display unit is a label rate in the label's own basis — mix
 // concentration ("fl_oz/gal", "fl_oz/100gal"), spot placement ("g/spot"),
 // trunk dose ("ml/inch dbh"), per-acre broadcast ("oz/acre"), bed rate
-// ("lb/100sf"), station density ("each/20ft") — everything except the
+// ("lb/100sf"), station density ("each/15ft") — everything except the
 // per-1,000 area units, whose rates live in default_rate_per_1000 instead.
 // Rate × sqft derivations and 1:1 amount units don't apply to these.
 export function isPerBasisUnit(unit) {
@@ -238,7 +238,8 @@ export function defaultApplicationMethodForLine(
     rateUnit.includes("fl") || rateUnit.includes("gal") ||
     /\b(liquid|flow?)\b/i.test(String(product.name || ""));
   if (category.includes("fert") && liquidProduct) return "broadcast_spray";
-  if (category.includes("fert") || category.includes("granular")) return "granular_broadcast";
+  // A granule is never sprayed, whatever its category ("Headway G" is a fungicide).
+  if (category.includes("fert") || String(methodsForProduct(product)) === "granular_broadcast") return "granular_broadcast";
   if (serviceLine === "mosquito") return "fog_ulv";
   if (serviceLine === "lawn") return category.includes("herb") ? "spot_treatment" : "broadcast_spray";
   if (serviceLine === "palm" || serviceLine === "tree_shrub") return "foliar_spray";
@@ -269,13 +270,13 @@ export function prefillRateCeiling(resolved, product = {}) {
 }
 
 // The pest perimeter house default's rate: a product in the house mix starts at
-// that mix's own amount (Taurus 1.6, Crosscheck 2.5) so its rate and total agree;
+// that mix's own amount (Taurus 0.292, Crosscheck 1.25) so its rate and total agree;
 // every other liquid pest product starts at 4.
 const PEST_HOUSE_RATE_DEFAULT = 4;
 function pestHouseRate(product) {
   const name = String(product?.name || "").trim();
   const entry = PEST_DEFAULT_MIX.find((e) => e.pattern.test(name));
-  return entry ? entry.totalAmount : PEST_HOUSE_RATE_DEFAULT;
+  return product?.houseAmount ?? entry?.totalAmount ?? PEST_HOUSE_RATE_DEFAULT;
 }
 
 // The rate-prefill decision. Returns everything the caller needs to build

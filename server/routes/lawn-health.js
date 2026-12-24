@@ -1,9 +1,9 @@
 /**
  * Customer-Facing Lawn Health Routes
  *
- * Returns lawn assessment scores, photos with signed S3 URLs,
- * before/after comparisons, trend history, and AI recommendations
- * from the Knowledge Bridge (Claudeopedia + Agronomic Wiki).
+ * Returns the latest lawn visit, photos with signed S3 URLs, the photo
+ * slider, and AI recommendations from the Knowledge Bridge (Claudeopedia +
+ * Agronomic Wiki). No score, rating or score trend (owner 2026-12-22).
  */
 
 const express = require('express');
@@ -13,18 +13,16 @@ const { authenticate } = require('../middleware/auth');
 const { getLatestTurfHeight, getTurfHeightTrend } = require('../services/turf-height-service');
 const { buildMowingHeightContext } = require('../services/service-report/turf-height');
 const logger = require('../services/logger');
-const { pairBeforeAfterPhotos } = require('../services/lawn-visit-input');
-const { preferredPhotoS3Key, buildProgressionFrames } = require('../services/lawn-photo-progression');
+const { preferredPhotoS3Key } = require('../services/lawn-photo-progression');
+const { loadLawnSlider, photoVisits } = require('../services/progress-slider');
 const { labelPicksFromStored, pickedReportLabel } = require('../services/lawn-photo-shots');
 const { resolvePropertyCoordinates } = require('../services/property-coordinates');
+const { withoutScoreText } = require('../services/service-report/report-without-scores');
 
 const CARD_PRIORITY_RANK = { high: 1, medium: 2, low: 3 };
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
-
-let LawnIntel;
-try { LawnIntel = require('../services/lawn-intelligence'); } catch { LawnIntel = null; }
 
 router.use(authenticate);
 
@@ -39,42 +37,21 @@ function pickedLabelReader(assessment) {
 }
 
 // =========================================================================
-// Helper: generate signed URL for a photo record
+// Helpers: the photo slider (same photos as the report's), and a signed URL for a photo record
 // =========================================================================
-async function attachPortalProgression(beforeAfter, { assessments, latest, customerId, calcOverall }) {
+async function loadPortalSlider(latest, { customerId, propertyHistoryEnabled }) {
   try {
-    const gatesMod = require('../config/feature-gates');
-    const lightMatchLive = Boolean(gatesMod.lawnPhotoLightMatchLive());
-    const ids = assessments.map((a) => a.id);
-    const allVis = await db('lawn_assessment_photos')
-      .whereIn('assessment_id', ids)
-      .where({ customer_visible: true })
-      .orderByRaw('is_best_photo DESC, quality_score DESC, photo_order ASC');
-    const byAssess = new Map();
-    for (const p of allVis) {
-      const k = String(p.assessment_id);
-      if (!byAssess.has(k)) byAssess.set(k, []);
-      byAssess.get(k).push(p);
-    }
-    const visitAssessOn = Boolean(gatesMod.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'));
-    const lights = visitAssessOn
-      ? await require('../services/lawn-lighting').loadVisitLights(db, ids, { customerId }).catch(() => new Map())
-      : new Map();
-    const prog = await buildProgressionFrames({
-      historyRows: assessments,
-      photosByAssessment: byAssess,
-      lightsByAssessment: lights,
-      currentAssessment: latest,
-      scoreOf: calcOverall,
-      dateOf: (a) => a.service_date,
+    const gates = require('../config/feature-gates');
+    return await loadLawnSlider({
+      visits: await photoVisits(latest, { propertyHistoryEnabled, knex: db }),
+      knex: db,
       signUrl: signedUrl,
-      lightMatchLive,
+      endAtNewestPhoto: true,
+      lightMatchLive: gates.lawnPhotoLightMatchLive(),
+      readVisitLights: async (ids) => (gates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT')
+        ? require('../services/lawn-lighting').loadVisitLights(db, ids, { customerId }) : new Map()),
     });
-    if (prog?.frames?.length >= 2) {
-      beforeAfter.progression = prog.frames;
-      beforeAfter.defaultBeforeIndex = prog.defaultBeforeIndex;
-    }
-  } catch { /* fail-soft: keep basic beforeAfter */ }
+  } catch { return null; /* the card renders without the slider */ }
 }
 
 async function signedUrl(s3Key) {
@@ -86,30 +63,17 @@ async function signedUrl(s3Key) {
   }
 }
 
-// Scoring math + lawn-program predicate live in lawn-health-shared.js (one
-// copy, shared with the Property Score service).
-const {
-  lawnStressDamage,
-  lawnOverall,
-  applyLawnServiceFilter,
-  hasCustomerLawnCare,
-} = require('../services/lawn-health-shared');
+const { hasCustomerLawnCare } = require('../services/lawn-health-shared');
 
-function formatScore(row) {
+// One visit as the customer sees it. Saved text can quote a score; those sentences are left out.
+function visitSummary(row) {
   return {
     assessmentId: row.id,
     assessmentDate: row.visit_date || row.service_date,
-    turfDensity: row.turf_density,
-    weedSuppression: row.weed_suppression,
-    colorHealth: row.color_health,
-    stressDamage: lawnStressDamage(row),
-    fungusControl: row.fungus_control,
-    thatchScore: row.thatch_level,
-    overallScore: lawnOverall(row),
     season: row.season,
-    observations: row.observations,
-    aiSummary: row.ai_summary || null,
-    recommendations: row.recommendations ? safeJsonParse(row.recommendations) : null,
+    observations: withoutScoreText(row.observations),
+    aiSummary: withoutScoreText(row.ai_summary) || null,
+    recommendations: withoutScoreText(safeJsonParse(row.recommendations)),
   };
 }
 
@@ -117,25 +81,6 @@ function safeJsonParse(val) {
   if (!val) return null;
   if (typeof val === 'object') return val;
   try { return JSON.parse(val); } catch { return null; }
-}
-
-function normalizeNeighborBenchmark(value) {
-  const row = Array.isArray(value) ? value[0] : value;
-  if (!row || typeof row !== 'object') return null;
-
-  const customerScore = row.customerScore ?? row.yourScore;
-  const neighborhoodAvg = row.neighborhoodAvg ?? row.avgScore;
-  if (customerScore == null || neighborhoodAvg == null) return null;
-
-  return {
-    customerScore,
-    neighborhoodAvg,
-    percentile: row.percentile ?? null,
-    customerCount: row.customerCount ?? row.sampleSize ?? null,
-    avgImprovement: row.avgImprovement ?? null,
-    segmentName: row.segmentName ?? row.segment ?? null,
-    segmentType: row.segmentType ?? null,
-  };
 }
 
 function photoAssessmentLookupCriteria(customerId, assessmentId) {
@@ -239,14 +184,13 @@ router.get('/:customerId', async (req, res, next) => {
         hasPendingAssessment: pending.length > 0 && !pending[0].confirmed_by_tech,
         scores: null,
         initialScores: null,
+        latestVisit: null,
         photos: [],
-        beforeAfter: null,
-        trend: [],
+        progressSlider: null,
         mowingHeight,
       });
     }
 
-    const initial = assessments[0];
     const latest = assessments[assessments.length - 1];
 
     // Get photos for the latest assessment (customer-visible only)
@@ -265,74 +209,9 @@ router.get('/:customerId', async (req, res, next) => {
         zone: p.zone,
         ...(pickedLabelFor(p) ? { labelPicked: pickedLabelFor(p) } : {}),
         isBest: p.is_best_photo,
-        qualityScore: p.quality_score,
-        scores: {
-          turfDensity: p.turf_density,
-          weedCoverage: p.weed_coverage,
-          colorHealth: p.color_health,
-        },
         takenAt: p.taken_at,
       }))
     );
-
-    // Build before/after data
-    let beforeAfter = null;
-    if (assessments.length >= 2) {
-      const pairCandidates = (assessmentId) => db('lawn_assessment_photos')
-        .where({ assessment_id: assessmentId, customer_visible: true })
-        .orderByRaw('is_best_photo DESC, quality_score DESC, photo_order ASC');
-      // Every photo, not the 5-photo gallery slice: the Front may rank lower.
-      const [initialPhotos, latestCandidates] = await Promise.all([pairCandidates(initial.id), pairCandidates(latest.id)]);
-
-      // Same pairing rule as the service report: Front pairs Front; close-up
-      // and trouble photos never stand in as progress.
-      const { before: initialBest, after: latestBest } = pairBeforeAfterPhotos(initialPhotos, latestCandidates);
-
-      const calcOverall = (a) => lawnOverall(a);
-
-      beforeAfter = {
-        before: {
-          date: initial.service_date,
-          photoUrl: initialBest ? await signedUrl(preferredPhotoS3Key(initialBest)) : null,
-          overallScore: calcOverall(initial),
-          notes: initial.observations,
-        },
-        after: {
-          date: latest.service_date,
-          photoUrl: latestBest ? await signedUrl(preferredPhotoS3Key(latestBest)) : null,
-          overallScore: calcOverall(latest),
-          notes: latest.observations,
-        },
-        improvement: {
-          turfDensity: (latest.turf_density || 0) - (initial.turf_density || 0),
-          weedSuppression: (latest.weed_suppression || 0) - (initial.weed_suppression || 0),
-          colorHealth: (latest.color_health || 0) - (initial.color_health || 0),
-          stressDamage: lawnStressDamage(latest) - lawnStressDamage(initial),
-          fungusControl: (latest.fungus_control || 0) - (initial.fungus_control || 0),
-          thatchLevel: (latest.thatch_level || 0) - (initial.thatch_level || 0),
-          overall: calcOverall(latest) - calcOverall(initial),
-          daysSinceStart: Math.round(
-            (new Date(latest.service_date) - new Date(initial.service_date)) / (1000 * 60 * 60 * 24)
-          ),
-        },
-      };
-      await attachPortalProgression(beforeAfter, { assessments, latest, customerId, calcOverall });
-    }
-
-    // Build trend data for chart
-    const trend = assessments.map(a => ({
-      date: a.service_date,
-      turfDensity: a.turf_density,
-      weedSuppression: a.weed_suppression,
-      colorHealth: a.color_health,
-      stressDamage: lawnStressDamage(a),
-      fungusControl: a.fungus_control,
-      thatchLevel: a.thatch_level,
-      overallScore: lawnOverall(a),
-      season: a.season,
-    }));
-
-    const recommendations = safeJsonParse(latest.recommendations);
 
     // Seasonal context from FAWN weather
     let seasonalContext = null;
@@ -354,58 +233,19 @@ router.get('/:customerId', async (req, res, next) => {
       seasonalContext.pressureSignals = FawnWeather.getPressureSignals(month);
     } catch { /* ignore */ }
 
-    // Neighbor comparison benchmark
-    let neighborBenchmark = null;
-    try {
-      if (LawnIntel?.getCustomerPercentile) {
-        neighborBenchmark = await LawnIntel.getCustomerPercentile(customerId);
-      } else {
-        const analytics = require('../services/assessment-analytics');
-        neighborBenchmark = await analytics.getCustomerBenchmark(customerId);
-      }
-    } catch { /* ignore */ }
-
-    // Lawn lighting-aware color (owner 2026-10-04; needs the visit assessment, GATE_LAWN_VISIT_ASSESSMENT): the card's "Color /
-    // Nutrients: +N from X%" compares the latest visit with the FIRST one, so it is
-    // shown only when those two visits were photographed in known, compatible
-    // light. Otherwise the initial color is flagged hidden (`initialScores.colorHidden`)
-    // and the color improvement is null; every other number is a raw reading and
-    // stays. A failed light read is unknown light (the comparison is hidden).
-    const initialScores = formatScore(initial);
-    const gates = require('../config/feature-gates');
-    if (gates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT') && initial.id !== latest.id) {
-      let comparable = false;
-      try {
-        const lighting = require('../services/lawn-lighting');
-        const lights = await lighting.loadVisitLights(db, [initial.id, latest.id], { customerId });
-        comparable = lighting.colorComparability(lights.get(String(latest.id)), lights.get(String(initial.id))).comparable;
-      } catch { /* unreadable light = unknown light */ }
-      if (!comparable) {
-        initialScores.colorHidden = true;
-        if (beforeAfter) beforeAfter.improvement.colorHealth = null;
-      }
-    }
-
+    const { recommendations, ...latestVisit } = visitSummary(latest);
     res.json({
       ...scopeEcho,
       hasLawnCare: true,
-      scores: formatScore(latest),
-      initialScores,
+      // Always null: an app still open from before this change shows its "no assessment yet" state, not zeros.
+      scores: null,
+      initialScores: null,
+      latestVisit,
       photos: photosWithUrls,
-      beforeAfter,
-      trend,
+      progressSlider: await loadPortalSlider(latest, { customerId, propertyHistoryEnabled: usePropertyHistory }),
       recommendations,
       seasonalContext,
-      // The neighborhood benchmark is CUSTOMER-wide (profile ZIP / latest
-      // customer assessment): under a per-property read it would sit house
-      // A's score next to house B's benchmark — omitted when a session
-      // property was applied (GitHub codex #4322 r0 P1).
-      neighborBenchmark: usePropertyHistory && sessionPropertyId ? null : normalizeNeighborBenchmark(neighborBenchmark),
       mowingHeight,
-      assessmentCount: assessments.length,
-      nextMilestone: assessments.length < 3
-        ? { message: `${3 - assessments.length} more visit${assessments.length < 2 ? 's' : ''} until full trend data`, type: 'visits' }
-        : null,
     });
   } catch (err) {
     next(err);
@@ -450,7 +290,7 @@ router.get('/:customerId/history', async (req, res, next) => {
       assessments.map(async (a) => {
         const photo = photoMap[a.id];
         return {
-          ...formatScore(a),
+          ...visitSummary(a),
           photoUrl: photo ? await signedUrl(preferredPhotoS3Key(photo)) : null,
           isBaseline: a.is_baseline,
         };
@@ -499,20 +339,13 @@ router.get('/:customerId/photos/:assessmentId', async (req, res, next) => {
         zone: p.zone,
         ...(pickedLabelFor(p) ? { labelPicked: pickedLabelFor(p) } : {}),
         isBest: p.is_best_photo,
-        scores: {
-          turfDensity: p.turf_density,
-          weedCoverage: p.weed_coverage,
-          colorHealth: p.color_health,
-          fungalActivity: p.fungal_activity,
-          thatchVisibility: p.thatch_visibility,
-        },
-        observations: p.observations,
+        observations: withoutScoreText(p.observations),
         takenAt: p.taken_at,
       }))
     );
 
     res.json({
-      assessment: formatScore(assessment),
+      assessment: visitSummary(assessment),
       photos: photosWithUrls,
     });
   } catch (err) {
@@ -521,7 +354,6 @@ router.get('/:customerId/photos/:assessmentId', async (req, res, next) => {
 });
 
 router._test = {
-  normalizeNeighborBenchmark,
   photoAssessmentLookupCriteria,
 };
 

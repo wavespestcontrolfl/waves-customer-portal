@@ -156,9 +156,9 @@ describe('call-log analytics', () => {
     expect(sourceEvidence({ to_phone: '+19413187612', _lsa_matched: false }).kind).toBe('unknown');
   });
 
-  test('an unproven call says who called and keeps the unknown source; a proven call keeps its source', () => {
+  test('an unproven call says who called, not that its source is unknown; a proven call keeps its source', () => {
     expect(displayEvidence({ to_phone: '+19412975749', _source_name: 'Main line', _caller_type: 'existing_customer' })).toMatchObject({
-      kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: 'This call: source unknown',
+      kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: null,
     });
     const proven = displayEvidence({ to_phone: '+19413521572', _source_type: 'gbp', _source_name: 'GBP — Bradenton', _caller_type: 'existing_customer' });
     expect(proven).toMatchObject({ kind: 'google_business', label: 'Google Business Profile' });

@@ -40,7 +40,7 @@ beforeEach(() => {
 
 describe('moveStatusText', () => {
   it('says where the newest move stands in plain words', () => {
-    expect(moveStatusText(undefined)).toBe('No move yet');
+    expect(moveStatusText(undefined)).toBe('');
     expect(moveStatusText({ status: 'open', link_sent_at: null })).toBe('Link made');
     expect(moveStatusText({ status: 'open', link_sent_at: '2026-11-02T15:00:00Z', link_channel: 'email' })).toBe('Link sent Nov 2 by email');
     expect(moveStatusText({
@@ -175,7 +175,8 @@ describe('CustomerMovingCardV2', () => {
 
   it('loads with one read and sends nothing until a click', async () => {
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    expect(await screen.findByTestId('moving-status')).toHaveTextContent('No move yet');
+    expect(await screen.findByRole('link', { name: 'Text link' })).toBeInTheDocument();
+    expect(screen.queryByTestId('moving-status')).not.toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledTimes(1);
     expect(adminFetch.mock.calls[0][0]).toBe(`/admin/customers/${CUSTOMER}/moves`);
     expect(screen.getByRole('link', { name: 'Text link' })).toHaveAttribute('href', `/admin/communications?thread=${CUSTOMER}#tab=sms`);
