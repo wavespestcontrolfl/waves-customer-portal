@@ -6,9 +6,9 @@ const { randomUUID } = require('node:crypto');
 const knex = require('knex');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-jest.mock('../services/geocoder', () => ({ ...jest.requireActual('../services/geocoder'), geocodeAddress: jest.fn() }));
-const { geocodeAddress } = require('../services/geocoder');
-const { addStop, addedStops, gasFor, siteOneStop } = require('../services/truck-stops');
+jest.mock('../services/calendar-reminders-geo', () => ({ ...jest.requireActual('../services/calendar-reminders-geo'), resolveReminderPin: jest.fn() }));
+const { resolveReminderPin } = require('../services/calendar-reminders-geo');
+const { addStop, addedStops, stopAhead, gasFor, siteOneStop } = require('../services/truck-stops');
 const { MONTH_LIMIT } = require('../services/gas-stations');
 const { loadDayBlocks } = require('../services/scheduling/day-blocks');
 
@@ -49,7 +49,7 @@ postgres('stops added to a day', () => {
     sam = await technician('Sam Sample');
     alex = await technician('Alex Sample');
     actor = { id: sam, role: 'technician', name: 'Sam Sample' };
-    geocodeAddress.mockResolvedValue({ lat: 27.4402, lng: -82.361 });
+    resolveReminderPin.mockResolvedValue({ pin: { lat: 27.4402, lng: -82.361, source: 'county' }, definitive: true });
     process.env.GATE_GAS_STATIONS = 'true';
     process.env.GOOGLE_API_KEY = 'synthetic';
     global.fetch = jest.fn(async () => { throw new Error('not expected'); });
@@ -92,6 +92,27 @@ postgres('stops added to a day', () => {
     await trx('calendar_reminders').where({ id }).update({ status: 'dismissed' });
     expect(await addedStops({ technicianId: sam, date, conn: trx })).toEqual([]);
     expect((await add()).id).not.toBe(id);
+  });
+
+  test('a second stop is placed around the first, under the day\'s lock', async () => {
+    await visit(sam, EAST, '10:00');
+    const queries = [];
+    trx.on('query', ({ sql, bindings }) => { if (/pg_advisory_xact_lock/.test(sql)) queries.push(bindings); });
+    const first = await add();
+    const second = await add({ stopKey: 'siteone:9' });
+    expect(Math.abs(minutes(second.time) - minutes(first.time))).toBeGreaterThanOrEqual(15);
+    expect(queries).toEqual([['slot-reserve', `${sam}:${date}`], ['slot-reserve', `${sam}:${date}`]]);
+  });
+
+  test('a stop still ahead keeps the page on its day, until it is done or an hour past', async () => {
+    await visit(sam, EAST, '10:00');
+    const { id, time } = await add();
+    const at = (offset) => new Date(Date.parse(`${date}T00:00:00-05:00`) + (minutes(time) + offset) * 60000);
+    expect(await stopAhead({ technicianId: sam, now: at(-30), conn: trx })).toBe(true);
+    expect(await stopAhead({ technicianId: sam, now: at(61), conn: trx })).toBe(false);
+    expect(await stopAhead({ technicianId: alex, now: at(-30), conn: trx })).toBe(false);
+    await trx('calendar_reminders').where({ id }).update({ status: 'completed' });
+    expect(await stopAhead({ technicianId: sam, now: at(-30), conn: trx })).toBe(false);
   });
 
   test('an order names the branch it waits at, else the usual one', () => {

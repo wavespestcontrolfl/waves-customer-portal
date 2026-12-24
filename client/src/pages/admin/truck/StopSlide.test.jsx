@@ -48,7 +48,7 @@ it('an added stop says when, with Directions and Remove; with gas prices off or 
   expect(screen.getByRole('link', { name: /Directions/ }).getAttribute('href')).toContain('destination=27.4%2C-82.4&destination_place_id=p-1');
   fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
   await waitFor(() => expect(plan.onChange).toHaveBeenCalled());
-  expect(sent()[0]).toEqual(['PATCH', '/admin/calendar-reminders/r1', { status: 'dismissed' }]);
+  expect(sent()[0]).toEqual(['PATCH', '/admin/schedule/reminders/r1', { status: 'dismissed' }]);
   cleanup();
   show(gas, { gasPrices: false });
   expect(screen.queryByRole('button')).toBeNull();

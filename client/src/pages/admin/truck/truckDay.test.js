@@ -45,6 +45,8 @@ describe('truck day', () => {
     expect(errands([mine])).toMatchObject([{ key: 'siteone:9', added: { id: 'r1', time: '10:05' }, takenBy: null }]);
     expect(errands([{ ...mine, technicianId: 't2', technicianName: 'Alex' }])).toMatchObject([{ added: null, takenBy: 'Alex' }]);
     expect(errands([{ ...mine, technicianId: 't2', status: 'completed' }])).toEqual([]);
+    // The last visit is done and the stop is still ahead.
+    expect(row([visit('a', { status: 'completed' })], {}, { trucks: [truck()], pickups: [store], addedStops: [mine] }).errands).toMatchObject([{ key: 'siteone:9', added: { id: 'r1' } }]);
     // Added on a later day, where nothing else says to stop.
     expect(errands([{ ...mine, stopKey: 'gas', title: 'Get gas' }], { pickups: [] })).toMatchObject([{ key: 'gas', title: 'Get gas', added: { id: 'r1' } }]);
   });

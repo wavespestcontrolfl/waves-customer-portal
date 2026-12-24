@@ -5,12 +5,13 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { geocodeAddress } = require('./geocoder');
 const { createReminder } = require('./calendar-reminders');
+const { resolveReminderPin } = require('./calendar-reminders-geo');
+const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { isInServiceAreaBox } = require('./service-area');
 const { STOP_MINUTES, stopError, loadRouteDay, bestSlot } = require('./truck-stop-plan');
 const gasStations = require('./gas-stations');
-const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
+const { etDateString, etParts, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
 // The two branches the company uses (owner 2026-12-24), with siteone.com's own address. Both open Monday to Friday, 7 to 4; their
 // Saturday hours are seasonal and off now (owner 2026-12-24). Minutes of the day, by weekday from Sunday.
@@ -35,7 +36,7 @@ async function siteOnePlace(stopKey, date) {
   if (!store) throw stopError('Unknown store.', 400);
   const hours = HOURS[weekday(date)];
   if (!hours) throw stopError(`SiteOne ${store.name} is closed that day.`);
-  const pin = await geocodeAddress(store.address);
+  const { pin } = await resolveReminderPin(store.address); // free: the county's map, then the Census
   if (!pin) throw stopError('The store was not found on the map. Try again.', 502);
   return { lat: Number(pin.lat), lng: Number(pin.lng), hours, title: `Stop at SiteOne (${store.name})`, address: store.address };
 }
@@ -61,13 +62,30 @@ async function gasFor({ technicianId, date, now = new Date(), conn = db }) {
 /** Adds a stop where it costs the least driving and makes no visit late. `stopKey`: 'gas' with `station`, or 'siteone:<branch>'. */
 async function addStop({ technicianId, date, stopKey, station, actor, now = new Date(), conn = db }) {
   const place = stopKey === 'gas' ? gasPlace(station) : await siteOnePlace(String(stopKey || ''), date);
-  const slot = bestSlot(await loadRouteDay({ technicianId, date, now, conn }), place);
+  // Read, checked and saved under the day's own lock, so two stops added at once, or a visit booked meanwhile, cannot take the same time.
+  return conn.transaction(async (trx) => {
+    await lockTechDays(trx, [{ techId: technicianId, date }]);
+    return saveInDay({ trx, place, stopKey, technicianId, date, actor, now });
+  });
+}
+
+async function saveInDay({ trx, place, stopKey, technicianId, date, actor, now }) {
+  const slot = bestSlot(await loadRouteDay({ technicianId, date, now, conn: trx }), place);
   if (!slot) throw stopError('It does not fit without making a visit late.');
   const reminder = await createReminder({
-    conn, actor, place: { stopKey, lat: place.lat, lng: place.lng, placeId: place.placeId || null },
+    conn: trx, actor, place: { stopKey, lat: place.lat, lng: place.lng, placeId: place.placeId || null },
     input: { kind: 'reminder', title: place.title, address: place.address, reminderDate: date, reminderTime: clock(slot.startMin), durationMinutes: STOP_MINUTES, assignedToId: technicianId },
   });
   return { id: reminder.id, time: reminder.reminderTime, addedMin: slot.addedMin };
+}
+
+/** Whether a stop added for today is still ahead: not done, and no more than an hour past its time. */
+async function stopAhead({ technicianId = null, now = new Date(), conn = db }) {
+  const { hour, minute } = etParts(now);
+  const row = await conn('calendar_reminders').where({ reminder_date: etDateString(now), status: 'active' }).whereNotNull('stop_key')
+    .where('reminder_time', '>=', clock(Math.max(0, hour * 60 + minute - 60)))
+    .modify((q) => { if (technicianId) q.where({ assigned_to_id: technicianId }); }).first('id');
+  return Boolean(row);
 }
 
 /** The stops added for a day. A technician reads their own in full; of anyone else's, only that a store is taken and by whom. */
@@ -87,4 +105,4 @@ async function addedStops({ technicianId = null, date, conn = db }) {
 const LAST_DAY = 14;
 const canPlan = (date, now = new Date()) => date >= etDateString(now) && dateOnlyString(date) <= etDateString(addETDays(now, LAST_DAY));
 
-module.exports = { siteOneStop, gasFor, addStop, addedStops, canPlan };
+module.exports = { siteOneStop, gasFor, addStop, addedStops, stopAhead, canPlan };

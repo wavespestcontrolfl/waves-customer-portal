@@ -35,6 +35,8 @@ export default function useTruckDay() {
       const { date } = truckDay;
       const day = await adminFetch(`/admin/schedule?date=${date}`);
       if (request !== asked.current) return;
+      // A picked day that is over by now: the server sent the next route's day instead, so show that one.
+      if (picked && date !== picked) setPicked(null);
       const services = day.services || [];
       // The page shows the newest details. The checks keep the list they had while the visits are the same, so they are not started over.
       setState((had) => ({ date, truckDay, error: '', services, checked: had.date === date && had.checked && dayKey(had.checked) === dayKey(services) ? had.checked : services }));

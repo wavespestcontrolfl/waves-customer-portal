@@ -91,7 +91,7 @@ export function TruckNeeds({ row, isAdmin, later }) {
   const load = row.products.filter((product) => !low.has(product.productId));
   return (
     <>
-      {!row.stops.length && <div className="text-ink-secondary">No stops.</div>}
+      {!row.stops.length && !row.errands.length && <div className="text-ink-secondary">No stops.</div>}
       {row.tools.length + row.gates.length > 0 && (
         <Section title="Missing">
           {row.tools.map((tool) => <Slide key={tool} picture={<Icon of={Wrench} />} name={tool} />)}

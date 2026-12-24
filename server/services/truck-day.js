@@ -97,9 +97,11 @@ async function truckRow(truck, { conn, date }) {
 const openVisits = (conn, technicianId) => conn('scheduled_services').whereNotIn('status', DONE_STATUSES).whereNotNull('customer_id').whereNotNull('technician_id')
   .modify((q) => { if (technicianId) q.where({ technician_id: technicianId }); });
 
-// Today while it has visits left, else the next day that has some, so a truck can be loaded the night before.
+// Today while it has visits left, or a stop someone added that is still ahead (truck-stops.js), else the next day that has some, so a truck can be loaded the night before.
 async function routeDate({ technicianId, now, conn }) {
   const today = etDateString(now);
+  const { stopAhead } = require('./truck-stops');
+  if (await stopAhead({ technicianId, now, conn })) return today;
   const row = await openVisits(conn, technicianId).whereBetween('scheduled_date', [today, etDateString(addETDays(now, NEXT_DAY_LIMIT))]).min('scheduled_date as day').first();
   return row?.day ? dateOnlyString(row.day) : today;
 }

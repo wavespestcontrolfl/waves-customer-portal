@@ -78,12 +78,11 @@ export const CHARGED = new Set(['flowzone_battery', 'milwaukee_batteries']);
 const LOW_GAS_PERCENT = 25;
 
 // Where to stop on the way: gas when it is low, then each store with an order waiting. `added`: this technician's stop for it, once
-// they chose one. `takenBy`: someone else already has that store that day. One that is done is not said again.
+// they chose one, which stays until it is done or removed, visits left or not. `takenBy`: someone else already has that store that day. One that is done is not said again.
 function errandsOf({ stops, pickups, gas, addedStops = [], technicianId }) {
-  if (!stops.length) return [];
   const mine = addedStops.filter((stop) => stop.technicianId === technicianId);
   const theirs = addedStops.filter((stop) => stop.technicianId !== technicianId && stop.stopKey !== 'gas');
-  const due = [...(gas?.percent <= LOW_GAS_PERCENT ? [{ key: 'gas', stopKey: 'gas', gas: gas.percent }] : []),
+  const due = !stops.length ? [] : [...(gas?.percent <= LOW_GAS_PERCENT ? [{ key: 'gas', stopKey: 'gas', gas: gas.percent }] : []),
     ...(pickups || []).map((store) => ({ key: store.stopKey || store.name, stopKey: store.stopKey || null, store }))];
   const more = mine.filter((stop) => !due.some((errand) => errand.stopKey === stop.stopKey)).map((stop) => ({ key: stop.stopKey, stopKey: stop.stopKey, title: stop.title }));
   const find = (list, errand, status) => list.find((stop) => stop.stopKey === errand.stopKey && stop.status === status);

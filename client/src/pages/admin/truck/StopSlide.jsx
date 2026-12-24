@@ -17,7 +17,7 @@ function clockText(time) {
 const directions = ({ destination, placeId }) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}${placeId ? `&destination_place_id=${encodeURIComponent(placeId)}` : ''}`;
 
 function errandName({ gas, store, title }) {
-  if (gas) return `Get gas (${gas}% left)`;
+  if (gas != null) return `Get gas (${gas}% left)`;
   if (!store) return title;
   return `Stop at ${store.name}${store.branch ? ` (${store.branch})` : ''}`;
 }
@@ -71,7 +71,7 @@ function GasDialog({ stations, step, onAdd, onClose }) {
 function AddedActions({ added, name, step, onChange }) {
   const density = useUiDensity();
   const remove = () => step.run(async () => {
-    await adminFetch(`/admin/calendar-reminders/${added.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'dismissed' }) });
+    await adminFetch(`/admin/schedule/reminders/${added.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'dismissed' }) });
     await onChange();
   });
   return (
