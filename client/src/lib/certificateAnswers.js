@@ -14,6 +14,12 @@ export const has = (value) => value != null && String(value).trim() !== '';
 
 export const certificateMethod = (productName) => METHODS[lookupPretreatProduct(productName)?.kind] || '';
 
+// A product we do not know never settles the method, even with the answer cleared.
+function settlesMethod(findings) {
+  const method = certificateMethod(findings.product_name);
+  return method !== '' && method === findings.treatment_method;
+}
+
 // The method follows the product, when the product settles it.
 export function methodAnswer(key, value) {
   const method = key === 'product_name' && certificateMethod(value);
@@ -38,7 +44,6 @@ function borateBoxes(findings) {
  */
 export function certificateBoxes(findings, fields) {
   const kind = lookupPretreatProduct(findings.product_name)?.kind;
-  const method = certificateMethod(findings.product_name);
   const trenched = TRENCH_KEYS.some((key) => has(findings[key]));
   const shown = new Set([
     ...(kind === 'bait' ? ['linear_feet'] : []),
@@ -50,8 +55,7 @@ export function certificateBoxes(findings, fields) {
   const laterVisit = fields.some(({ key }) => FINAL_EXTERIOR.test(key) && has(findings[key]));
   return {
     trenched,
-    // Asked only when the product does not settle it. A product we do not know never does, even with the answer cleared.
-    asksMethod: has(findings.product_name) && (!method || findings.treatment_method !== method),
+    asksMethod: has(findings.product_name) && !settlesMethod(findings),
     asksTrench: kind !== 'bait' && (kind !== 'wood_treatment' || trenched),
     chemistryMissing: has(findings.product_name) && !(has(findings.epa_registration) && has(findings.active_ingredient)
       && (kind || has(findings.concentration_pct))),

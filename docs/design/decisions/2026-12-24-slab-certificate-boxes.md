@@ -1,6 +1,6 @@
 # 2026-12-24 — Slab certificate: filled in from the estimate, and rare boxes stay away
 
-**Decision:** The pre-treatment certificate opens filled in: today's date and time, the address, the builder when the customer is a company, subterranean termites, and the square feet, product and warranty sold on the estimate. The EPA number, active ingredient and strength are one line under the product, with a Change button. "Trenched around the outside?" starts at No and opens the feet, foundation and depth. The Bora-Care and final exterior boxes show only when the job has them. The applicator's statement is a checkbox that is never ticked for them.
+**Decision:** The pre-treatment certificate opens filled in: today's date and time, the address, the builder when the customer is a company, subterranean termites, and the square feet, product and warranty sold on the estimate. The EPA number, active ingredient and strength are one line under the product, with a Change button. "Trenched around the outside?" starts at No and opens the feet, foundation and depth. The Bora-Care and final exterior boxes show only when the job has them; "Add a final exterior treatment" opens the final exterior boxes. The applicator's statement is a checkbox that is never ticked for them.
 
 **Context:** The owner asked for most of this form to be there already, and for fewer fields.
 
