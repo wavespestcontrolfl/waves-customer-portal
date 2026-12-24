@@ -351,6 +351,63 @@ describe('buildSprayCheck with rain rules', () => {
   });
 });
 
+// Owner 2026-12-24: "wind caution doesn't apply to inside work", and flea "goes along with the cockroach".
+describe('inside work gets no wind or rain caution', () => {
+  const tekko = { id: 'k', name: 'Tekko Pro IGR', category: 'insecticide', epa_reg_number: '53883-335' };
+  const stormy = (product, services, extra = {}) => buildSprayCheck({
+    products: [product], hourly: hours([95, 95, 95, 95, 95], { windMph: 22, ...extra }), now: NOW, rainRules: rulesOn([product], ...services),
+  }).verdicts[0];
+  const OK = { productId: 'k', verdict: 'ok', reason: null };
+  const quarterly = { name: PEST, serviceKey: 'pest_general_quarterly' };
+  const flea = { name: 'Flea Control Service', serviceKey: 'flea_tick' };
+
+  test.each([
+    ['Cockroach Treatment Service', 'cockroach_control'], ['German Roach Treatment', 'german_roach'],
+    ['Bed Bug Treatment Service', 'bed_bug_treatment'], ['Rodent Trapping Service', 'rodent_trapping'],
+    ['Flea Control Service', 'flea_tick'], ['Flea Control Service', null], ['Cockroach Treatment Service', null],
+  ])('%s (%s)', (name, serviceKey) => {
+    expect(stormy(tekko, [{ name, serviceKey }])).toEqual(OK);
+  });
+
+  test.each([
+    [PEST, 'pest_general_quarterly'], ['Pest Re-Service', 'pest_re_service'], ['One-Time Pest Control Service', 'one_time_pest_control'],
+    ['Lawn Re-Service', 'lawn_re_service'], ['Every 6 Weeks Lawn Care Service', 'lawn_care_6week'], ['One-Time Lawn Care', 'lawn_care_one_time'],
+    ['Tree & Shrub Care', 'tree_shrub_program'], ['Mosquito Control', 'mosquito_monthly'], ['Tick Control Service', 'tick_control'],
+    ['Palmetto Roach Knockdown', 'palmetto_roach_knockdown'], ['Appointment', 'general_appointment'], ['Flea & Tick Yard Treatment', null],
+  ])('%s (%s) keeps both', (name, serviceKey) => {
+    const { verdict: v, reason } = stormy(tekko, [{ name, serviceKey }]);
+    expect(v).toBe('caution');
+    expect(reason).toContain('wind 22 mph');
+    expect(reason).toContain('rain 95%');
+  });
+
+  // Owner 2026-12-24: "termite trenching, you have to worry about rain. Wind you really don't need to"; bait stations the same.
+  test.each(['termite_trenching', 'termite_liquid', 'termite_bait', 'termite_monitoring'])('%s keeps rain and drops wind', (serviceKey) => {
+    const { verdict: v, reason } = stormy(tekko, [{ name: 'Termite Service', serviceKey }]);
+    expect(v).toBe('caution');
+    expect(reason).toContain('rain 95%');
+    expect(reason).not.toContain('wind');
+  });
+
+  test('a slab pre-treat, and trenching beside a pest visit using the same product, keep wind', () => {
+    const trench = { name: 'Termite Trenching', serviceKey: 'termite_trenching' };
+    expect(stormy(tekko, [{ name: 'Slab Pre-Treat Termite Service', serviceKey: 'termite_slab_pretreat' }]).reason).toContain('wind 22 mph');
+    expect(stormy(tekko, [trench, quarterly]).reason).toContain('wind 22 mph');
+    expect(stormy(tekko, [trench, flea]).reason).not.toContain('wind');
+  });
+
+  test('one outdoor service that uses the product keeps the caution; no known service keeps it too', () => {
+    expect(stormy(tekko, [flea, quarterly]).verdict).toBe('caution');
+    expect(stormy(tekko, []).verdict).toBe('caution');
+  });
+
+  test('a missing forecast is not "unknown" for inside work, and a temperature limit is still judged', () => {
+    expect(buildSprayCheck({ products: [tekko], hourly: null, now: NOW, rainRules: rulesOn([tekko], flea) }).verdicts[0]).toEqual(OK);
+    const limited = { ...tekko, max_temp_f: 90, max_wind_mph: 10, rainfast_minutes: 60, label_verified_at: '2026-05-28' };
+    expect(stormy(limited, [flea], { temperatureF: 97 })).toMatchObject({ verdict: 'caution', kind: 'temperature', reason: '97°F at 2 pm — over the 90°F limit' });
+  });
+});
+
 describe('the Dispatch weather chip', () => {
   const chip = (products, pops, isToday = true) => weatherIssue(check(products, pops), isToday);
 
@@ -438,6 +495,14 @@ describe('the tank search follows the same rule', () => {
     expect((await search()).sprayCheck).toMatchObject({ verdict: 'caution', reason: 'rain 95% inside 2 h — Waves rule' });
     tables.scheduled_services = [{ ...visit, service_type: 'Bora-Care Termite Treatment', service_key: 'bora_care' }];
     expect((await search()).sprayCheck).toEqual({ verdict: 'ok', reason: null });
+  });
+
+  test('a cockroach visit gets no wind caution in the search (owner 2026-12-24)', async () => {
+    tables.products_catalog = [{ ...product, name: 'Tekko Pro IGR', epa_reg_number: '53883-335' }];
+    const windy = async () => (await jobCard.mixForProduct('p1', 2, { serviceId: 'svc1', dbh, deps: { getHourly: async () => hours([0, 0, 0, 0], { windMph: 18 }) }, now: NOW })).sprayCheck;
+    expect(await windy()).toMatchObject({ verdict: 'caution', reason: 'wind 18 mph at 2 pm — label: no spraying above 15 mph' });
+    tables.scheduled_services = [{ ...visit, service_type: 'Cockroach Treatment Service', service_key: 'cockroach_control' }];
+    expect(await windy()).toEqual({ verdict: 'ok', reason: null });
   });
 
   test('a label line for one kind of job reads the visit\'s services, as on the card (Cyper TC: termite only)', async () => {
