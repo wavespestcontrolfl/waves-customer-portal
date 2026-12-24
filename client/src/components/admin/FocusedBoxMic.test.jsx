@@ -320,6 +320,22 @@ describe("FocusedBoxMic", () => {
     expect(box).toHaveValue("Start plus newer edit um dictated tail");
   });
 
+  it("never replaces a search edited during upload with a spoken request", async () => {
+    stubServer({ available: true });
+    await mount(<input type="search" aria-label="find" defaultValue="Smith" />);
+    const box = screen.getByLabelText("find");
+    await focusBox("find");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await waitFor(() => expect(clipRequests).toHaveLength(1));
+    fireEvent.change(box, { target: { value: "Smith Venice" } });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "Show me all the Bronze customers" }) }); });
+    expect(await screen.findByTestId("focused-mic-pending-insert-bar")).toBeInTheDocument();
+    expect(box).toHaveValue("Smith Venice");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Insert recording" })); });
+    expect(box).toHaveValue("Smith Venice Bronze");
+  });
+
   it("passes channel=sms, data-dictation-customer-id, and data-dictation-phone for quick SMS inputs", async () => {
     const headersSeen = [];
     vi.stubGlobal("fetch", vi.fn(async (url, opts) => {

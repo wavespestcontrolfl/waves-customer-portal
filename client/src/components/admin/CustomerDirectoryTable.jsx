@@ -175,7 +175,7 @@ export default function CustomerDirectoryTable({ customers, onOpen, onEmail, can
         const canMessage = Boolean(customer.phone && canMessageCustomer(customer, canEdit));
         return <Fragment key={customer.id}>
           {isApproximateRow(customer) && !isApproximateRow(customers[at - 1]) && <TR className="customer-directory-did-you-mean"><TD colSpan={visibleColumnCount} className="p-0"><DidYouMean /></TD></TR>}
-          <TR className="customer-directory-record" data-place-id={customer.id} data-place-name={name}>
+          <TR className="customer-directory-record" data-place-id={customer.id}>
             <TD className="customer-directory-identity">
               <div className="flex items-center gap-2">
                 <button type="button" className="customer-directory-name u-focus-ring" aria-describedby={propertyId} onClick={() => onOpen(customer.id)} aria-label={`Open ${name} customer profile`}>{name}</button>

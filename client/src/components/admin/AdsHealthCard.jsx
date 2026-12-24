@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useState } from "react";
-import { Badge, Button, Card } from "../ui";
+import { ActionFeedback, Badge, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
 import { formatETDateTime } from "../../lib/timezone";
 
@@ -391,9 +391,11 @@ export default function AdsHealthCard() {
   const [state, setState] = useState("loading");
   const [data, setData] = useState(null);
   const [message, setMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setState("loading");
     async function load() {
       try {
         const res = await fetch(`${API_BASE}/admin/ads/health`, { headers: authHeaders() });
@@ -414,14 +416,18 @@ export default function AdsHealthCard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
-  if (state === "off" || state === "loading") return null;
+  // Hidden until the first answer says there is something to show. A retry keeps the card in place.
+  if (state === "off" || (state === "loading" && attempt === 0)) return null;
   return (
     <Card className="[padding:16px_20px] [margin-bottom:24px]" data-qa="ads-health-card">
       <h2 className="text-18 font-medium text-zinc-900 [margin:0]">Ad health</h2>
       <Muted className="[margin-bottom:8px]">Live from Google Ads. Changes from the last 30 days.</Muted>
-      {state === "error" && <Muted>Ad health could not load: {message}</Muted>}
+      {state === "loading" && <Muted>Loading.</Muted>}
+      {state === "error" && (
+        <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Ad health could not load: {message}</ActionFeedback>
+      )}
       {state === "ready" && <CardBody data={data} />}
     </Card>
   );

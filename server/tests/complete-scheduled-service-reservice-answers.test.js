@@ -35,7 +35,6 @@ const mockRaiseOfficeBell = jest.fn(async () => null);
 jest.mock('../services/reservice-office-bell', () => ({ raiseReserviceOfficeBell: (...args) => mockRaiseOfficeBell(...args) }));
 jest.mock('../services/visit-groups', () => ({ lockStopForRow: jest.fn(async () => {}), stopBaseKey: jest.fn(() => 'fixture-stop') }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: jest.fn(async () => null) }));
 
 const db = require('../models/db');
 const attempts = require('../services/completion-attempts');

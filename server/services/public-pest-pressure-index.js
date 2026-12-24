@@ -9,15 +9,11 @@
  * customer name, address, ZIP or visit.
  *
  * What is counted
- *   - service_records.status = 'completed', joined to its pest_pressure_scores
- *     row, and ONLY technician tap readings (the score row carries the
- *     technicianActivityRating component, #4741, since the 2026-09-24 cutover).
- *     The value counted is that component's own value: the technician's 0-5
- *     tap. Never service_records.pressure_index or displayed_score: an admin
- *     override (pest-pressure/store.js applyOverride) rewrites both and keeps
- *     the component, so they can hold a score the technician never gave.
- *     Blended readings (customer-submitted, or recorded before the cutover)
- *     sit on another scale and are never mixed in.
+ *   - service_records.status = 'completed' with a rating the technician entered
+ *     (client_pest_rating, source 'technician'): the 0-5 on-site tap.
+ *     Customer-submitted ratings are never mixed in.
+ *   - Recurring-plan visits only: a one-time treatment is dropped, and so is a
+ *     visit whose customer report is held back (visit-history/).
  *   - Window: the 90 calendar days ending yesterday (America/New_York,
  *     inclusive), never starting before the cutover date.
  *   - Internal test customers (internal-test-customers.js) are excluded, by
@@ -38,11 +34,14 @@
  */
 
 const logger = require('./logger');
-const { TECH_RATING_CUTOVER_DATE } = require('./pest-pressure/score-scale');
+const { customerVisibleServiceRecordPredicate } = require('./visit-history/history-filter');
+const { isOneTimeServiceLabel, isOneTimeBilledService } = require('./visit-history/one-time-visits');
 const { INTERNAL_TEST_CUSTOMERS, isInternalTestCustomerId, INTERNAL_TEST_CUSTOMER_IDS } = require('./internal-test-customers');
 const { resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { etDateString, addETDays, etCalendarDaysUntil, parseETDateTime } = require('../utils/datetime-et');
 
+// The day (ET) the six-band 0-5 rating scale began.
+const TECH_RATING_CUTOVER_DATE = '2026-09-24';
 const MIN_VISITS = 20;
 const WINDOW_DAYS = 90;
 const CACHE_MS = 60 * 60 * 1000;
@@ -50,11 +49,9 @@ const CACHE_MS = 60 * 60 * 1000;
 const NAME = 'Waves Pest Pressure Index';
 const PAGE_URL = 'https://www.wavespestcontrol.com/pest-pressure-index/';
 
-// The technician's tap labels, 0-5. Source of truth: DEFAULT_CONFIG.labels in
-// pest-pressure/config.js (owner ruling 2026-09-24: six bands, 0 none ...
-// 5 high), the same names the tech app's picker shows. Pinned here, not read
-// from the editable settings, so a Settings edit never silently rewrites a
-// public contract (public-pest-pressure-index.test.js checks they still agree).
+// The technician's tap labels, 0-5: the same names the tech app's picker shows
+// (technician-activity-rating.js). Pinned here because they are a public
+// contract (public-pest-pressure-index.test.js checks they still agree).
 const SCALE_LABELS = Object.freeze({
   0: 'None',
   1: 'Very Low',
@@ -214,13 +211,13 @@ function toCsv(body) {
 
 const NAME_SQL = "LOWER(COALESCE(customers.first_name, '') || ' ' || COALESCE(customers.last_name, ''))";
 
-// jsonb_exists, never the `?` operator: knex reads `?` as a binding.
 function buildQuery(window) {
   const bindings = [window.start, window.end];
   const where = [
     "service_records.status = 'completed'",
-    "(pps.component_scores->'technicianActivityRating'->>'value') IS NOT NULL",
-    "jsonb_exists(pps.component_scores, 'technicianActivityRating')",
+    'service_records.client_pest_rating IS NOT NULL',
+    "service_records.client_pest_rating_source = 'technician'",
+    customerVisibleServiceRecordPredicate(),
     'service_records.service_date >= ?',
     'service_records.service_date <= ?',
   ];
@@ -240,20 +237,52 @@ function buildQuery(window) {
       customers.zip AS zip,
       COALESCE(service_records.service_line, service_records.service_type, 'unknown') AS service_line,
       to_char(service_records.service_date, 'YYYY-MM-DD') AS service_date,
-      pps.component_scores->'technicianActivityRating'->>'value' AS tap_rating,
-      TRUE AS is_tap
+      service_records.client_pest_rating AS tap_rating,
+      TRUE AS is_tap,
+      service_records.service_type AS record_service_type,
+      service_records.is_callback AS is_callback,
+      scheduled_services.id AS scheduled_service_id,
+      scheduled_services.service_id AS catalog_service_id,
+      scheduled_services.service_type AS scheduled_service_type,
+      scheduled_services.service_key_snapshot AS service_key_snapshot,
+      scheduled_services.is_recurring AS is_recurring
     FROM service_records
-    JOIN pest_pressure_scores pps ON pps.service_record_id = service_records.id
+    LEFT JOIN scheduled_services ON scheduled_services.id = service_records.scheduled_service_id
     JOIN customers ON customers.id = service_records.customer_id
     WHERE ${where.join('\n      AND ')}
   `;
   return { sql, bindings };
 }
 
+// One billing lookup per catalog service, not one per visit.
+function oneTimeVisitCheck(knex) {
+  const billedOneTime = new Map();
+  return async (row) => {
+    if (isOneTimeServiceLabel(row.record_service_type)) return true;
+    if (row.is_callback || !row.scheduled_service_id) return false;
+    const key = row.catalog_service_id || row.scheduled_service_id;
+    if (!billedOneTime.has(key)) {
+      billedOneTime.set(key, await isOneTimeBilledService({
+        id: row.scheduled_service_id,
+        service_id: row.catalog_service_id,
+        service_type: row.scheduled_service_type,
+        service_key_snapshot: row.service_key_snapshot,
+        is_recurring: row.is_recurring,
+      }, knex));
+    }
+    return billedOneTime.get(key);
+  };
+}
+
 async function loadRows(window, knex) {
   const { sql, bindings } = buildQuery(window);
   const result = await knex.raw(sql, bindings);
-  return Array.isArray(result?.rows) ? result.rows : [];
+  const isOneTime = oneTimeVisitCheck(knex);
+  const recurring = [];
+  for (const row of Array.isArray(result?.rows) ? result.rows : []) {
+    if (!(await isOneTime(row))) recurring.push(row);
+  }
+  return recurring;
 }
 
 // ---- cache + entry point ----

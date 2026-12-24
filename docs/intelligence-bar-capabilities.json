@@ -5412,29 +5412,6 @@
       "status": "unmapped"
     },
     {
-      "id": "1fa3727afd75d0135141c2ca",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 226,
-        "handler": "saveSettings"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/ads/gap-rule/settings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "z4_VYmgkZbqyo4v7qNi-T4Z0hvEhMmE2RhBLkCIeRvs",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner edit of the six gap-rule day limits via PUT /admin/ads/gap-rule/settings (admin only, server validates and answers 400 with a message). Changes the rule inputs only; no customer send and no direct Google Ads call from the click. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "1fbf5c85b1958c833fd416e4",
       "module": "PendingDraftsTab.jsx",
       "ui": {
@@ -7573,31 +7550,6 @@
       "exception": {
         "review": "Communications Portal tab Mark handled on a Booking not finished item (markHandled): PUT /api/admin/notifications/:id/done with the bell's content version and a resolution note, the same call the notification bell makes. Done lands only while the bell still reads as listed; the tab keeps the row when the call updates nothing.",
         "reason": "Existing notification Done route, unchanged: it marks one admin bell done and sends nothing to a customer (no email, no text). Not an Intelligence Bar capability yet."
-      }
-    },
-    {
-      "id": "2a8542c877605e7f39703b49",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ads/KeywordPlannerCard.jsx",
-        "line": 24,
-        "handler": "defaultFetchIdeas"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/ads/keyword-ideas",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "1m8m1EgNZhpFHrxMhLOugFqkfQBTqniFz-qaeIrPgWY",
-      "evidence": [
-        "client/src/components/ads/KeywordPlannerCard.test.jsx",
-        "client/src/pages/admin/AdsPage.parity.test.jsx",
-        "server/tests/admin-ads-keyword-ideas-route.test.js"
-      ],
-      "exception": {
-        "review": "PR 3 SWFL Keyword Planner UI (Ads -> Advisor -> KeywordPlannerCard): read-only GET /api/admin/ads/keyword-ideas triggered only on explicit form submit or Load next page click (zero mount fetch, preserving AdsPage.parity.test.jsx 8-call contract). Owner-only (adminAuthenticate + requireAdmin on admin-ads router).",
-        "reason": "Read-only SWFL Google Ads search volume and bid lookup triggered manually from the Ads Advisor screen; mutates nothing, sends nothing to customers, and spends $0. Intelligence Bar parity remains unsupported and unverified."
       }
     },
     {
@@ -18663,7 +18615,7 @@
       },
       "baselineFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
       "status": "partially_verified",
-      "reviewedFingerprint": "cJ6Pi05hXDc6b7k_ySaS1cFlguDL-Gdgl-tEv8AgIns",
+      "reviewedFingerprint": "_j1vBnEipdEh1dU0C4-9POuVqUl7aWHuYawN57TNVGI",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -18679,6 +18631,10 @@
         {
           "scope": "other estimate programs, lifecycle and roles",
           "reason": "Multi-service, commercial, technician, send/follow-up and conversion workflows need their own implementation and outcome verification."
+        },
+        {
+          "scope": "replacing a lead's sent, viewed, declined or expired estimate",
+          "reason": "Editor only (PR #10888): the save asks staff first and names the old estimate. No Intelligence Bar tool passes replaceEstimateId, so its saves keep the refusal."
         }
       ],
       "review": "docs/intelligence-bar-estimate-workflows.md",
@@ -36858,29 +36814,6 @@
       "status": "unmapped"
     },
     {
-      "id": "dba10612d8d3f00486b24867",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 76,
-        "handler": "confirmHold"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/ads/campaigns/:param/hold",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "l9nGKy6ERlE1ibTAVjEpOqFdZHwCGerKyYQdPtqvG7E",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner sets \"keep ads on/off until <date>\" on one campaign via POST /admin/ads/campaigns/:id/hold after an in-page confirm step that states the Google Ads daily budget the hold sets. Admin only; server validates mode and date. No customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "dba4f7fcce369bdb8e2a4cd0",
       "module": "shared admin",
       "ui": {
@@ -39462,12 +39395,29 @@
       },
       "baselineFingerprint": "TeujYYiQEWbE3Jg45R0o2JmP8_2pR8eRhhRFwmkJhk0",
       "baselineSource": "481ad658f88d4cf53d1c9d6c16b0a0f44bb99989",
-      "status": "reviewed_exception",
+      "status": "partially_verified",
       "reviewedFingerprint": "OpGvUGFhERvt0uqLr01E1wbx5rUt18pLYLv4qk5HtI4",
-      "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js.",
-        "reason": "Staff click-to-call through the existing /admin/communications/call bridge; the only change is that the request now carries a soft customerIdHint so the call links to that customer, when the number is theirs, and presents their home line under GATE_HOME_LINE. Existing reviewed staff workflow; not a new calling capability."
-      }
+      "tools": [
+        "place_call"
+      ],
+      "domainOperation": "routes/admin-communications.js callHandler, the function behind POST /admin/communications/call, through placeCallFromAlert",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_PLACE_CALL, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The person, the number, the staff phone that rings and any live call are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id or lead_id, and phone for another number saved on the customer. Rings the staff phone; the customer is dialed on press 1. If voicemail answers, the existing voicemail text can go out.",
+      "review": "Owner 2026-12-24. Replaces the PR #5614 exception for this button: the request still carries the soft customerIdHint and the handler picks the caller ID.",
+      "verifiedScopes": [
+        "administrator: call one customer or lead at a number saved on their record"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "numbers not saved on a record, and calling back a voicemail or a promised callback",
+          "reason": "Refused, or not offered; those are called from the Calls page, which closes the callback."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-place-call.test.js",
+        "server/tests/admin-communications-call.test.js"
+      ]
     },
     {
       "id": "ea9a76e2b3f400a959de2800",

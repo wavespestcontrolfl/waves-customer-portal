@@ -8,10 +8,13 @@ const mockPutReportPdf = jest.fn(async (recordId, pdf, { visibilitySignature } =
 const mockReportPdfStorageKey = jest.fn((recordId, { visibilitySignature } = {}) => (
   `reports/${recordId}/report-${visibilitySignature}.pdf`
 ));
-let mockActivePestPressureConfig;
-const mockLoadActiveConfig = jest.fn(async () => mockActivePestPressureConfig);
-const mockPestPressureVisibilitySignature = jest.fn((config) => `sig-${config.key}`);
 
+const mockSectionsSignature = jest.fn(async () => '');
+
+jest.mock('../services/service-report/report-sections-signature', () => ({
+  ...jest.requireActual('../services/service-report/report-sections-signature'),
+  loadReportSectionsVisibilitySignature: mockSectionsSignature,
+}));
 jest.mock('../services/service-report/report-data', () => ({
   buildReportV1Data: mockBuildReportV1Data,
   // Real implementation: pure, synchronous, and part of the render path
@@ -22,8 +25,8 @@ jest.mock('../services/service-report/report-data', () => ({
   // unconditionally on every render.
   stripLiveOnlyReportProductCopy: jest.requireActual('../services/service-report/report-data').stripLiveOnlyReportProductCopy,
   // Storage-key component (#3168). Stubbed empty here the same way
-  // timeOnSiteAdjustedPdfSignature is: this suite asserts the Pest Pressure
-  // config threading, and a non-empty component would only add noise to the
+  // timeOnSiteAdjustedPdfSignature is: this suite asserts the cache-key
+  // wiring, and a non-empty component would only add noise to the
   // expected key.
   lawnAssessmentPdfSignature: async () => '',
   // Non-lawn fixture: nothing to pin, empty key component (#3172).
@@ -55,24 +58,21 @@ jest.mock('../services/service-report/pdf-storage', () => ({
   // admin-dispatch-reentry.test.js for the components' own tests).
   timeOnSiteAdjustedPdfSignature: () => '',
   reentryAdjustedPdfSignature: () => '',
+  joinedReportPdfSignature: () => '',
   treeShrubReviewPdfSignature: jest.requireActual('../services/service-report/pdf-storage').treeShrubReviewPdfSignature,
   // Applicator-identity key component (Poison Control lane): stubbed empty
   // like the other adjustment components above — this suite asserts the
-  // Pest Pressure config threading, and the real implementation requires
+  // cache-key wiring, and the real implementation requires
   // report-data.js, which this file mocks separately. Its own behavior is
   // pinned directly against resolveApplicatorFdacsId in
   // report-identity-snapshot.test.js.
   applicatorIdentityPdfSignature: async () => '',
   applicatorRenderedPdfSignature: () => '',
 }));
-jest.mock('../services/pest-pressure/store', () => ({
-  loadActiveConfig: mockLoadActiveConfig,
-  pestPressureVisibilitySignature: mockPestPressureVisibilitySignature,
-}));
 jest.mock('../utils/portal-url', () => ({
   ...jest.requireActual('../utils/portal-url'),
   // Env-dependent key component (r18/r20) stubbed empty: this suite asserts
-  // the Pest Pressure config threading with exact key strings, and the
+  // the cache-key wiring with exact key strings, and the
   // origin hash varies with the machine's CLIENT_URL. Its own behavior is
   // pinned in portal-url.test.js.
   publicOriginPdfSignature: () => '',
@@ -121,10 +121,9 @@ function makeKnex(service) {
   return knex;
 }
 
-describe('service report PDF Pest Pressure cache config', () => {
+describe('service report PDF cache config', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockActivePestPressureConfig = { key: 'current', showOnCustomerReport: true };
   });
 
   test.each(['fixture-assessment', 'none'])('the delivery PDF wrapper returns the browser history identity (pin=%s)', async (pin) => {
@@ -138,7 +137,7 @@ describe('service report PDF Pest Pressure cache config', () => {
     expect(mockBuildReportV1Data.mock.calls[0][3].pinnedLawnHistoryIdentity).toBe(result.pinnedLawnHistoryIdentity);
   });
 
-  test('renderAndStoreServiceReportPdf keys storage with the same config used to build report data', async () => {
+  test('renderAndStoreServiceReportPdf keys storage on the settings used to build report data', async () => {
     const knex = makeKnex(makeService());
 
     const result = await renderAndStoreServiceReportPdf('service-1', {
@@ -146,27 +145,24 @@ describe('service report PDF Pest Pressure cache config', () => {
       knex,
     });
 
-    expect(mockLoadActiveConfig).toHaveBeenCalledTimes(2);
     expect(mockBuildReportV1Data).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'service-1' }),
       'token-1',
       knex,
-      { pestPressureConfig: mockActivePestPressureConfig, pinnedLawnAssessmentId: null, propertyHistoryEnabled: false, lawnPhotoFindings: true, lawnWaterInRain: true },
+      { pinnedLawnAssessmentId: null, propertyHistoryEnabled: false, lawnPhotoFindings: true, lawnWaterInRain: true },
     );
     expect(mockBuildServiceReportDynamicContext).toHaveBeenCalledWith(expect.objectContaining({
       recordId: 'service-1',
-      pestPressureConfig: mockActivePestPressureConfig,
       knex,
     }));
-    expect(mockPestPressureVisibilitySignature).toHaveBeenCalledWith(mockActivePestPressureConfig);
     expect(mockPutReportPdf).toHaveBeenCalledWith(
       'service-1',
       Buffer.from('%PDF-1.4'),
       // '-tn0' = the narrative sentinel for payloads that rendered no
       // narrative (mocked data carries none).
-      { visibilitySignature: 'sig-current-ton1-pex5-rain1-noarea1-tn0:cleanup1020=1' },
+      { visibilitySignature: '-ton1-pex5-rain1-noarea1-tn0:cleanup1020=1' },
     );
-    expect(result.key).toBe('reports/service-1/report-sig-current-ton1-pex5-rain1-noarea1-tn0:cleanup1020=1.pdf');
+    expect(result.key).toBe('reports/service-1/report--ton1-pex5-rain1-noarea1-tn0:cleanup1020=1.pdf');
   });
 
   test('queued renders carry the Termite V2 dashboard under the termite cache signature (same composer as the route)', async () => {
@@ -198,7 +194,7 @@ describe('service report PDF Pest Pressure cache config', () => {
     }
   });
 
-  test('getOrRenderServiceReportPdf reuses the cache-check config when it has to render', async () => {
+  test('getOrRenderServiceReportPdf renders on a cache-key miss', async () => {
     const knex = makeKnex(makeService({ pdf_storage_key: 'reports/service-1/report-sig-old.pdf' }));
 
     const result = await getOrRenderServiceReportPdf('service-1', {
@@ -206,21 +202,20 @@ describe('service report PDF Pest Pressure cache config', () => {
       knex,
     });
 
-    expect(mockLoadActiveConfig).toHaveBeenCalledTimes(2);
     expect(mockReportPdfStorageKey).toHaveBeenCalledWith(
       'service-1',
       // '-ton1-pex5-rain1-noarea1': always-on pest cache key suffixes (owner 2026-10-05).
-      { visibilitySignature: 'sig-current-ton1-pex5-rain1-noarea1:cleanup1020=1' },
+      { visibilitySignature: '-ton1-pex5-rain1-noarea1:cleanup1020=1' },
     );
     expect(mockBuildReportV1Data).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'service-1' }),
       'token-1',
       knex,
-      { pestPressureConfig: mockActivePestPressureConfig, pinnedLawnAssessmentId: null, propertyHistoryEnabled: false, lawnPhotoFindings: true, lawnWaterInRain: true },
+      { pinnedLawnAssessmentId: null, propertyHistoryEnabled: false, lawnPhotoFindings: true, lawnWaterInRain: true },
     );
     expect(mockGetHealthyStoredReportPdf).not.toHaveBeenCalled();
     expect(result.rendered).toBe(true);
-    expect(result.key).toBe('reports/service-1/report-sig-current-ton1-pex5-rain1-noarea1-tn0:cleanup1020=1.pdf');
+    expect(result.key).toBe('reports/service-1/report--ton1-pex5-rain1-noarea1-tn0:cleanup1020=1.pdf');
   });
 
   test.each([
@@ -276,26 +271,12 @@ describe('service report PDF Pest Pressure cache config', () => {
     expect(treeShrubReviewPdfSignature({ service_line: serviceLine, service_type: 'Tree & Shrub Care' })).toBe('');
   });
 
-  test('renderAndStoreServiceReportPdf retries instead of storing when config changes during render', async () => {
-    const firstConfig = { key: 'first', showOnCustomerReport: true };
-    const secondConfig = { key: 'second', showOnCustomerReport: false };
-    mockActivePestPressureConfig = secondConfig;
-    mockLoadActiveConfig.mockResolvedValueOnce(firstConfig);
+  test('renderAndStoreServiceReportPdf retries instead of storing when the section settings change during render', async () => {
+    mockSectionsSignature.mockResolvedValueOnce('-first').mockResolvedValue('-second');
     const knex = makeKnex(makeService());
-
-    const result = await renderAndStoreServiceReportPdf('service-1', {
-      token: 'token-1',
-      knex,
-    });
-
+    const result = await renderAndStoreServiceReportPdf('service-1', { token: 'token-1', knex });
     expect(mockRenderServiceReportV1Pdf).toHaveBeenCalledTimes(2);
-    expect(mockBuildReportV1Data.mock.calls[0][3]).toEqual({ pestPressureConfig: firstConfig, pinnedLawnAssessmentId: null, propertyHistoryEnabled: false, lawnPhotoFindings: true, lawnWaterInRain: true });
-    expect(mockBuildReportV1Data.mock.calls[1][3]).toEqual({ pestPressureConfig: secondConfig, pinnedLawnAssessmentId: null, propertyHistoryEnabled: false, lawnPhotoFindings: true, lawnWaterInRain: true });
-    expect(mockPutReportPdf).toHaveBeenCalledWith(
-      'service-1',
-      Buffer.from('%PDF-1.4'),
-      { visibilitySignature: 'sig-second-ton1-pex5-rain1-noarea1-tn0:cleanup1020=1' },
-    );
-    expect(result.key).toBe('reports/service-1/report-sig-second-ton1-pex5-rain1-noarea1-tn0:cleanup1020=1.pdf');
+    expect(mockPutReportPdf).toHaveBeenCalledTimes(1);
+    expect(result.key).toBe('reports/service-1/report--second-ton1-pex5-rain1-noarea1-tn0:cleanup1020=1.pdf');
   });
 });

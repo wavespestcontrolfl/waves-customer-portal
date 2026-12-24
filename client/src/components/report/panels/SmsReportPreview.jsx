@@ -1,7 +1,6 @@
 import { DOC_FONT } from '../../../theme-doc';
 import {
   formatDate,
-  formatPressureIndex,
   lawnAssessmentBody,
   recommendedFinding,
 } from './reportPanelUtils';
@@ -118,13 +117,6 @@ export default function SmsReportPreview({ data }) {
           {body && <p>{body}</p>}
         </div>
         <div className="sms-preview-grid">
-          {!isLawn && (
-            <div className="sms-preview-tile">
-              <div className="sms-preview-eyebrow">Pressure trend</div>
-              <strong>{dynamicContext.pressureTrend?.customerSummary || `${formatPressureIndex(data.pressureIndex)} pressure index`}</strong>
-              <span>Lower is better</span>
-            </div>
-          )}
           <div className="sms-preview-tile">
             <div className="sms-preview-eyebrow">Ready to re-enter</div>
             <strong>{dynamicContext.reentry?.customerSummary || 'See report'}</strong>

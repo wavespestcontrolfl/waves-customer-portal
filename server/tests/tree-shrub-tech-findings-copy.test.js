@@ -16,7 +16,6 @@ const { buildTreeShrubVisualCategories } = require('../services/service-report/t
 const { validateTreeShrubReviewForReport, treeShrubPhotosHash, treeShrubReviewSignature } = require('../services/tree-shrub-assessment');
 const { buildReportCopyContext } = require('../services/service-report/report-copy-context');
 
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: async () => null }));
 
 const GATE = 'GATE_TS_TECH_FINDINGS_COPY';
 const priorGate = process.env[GATE];

@@ -87,8 +87,9 @@ async function readInvoices(conn, now, since) {
   const trusted = emails.filter((email) => siteOne.isSiteOneInvoiceEmail(email)
     && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
   const byNumber = new Map();
-  for (const email of trusted) {
-    const invoice = await siteOne.readSiteOneInvoice(email, now.getTime(), conn);
+  const named = trusted.flatMap((email) => siteOne.emailInvoices(email).map(({ number }) => ({ email, number })));
+  for (const { email, number } of named) {
+    const invoice = await siteOne.readSiteOneInvoice(email, now.getTime(), conn, number);
     if (!invoice || invoice.pending) continue;
     const held = byNumber.get(invoice.number);
     if (!held || copyRank(invoice) > copyRank(held.invoice)) byNumber.set(invoice.number, { invoice, email });
@@ -276,19 +277,20 @@ function gapOf(line, best) {
 // Two lines sold the same way: one container each, of the same size and unit.
 // A size that could not be read is only the same when the whole item name is.
 const sameSize = (a, b) => (a.ounces == null && b.ounces == null ? itemKey(a.title) === itemKey(b.title) : a.ounces === b.ounces);
-const sameUnit = (a, b) => (itemKey(a.title) === itemKey(b.title) && a.uom === b.uom) || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b) && sameUom(a, b));
+const sameUnit = (a, b) => (itemKey(a.title) === itemKey(b.title) && a.ounces === b.ounces && a.uom === b.uom) || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b) && sameUom(a, b));
 // Prices more than WRONG_ITEM_PCT apart are two different things under one name, not a price change.
 const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
 
 const sumOf = (lines, value) => lines.reduce((sum, line) => sum + value(line), 0);
 
-// Dollars saved since SAVED_FROM on one item, from invoices only: lower than the last price paid before that day.
+// What each purchase since SAVED_FROM saved on one item ({ on, dollars, size }), from invoices only: lower than the last price
+// paid before that day.
 function savedOn(lines) {
   const before = lines.filter((l) => l.paidOn < SAVED_FROM);
-  return sumOf(lines.filter((l) => l.paidOn >= SAVED_FROM), (l) => {
+  return lines.filter((l) => l.paidOn >= SAVED_FROM).map((l) => {
     const old = before.filter((b) => sameUnit(b, l)).pop();
-    return old && closePrice(old, l) ? Math.max(0, cents(cents(old.unitPrice * l.quantity) - l.amount)) : 0;
-  });
+    return { on: l.paidOn, size: containerOf(l), dollars: old && closePrice(old, l) ? cents(cents(old.unitPrice * l.quantity) - l.amount) : 0 };
+  }).filter((saved) => saved.dollars > 0);
 }
 
 // Too cheap to be sure it is the same thing: check it. Not cheaper than what we pay: keep buying where we do.
@@ -312,7 +314,7 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
   const bestPrice = bestUnitPrice(latest, best);
   return {
     key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
-    titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null,
+    titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null, size: sizeKey(latest),
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(history.find(isAlike)),
     boughtInYear: sumOf(alike, (l) => l.quantity),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
@@ -328,17 +330,24 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
   };
 }
 
-// Switching to an approved generic is a saving on the brand, so for savings the two are one item.
-function totalSaved(lines, lookup, generics) {
+// Switching to an approved generic is a saving on the brand, so for savings the two are one item: `familyOf` says which
+// one an item's savings are kept under, `boughtLast` the last day either was bought in a container.
+function savedPerItem(lines, lookup, generics) {
   const brandOf = (product) => generics.find((g) => g.active && !g.former_name && g.product_id && g.product_id !== product.id
     && isGenericProduct(product, g))?.product_id || product.id;
-  const families = new Map();
+  const [families, familyOf, lastDay] = [new Map(), new Map(), new Map()];
   for (const [key, group] of groupLines(lines, lookup)) {
     const family = group.product ? String(brandOf(group.product)) : key;
+    familyOf.set(key, family);
     families.set(family, [...(families.get(family) || []), ...group.lines]);
+    for (const line of group.lines) {
+      const container = `${family} ${containerOf(line)}`;
+      if (!(lastDay.get(container) >= line.paidOn)) lastDay.set(container, line.paidOn);
+    }
   }
+  const boughtLast = (key, line) => lastDay.get(`${familyOf.get(key)} ${containerOf(line)}`);
   const inOrder = (group) => group.sort((a, b) => a.paidOn.localeCompare(b.paidOn));
-  return cents(sumOf([...families.values()], (group) => savedOn(inOrder(group))));
+  return { familyOf, boughtLast, savedByItem: new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))])) };
 }
 
 function groupLines(lines, lookup) {
@@ -354,11 +363,14 @@ function groupLines(lines, lookup) {
   return groups;
 }
 
-// A product's lines apart by size and by the brand's or a generic's listing; a case or a pack only goes with its own name.
-function bySizes(lines) {
+// Tells a product's listings apart: by size and by the brand's or a generic's. A case or a pack only goes with its own name.
+const containerOf = (line) => (isOneContainer(line) && line.ounces != null ? String(line.ounces) : `${itemKey(line.title)} ${line.uom}`);
+const sizeKey = (line) => `${line.generic}|${containerOf(line)}`;
+
+function bySizes(lines, keyOf) {
   const sizes = new Map();
   for (const line of lines) {
-    const key = `${line.generic}|${isOneContainer(line) && line.ounces != null ? line.ounces : `${itemKey(line.title)} ${line.uom}`}`;
+    const key = keyOf(line);
     sizes.set(key, [...(sizes.get(key) || []), line]);
   }
   return [...sizes.values()];
@@ -369,7 +381,8 @@ async function loadGenerics(conn) {
     .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active').orderBy('product_name');
 }
 
-/** Every item bought in the last year against the best and the past, with the lines behind it. `eachSize`: one item a size bought. */
+/** Every item bought in the last year against the best and the past, with the lines behind it: one item a size.
+ * `eachSize`: also the brand's listing apart from a generic's under the same product. */
 async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows, eachSize = false } = {}) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
   const since = new Date(0); // every invoice: the first price paid, and the last one before the savings started
@@ -379,19 +392,21 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
   const lookup = { catalog, listingKeys, byId, generics };
-  const saved = totalSaved(allLines, lookup, generics);
+  const { savedByItem, familyOf, boughtLast } = savedPerItem(allLines, lookup, generics);
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
-  const items = [...groupLines(allLines, lookup)].flatMap(([key, group]) => {
+  const found = [...groupLines(allLines, lookup)].flatMap(([key, group]) => {
     const bought = group.lines.filter((l) => l.paidOn >= yearStart);
     if (!bought.length) return [];
     const best = group.product ? bestFor(group.product, pricesOf(group.product, prices, generics, catalog), generics, score) : null;
-    const summary = (part, history) => summarizeItem(key, part, { best, product: group.product, fromDay, history });
-    const parts = eachSize ? bySizes(bought) : [bought];
-    if (parts.length === 1) return [summary(bought, group.lines)];
-    return parts.map((part) => summary(part, group.lines)).map((item) => ({ ...item, name: item.title }));
+    const items = bySizes(bought, eachSize ? sizeKey : containerOf).map((part) => {
+      const item = summarizeItem(key, part, { best, product: group.product, fromDay, history: group.lines });
+      const switched = boughtLast(key, part[part.length - 1]) > item.latest.on; // to the approved generic, or back: nothing left to save
+      return switched ? { ...item, yearlySaving: 0 } : item;
+    });
+    return items.length === 1 ? items : items.map((item) => ({ ...item, name: item.title }));
   });
-  return { items, lines, skipped, saved, fromDay };
+  return { items: found, lines, skipped, savedByItem, familyOf, fromDay };
 }
 
 /**
@@ -400,7 +415,7 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
  */
 async function runInvoiceCheck(options = {}) {
   const { now = new Date() } = options;
-  const { items, lines, skipped, saved, fromDay } = await loadItems(options);
+  const { items, lines, skipped, savedByItem, familyOf, fromDay } = await loadItems(options);
   const spent = cents(sumOf(lines.filter((l) => l.paidOn >= fromDay), (l) => l.amount));
   const overpaid = cents(sumOf(items, (item) => item.overpaidInWindow));
   const worth = items.filter((i) => i.yearlySaving > 0 || i.overpaidInWindow > 0)
@@ -408,7 +423,7 @@ async function runInvoiceCheck(options = {}) {
   const top = worth.filter((i) => i.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   return {
     from: fromDay, to: etDateString(now), spent, overpaid, overpaidPct: spent > 0 ? overpaid / spent : null,
-    saved, savedFrom: SAVED_FROM,
+    saved: cents(sumOf([...savedByItem.values()].flat(), (saved) => saved.dollars)), savedFrom: SAVED_FROM, savedByItem, familyOf,
     top, rest: worth.filter((i) => !top.includes(i)),
     checkItems: items.filter((i) => i.checkItem),
     skipped: skipped.filter((s) => s.receivedOn >= fromDay),

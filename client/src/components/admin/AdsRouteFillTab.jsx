@@ -307,7 +307,7 @@ export default function AdsRouteFillTab() {
         </div>
       )}
       <RecentChangesCard changes={data.recentBudgetChanges || []} />
-      <AdsGapRulePanel releaseOnly onHoldChanged={load} />
+      <AdsGapRulePanel onHoldChanged={load} />
     </div>
   );
 }

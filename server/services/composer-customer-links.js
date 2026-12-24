@@ -2795,7 +2795,8 @@ async function buildPrepGuideLink(customerIds, serviceId) {
 // insert a link that 404s (pre-push Codex P1). Shared with the send seam.
 const PUBLIC_REPORT_WHERE = { status: 'completed', report_template_version: 'service_report_v1' };
 
-async function buildServiceReportLink(customerIds) {
+// The one report the link opens: the newest the public page serves. Also read by message-trail.js.
+async function latestPublicReport(customerIds) {
   const { suppressedTypedReport } = require('../routes/reports-public');
   const PAGE = 15;
   let record = null;
@@ -2813,6 +2814,11 @@ async function buildServiceReportLink(customerIds) {
     record = rows.find((row) => !suppressedTypedReport(row)) || null;
     if (record || rows.length < PAGE) break;
   }
+  return record;
+}
+
+async function buildServiceReportLink(customerIds) {
+  const record = await latestPublicReport(customerIds);
   if (!record) return { url: null, line: '', reason: 'No service report on this account yet' };
   const url = await shortenOrPassthrough(`${publicPortalUrl()}/report/${record.report_view_token}`, {
     kind: 'service_report',
@@ -3356,6 +3362,7 @@ module.exports = {
   buildCardRequestLink,
   buildPrepGuideLink,
   buildServiceReportLink,
+  latestPublicReport,
   buildContractSigningLink,
   buildStatementLink,
   buildReceiptLink,

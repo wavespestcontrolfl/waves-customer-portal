@@ -38,6 +38,9 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   --waveguard-platinum-ink: #0b2f4f;
   --waves-ocean: #065a8c;
   --waves-sky: #009cde;
+  --waves-bar: #4599d8;
+  --waves-bar-soft: #9ed1ef;
+  --waves-bar-track: #eaf1f8;
   --waves-ice: #e3f5fd;
   --waves-ice-border: #b8e3fa;
   --waves-shadow-bar: 0 1px 3px rgba(27, 44, 91, 0.06);
@@ -105,6 +108,8 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 .admin-shell-v2 .admin-mobile-title {
   min-width: 0;
+  flex-shrink: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -117,6 +122,9 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   .admin-shell-v2 .admin-mobile-topbar > img { display: none; }
 
 }
+/* The last list while its fresh rows load: actions dim, words stay readable. */
+.admin-shell-v2 [data-held] :is(a.ui-control, summary) { opacity: 0.5; }
+.admin-shell-v2 [data-held] .lead-queue-record button.ui-control[aria-expanded] { opacity: 1; }
 .admin-shell-v2 .admin-mobile-topbar-action { color: var(--waves-navy); border-radius: 10px; }
 .admin-shell-v2 .admin-mobile-topbar-action:hover { background-color: var(--surface-hover); }
 
@@ -382,6 +390,9 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     --waves-navy: #e2ecf8;
     --waves-ocean: #7dd3fc;
     --waves-sky: #0284c7;
+    --waves-bar: #4da6e6;
+    --waves-bar-soft: #2f5f86;
+    --waves-bar-track: #2a3440;
     --waves-ice: rgba(56, 189, 248, 0.18);
     --waves-ice-border: rgba(125, 211, 252, 0.35);
     --waves-talk-bg: #123247;
@@ -648,6 +659,17 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   .admin-shell-v2 [data-chart-draw="wait"] .waves-chart-mark { clip-path: inset(0 100% 0 0); }
   .admin-shell-v2 [data-chart-draw="go"] .waves-chart-mark { animation: waves-chart-draw 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 }
+/* Rounded columns grow from the bottom; the slides of a chart card swipe sideways. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  .admin-shell-v2 [data-chart-draw="wait"] .waves-chart-col { clip-path: inset(100% 0 0 0); }
+  .admin-shell-v2 [data-chart-draw="go"] .waves-chart-col { animation: waves-chart-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .admin-shell-v2 .waves-slides { scroll-behavior: smooth; }
+}
+@keyframes waves-chart-rise { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0); } }
+.admin-shell-v2 .waves-bar-track { background-color: var(--waves-bar-track); }
+.admin-shell-v2 .waves-slides { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
+.admin-shell-v2 .waves-slides::-webkit-scrollbar { display: none; }
+.admin-shell-v2 .waves-slides > * { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
 @keyframes waves-chart-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 /* Agents charts (pages/admin/agents/charts.jsx): soft rounded marks in Waves sky, failures in red. Scoped to the
    pages with the shell, not inside it, because a lane's sheet is drawn outside it. */
@@ -836,6 +858,9 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
     --waves-navy: #e2ecf8;
     --waves-ocean: #7dd3fc;
     --waves-sky: #0284c7;
+    --waves-bar: #4da6e6;
+    --waves-bar-soft: #2f5f86;
+    --waves-bar-track: #2a3440;
     --waves-ice: rgba(56, 189, 248, 0.18);
     --waves-ice-border: rgba(125, 211, 252, 0.55);
     --tech-page: #111315;

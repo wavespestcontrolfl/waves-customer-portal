@@ -1,5 +1,4 @@
 const migration = require('../models/migrations/20260924000012_pest_pressure_direct_rating_explanation');
-const { DEFAULT_CONFIG } = require('../services/pest-pressure/config');
 
 const { OLD_TEXT, NEW_TEXT } = migration._internal;
 
@@ -17,7 +16,6 @@ function fakeKnex() {
 
 describe('20260924000012_pest_pressure_direct_rating_explanation', () => {
   test('new text describes the direct technician score (000015 later moves it to label-neutral copy)', () => {
-    expect(NEW_TEXT).not.toBe(DEFAULT_CONFIG.customerExplanationText);
     expect(NEW_TEXT).toMatch(/When your technician rates activity during the visit, that rating is your score/);
   });
 

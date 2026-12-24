@@ -103,4 +103,24 @@ postgres('dashboard cash revenue against migrated PostgreSQL', () => {
     expect(after.total - before.total).toBeCloseTo(145, 2);
     expect(after.daily - before.daily).toBeCloseTo(145, 2);
   });
+
+  test('totals the last 12 months on the same basis, this month so far last', async () => {
+    const { etDateString, etMonthStart } = require('../utils/datetime-et');
+    const layer = require('../routes/admin-dashboard').stack.find((entry) => entry.route?.path === '/revenue-by-month');
+    const months = async () => {
+      let body;
+      await layer.route.stack.at(-1).handle({}, { json: (sent) => { body = sent; } }, (err) => { throw err; });
+      return body.months;
+    };
+    const before = await months();
+    const ordinary = await customer('Synthetic', 'Fixture');
+    await trx('payments').insert([
+      { customer_id: ordinary, payment_date: etDateString(), amount: 100, status: 'paid' },
+      { customer_id: ordinary, payment_date: etMonthStart(new Date(), -1), amount: 40, status: 'paid' },
+      { customer_id: ordinary, payment_date: etMonthStart(new Date(), -12), amount: 999, status: 'paid' },
+    ]);
+    const after = await months();
+    expect(after.map((m) => m.month)).toEqual(Array.from({ length: 12 }, (_, i) => etMonthStart(new Date(), i - 11)));
+    expect(after.map((m, i) => Math.round((m.total - before[i].total) * 100) / 100)).toEqual([...Array(10).fill(0), 40, 100]);
+  });
 });

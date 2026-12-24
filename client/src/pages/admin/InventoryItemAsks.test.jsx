@@ -124,7 +124,10 @@ describe('the office', () => {
     expect(await screen.findByLabelText(/Product name/)).toHaveValue('Synthetic foam');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(where.search).toBe('?tab=restock'));
-    expect(JSON.parse(sent('/admin/inventory')[0])).toMatchObject({ name: 'Synthetic foam', itemAskId: ASK });
+    expect(JSON.parse(sent('/admin/inventory')[0])).toMatchObject({
+      // No unit guessed: the server opens the product in its stock unit.
+      name: 'Synthetic foam', itemAskId: ASK, defaultUnit: '',
+    });
   });
 
   it('adds a tool from the ask on the Equipment page', async () => {

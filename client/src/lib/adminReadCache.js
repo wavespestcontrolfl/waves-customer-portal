@@ -15,7 +15,7 @@
 //   4. Isolated copies: payloads are cloned on write and read so callers
 //      mutating state cannot corrupt cached entries.
 
-import { getStaffDeviceDataEpoch } from './adminAuth';
+import { getAdminUser, getStaffDeviceDataEpoch } from './adminAuth';
 import { subscribeApiWrites, writesInFlight } from './portalVersion';
 
 const DEFAULT_TTL_MS = 60_000;
@@ -160,7 +160,52 @@ export function deleteAdminCacheEntry(key) {
   entries.delete(key);
 }
 
+// The phone tabs' last lists. A list here may be old: the screen that shows it
+// says "Updating…" and holds its actions (HoldUntilFresh) until the server
+// answers, so unlike `entries` a write or a push does not clear it. Kept in
+// memory only, for one login and role, and never cloned: treat it as read-only.
+const LAST_LIST_MS = 60 * 60_000;
+const MAX_LAST_LISTS = 20;
+const lastLists = new Map();
+
+function lastListScope() {
+  const scope = currentScope();
+  return scope && `${scope}\0${getAdminUser()?.role || ''}`;
+}
+
+export function forgetLastLists() {
+  lastLists.clear();
+}
+
+export function readLastList(key) {
+  if (window.innerWidth >= 768) return null;
+  const list = lastLists.get(key);
+  if (!list) return null;
+  if (list.scope === lastListScope() && Date.now() - list.keptAt < LAST_LIST_MS) return list.value;
+  lastLists.delete(key);
+  return null;
+}
+
+export function keepLastList(key, value) {
+  const scope = lastListScope();
+  if (!scope || window.innerWidth >= 768) return;
+  lastLists.delete(key);
+  lastLists.set(key, { scope, value, keptAt: Date.now() });
+  if (lastLists.size > MAX_LAST_LISTS) lastLists.delete(lastLists.keys().next().value);
+}
+
+// Loads a list before its tab is opened. A list the screen itself kept is newer, so it stays.
+export async function warmLastList(key, load) {
+  const scope = lastListScope();
+  if (!scope || readLastList(key)) return;
+  try {
+    const value = await load();
+    if (scope === lastListScope() && !readLastList(key)) keepLastList(key, value);
+  } catch { /* the tab loads its own list when it opens */ }
+}
+
 export function _resetAdminReadCacheForTests() {
+  lastLists.clear();
   activeAdminWrites = 0;
   mutationGeneration = 0;
   entries.clear();
