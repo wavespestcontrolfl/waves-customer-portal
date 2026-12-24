@@ -23,7 +23,7 @@ rm -rf "$OUT/FluidAudio.new"
 git -c core.hooksPath=/dev/null -c advice.detachedHead=false clone -q --depth 1 --branch "$TAG" https://github.com/FluidInference/FluidAudio.git "$OUT/FluidAudio.new"
 [[ "$(git -C "$OUT/FluidAudio.new" rev-parse HEAD)" == "$COMMIT" ]] || { echo "✗ FluidAudio $TAG is not the pinned commit" >&2; exit 1; }
 git -C "$OUT/FluidAudio.new" apply "$HERE/fluidaudio-native-tail.patch"
-rm -rf "$OUT/FluidAudio.new/.git" "$OUT/FluidAudio"; mv "$OUT/FluidAudio.new" "$OUT/FluidAudio"
+rm -rf "$OUT/FluidAudio.new/.git"
 
 echo "▸ Voice files (about 110 MB)"
 SRC="$OUT/.sources"
@@ -52,9 +52,10 @@ NEW="$OUT/WavesVoice.new"; rm -rf "$NEW"; mkdir -p "$NEW"
 done
 cp "$HERE/base-index-v3.json" "$NEW/$(dirname "$MANIFEST")/base-index-v3.json"
 { echo "Waves voice: Kokoro-82M (hexgrad), voice af_heart, Core ML files by FluidInference, and the Swift package FluidAudio"
-  echo "(changed: its last stage runs natively). All Apache License 2.0:"; echo; cat "$OUT/FluidAudio/LICENSE"; } > "$NEW/license.txt"
+  echo "(changed: its last stage runs natively). All Apache License 2.0:"; echo; cat "$OUT/FluidAudio.new/LICENSE"; } > "$NEW/license.txt"
 echo "$STAMP" > "$NEW/version.txt"
-rm -rf "$OUT/WavesVoice" "$STAGE"; mv "$NEW" "$OUT/WavesVoice"
+# Both change together, after everything worked: a failed run keeps the old pair.
+rm -rf "$OUT/FluidAudio" "$OUT/WavesVoice" "$STAGE"; mv "$OUT/FluidAudio.new" "$OUT/FluidAudio"; mv "$NEW" "$OUT/WavesVoice"
 made > "$OUT/.made"
 echo "$STAMP" > "$OUT/.stamp"
 echo "✓ Voice files ready: $(du -sh "$OUT/WavesVoice" | cut -f1)"
