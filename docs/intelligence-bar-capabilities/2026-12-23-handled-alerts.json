@@ -1,11 +1,11 @@
 [
   {
-    "id": "a7f226115585b349129ccb2b",
+    "id": "592441f89d461eae668cdd97",
     "module": "shared admin",
     "ui": {
       "file": "client/src/native/wavesAdminPush.js",
-      "line": 92,
-      "handler": "onShown"
+      "line": 113,
+      "handler": "clearHandledInAppAlerts"
     },
     "operation": {
       "method": "POST",

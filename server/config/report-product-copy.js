@@ -165,7 +165,7 @@ const REPORT_PRODUCT_COPY = [
     // (label-pest-facts.js). EPA PPLS 083520-00003-20130613 (2013-06-13).
     // Filed as Bifen 7.9 SC (83520-3), the same registration before it moved to Atticus on 2019-04-10; the Atticus
     // specimen label F20130613a matches.
-    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'flies', 'Carpenter ants', 'Fire ants', 'Widow spiders', 'silverfish', 'earwigs', 'millipedes', 'centipedes', 'springtails', 'crickets', 'Yellowjackets', 'scorpions'],
+    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'flies', 'Carpenter ants', 'Fire ants', 'Widow spiders', 'silverfish', 'earwigs', 'millipedes', 'centipedes', 'springtails', 'crickets', 'Yellowjackets'],
     petsKids: 'Stay off treated areas until the application has dried.',
   },
   {
@@ -187,7 +187,7 @@ const REPORT_PRODUCT_COPY = [
     // Pests its current label names, for the writer's "its label lists" fact (label-pest-facts.js): all on the
     // structural list (p18, "Spiders (including Black Widow, ...)"), yellow jackets on p19 and p22. The label leaves
     // no species out by name (no Pharaoh ant clause), so no labelPestsExcept.
-    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'flies', 'Carpenter ants', 'Fire ants', 'Widow spiders', 'silverfish', 'earwigs', 'millipedes', 'centipedes', 'springtails', 'crickets', 'Yellowjackets', 'scorpions'],
+    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'flies', 'Carpenter ants', 'Fire ants', 'Widow spiders', 'silverfish', 'earwigs', 'millipedes', 'centipedes', 'springtails', 'crickets', 'Yellowjackets'],
     petsKids: 'Stay off treated areas until the application has dried.',
   },
   {
@@ -226,13 +226,13 @@ const REPORT_PRODUCT_COPY = [
     // (label-pest-facts.js). EPA PPLS 000100-01066-20260128 (2026-01-28).
     // Bed bugs, pantry pests and termites are narrower on the label (adults, beetles, above ground only), so none
     // is listed.
-    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'flies', 'Fire ants', 'silverfish', 'earwigs', 'millipedes', 'centipedes', 'crickets', 'scorpions'],
+    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'flies', 'Fire ants', 'silverfish', 'earwigs', 'millipedes', 'centipedes', 'crickets'],
     petsKids: 'Keep people and pets off treated areas until the spray has dried.',
   },
   {
     epaReg: '1021-2574',
     names: ['onslaught fastcap'],
-    howItWorks: 'Made for spiders and scorpions: one ingredient flushes them out and knocks them down fast, and microcapsules keep working on eaves, soffits and ledges.',
+    howItWorks: 'Made for spiders: it acts fast, then tiny capsules keep releasing it slowly on the surfaces we treated.',
     // 169 distinct pests — MGK current specimen label (Onslaught FastCap
     // Spider & Scorpion Insecticide, EPA Reg. No. 1021-2574), printed
     // 7/28/2020. -> floors to 150+.
@@ -240,7 +240,7 @@ const REPORT_PRODUCT_COPY = [
     // Pests its current EPA label names, for the writer's "its label lists" fact
     // (label-pest-facts.js). EPA PPLS 001021-02574-20260305 (2026-03-05).
     // Flies appear only as house flies; "Ants (excluding fire ants)".
-    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'Carpenter ants', 'German cockroaches', 'silverfish', 'earwigs', 'millipedes', 'springtails', 'booklice', 'crickets', 'Yellowjackets', 'House flies', 'scorpions'],
+    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'Carpenter ants', 'German cockroaches', 'silverfish', 'earwigs', 'millipedes', 'springtails', 'booklice', 'crickets', 'Yellowjackets', 'House flies'],
     labelPestsExcept: ['Fire ants'],
     petsKids: 'Keep people and pets off treated areas until the spray has dried.',
   },
@@ -335,7 +335,7 @@ const REPORT_PRODUCT_COPY = [
     // (label-pest-facts.js). EPA PPLS 000432-00772-20160805 (2016-08-05).
     // Now Envu 101563-6; PPLS has no newer stamped label, and the current Envu specimen label matches. Flies and
     // termites are narrower on the label.
-    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'Carpenter ants', 'Fire ants', 'silverfish', 'millipedes', 'centipedes', 'crickets', 'scorpions'],
+    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'Carpenter ants', 'Fire ants', 'silverfish', 'millipedes', 'centipedes', 'crickets'],
     petsKids: 'The treated voids stay undisturbed.',
   },
   {
