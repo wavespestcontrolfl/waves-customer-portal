@@ -9,7 +9,7 @@ const logger = require('./logger');
 const { gateEnvValue } = require('../config/feature-gates');
 const { whereNotBlockedCall } = require('../middleware/spam-block');
 const { ownMissedCalls, namedCalls, FROM_RECORDER } = require('./tech-line-calls');
-const { UNKNOWN_CALLER_MIN_SECONDS } = require('./missed-call-bell');
+const { UNKNOWN_CALLER_MIN_SECONDS, quietVerdict } = require('./missed-call-bell');
 const { GATE, technicianForLine, holderOffToday } = require('./tech-line');
 
 // An alert later than this is no longer news: the call stays on the list in Messages.
@@ -29,6 +29,14 @@ const freshCalls = (tech, line) => ownMissedCalls(tech.id, line)
   .whereRaw(`((call_log.recording_url IS NOT NULL AND ${FROM_RECORDER}) OR (call_log.updated_at < now() - interval '${MESSAGE_GRACE}'
     AND (call_log.customer_id IS NOT NULL OR (call_log.duration_seconds >= ? AND ${NOT_QUIETED}))))`, [UNKNOWN_CALLER_MIN_SECONDS]);
 
+// The office's own rules, asked here as well: its pass runs beside this one and may not have marked the call yet. A quiet
+// call is left unmarked, so a message that lands late still rings.
+async function likelyRobocall(call) {
+  if (call.voicemail) return false;
+  const row = await db('call_log').where({ id: call.id }).first();
+  return !row.customer_id && Boolean((await quietVerdict(row)).quietAs);
+}
+
 // Marked before the push, so two sweeps never alert twice; a push that fails leaves the call on the list.
 const claim = (callId) => db('call_log').where({ id: callId }).whereRaw(`${ALERTED} IS NULL`)
   .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('tech_line_alerted_at', now()::text)") });
@@ -39,7 +47,7 @@ async function alertTechnician(tech, line) {
   const off = await holderOffToday(tech, { onError: false });
   let sent = 0;
   for (const call of calls) {
-    if (!(await claim(call.id)) || off) continue;
+    if (await likelyRobocall(call) || !(await claim(call.id)) || off) continue;
     await require('./push-notifications').sendToAdminUser(tech.id, {
       title: call.voicemail ? `Voicemail from ${call.caller}` : `Missed call from ${call.caller}`,
       body: 'On your Waves number.',

@@ -766,6 +766,26 @@ describe('auto-dispatch: one push per run (owner ruling 2026-10-03)', () => {
     expect(mockSendToAdminUser).not.toHaveBeenCalled();
   });
 
+  test('the run summary counts only the moves whose banner is on, and closes the rest', async () => {
+    notices._test.setCurrentAutoDispatchRun('r');
+    await move('auto_dispatch');
+    await move('auto_dispatch');
+    Object.assign(cardRows[0].payload, { date: '2099-01-02', previous_date: '2099-01-03' });
+    mockTurnedDown.add('tech_visit_rescheduled');
+    try {
+      expect(await notices.pushAutoDispatchSummary({ runId: 'r' })).toEqual({ pushed: 1 });
+      expect(mockSendToAdminUser).toHaveBeenCalledTimes(1);
+      expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({ title: 'Auto-dispatch moved 1 visit', techAlert: 'tech_visit_later' }));
+      for (const r of cardRows) expect(r.payload).not.toHaveProperty('push_held_run');
+      mockSendToAdminUser.mockClear();
+      mockTurnedDown.add('tech_visit_later');
+      notices._test.setCurrentAutoDispatchRun('r'); // the summary closed the run
+      await move('auto_dispatch');
+      expect(await notices.pushAutoDispatchSummary({ runId: 'r' })).toEqual({ pushed: 0 });
+      expect(mockSendToAdminUser).not.toHaveBeenCalled();
+    } finally { mockTurnedDown.clear(); }
+  });
+
   test('the notifications kill switch off DROPS the held batch: no push now, none when it comes back on (Codex #5786 P2)', async () => {
     notices._test.setCurrentAutoDispatchRun('r');
     await move('auto_dispatch');
