@@ -156,7 +156,7 @@ describe('notifyTechLineText', () => {
       customer_name: 'Maria Ruiz', body: 'Gate code is 4412, dog is friendly', media_count: 0,
     });
     expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
-      title: 'Text from Maria Ruiz', body: 'Gate code is 4412, dog is friendly', url: '/tech', tag: 'waves-sms_reply-SM-1',
+      title: 'Text from Maria Ruiz', body: 'Gate code is 4412, dog is friendly', url: '/admin/dispatch?tab=schedule&notices=1', tag: 'waves-sms_reply-SM-1',
     }));
   });
 
