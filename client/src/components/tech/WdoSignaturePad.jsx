@@ -24,7 +24,7 @@ function missingFrom(drawn, name, idCard) {
 // until the POST/DELETE settles — leaving mid-mutation strands the caller with
 // stale signed/unsigned state.
 // captureRef (optional): the form around this pad saves the signature with its own button. The pad then shows
-// no save button and gives that form `read()` (the signature, or throws what is missing) and `clear()`.
+// no save button and gives that form `read()` (the signature, or throws what is missing), `clear()` and `signerName()`.
 // waitReason (optional): why the signature cannot be saved yet. The ink stays in the box meanwhile.
 export default function WdoSignaturePad({ projectId, signature, defaultSignerName = "", defaultSignerIdCard = "", waitReason, onChanged, onBusyChange, captureRef }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -174,7 +174,7 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
     }
     return { signature: canvasRef.current.toDataURL("image/png"), signer_name: signerName.trim(), signer_id_card: signerIdCard.trim() };
   }
-  useImperativeHandle(captureRef, () => ({ read, clear: initCanvas }));
+  useImperativeHandle(captureRef, () => ({ read, clear: initCanvas, signerName: () => signerName.trim() }));
 
   async function save() {
     setSaving(true);
