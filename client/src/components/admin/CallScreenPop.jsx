@@ -2,16 +2,15 @@ import { useNavigate } from 'react-router-dom';
 import useCallScreenPop from '../../hooks/useCallScreenPop';
 import { confirmLeaveIfGuarded } from '../../lib/navigation-guard';
 import { useTechNavigationLock } from '../tech/TechNavigationLock';
+import { CalendarCheck, HelpCircle, MapPin, Phone, User, X } from 'lucide-react';
+import { Button, Card, cn } from '../ui';
+import { MapsMark } from './brandMarks';
+import { StatusItem, StatusTicker } from '../schedule/ScheduleStatusTicker';
+import './callScreenPop.css';
 
-const CALLER_LABELS = { existing: 'Existing customer', multi_property: 'Multi-property customer', lead: 'Open lead', new: 'New caller' };
-const VISIT_STATUS_LABELS = { pending: 'Pending', confirmed: 'Confirmed', en_route: 'En route', on_site: 'On site' };
-const S = {
-  card: { background: 'var(--surface-hover, #F4F4F5)', borderRadius: 4, padding: '10px 12px', fontSize: 14, color: 'var(--text-primary, #18181B)' },
-  btnSec: { borderRadius: 4, border: '1px solid var(--border-strong, #D4D4D8)', background: 'var(--surface-primary, #FFFFFF)', color: 'var(--text-primary, #18181B)', fontSize: 14, fontWeight: 700, cursor: 'pointer', padding: '0 12px' },
-  btnPri: { borderRadius: 4, border: 'none', background: '#065A8C', color: '#FFFFFF', fontSize: 14, fontWeight: 700, cursor: 'pointer', padding: '0 12px' },
-  h3: { margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary, #18181B)' },
-  col: { display: 'flex', flexDirection: 'column', gap: 10 },
-};
+// A known customer is the normal case, so only the other callers are named.
+const CALLER_LABELS = { lead: 'Open lead', new: 'New caller' };
+const VISIT_STATUS_LABELS = { en_route: 'En route', on_site: 'On site' };
 
 const formatElapsed = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
@@ -49,190 +48,184 @@ function buildMoveUrl(visit) {
   return `/admin/dispatch?${p.toString()}`;
 }
 
-function ThinCallBar({ isMobile, activeCall, callerName, openCount, elapsedSec, open, onToggle, onDismiss }) {
-  return (
-    <div
-      role="region"
-      aria-label="Active inbound call bar"
-      data-testid="call-screen-pop-bar"
-      style={{ position: 'fixed', top: isMobile ? 'calc(52px + env(safe-area-inset-top))' : 0, left: isMobile ? 0 : 240, right: 0, zIndex: 115, background: '#18181B', color: '#FFFFFF', padding: '6px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 48, boxSizing: 'border-box' }}
-    >
-      <div style={{ minWidth: 0, fontSize: 14, fontVariantNumeric: 'tabular-nums', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        <strong>{barStatusText(activeCall.state, elapsedSec)}</strong> · {callerName}{openCount > 0 ? ` · ${openCount} open` : ''}
-      </div>
-      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-        <button type="button" onClick={onToggle} style={{ ...S.btnPri, minHeight: 36, minWidth: 88 }}>{open ? 'Minimize' : 'Open'}</button>
-        <button type="button" onClick={onDismiss} aria-label="Dismiss call screen-pop" style={{ minHeight: 36, minWidth: 88, padding: '0 12px', borderRadius: 4, border: '1px solid #52525B', background: '#18181B', color: '#FFFFFF', fontSize: 14, cursor: 'pointer' }}>Dismiss</button>
-      </div>
-    </div>
-  );
-}
+const countLabel = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-function PriorityOneSection({ detail, isMobile, onNavigate }) {
-  const visits = detail?.open_visits || [];
-  const slots = detail?.best_slots || [];
-  const customerId = detail?.customer?.id || null;
-  const propertyId = detail?.selected_property_id || null;
-  const minH = isMobile ? 48 : 44;
-
-  return (
-    <section aria-label="Open appointments for this customer" style={S.col}>
-      <h3 style={S.h3}>1. Open appointments for this customer</h3>
-      {visits.length > 0 ? visits.map((v) => (
-        <div key={v.id} data-testid="screen-pop-open-visit" style={{ ...S.card, borderLeft: '4px solid var(--waves-ocean, #065A8C)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-              {formatShortDate(v.date)}{v.window_start ? `, ${formatWindow(v.window_start, v.window_end)}` : ''}
-            </div>
-            <div style={{ fontSize: 14, color: 'var(--text-secondary, #52525B)' }}>
-              {[v.service_type, v.technician_name, VISIT_STATUS_LABELS[v.status] || v.status].filter(Boolean).join(' · ')}
-            </div>
-          </div>
-          <button type="button" onClick={() => onNavigate(buildMoveUrl(v))} style={{ ...S.btnSec, minHeight: minH, flexShrink: 0 }}>Move</button>
-        </div>
-      )) : <div style={{ ...S.card, color: 'var(--text-secondary, #52525B)' }}>No upcoming appointments booked.</div>}
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 14 }}>
-        <strong style={{ color: 'var(--text-primary, #18181B)' }}>Best 5 open slots to book</strong>
-        <span style={{ color: 'var(--text-secondary, #52525B)' }}>Est. drive</span>
-      </div>
-      {slots.length > 0 ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {slots.map((slot, i) => (
-            <button
-              key={`${slot.date}-${slot.window_start}-${slot.technician_id || i}`}
-              type="button"
-              data-testid="screen-pop-slot"
-              onClick={() => onNavigate(buildSlotUrl(slot, customerId, propertyId))}
-              style={{ width: '100%', textAlign: 'left', minHeight: minH, padding: '8px 12px', borderRadius: 4, border: slot.is_best ? '1px solid var(--border-strong, #D4D4D8)' : '1px solid transparent', borderLeft: slot.is_best ? '4px solid var(--waves-ocean, #065A8C)' : '4px solid transparent', background: slot.is_best ? 'var(--surface-primary, #FFFFFF)' : 'var(--surface-hover, #F4F4F5)', color: 'var(--text-primary, #18181B)', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 2 }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontVariantNumeric: 'tabular-nums' }}>
-                <span style={{ fontSize: 16, fontWeight: 700 }}>{formatShortDate(slot.date)} · {formatHour(slot.window_start)}</span>
-                <span style={{ fontSize: 14, fontWeight: slot.is_best ? 700 : 400, color: slot.is_best ? 'var(--waves-ocean, #065A8C)' : 'var(--text-primary, #18181B)', whiteSpace: 'nowrap' }}>
-                  {slot.is_best ? '#1 Best · ' : ''}{slot.detour_minutes != null ? `+${slot.detour_minutes}m` : 'Open'}
-                </span>
-              </div>
-              <div style={{ fontSize: 14, color: 'var(--text-secondary, #52525B)' }}>
-                {[slot.technician_name || 'Available tech', slot.soonest_pinned ? 'Soonest open' : null].filter(Boolean).join(' · ')}
-              </div>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <button type="button" onClick={() => onNavigate(buildSlotUrl({}, customerId, propertyId))} style={{ ...S.btnSec, width: '100%', minHeight: minH, borderColor: 'var(--waves-ocean, #065A8C)', color: 'var(--waves-ocean, #065A8C)', textAlign: 'left' }}>
-          Enter address to see 5 best slots
-        </button>
-      )}
-    </section>
-  );
-}
-
-function ContextCard({ ctx, customerId, onNavigate }) {
-  const lines = [
-    ctx.balance_due > 0 && <div key="bal" style={{ fontWeight: 700, color: 'var(--status-red, #C8312F)', fontVariantNumeric: 'tabular-nums' }}>Balance due: ${Number(ctx.balance_due).toFixed(2)}</div>,
-    ...(ctx.open_estimates || []).map((est) => (
-      <div key={est.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-        <span>Open quote: {[est.service, est.price_summary].filter(Boolean).join(' · ')}</span>
-        <button type="button" onClick={() => onNavigate(`/admin/pipeline?tab=estimates&estimateId=${encodeURIComponent(est.id)}`)} style={{ ...S.btnSec, minHeight: 36, color: 'var(--waves-ocean, #065A8C)', padding: '0 10px' }}>Open</button>
-      </div>
-    )),
-    ...(ctx.recent_calls || []).map((c) => <div key={c.id}><strong>Last call:</strong> {c.summary}</div>),
-    ...(ctx.recent_texts || []).map((t, i) => <div key={`sms-${i}`}><strong>Last text:</strong> {t.text}</div>),
-    ctx.last_visit && <div key="last"><strong>Last visit:</strong> {formatShortDate(ctx.last_visit.date)}{ctx.last_visit.service_type ? ` · ${ctx.last_visit.service_type}` : ''}</div>,
-    ...(ctx.property_notes || []).map((n, i) => <div key={`note-${i}`} style={{ color: 'var(--text-secondary, #52525B)' }}>{n}</div>),
+function callBarItems({ callerName, address, visitCount, questionCount }) {
+  return [
+    { id: 'name', Icon: User, label: callerName },
+    address && { id: 'address', Icon: MapPin, label: address },
+    visitCount > 0 && { id: 'visits', Icon: CalendarCheck, label: countLabel(visitCount, 'visit') },
+    questionCount > 0 && { id: 'questions', Icon: HelpCircle, label: countLabel(questionCount, 'question') },
   ].filter(Boolean);
+}
 
-  if (!lines.length) return <div style={{ ...S.card, color: 'var(--text-secondary, #52525B)' }}>No prior calls, texts, or open quotes on file.</div>;
+function CallMark({ state }) {
+  return <span className="phone-drive-car" data-still={state === 'ended' || undefined} aria-hidden="true"><Phone size={15} strokeWidth={2.2} /></span>;
+}
+
+function CallStatus({ activeCall, elapsedSec }) {
+  return <strong className="call-status u-nums">{barStatusText(activeCall.state, elapsedSec)}</strong>;
+}
+
+// MOCKUP ONLY: 'x' | 'tap' | 'words'. The losing versions go once Adam picks one.
+const barStyle = () => window.__CALL_BAR || 'x';
+
+// On a phone the caller's facts slide past in the Schedule ticker, so nothing is cut off. A computer has room for them all.
+function ThinCallBar({ isMobile, activeCall, items, elapsedSec, open, onToggle, onDismiss }) {
+  const style = barStyle();
   return (
-    <div style={{ ...S.card, display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {lines}
-      {customerId && <div style={{ color: 'var(--text-secondary, #52525B)' }}>Access codes hidden on screen-pop.</div>}
+    <div role="region" aria-label="Active inbound call bar" data-testid="call-screen-pop-bar" data-phone={isMobile || undefined} className="call-bar">
+      <CallMark state={activeCall.state} />
+      <div className="call-bar__facts" onClick={style === 'tap' ? onToggle : undefined}>
+        <CallStatus activeCall={activeCall} elapsedSec={elapsedSec} />
+        {isMobile
+          ? <StatusTicker items={items} label="Caller summary" />
+          : <div className="call-bar__row">{items.map((item) => <StatusItem key={item.id} item={item} />)}</div>}
+      </div>
+      {style !== 'tap' && <Button density="comfortable" onClick={onToggle}>{open ? 'Minimize' : 'Open'}</Button>}
+      <Button density="comfortable" variant="ghost" onClick={onDismiss} aria-label="Dismiss call screen-pop" className={style === 'words' ? undefined : 'call-x'}>
+        {style === 'words' ? 'Dismiss' : <X size={20} aria-hidden="true" />}
+      </Button>
     </div>
   );
 }
 
-function PriorityTwoSection({ detail, onNavigate }) {
-  const questions = detail?.open_questions || [];
+function Section({ title, children }) {
+  return <section aria-label={title}><h3 className="call-title">{title}</h3>{children}</section>;
+}
+
+function Visits({ visits, onNavigate }) {
+  if (!visits.length) return null;
   return (
-    <section aria-label="Previous context and open questions" style={S.col}>
-      <h3 style={S.h3}>2. Previous context and open questions</h3>
-      {questions.length > 0 && (
-        <div data-testid="screen-pop-open-questions" style={{ ...S.card, borderLeft: '4px solid var(--status-red, #C8312F)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {questions.map((q, i) => (
-            <div key={`${q.kind}-${i}`}>
-              <div style={{ fontWeight: 700, color: 'var(--status-red, #C8312F)' }}>{q.label}</div>
-              <div>{q.text}</div>
+    <Section title="Visits">
+      <Card className="call-card">
+        {visits.map((v) => (
+          <div key={v.id} data-testid="screen-pop-open-visit" className="call-row">
+            <div className="call-row__text">
+              <strong className="u-nums">{formatShortDate(v.date)}{v.window_start ? `, ${formatWindow(v.window_start, v.window_end)}` : ''}</strong>
+              <span>{[VISIT_STATUS_LABELS[v.status], v.service_type, v.technician_name].filter(Boolean).join(' · ')}</span>
             </div>
-          ))}
-        </div>
-      )}
-      <ContextCard ctx={detail?.previous_context || {}} customerId={detail?.customer?.id || null} onNavigate={onNavigate} />
-    </section>
+            <Button density="comfortable" onClick={() => onNavigate(buildMoveUrl(v))}>Move</Button>
+          </div>
+        ))}
+      </Card>
+    </Section>
+  );
+}
+
+// The same dashed "+ Book" row as an open hour on the Schedule day list. Best first, as the server ranks them.
+function OpenTimes({ slots, customerId, propertyId, onNavigate }) {
+  const severalTechs = new Set(slots.map((slot) => slot.technician_id)).size > 1;
+  if (!slots.length) {
+    return <Button density="comfortable" className="w-full" onClick={() => onNavigate(buildSlotUrl({}, customerId, propertyId))}>Enter address to see 5 best slots</Button>;
+  }
+  return (
+    <Section title="Best times">
+      <div className="call-times">
+        {slots.map((slot, i) => (
+          <button key={`${slot.date}-${slot.window_start}-${slot.technician_id || i}`} type="button" data-testid="screen-pop-slot" onClick={() => onNavigate(buildSlotUrl(slot, customerId, propertyId))} className="call-time u-focus-ring">
+            <strong className="u-nums">{formatShortDate(slot.date)}, {formatHour(slot.window_start)}</strong>
+            <span className="u-nums">{[severalTechs && slot.technician_name, slot.detour_minutes != null && `+${slot.detour_minutes} min drive`].filter(Boolean).join(' · ')}</span>
+            <strong className="call-time__book">+ Book</strong>
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function Questions({ questions }) {
+  if (!questions.length) return null;
+  return (
+    <Section title="Questions">
+      <Card className="call-card" data-testid="screen-pop-open-questions">
+        {questions.map((q, i) => (
+          <div key={`${q.kind}-${i}`} className="call-row">
+            <div className="call-row__text"><strong className="text-alert-fg">{q.label}</strong><span className="call-row__main">{q.text}</span></div>
+          </div>
+        ))}
+      </Card>
+    </Section>
+  );
+}
+
+function historyRows(ctx) {
+  return [
+    ...(ctx.recent_calls || []).map((c) => ({ id: c.id, title: 'Last call', text: c.summary })),
+    ...(ctx.recent_texts || []).map((t, i) => ({ id: `sms-${i}`, title: 'Last text', text: t.text })),
+    ctx.last_visit && { id: 'last', title: 'Last visit', text: [formatShortDate(ctx.last_visit.date), ctx.last_visit.service_type].filter(Boolean).join(' · ') },
+    ...(ctx.property_notes || []).map((n, i) => ({ id: `note-${i}`, title: 'Note', text: n })),
+  ].filter(Boolean);
+}
+
+function History({ ctx, onNavigate }) {
+  const rows = historyRows(ctx);
+  const quotes = ctx.open_estimates || [];
+  if (!rows.length && !quotes.length && !(ctx.balance_due > 0)) return null;
+  return (
+    <Section title="History">
+      <Card className="call-card">
+        {ctx.balance_due > 0 && <div className="call-row"><strong className="text-alert-fg u-nums">Balance due: ${Number(ctx.balance_due).toFixed(2)}</strong></div>}
+        {quotes.map((est) => (
+          <div key={est.id} className="call-row">
+            <div className="call-row__text"><strong>Open quote</strong><span>{[est.service, est.price_summary].filter(Boolean).join(' · ')}</span></div>
+            <Button density="comfortable" onClick={() => onNavigate(`/admin/pipeline?tab=estimates&estimateId=${encodeURIComponent(est.id)}`)}>Quote</Button>
+          </div>
+        ))}
+        {rows.map((row) => <div key={row.id} className="call-row"><div className="call-row__text"><strong>{row.title}</strong><span>{row.text}</span></div></div>)}
+      </Card>
+    </Section>
   );
 }
 
 function PropertySwitcher({ properties, selectedId, onSelect }) {
   if (properties.length < 2) return null;
   return (
-    <div role="group" aria-label="Select property" style={{ padding: '10px 16px', borderBottom: '1px solid var(--border-default, #E4E4E7)', display: 'flex', flexWrap: 'wrap', gap: 6, flexShrink: 0 }}>
+    <div role="group" aria-label="Select property" className="call-homes u-scroll-strip">
       {properties.map((p) => {
         const active = String(p.id) === String(selectedId);
-        return (
-          <button key={p.id} type="button" aria-pressed={active} onClick={() => onSelect(p.id)} style={{ ...(active ? S.btnPri : S.btnSec), minHeight: 44, border: active ? '1px solid #065A8C' : '1px solid var(--border-strong, #D4D4D8)' }}>
-            {p.label || p.address || 'Property'}
-          </button>
-        );
+        const label = p.label || p.address || 'Property';
+        return <button key={p.id} type="button" aria-pressed={active} aria-label={label} onClick={() => onSelect(p.id)} className={cn('call-home u-focus-ring', active ? 'waves-pill-selected' : 'waves-seg-btn')}>{label.split(',')[0]}</button>;
       })}
     </div>
   );
 }
 
-function FooterActions({ detail, isMobile, onNavigate }) {
-  const minH = isMobile ? 48 : 44;
-  const disabled = !detail;
+function CallActions({ detail, onNavigate }) {
   const cid = detail?.customer?.id || null;
   const pid = detail?.selected_property_id || null;
-  const ct = detail?.caller_type || 'new';
-  const primaryLabel = ct === 'lead' ? 'Book Lead Now' : (ct === 'new' ? 'Book by Address' : 'New Appointment');
-  const p = new URLSearchParams({ tab: 'schedule', book: '1' });
-  if (cid) p.set('customer', cid);
-  if (pid) p.set('propertyId', pid);
-  const primaryPath = `/admin/dispatch?${p.toString()}`;
   const secondaryPath = cid ? `/admin/customers?customerId=${encodeURIComponent(cid)}` : '/admin/pipeline?tab=new';
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '12px 16px', borderTop: '1px solid var(--border-default, #E4E4E7)', background: 'var(--surface-primary, #FFFFFF)', flexShrink: 0 }}>
-      <button type="button" disabled={disabled} onClick={() => onNavigate(primaryPath)} style={{ ...S.btnPri, minHeight: minH, opacity: disabled ? 0.5 : 1 }}>{primaryLabel}</button>
-      <button type="button" disabled={disabled} onClick={() => onNavigate(secondaryPath)} style={{ ...S.btnSec, minHeight: minH, opacity: disabled ? 0.5 : 1 }}>{cid ? 'Open Customer' : 'Create Quote'}</button>
+    <div className="call-actions">
+      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(buildSlotUrl({}, cid, pid))}>Book</Button>
+      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(secondaryPath)}>{cid ? 'Customer' : 'Quote'}</Button>
     </div>
   );
 }
 
-function ScreenPopDrawer({ isMobile, activeCall, detail, loadingDetail, callerName, callerType, address, onClose, onSelectProperty, onNavigate }) {
-  const drawerStyle = isMobile
-    ? { position: 'fixed', inset: 0, zIndex: 130, background: 'var(--surface-primary, #FFFFFF)', color: 'var(--text-primary, #18181B)', display: 'flex', flexDirection: 'column', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }
-    : { position: 'fixed', top: 48, right: 0, bottom: 0, width: 420, maxWidth: '100vw', zIndex: 120, background: 'var(--surface-primary, #FFFFFF)', color: 'var(--text-primary, #18181B)', borderLeft: '1px solid var(--border-strong, #D4D4D8)', display: 'flex', flexDirection: 'column' };
-  const isEnded = activeCall.state === 'ended';
-
+function ScreenPopDrawer({ isMobile, activeCall, elapsedSec, detail, loadingDetail, callerName, callerType, address, onClose, onSelectProperty, onNavigate }) {
   return (
-    <aside role="dialog" aria-label="Inbound call screen-pop" data-testid="call-screen-pop-drawer" style={drawerStyle}>
-      <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-default, #E4E4E7)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, flexShrink: 0 }}>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: isEnded ? 'var(--text-secondary, #52525B)' : 'var(--waves-ocean, #065A8C)' }}>
-            {CALLER_LABELS[callerType] || 'Caller'}{isEnded ? ' · Call ended, finish booking' : ''}
-          </div>
-          <h2 style={{ margin: '2px 0 0', fontSize: 20, fontWeight: 700, color: 'var(--text-primary, #18181B)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{callerName}</h2>
-          {address && <div style={{ fontSize: 14, color: 'var(--text-secondary, #52525B)', marginTop: 2 }}>{address}</div>}
+    <aside role="dialog" aria-label="Inbound call screen-pop" data-testid="call-screen-pop-drawer" data-phone={isMobile || undefined} className="call-drawer">
+      <div className="call-head">
+        <div className="call-head__status">
+          <CallMark state={activeCall.state} />
+          <CallStatus activeCall={activeCall} elapsedSec={elapsedSec} />
+          {CALLER_LABELS[callerType] && <span>{CALLER_LABELS[callerType]}</span>}
+          <Button density="comfortable" variant="ghost" aria-label="Minimize call screen-pop" onClick={onClose} className="call-x"><X size={20} aria-hidden="true" /></Button>
         </div>
-        <button type="button" aria-label="Minimize call screen-pop" onClick={onClose} style={{ ...S.btnSec, width: 44, height: 44, fontSize: 20, fontWeight: 400, padding: 0, flexShrink: 0 }}>×</button>
+        <h2 className="ui-record-title">{callerName}</h2>
+        {address && <div className="call-head__address"><MapsMark size={18} /><span>{address}</span></div>}
+        <CallActions detail={detail} onNavigate={onNavigate} />
       </div>
       <PropertySwitcher properties={detail?.properties || []} selectedId={detail?.selected_property_id} onSelect={onSelectProperty} />
-      <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {!detail ? <div style={{ fontSize: 14, color: 'var(--text-secondary, #52525B)' }}>{loadingDetail ? 'Loading caller context...' : 'Caller context unavailable.'}</div> : (<>
-          <PriorityOneSection detail={detail} isMobile={isMobile} onNavigate={onNavigate} />
-          <PriorityTwoSection detail={detail} onNavigate={onNavigate} />
+      <div className="call-body">
+        {!detail ? <div>{loadingDetail ? 'Loading caller context...' : 'Caller context unavailable.'}</div> : (<>
+          <Visits visits={detail.open_visits || []} onNavigate={onNavigate} />
+          <OpenTimes slots={detail.best_slots || []} customerId={detail.customer?.id || null} propertyId={detail.selected_property_id || null} onNavigate={onNavigate} />
+          <Questions questions={detail.open_questions || []} />
+          <History ctx={detail.previous_context || {}} onNavigate={onNavigate} />
         </>)}
       </div>
-      <FooterActions detail={detail} isMobile={isMobile} onNavigate={onNavigate} />
     </aside>
   );
 }
@@ -242,7 +235,8 @@ function deriveCallView(activeCall, detail) {
     callerName: detail?.caller_name || activeCall.caller_name || 'Incoming Caller',
     callerType: detail?.caller_type || activeCall.caller_type || 'new',
     address: detail?.customer?.address || detail?.lead?.address || activeCall.address || null,
-    openCount: (detail?.open_visits?.length || 0) + (detail?.open_questions?.length || 0),
+    visitCount: detail?.open_visits?.length || 0,
+    questionCount: detail?.open_questions?.length || 0,
   };
 }
 
@@ -252,7 +246,8 @@ export default function CallScreenPop({ isMobile = false }) {
   const { activeCall, detail, loadingDetail, open, setOpen, elapsedSec, dismiss, selectProperty } = useCallScreenPop(true);
   if (!activeCall) return null;
 
-  const { callerName, callerType, address, openCount } = deriveCallView(activeCall, detail);
+  const view = deriveCallView(activeCall, detail);
+  const { callerName, callerType, address } = view;
   const onNavigate = (path) => {
     if (fieldLock?.navigationBusy || !confirmLeaveIfGuarded()) return;
     setOpen(false);
@@ -261,8 +256,8 @@ export default function CallScreenPop({ isMobile = false }) {
 
   return (
     <div style={{ fontFamily: 'Roboto, sans-serif' }} data-testid="call-screen-pop-root">
-      <ThinCallBar isMobile={isMobile} activeCall={activeCall} callerName={callerName} openCount={openCount} elapsedSec={elapsedSec} open={open} onToggle={() => setOpen((v) => !v)} onDismiss={dismiss} />
-      {open && <ScreenPopDrawer isMobile={isMobile} activeCall={activeCall} detail={detail} loadingDetail={loadingDetail} callerName={callerName} callerType={callerType} address={address} onClose={() => setOpen(false)} onSelectProperty={selectProperty} onNavigate={onNavigate} />}
+      <ThinCallBar isMobile={isMobile} activeCall={activeCall} items={callBarItems(view)} elapsedSec={elapsedSec} open={open} onToggle={() => setOpen((v) => !v)} onDismiss={dismiss} />
+      {open && <ScreenPopDrawer isMobile={isMobile} activeCall={activeCall} elapsedSec={elapsedSec} detail={detail} loadingDetail={loadingDetail} callerName={callerName} callerType={callerType} address={address} onClose={() => setOpen(false)} onSelectProperty={selectProperty} onNavigate={onNavigate} />}
     </div>
   );
 }

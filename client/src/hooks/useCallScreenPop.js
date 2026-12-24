@@ -12,15 +12,16 @@ function socketOrigin() {
   try { return new URL(API_BASE).origin; } catch { return undefined; }
 }
 
+// On the device, not the tab: iOS drops sessionStorage when it restarts the app, and a dismissed call came back.
 function readDismissed() {
   try {
-    const parsed = JSON.parse(sessionStorage.getItem(DISMISSED_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]');
     return new Set(Array.isArray(parsed) ? parsed.slice(-30) : []);
   } catch { return new Set(); }
 }
 
 function saveDismissed(set) {
-  try { sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...set].slice(-30))); } catch { /* ignore */ }
+  try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...set].slice(-30))); } catch { /* ignore */ }
 }
 
 async function fetchPopJson(path, signal) {
@@ -122,11 +123,10 @@ export default function useCallScreenPop(enabled) {
     const opts = { auth: { token }, transports: ['websocket', 'polling'], reconnection: true };
     const socket = origin ? io(origin, opts) : io(opts);
     const onCallPop = (payload) => {
-      if (!payload?.call_id) return;
+      // One call signals twice, at ring and at answer. A dismissed call stays dismissed.
+      if (!payload?.call_id || dismissedRef.current.has(payload.call_id)) return;
       selectionSeqRef.current += 1;
       activeCallIdRef.current = payload.call_id;
-      dismissedRef.current.delete(payload.call_id);
-      saveDismissed(dismissedRef.current);
       setDetail((prev) => (prev?.call_id === payload.call_id ? prev : null));
       setActiveCall(payload);
       setOpen(true);
