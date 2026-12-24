@@ -1,9 +1,13 @@
 // admin-ui-standard: v1
 import { useState } from 'react';
-import { useProductPhoto } from '../lib/productPhotos';
+import { useLargePhoto, useProductPhoto } from '../lib/productPhotos';
 import PhotoViewer from './PhotoViewer';
 
-// A product's staff photo beside its name, so the alt stays empty. No photo, or one that will not load, takes no room.
+function EnlargedPhoto({ url, name, onClose }) {
+  return <PhotoViewer src={useLargePhoto(url)} alt={name} onClose={onClose} />;
+}
+
+// A product's picture beside its name, so the alt stays empty. No photo, or one that will not load, takes no room.
 // With `enlarge` (the item's name) a tap shows the picture large. Leave it off inside a button.
 export default function ProductPhoto({ url, size, enlarge }) {
   const [failed, setFailed] = useState(null);
@@ -21,7 +25,7 @@ export default function ProductPhoto({ url, size, enlarge }) {
         onClick={(event) => { event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
         {picture}
       </button>
-      {open && <PhotoViewer src={url} alt={enlarge} onClose={() => setOpen(false)} />}
+      {open && <EnlargedPhoto url={url} name={enlarge} onClose={() => setOpen(false)} />}
     </>
   );
 }
