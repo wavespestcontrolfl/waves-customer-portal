@@ -99,7 +99,12 @@ it("hides an old 9x price row that carries no program key, unless it was the pla
   expect(await screen.findByText(/\/app x 6$/)).toBeInTheDocument();
   expect(screen.queryByText(/\/app x 9$/)).not.toBeInTheDocument();
   cleanup();
-  source.result.results.ts = [six, { ...nine, selected: true }];
-  open();
-  expect(await screen.findByText(/\/app x 9$/)).toBeInTheDocument();
+  // The plan it was sold at stays marked, and 6x is not shown as the pick, until staff regenerate.
+  for (const flag of ["selected", "isSelected"]) {
+    source.result.results.ts = [{ ...six, tier: "standard" }, { ...nine, tier: "enhanced", [flag]: true }];
+    open();
+    expect((await screen.findByText(/\/app x 9$/)).parentElement.className).toContain("ring-2");
+    expect(screen.getByText(/\/app x 6$/).parentElement.className).not.toContain("ring-2");
+    cleanup();
+  }
 });

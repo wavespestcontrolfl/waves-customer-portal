@@ -22370,15 +22370,18 @@ function isShrubCard(card) {
 }
 // The program every saved input shape asked for: the staff builder's request, the engine's inputs and the form.
 function savedInputsAskNineVisits(estData) {
-  return [estData.engineRequest?.options?.treeShrubTier, estData.engineInputs?.services?.treeShrub?.tier, estData.inputs?.services?.treeShrub?.tier, estData.inputs?.tsTier]
+  return [estData.engineRequest?.options?.treeShrubTier, estData.engineInputs?.services?.treeShrub?.tier, estData.inputs?.services?.treeShrub?.tier,
+    // The form keeps its last pick after shrubs are unticked.
+    estData.inputs?.svcTs === true ? estData.inputs.tsTier : null]
     .some((tier) => treeShrubTierKey({ tier }) === 'enhanced');
 }
 // What a saved quote says it was offered: its stored tier rows, and the shrub cards and combinations frozen on its page.
 function savedShrubChoiceLists(estData) {
   const { frequencies = [], services = [], serviceCadenceCombos = [] } = estData.sendSnapshot?.pricingBundle || {};
+  const section = (services || []).find((entry) => entry?.key === 'tree_shrub');
   const frozen = [
     ...(frequencies || []).filter(isShrubCard),
-    ...((services || []).find((section) => section?.key === 'tree_shrub')?.frequencies || []),
+    ...(section?.frequencies || []).map((card) => ({ ...card, selected: card?.selected === true || (card?.key === 'enhanced' && section.defaultFrequencyKey === 'enhanced') })),
     ...(serviceCadenceCombos || []).map((combo) => ({ key: combo?.selection?.tree_shrub })),
   ];
   return [recurringResultStats(estData).ts, frozen].map((list) => {
@@ -22401,8 +22404,9 @@ function soldNineVisitShrubs(estData) {
   if (lists.some(({ six, nine }) => nine.some((row) => row.selected === true || row.isSelected === true) || (nine.length && !six.length))) return true;
   // Older rows name no plan at all: the price they were sold at says which one it was.
   const cents = (values) => values.map((value) => Math.round(Number(value) * 100)).filter((value) => value > 0);
-  const planTotal = recurring.length === 1 ? (estData.result || estData).recurring?.monthlyTotal : null;
-  const soldAt = (svc, rows) => cents([svc.mo, svc.monthly, planTotal])
+  const { recurring: plan = {}, totals } = estData.result || estData;
+  const planTotals = recurring.length === 1 ? [plan?.monthlyTotal, plan?.grandTotal, totals?.year2mo, Number(plan?.annualAfterDiscount) / 12] : [];
+  const soldAt = (svc, rows) => cents([svc.mo, svc.monthly, ...planTotals])
     .some((price) => cents(rows.flatMap((row) => [row.mo, row.monthly, row.monthlyBase])).includes(price));
   const soldAtSix = (svc) => soldAt(svc, lists.flatMap((list) => list.six));
   if (shrubs.some((svc) => shrubRowSaysNineVisits(svc) || (soldAt(svc, lists.flatMap((list) => list.nine)) && !soldAtSix(svc)))) return true;

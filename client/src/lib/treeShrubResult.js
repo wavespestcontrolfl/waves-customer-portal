@@ -53,3 +53,12 @@ export function largePalmHelpText(materialRates) {
     ? `Canopy wider than about 15 ft. Each counts as ${factor} palms in the price.`
     : "Canopy wider than about 15 ft.";
 }
+
+// The price rows to show. 9x is no longer sold: a saved quote's 9x row shows only if that was the
+// plan quoted, and then it stays the marked one until staff regenerate the quote at 6x or 4x.
+export function shownTreeShrubRows(rows, programTier) {
+  const soldNine = rows.find((row) => Number(row.v) === 9 && (row.selected || row.isSelected));
+  return rows
+    .filter((row) => Number(row.v) !== 9 || row === soldNine)
+    .map((row) => ({ ...row, chosen: soldNine ? row === soldNine : row.tier === programTier }));
+}

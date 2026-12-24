@@ -70,7 +70,7 @@ import {
   manualDiscountTypeForCatalogRow,
 } from "../../lib/discountCatalog";
 import { humanizeQuoteReason, quoteRequiredReasonNote } from "../../lib/quoteDisplay";
-import { largePalmHelpText, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
+import { largePalmHelpText, shownTreeShrubRows, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
 import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, pricedPalmFields, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
 import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercialSuiteSize";
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
@@ -2062,8 +2062,7 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
 // The tree & shrub programs a staff quote can price: 6x and the
 // office-only 4x (four_x, owner 2026-12-22). Anything else a reopened estimate
 // carries (light, retired 2026-09-24; 9x, 2026-12-24) is shown as 6x in the Program picker and
-// submitted as 6x, never as a tier the builder rejects. A saved quote's 9x price row
-// shows only if that was the plan quoted.
+// submitted as 6x, never as a tier the builder rejects.
 export const treeShrubProgramOptions = ({ walkup }) => Object.entries(TREE_SHRUB_PROGRAM_LABELS)
   .map(([value, label]) => ({ value, label }))
   .filter((option) => !(walkup && option.value === "four_x"));
@@ -10095,7 +10094,7 @@ function EstimateToolViewV2({
                               <div className="text-14 text-ink-secondary mb-2">{treeShrubPalmAddText(R.tsMeta)}</div>
                             )}
                             <TierGridV2>
-                              {R.ts.filter((t) => Number(t.v) !== 9 || t.selected).map((t, i) => (
+                              {shownTreeShrubRows(R.ts, sellableTreeShrubTier(form.tsTier)).map((t, i) => (
                                 <TierRowV2
                                   key={i}
                                   name={TREE_SHRUB_PROGRAM_LABELS[t.tier] || (t.v ? `${t.v}x applications/yr` : t.name)}
@@ -10103,7 +10102,7 @@ function EstimateToolViewV2({
                                   price={`${fmt(t.mo)}/mo`}
                                   recommended={t.recommended}
                                   dimmed={t.dimmed}
-                                  selected={t.tier === sellableTreeShrubTier(form.tsTier)}
+                                  selected={t.chosen}
                                   onSelect={TREE_SHRUB_PROGRAM_LABELS[t.tier] && (() => { set("tsTier", t.tier); doGenerate({ tsTier: t.tier }); })}
                                 />
                               ))}

@@ -151,6 +151,24 @@ describe('a saved quote where 9 visits was the plan sold', () => {
   });
 
   test.each([
+    ['the plan total', (data) => { data.result.recurring.grandTotal = 48; }],
+    ['the yearly plan total', (data) => { data.result.recurring.annualAfterDiscount = 576; }],
+    ['the second-year monthly total', (data) => { data.result.totals = { year2mo: 48 }; }],
+    ['the default on the frozen page', (data) => { data.sendSnapshot.pricingBundle.services = [{ key: 'tree_shrub', defaultFrequencyKey: 'enhanced', frequencies: [FROZEN_SIX, FROZEN_NINE] }]; }],
+  ])('needs a new quote when only %s says 9 visits', async (_label, stamp) => {
+    const quote = savedQuote({ services: [BARE], ts: [], monthly: 0, sendSnapshot: frozenPage([FROZEN_SIX, FROZEN_NINE]) });
+    stamp(quote.estimate_data);
+    expect(retiredTreeShrubRequoteNeeded(quote.estimate_data)).toBe(true);
+    expect((await buildPricingBundle(quote)).quoteRequired).toBe(true);
+  });
+
+  test('a one-time quote is left alone when shrubs are unticked and the form still holds the old 9x pick', () => {
+    const data = { inputs: { svcTs: false, svcOnetimePest: true, tsTier: 'enhanced' }, result: { recurring: { services: [] }, oneTime: { items: [{ service: 'one_time_pest', name: 'One-time pest', price: 199 }], total: 199 } } };
+    expect(retiredTreeShrubRequoteNeeded(data)).toBe(false);
+    expect(retiredTreeShrubPlanSold(data)).toBe(false);
+  });
+
+  test.each([
     ['the staff builder request', { engineRequest: { options: { treeShrubTier: 'enhanced' } } }],
     ['the engine inputs', { engineInputs: { services: { treeShrub: { tier: 'enhanced' } } } }],
     ['the builder form', { inputs: { svcTs: true, tsTier: 'enhanced' } }],
