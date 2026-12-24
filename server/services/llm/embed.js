@@ -39,8 +39,8 @@ async function embedTexts(texts, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     });
     if (!resp.ok) { logger.warn(`[embed] OpenAI ${resp.status}`); return { ok: false, reason: `openai_${resp.status}` }; }
     const data = await resp.json();
-    const rows = Array.isArray(data?.data) ? data.data : null;
-    if (!rows || rows.length !== input.length) return { ok: false, reason: 'bad_response' };
+    const rows = data?.data;
+    if (!Array.isArray(rows) || rows.length !== input.length) return { ok: false, reason: 'bad_response' };
     // index-sort defensively — the API documents order-preserving output, but
     // a misaligned vector written to the wrong row would poison retrieval.
     const vectors = rows
