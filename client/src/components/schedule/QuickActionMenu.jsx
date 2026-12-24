@@ -88,7 +88,7 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   const [panel, setPanel] = useState(null);
   const revealedAt = useRef(0);
   if (!actions) return null;
-  const { visit, technicians, onEnRoute, onProtocol, onRefresh } = actions;
+  const { visit, technicians, onEnRoute, onProtocol, onRefresh, tools = [] } = actions;
   const toggle = (key) => (event) => {
     if (!settled(event)) return;
     revealedAt.current = Date.now();
@@ -105,6 +105,11 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
       <button type="button" className={rowClass} onClick={rowAction(() => onProtocol(visit))}>
         <ClipboardList {...iconProps} /> Protocol
       </button>
+      {tools.map(({ label, Icon, onOpen }) => (
+        <button key={label} type="button" className={rowClass} onClick={rowAction(onOpen)}>
+          <Icon {...iconProps} /> {label}
+        </button>
+      ))}
       {technicians.length > 0 && (
         <button type="button" className={rowClass} aria-expanded={panel === 'tech'} onClick={toggle('tech')}>
           <UserRound {...iconProps} /> Technician

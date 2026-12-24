@@ -35,9 +35,9 @@ describe('PastVisitsSection', () => {
   it('shows the first 3 visits and a button for the rest', () => {
     render(<PastVisitsSection memberBits={[{ facts: { past_visits: VISITS } }]} />);
     expect(screen.getByText('Past visits')).toBeInTheDocument();
-    expect(screen.getByText(/2026-11-10 · Lawn Care Treatment/)).toBeInTheDocument();
-    expect(screen.getByText(/2026-09-01 · Mosquito Control/)).toBeInTheDocument();
-    expect(screen.queryByText(/2026-08-01/)).toBeNull();
+    expect(screen.getByText(/Nov 10, 2026 · Lawn Care Treatment/)).toBeInTheDocument();
+    expect(screen.getByText(/Sep 1, 2026 · Mosquito Control/)).toBeInTheDocument();
+    expect(screen.queryByText(/Aug 1, 2026/)).toBeNull();
     expect(screen.getByText('Edged the bed near the gate.')).toBeInTheDocument();
     expect(screen.getByText('Example Gel Bait, Example Dust')).toBeInTheDocument();
     expect(screen.getByText(/Free return visit/)).toBeInTheDocument();
@@ -47,11 +47,11 @@ describe('PastVisitsSection', () => {
   it('the button opens all five, then folds back', () => {
     render(<PastVisitsSection memberBits={[{ facts: { past_visits: VISITS } }]} />);
     fireEvent.click(screen.getByRole('button', { name: '2 more' }));
-    expect(screen.getByText(/2026-08-01/)).toBeInTheDocument();
-    expect(screen.getByText(/2026-07-01/)).toBeInTheDocument();
+    expect(screen.getByText(/Aug 1, 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Jul 1, 2026/)).toBeInTheDocument();
     expect(screen.getByText('Fourth visit note.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Less' }));
-    expect(screen.queryByText(/2026-08-01/)).toBeNull();
+    expect(screen.queryByText(/Aug 1, 2026/)).toBeNull();
   });
 
   it('lists every product name of a visit, with no cut', () => {

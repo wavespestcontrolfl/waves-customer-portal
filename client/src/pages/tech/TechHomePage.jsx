@@ -91,7 +91,7 @@ import useSavedFastCompletions, { projectReportTool, savedAtLabel, withSavedComp
 import TechServicePhotosModal from '../../components/tech/TechServicePhotosModal';
 import { useGlassesActiveStop } from '../../hooks/useGlassesStopPhotos';
 import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal';
-import { detectServiceCategory } from '../../lib/service-colors';
+import { zoneModalProps } from '../../components/tech/zoneModalProps';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
 import TechFollowThroughCards from '../../components/tech/TechFollowThroughCards';
 import TechTruckCheckCard from '../../components/tech/TechTruckCheckCard';
@@ -1689,33 +1689,7 @@ export default function TechHomePage({ section = 'today' }) {
       <DayPayment target={paymentTarget} onClose={() => setPaymentTarget(null)} onPaid={fetchSchedule} />
 
       {zoneTarget && (
-        <TechTreatmentZoneModal
-          serviceId={zoneTarget.id}
-          // The property the schedule row was loaded at: a save that lands
-          // after the office moved the visit is refused (Codex #5538).
-          expectedPropertyId={'propertyId' in zoneTarget ? (zoneTarget.propertyId ?? null) : undefined}
-          customerName={zoneTarget.customer_name || zoneTarget.customerName || 'Customer'}
-          address={zoneTarget.address || ''}
-          lat={zoneTarget.lat}
-          lng={zoneTarget.lng}
-          onClose={() => setZoneTarget(null)}
-          /* Shared category detection (mirrors server service-normalizer) —
-             a bare lawn|turf regex missed lawn jobs like Weed Control and
-             Dethatching (codex P1 #3038 r3). Mosquito uses the outline
-             workflow in YARD mode: the traced boundary is turf + landscape
-             beds, saved as captureMode 'yard' (owner 2026-08-11). The
-             feed's captionKey wins when present (codex P2 on #3354): a
-             mosquito ADD-ON rescuing an ineligible primary carries
-             'yardCoverage', which the primary's name cannot reveal. */
-          lawnMode={zoneTarget.traceVariant
-            ? zoneTarget.traceVariant === 'outline'
-            : ['lawn', 'mosquito'].includes(
-              detectServiceCategory(zoneTarget.service_type || zoneTarget.serviceType)
-            )}
-          yardMode={zoneTarget.traceCaptionKey
-            ? zoneTarget.traceCaptionKey === 'yardCoverage'
-            : detectServiceCategory(zoneTarget.service_type || zoneTarget.serviceType) === 'mosquito'}
-        />
+        <TechTreatmentZoneModal {...zoneModalProps(zoneTarget)} onClose={() => setZoneTarget(null)} />
       )}
 
       {outcomeTarget && (
