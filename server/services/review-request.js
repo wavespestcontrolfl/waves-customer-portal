@@ -672,7 +672,7 @@ function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
   if (dayOffset > 0 && isSms) return clampDelayedReviewSendET(date, { weekdaysOnly: Boolean(step?.weekdaysOnly) });
   return step?.weekdaysOnly ? shiftToWeekdayMorning(date) : date;
 }
-const AUTO_SEQUENCE_STARTERS = new Set(["", "post_service", "yearly"]);
+const AUTO_SEQUENCE_STARTERS = new Set(["", "post_service"]);
 function isEveningCutoffExempt(seq, now = new Date(), step = null) {
   if (!seq) return true;
   if (seq.current_step || seq.touches_sent) return false;
@@ -1372,7 +1372,6 @@ function isHeldReportCandidate(seq) {
 }
 
 async function preSendSuppressionReason(request, customer) {
-  if (request.template_key === "yearly_ask") return "yearly_removed";
   // A staff member's text goes when they tap Send, never from a retry or the stranded-send cleanup.
   if (request.triggered_by === "staff_review_text") return "staff-text-not-retried";
   if (customer && customer.deleted_at) return "customer-deleted";
@@ -2641,7 +2640,7 @@ const ReviewService = {
     const customer = await db("customers")
       .where({ id: request.customer_id })
       .first();
-    // Suppress retired yearly asks, soft-deleted customers, already-reviewed flags, and email-only prefs before sending.
+    // Suppress soft-deleted customers, already-reviewed flags, and email-only prefs before sending.
     const suppressReason = await preSendSuppressionReason(request, customer);
     if (suppressReason) {
       await db("review_requests").where({ id: requestId }).update({
@@ -2651,7 +2650,7 @@ const ReviewService = {
       logger.info(
         `[review] Suppressed request (customerId=${request.customer_id} requestId=${requestId} reason=${suppressReason})`,
       );
-      return suppressReason === "yearly_removed" ? { refused: "yearly_removed" } : undefined;
+      return undefined;
     }
     // Send-time guard (services/review-click-guard.js): the customer already
     // tapped a tracked review link since this ask's visit (or since it was
@@ -5018,7 +5017,6 @@ const ReviewService = {
     // approvedPhone (staff review text): the full number the sender approved; any other recipient is refused.
     staffComposer, askContext, eveningCutoff, approvedPhone,
   }) {
-    if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
     if (customer.has_left_google_review) return { ok: false, reason: "already_reviewed", terminal: true };
@@ -7531,9 +7529,6 @@ const ReviewService = {
     }
 
     if (manualAskRecent) return stop("manual_ask_recent");
-
-    // Yearly review ask was removed (owner 2026-12-14); retire any historical active row without sending.
-    if (seq.started_by === "yearly") return stop("yearly_removed");
 
     // Tap pause (owner 2026-11-02, D3): an automatic cadence stands down when the customer
     // tapped a tracked review link in the last 180 days (a tap on this cadence stopped it above). A

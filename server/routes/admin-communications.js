@@ -4442,11 +4442,19 @@ Goals:
 - Keep the Waves style: warm, neighborly, genuine, plain-spoken, and solution-oriented.
 - Keep it concise for SMS. Do not make it longer unless clarity requires it.
 
+The draft may be raw speech-to-text. Clean it up:
+- Remove filler words ("um", "uh", "er", and verbal-tic "like" / "you know") and accidental repeats.
+- Apply spoken self-corrections, keeping only the final version (e.g. "Tuesday, no wait Wednesday" -> "Wednesday").
+- Fix run-on sentences. Keep existing paragraph breaks, and put a blank line at a clear topic shift in a longer message.
+- If a name is a clear mishearing of the customer's name below, use the spelling below. Never add a name that is not in the draft.
+
 Rules:
 - Preserve the operator's exact meaning, facts, dates, prices, names, addresses, links, phone numbers, promises, and instructions.
+- Keep every number, clock time, gate code, and negation ("not", "no", "never") exact, apart from a spoken self-correction. Keep an amount spelled out in words exactly as written.
 - Do not invent details, offers, discounts, arrival windows, guarantees, diagnoses, or commitments.
 - Do not add emojis, hashtags, markdown, labels, greetings that were not implied, or a sign-off unless the draft already has one.
 - If the draft includes STOP/opt-out, payment, legal, safety, or scheduling language, keep that meaning intact.
+- Use plain ASCII punctuation: straight quotes, and no em dashes.
 - Return only the rewritten SMS body.
 
 ${customerSummary}

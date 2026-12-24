@@ -93,6 +93,9 @@ describe('catalog identity beats the words in a name', () => {
     ['waves_assessment', null, 'ok'],
     ['bed_bug_treatment', 'bed_bug', 'ok'],
     ['german_roach', null, 'ok'],
+    // Owner 2026-12-24: flea is inside work, like cockroach; tick keeps its own outdoor key.
+    ['flea_tick', 'flea', 'ok'],
+    ['tick_control', null, 'outdoor'],
     ['vehicle_german_roach', 'cockroach', 'ok'],
     ['vehicle_roach_addon', null, 'skip'],
     ['rodent_bait_quarterly', 'rodent_bait_station', 'ok'],
@@ -104,9 +107,13 @@ describe('catalog identity beats the words in a name', () => {
     ['wildlife_trapping', 'wildlife_trapping', 'ok'],
     ['rodent_bait_setup', 'rodent_bait_station', 'ok'],
     ['trap_only_retainer_monthly', null, 'ok'],
-    ['termite_bait', null, 'ok'],
-    ['termite_installation_setup', null, 'ok'],
-    ['termite_cartridge_replacement', null, 'ok'],
+    // Bait stations: rain matters again (owner 2026-12-24).
+    ['termite_bait', null, 'outdoor'],
+    ['termite_installation_setup', null, 'outdoor'],
+    ['termite_active_annual', null, 'outdoor'],
+    ['termite_active_bait_quarterly', null, 'outdoor'],
+    ['termite_monitoring', null, 'outdoor'],
+    ['termite_cartridge_replacement', null, 'outdoor'],
     ['palm_injection', null, 'ok'],
     ['bora_care', null, 'ok'],
     ['mud_dauber_removal', null, 'ok'],
@@ -118,6 +125,11 @@ describe('catalog identity beats the words in a name', () => {
     ['waveguard_membership', null, 'skip'],
   ])('key %s / type %s → %s', (key, type, cls) => {
     expect(rainClassOf(svc(key, type))).toBe(cls);
+  });
+
+  test('flea by name alone is inside work, unless the name says yard, lawn, exterior or tick', () => {
+    expect(rainClassOf('Flea Control Service')).toBe('ok');
+    for (const name of ['Flea & Tick Yard Treatment', 'Flea & Tick Control', 'Exterior Flea Spray', 'Lawn Flea Treatment']) expect(rainClassOf(name)).toBe('outdoor');
   });
 
   test('the identity decides even when the label says otherwise', () => {

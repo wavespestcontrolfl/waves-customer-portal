@@ -3,46 +3,10 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { EstimateFunnel, RevenueByCity, ServiceMixBars } from "./charts";
+import { RevenueByCity, ServiceMixBars } from "./charts";
 
 describe("Period-driven dashboard chart states", () => {
   afterEach(cleanup);
-
-  // The text of one funnel row, e.g. "Viewed28" + "86%" + "+4 other".
-  const stage = (label) => screen.getByText(label).parentElement.textContent;
-
-  it("shows other quotes accepted this period when nothing was sent in it", () => {
-    render(
-      <EstimateFunnel
-        funnel={{ sent: 0, viewed: 0, accepted: 1, declined: 0, pending: 0 }}
-        cohort={{ sent: 0, viewed: 0, accepted: 0, declined: 0 }}
-      />,
-    );
-    expect(screen.queryByText(/No estimates sent this period/)).not.toBeInTheDocument();
-    expect(stage("Accepted")).toBe("Accepted0+1 other");
-  });
-
-  it("renders EstimateFunnel empty state only when every stage is zero", () => {
-    render(<EstimateFunnel funnel={{ sent: 0, viewed: 0, accepted: 0, declined: 0, pending: 0 }} />);
-    expect(screen.getByText("No estimates sent this period")).toBeInTheDocument();
-  });
-
-  it("counts and percents describe the same quotes: the ones sent this period", () => {
-    const { container } = render(
-      <EstimateFunnel
-        funnel={{ sent: 10, viewed: 12, accepted: 3, declined: 1, pending: 7 }}
-        cohort={{ sent: 10, viewed: 8, accepted: 2, declined: 1 }}
-      />,
-    );
-    expect(stage("Sent")).toBe("Sent10100%");
-    expect(stage("Viewed")).toBe("Viewed880%+4 other");
-    expect(stage("Accepted")).toBe("Accepted220%+1 other");
-    expect(stage("Declined")).toBe("Declined110%");
-    expect(stage("Pending")).toBe("Pending770%");
-    // Each bar is that share of the quotes sent.
-    expect([...container.querySelectorAll("[style*=width]")].map((bar) => bar.style.width))
-      .toEqual(["100%", "80%", "20%", "10%", "70%"]);
-  });
 
   it("uses period-neutral empty copy for RevenueByCity", () => {
     render(<RevenueByCity cities={[]} />);

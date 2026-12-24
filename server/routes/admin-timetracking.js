@@ -1083,10 +1083,12 @@ function employmentEndedOnError(body) {
   return parseEmploymentEndedOnInput(body.employmentEndedOn).error || null;
 }
 
-async function lockStaffAndPayroll(trx) {
+// recheck: the Intelligence Bar's last look at the row it was approved for, under the same locks (in process only).
+async function lockStaffAndPayroll(trx, recheck) {
   // Canonical lock order matching job-offers.js: payroll mutations BEFORE staff identity.
   await lockPayrollMutations(trx);
   await lockTechnicianMutations(trx);
+  if (recheck) await recheck(trx);
 }
 
 function handleTechWriteError(err, res, next) {
@@ -1388,7 +1390,7 @@ async function createTechnician(req, res, next) {
     applyPayrollProfileFields(insertRow, body);
 
     const outcome = await db.transaction(async (trx) => {
-      await lockStaffAndPayroll(trx);
+      await lockStaffAndPayroll(trx, req.recheckStaff);
       if (insertRow.email && await findTechnicianByMailbox(trx, insertRow.email)) {
         return { conflict: true };
       }
@@ -1464,7 +1466,7 @@ async function updateTechnician(req, res, next) {
     if (badBody) return res.status(400).json({ error: badBody });
 
     const outcome = await db.transaction(async (trx) => {
-      await lockStaffAndPayroll(trx);
+      await lockStaffAndPayroll(trx, req.recheckStaff);
       const target = await trx('technicians')
         .where({ id: req.params.id })
         .forUpdate()
@@ -2424,7 +2426,7 @@ router.post(
 async function deactivateTechnician(req, res, next) {
   try {
     const outcome = await db.transaction(async (trx) => {
-      await lockStaffAndPayroll(trx);
+      await lockStaffAndPayroll(trx, req.recheckStaff);
       const target = await trx('technicians')
         .where({ id: req.params.id })
         .forUpdate()
@@ -2825,3 +2827,5 @@ module.exports._handlers = {
   putTechnicianVoicePin,
   updateTechnician,
 };
+// The Intelligence Bar's staff_login card asks these before it shows a turn-off.
+module.exports._staffLogin = { deactivationBlocker, listFutureAssignedVisits };

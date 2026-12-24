@@ -17,6 +17,7 @@ const { loadPastAsks, planAsks, withYearlySaving, answerKey } = require('./asks'
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
 const { isUnavailable } = require('./compare');
+const { keepPrices } = require('./keep-prices');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
 const { addETDays, etCalendarDaysUntil, etDateString, etParts } = require('../../utils/datetime-et');
@@ -435,7 +436,7 @@ function throwIfScanFailed(result) {
 }
 
 // Run one weekly scan. Returns a summary; never throws. deps are injectable for tests:
-//   { db, scanMany, createDraft, selectSpecs, scrapableVendors, vendorByName, specs,
+//   { db, scanMany, createDraft, keepPrices, selectSpecs, scrapableVendors, vendorByName, specs,
 //     vendors, pastAsks, limit, selectOnly, monday }   (monday: the date of the scheduled run)
 async function runWeeklyScan(opts = {}) {
   const db = opts.db || dbModule;
@@ -538,6 +539,13 @@ async function noteAlone(db, opts) {
   await (opts.emailNote || emailOwnerNote)(await loadNote(db, opts));
 }
 
+// What the run found: per-vendor diagnostics, which make a 0-opportunity run interpretable, and the proven prices, kept for later.
+async function whatWasFound(db, results, opts) {
+  const { productsMatched, verifiedTotal, vendors: vendorBreakdown } = tallyBreakdown(results);
+  const pricesKept = await (opts.keepPrices || keepPrices)(results, { conn: db });
+  return { productsMatched, verifiedTotal, vendorBreakdown, pricesKept };
+}
+
 async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt }) {
   // Decrypt + attach login credentials for any login-adapter vendors (Veseris account pricing).
   await (opts.attachLoginCredentials || attachLoginCredentials)(db, specs, opts);
@@ -571,11 +579,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
     if (match) { matches.push(withYearlySaving(match, spendOf.get(match.product))); summary.opportunities += 1; }
   }
 
-  // Per-vendor diagnostics — makes a 0-opportunity run interpretable.
-  const breakdown = tallyBreakdown(results);
-  summary.productsMatched = breakdown.productsMatched;
-  summary.verifiedTotal = breakdown.verifiedTotal;
-  summary.vendorBreakdown = breakdown.vendors;
+  Object.assign(summary, await whatWasFound(db, results, opts));
 
   // Was this a real scan? A run the process signal cut short, or one where half the
   // products got no usable vendor answer because the fetches failed, is a failed run
@@ -586,7 +590,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
 
   const { duplicates, draftId, includedCount } = await stageWithNote({ db, create, matches, results, opts, failure });
   summary.duplicates = duplicates;
-  logger.info(`[price-scan] weekly scan: ${summary.evaluated} eval, ${summary.scanned} scanned, ${summary.productsMatched} matched, ${summary.opportunities} opps, ${summary.duplicates} dup, ${summary.errors} err, ${summary.fetchFailed} fetch-failed -> draft ${draftId || 'none'} (${includedCount} items)${failure ? ` [${failure}${interrupt.signal ? ` by ${interrupt.signal}` : ''}]` : ''}; per-vendor=${JSON.stringify(summary.vendorBreakdown)}`);
+  logger.info(`[price-scan] weekly scan: ${summary.evaluated} eval, ${summary.scanned} scanned, ${summary.productsMatched} matched, ${summary.opportunities} opps, ${summary.duplicates} dup, ${summary.errors} err, ${summary.fetchFailed} fetch-failed, ${summary.pricesKept} prices kept -> draft ${draftId || 'none'} (${includedCount} items)${failure ? ` [${failure}${interrupt.signal ? ` by ${interrupt.signal}` : ''}]` : ''}; per-vendor=${JSON.stringify(summary.vendorBreakdown)}`);
   if (failure) {
     return { ok: false, reason: failure, ...(interrupt.signal ? { signal: interrupt.signal } : {}), ...summary, draftId, includedCount, failedProducts };
   }

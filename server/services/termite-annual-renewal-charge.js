@@ -12,15 +12,10 @@
 // in workflows/renewal-reminder.js) over independent passes, each
 // bounded and each tolerant of the others' failures:
 //
-//   1. bellNoWitnessTerms — a termite term due for renewal that never got
-//      its ON-TIME 45-day customer notice (notice_45_sent_at) is NEVER
-//      auto-charged — the v3 agreement's authorization presumes the
-//      customer was actually warned. The older, generic notice_30_sent_at
-//      rung every annual-prepay term carries is deliberately NOT an
-//      alternative witness here (P1-4): a LATE 45-day send leaves
-//      notice_45_sent_at NULL and must fall into this bell, not slip
-//      through on the 30-day rung. Bells staff once per term (permanent
-//      dedupe) instead.
+//   1. (retired, owner 2026-12-24) No renewal notice is sent any more, so a term
+//      without an ON-TIME 45-day notice (notice_45_sent_at) is simply NEVER
+//      auto-charged: the technician asks in person and prepay-year-end-bell.js
+//      rings the office. Only a term noticed before then still charges here.
 //   2. bellUnanchoredOriginalTerms — a witnessed ORIGINAL term (never
 //      renewed before — renewed_from_term_id IS NULL) whose real-world
 //      installation was never anchored (installation_anchored_at IS NULL,
@@ -754,7 +749,7 @@ function whereDueForRenewal(query, today) {
 // (daysLeft >= 45, on-time) or notice_45_late_sent_at (daysLeft < 45,
 // late) per send — never both. A late send therefore leaves
 // notice_45_sent_at NULL by construction and must fall into
-// bellNoWitnessTerms below for staff to handle by hand, not slip through
+// prepay-year-end-bell.js for staff to handle by hand, not slip through
 // as if the on-time authorization had been given.
 function whereNoticeWitnessed(query) {
   return query.whereNotNull('t.notice_45_sent_at');
@@ -798,58 +793,6 @@ async function parentStillDueForRenewal(trx, parentId, today) {
   return Boolean(await whereRenewalCandidate(trx('annual_prepay_terms as t'), today).where('t.id', parentId).first('t.id'));
 }
 
-// ---- pass 1: no-witness exception bell ---------------------------------
-
-async function bellNoWitnessTerms({ conn = db, limit = 200, today = etDateString(), counts }) {
-  try {
-    const rows = await whereDueForRenewal(
-      conn('annual_prepay_terms as t'),
-      today,
-    )
-      .whereNull('t.notice_45_sent_at')
-      // Codex round-5/6 P1: excluded here, not just deduped at bell time —
-      // see stampRenewalExceptionBelled's own doc. This kind's OWN column.
-      .whereNull('t.renewal_no_witness_belled_at')
-      .orderBy('t.term_end', 'asc')
-      .select('t.*')
-      .limit(limit);
-    counts.noWitnessScanned = rows.length;
-    const NotificationService = require('./notification-service');
-    for (const term of rows) {
-      try {
-        const result = await NotificationService.notifyAdmin(
-          'billing',
-          'Termite annual renewal due — no on-time renewal notice on file',
-          `The termite annual plan for customer ${term.customer_id} (term ${term.id}) reached its renewal date (${dateOnlyString(term.term_end)}) but was never sent its on-time 45-day renewal notice. The v3 agreement's auto-charge authorization presumes the customer was warned, so this renewal will NOT be auto-charged — staff must handle it by hand from the customer's Annual Prepay panel (send the notice, then renew/cancel).`,
-          {
-            icon: '⚠️',
-            bell: true,
-            link: `/admin/customers?customerId=${encodeURIComponent(term.customer_id)}`,
-            // No dedupeWindowMs: this rings exactly once ever per term — a
-            // fixed exception, not a recurring nag (the task's own words:
-            // "bell staff once").
-            dedupeKey: `termite-renewal-no-witness:${term.id}`,
-            metadata: { termId: term.id, customerId: term.customer_id },
-          },
-        );
-        if (result && !result.deduped && !result.suppressed) counts.noWitnessBelled += 1;
-        // Codex #4971 post-push audit round-2 P1: notifyAdmin returns null
-        // on a persistence failure (its own dedupe transaction threw and
-        // was swallowed) — stamping unconditionally would then read a
-        // never-delivered bell as "handled" and permanently drop this term
-        // from every future scan. Stamp only on a truthy result: either a
-        // fresh row actually persisted, or a genuine dedupe hit (staff was
-        // already told on an earlier tick) — never on a bare failure.
-        if (result) await stampRenewalExceptionBelled(term, 'no_witness', conn);
-      } catch (err) {
-        logger.error(`[termite-annual-renewal] no-witness bell failed for term ${term.id}: ${err.message}`);
-      }
-    }
-  } catch (err) {
-    logger.error(`[termite-annual-renewal] no-witness scan failed: ${err.message}`);
-  }
-}
-
 // ---- pass 2: unanchored-original exception bell (P2-5) -----------------
 
 async function bellUnanchoredOriginalTerms({ conn = db, limit = 200, today = etDateString(), counts }) {
@@ -879,7 +822,7 @@ async function bellUnanchoredOriginalTerms({ conn = db, limit = 200, today = etD
         );
         if (result && !result.deduped && !result.suppressed) counts.unanchoredBelled += 1;
         // Codex #4971 post-push audit round-2 P1: see the SAME fix's own
-        // comment in bellNoWitnessTerms above — stamp only on a truthy
+        // #4971 round-2 P1: notifyAdmin returns null on a persistence failure — stamp only on a truthy
         // result, never on notifyAdmin's null (a persistence failure).
         if (result) await stampRenewalExceptionBelled(term, 'unanchored', conn);
       } catch (err) {
@@ -920,7 +863,7 @@ async function bellStaleOverdueTerms({ conn = db, limit = 200, today = etDateStr
         );
         if (result && !result.deduped && !result.suppressed) counts.staleOverdueBelled += 1;
         // Codex #4971 post-push audit round-2 P1: see the SAME fix's own
-        // comment in bellNoWitnessTerms above — stamp only on a truthy
+        // #4971 round-2 P1: notifyAdmin returns null on a persistence failure — stamp only on a truthy
         // result, never on notifyAdmin's null (a persistence failure).
         if (result) await stampRenewalExceptionBelled(term, 'stale_overdue', conn);
       } catch (err) {
@@ -4537,7 +4480,6 @@ async function pendingChargeOutcomeVerdict(successor, conn) {
  */
 async function runTermiteAnnualRenewalSweep({ conn = db, limit = 200, today = etDateString() } = {}) {
   const counts = {
-    noWitnessScanned: 0, noWitnessBelled: 0,
     unanchoredScanned: 0, unanchoredBelled: 0,
     staleOverdueScanned: 0, staleOverdueBelled: 0,
     candidatesScanned: 0, minted: 0, charged: 0, failed: 0, skipped: 0,
@@ -4554,7 +4496,6 @@ async function runTermiteAnnualRenewalSweep({ conn = db, limit = 200, today = et
   if (!termiteAnnualRenewalChargeLive()) return { ...counts, gate: 'off' };
   if (!(await db.schema.hasTable('annual_prepay_terms'))) return { ...counts, gate: 'on', tableMissing: true };
 
-  await bellNoWitnessTerms({ conn, limit, today, counts });
   await bellUnanchoredOriginalTerms({ conn, limit, today, counts });
   await bellStaleOverdueTerms({ conn, limit, today, counts });
   await processRenewalCandidates({ conn, limit, today, counts });
@@ -4652,7 +4593,6 @@ module.exports = {
     sendRenewalChargeFailedNotice,
     recordChargeFailedNoticeOutcome,
     chargeFailedNoticeMustRetry,
-    bellNoWitnessTerms,
     bellUnanchoredOriginalTerms,
     bellStaleOverdueTerms,
     whereDueForRenewal,

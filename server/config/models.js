@@ -192,8 +192,6 @@ const DEFAULTS = Object.freeze({
   // SiteOne deals bell end-date read (owner 2026-11-19 "B"): one small extraction per deal email, Haiku 5.5.
   DEAL_END_DATE: 'claude-haiku-5-5',
   REVIEW_PRAISE_CLASSIFIER: 'claude-haiku-5-5',
-  // Alert clear-up agent (owner 2026-11-26: a larger model on the paid API, this lane only): Sonnet 5.5, the ROUTINE id.
-  ALERT_CLEAR: 'claude-sonnet-5-5',
   // Inbound email classification (email/email-classifier.js). Owner
   // 2026-11-27 ("yes", about $10-20 a month more): a replay on 286 real
   // emails with a blind referee on the 92 where three models differed found
@@ -313,6 +311,9 @@ const DEFAULTS = Object.freeze({
   // MODEL_GEMINI_VISION so moving truck checks never widens spend on other photo
   // lanes. Dark behind GATE_TECH_TRUCK_PHOTO_CHECK.
   GEMINI_TRUCK_PHOTO_CHECK: 'gemini-4-carbon',
+  // Bait station placement from a county aerial photo (owner 2026-12-24): tied for best of five models on 20 homes, and
+  // the only one of the three under 1 cent a home, through the batch API. Override with MODEL_GEMINI_STATION_PLACEMENT.
+  GEMINI_STATION_PLACEMENT: 'gemini-4-hydrogen',
   // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js,
   // dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI): allowlisted Gemini vision
   // only (never escalates to Carbon, Claude, or OpenAI). Override with
@@ -330,6 +331,8 @@ const DEFAULTS = Object.freeze({
   OPENAI_EMBEDDING: 'text-embedding-3-small',
   OPENAI_SMS_DRAFT: 'gpt-5.6-luna',
   SMS_SONNET: 'claude-sonnet-5-5',
+  // The message box's star (Rewrite), which also cleans up dictation (owner 2026-12-24: Opus 5.6).
+  SMS_TONE_REWRITE: 'claude-opus-5-6',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
   GEMINI_IMAGE_STABLE: 'gemini-2.5-flash-image',
@@ -390,10 +393,6 @@ const VOICE_COMMAND = process.env.MODEL_VOICE_COMMAND || DEFAULTS.VOICE_COMMAND;
 // about 19 times the price in the trial). Override via MODEL_DEAL_END_DATE.
 const DEAL_END_DATE = process.env.MODEL_DEAL_END_DATE || DEFAULTS.DEAL_END_DATE;
 
-// Alert clear-up agent (services/alert-clear-agent.js, GATE_ALERT_CLEAR_AGENT): decides whether an open admin alert about a customer
-// text, email, voicemail or missed call is answered. Pinned here, not on a tier: the owner chose a Sonnet-class model on the paid API
-// for this one lane (2026-11-26), and nobody reads the output (code checks the proof it names). Override via MODEL_ALERT_CLEAR.
-const ALERT_CLEAR = process.env.MODEL_ALERT_CLEAR || DEFAULTS.ALERT_CLEAR;
 // Inbound email classification (owner 2026-11-27): its own selector, off OPENAI_FAST.
 const EMAIL_CLASSIFY = process.env.MODEL_EMAIL_CLASSIFY || DEFAULTS.EMAIL_CLASSIFY;
 
@@ -503,6 +502,7 @@ const GEMINI_CALL_SOUND_CHECK = process.env.MODEL_GEMINI_CALL_SOUND_CHECK || DEF
 // Payday truck photo check (services/tech-truck-photo-check.js): its own selector
 // off MODEL_GEMINI_VISION so the truck photo lane runs Gemini 4 Carbon independently.
 const GEMINI_TRUCK_PHOTO_CHECK = process.env.MODEL_GEMINI_TRUCK_PHOTO_CHECK || DEFAULTS.GEMINI_TRUCK_PHOTO_CHECK;
+const GEMINI_STATION_PLACEMENT = process.env.MODEL_GEMINI_STATION_PLACEMENT || DEFAULTS.GEMINI_STATION_PLACEMENT;
 // Estimate walkthrough photo AI caption drafts (services/estimate-walkthrough-ai.js):
 // allowlisted low-cost Gemini vision models only (never Carbon/Claude/OpenAI).
 const WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS = Object.freeze(['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash']);
@@ -547,6 +547,7 @@ const EMBEDDING_DIMS = 1536; // must match knowledge_embeddings vector(1536)
 // deepest-reasoning model (falls back to FLAGSHIP on refusal).
 const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || DEFAULTS.OPENAI_SMS_DRAFT;
 const SMS_SONNET       = process.env.MODEL_SMS_SONNET       || DEFAULTS.SMS_SONNET;
+const SMS_TONE_REWRITE = process.env.MODEL_SMS_TONE_REWRITE || DEFAULTS.SMS_TONE_REWRITE;
 
 // Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.
 const OPENAI_EVENTS_INGEST    = process.env.MODEL_EVENTS_INGEST      || OPENAI_BALANCED;
@@ -554,7 +555,6 @@ const OPENAI_EVENTS_EDITORIAL = process.env.MODEL_EVENTS_EDITORIAL   || OPENAI_B
 const OPENAI_CSR_COACH        = process.env.MODEL_CSR_COACH          || OPENAI_BALANCED;
 const OPENAI_SMS_VERIFIER     = process.env.MODEL_SMS_VERIFIER       || OPENAI_BALANCED;
 const OPENAI_INTENT_COMPOSER  = process.env.MODEL_INTENT_COMPOSER    || OPENAI_BALANCED;
-const OPENAI_ALERT_CLEAR      = process.env.MODEL_OPENAI_ALERT_CLEAR || OPENAI_BALANCED;
 const OPENAI_LEAD_SYNOPSIS    = process.env.MODEL_LEAD_SYNOPSIS      || OPENAI_FAST;
 
 // Gemini image-GENERATION models (the "Nano Banana" line) — consumed by
@@ -669,7 +669,7 @@ const ROUTES = Object.freeze({
   // drafts EVERY SMS lane, GPT (Sol via the highStakes fallback) backs it up.
   smsDraftDefault:   Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_SONNET }),       // default draft; OpenAI Sol backup
   smsDraftSaveSale:  Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_SONNET }),       // cancel/complaint draft; OpenAI Sol backup
-  smsToneRewrite:    Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_SONNET }),       // tone rewrite; OpenAI Terra backup
+  smsToneRewrite:    Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_TONE_REWRITE, effort: 'low' }), // tone rewrite + dictation cleanup; OpenAI Terra backup
   // SMS scheduling decide step (owner ruling 2026-10-02, sms-scheduling-decide.js):
   // single leg, no automatic fallback — a miss records an error row and the
   // text stays with staff, exactly as today. Shadow behind GATE_SMS_SCHEDULING_DECIDE.
@@ -1022,7 +1022,6 @@ const TEXT_POLICIES = Object.freeze({
   csrCoach: Object.freeze({ name: 'csrCoach', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_CSR_COACH }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }) }),
   smsVerifier: Object.freeze({ name: 'smsVerifier', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_SMS_VERIFIER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, effort: 'medium', deep: true }) }),
   intentComposer: Object.freeze({ name: 'intentComposer', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_INTENT_COMPOSER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, deep: true }) }),
-  alertClear: Object.freeze({ name: 'alertClear', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_ALERT_CLEAR }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ALERT_CLEAR }) }),
   leadSynopsis: Object.freeze({ name: 'leadSynopsis', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LEAD_SYNOPSIS }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ROUTINE, ...(ROUTINE_EFFORT ? { effort: ROUTINE_EFFORT } : {}) }) }),
 });
 
@@ -1049,7 +1048,6 @@ module.exports = {
   LIVE_CALL,
   VOICE_COMMAND,
   DEAL_END_DATE,
-  ALERT_CLEAR,
   EMAIL_CLASSIFY,
   CALL_EXTRACTION_ANTHROPIC,
   VOICE_JUDGE,
@@ -1089,17 +1087,18 @@ module.exports = {
   OPENAI_CSR_COACH,
   OPENAI_SMS_VERIFIER,
   OPENAI_INTENT_COMPOSER,
-  OPENAI_ALERT_CLEAR,
   OPENAI_LEAD_SYNOPSIS,
   OPENAI_EMBEDDING,
   EMBEDDING_DIMS,
   SMS_SONNET,
+  SMS_TONE_REWRITE,
   GEMINI_VISION_BEST,
   GEMINI_PHOTO_ID_PEST,
   GEMINI_LAWN_ASSESSMENT,
   GEMINI_REPORT_PHOTOS,
   GEMINI_CALL_SOUND_CHECK,
   GEMINI_TRUCK_PHOTO_CHECK,
+  GEMINI_STATION_PLACEMENT,
   GEMINI_WALKTHROUGH_PHOTOS,
   WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS,
   GEMINI_PHOTO_ID_PLANT,

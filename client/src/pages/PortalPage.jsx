@@ -4407,10 +4407,12 @@ const SCHEDULE_TREATMENT_DESCRIPTIONS = {
     'Bait station inspection + replenishment — exterior perimeter',
     'Rodent exclusion check + bait rotation',
   ],
-  'Termite': [
-    'Annual termite inspection + monitoring station check',
-    'Sentricon station monitoring + bait replenishment',
-  ],
+  // First match wins, so 'Termite' stays last: an inspection or trenching visit promises no station check or treatment.
+  'Termite Bait Station Service': ['Termite station check, bait replaced when needed'],
+  'Termite Active Bait Station': ['Termite station check, bait replaced when needed'],
+  'Termite Bait Monitoring': ['Termite station check, bait replaced when needed'],
+  'Termite Monitoring': ['Termite station check'],
+  'Termite': ['Scheduled termite visit'],
 };
 
 function getScheduleVisitDescription(serviceType, visitNumber) {
@@ -11501,8 +11503,9 @@ const SERVICE_CATALOG = [
   },
   {
     id: 'termite', name: 'Termite Bait Monitoring', icon: 'shield',
-    frequencies: ['Basic (annual inspection)', 'Premier (quarterly monitoring)'],
-    basePrice: 35, description: 'Bait station installation and quarterly monitoring. Coverage follows your signed termite agreement',
+    // Yearly and quarterly plans are both live, and the catalog cannot tell which one a customer is on.
+    frequencies: ['Station checks on your plan’s schedule'],
+    basePrice: 35, description: 'Bait station installation and monitoring. Coverage follows your signed termite agreement',
   },
   // Rodent bait is billed separately and excluded from WaveGuard plan
   // coverage (PLAN_NON_QUALIFIER_RE mirrors the server classifier), so this
@@ -11558,7 +11561,7 @@ const SERVICE_COVERAGE = {
   lawn_care: { summary: 'Fertilization, weed control, fungicide. Callbacks for breakthrough weeds.', details: ['Custom fertilization for your turf type', 'Pre-emergent and post-emergent weed control', 'Fungicide treatments as needed', 'Thatch monitoring, plus soil testing when a lawn is not responding (any other soil test is an added fee)', 'Callback for breakthrough weeds between visits'] },
   mosquito: { summary: 'Barrier treatments for seasonal or year-round plans. Re-spray within 14 days of heavy rain.', details: ['Perimeter barrier spray on foliage and shaded areas', 'Standing water treatment with larvicide', 'Foliage and shrub line application', 'Free re-spray within 14 days of heavy rain', 'Event spray available on request'] },
   tree_shrub: { summary: 'Deep root feeding, insect & disease treatment, and ornamental care.', details: ['Deep root fertilization', 'Insect and disease treatment', 'Ornamental shrub and tree care', 'Seasonal monitoring and reporting'] },
-  termite: { summary: 'Bait station installation and monitoring. Coverage follows your signed termite agreement.', details: ['Bait station installation around perimeter', 'Quarterly monitoring inspections', 'Coverage follows your signed termite agreement', 'Annual re-certification report'] },
+  termite: { summary: 'Bait station installation and monitoring. Coverage follows your signed termite agreement.', details: ['Bait station installation around perimeter', 'Station checks on your plan’s schedule', 'Coverage follows your signed termite agreement', 'Annual re-certification report'] },
   rodent_bait: { summary: 'Exterior bait stations inspected and replenished on every visit.', details: ['Exterior rodent bait station inspection', 'Bait replenishment and rotation', 'Exclusion check around entry points'] },
 };
 
@@ -11578,10 +11581,10 @@ const SERVICE_COVERAGE = {
 // lawn_care also has NO entry: 4x/year lawn plans are retired (9x and 12x
 // plans are active), so falling back to [0, 2, 5, 8] fabricated a 4-visit
 // calendar whenever a lawn customer's schedule had not loaded or seeded yet.
+// termite has NO entry either: new plans are checked once a year, older ones quarterly.
 const SERVICE_SCHEDULE_MONTHS = {
   pest_control: [0, 3, 6, 9],        // Jan, Apr, Jul, Oct (quarterly)
   mosquito: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Feb-Oct (seasonal 9-visit program)
-  termite: [0, 3, 6, 9],              // Quarterly
 };
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

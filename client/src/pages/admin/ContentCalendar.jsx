@@ -1,7 +1,11 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
 import { etDateString } from "../../lib/timezone";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { ActionFeedback, Badge, Button, Card, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, UiSurface } from "../../components/ui";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ActionFeedback, Button, Card, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, UiSurface, useConfirmDialog } from "../../components/ui";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { MobileActionScope, MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
+import { platformLabel, words } from "./social/labels";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -17,7 +21,7 @@ function adminFetch(path, options = {}) {
   });
 }
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const TYPE_LABELS = { blog: "Blog", social: "Social", rss: "RSS Auto" };
+const TYPE_LABELS = { blog: "Blog", social: "Social" };
 // A scheduled blog opens its preview PR at the set time and goes live after
 // an admin approves it, so its publish_status reads as these steps (BLOG-02).
 const BLOG_STATUS_LABELS = {
@@ -29,33 +33,29 @@ const BLOG_STATUS_LABELS = {
 };
 // pending_review on a live post means its scheduled social share is next.
 const statusLabel = item => {
-  if (item.type !== "blog") return item.status;
+  if (item.type !== "blog") return item.status === "pending" ? "Scheduled" : words(item.status);
   if (item.status === "pending_review" && item.astroStatus === "live") return "Live, sharing to social";
-  return BLOG_STATUS_LABELS[item.status] || item.status;
+  return BLOG_STATUS_LABELS[item.status] || words(item.status);
 };
 // A schedule the run has not started, or one it parked as failed, can be withdrawn.
 const UNSCHEDULABLE = new Set(["pending", "failed"]);
 // A social post can be withdrawn only while it waits for its time.
 // Social: the states the scheduler still picks up (nothing has posted yet).
 const canUnschedule = item => item.type === "blog" ? UNSCHEDULABLE.has(item.status) : item.type === "social" && ["pending", "dry_run"].includes(item.status);
-const SCHEDULED_TOAST = { blog: "Scheduled. The preview PR opens at that time.", social: "Scheduled!" };
 // Calendar -> Schedule Social: a saved Social Studio draft posts its own row at
 // the chosen time; with none picked, a typed title makes a new post (SOC-01).
 const scheduleSavedDraft = (postId, scheduledFor) => adminFetch("/admin/content/schedule-social", {
   method: "POST",
   body: JSON.stringify({ postId, scheduledFor }),
 });
-const draftOptionLabel = draft => `${draft.title}${draft.channels?.length ? ` (${draft.channels.join(", ")})` : ""}`;
+const platformNames = keys => (keys || []).map(key => platformLabel(key)).join(", ");
+const draftOptionLabel = draft => `${draft.title}${draft.channels?.length ? ` (${platformNames(draft.channels)})` : ""}`;
 function SocialTarget({ form, setForm, drafts, loading, error }) {
   return (
     <>
-      <Field
-        label="Saved draft"
-        help="Drafts saved from Social Studio. The draft posts to its own channels at this time, with its saved image."
-        error={error ? `Couldn't load saved drafts: ${error}` : undefined}
-      >
+      <Field label="Saved draft" error={error ? `Couldn't load saved drafts: ${error}` : undefined}>
         <Select value={form.socialPostId} onChange={e => setForm(prev => ({ ...prev, socialPostId: e.target.value }))}>
-          <option value="">{loading ? "Loading saved drafts..." : "New post (type a title below)"}</option>
+          <option value="">{loading ? "Loading saved drafts..." : "New post"}</option>
           {drafts.map(draft => <option key={draft.id} value={draft.id}>{draftOptionLabel(draft)}</option>)}
         </Select>
       </Field>
@@ -66,8 +66,6 @@ function SocialTarget({ form, setForm, drafts, loading, error }) {
 // The scheduled run skips drafts with a PR, a failed publish or no body, so
 // the picker offers only drafts it can publish (BLOG-03).
 const schedulableDraft = post => Boolean(post.content) && !post.astro_pr_number && !post.astro_branch_name && (!post.astro_status || post.astro_status === "draft") && post.publish_status !== "publishing";
-// Compact form for the month cells, where a full "RSS Auto" would eat the row.
-const TYPE_SHORT = { blog: "Blog", social: "Social", rss: "RSS" };
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 function calendarDateKey(value) {
   if (!value) return "";
@@ -75,6 +73,14 @@ function calendarDateKey(value) {
   if (DATE_ONLY.test(text)) return text;
   const parsed = new Date(text);
   return Number.isNaN(parsed.getTime()) ? "" : etDateString(parsed);
+}
+// A tapped day answers on screen: its panel sits under the grid, often below the fold.
+function DayReveal({ children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  return <div ref={ref} className="scroll-my-24">{children}</div>;
 }
 export default function ContentCalendar() {
   const [month, setMonth] = useState(() => {
@@ -107,7 +113,10 @@ export default function ContentCalendar() {
   const [draftError, setDraftError] = useState("");
   const [loadingDrafts, setLoadingDrafts] = useState(false);
   const [unscheduling, setUnscheduling] = useState(null);
-  const [toast, setToast] = useState("");
+  // The answer to Schedule or Unschedule, shown beside the day it belongs to.
+  const [note, setNote] = useState(null);
+  const [formError, setFormError] = useState("");
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [loadError, setLoadError] = useState("");
   const loadGen = useRef(0);
   const loadCalendar = useCallback(async () => {
@@ -132,10 +141,6 @@ export default function ContentCalendar() {
   useEffect(() => {
     loadCalendar();
   }, [loadCalendar]);
-  const showToast = m => {
-    setToast(m);
-    setTimeout(() => setToast(""), 3500);
-  };
   useEffect(() => {
     if (!showSchedule || scheduleForm.type !== "blog") return;
     setLoadingDrafts(true);
@@ -164,25 +169,18 @@ export default function ContentCalendar() {
       setSocialDraftError(e.message);
     }).finally(() => setLoadingSocialDrafts(false));
   }, [showSchedule, scheduleForm.type]);
+  // An answer belongs to the day it was given on, so it goes when the day changes.
+  const pickDay = day => {
+    setNote(null);
+    setSelectedDay(day);
+  };
   const shiftMonth = dir => {
     // A selected day belongs to the month it was picked in (Oct 31 does not
     // exist in November), so a month change clears it.
-    setSelectedDay(null);
+    pickDay(null);
     setMonth(prev => {
-      let m = prev.month + dir;
-      let y = prev.year;
-      if (m < 0) {
-        m = 11;
-        y--;
-      }
-      if (m > 11) {
-        m = 0;
-        y++;
-      }
-      return {
-        year: y,
-        month: m
-      };
+      const next = new Date(prev.year, prev.month + dir, 1);
+      return { year: next.getFullYear(), month: next.getMonth() };
     });
   };
 
@@ -223,6 +221,8 @@ export default function ContentCalendar() {
       socialPostId: "",
       title: ""
     }));
+    setFormError("");
+    setNote(null);
     setShowSchedule(true);
   };
   const closeSchedule = () => {
@@ -230,21 +230,21 @@ export default function ContentCalendar() {
     setShowSchedule(false);
   };
 
+  // What the form still lacks, in the order its fields appear.
+  const missingField = () => {
+    if (!scheduleForm.date) return "Pick a date";
+    if (scheduleForm.type === "blog") return scheduleForm.blogPostId ? "" : "Pick a draft";
+    return scheduleForm.socialPostId || scheduleForm.title.trim() ? "" : "Add a title";
+  };
   const handleSchedule = async () => {
     if (scheduling) return;
-    if (!scheduleForm.date) {
-      showToast("Pick a date");
-      return;
-    }
+    const missing = missingField();
+    setFormError(missing);
+    if (missing) return;
     const publishAt = `${scheduleForm.date}T${scheduleForm.time}:00`;
     setScheduling(true);
     try {
       if (scheduleForm.type === "blog") {
-        if (!scheduleForm.blogPostId) {
-          showToast("Pick a blog draft");
-          setScheduling(false);
-          return;
-        }
         await adminFetch(
           `/admin/content/schedule-blog/${scheduleForm.blogPostId}`,
           {
@@ -258,10 +258,6 @@ export default function ContentCalendar() {
       } else if (scheduleForm.socialPostId) {
         await scheduleSavedDraft(scheduleForm.socialPostId, publishAt);
       } else {
-        if (!scheduleForm.title.trim()) {
-          showToast("Add a title");
-          return;
-        }
         await adminFetch("/admin/content/schedule-social", {
           method: "POST",
           body: JSON.stringify({
@@ -273,11 +269,11 @@ export default function ContentCalendar() {
           }),
         });
       }
-      showToast(SCHEDULED_TOAST[scheduleForm.type]);
+      setNote({ text: "Scheduled" });
       setShowSchedule(false);
       loadCalendar();
     } catch (e) {
-      showToast(`Failed: ${e.message}`);
+      setFormError(`Couldn't schedule: ${e.message}`);
     } finally {
       setScheduling(false);
     }
@@ -285,100 +281,101 @@ export default function ContentCalendar() {
   // Withdraws a blog schedule the run has not started (BLOG-05). The server
   // refuses once publishing has begun and names a preview PR left open.
   const handleUnschedule = async item => {
-    if (unscheduling) return;
+    if (unscheduling || !(await confirm("Unschedule this post?", { confirmLabel: "Unschedule" }))) return;
     setUnscheduling(item.id);
+    setNote(null);
     try {
       const result = await adminFetch(`/admin/content/schedule/${item.id}`, { method: "DELETE" });
-      showToast(result.pr_number ? `Unscheduled. Preview PR #${result.pr_number} stays open in the post editor.` : "Unscheduled");
+      setNote({ text: result.pr_number ? "Unscheduled. Its preview stays open in the post editor." : "Unscheduled" });
     } catch (e) {
-      showToast(`Couldn't unschedule: ${e.message}`);
+      setNote({ error: true, text: `Couldn't unschedule: ${e.message}` });
     } finally {
       setUnscheduling(null);
       loadCalendar();
     }
   };
+  const noteLine = note && <ActionFeedback error={note.error}>{note.text}</ActionFeedback>;
   return (
     <UiSurface density="comfortable" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Button aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft size={18} /></Button>
-          <h2 className="m-0 min-w-0 text-center text-18 font-medium text-zinc-900">{monthName}</h2>
-          <Button aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight size={18} /></Button>
+      <MobileActionScope>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-1">
+            <Button variant="ghost" aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft aria-hidden size={18} /></Button>
+            <h2 className="m-0 min-w-0 text-center text-18 font-medium text-zinc-900">{monthName}</h2>
+            <Button variant="ghost" aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight aria-hidden size={18} /></Button>
+          </div>
+          <MobileCreateAction onClick={() => openSchedule("blog")}>Schedule</MobileCreateAction>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-ui-body text-ink-secondary">
-          {Object.values(TYPE_LABELS).map(label => <Badge key={label} tone="neutral">{label}</Badge>)}
-          {!loadError && <span>{items.length} posts this month</span>}
-          <Button onClick={() => openSchedule("blog")}>Schedule</Button>
-        </div>
-      </div>
-      {loadError && <ActionFeedback error onRetry={loadCalendar}>Calendar unavailable: {loadError}</ActionFeedback>}
-      <Card className="overflow-hidden">
-        <div className="grid grid-cols-7 border-b border-hairline border-zinc-200">
-          {DAYS.map(day => <div key={day} className="py-2 text-center text-ui-body font-medium text-ink-secondary">{day}</div>)}
-        </div>
-        {weeks.map((week, wi) => (
-          <div key={wi} className="grid grid-cols-7 border-b border-hairline border-zinc-200 last:border-b-0">
-            {week.map((day, di) => {
-              const dayItems = getItemsForDay(day);
-              const dateLabel = day ? new Date(month.year, month.month, day).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "";
-              return day ? (
-                <button key={di} type="button" aria-label={`${dateLabel}, ${dayItems.length} scheduled items`} aria-pressed={day === selectedDay}
-                  onClick={() => setSelectedDay(day === selectedDay ? null : day)}
-                  className={`flex flex-col items-stretch justify-start min-w-0 min-h-[100px] border-0 border-r border-hairline border-zinc-200 last:border-r-0 p-1 text-ui-body text-left align-top cursor-pointer u-focus-ring ${day === selectedDay ? "bg-zinc-100" : isToday(day) ? "bg-zinc-50" : "bg-white"}`}>
-                  <span className={`block px-1 py-0.5 text-ui-body ${isToday(day) ? "font-medium text-zinc-900" : "text-ink-secondary"}`}>{day}</span>
-                  {dayItems.slice(0, 3).map((item, ii) => (
-                    // The type has to be readable in the cell, not only in a
-                    // hover title: main distinguished blog/social/rss by colour,
-                    // and colour alone is not a sanctioned cue (and is no cue at
-                    // all on touch). The short label also makes the legend mean
-                    // something.
-                    <span key={ii} title={`${TYPE_LABELS[item.type] || item.type}: ${item.title || ""}`} className="mb-0.5 block truncate rounded-xs bg-zinc-100 px-1 py-0.5 text-ui-body text-zinc-900">
-                      <span className="font-medium text-ink-secondary">{TYPE_SHORT[item.type] || item.type}</span>{" · "}{item.title?.substring(0, 25)}
+        {loadError && <ActionFeedback error onRetry={loadCalendar}>Calendar unavailable: {loadError}</ActionFeedback>}
+        {!selectedDay && noteLine}
+        <Card className="overflow-hidden">
+          <div className="grid grid-cols-7 border-b border-hairline border-zinc-200">
+            {DAYS.map(day => <div key={day} className="py-2 text-center text-ui-body font-medium text-ink-secondary">{day}</div>)}
+          </div>
+          {weeks.map((week, wi) => (
+            <div key={wi} className="grid grid-cols-7 border-b border-hairline border-zinc-200 last:border-b-0">
+              {week.map((day, di) => {
+                const dayItems = getItemsForDay(day);
+                const dateLabel = day ? new Date(month.year, month.month, day).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "";
+                return day ? (
+                  <button key={di} type="button" aria-label={`${dateLabel}, ${dayItems.length} scheduled items`} aria-pressed={day === selectedDay}
+                    onClick={() => pickDay(day === selectedDay ? null : day)}
+                    className={`flex flex-col items-stretch justify-start min-w-0 min-h-[60px] md:min-h-[100px] border-0 border-r border-hairline border-zinc-200 last:border-r-0 p-1 text-ui-body text-left align-top cursor-pointer u-focus-ring ${day === selectedDay ? "bg-zinc-100" : isToday(day) ? "bg-zinc-50" : "bg-white"}`}>
+                    {/* Phones show the day's count, like the Schedule month. Wider cells show the posts. */}
+                    <span className="flex flex-col items-center gap-0.5 px-1 py-0.5 md:flex-row md:justify-between">
+                      <span className={`u-nums ${isToday(day) ? "font-medium text-zinc-900" : "text-ink-secondary"}`}>{day}</span>
+                      {dayItems.length > 0 && <span aria-hidden className="u-nums font-semibold text-[color:var(--waves-ocean)] md:hidden">{dayItems.length}</span>}
                     </span>
-                  ))}
-                  {dayItems.length > 3 && <span className="block px-1 text-ui-body text-ink-secondary">+{dayItems.length - 3} more</span>}
-                </button>
-              ) : <div key={di} className="min-h-[100px] border-r border-hairline border-zinc-200 last:border-r-0 bg-zinc-50" />;
-            })}
-          </div>
-        ))}
-      </Card>
-      {selectedDay && (
-        <Card className="p-4">
-          <h3 className="m-0 mb-3 text-ui-body font-medium text-zinc-900">{new Date(month.year, month.month, selectedDay).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h3>
-          <div className="mb-3 flex flex-wrap gap-2">
-            <Button onClick={() => openSchedule("blog", selectedDay)}>Schedule Blog</Button>
-            <Button onClick={() => openSchedule("social", selectedDay)}>Schedule Social</Button>
-          </div>
-          {getItemsForDay(selectedDay).length === 0 ? <div className="text-ui-body text-ink-secondary">No content scheduled for this day</div> : getItemsForDay(selectedDay).map((item, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-3 border-b border-hairline border-zinc-200 py-2 last:border-b-0 text-ui-body">
-              <div className="min-w-0 flex-1">
-                <div className="break-words font-medium text-zinc-900">{item.title}</div>
-                <div className="text-ink-secondary">{statusLabel(item)} · {item.platforms?.join(", ") || item.type}</div>
-              </div>
-              <Badge tone="neutral">{statusLabel(item)}</Badge>
-              {canUnschedule(item) && (
-                <Button variant="ghost" onClick={() => handleUnschedule(item)} loading={unscheduling === item.id} disabled={Boolean(unscheduling)}>Unschedule</Button>
-              )}
+                    {dayItems.slice(0, 3).map((item, ii) => (
+                      <span key={ii} title={`${TYPE_LABELS[item.type] || item.type}: ${item.title || ""}`} className="mb-0.5 hidden truncate rounded-xs bg-zinc-100 px-1 py-0.5 text-ui-body text-zinc-900 md:block">
+                        <span className="font-medium text-ink-secondary">{TYPE_LABELS[item.type] || item.type}</span>{" · "}{item.title?.substring(0, 25)}
+                      </span>
+                    ))}
+                    {dayItems.length > 3 && <span className="hidden px-1 text-ui-body text-ink-secondary md:block">+{dayItems.length - 3} more</span>}
+                  </button>
+                ) : <div key={di} className="min-h-[60px] md:min-h-[100px] border-r border-hairline border-zinc-200 last:border-r-0 bg-zinc-50" />;
+              })}
             </div>
           ))}
         </Card>
-      )}
+        {selectedDay && (
+          <DayReveal key={selectedDay}>
+            <Card className="p-4">
+              <h3 className="m-0 mb-3 text-ui-body font-medium text-zinc-900">{new Date(month.year, month.month, selectedDay).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h3>
+              <ActionSlider label="Schedule on this day" className="mb-3" actions={["Blog", "Social"].map(kind => (
+                { key: kind, label: `Schedule ${kind}`, onClick: () => openSchedule(kind.toLowerCase(), selectedDay) }
+              ))} />
+              {noteLine}
+              {getItemsForDay(selectedDay).map((item, i) => (
+                <div key={i} className="flex items-center gap-3 border-b border-hairline border-zinc-200 py-2 last:border-b-0 text-ui-body">
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words font-medium text-zinc-900">{item.title}</div>
+                    <div className="text-ink-secondary">
+                      {platformNames(item.platforms) || TYPE_LABELS[item.type]}{" · "}
+                      <span className={item.status === "failed" ? "text-alert-fg" : undefined}>{statusLabel(item)}</span>
+                    </div>
+                  </div>
+                  {canUnschedule(item) && (
+                    <Button variant="ghost" onClick={() => handleUnschedule(item)} loading={unscheduling === item.id} disabled={Boolean(unscheduling)}>Unschedule</Button>
+                  )}
+                </div>
+              ))}
+            </Card>
+          </DayReveal>
+        )}
+      </MobileActionScope>
       <Dialog open={showSchedule} onClose={closeSchedule} layer={250}>
-        <DialogHeader className="flex items-center justify-between gap-3">
-          <DialogTitle>Schedule Content</DialogTitle>
-          <Button variant="ghost" aria-label="Close schedule" onClick={closeSchedule} disabled={scheduling}><X size={18} /></Button>
-        </DialogHeader>
+        <DialogHeader><DialogTitle>Schedule</DialogTitle></DialogHeader>
         <DialogBody className="space-y-3">
           <Field label="Type">
             <Select value={scheduleForm.type} onChange={e => setScheduleForm(prev => ({ ...prev, type: e.target.value, blogPostId: "", socialPostId: "", title: "" }))}>
-              <option value="blog">Blog Draft</option><option value="social">Social Post</option>
+              <option value="blog">Blog</option><option value="social">Social</option>
             </Select>
           </Field>
           {scheduleForm.type === "blog" ? (
             <Field
               label="Draft"
-              help={`A preview PR opens at this time. The post goes live after you approve it in the post editor.${hiddenDrafts ? ` ${hiddenDrafts} draft${hiddenDrafts === 1 ? "" : "s"} with a PR, a failed publish or no body ${hiddenDrafts === 1 ? "is" : "are"} not listed.` : ""}`}
+              help={hiddenDrafts ? `${hiddenDrafts} draft${hiddenDrafts === 1 ? "" : "s"} with a PR, a failed publish or no body ${hiddenDrafts === 1 ? "is" : "are"} not listed.` : undefined}
               error={draftError ? `Couldn't load drafts: ${draftError}` : undefined}
             >
               <Select value={scheduleForm.blogPostId} onChange={e => setScheduleForm(prev => ({ ...prev, blogPostId: e.target.value }))}>
@@ -392,13 +389,14 @@ export default function ContentCalendar() {
             <Field label="Time"><Input type="time" value={scheduleForm.time} onChange={e => setScheduleForm(prev => ({ ...prev, time: e.target.value }))} /></Field>
           </div>
           {scheduleForm.type === "blog" && <Checkbox label="Share to social after the post is live" checked={scheduleForm.autoShare} onChange={e => setScheduleForm(prev => ({ ...prev, autoShare: e.target.checked }))} />}
+          {formError && <ActionFeedback error>{formError}</ActionFeedback>}
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={closeSchedule} disabled={scheduling}>Cancel</Button>
           <Button onClick={handleSchedule} loading={scheduling}>Schedule</Button>
         </DialogFooter>
       </Dialog>
-      {toast && <ActionFeedback className="pointer-events-none fixed bottom-5 right-5 z-[300] max-w-[calc(100%-40px)] rounded-md border-hairline border-zinc-200 bg-white p-3 shadow-sm">{toast}</ActionFeedback>}
+      {confirmDialog}
     </UiSurface>
   );
 }

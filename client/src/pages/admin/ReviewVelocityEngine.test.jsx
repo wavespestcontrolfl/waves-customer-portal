@@ -37,23 +37,54 @@ const customer = {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-it("shows review code scans by office and badge once the counting rows exist", async () => {
-  const analytics = { funnel: {}, googleByLocation: [], byChannel: [], byTemplate: [], velocity: [] };
+it("shows review code scans by office and badge once the counting rows exist, and card scans from the first scan on", async () => {
+  const analytics = { funnel: {}, googleByLocation: [], byChannel: [{ channel: "sms", sent: 5, reviewed: 1 }], byTemplate: [], velocity: [] };
   let reviewCodeScans = null;
+  let cardScans = { cards: 336, scans: 0, windowScans: 0, days: 90 };
   vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
-    String(input).includes("outreach-analytics") ? { ...analytics, reviewCodeScans } : { customers: [], items: [] },
+    String(input).includes("outreach-analytics") ? { ...analytics, reviewCodeScans, cardScans } : { customers: [], items: [] },
   ))));
   const { unmount } = render(<ReviewVelocityEngine />);
-  expect(await screen.findByText("Reviews, last 90 days")).toBeInTheDocument();
-  expect(screen.queryByText("Code scans")).toBeNull();
+  expect(await screen.findByText("Offices")).toBeInTheDocument();
+  // Cards that were never scanned and codes that are not counted yet show no figure.
+  expect(screen.queryByText(/scans/i)).toBeNull();
+  // One channel is the whole of "Sent": no split is drawn. Counts nobody acts on and the copy of Activity are gone.
+  expect(screen.queryByText(/^(Text|Cadences|Queued|Win-back|Recent|Pipeline)$/)).toBeNull();
   unmount();
 
   reviewCodeScans = { days: 90, scans: 3, offices: [{ name: "Parrish", scans: 3 }, { name: "Venice", scans: 0 }], badges: [{ tech: "sample", scans: 1 }] };
+  cardScans = { cards: 336, scans: 4, windowScans: 1, days: 90 };
   render(<ReviewVelocityEngine />);
-  expect(await screen.findByText("Code scans")).toBeInTheDocument();
-  expect(screen.getByText("in last 90d · Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
+  // The 90 days are part of each label, not a caption under it.
+  expect(await screen.findByText("Code scans, last 90 days")).toBeInTheDocument();
+  expect(screen.getByText("Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
+  expect(screen.getByText("Card scans, last 90 days").nextElementSibling).toHaveTextContent(/^1$/);
+  expect(screen.getByText("4 all-time")).toBeInTheDocument();
+});
+
+it("the weekly chart draws every week of the 90 days, one without a review as a zero, on the server's calendar day", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-24T14:00:00.000Z"));
+  // The server sends only the weeks that had a review, each as its Monday at midnight UTC.
+  const velocity = [{ week: "2026-11-30T00:00:00.000Z", reviews: 3 }, { week: "2026-12-14T00:00:00.000Z", reviews: 1 }];
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("outreach-analytics") ? { window: 90, funnel: {}, googleByLocation: [], byChannel: [], byTemplate: [], velocity } : { customers: [], items: [] },
+  ))));
+  render(<ReviewVelocityEngine />);
+  const bars = await screen.findAllByRole("img", { name: /^Week of / });
+  // Sep 25 is 90 days back, so the first bar is its week: 14 bars, a week apart, through this week.
+  expect(bars).toHaveLength(14);
+  expect(bars[0]).toHaveAccessibleName("Week of Sep 21: 0 reviews");
+  expect(bars.slice(-4).map((bar) => bar.getAttribute("aria-label"))).toEqual([
+    "Week of Nov 30: 3 reviews", "Week of Dec 7: 0 reviews", "Week of Dec 14: 1 review", "Week of Dec 21: 0 reviews",
+  ]);
+  // A week without a review draws no bar. The first and the last week are named under the chart.
+  expect(bars.slice(-4).map((bar) => bar.querySelector("rect").getAttribute("height"))).toEqual(["70", "0", "23", "0"]);
+  expect(screen.getByText("Sep 21")).toBeInTheDocument();
+  expect(screen.getByText("Dec 21")).toBeInTheDocument();
 });
 
 it("tells the page whose login it is, and the Never asked list refuses any login but the owner's", async () => {
@@ -132,7 +163,7 @@ describe("Outreach dashboard when only the analytics read fails", () => {
           : response({
               funnel: { sent: 12, reviewed: 3, conversionRate: 25 },
               googleByLocation: [{ locationId: "sarasota", reviews: 4 }],
-              byChannel: [{ channel: "sms", sent: 12, reviewed: 3 }],
+              byChannel: [{ channel: "sms", sent: 12, reviewed: 3 }, { channel: "email", sent: 4, reviewed: 0 }],
               byTemplate: [{ templateKey: "day0_ask_tech_voice", sent: 9, reviewed: 3 }, { templateKey: null, sent: 3, reviewed: 0 }],
               velocity: [],
             });
@@ -151,7 +182,7 @@ describe("Outreach dashboard when only the analytics read fails", () => {
     expect(within(asks).getAllByText("—")).toHaveLength(4);
     expect(asks).not.toHaveTextContent("0");
     expect(screen.getByText("Sarasota").parentElement).toHaveTextContent("—");
-    expect(screen.getByText("Pipeline").parentElement).toHaveTextContent("1");
+    expect(screen.getByText("To ask").parentElement).toHaveTextContent("1");
 
     analyticsDown = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
@@ -161,6 +192,7 @@ describe("Outreach dashboard when only the analytics read fails", () => {
     const loaded = within(screen.getByRole("list", { name: "Asks" })).getAllByRole("listitem");
     expect(loaded.map((row) => row.textContent)).toEqual(["Sent12", "Opened0", "Rated0", "Went to Google3 · 25%"]);
     expect(screen.getByText("Text").parentElement).toHaveTextContent("12 sent · 25%");
+    expect(screen.getByText("Email").parentElement).toHaveTextContent("4 sent · 0%");
     // A template is named in readable words, never by its stored key.
     const templates = within(screen.getByRole("list", { name: "Templates" })).getAllByRole("listitem");
     expect(templates.map((row) => row.textContent)).toEqual(["Day 0 ask tech voice9 sent · 33%", "Standard3 sent · 0%"]);
@@ -220,7 +252,7 @@ describe("Review outreach interactions", () => {
       },
     );
     fireEvent.click(
-      within(sheet).getByRole("button", { name: "Send Check-In" }),
+      within(sheet).getByRole("button", { name: "Send" }),
     );
 
     await waitFor(() => {
@@ -342,11 +374,11 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     // Clicking Send opens confirm dialog — no POST yet.
     fireEvent.click(within(row).getByRole("button", { name: "Send" }));
     expect(sendPosts).toEqual([]);
-    const dialog = await screen.findByRole("dialog", { name: "Send review request SMS?" });
+    const dialog = await screen.findByRole("dialog", { name: "Send review request?" });
     expect(dialog).toHaveTextContent("Taylor Example");
 
     // Confirming fires one POST; double-clicking confirm is blocked.
-    const sendSmsBtn = within(dialog).getByRole("button", { name: "Send SMS" });
+    const sendSmsBtn = within(dialog).getByRole("button", { name: "Send Text" });
     fireEvent.click(sendSmsBtn);
     fireEvent.click(sendSmsBtn);
     await waitFor(() => expect(sendPosts).toHaveLength(1));
@@ -368,7 +400,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     await waitFor(() => expect(within(row).queryByRole("button", { name: "Starting…" })).toBeNull());
   });
 
-  it("open CustomerDrawer updates live after sending, hides empty placeholder sections, and uses direct Google link copy", async () => {
+  it("open CustomerDrawer updates live after sending and explains no control under it", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
       const path = String(url);
       if (options.method === "POST" && path.endsWith("/admin/reviews/send-request")) {
@@ -388,21 +420,56 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Open" }));
 
     const sheet = await screen.findByRole("dialog", { name: "Review outreach for Taylor Example" });
-    // Empty placeholder sections are hidden.
-    expect(within(sheet).queryByText("No service records")).toBeNull();
-    expect(within(sheet).queryByText("No SMS history")).toBeNull();
-    // Copy accurately describes direct Google review link (no NPS recovery inbox gating).
-    expect(sheet).toHaveTextContent(/opens the customer's Google review page directly/);
-    expect(sheet).not.toHaveTextContent(/private recovery inbox/);
+    // The office sits in the header; nothing explains the template box, and no row holds a none-yet value.
+    expect(sheet).toHaveTextContent("(941) 555-0117 · Sarasota office");
+    expect(sheet).not.toHaveTextContent(/is what sends|private recovery inbox|Never|unknown|Stage|google\.com/);
+    expect(within(sheet).queryByText("Asked")).toBeNull();
 
     // Sending a review ask updates the still-open drawer live.
-    const sendBtn = within(sheet).getByRole("button", { name: "Send Review Request" });
+    const sendBtn = within(sheet).getByRole("button", { name: "Send" });
     fireEvent.click(sendBtn);
     await waitFor(() =>
-      expect(within(sheet).getByRole("button", { name: "Send Review Request" })).toBeDisabled(),
+      expect(within(sheet).getByRole("button", { name: "Send" })).toBeDisabled(),
     );
-    expect(sheet).toHaveTextContent(/Not sendable: Asked within the last 30 days/);
-    expect(sheet).toHaveTextContent("SMS Sent");
+    expect(sheet).toHaveTextContent(/Asked within the last 30 days/);
+    expect(sheet).toHaveTextContent(/Asked\s*1×, last /);
+  });
+
+  it("the sheet warns before a review ask to a customer whose last rating was low, not before a private check-in", async () => {
+    vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+      String(input).includes("outreach-candidates")
+        ? { customers: [{ ...customer, sentiment: "issue", lifetimeRevenue: 0 }], reviewSequencesEnabled: true }
+        : { items: [] },
+    ))));
+    render(<ReviewVelocityEngine view="pipeline" />);
+    fireEvent.click(within((await screen.findByText("Taylor Example")).closest("tr")).getByRole("button", { name: "Open" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review outreach for Taylor Example" });
+    expect(sheet).toHaveTextContent(/Last rating\s*Low/);
+    expect(sheet).not.toHaveTextContent(/Revenue|issue/);
+    expect(within(sheet).getByText("Their last rating was low.")).toBeInTheDocument();
+    fireEvent.change(within(sheet).getByRole("combobox", { name: "Template" }), { target: { value: "resolution_check" } });
+    expect(within(sheet).queryByText("Their last rating was low.")).toBeNull();
+    expect(within(sheet).getByRole("button", { name: "Cadence" })).toBeInTheDocument();
+  });
+
+  it("a row whose Send is greyed says why, and Activity rows carry no glyph or stored word", async () => {
+    vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+      String(input).includes("outreach-candidates")
+        ? { customers: [customerIneligible, { ...customer, id: "customer-out", name: "Sam Optedout", sendable: false, eligibilityReasons: ["sms_opted_out"] }] }
+        : { items: [
+            { type: "sent", message: "Review request sent to Sam Feed (sms, manual)", at: "2026-12-22T15:00:00.000Z" },
+            { type: "reviewed", message: "Sam Feed was sent to Google (promoter)", at: "2026-12-23T15:00:00.000Z" },
+          ] },
+    ))));
+    const { rerender } = render(<ReviewVelocityEngine view="pipeline" />);
+    const cooled = (await screen.findByText("Alex Cooldown")).closest("tr");
+    expect(within(cooled).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(cooled).toHaveTextContent("Asked within the last 30 days");
+    expect(screen.getByText("Sam Optedout").closest("tr")).toHaveTextContent("Opted out of review texts");
+    rerender(<ReviewVelocityEngine view="log" />);
+    expect(await screen.findByText("Review request sent to Sam Feed (text, by staff)")).toBeInTheDocument();
+    expect(screen.getByText("Sam Feed was sent to Google")).toBeInTheDocument();
+    expect(screen.queryByText(/^[→★#]$/)).toBeNull();
   });
 
   it("Select All is controlled, BatchModal filters by sendable and reloads analytics/activity once at end, and Dashboard GBP card filters Pipeline by location", async () => {
@@ -459,12 +526,12 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     fireEvent.click(selectAll);
     fireEvent.click(screen.getByRole("button", { name: "Batch Send" }));
     const modal = await screen.findByRole("dialog", { name: "Batch send review requests" });
-    expect(modal).toHaveTextContent("2 customers (1 ineligible selected customer will be skipped)");
+    expect(modal).toHaveTextContent("Text a review request to 2 customers? 1 selected customer cannot be asked and is skipped.");
 
     const analyticsBefore = fetchSpy.mock.calls.filter(([u]) => String(u).includes("outreach-analytics")).length;
     const activityBefore = fetchSpy.mock.calls.filter(([u]) => String(u).includes("outreach-activity")).length;
 
-    fireEvent.click(within(modal).getByRole("button", { name: "Confirm & Send" }));
+    fireEvent.click(within(modal).getByRole("button", { name: "Send to 2" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     // Only the 2 sendable customers received POSTs (Alex Cooldown was skipped).

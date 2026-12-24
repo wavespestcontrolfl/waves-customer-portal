@@ -4958,6 +4958,13 @@ router.get('/win-loss-slices', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/estimates/results: the Results card in Quotes, Estimates
+router.get('/results', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/quote-charts').estimateResults());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/estimates/source-performance — drafted→sent funnel, close
 // rate, send latency, and AI-draft edit stats per estimate source (learning
 // loop). Won/lost mirror win-loss-slices semantics; edit stats read the
@@ -5026,7 +5033,7 @@ function recurringPerApplicationLines(proposal) {
     && Number(l.amount) > 0 && Number(l.visitsPerYear) > 0 && l.taxable !== true)) return null;
   return recurring.map((l) => ({
     // The synthesized description is "<name> — N applications/yr"; the card prints the count itself.
-    label: String(l.description || '').replace(/\s+—\s+\d+\s+applications\/yr\s*$/, '').trim() || 'Recurring service',
+    label: String(l.description || '').replace(/\s+—\s+\d+\s+applications?\/yr\s*$/, '').trim() || 'Recurring service',
     amount: Math.round(Number(l.amount) * 100) / 100,
     visitsPerYear: Math.round(Number(l.visitsPerYear)),
   }));

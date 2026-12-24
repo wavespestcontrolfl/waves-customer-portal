@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 // "Prepay next year?" on the last visit of a prepaid year (owner 2026-12-23: no visit follows it to ask on).
 // GET/POST /admin/schedule/:id/prepaid-year. The server decides which visit asks; every other visit shows nothing.
+// A termite plan or bond asks about renewing instead (owner 2026-12-24); ask.plan names it.
 // A tap goes to the office's bell: it texts and charges nobody. The same box for the office and a technician.
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
@@ -17,7 +18,11 @@ const LABEL = { yes: 'Yes', no: 'No', unsure: 'Unsure' };
 const usd = (value) => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const dayLabel = (day) => formatETDateOnly(day, { month: 'short', day: 'numeric' });
 
+const titleOf = (ask) => (ask.plan ? `Renew ${ask.plan.toLowerCase()}` : 'Prepay next year');
+
 function whatHappensNext(ask) {
+  if (ask.plan && ask.answer === 'yes' && !ask.price) return 'Office sets up the renewal.';
+  if (ask.plan && ask.answer === 'no') return `Office closes it out. It ends ${dayLabel(ask.yearEnds)}.`;
   if (ask.answer === 'yes') return ask.price ? `Office sends the ${usd(ask.price)} invoice.` : 'Office sends the invoice.';
   return ask.answer === 'no' ? 'Office follows up on pay per visit.' : `Office follows up before ${dayLabel(ask.yearEnds)}.`;
 }
@@ -30,11 +35,12 @@ async function request(visitId, options) {
 }
 
 function Question({ ask, busy, onAnswer }) {
-  const price = ask.price ? `${usd(ask.price)}, saves ${usd(ask.saves)}.` : 'Office will quote the price.';
+  const saves = ask.saves ? `, saves ${usd(ask.saves)}` : ' for the year';
+  const price = ask.price ? `${usd(ask.price)}${saves}.` : 'Office will quote the price.';
   return (
     <>
-      <h3 style={S.title}>Prepay next year?</h3>
-      <div>{price} This year ends {dayLabel(ask.yearEnds)}.</div>
+      <h3 style={S.title}>{titleOf(ask)}?</h3>
+      <div>{price} {ask.plan ? 'It' : 'This year'} ends {dayLabel(ask.yearEnds)}.</div>
       <div style={S.answers}>
         {Object.entries(LABEL).map(([answer, label]) => (
           <Button key={answer} variant="primary" density="touch" className="!min-h-12" disabled={busy} onClick={() => onAnswer(answer)}>{label}</Button>
@@ -70,11 +76,11 @@ function Box({ visitId, onAnswered }) {
   };
   if (!ask) return null;
   return (
-    <section aria-label="Prepay next year" style={S.box}>
+    <section aria-label={titleOf(ask)} style={S.box}>
       {ask.answer && !changing ? (
         <div style={S.saved}>
           <div style={{ flex: 1 }}>
-            <h3 style={S.title}>Prepay next year: {LABEL[ask.answer]}</h3>
+            <h3 style={S.title}>{titleOf(ask)}: {LABEL[ask.answer]}</h3>
             <div>{whatHappensNext(ask)}</div>
           </div>
           <Button variant="ghost" density="touch" onClick={() => setChanging(true)}>Change</Button>

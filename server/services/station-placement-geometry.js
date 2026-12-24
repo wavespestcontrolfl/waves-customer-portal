@@ -15,6 +15,8 @@
 
 const CELL_FT = 0.5;
 const HALF_FT = 110;
+// A house or cage past this would have its line cut off at the grid's edge.
+const ROOM_FT = HALF_FT - 10;
 const SIZE = Math.round((HALF_FT * 2) / CELL_FT);
 const TERMITE_SPACING_FT = 15;
 const TERMITE_LABEL_FT = 20;
@@ -323,6 +325,19 @@ function fillGaps(route, spots, paved) {
   return spots;
 }
 
+/** The longest unbroken stretch of the line on pavement and away from water (no station goes by the water): { feet, mid: its halfway point }, or null. */
+function longestPaved(route, paved) {
+  const steps = Math.floor(route.total);
+  const on = Array.from({ length: steps }, (_, d) => pointAt(route, d)).map((p) => onAny(p, paved, 0) && !onAny(p, route.water, WATER_CLEAR_FT));
+  let [best, run] = [{ feet: 0, end: 0 }, 0];
+  // Twice around: a stretch may cross the line's start.
+  for (let d = 0; d < 2 * steps; d += 1) {
+    run = on[d % steps] ? Math.min(run + 1, steps) : 0;
+    if (run > best.feet) best = { feet: run, end: d };
+  }
+  return best.feet ? { feet: best.feet, mid: pointAt(route, best.end - best.feet / 2) } : null;
+}
+
 // The four outer corners in the house's own direction (its longest wall).
 function outerCorners(route, house) {
   const walls = house.map((a, i) => ({ a, b: house[(i + 1) % house.length] }));
@@ -396,8 +411,9 @@ function placeRodent(route, house, count, { outside = route, blocked = [], paved
 }
 
 module.exports = {
+  ROOM_FT,
   TERMITE_SPACING_FT, TERMITE_OFFSET_FT, RODENT_OFFSET_FT,
   polygonArea, isSimplePolygon, pointInPolygon, distanceToPolygonEdge,
   edgeField, alignRings, slide,
-  routeAround, pointAt, placeTermite, placeRodent,
+  routeAround, pointAt, placeTermite, placeRodent, longestPaved,
 };

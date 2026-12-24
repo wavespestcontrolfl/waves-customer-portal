@@ -51,7 +51,7 @@ describe('runSunbizAnnualReportReminder', () => {
     expect(category).toBe('tax');
     expect(title).toContain('2027 Florida LLC annual report');
     expect(opts.link).toBe('/admin/tax');
-    expect(opts.metadata).toEqual({ reminder: 'sunbiz_annual_report', year: '2027' });
+    expect(opts.metadata).toEqual({ reminder: 'sunbiz_annual_report', year: '2027', ownerOnly: true });
   });
 
   test('january, already notified this year: keeps the filing row but does not ring twice', async () => {

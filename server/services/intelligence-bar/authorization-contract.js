@@ -199,6 +199,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('change_invoice_amounts');
 // send_payout / cancel_payout: their card lines come from their own preview (payout-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('send_payout');
 CURATED_PREVIEW_TOOL_NAMES.add('cancel_payout');
+// staff_login: its card lines come from its own preview (staff-login-tools.js cardLines). It sends nothing.
+CURATED_PREVIEW_TOOL_NAMES.add('staff_login');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -253,13 +255,8 @@ const JOB_EFFECTS = {
     ['billing', 'Inserts a runtime-dependent set of price_approvals rows for the approval queue (nothing is approved or purchased by this action)'],
   ],
   run_tax_advisor: [
-    ['operational', 'Generates and stores a fresh AI tax-advisor report (15–30 s; paid model + search calls)'],
-    // Conditional by the sender's own rules (GH r11 P2): tax-advisor.js
-    // texts only when the report carries a high-severity compliance alert
-    // or high-priority savings item, skips silently without ADMIN_PHONE,
-    // and swallows provider failures — a routine report sends nothing, so
-    // the card must not promise an unconditional SMS.
-    ['comms', 'MAY text a summary to the admin phone — only if the report finds a high-severity compliance alert or high-priority savings item (internal alert, not a customer message; best-effort send)'],
+    ['operational', 'Saves a fresh tax report built from portal records (no AI or search charge, no message)'],
+    ['operational', 'Adds or updates alerts for upcoming filings, the next 10 at most, and clears duplicate alerts. A filing already past due is included only while an extended date on file is still ahead'],
   ],
 };
 
@@ -327,6 +324,7 @@ const ACTION_LABELS = {
   change_invoice_amounts: 'Change the amounts on an invoice (sends nothing)',
   send_payout: 'Send Stripe money to the bank',
   cancel_payout: 'Cancel a pending payout',
+  staff_login: 'Change a staff login',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
@@ -424,6 +422,8 @@ const OWN_CARD_LINES = {
   // The amount, speed, fee, what stays, and any payout already on its way.
   send_payout: (p) => require('./payout-tools').cardLines(p),
   cancel_payout: (p) => require('./payout-tools').cardLines(p),
+  // Who, the full address, and what else changes with it.
+  staff_login: (p) => require('./staff-login-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
   // The service that comes off, what stays, and that it can't be put back.

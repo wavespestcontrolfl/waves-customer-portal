@@ -1766,7 +1766,8 @@ describe('Google Business review sync', () => {
     expect(alert).toBeTruthy();
     expect(alert.title).toContain('1 Google review removed at Lakewood Ranch');
     expect(alert.detail || alert.body).toContain('Vanished Vera');
-    expect(alert.link).toBe('/admin/reviews');
+    // The alert opens the Removed list: the Open list holds only reviews that can still be answered.
+    expect(alert.link).toBe('/admin/reviews?tab=removed');
   });
 
   test('releases the missing_since claim when the removal alert fails to persist (retries next sync)', async () => {
@@ -1805,7 +1806,12 @@ describe('Google Business review sync', () => {
       createTime: '2026-04-01T12:00:00Z',
     };
     const flapRow = () => db.__state.rows.google_reviews.find(r => r.id === 'flap-1');
-    const staleSync = () => { flapRow().synced_at = new Date(Date.now() - 60 * 60 * 1000).toISOString(); };
+    // "An hour later": what the last run wrote is an hour old, a removal stamp included. A stamp is cleared only when
+    // it is older than the run that finds the review again, and two runs of these fakes can start in the same
+    // millisecond (this block's first test failed about one local run in two for it).
+    const hourAgo = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const age = (r) => { r.synced_at = hourAgo(); if (r.missing_since) r.missing_since = hourAgo(); };
+    const staleSync = () => age(flapRow());
     const removals = () => (db.__state.rows.notifications || []).filter(n => n.title.includes('removed at'));
     const isOpen = n => n.done_at == null;
 
@@ -1888,7 +1894,7 @@ describe('Google Business review sync', () => {
         review_created_at: '2026-04-02T12:00:00Z',
       });
       const feedRow2 = { ...feedRow, name: 'accounts/1/locations/2/reviews/rev-gone-2', reviewer: { displayName: 'Other Olive' } };
-      const staleBoth = () => db.__state.rows.google_reviews.forEach((r) => { r.synced_at = new Date(Date.now() - 60 * 60 * 1000).toISOString(); });
+      const staleBoth = () => db.__state.rows.google_reviews.forEach(age);
       gbpFeed([]);
       await service.syncAllReviews();
       expect(removals()).toHaveLength(1);

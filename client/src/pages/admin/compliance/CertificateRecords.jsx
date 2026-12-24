@@ -7,6 +7,7 @@ import {
   Table, TBody, TD, TH, THead, TR, useConfirmDialog,
 } from "../../../components/ui";
 import ActionSlider from "../../../components/admin/ActionSlider";
+import { etDateString } from "../../../lib/timezone";
 import { API, ErrorState, StatusBadge, fmtDay, headers, useFetch, useRecordSender } from "./complianceShared";
 
 const DOCUMENTS = "/api/admin/timetracking/documents";
@@ -202,10 +203,10 @@ export function CertificatesDialog({ token, technician, onClose }) {
   </RecordsDialog>;
 }
 
-const EMPTY_COURSE = { course_date: "", hours: "1", credit: "Core", provider: "", subject: "", proof_document_id: "" };
+const emptyCourse = () => ({ course_date: etDateString(), hours: "1", credit: "Core", provider: "", subject: "", proof_document_id: "" });
 
 function CourseForm({ token, technician, data, saving, onSave }) {
-  const [form, setForm] = useState(EMPTY_COURSE);
+  const [form, setForm] = useState(emptyCourse);
   const [uploading, setUploading] = useState(false);
   const set = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   // One class day often gives core and category hours, so the class stays filled in after a save.

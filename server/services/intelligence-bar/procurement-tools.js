@@ -552,12 +552,6 @@ async function runPriceLookup(input) {
 
   // Call the existing AI price lookup endpoint internally
   try {
-    const fetch = require('node-fetch') || global.fetch;
-    const baseUrl = process.env.RAILWAY_PUBLIC_DOMAIN
-      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
-      : `http://localhost:${process.env.PORT || 3000}`;
-
-    // Instead of HTTP call, invoke the logic directly
     const Anthropic = require('@anthropic-ai/sdk');
     if (!process.env.ANTHROPIC_API_KEY) {
       return { error: 'ANTHROPIC_API_KEY not set — cannot run price research' };

@@ -161,6 +161,7 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
         fyiRow: true,
         conn,
         metadata: {
+          ownerOnly: true,
           toDate,
           shiftedCount: shifted.length,
           shiftedEntries: shifted.slice(0, 20),
@@ -253,6 +254,7 @@ async function runMonthlyClosePacket({ month = null, now = new Date(), conn = db
     bellDefault: true,
     conn,
     metadata: {
+      ownerOnly: true,
       month: packet.month,
       unreviewedBankCount: packet.unreviewedBankCount,
       stripeClearingCents: packet.stripeClearing.balanceCents,

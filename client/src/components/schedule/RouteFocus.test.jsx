@@ -165,8 +165,11 @@ describe('RouteFocus selection rules', () => {
   });
 
   it.each([['phone', true], ['desktop', false]])('says when the prepaid year ends on its last visit (%s)', (_name, isMobile) => {
-    render(<RouteFocus {...BASE_PROPS} isMobile={isMobile} services={[{ ...BASE_STOP, prepaidAmount: 117, prepaidYearEnds: '2027-01-14' }]} />);
+    render(<RouteFocus {...BASE_PROPS} isMobile={isMobile} services={[{ ...BASE_STOP, prepaidAmount: 117, prepaidYearEnds: '2027-01-14', prepaidYearPlan: 'Prepaid year' }]} />);
     expect(screen.getByText('Prepaid year ends Jan 14. Ask about next year.')).toBeInTheDocument();
+    cleanup();
+    render(<RouteFocus {...BASE_PROPS} isMobile={isMobile} services={[{ ...BASE_STOP, prepaidYearEnds: '2027-01-14', prepaidYearPlan: 'Termite bond' }]} />);
+    expect(screen.getByText('Termite bond ends Jan 14. Ask about next year.')).toBeInTheDocument();
     expect(screen.queryByText('Prepaid')).toBeNull();
   });
 
