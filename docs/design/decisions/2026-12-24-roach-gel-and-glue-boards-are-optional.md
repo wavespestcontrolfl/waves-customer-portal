@@ -6,5 +6,6 @@ Owner, 2026-12-24: "The gel is always optional. The glue traps are always option
   neither is planned, prefilled on the closeout or counted as short.
 - Never bait a sprayed surface, and never spray a baited one.
 - Gentrol Complete EC3 stays off these jobs: it contains a pyrethroid, and its label keeps baits to areas it has not treated.
-- The vehicle add-on has no Antapex, so without gel it carries only a growth regulator, which does not kill adults. Left for the owner.
+- The vehicle add-on now carries Antapex WSG too (owner, same day), at the vehicle job's rate and limits. Without gel it had only a growth
+  regulator, which does not kill adults.
 - No effectiveness score is stored for Tekko Pro. Nothing we found supports a number, so none was added.

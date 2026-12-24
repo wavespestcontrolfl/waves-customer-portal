@@ -3639,7 +3639,7 @@
       {
         "visit": 5,
         "month": "Any",
-        "primary": "Vehicle Roach Add-On\nAsk and record where it parks, and whether the home or workplace has roaches\nBefore any product: food, trash, child seats, pet items and floor mats out\nVacuum seats, seat tracks, under seats, console, door pockets and trunk before any product\nGrowth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft\nDoors open until the spray dries; nobody rides and no child seat goes back in until then\nTell the customer: park in shade when possible; no food in the vehicle until the follow-up",
+        "primary": "Vehicle Roach Add-On\nAsk and record where it parks, and whether the home or workplace has roaches\nBefore any product: food, trash, child seats, pet items and floor mats out\nVacuum seats, seat tracks, under seats, console, door pockets and trunk before any product\nUse non-repellent crack-and-crevice treatment in seat tracks, under-seat frames and trunk seams\nGrowth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft\nDoors open until the spray dries; nobody rides and no child seat goes back in until then\nTell the customer: park in shade when possible; no food in the vehicle until the follow-up",
         "secondary": "Optional: gel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams\nOptional: place 2 glue boards (under a front seat, in the trunk) and record the count",
         "lineMeta": {
           "Vehicle Roach Add-On": {
@@ -3678,6 +3678,14 @@
             ],
             "completionApplicationMethod": "bait_placement"
           },
+          "Use non-repellent crack-and-crevice treatment in seat tracks, under-seat frames and trunk seams": {
+            "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Atticus Antapex WSG"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
           "Growth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft": {
             "scope": "interior",
             "treatmentApplied": true,
@@ -3702,11 +3710,29 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Rider on a home German roach job: growth regulator, with gel bait optional; no non-repellent spray in the vehicle. Vehicle label limits. Gel bait (Advion, EPA 100-1484): never within reach of a child or pet, never on a food surface, never on the dash, in a vent or in direct sun (above 120 F it turns liquid and stops working). Growth regulator (Tekko Pro, EPA 53883-335, lists automobiles): never on wiring, switches, screens or other electrical parts; do not wet carpet or seats; test a hidden spot of fabric first. Never spray a baited surface; never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up.",
+        "notes": "Rider on a home German roach job, with gel bait optional. Vehicle label limits. Gel bait (Advion, EPA 100-1484): never within reach of a child or pet, never on a food surface, never on the dash, in a vent or in direct sun (above 120 F it turns liquid and stops working). Growth regulator (Tekko Pro, EPA 53883-335, lists automobiles): never on wiring, switches, screens or other electrical parts; do not wet carpet or seats; test a hidden spot of fabric first. Non-repellent (Antapex WSG, EPA 91234-401, lists autos): never on electrical parts, never to drip or run. Never spray a baited surface; never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up.",
         "completionDefaultProducts": [
+          "Atticus Antapex WSG",
           "Tekko Pro IGR"
         ],
         "mixRates": [
+          {
+            "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
+            "where": "Vehicle: cracks and seams, light application",
+            "perGallon": {
+              "amount": 10,
+              "amountMax": 30,
+              "unit": "g"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "keep off electrical parts",
+            "epa": "91234-401"
+          },
           {
             "product": "Tekko Pro IGR",
             "where": "Vehicle: cracks and spots, light application",
