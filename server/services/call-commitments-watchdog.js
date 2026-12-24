@@ -172,7 +172,6 @@ async function runInner({ now = new Date() } = {}) {
       logger.warn(`[call-commitments-watchdog] follow-up pager ownership check failed — not deferring: ${err.message}`);
     }
   }
-  const unverified = unverifiedCalls.size;
   // The snapshot is minutes old by now (one refresh per candidate call):
   // a promise the office marked done or dismissed meanwhile must not ring.
   // One with its own open alert is pushed again there instead (promise-own-alert.js), once the live read says it is owed.
@@ -219,7 +218,7 @@ async function runInner({ now = new Date() } = {}) {
       }
       overdue.push(row); versions[row.id] = version;
     }
-    const result = { skipped: false, scanned: rows.length, overdue: overdue.length, alerted: 0, unverified };
+    const result = { skipped: false, scanned: rows.length, overdue: overdue.length, alerted: 0, unverified: unverifiedCalls.size };
     // Both schedules use the existing identities. A gate change changes the
     // callback deadline policy, never the owner of persisted reminder rows.
     await trx('notifications as n').where({ recipient_type: 'admin' })
