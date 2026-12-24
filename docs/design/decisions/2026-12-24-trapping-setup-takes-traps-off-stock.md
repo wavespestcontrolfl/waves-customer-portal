@@ -9,3 +9,5 @@
 **Checked, and already working:** bait blocks (stocked by the block or the pound), Bora-Care, termite foam, mosquito spray and dunks.
 
 **Revisit if:** another rat trap is used on setups, or follow-up visits often add traps.
+
+**Updated the same day:** checks now move stock too, by what the tech enters. See 2026-12-24-one-box-for-traps-used-or-put-back.md.

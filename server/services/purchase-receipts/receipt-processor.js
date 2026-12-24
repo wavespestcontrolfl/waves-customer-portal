@@ -426,6 +426,7 @@ function findPossibleDuplicateMovement(trx, productId, receivedAt) {
   const lookback = new Date(received.getTime() - DUPLICATE_RESTOCK_LOOKBACK_MS);
   return trx('product_inventory_movements')
     .where({ product_id: productId })
+    .whereRaw("COALESCE(metadata ->> 'source', '') <> ?", [require('../trap-stock-usage').TRAPS_RETURNED_SOURCE])
     .where((either) => either
       .where((restock) => restock
         .where('movement_type', 'restock')

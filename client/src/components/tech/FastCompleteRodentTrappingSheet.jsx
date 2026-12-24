@@ -10,17 +10,19 @@
 // trap work are read from the note, and its sentences about what was seen and what the
 // tech recommends are quoted on the report (which never shows the note itself); each can
 // be tapped off. Whether traps were set or checked is worked out, not asked, and the
-// tech rates no activity level (owner 2026-12-24).
+// tech rates no activity level (owner 2026-12-24). One box counts the Victor traps taken from
+// inventory, below zero when some go back (owner 2026-12-24: "do minus on it, -3").
 import React, { useEffect, useId } from 'react';
 import {
-  RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, workFor,
+  RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, trapsUsedLabel, workFor,
+  trapsUsedOf, trapsUsedText,
 } from '../../lib/rodent-trapping-short-form';
 import { TRAPPING_OUTCOME_CHOICES } from '../../lib/visit-outcome-choice';
 import useTrapMap from '../../hooks/useTrapMap';
 import { VisitOutcomeChoice } from './FastCompleteStationInspection';
 import TrapMapCard from './FastCompleteTrapMap';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
-import { Input } from '../ui';
+import { Button, Input } from '../ui';
 
 const WORK = 'rodent trapping';
 // An inspection only may have no trap to photograph.
@@ -57,9 +59,12 @@ function TrappingForm(props) {
   const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readTrappingNote });
   const { form, setField, said, heard } = state;
   const traps = useTrapMap({ serviceId: service?.id, request, visitOutcome: form.outcome });
-  const visit = trapVisitFor({ serviceKey: ctx.visit?.serviceKey, priorTraps: traps.priorTraps, trapsOut: ctx.trapsOut, inspectionOnly: traps.inspectionOnly });
+  const trapsUsed = trapsUsedOf(form.counts.used);
+  const visit = trapVisitFor({ serviceKey: ctx.visit?.serviceKey, priorTraps: traps.priorTraps, trapsOut: ctx.trapsOut, inspectionOnly: traps.inspectionOnly, trapsUsed });
   const counts = countsWithMap(form.counts, visit, traps);
   const entries = trapEntries(visit, traps);
+  const usedLabel = trapsUsedLabel(visit, traps);
+  const setCount = (key, value) => setField('counts', { ...form.counts, [key]: value });
   const mapOpen = traps.map.open;
   useEffect(() => { onMapOpen(mapOpen); return () => onMapOpen(false); }, [mapOpen, onMapOpen]);
   const record = () => ({
@@ -68,6 +73,8 @@ function TrappingForm(props) {
     // `quoted`: the app copied these from the note, so the server screens them as customer copy.
     structuredFindings: { type: RODENT_TRAPPING_TYPE, values: trappingFindings({ visit, counts, heard }), quoted: ['trap_activity_locations', 'recommendations'] },
     ...(entries.length ? { termiteStations: entries } : {}),
+    // A setup's count is on its record, and the server takes that off.
+    ...(visit === 'check' && usedLabel && trapsUsed ? { trapsUsed } : {}),
   });
 
   return (
@@ -87,7 +94,8 @@ function TrappingForm(props) {
     >
       <VisitOutcomeChoice service={service} choices={TRAPPING_OUTCOME_CHOICES} value={form.outcome} onChange={(value) => setField('outcome', value)} locked={locked} />
       <TrapMapCard traps={traps} marking={visit === 'check'} locked={locked}>
-        <TrapCounts items={countsAsked(visit, traps)} counts={form.counts} locked={locked} onChange={(key, value) => setField('counts', { ...form.counts, [key]: countText(value) })} />
+        <TrapCounts items={countsAsked(visit, traps)} counts={form.counts} locked={locked} onChange={(key, value) => setCount(key, countText(value))} />
+        {usedLabel && <TrapsUsed label={usedLabel} text={form.counts.used || ''} locked={locked} onChange={(value) => setCount('used', trapsUsedText(value))} />}
       </TrapMapCard>
     </TermiteVisitForm>
   );
@@ -104,6 +112,26 @@ function TrapCounts({ items, counts, locked, onChange }) {
           <Input id={`${id}-${key}`} className="tech-visit-control" type="text" inputMode="numeric" disabled={locked} value={counts[key] || ''} onChange={(e) => onChange(key, e.target.value)} />
         </div>
       ))}
+    </div>
+  );
+}
+
+const stockLine = (used) => (used < 0 ? `${-used} back in inventory` : `${used} off inventory`);
+
+// The buttons are how a phone enters a minus: its number pad has none.
+function TrapsUsed({ label, text, locked, onChange }) {
+  const id = useId();
+  const used = trapsUsedOf(text);
+  const step = (by) => onChange(String(Math.max(-99, Math.min(99, used + by))));
+  return (
+    <div>
+      <label htmlFor={id} className="tech-product-editor-label">{label}</label>
+      <div className="tech-visit-stepper">
+        <Button type="button" variant="secondary" className="tech-visit-action" aria-label="One less trap" disabled={locked} onClick={() => step(-1)}>−</Button>
+        <Input id={id} className="tech-visit-control" type="text" inputMode="numeric" placeholder="0" disabled={locked} value={text} onChange={(e) => onChange(e.target.value)} />
+        <Button type="button" variant="secondary" className="tech-visit-action" aria-label="One more trap" disabled={locked} onClick={() => step(1)}>+</Button>
+      </div>
+      <p className="tech-visit-muted" role="status">{used ? stockLine(used) : ''}</p>
     </div>
   );
 }
