@@ -335,12 +335,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
       throw refusal(409, 'This invoice\'s payment changed since you opened this. Close and try again.', { code: 'payment_changed' });
     }
 
-    // Before the payment row, the order the bank matcher locks them in. It matched the check since the read above: refused.
-    if (!(await voidAutomaticCheck(trx, payment))) {
-      throw refusal(409, 'The bank just matched this check to a deposit, so it cannot be undone here.', { code: 'check_deposit_linked' });
-    }
-
-    const since = new Date(ms(locked.payment_recorded_at));
+    await voidAutomaticCheck(trx, payment);
     const undone = {
       at: new Date().toISOString(), by: undoneBy, reason: cleanReason, method: isPart ? marker.method : locked.payment_method, amount: Number(payment.amount),
       ...(isPart ? { part: true } : {}),
@@ -374,7 +369,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
       updated_at: trx.fn.now(),
     });
     // A part payment closed no bell; the full payment's settlement did.
-    if (!isPart) await reopenPaymentFailedBells(trx, invoiceId, since);
+    if (!isPart) await reopenPaymentFailedBells(trx, invoiceId, new Date(ms(locked.payment_recorded_at)));
     await trx('activity_log').insert({
       customer_id: locked.customer_id,
       admin_user_id: undoneByTechnicianId,

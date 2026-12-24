@@ -780,8 +780,6 @@ async function recordManualPayment(id, {
         })
         .returning('*');
       if (!partRow) return null;
-      // The bank sees the part's amount, so a part paid by check waits for its deposit too.
-      const partCheckId = await recordAutomaticCheck(trx, { method, invoice: locked, amount: partAmount, reference: trimmedReference, recordedByTechnicianId });
       const [{ id: partPaymentId }] = await trx('payments').insert({
         customer_id: partRow.customer_id,
         amount: partAmount,
@@ -789,7 +787,8 @@ async function recordManualPayment(id, {
         description: `Invoice ${partRow.invoice_number} — ${method} (part payment)${trimmedReference ? ` (${trimmedReference})` : ''}`,
         payment_date: etDateString(),
         // Linked to the invoice so every "is there money on this invoice" read (void, edit, prepay and refund guards) sees it.
-        metadata: JSON.stringify({ invoice_id: partRow.id, partial_payment: true, check_deposit_id: partCheckId || undefined }),
+        // A part paid by check waits for a bank deposit of the part.
+        metadata: JSON.stringify({ invoice_id: partRow.id, partial_payment: true, check_deposit_id: await recordAutomaticCheck(trx, { method, invoice: locked, amount: partAmount, reference: trimmedReference, recordedByTechnicianId }) }),
       }).returning('id');
       settledPaymentId = partPaymentId;
       settledAmount = partAmount;

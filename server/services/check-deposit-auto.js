@@ -4,7 +4,7 @@
  *
  *   recordAutomaticCheck  — inside the payment's own transaction, invoice row already locked. Takes no check-deposit-match lock: the
  *                           Record check window takes that one BEFORE the customer and invoice locks.
- *   voidAutomaticCheck    — inside Undo's transaction. False when the bank already matched the check.
+ *   voidAutomaticCheck    — inside Undo's transaction. Refuses (409) when the bank already matched the check.
  *
  * Rows from the Record check window keep source 'record_check' and their own path: a payment that already carries a check id never
  * gets a second row. An automatic row never sends a receipt (the office chose send or no send when it marked the bill paid).
@@ -23,13 +23,13 @@ function checkNumberFromReference(reference) {
   return match ? match[1] : null;
 }
 
-// Returns the new check's id for the payment's metadata, or null when there is nothing to wait for: another tender, no money, or one of
-// the owner's own test customers (their check never reaches the bank).
+// Returns the new check's id for the payment's metadata, or undefined (the key is left out) when there is nothing to wait for: another
+// tender, no money, or one of the owner's own test customers (their check never reaches the bank).
 async function recordAutomaticCheck(trx, { method, invoice, amount, reference, recordedByTechnicianId = null }) {
   const amountCents = Math.round(Number(amount) * 100);
-  if (method !== 'check' || !(amountCents > 0)) return null;
+  if (method !== 'check' || !(amountCents > 0)) return undefined;
   const customer = await trx('customers').where({ id: invoice.customer_id }).first('first_name', 'last_name', 'email', 'phone');
-  if (!customer || isInternalTestContact({ customerId: invoice.customer_id, firstName: customer.first_name, lastName: customer.last_name, email: customer.email, phone: customer.phone })) return null;
+  if (!customer || isInternalTestContact({ customerId: invoice.customer_id, firstName: customer.first_name, lastName: customer.last_name, email: customer.email, phone: customer.phone })) return undefined;
   const id = randomUUID();
   await trx('check_deposits').insert({
     id, customer_id: invoice.customer_id, check_number: checkNumberFromReference(reference), amount_cents: amountCents,
@@ -39,12 +39,15 @@ async function recordAutomaticCheck(trx, { method, invoice, amount, reference, r
   return id;
 }
 
+// Called before the payment row is touched: the bank matcher locks the check first too.
 async function voidAutomaticCheck(trx, payment) {
   const checkDepositId = payment.metadata?.check_deposit_id;
-  if (!checkDepositId) return true;
+  if (!checkDepositId) return;
   const voided = await trx('check_deposits').where({ id: checkDepositId, source: AUTOMATIC_CHECK_SOURCE, status: 'received' })
     .update({ status: 'voided', notes: 'The payment was undone.', updated_at: trx.fn.now() });
-  return voided === 1;
+  if (voided !== 1) {
+    throw Object.assign(new Error('The bank just matched this check to a deposit, so it cannot be undone here.'), { statusCode: 409, isOperational: true, code: 'check_deposit_linked' });
+  }
 }
 
 module.exports = { RECORD_CHECK_SOURCE, AUTOMATIC_CHECK_SOURCE, checkNumberFromReference, recordAutomaticCheck, voidAutomaticCheck };
