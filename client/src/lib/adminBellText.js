@@ -36,6 +36,7 @@ async function loadEstimateText(estimateId) {
   return {
     body: preview.messages.sms,
     sentNote: 'Estimate sent',
+    wordsOnly: true,
     path: `/admin/estimates/${encodeURIComponent(estimateId)}/send`,
     request: (text) => ({
       sendMethod: 'sms', expectedEditVersion: preview.editVersion, messageVersion: preview.messageVersion, idempotencyKey: crypto.randomUUID(),
@@ -50,15 +51,18 @@ export async function loadBellText(n) {
   return {
     body: draft.body,
     sentNote: 'Text sent',
+    to: draft.to,
+    customerId: draft.customerId || null,
     path: '/admin/communications/sms',
     accepted: isAcceptedSms,
-    request: (text) => ({ to: draft.to, body: text, ...(draft.customerId ? { customerId: draft.customerId } : {}) }),
+    request: (text, extras) => ({ ...extras, to: draft.to, body: text, ...(draft.customerId ? { customerId: draft.customerId } : {}) }),
   };
 }
 
-export async function sendBellText(draft, text) {
-  const result = await call(draft.path, draft.request(text));
-  if (!draft.accepted || draft.accepted(result)) return;
+// extras: photos and what the text's Quick Links must say, for the Communications send.
+export async function sendBellText(draft, text, extras) {
+  const result = await call(draft.path, draft.request(text, extras));
+  if (!draft.accepted || draft.accepted(result)) return result;
   // The server can answer 200 for a text it held back (texting switched off).
   const failure = new Error(result.reason || result.error || 'The text was not sent.');
   failure.nothingSent = result.deliveryOutcome === 'not_sent';

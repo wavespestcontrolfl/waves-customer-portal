@@ -6,7 +6,7 @@ import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { isBellTextOpen } from '../../lib/adminBellText';
-import { openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
+import { bellTime, cornerDateFor, openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
 
 const PushSettingsV2 = lazyPanel(() => import('./PushSettingsV2'));
@@ -24,26 +24,18 @@ function AdminPushStrip({ enabling, error, onClick }) {
   );
 }
 
-function AdminBellMetaRow({ n, area, customerName, timeAgo }) {
+function AdminBellCustomer({ n, customerName }) {
+  if (!customerName) return null;
   const stop = (e) => e.stopPropagation();
   const customer = n.customer?.id ? (
     <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
       {customerName}
     </AdminLink>
   ) : customerName;
-  const parts = [
-    area && <span key="area" data-testid="area-chip" className="admin-bell-area">{area}</span>,
-    customerName && <span key="customer" className="admin-bell-customer">{customer}</span>,
-    <span key="time">{timeAgo(n.created_at)}</span>,
-  ].filter(Boolean);
-  return (
-    <div className="admin-bell-meta-row">
-      {parts.flatMap((part, i) => (i ? [<span key={`sep-${i}`} className="admin-bell-sep" aria-hidden="true">{'\u00b7'}</span>, part] : [part]))}
-    </div>
-  );
+  return <div className="admin-bell-meta-row"><span className="admin-bell-customer">{customer}</span></div>;
 }
 
-function AdminBellRowHeader({ unread, title, chip, more }) {
+function AdminBellRowHeader({ unread, title, chip, corner, more }) {
   return (
     <div className="admin-bell-card-head">
       {unread && <span className="admin-bell-unread-dot" aria-hidden="true" />}
@@ -53,6 +45,7 @@ function AdminBellRowHeader({ unread, title, chip, more }) {
           {chip.label}
         </span>
       )}
+      <span className="admin-bell-corner">{corner}</span>
       {more}
     </div>
   );
@@ -83,8 +76,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
   const [expanded, setExpanded] = useState(false);
   const href = helpers.linkFor(n);
   const unread = !n.read_at;
-  const area = helpers.areaChipLabel(n);
-  const title = titleWithoutArea(helpers.displayTitle(n), area);
+  const title = titleWithoutArea(helpers.displayTitle(n), helpers.areaChipLabel(n));
 
   const activateRow = async () => {
     if (unread) await handlers.markRead(n.id);
@@ -112,9 +104,10 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         unread={unread}
         title={title}
         chip={helpers.digestKindChip(n)}
+        corner={cornerDateFor(n)}
         more={<MoreToggleButton moreOpen={moreOpen} setMoreOpen={setMoreOpen} />}
       />
-      <AdminBellMetaRow n={n} area={area} customerName={helpers.customerNameFor(n, 'admin')} timeAgo={helpers.timeAgo} />
+      <AdminBellCustomer n={n} customerName={helpers.customerNameFor(n, 'admin')} />
       <AdminBellRowContent n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
       <AdminBellActions
         n={n}
@@ -144,7 +137,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
 
 export function RecentlyDoneSection({
   isAdminRole, doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext,
-  loadDone, reopenDone, displayTitle, timeAgo,
+  loadDone, reopenDone, displayTitle,
 }) {
   if (!isAdminRole) return null;
   const retry = doneError === 'load';
@@ -169,7 +162,7 @@ export function RecentlyDoneSection({
             <div key={n.id} className="admin-bell-done-row">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="admin-bell-done-title">{displayTitle(n)}</div>
-                <div className="admin-bell-done-sub">{n.resolution || 'Marked done'} {'\u00b7'} {timeAgo(n.done_at)}</div>
+                <div className="admin-bell-done-sub">{n.resolution || 'Marked done'} {'\u00b7'} {bellTime(n.done_at)}</div>
               </div>
               {n.reopenable && (
                 <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={() => reopenDone(n)}>

@@ -96,7 +96,7 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     const row = await estimate();
     await eventBells.ringEstimateViewed(row);
     const opened = await bell(`estimate-viewed:${row.id}`);
-    expect(opened).toMatchObject({ title: 'Estimates — Pat Fixture viewed their estimate', body: '$49.00 a month · 1 Test Way', done_at: null });
+    expect(opened).toMatchObject({ title: 'Estimates — Pat Fixture viewed their estimate', body: '1 Test Way', done_at: null });
     expect(opened.metadata).toMatchObject({ customerId: customer.id, estimateId: row.id, buttons: { kind: 'call_back' } });
     await run('estimate-viewed:');
     expect((await bell(`estimate-viewed:${row.id}`)).done_at).toBeNull();
@@ -108,7 +108,7 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
   test('a declined estimate: done once it is sent again; a second decline rings again', async () => {
     const row = await estimate({ status: 'declined' });
     await eventBells.ringEstimateDeclined(row, 'Price');
-    expect(await bell(`estimate-declined:${row.id}`)).toMatchObject({ body: '$49.00 a month · Price', done_at: null });
+    expect(await bell(`estimate-declined:${row.id}`)).toMatchObject({ body: 'Price', done_at: null });
     await run('estimate-declined:');
     expect((await bell(`estimate-declined:${row.id}`)).done_at).toBeNull();
     await change('estimates', row, { status: 'sent' });

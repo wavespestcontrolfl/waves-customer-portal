@@ -416,11 +416,12 @@ function inOwnDialog(box, target) {
  * and for as long as it holds words or one of them is working (`busy`).
  * `children(inUse)` draws the text area. `extra` goes before the plus and mic.
  */
-export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, busy = false, attaching, addAttachments, extra, onToggle, children }) {
+export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, busy = false, attaching, addAttachments, extra, onToggle, keepOpen = hasDraft, children }) {
   const boxRef = useRef(null);
   const { open, stayOpen, onBlur } = useBoxInUse(boxRef, (target) => inOwnDialog(boxRef.current, target));
   const hearing = Boolean(dict?.hearing);
-  const inUse = open || hasDraft || hearing || busy;
+  // keepOpen: a box that opens already written passes false, so its buttons wait for a tap.
+  const inUse = open || keepOpen || hearing || busy;
   return (
     <div ref={boxRef} className={`ask-bar ui-talk-composer${inUse ? " ask-bar--active" : ""}${hearing ? " ui-talk-composer--hearing" : ""}`} onFocus={stayOpen} onBlur={onBlur}>
       <div className="ask-bar__line">

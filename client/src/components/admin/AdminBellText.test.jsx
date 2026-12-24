@@ -101,6 +101,24 @@ describe('Text on a notification', () => {
     expect(puts.some(([url]) => url.includes('/done'))).toBe(false);
   });
 
+  it('is the Messages box: its buttons wait for a tap, and a photo goes with the text', async () => {
+    await open(row(), { [draftPath]: draft, [smsPath]: accepted });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    const box = await screen.findByDisplayValue('Hi Dana, any questions?');
+    expect(screen.queryByRole('button', { name: 'Add a photo' })).not.toBeInTheDocument();
+    fireEvent.focus(box);
+    for (const name of ['Rewrite', 'Quick Links', 'Add a photo']) expect(screen.getByRole('button', { name: new RegExp(name, 'i') })).toBeInTheDocument();
+    const photo = { key: 'sms-attachments/9999999999999-a.jpg', url: 'https://example.test/a.jpg', fileName: 'a.jpg', size: 10 };
+    const served = global.fetch;
+    global.fetch = vi.fn(async (url, options) => (String(url).endsWith('/communications/attach') ? answer({ attachments: [photo] }) : served(url, options)));
+    URL.createObjectURL = () => 'blob:a';
+    const picker = box.closest('.ask-bar').querySelector('input[type="file"]');
+    await act(async () => { fireEvent.change(picker, { target: { files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] } }); });
+    await screen.findByAltText('a.jpg');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sends(smsPath)).toEqual([{ to: '+15555550100', customerId: 'cust-1', body: 'Hi Dana, any questions?', mediaAttachments: [photo] }]));
+  });
+
   it('holds Send while spoken words are on their way', async () => {
     await open(row(), { [draftPath]: draft });
     fireEvent.click(screen.getByRole('button', { name: 'Text' }));
@@ -130,7 +148,10 @@ describe('Send on an estimate that never went out', () => {
     await open(unsent, { [previewPath]: () => answer(preview), [sendPath]: () => answer({ success: true }) });
     expect(buttons()).toEqual(['Send', 'View', 'Done']);
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await screen.findByDisplayValue(preview.messages.sms);
+    // The estimate's send takes words only: no photo or link button that would drop what was added.
+    fireEvent.focus(await screen.findByDisplayValue(preview.messages.sms));
+    expect(screen.queryByRole('button', { name: 'Add a photo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /quick links/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(puts).toContainEqual([expect.stringContaining('/done'), { version: 'v1', resolution: 'Estimate sent' }]));
     expect(sends(sendPath)).toEqual([{ sendMethod: 'sms', expectedEditVersion: 'e1', messageVersion: 'm1', idempotencyKey: expect.any(String) }]);

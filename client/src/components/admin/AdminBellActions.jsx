@@ -1,10 +1,13 @@
 // admin-ui-standard: v1
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 import { staffRoleFromToken } from '../../lib/adminAlertRow';
-import AdminBellText from './AdminBellText';
+import { lazyPanel } from '../LazyPanel';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
+
+// Loaded on the first Text tap: the bell also ships with the customer portal.
+const AdminBellText = lazyPanel(() => import('./AdminBellText'));
 
 // Close-only server actions share identical fenced close + commitment-settle
 // behavior with Done (server/services/admin-alert-buttons.js CLOSE_NOTES).
@@ -276,7 +279,13 @@ export default function AdminBellActions(props) {
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
   const errorEl = runner.failed ? <div role="alert" className="admin-bell-error">Couldn&apos;t do that. Try again.</div> : null;
 
-  if (texting) return <AdminBellText n={n} onSent={(note) => { setTexting(false); onDone(null, n, note); }} onClose={() => setTexting(false)} />;
+  if (texting) {
+    return (
+      <Suspense fallback={<div role="status" className="admin-bell-done-sub mt-2">Loading</div>}>
+        <AdminBellText n={n} onSent={(note) => { setTexting(false); onDone(null, n, note); }} onClose={() => setTexting(false)} />
+      </Suspense>
+    );
+  }
   if (confirming) {
     return (
       <>

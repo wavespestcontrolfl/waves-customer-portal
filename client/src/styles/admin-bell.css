@@ -228,7 +228,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   flex: 1 1 auto;
   overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 1;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
@@ -280,13 +280,12 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   color: var(--bell-muted);
 }
 
-.admin-bell-area {
-  font-weight: 600;
-  color: var(--bell-text);
-}
-
-.admin-bell-sep {
-  opacity: 0.6;
+.admin-bell-corner {
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--bell-muted);
+  white-space: nowrap;
 }
 
 .admin-bell-source {

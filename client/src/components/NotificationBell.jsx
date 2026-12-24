@@ -744,7 +744,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const adminHelpers = isAdmin ? {
     linkFor, digestKindChip, areaChipLabel, displayTitle, reportLinkFor,
     draftQuoteLinkFor, fullTextFor, actionsFor, replyLinkFor,
-    voicemailRecordingFor, customerNameFor, canMarkDone, timeAgo,
+    voicemailRecordingFor, customerNameFor, canMarkDone,
   } : null;
   const adminHandlers = isAdmin ? {
     markRead, openLink, openReply, openReport, runAction, markDone,
@@ -752,7 +752,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   } : null;
   const adminDoneProps = isAdmin ? {
     isAdminRole: staffRoleFromToken() === 'admin',
-    ...doneProps, displayTitle, timeAgo,
+    ...doneProps, displayTitle,
   } : null;
 
   return (

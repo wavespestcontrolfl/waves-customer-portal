@@ -8,13 +8,13 @@
 
 const logger = require('./logger');
 const { raiseBell } = require('./attention-bells');
-const { estimateItem, priceLabel, joined } = require('./attention-bell-kinds');
+const { estimateItem } = require('./attention-bell-kinds');
 
 // Never throws: the page's own work must not fail over a bell.
 async function ring(prefix, estimate, template, detail) {
   try {
     const { id, spec, metadata } = estimateItem(estimate, {
-      templates: [template], doneWhen: 'estimate_decided', why: joined([priceLabel(estimate), detail]) || 'Open the estimate to see it.',
+      templates: [template], doneWhen: 'estimate_decided', why: detail || 'Open the estimate to see it.',
     });
     return await raiseBell('estimate', `${prefix}${id}`, spec, { metadata });
   } catch (err) {

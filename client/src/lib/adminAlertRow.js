@@ -1,5 +1,5 @@
-// How an admin alert row reads and where it opens: one home for the bell and the Alerts page Feed.
-// Also which quick actions a row offers.
+// How an admin alert row reads, where it opens and which quick actions it offers.
+import { etDateString, formatETDate, formatETDateOnly, formatETTime } from './timezone';
 
 // ops_digest legacy prefix (pre admin-alerts-brevity scope, 2026-09-28): a
 // row written before that scope still carries ACT:/FIX:/FIRST:/FYI:/OK:/
@@ -43,7 +43,20 @@ export function linkFor(n) {
   return link;
 }
 
-// The area shows once, on the meta line: a title written as "<Area> — <rest>" drops that prefix.
+// The clock time today, the date before that (owner 2026-12-24: "it should be time").
+export function bellTime(value) {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return '';
+  return etDateString(at) === etDateString() ? formatETTime(at) : formatETDate(at, { month: 'short', day: 'numeric' });
+}
+
+// The top right corner of a row: the due date of a bill or a visit, else when it rang.
+export function cornerDateFor(n) {
+  const due = formatETDateOnly(parsedMetadata(n)?.dueDate, { month: 'short', day: 'numeric' });
+  return due ? `Due ${due}` : bellTime(n.created_at);
+}
+
+// The title says what the row is about, so the area is not repeated: "<Area> — <rest>" drops that prefix.
 export function titleWithoutArea(title, area) {
   const prefix = area ? `${area} \u2014 ` : '';
   if (!prefix || !title.startsWith(prefix)) return title;
