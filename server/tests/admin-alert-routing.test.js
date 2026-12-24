@@ -27,6 +27,7 @@ const CLASS_ROWS = {
   'gbp-sync-degraded': { category: 'review', metadata: { locationId: 'venice', reason: 'gbp_sync_degraded', cause: 'no_client' } },
   'gbp-sync-health-escalation': { category: 'review', metadata: { opsKey: 'gbp-sync-health', observedAt: '2026-10-26T10:00:00Z' } },
   'typed-decisions-review': { category: 'typed_decisions', metadata: { dedupeKey: 'typed-decisions-review:2026-11-02', lane: 'typed_decisions', severity: 'fyi', who: 'claude' } },
+  'dictation-health': { category: 'system', metadata: { dedupeKey: 'dictation-health:cleanup:2026-12-24', lane: 'cleanup', count: 3, area: 'Dictation' } },
   'content-terminal-due': { category: 'content', metadata: { dedupeKey: 'content-terminal-due:2026-11-02', terminalDue: 'claude', area: 'Content', severity: 'needs-you', who: 'claude' } },
 };
 // A fault is broken; the AI-test list the Claude labeler grades and the website drafts list the

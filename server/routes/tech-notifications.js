@@ -10,6 +10,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const { VISIT_CARD_TYPES, staleVisitCardSql, rankedVisitCards, refreshVisitCards } = require('../services/tech-visit-notifications');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
+const { hideTurnedOffCards } = require('../services/alert-choice-scope');
 const { UUID_PATTERN, scopeRouteNotices, FEED_LIMIT } = require('../services/tech-notice-scope');
 const { attachCardVisits } = require('../services/tech-notice-visits');
 const UUID_RE = new RegExp(UUID_PATTERN, 'i');
@@ -24,7 +25,7 @@ router.get('/', async (req, res, next) => {
       .where({ technician_id: req.technicianId })
       .whereNull('dismissed_at');
     const photoAlerts = require('../services/visit-prep-tech-alert');
-    q = scopeRouteNotices(q, db, etDateString(new Date()), unreadOnly);
+    q = hideTurnedOffCards(scopeRouteNotices(q, db, etDateString(new Date()), unreadOnly), req.technicianId);
     // FRESH non-storm rows outrank everything else inside the 20-row window,
     // so a storm burst never crowds them out. The priority is
     // freshness-scoped, though: a stale backlog of 20 or more unread
@@ -92,12 +93,12 @@ const SCHEDULE_CHANGE_LIMIT = 300;
 // `asOf` is the read the tech sees: its ET day judges "past".
 function openScheduleChanges(technicianId, asOf) {
   const stale = staleVisitCardSql('n', etDateString(asOf));
-  return db.from(rankedVisitCards(db, technicianId, soonDays(asOf)).as('n'))
+  return hideTurnedOffCards(db.from(rankedVisitCards(db, technicianId, soonDays(asOf)).as('n'))
     .leftJoin('scheduled_services as s', function joinVisit() {
       this.on('s.id', '=', db.raw(`CASE WHEN n.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (n.payload->>'visit_id')::uuid END`));
     })
     .where('n.visit_rank', 1)
-    .whereRaw(`NOT ${stale.sql}`, stale.bindings);
+    .whereRaw(`NOT ${stale.sql}`, stale.bindings), technicianId, 'n');
 }
 
 // Today and tomorrow (ET) as of a read.
