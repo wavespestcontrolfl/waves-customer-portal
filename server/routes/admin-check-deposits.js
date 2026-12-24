@@ -81,7 +81,7 @@ router.get('/:checkDepositId/photo-url', async (req, res, next) => {
 router.post('/orphans/:orphanId/dismiss', async (req, res, next) => {
   try {
     if (!UUID_RE.test(req.params.orphanId)) return res.status(400).json({ error: 'Invalid check deposit review id' });
-    res.json(await CheckDeposits.dismissOrphanDeposit(req.params.orphanId, { techId: req.technicianId || null }));
+    res.json(await CheckDeposits.dismissOrphanDeposit(req.params.orphanId, { shownCheckIds: req.body?.checkDepositIds, techId: req.technicianId || null }));
   } catch (err) {
     if (err.statusCode === 404) return res.status(404).json({ error: err.message });
     next(err);

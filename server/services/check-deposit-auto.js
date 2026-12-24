@@ -2,9 +2,8 @@
  * The check record a bill marked "paid by check" writes by itself (owner 2026-12-24 "fix checks"), so the hourly bank matcher
  * (check-deposit-reconciler.js) knows a deposit of that amount is on its way.
  *
- *   recordAutomaticCheck  — inside the payment's own transaction, invoice row already locked. Takes no check-deposit-match lock: the
- *                           Record check window takes that one BEFORE the customer and invoice locks.
- *   voidAutomaticCheck    — inside Undo's transaction. Refuses (409) when the bank already matched the check.
+ * recordAutomaticCheck runs inside the payment's own transaction, invoice row already locked. It takes no check-deposit-match lock:
+ * the Record check window takes that one BEFORE the customer and invoice locks.
  *
  * Rows from the Record check window keep source 'record_check' and their own path: a payment that already carries a check id never
  * gets a second row. An automatic row never sends a receipt (the office chose send or no send when it marked the bill paid).

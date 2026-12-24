@@ -452,12 +452,13 @@ async function listCheckDeposits({ limit = 50, database = db } = {}) {
   };
 }
 
-async function dismissOrphanDeposit(orphanId, { techId = null, database = db } = {}) {
+// Only the checks the person saw are ruled out: the hourly pass may have added one since the page loaded.
+async function dismissOrphanDeposit(orphanId, { techId = null, shownCheckIds, database = db } = {}) {
   const [row] = await database('check_deposit_orphans')
     .where({ id: orphanId, status: 'open' })
     .update({
       status: 'dismissed', resolved_by_tech_id: techId, resolved_at: database.fn.now(), updated_at: database.fn.now(),
-      not_these_check_ids: database.raw("not_these_check_ids || jsonb_path_query_array(candidates, '$[*].check_deposit_ids[*]')"),
+      not_these_check_ids: database.raw("not_these_check_ids || (SELECT COALESCE(jsonb_agg(id), '[]') FROM jsonb_path_query(candidates, '$[*].check_deposit_ids[*]') AS id WHERE ?::jsonb @> id)", [JSON.stringify(Array.isArray(shownCheckIds) ? shownCheckIds : [])]),
     })
     .returning('*');
   if (!row) throw serviceError(404, 'Open check deposit review card not found');

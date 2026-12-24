@@ -63,6 +63,10 @@ jest.setTimeout(60000);
     ...over,
   });
   const checks = () => knex('check_deposits').orderBy('created_at');
+  const dismiss = async () => {
+    const [card] = await orphans();
+    return dismissOrphanDeposit(card.id, { database: knex, shownCheckIds: card.candidates.flatMap((c) => c.check_deposit_ids) });
+  };
   const orphans = () => knex('check_deposit_orphans');
   const undo = async (invoice) => {
     const marker = await knex('audit_log').where({ resource_id: invoice.id, action: 'invoice.manual_payment_recorded' }).orderBy('created_at', 'desc').first('metadata');
@@ -205,7 +209,7 @@ jest.setTimeout(60000);
     await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
     await deposit(117);
     await reconcile();
-    await dismissOrphanDeposit((await orphans())[0].id, { database: knex });
+    await dismiss();
     raised = [];
     await knex('check_deposits').update({ received_date: day(-9) });
     expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0, notDepositedAlerts: 2 });
@@ -215,8 +219,35 @@ jest.setTimeout(60000);
     await pay(await makeBill(117, { first: 'Riley', last: 'Newer' }));
     expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 1 });
     expect((await orphans())[0].candidates.map((c) => c.customer_name).sort()).toEqual(['Casey Newer', 'Riley Newer']);
-    await dismissOrphanDeposit((await orphans())[0].id, { database: knex });
-    expect((await orphans())[0].not_these_check_ids).toHaveLength(4);
+    // The page showed only one of the two: the other is still asked about after a Dismiss, here as the one certain answer.
+    const [seen] = (await orphans())[0].candidates[0].check_deposit_ids;
+    await dismissOrphanDeposit((await orphans())[0].id, { database: knex, shownCheckIds: [seen, 'not-on-the-card'] });
+    expect((await orphans())[0].not_these_check_ids).toHaveLength(3);
+    expect((await reconcile()).matched).toBe(1);
+  });
+
+  test('a customer with too many small checks to add up makes nothing certain for anyone', async () => {
+    const first = await makeBill(40);
+    await pay(first, { reference: null });
+    for (let i = 0; i < 10; i += 1) await pay(await makeBill(60 + i, { customerId: first.customer_id }), { reference: null });
+    await pay(await makeBill(100, { first: 'Jordan', last: 'Sample' }));
+    await deposit(100);
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 1 });
+    expect((await orphans())[0].candidates.map((c) => c.customer_name)).toEqual(['Jordan Sample']);
+  });
+
+  test('every check on one bill can be told apart, and dismissing all of them asks nothing more', async () => {
+    const bill = await makeBill(100);
+    await pay(bill);
+    await knex('check_deposits').update({ amount_cents: 5000 });
+    const [one] = await checks();
+    const twin = randomUUID();
+    await knex('check_deposits').insert({ ...one, id: twin, check_number: '1043' });
+    await knex('check_deposit_invoices').insert({ check_deposit_id: twin, invoice_id: bill.id, amount_cents: 5000 });
+    await deposit(50);
+    expect((await reconcile()).ambiguousAlerts).toBe(1);
+    expect((await orphans())[0].candidates.map((c) => [c.check_number, c.received_date]).sort()).toEqual([['1042', day(0)], ['1043', day(0)]]);
+    await dismiss();
     expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0 });
   });
 
@@ -346,6 +377,15 @@ jest.setTimeout(60000);
       await makeBill(300, { first: 'Casey', last: 'Openbill' });
       await deposit(300);
       expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(0);
+    });
+
+    test('sums that overlap are held: neither deposit is offered to an open bill', async () => {
+      const a = await payOldWay(100);
+      await pay(await makeBill(50, { customerId: a.customer_id }));
+      const b = await payOldWay(60);
+      await pay(await makeBill(40, { customerId: b.customer_id }));
+      for (const amount of [100, 150]) { await makeBill(amount, { first: 'Casey', last: 'Openbill' }); await deposit(amount); }
+      expect(await reconcile({ selfPayFn: async () => true })).toMatchObject({ matched: 0, orphansCreated: 0 });
     });
 
     test('two payments explain two deposits whenever a full pairing exists', async () => {

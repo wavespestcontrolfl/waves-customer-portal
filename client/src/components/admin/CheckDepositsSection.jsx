@@ -39,7 +39,8 @@ function CheckPhotoDialog({ check, adminFetch, onClose }) {
     </Dialog>
   );
 }
-// A question ("which check is this?") lists checks already marked paid; the other rows list open invoices.
+// A question ("which check is this?") lists checks already marked paid, told apart by number and date; the other rows list open invoices.
+const candidateDetail = (c) => (c.check_deposit_ids ? [c.check_number && `#${c.check_number}`, formatETDateOnly(c.received_date, { month: "short", day: "numeric" })].filter(Boolean).map((part) => `, ${part}`).join("") : ` (${fmtCents(c.amount_due_cents)})`);
 const candidateKey = (c) => (c.check_deposit_ids ? c.check_deposit_ids.join("+") : c.invoice_id);
 function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRecord, onMatch, onDismiss, isMobile }) {
   if (!orphans.length) return null;
@@ -57,7 +58,7 @@ function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRe
             <div className="min-w-0">
               <Select aria-label={`Select ${isQuestion ? "check" : "invoice"} for ${fmtCents(o.amount_cents)} bank deposit`} value={pickedId} onChange={(e) => setChoice((prev) => ({ ...prev, [o.id]: e.target.value }))} disabled={pending}>
                 <option value="">{isQuestion ? "Which check is this?" : "Choose an invoice…"}</option>
-                {candidates.map((c) => <option key={candidateKey(c)} value={candidateKey(c)}>{c.invoice_number} — {c.customer_name || "Customer"} ({fmtCents(c.amount_due_cents)})</option>)}
+                {candidates.map((c) => <option key={candidateKey(c)} value={candidateKey(c)}>{c.invoice_number} — {c.customer_name || "Customer"}{candidateDetail(c)}</option>)}
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={pending} onClick={() => onDismiss(o)}>Dismiss</Button><Button className="w-full" disabled={pending || !picked} onClick={() => picked && submit()}>{isQuestion ? "Match" : "Record check"}</Button></div>
@@ -118,8 +119,9 @@ export default function CheckDepositsSection({ adminFetch, adminUpload, showToas
     if (busyRef.current) return;
     if (!(await confirm(`Dismiss the ${fmtCents(o.amount_cents)} deposit? No invoice or bank record changes.`, { confirmLabel: "Dismiss" })) || busyRef.current) return;
     busyRef.current = true; setBusyId(o.id);
+    const shown = (o.candidates || []).flatMap((c) => c.check_deposit_ids || []);
     try {
-      await adminFetch(`/admin/invoices/check-deposits/orphans/${encodeURIComponent(o.id)}/dismiss`, { method: "POST" });
+      await adminFetch(`/admin/invoices/check-deposits/orphans/${encodeURIComponent(o.id)}/dismiss`, { method: "POST", body: JSON.stringify({ checkDepositIds: shown }) });
       showToast?.("Deposit dismissed."); await load(); onRefresh?.();
     } catch (err) { showToast?.(err.message || "Could not dismiss unmatched check deposit.", "error"); await load(); }
     finally { busyRef.current = false; setBusyId(null); }

@@ -19,7 +19,7 @@ const { enqueueReceiptDelivery, scheduleReceiptDeliveryDrain } = require('./rece
 const { checkDepositReceiptsMode } = require('../config/feature-gates');
 const { AUTOMATIC_CHECK_SOURCE } = require('./check-deposit-auto');
 const { isInternalTestContact } = require('./internal-test-customers');
-const { toDay, shiftEtDay, windowOf, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW } = require('./check-deposit-plan');
+const { toDay, shiftEtDay, windowOf, withWindows, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW } = require('./check-deposit-plan');
 
 const DEFAULT_WATCH_FROM = '2026-12-15';
 const WINDOWS = { depositLookback: 30, orphanLookback: 14, unseenBizDays: 5, unseenMaxAge: 30, returnLookback: 14, returnCheckDays: 30, plaidFreshHours: 24 };
@@ -293,7 +293,7 @@ async function askWhichCheck(questions, { database, raiseAlertFn }) {
   for (const { deposit, readings } of questions) {
     const plaidId = depositId(deposit);
     const cents = depositCents(deposit);
-    const candidates = readings.map((checks) => ({ check_deposit_ids: checks.map((c) => c.id), invoice_number: checks.map((c) => c.invoice_number).join(', '), customer_id: checks[0].customer_id, customer_name: checks[0].customer_name, amount_due_cents: cents }));
+    const candidates = readings.map((checks) => ({ check_deposit_ids: checks.map((c) => c.id), invoice_number: checks.map((c) => c.invoice_number).join(', '), customer_id: checks[0].customer_id, customer_name: checks[0].customer_name, check_number: checks.find((c) => c.check_number)?.check_number || null, received_date: toDay(checks[0].received_date), amount_due_cents: cents }));
     const rowId = await upsertOrphanRow(database, deposit, toDay(deposit.txn_date), cents, candidates, existing.find((r) => r.plaid_transaction_id === plaidId));
     if (!rowId) continue;
     checkIdsOf(candidates).forEach((id) => askedCheckIds.add(id));
@@ -466,8 +466,8 @@ async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents,
   if (!isMobileDepositCredit(bankRow, env, String(designated.account_id)) || claimedIds.has(bt.plaid_transaction_id)) return { ok: false, reason: 'This bank deposit changed or was already claimed — refresh the page' };
   // The matcher's own readings: one check of this amount, or several of one customer that add up to it.
   const deposit = { amount: bt.amount, txn_date: depDate };
-  if (readingsFor(deposit, waiting).length) return { ok: false, reason: 'A pending paper check for this amount is already awaiting Capital One match — wait for reconciliation first' };
-  if (unrecorded.length && readingsFor(deposit, [...waiting, ...unrecorded]).length) return { ok: false, duplicateWarning: 'A recent check payment for this amount was already recorded directly' };
+  if (readingsFor(deposit, withWindows(waiting)).length) return { ok: false, reason: 'A pending paper check for this amount is already awaiting Capital One match — wait for reconciliation first' };
+  if (unrecorded.length && readingsFor(deposit, withWindows([...waiting, ...unrecorded])).length) return { ok: false, duplicateWarning: 'A recent check payment for this amount was already recorded directly' };
   return { ok: true, depDate };
 }
 module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, loadClaimedPlaidIds, validateBankDepositForManualOrphan, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, computeDepositScanFloor, reconcileCheckDeposits, matchDepositByPerson, cardOffers, depositAlertKeys };

@@ -18,17 +18,14 @@ const { RECORD_CHECK_SOURCE } = require('./check-deposit-auto');
 // one from the Record check window looks further back. 14 days came from replaying Oct-Dec 2026: 21 doubled the questions and matched fewer.
 const RECORD_CHECK_WINDOW = { before: 2, after: 14 };
 const MARKED_PAID_WINDOW = { before: 14, after: 14 };
-// More waiting checks than this for one customer: no sums are tried (each one can still match by itself).
+// More checks than this for one customer that could be part of a deposit: too many sums to try, so a person decides.
 const MAX_CHECKS_FOR_SUMS = 10;
 
 function toDay(value) { const s = dateOnlyString(value); return s && validDateOnly(s) ? s : null; }
 function shiftEtDay(dateStr, days) { const c = toDay(dateStr); return c ? etDateString(addETDays(parseETDateTime(`${c}T12:00`), days)) : null; }
 function windowOf(check) { return check.source === RECORD_CHECK_SOURCE ? RECORD_CHECK_WINDOW : MARKED_PAID_WINDOW; }
-function inCheckWindow(depositDay, check) {
-  const received = toDay(check.received_date);
-  const { before, after } = windowOf(check);
-  return Boolean(depositDay && received && depositDay >= shiftEtDay(received, -before) && depositDay <= shiftEtDay(received, after));
-}
+// Each check with the first and last day its deposit may post, worked out once: the date math is slow, and every deposit reads every check.
+const withWindows = (checks) => checks.map((check) => ({ ...check, from: shiftEtDay(check.received_date, -windowOf(check).before), to: shiftEtDay(check.received_date, windowOf(check).after) }));
 
 const depositId = (deposit) => String(deposit.plaid_transaction_id);
 const depositCents = (deposit) => Math.round(Number(deposit.amount) * 100);
@@ -45,22 +42,26 @@ function sumsTo(checks, target, picked = []) {
     ? [] : sumsTo(checks.slice(i + 1), target - centsOf(check), [...picked, check])));
 }
 
+// `checks` come from withWindows.
 function readingsFor(deposit, checks) {
   const cents = depositCents(deposit);
-  const near = checks.filter((check) => inCheckWindow(toDay(deposit.txn_date), check));
+  const day = toDay(deposit.txn_date);
+  const near = checks.filter((check) => day && check.from && day >= check.from && day <= check.to);
   const byCustomer = new Map();
   for (const check of near) {
-    if (check.source === RECORD_CHECK_SOURCE || !check.invoice_id || !check.customer_id) continue;
+    if (check.source === RECORD_CHECK_SOURCE || !check.invoice_id || !check.customer_id || centsOf(check) >= cents) continue;
     byCustomer.set(check.customer_id, [...(byCustomer.get(check.customer_id) || []), check]);
   }
-  const sums = [...byCustomer.values()].filter((list) => list.length <= MAX_CHECKS_FOR_SUMS).flatMap((list) => sumsTo(list, cents));
+  const sums = [...byCustomer.values()].flatMap((list) => (list.length > MAX_CHECKS_FOR_SUMS ? [[...list, { id: 'too-many', unrecorded: true }]] : sumsTo(list, cents)));
   return [...near.filter((check) => centsOf(check) === cents).map((check) => [check]), ...sums];
 }
 
-// Payments without a check record, where no waiting check alone competes. Oldest deposit with oldest payment: that pairs the most deposits.
+// Payments without a check record, where no waiting check alone competes. Oldest deposit with oldest payment pairs the most deposits. With
+// sums in the group that is not certain, so every deposit in it is held.
 function explainedByPayments(group) {
+  if (group.some((entry) => entry.readings.some((reading) => reading.length > 1))) return group.map((entry) => depositId(entry.deposit));
   const options = group.flatMap(({ deposit, readings }) => readings.map((checks) => ({ deposit, checks })))
-    .sort((a, b) => a.checks.length - b.checks.length || byDate('txn_date')(a.deposit, b.deposit) || byDate('received_date')(a.checks[0], b.checks[0]));
+    .sort((a, b) => byDate('txn_date')(a.deposit, b.deposit) || byDate('received_date')(a.checks[0], b.checks[0]));
   const explained = new Set();
   const used = new Set();
   for (const { deposit, checks } of options) {
@@ -102,7 +103,7 @@ function certainPairs(group) {
  * claimable   false for a deposit something else may own: never matched or asked about, and nothing it competes with is certain
  */
 function planDeposits({ deposits, checks, unrecorded = [], notThese = new Map(), claimable = () => true }) {
-  const pool = [...checks, ...unrecorded.map((payment) => ({ ...payment, unrecorded: true }))];
+  const pool = withWindows([...checks, ...unrecorded.map((payment) => ({ ...payment, unrecorded: true }))]);
   const entries = deposits
     .map((deposit) => ({ deposit, readings: readingsFor(deposit, pool.filter((check) => !notThese.get(depositId(deposit))?.has(String(check.id)))) }))
     .filter((entry) => entry.readings.length);
@@ -121,4 +122,4 @@ function planDeposits({ deposits, checks, unrecorded = [], notThese = new Map(),
   return plan;
 }
 
-module.exports = { toDay, shiftEtDay, windowOf, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW };
+module.exports = { toDay, shiftEtDay, windowOf, withWindows, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW };

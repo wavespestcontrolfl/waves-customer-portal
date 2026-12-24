@@ -3,7 +3,6 @@
 // matcher and Undo treat the two differently (services/check-deposit-auto.js). check_deposit_orphans.not_these_check_ids = the checks a
 // person said a deposit is not.
 exports.up = async function up(knex) {
-  if (!(await knex.schema.hasTable('check_deposits'))) return;
   if (await knex.schema.hasColumn('check_deposits', 'source')) return;
   await knex.schema.alterTable('check_deposits', (t) => { t.string('source', 24).notNullable().defaultTo('record_check'); });
   await knex.raw("ALTER TABLE check_deposits ADD CONSTRAINT check_deposits_source_check CHECK (source IN ('record_check', 'invoice_payment'))");
@@ -11,7 +10,6 @@ exports.up = async function up(knex) {
 };
 
 exports.down = async function down(knex) {
-  if (!(await knex.schema.hasTable('check_deposits'))) return;
   if (!(await knex.schema.hasColumn('check_deposits', 'source'))) return;
   const [{ count }] = await knex('check_deposits').where({ source: 'invoice_payment' }).count('* as count');
   if (Number(count) > 0) throw new Error(`cannot roll back: ${count} automatic check row(s) exist`);

@@ -1,26 +1,3 @@
 [
-  {
-    "id": "63ff0772b8546966030cdea2",
-    "module": "CheckDepositsSection.jsx",
-    "ui": {
-      "file": "client/src/components/admin/CheckDepositsSection.jsx",
-      "line": 131,
-      "handler": "matchOrphan"
-    },
-    "operation": {
-      "method": "POST",
-      "endpoint": "/admin/invoices/check-deposits/orphans/:param/match",
-      "resolution": "literal_or_template"
-    },
-    "status": "reviewed_unmapped",
-    "reviewedFingerprint": "dvMn5zFkC5Gq6C0DCtA9A2jv5jY5tPT-sUslhNLkanQ",
-    "evidence": [
-      "client/src/components/admin/CheckDepositsSection.test.jsx",
-      "server/tests/check-deposit-auto-postgres.test.js"
-    ],
-    "exception": {
-      "review": "Which check is this? (owner 2026-12-24 \"fix checks\"): POST /admin/invoices/check-deposits/orphans/:id/match pairs a posted bank deposit with a check already marked paid. Admin only; sends nothing to customers.",
-      "reason": "A pick between bank deposits made on the Invoices page beside Dismiss, which is unmapped for the same reason. Parity remains unsupported and unverified."
-    }
-  }
+  {"id":"63ff0772b8546966030cdea2","module":"CheckDepositsSection.jsx","ui":{"file":"client/src/components/admin/CheckDepositsSection.jsx","line":133,"handler":"matchOrphan"},"operation":{"method":"POST","endpoint":"/admin/invoices/check-deposits/orphans/:param/match","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dvMn5zFkC5Gq6C0DCtA9A2jv5jY5tPT-sUslhNLkanQ","evidence":["client/src/components/admin/CheckDepositsSection.test.jsx","server/tests/check-deposit-auto-postgres.test.js"],"exception":{"review":"Which check is this? (owner 2026-12-24 \"fix checks\"): POST /admin/invoices/check-deposits/orphans/:id/match pairs a posted bank deposit with a check already marked paid. Admin only; sends nothing to customers.","reason":"A pick between bank deposits made on the Invoices page beside Dismiss, which is unmapped for the same reason. Parity remains unsupported and unverified."}}
 ]
