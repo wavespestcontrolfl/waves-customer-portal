@@ -28,14 +28,25 @@ describe('truck day', () => {
   });
 
   it('stops on the way for low gas and for a store with an order waiting, not for what is only short', () => {
-    const store = { name: 'SiteOne', website: null };
+    const store = { name: 'SiteOne', website: null, stopKey: 'siteone:9' };
     const visits = { a: check({ stock: [{ productId: 'p1', name: 'Product A', status: 'hold' }] }) };
     const errands = (percent, pickups) => row([visit('a')], visits, { trucks: [truck()], gas: { t1: { percent } }, pickups }).errands;
-    expect(errands(25, [store])).toEqual([{ key: 'gas', gas: 25 }, { key: 'SiteOne', store }]);
+    expect(errands(25, [store])).toMatchObject([{ key: 'gas', gas: 25 }, { key: 'siteone:9', store }]);
     expect(errands(26, [])).toEqual([]);
     // No reading, or no stops left: nothing is guessed.
     expect(row([visit('a')], visits).errands).toEqual([]);
     expect(row([], {}, { trucks: [truck()], gas: { t1: { percent: 5 } }, pickups: [store] }).errands).toEqual([]);
+  });
+
+  it('a stop someone added: mine says when, a store taken by someone else says who, and a finished one is gone', () => {
+    const store = { name: 'SiteOne', website: null, stopKey: 'siteone:9' };
+    const errands = (addedStops, more = {}) => row([visit('a')], {}, { trucks: [truck()], pickups: [store], addedStops, ...more }).errands;
+    const mine = { stopKey: 'siteone:9', technicianId: 't1', technicianName: 'Sam', status: 'active', id: 'r1', time: '10:05' };
+    expect(errands([mine])).toMatchObject([{ key: 'siteone:9', added: { id: 'r1', time: '10:05' }, takenBy: null }]);
+    expect(errands([{ ...mine, technicianId: 't2', technicianName: 'Alex' }])).toMatchObject([{ added: null, takenBy: 'Alex' }]);
+    expect(errands([{ ...mine, technicianId: 't2', status: 'completed' }])).toEqual([]);
+    // Added on a later day, where nothing else says to stop.
+    expect(errands([{ ...mine, stopKey: 'gas', title: 'Get gas' }], { pickups: [] })).toMatchObject([{ key: 'gas', title: 'Get gas', added: { id: 'r1' } }]);
   });
 
   it('low stock is not short', () => {

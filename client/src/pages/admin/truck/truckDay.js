@@ -77,14 +77,23 @@ export const CHARGED = new Set(['flowzone_battery', 'milwaukee_batteries']);
 // At a quarter tank or less, gas comes first.
 const LOW_GAS_PERCENT = 25;
 
-// Where to stop on the way: gas when it is low, then each store with an order waiting.
-function errandsOf({ stops, pickups, gas }) {
+// Where to stop on the way: gas when it is low, then each store with an order waiting. `added`: this technician's stop for it, once
+// they chose one. `takenBy`: someone else already has that store that day. One that is done is not said again.
+function errandsOf({ stops, pickups, gas, addedStops = [], technicianId }) {
   if (!stops.length) return [];
-  return [...(gas?.percent <= LOW_GAS_PERCENT ? [{ key: 'gas', gas: gas.percent }] : []), ...(pickups || []).map((store) => ({ key: store.name, store }))];
+  const mine = addedStops.filter((stop) => stop.technicianId === technicianId);
+  const theirs = addedStops.filter((stop) => stop.technicianId !== technicianId && stop.stopKey !== 'gas');
+  const due = [...(gas?.percent <= LOW_GAS_PERCENT ? [{ key: 'gas', stopKey: 'gas', gas: gas.percent }] : []),
+    ...(pickups || []).map((store) => ({ key: store.stopKey || store.name, stopKey: store.stopKey || null, store }))];
+  const more = mine.filter((stop) => !due.some((errand) => errand.stopKey === stop.stopKey)).map((stop) => ({ key: stop.stopKey, stopKey: stop.stopKey, title: stop.title }));
+  const find = (list, errand, status) => list.find((stop) => stop.stopKey === errand.stopKey && stop.status === status);
+  return [...due, ...more]
+    .map((errand) => ({ ...errand, added: find(mine, errand, 'active') || null, takenBy: find(theirs, errand, 'active')?.technicianName || null }))
+    .filter((errand) => errand.added || !(find(mine, errand, 'completed') || find(theirs, errand, 'completed')));
 }
 
 // One technician's truck: their stops still to do, numbered as the day started, and what those need.
-function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, pickups, ...day }) {
+function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, pickups, addedStops, ...day }) {
   const stops = groupServicesIntoStops(services).map((stop, index) => (stop.liveCount ? buildStop(stop, index + 1, { ...day, truck }) : null)).filter(Boolean);
   const checks = stops.flatMap((stop) => stop.checks);
   const stock = stockOf(checks);
@@ -96,7 +105,7 @@ function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, pi
     .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null }));
   // Batteries first: they have to be charged before anything is loaded.
   bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
-  return { technicianId, name, truck, stops, stock, tools, gates, products, bring, errands: errandsOf({ stops, pickups, gas }), short, state: rowState(stops, short) };
+  return { technicianId, name, truck, stops, stock, tools, gates, products, bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };
 }
 
 /** One row per technician with a visit today or a truck. `visits`: readiness by visit id. `truckDay`: GET /tech/truck-day. */
@@ -112,6 +121,6 @@ export function buildTruckRows({ services, visits, truckDay }) {
     if (person && !person.truck) person.truck = truck;
   }
   return [...people.values()]
-    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null }, { visits, missingGateCodes: truckDay?.missingGateCodes, gearPhotos: truckDay?.gearPhotos, pickups: truckDay?.pickups }))
+    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null }, { visits, missingGateCodes: truckDay?.missingGateCodes, gearPhotos: truckDay?.gearPhotos, pickups: truckDay?.pickups, addedStops: truckDay?.addedStops }))
     .sort((a, b) => b.short - a.short || a.name.localeCompare(b.name));
 }

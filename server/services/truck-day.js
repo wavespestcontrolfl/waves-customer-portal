@@ -108,12 +108,14 @@ async function routeDate({ technicianId, now, conn }) {
 // else the one the product is bought at. The order list has no field for shipped or collected, so a store that only ships is left out by name.
 async function readPickups(conn) {
   const { liveOrderSql } = require('./procurement/order-dispatch');
+  const { siteOneStop } = require('./truck-stops');
   const { counterStoresFor, isCounterStore, siteLink } = require('./procurement/order-cart');
   const rows = await conn('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').leftJoin('vendors as v', 'v.id', 'vo.vendor_id')
-    .where('prr.status', 'ordered').whereRaw(`(vo.id IS NULL OR ${liveOrderSql('vo')})`).select('prr.product_id', 'v.name', 'v.website');
+    .where('prr.status', 'ordered').whereRaw(`(vo.id IS NULL OR ${liveOrderSql('vo')})`).select('prr.product_id', 'prr.metadata', 'v.name', 'v.website');
   const usual = await counterStoresFor([...new Set(rows.filter((row) => !row.name).map((row) => String(row.product_id)))]);
-  const stores = rows.map((row) => (row.name ? { name: row.name, website: siteLink(row.website) } : usual.get(String(row.product_id)))).filter((store) => isCounterStore(store?.name));
-  return [...new Map(stores.map((store) => [store.name, store])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const stores = rows.map((row) => ({ metadata: row.metadata, ...(row.name ? { name: row.name, website: siteLink(row.website) } : usual.get(String(row.product_id))) })).filter((store) => isCounterStore(store.name))
+    .map(({ metadata, ...store }) => (/^siteone\b/i.test(store.name) ? { ...store, ...siteOneStop(metadata?.branchStoreId) } : store));
+  return [...new Map(stores.map((store) => [store.stopKey || store.name, store])).values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // A failed read never holds up the page: it names no store.
@@ -135,8 +137,9 @@ async function truckDay({ technicianId = null, day = null, now = new Date(), con
     openVisits(conn, technicianId).where({ scheduled_date: date }),
   ]);
   const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
-  const [gas, missingGateCodes, photos, waiting] = await Promise.all([isNext ? gasByTechnician(holders, { conn, now }) : {}, visitsMissingGateCode(visits, conn), gearPhotos(conn), isNext ? pickups(conn) : []]);
-  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: photos, pickups: waiting };
+  const { addedStops } = require('./truck-stops');
+  const [gas, missingGateCodes, photos, waiting, added] = await Promise.all([isNext ? gasByTechnician(holders, { conn, now }) : {}, visitsMissingGateCode(visits, conn), gearPhotos(conn), isNext ? pickups(conn) : [], addedStops({ technicianId, date, conn })]);
+  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: photos, pickups: waiting, addedStops: added, gasPrices: require('./gas-stations').available() };
 }
 
 module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };
