@@ -75,6 +75,8 @@ targets:
         # Hand-off lock: Face ID (or the passcode) takes the phone back.
         NSFaceIDUsageDescription: "Waves Admin uses Face ID to unlock the admin screens when a customer hands the phone back."
         NSMicrophoneUsageDescription: "Record sound with service report videos and hands-free Meta glasses field notes."
+        # Spoken alerts stay silent while driving (SpokenAlerts.ParkedCheck).
+        NSMotionUsageDescription: "Waves Admin checks that you are parked before it reads an alert aloud in your glasses."
         NSPhotoLibraryUsageDescription: "Attach photos and videos to service reports."
         NSBluetoothAlwaysUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools and satisfies Stripe Terminal."
         NSBluetoothPeripheralUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools."
@@ -142,6 +144,7 @@ targets:
     sources:
       - path: Tests/WavesPayGlassesTests.swift
       - path: Tests/WavesVoiceTests.swift
+      - path: Tests/SpokenAlertsTests.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

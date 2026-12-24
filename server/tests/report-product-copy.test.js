@@ -319,3 +319,12 @@ describe('reportProductCopyForApplicationProduct — report-data.js shape', () =
     expect(reportProductCopyForApplicationProduct({ product_name: 'Taurus SC', epa_reg_number: '279-3206' })).toBeNull();
   });
 });
+
+// Owner 2026-12-24: product copy names no pest the owner does not count as a Southwest Florida pest.
+// Add a pest here, not a per-product exception. Reads the source, so a new entry is covered too.
+test('no product wording or label pest list names an out-of-area pest', () => {
+  const NOT_LOCAL = /scorpion/i;
+  const source = require('fs').readFileSync(require.resolve('../config/report-product-copy'), 'utf8');
+  const offenders = source.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line) && NOT_LOCAL.test(line));
+  expect(offenders).toEqual([]);
+});
