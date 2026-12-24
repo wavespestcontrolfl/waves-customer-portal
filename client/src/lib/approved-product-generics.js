@@ -26,7 +26,6 @@ const GENERIC_BY_PRODUCT = new Map([
   // 2025-11-10 label) caps handheld landscape-turf foliar sprays at 0.6 fl oz/acre and stays blocked.
   ["headway fungicide", "Quali-Pro Strobe Pro SC"],
   ["certainty turf herbicide", "Atticus Sertay"],
-  ["fusilade ii post emergent liquid herbicide", "Atticus Vendra II"],
   ["dismiss 64 oz", "Albaugh Sulfentrazone 4SC Select"],
   ["dismiss", "Albaugh Sulfentrazone 4SC Select"],
   ["sedgehammer", "Halo 75WDG Select"],
