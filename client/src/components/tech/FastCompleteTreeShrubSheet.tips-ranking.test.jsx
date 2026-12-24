@@ -57,6 +57,7 @@ function makeRequest(context) {
     calls.push({ path, options });
     if (path.endsWith('/tree-shrub/fast-context')) return context;
     if (path.endsWith('/tech-tips')) return TIPS;
+    if (path.includes('/blog-posts')) return { available: true, posts: [] };
     if (path.endsWith('/complete')) return { success: true };
     return {};
   });
@@ -87,6 +88,11 @@ describe('the tip picker lists tips only for a search', () => {
     expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'tip' } });
     expect(tipButtons()).toEqual(['Black film tip', 'Bloom tip', 'Cold tip', 'Fresh mulch weeds tip', 'Mulch tip', 'Water tip']);
+  });
+
+  test('the blog post bar sits under the tips', async () => {
+    await openSheet(BASE_CONTEXT);
+    expect(await screen.findByLabelText('Search the Waves blog')).toBeTruthy();
   });
 
   test('a search finds a tip by its label or keyword', async () => {

@@ -571,28 +571,34 @@ describe('the screen', () => {
     expect(screen.queryByRole('button', { name: 'Retake' })).toBeNull();
   });
 
-  test('Confirm holds on 1 photo and enables once Front + Close-up photos are in (Problem spot optional)', async () => {
+  test('Confirm is ready with the Front photo alone; Close-up and Problem spot are optional', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
     const input = await screen.findByLabelText('Add turf photos');
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-    // 1 photo only (Front) -> Confirm stays disabled until Close-up is added.
+    expect(screen.getAllByRole('button', { name: 'Confirm photos' })[0].disabled).toBe(true);
     fireEvent.change(input, { target: { files: [new File(['a'], 'front.jpg', { type: 'image/jpeg' })] } });
     await screen.findByLabelText('Slot for photo 1');
     expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Confirm photos' })[0].disabled).toBe(true);
-    expect(completeButton().textContent).toBe('Add Close-up photo');
-    expect(completeButton().disabled).toBe(true);
-    // Adding Close-up photo unlocks Confirm without needing Problem spot.
-    fireEvent.change(input, { target: { files: [new File(['b'], 'closeup.jpg', { type: 'image/jpeg' })] } });
-    await screen.findByLabelText('Slot for photo 2');
+    expect(completeButton().textContent).toBe('Confirm photos');
     expect(screen.getAllByRole('button', { name: 'Confirm photos' })[0].disabled).toBe(false);
   });
 
-  test('the photo list is Front (Required), Close-up (Required), and Problem spot (Optional)', async () => {
+  test('a Close-up alone still waits for the Front photo', async () => {
+    await openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
+    const input = await screen.findByLabelText('Add turf photos');
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Close-up' }));
+    fireEvent.change(input, { target: { files: [new File(['b'], 'closeup.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByLabelText('Slot for photo 1');
+    expect(completeButton().textContent).toBe('Add Front photo');
+    expect(completeButton().disabled).toBe(true);
+  });
+
+  test('the photo list is Front (Required), Close-up (Optional), and Problem spot (Optional)', async () => {
     await openSheet();
     const slots = within(screen.getByTestId('lawn-shot-list')).getAllByRole('listitem');
     expect(slots.map((li) => li.getAttribute('data-testid'))).toEqual(['lawn-shot-front', 'lawn-shot-close_up', 'lawn-shot-trouble']);
-    expect(slots.map((li) => li.querySelector('.font-medium').textContent)).toEqual(['Front · Required', 'Close-up · Required', 'Problem spot · Optional']);
+    expect(slots.map((li) => li.querySelector('.font-medium').textContent)).toEqual(['Front · Required', 'Close-up · Optional', 'Problem spot · Optional']);
     expect(screen.getByText('0 added')).toBeTruthy();
     expect(screen.queryByText(/\/8/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Add photo for Close-up' })).toBeTruthy();
@@ -620,20 +626,20 @@ describe('the screen', () => {
     expect(document.body.textContent).not.toMatch(/\d+\/100|Density|Weed control|Condition score/);
   });
 
-  test('Retake clears the photos, and Complete says Add Front & Close-up photos (disabled)', async () => {
+  test('Retake clears the photos, and Complete says Add Front photo (disabled)', async () => {
     await openSheet();
     await analyzeOnly();
     fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     await screen.findByTestId('lawn-shot-list');
-    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
+    expect(completeButton().textContent).toBe('Add Front photo');
     expect(completeButton().disabled).toBe(true);
   });
 });
 
 describe('what Complete says while it is off', () => {
-  test('Add Front & Close-up photos, Confirm photos, then Send and finish; one thing at a time, in the button', async () => {
+  test('Add Front photo, Confirm photos, then Send and finish; one thing at a time, in the button', async () => {
     await openSheet();
-    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
+    expect(completeButton().textContent).toBe('Add Front photo');
     expect(completeButton().disabled).toBe(true);
     await addPhoto();
     await waitFor(() => expect(completeButton().textContent).toBe('Confirm photos'));
@@ -692,12 +698,12 @@ describe('what Complete says while it is off', () => {
     expect(completeCalls()).toHaveLength(0);
   });
 
-  test('bottom bar stays disabled while Front & Close-up photos are missing instead of duplicating the photo picker button', async () => {
+  test('bottom bar stays disabled while the Front photo is missing instead of duplicating the photo picker button', async () => {
     await openSheet();
     const input = await screen.findByLabelText('Add turf photos');
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
     const open = vi.spyOn(input, 'click');
-    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
+    expect(completeButton().textContent).toBe('Add Front photo');
     expect(completeButton().disabled).toBe(true);
     fireEvent.click(completeButton());
     expect(open).not.toHaveBeenCalled();
@@ -822,14 +828,14 @@ describe('a confirmed assessment when the detail lookup fails', () => {
   ])('is never used when the context says %s', async (_label, assessment) => {
     lookup = new Error('lookup down');
     await openSheet({ request: makeRequest({ ctx: confirmedContext(assessment) }) });
-    await waitFor(() => expect(completeButton().textContent).toBe('Add Front & Close-up photos'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Add Front photo'));
     expect(completeCalls()).toHaveLength(0);
   });
 
   test('a lookup that succeeds with no assessment does not fall back to the context\'s id', async () => {
     lookup = { shotListEnabled: true, assessment: null };
     await openSheet({ request: makeRequest({ ctx: confirmedContext() }) });
-    await waitFor(() => expect(completeButton().textContent).toBe('Add Front & Close-up photos'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Add Front photo'));
   });
 });
 
@@ -2192,7 +2198,7 @@ describe('header and customer block, as on the full form\'s Complete service pag
 
   test('the bottom pill reads Send and finish when ready, and the page\'s own wording while off', async () => {
     await openSheet();
-    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
+    expect(completeButton().textContent).toBe('Add Front photo');
     await analyze();
     await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
   });

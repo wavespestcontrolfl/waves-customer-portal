@@ -1265,11 +1265,11 @@ function useProductRows(ctx, catalog, initialDraft = null) {
 // ── what is missing, and the body ───────────────────────────────────────────
 
 // The three reasons that read as the button's own label (owner 2026-10-04, updated 2026-12-04).
-export const ADD_PHOTO = 'Add Front & Close-up photos';
+export const ADD_PHOTO = 'Add Front photo';
 export const CONFIRM_ASSESSMENT = 'Confirm photos';
 // The full form's own wording for a visit with no product (SchedulePage).
 export const ADD_PRODUCTS = 'Products applied required';
-const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
+const LABEL_REASONS = new Set([ADD_PHOTO, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
 
 const unusableMessage = (reason) => (reason === 'property_check_failed' ? PROPERTY_CHECK_MESSAGE : PROPERTY_SCOPE_MESSAGE);
 // Optional: only a typed length outside the server's range holds Complete.

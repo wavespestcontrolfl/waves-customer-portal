@@ -2,7 +2,7 @@
 // Mosquito short form: amounts from the yard, the one question that holds Complete,
 // what is not shown, and /complete bodies checked against the server's own rules.
 import React from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
@@ -107,4 +107,50 @@ test('a product the tech adds shows its picture beside its name', async () => {
   const editor = screen.getByRole('group', { name: 'Synthetic extra' });
   await waitFor(() => expect(editor.querySelector('img')?.getAttribute('src')).toBe('https://signed.example/extra'));
   forgetProductPhotos();
+});
+
+// The tip, trapping and termite sheets share this section (VisitTipAndPost).
+describe('the tip and the blog post', () => {
+  const POST = { id: 'post-1', title: 'Where mosquitoes breed', url: 'https://www.wavespestcontrol.com/mosquito/where-they-breed/' };
+  const tipsLibrary = {
+    available: true, lastSent: {}, conditions: {}, blogPosts: { m_water: POST },
+    groups: [{ id: 'water', label: 'Water', tips: [{ id: 'm_water', label: 'Tip out water', keywords: [], copy: 'Tip out standing water.' }] }],
+  };
+  const openWith = async (blog) => {
+    const calls = [];
+    const request = vi.fn(async (path, options) => {
+      calls.push({ path, options });
+      if (path.endsWith('/mosquito/fast-context')) return { enabled: true, eligible: true, reason: null, service: VISIT, wrapUp: false, products: PRODUCTS, typed: false, yardSqft: 6500 };
+      if (path.endsWith('/tech-tips')) return tipsLibrary;
+      if (path.includes('/blog-posts')) return blog;
+      return { success: true };
+    });
+    render(<FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Remove tip' });
+    await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
+    return { body: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/complete')).options.body) };
+  };
+
+  test('the sheet opens with both, and both are sent', async () => {
+    const { body } = await openWith({ available: true, posts: [POST] });
+    await waitFor(() => expect(page()).toContain('Where mosquitoes breed'));
+    await finish();
+    expect(body()).toMatchObject({ techTips: { ids: ['m_water'] }, blogPostId: 'post-1' });
+  });
+
+  test('taking the tip off takes its post off too', async () => {
+    const { body } = await openWith({ available: true, posts: [POST] });
+    await waitFor(() => expect(page()).toContain('Where mosquitoes breed'));
+    tap('Remove tip');
+    expect(page()).not.toContain('Where mosquitoes breed');
+    await finish();
+    expect(body()).not.toHaveProperty('blogPostId');
+  });
+
+  test('a visit that carries no post shows no blog bar and sends none', async () => {
+    const { body } = await openWith({ available: false });
+    expect(screen.queryByLabelText('Search the Waves blog')).toBeNull();
+    await finish();
+    expect(body()).not.toHaveProperty('blogPostId');
+  });
 });

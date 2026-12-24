@@ -620,8 +620,8 @@ describe('the October bag swap and the all-held message', () => {
 
     test('the photo and the confirmed assessment are still required', async () => {
       await openSheet(context(FLAGGED, onlyBag));
-      // Before the photos the bar asks for Front & Close-up photos, not for a product.
-      await waitFor(() => expect(completeButton().textContent).toContain('Add Front & Close-up photos'));
+      // Before the photos the bar asks for the Front photo, not for a product.
+      await waitFor(() => expect(completeButton().textContent).toContain('Add Front photo'));
       expect(completeButton().textContent).not.toContain('Products applied required');
     });
 

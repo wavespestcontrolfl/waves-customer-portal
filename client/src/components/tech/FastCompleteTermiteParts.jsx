@@ -16,11 +16,11 @@ import VisitPhotoReview from './VisitPhotoReview';
 import { customerMessagesFromContext } from './CustomerMessages';
 import {
   CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
-  TipSection, VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, techTipsOf, toggleInSet, useDictationSources,
-  useFastCompleteCloseGuard, useTipLibrary, visitChangedSinceSchedule,
+  VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, toggleInSet, useDictationSources,
+  useFastCompleteCloseGuard, visitChangedSinceSchedule,
   SEND_LABEL,
 } from './FastCompleteParts';
-import { useSuggestedTip } from './useTipBlogPairing';
+import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -172,7 +172,7 @@ function SheetBody({ form: Form, operatorId, ...props }) {
 
 /** The form's answers (`initial` are the sheet's own) and what `readNote(note, off)` finds in the note. */
 export function useTermiteForm({ service, initial, readNote }) {
-  const [form, setForm] = useState(() => ({ note: '', tipId: '', customTip: '', customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
+  const [form, setForm] = useState(() => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
@@ -201,7 +201,7 @@ function completionPhotosOf(slots, list) {
 
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tips }) {
+function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tipAndPost }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
   const previewGuard = usePreviewGuardCheck(ctx, locked);
@@ -227,7 +227,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
         completionPhotos: completionPhotosOf(slots, photos.list),
         technicianNotes: addonCheck.withNote(form).note.trim(),
         customerInteraction: form.customerHome,
-        techTips: techTipsOf(form, !!tips),
+        ...tipAndPost.fields(),
         ...wrapUp.fields(CUSTOMER_TEXT_FLAGS),
         ...reviewFieldsFor(visitOutcome),
         ...addonCheck.notDoneField(),
@@ -250,9 +250,8 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
   const phase1 = ctx.fastCompletePhase1 === true;
   const { form, setField, off, toggleHeard } = state;
   const dictating = useDictationSources(props.onDictationPending);
-  const tips = useTipLibrary({ base: `/admin/dispatch/${service?.id}`, request });
-  useSuggestedTip({ library: tips, setForm: state.setForm });
-  const { photos, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tips });
+  const tipAndPost = useTipAndPost({ service, request, form, setForm: state.setForm });
+  const { photos, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
 
   return (
     <div className="tech-visit-form-area">
@@ -269,8 +268,8 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tips]}>
-            <VisitTip library={tips} state={state} locked={locked} mic={{ serviceId: service?.id, onPendingChange: dictating.tip }} />
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
+            <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -288,22 +287,6 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
       />
       {picker?.sheet}
     </div>
-  );
-}
-
-function VisitTip({ library, state: { form, setForm }, locked, mic }) {
-  if (!library) return null;
-  return (
-    <TipSection
-      quiet
-      library={library}
-      tipId={form.tipId}
-      customTip={form.customTip}
-      locked={locked}
-      onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-      onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-      mic={mic}
-    />
   );
 }
 

@@ -119,7 +119,7 @@ describe('gate on', () => {
     const list = await screen.findByTestId('lawn-shot-list');
     const rows = Array.from(list.querySelectorAll('li'));
     expect(rows.map((row) => row.querySelector('div > div').textContent)).toEqual([
-      'Front · Required', 'Close-up · Required', 'Problem spot · Optional',
+      'Front · Required', 'Close-up · Optional', 'Problem spot · Optional',
     ]);
     expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/mailbox or driveway/);
     expect(screen.getByTestId('lawn-shot-trouble').textContent).toMatch(/something looks wrong/);

@@ -62,11 +62,11 @@ import { customerMessagesFromContext } from './CustomerMessages';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
-  SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, fittingChoices, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
+  SheetHeader, TimeOnSite, VisitBody, VisitNote, fittingChoices, methodLabel, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker,
   visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
-import { useSuggestedTip } from './useTipBlogPairing';
+import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import ProductList, { useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
@@ -491,7 +491,7 @@ function structuredFindingsValues({ form, active, ctx }) {
   };
 }
 
-function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipsAvailable, customerText }) {
+function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipFields, customerText }) {
   const active = rows.filter((row) => row.active);
   const result = previewCurrent ? preview.result : null;
   return {
@@ -535,7 +535,7 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tips
     technicianNotes: form.note.trim(),
     // Who was home, as the pest and lawn sheets send it (the same field, the same values).
     customerInteraction: form.customerHome,
-    techTips: techTipsOf(form, tipsAvailable),
+    ...tipFields,
     // Same as the full form (owner ruling): the completion text, the review
     // ask and the pay link go out the way they do from there. The Wrap-up
     // section's choices stand in for these four.
@@ -638,7 +638,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const { rows } = products;
   const [form, setForm] = useState(() => ({
     note: '',
-    tipId: '', customTip: '',
+    tipId: '', customTip: '', blogPost: null,
     // Typed only for a palm fertilizer's dose.
     palmCount: '', palmLarge: '',
     customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
@@ -649,9 +649,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
-  const tips = useTipLibrary({ base, request });
-  useSuggestedTip({ library: tips, setForm });
-  const tipsAvailable = !!tips;
+  const tipAndPost = useTipAndPost({ service, request, form, setForm });
   const photos = usePhotoSlots({ base, request });
   const picker = useProductPicker({
     products: ctx.products,
@@ -696,7 +694,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
     submission.submit(
-      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
+      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipFields: tipAndPost.fields(), customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
       names || 'Inspection',
     );
   };
@@ -721,18 +719,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable]}>
-            {tipsAvailable && (
-              <TipSection
-                quiet
-                library={tips} tipId={form.tipId}
-                customTip={form.customTip}
-                locked={locked}
-                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-                onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-                mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
-              />
-            )}
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
+            <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
         {advisoryWarnings.length > 0 && (

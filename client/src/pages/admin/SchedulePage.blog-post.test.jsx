@@ -135,7 +135,7 @@ describe('the blog post on the completion form', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes(`/admin/dispatch/${service.id}/blog-posts`))).toBe(true);
   });
 
-  it.each([['Tree & Shrub Care'], ['Palm Injection']])('the %s form never asks (another lane owns it)', async (serviceType) => {
+  it.each([['Palm Injection']])('the %s form never asks (it carries no post)', async (serviceType) => {
     await act(async () => {
       render(<CompletionPanel service={{ ...service, serviceType }} products={[]} onClose={vi.fn()} onSubmit={vi.fn().mockResolvedValue({})} />);
     });
