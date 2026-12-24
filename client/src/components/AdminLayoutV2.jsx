@@ -20,6 +20,7 @@ import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
 import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
 import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
+import { keepGlassesPass } from "../native/wavesAdminGlassesPass";
 import { Button } from "./ui";
 import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
@@ -407,10 +408,12 @@ export default function AdminLayoutV2({ pageBoundary }) {
     const stopPush = registerInAppPush({ subscribeAdminTokenRefresh, isSameStaffSessionRenewal });
     // The tap-to-save mint is admin-only on the server.
     const stopSaveCard = user.role === "admin" ? registerSaveCardRelay() : () => {};
+    const stopGlassesPass = user.role === "admin" ? keepGlassesPass() : () => {};
     return () => {
       stopReader();
       stopPush();
       stopSaveCard();
+      stopGlassesPass();
     };
   }, [sessionReady, user?.role]);
   const pendingAlert = usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate });

@@ -31,6 +31,7 @@ import DictationButton from "../tech/DictationButton";
 import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
 import useBoxInUse from "../../hooks/useBoxInUse";
+import useGlassesAnswer from "../../hooks/useGlassesAnswer";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
 const VoiceWaitingLazy = lazyPanel(() => import("./VoiceWaiting"));
@@ -387,6 +388,9 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   tasksAvailableRef.current = tasksAvailable;
   const sessionIdRef = useRef(null);
   if (!sessionIdRef.current) sessionIdRef.current = ibSessionId();
+  // A spoken command's task was saved in a session of its own: { taskId: sessionId }.
+  const taskSessionsRef = useRef({});
+  const sessionOf = (taskId) => taskSessionsRef.current[taskId] || sessionIdRef.current;
   const identityRef = useRef(null);
   if (!identityRef.current) identityRef.current = createRequestIdentity(sessionIdRef.current);
   const submittingRef = useRef(false);
@@ -839,8 +843,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     const held = { threadId: threadIdRef.current, activeTask: activeTaskRef.current, reopened: threadReopenedRef.current };
     try {
       const data = await adminFetch(operation ? `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}/${operation}`
-        : `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}?session_id=${encodeURIComponent(sessionIdRef.current)}`,
-      operation ? { method: 'POST', body: JSON.stringify({ session_id: sessionIdRef.current,
+        : `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}?session_id=${encodeURIComponent(sessionOf(id))}`,
+      operation ? { method: 'POST', body: JSON.stringify({ session_id: sessionOf(id),
         ...(candidate ? { customer_id: candidate.customer_id } : {}) }) } : {});
       if (isStale()) return;
       if (silent) setChoices(null);
@@ -857,6 +861,13 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       if (!silent && threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
     }
   };
+
+  useGlassesAnswer((last) => {
+    setPanelOpen(true);
+    if (!last) { setResponse("The answer from the glasses is not available any more. Ask again here."); return; }
+    taskSessionsRef.current[last.taskId] = last.sessionId;
+    void refreshTask(last.taskId);
+  });
 
   // Silent post-resolution task sync: keeps PendingActionsCard mounted (no
   // loading=true) and leaves threadEpochRef intact so sibling cards in flight
