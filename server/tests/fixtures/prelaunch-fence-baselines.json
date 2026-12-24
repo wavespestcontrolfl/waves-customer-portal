@@ -70,9 +70,6 @@
     "client/src/components/admin/PestProductionDiagnosticsPanel.jsx": {
       "raw-hex-color": 14
     },
-    "client/src/components/admin/SendToClaudeIdea.jsx": {
-      "raw-hex-color": 8
-    },
     "client/src/components/admin/SmsThreadAssistPanels.jsx": {
       "browser-popup": 3,
       "raw-hex-color": 6
