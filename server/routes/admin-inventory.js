@@ -4101,9 +4101,10 @@ const INGREDIENT_MAX = 100;
 const ingredientFits = (req, res, next) => (String(req.body?.activeIngredient || '').length > INGREDIENT_MAX
   ? res.status(400).json({ error: `The active ingredient can be up to ${INGREDIENT_MAX} characters, so it fits on a visit record.` })
   : next());
+router.use(ingredientFits);
 
 // POST / — create a new product
-router.post('/', ingredientFits, async (req, res, next) => {
+router.post('/', async (req, res, next) => {
   try {
     const {
       name,
@@ -4262,7 +4263,7 @@ function expectedUnitConflict(body, unit) {
   return err;
 }
 
-router.put('/:id', ingredientFits, async (req, res, next) => {
+router.put('/:id', async (req, res, next) => {
   try {
     const product = await db('products_catalog').where({ id: req.params.id }).first();
     if (!product) return res.status(404).json({ error: 'Product not found' });
