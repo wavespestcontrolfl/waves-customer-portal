@@ -62,6 +62,16 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/tech-visit-texts.js',
+    snippet: "const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn(column, ids).select('id', 'from_phone', 'message_body', 'created_at', 'twilio_sid');",
+    reason: "numberPieceIds: inbound rows named by their own id or MessageSid; a send reservation is always an outbound row. It returns ids only.",
+  },
+  {
+    file: 'services/tech-visit-texts.js',
+    snippet: "const logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])",
+    reason: "numberPieces: inbound-only, and a send reservation is always an outbound row. It answers yes or no; no message is shown.",
+  },
+  {
     file: 'services/spoken-alerts.js',
     snippet: "const query = db('sms_log as s')",
     reason: 'speakableTexts: inbound-only (s.direction inbound), and a send reservation is always an outbound row. Only the message id and a topic code are kept; it presents rows to nobody.',
