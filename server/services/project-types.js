@@ -475,9 +475,9 @@ const PROJECT_TYPES = {
       // photo attachments on the completion. The findings + recommendation
       // fields carry the diagnostic story.
       { key: 'recommended_service', label: 'Recommended service', type: 'select', section: 'Recommendation', options: [
-        'Rodent trapping program', 'Trapping with exclusion to follow', 'Exclusion repairs',
+        'Rodent trapping program', 'Exclusion repairs with trapping the same day', 'Exclusion repairs',
         'Sanitation cleanup', 'Bait station monitoring', 'No service needed at this time',
-      ] },
+      ], retiredOptions: ['Trapping with exclusion to follow'] },
       { key: 'urgency', label: 'Urgency', type: 'select', section: 'Recommendation', options: ['Routine', 'Soon', 'High'] },
     ],
   },

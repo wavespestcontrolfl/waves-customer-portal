@@ -75,8 +75,11 @@ const FOLLOWUP_CHILD_INACTIVE_STATUSES = ['cancelled', 'skipped', 'no_show'];
 // the check is booked at $0, and any check after it is billed separately.
 const SEALING_KEYS = new Set(['rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_trapping_exclusion']);
 const picked = (value, choice) => String(value || '').split(',').some((part) => part.trim() === choice);
-const trapsLeftAfterSealing = (values) => picked(values.remaining_concerns, 'Trapping still active')
-  || (Boolean(values.exclusion_work_completed) && Number(values.traps_checked) > 0 && !picked(values.trap_actions, 'All traps removed (final check)'));
+const NOT_LEFT_IN = ['Inspection only', 'All traps removed (final check)'];
+// Materials used are recorded on both report forms only when something was sealed.
+const trapsLeftAfterSealing = (values) => Boolean(values.exclusion_materials)
+  && !NOT_LEFT_IN.some((choice) => picked(values.exclusion_work_completed, choice) || picked(values.trap_actions, choice))
+  && (picked(values.remaining_concerns, 'Trapping still active') || Number(values.traps_checked) > 0);
 
 // Services whose profile owes no follow-up until the technician's report shows one is needed.
 const TECH_MARKED_FOLLOWUPS = [
