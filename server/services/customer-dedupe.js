@@ -3377,7 +3377,7 @@ async function dbLevelMergeConflict(database, winner, loser) {
   // special billing.
   const winnerMode = winner.billing_mode || null;
   const loserMode = loser.billing_mode || null;
-  if (winnerMode !== loserMode && (winnerMode === null || loserMode === null)) {
+  if ((winnerMode === null) !== (loserMode === null)) {
     const flippingSideId = winnerMode === null ? winner.id : loser.id;
     for (const table of ['scheduled_services', 'invoices']) {
        
