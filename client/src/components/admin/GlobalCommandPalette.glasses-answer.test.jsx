@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import React from 'react';
+import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import GlobalCommandPalette from './GlobalCommandPalette';
+import { IntelligenceBarPageDataProvider, usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 
 vi.mock('../tech/DictationButton', () => ({ default: () => null }));
 vi.mock('../../lib/adminUsage', () => ({ markUsageSource: vi.fn(), trackAdminPageView: vi.fn() }));
@@ -25,7 +26,16 @@ function Address() {
   go = useNavigate();
   return <output data-testid="address">{location.pathname}{location.search}</output>;
 }
-const open = (path) => render(<MemoryRouter initialEntries={[path]}><Address /><GlobalCommandPalette user={{ id: 'one', role: 'admin' }} /></MemoryRouter>);
+let pageLoaded; // the page behind the box says which day it shows
+function Page() {
+  const [day, setDay] = useState(null);
+  pageLoaded = setDay;
+  usePublishIntelligenceBarPageData({ viewed_date: day });
+  return null;
+}
+const open = (path) => render(<MemoryRouter initialEntries={[path]}><IntelligenceBarPageDataProvider>
+  <Address /><Page /><GlobalCommandPalette user={{ id: 'one', role: 'admin' }} />
+</IntelligenceBarPageDataProvider></MemoryRouter>);
 const asked = (part) => fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(part));
 
 beforeEach(() => {
@@ -62,15 +72,39 @@ it('works again for the next notification while the same page is open', async ()
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
 });
 
-it('an answer that comes late does not replace what he asked meanwhile', async () => {
+it('a question he asks while the answer is on its way is not replaced by it', async () => {
   let answer;
   slow = new Promise((resolve) => { answer = resolve; });
   open('/admin/schedule?ask=latest');
   await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(1));
-  act(() => go('/admin/customers')); // the box starts clean for another page: a newer conversation, as a question is
-  await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/admin/customers'));
+  const box = screen.getByLabelText('Ask Waves AI');
+  fireEvent.change(box, { target: { value: 'Synthetic ask' } });
+  fireEvent.keyDown(box, { key: 'Enter' });
+  await waitFor(() => expect(asked('/query')).toHaveLength(1));
   await act(async () => { answer(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
   expect(asked(`/tasks/${TASK}`)).toHaveLength(0);
+});
+
+it.each(['while the answer is on its way', 'after the answer is shown'])('the page behind it finishes loading %s: the card is there', async (when) => {
+  let answer;
+  if (when.startsWith('while')) slow = new Promise((resolve) => { answer = resolve; });
+  open('/admin/schedule?ask=latest');
+  await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(1));
+  if (!answer) await screen.findByRole('button', { name: /confirm/i });
+  act(() => pageLoaded('2026-12-24'));
+  await act(async () => { answer?.(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
+  expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
+  expect(asked('/admin/glasses/last')).toHaveLength(1);
+});
+
+it('New chat puts the answer away for good, also when the page changes after it', async () => {
+  open('/admin/schedule?ask=latest');
+  await screen.findByRole('button', { name: /confirm/i });
+  fireEvent.click(screen.getByText('New chat'));
+  act(() => pageLoaded('2026-12-24'));
+  await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); });
+  expect(screen.queryByRole('button', { name: /confirm/i })).toBeNull();
+  expect(asked(`/tasks/${TASK}`)).toHaveLength(1);
 });
 
 it('nothing to show any more: says so', async () => {

@@ -1,22 +1,35 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { adminFetch } from '../lib/adminFetch';
+
+const PAGE_LOADS_WITHIN_MS = 15 * 1000;
 
 /**
  * A tap on "Your answer is ready." opens ?ask=latest (server glasses-commands.js, tellPhone): show the
  * newest spoken command in Ask Waves, with its card. `show(taskId)`, or `show(null, words)` when there is none to open.
- * The mark leaves the address first, because the box starts clean whenever the address changes. `epochRef` counts the
- * conversations in the box: when he asked something newer meanwhile, the older answer stays away.
+ * The mark leaves the address first, because the box starts clean whenever the address changes.
+ *
+ * The box also starts clean when the page behind it has loaded and says what it shows. `epochRef` counts every clean
+ * start and `pageResetsRef` those a page made; the rest he made himself (a question, New chat, another conversation).
+ * After a page's, the answer is shown again; after his own it stays away.
  *
  * Returns the session a task is read with: a spoken command was saved in a session of its own, any other in this one.
  */
-export default function useGlassesAnswer(sessionId, epochRef, show) {
+export default function useGlassesAnswer(sessionId, epochRef, pageResetsRef, show) {
   const location = useLocation();
   const navigate = useNavigate();
   const wanted = useRef(false);
+  const tap = useRef(null); // { path, until, his, answer, resets }
   const sessionsRef = useRef({});
   const showRef = useRef(show);
   showRef.current = show;
+  const his = useCallback(() => epochRef.current - pageResetsRef.current, [epochRef, pageResetsRef]);
+  const give = useCallback((now) => {
+    now.resets = pageResetsRef.current;
+    showRef.current(...now.answer);
+    now.his = his(); // opening a task is a clean start too
+  }, [his, pageResetsRef]);
+
   useEffect(() => {
     const search = new URLSearchParams(location.search);
     if (search.get('ask') === 'latest') {
@@ -27,16 +40,23 @@ export default function useGlassesAnswer(sessionId, epochRef, show) {
     }
     if (!wanted.current) return;
     wanted.current = false;
-    const epoch = epochRef.current;
+    const now = { path: location.pathname, until: Date.now() + PAGE_LOADS_WITHIN_MS, his: his() };
+    tap.current = now;
     adminFetch('/admin/glasses/last')
       .then((response) => (response.ok ? response.json() : {}))
       .catch(() => ({}))
       .then(({ last, running }) => {
-        if (epochRef.current !== epoch) return;
-        if (!last) { showRef.current(null, running ? 'Waves is still working on it.' : 'That answer is gone. Ask again here.'); return; }
-        sessionsRef.current[last.taskId] = last.sessionId;
-        showRef.current(last.taskId);
+        if (tap.current !== now || now.his !== his()) return;
+        if (last) sessionsRef.current[last.taskId] = last.sessionId;
+        now.answer = last ? [last.taskId] : [null, running ? 'Waves is still working on it.' : 'That answer is gone. Ask again here.'];
+        give(now);
       });
-  }, [location.pathname, location.search, location.hash, navigate, epochRef]);
+  }, [location.pathname, location.search, location.hash, navigate, his, give]);
+
+  // Runs after the box's own clean start in the same turn: the box calls this hook below that effect.
+  useEffect(() => {
+    const now = tap.current;
+    if (now?.answer && now.resets !== pageResetsRef.current && now.his === his() && now.path === location.pathname && Date.now() < now.until) give(now);
+  });
   return (taskId) => sessionsRef.current[taskId] || sessionId;
 }

@@ -427,6 +427,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // Bumped by submit/"New chat" so a still-inflight resume or query response
   // can't clobber newer state (it only applies if the epoch is unchanged).
   const threadEpochRef = useRef(0);
+  const pageResetsRef = useRef(0); // those of them that a page made, not he
   // True once /threads/latest answered 200 — the server gate is on. While
   // false the palette keeps the exact pre-thread ephemeral behavior
   // (conversation cleared on route/context change). The ref drives effects;
@@ -492,6 +493,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // clear everything. Attachments stay per-message either way.
   useEffect(() => {
     threadEpochRef.current += 1;
+    pageResetsRef.current += 1;
     submittingRef.current = false;
     setLoading(false);
     setActiveTask(null);
@@ -531,10 +533,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     }
     resetAttachments();
   }, [location.pathname, location.search, context, ibPageData?.customer_id, ibPageData?.property_id, ibPageData?.estimate_id, ibPageData?.appointment_id, ibPageData?.product_id, ibPageData?.invoice_id, ibPageData?.lead_id, ibPageData?.viewed_date, resetAttachments, renewMics]);
-  const sessionOf = useGlassesAnswer(sessionId, threadEpochRef, (taskId, words) => {
-    setPanelOpen(true);
-    if (taskId) void refreshTask(taskId); else setResponse(words);
-  });
+  const sessionOf = useGlassesAnswer(sessionId, threadEpochRef, pageResetsRef,
+    (taskId, words) => { setPanelOpen(true); if (taskId) void refreshTask(taskId); else setResponse(words); });
 
   // Load a server thread into the palette (resume-on-open and the picker
   // share this). The automatic resume keeps the reply folded; the box offers
