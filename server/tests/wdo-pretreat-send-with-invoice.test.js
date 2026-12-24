@@ -459,7 +459,7 @@ describe('scheduled pre-treatment application prefill', () => {
 
   test('refuses slab squareFootage when visit property is unproven and returns it when address matches', async () => {
     const estimates = [
-      { id: 'est-1', customer_id: 'customer-1', status: 'accepted', archived_at: null, address: '200 Pine Rd, Sarasota, FL 34231', estimate_data: { engineResult: { lineItems: [{ service: 'pre_slab_termiticide', slabSqFt: 2400 }] } } },
+      { id: 'est-1', customer_id: 'customer-1', status: 'accepted', archived_at: null, address: '200 Pine Rd, Sarasota, FL 34231', estimate_data: { engineResult: { lineItems: [{ service: 'pre_slab_termiticide', slabSqFt: 2400, productKey: 'talstar_p', warrantyTier: 'extended' }] } } },
     ];
     let currentVisit = { id: 'sched-57', customer_id: 'customer-1', technician_id: 'tech-1', service_id: 'service-1', service_type: 'Termite Pretreatment Service' };
     db.mockImplementation((table) => {
@@ -469,17 +469,22 @@ describe('scheduled pre-treatment application prefill', () => {
       if (table === 'estimates') return chain({ resolvesTo: estimates });
       if (table === 'scheduled_service_addons') return chain({ resolvesTo: [] });
       if (table === 'services') return chain({ resolvesTo: [{ id: 'service-1', name: 'Termite Pretreatment Service', default_products: ['Taurus SC'] }] });
-      if (table === 'products_catalog') return chain({ resolvesTo: [{ name: 'Taurus SC', epa_reg_number: '53883-279', active_ingredient: 'fipronil' }] });
+      if (table === 'products_catalog') return chain({ resolvesTo: [{ name: 'Taurus SC', epa_reg_number: '53883-279', active_ingredient: 'fipronil' }, { name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', active_ingredient: 'bifenthrin' }] });
       return chain({ resolvesTo: [] });
     });
 
     await withServer(async (baseUrl) => {
       const unproven = await (await fetch(`${baseUrl}/admin/projects/scheduled-service/sched-57/application-prefill`, { headers: { Authorization: 'Bearer admin' } })).json();
-      expect(unproven.squareFootage).toBeNull();
+      expect(unproven).toMatchObject({ squareFootage: null, warrantyType: null, applications: [{ product_name: 'Taurus SC' }] });
 
       currentVisit = { ...currentVisit, service_address_line1: '200 Pine Rd', service_address_city: 'Sarasota', service_address_zip: '34231' };
       const matched = await (await fetch(`${baseUrl}/admin/projects/scheduled-service/sched-57/application-prefill`, { headers: { Authorization: 'Bearer admin' } })).json();
-      expect(matched.squareFootage).toBe(2400);
+      // The product and warranty sold, not the service's usual product.
+      expect(matched).toMatchObject({
+        squareFootage: 2400,
+        warrantyType: 'Renewable 5-year retreatment bond',
+        applications: [{ product_name: 'LESCO Crosscheck Plus', treatment_method: 'Soil barrier (chemical)', epa_registration: '10404-120' }],
+      });
     });
   });
 });

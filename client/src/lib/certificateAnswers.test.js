@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { certificateBoxes, certificateIssue, trenchAnswers } from './certificateAnswers';
+import { warrantyRenewalDate } from './pretreatWarrantyValues';
+import projectTypes from '../../../server/services/project-types';
+
+const fields = projectTypes.PROJECT_TYPES.pre_treatment_termite_certificate.findingsFields;
+
+describe('slab certificate boxes', () => {
+  it('shows every box that holds an answer, so nothing prints unseen', () => {
+    const { shows } = certificateBoxes(Object.fromEntries(fields.map(({ key }) => [key, 'x'])), fields);
+    expect(fields.filter(({ key }) => !shows(key))).toEqual([]);
+  });
+
+  it('shows the whole final exterior record when one part of it is filled in', () => {
+    const { shows } = certificateBoxes({ final_exterior_date: '2027-02-01' }, fields);
+    expect(shows('final_exterior_applicator_name')).toBe(true);
+    expect(certificateBoxes({}, fields).shows('final_exterior_date')).toBe(false);
+  });
+
+  it('asks a bait job for its feet, not for a trench', () => {
+    const boxes = certificateBoxes({ product_name: 'Trelona ATBS', treatment_method: 'Bait system' }, fields);
+    expect([boxes.asksTrench, boxes.shows('linear_feet'), boxes.shows('gallons_applied')]).toEqual([false, true, false]);
+  });
+
+  it('keeps answers already in the trench boxes', () => {
+    expect(trenchAnswers({ trench_depth_ft: '2' }, 'Yes')).toEqual({ foundation_type: 'Slab-on-grade', trench_depth_ft: '2' });
+    expect(certificateIssue({ trench_depth_ft: '2' })).toMatch(/feet around the slab/);
+    expect(certificateIssue({ trench_depth_ft: '2', linear_feet: '200' })).toBe('');
+  });
+
+  it('dates the renewal at the end of the plan, and only for a plan', () => {
+    expect(warrantyRenewalDate('2028-02-29', 'Builder 1-year, renewable yearly to year 5')).toBe('2029-02-28');
+    expect(warrantyRenewalDate('2026-12-24', 'Renewable 5-year retreatment bond')).toBe('2031-12-24');
+    expect(warrantyRenewalDate('2026-12-24', 'Addition to an existing building (no warranty required)')).toBe('');
+  });
+});

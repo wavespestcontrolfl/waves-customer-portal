@@ -1593,20 +1593,48 @@ function preSlabInputConfig(data) {
   return { inp, svcCfg };
 }
 
-function extractPreSlabSqftFromEstimate(raw) {
-  let data = raw;
-  if (typeof data === 'string') {
-    try { data = JSON.parse(data); } catch { return null; }
-  }
-  if (!data || typeof data !== 'object') return null;
-  const lines = data.engineResult?.lineItems || data.result?.lineItems || [];
-  const preSlabLine = Array.isArray(lines)
-    ? lines.find((l) => ['pre_slab_termiticide', 'pre_slab_termidor'].includes(l?.service) || l?.legacyService === 'pre_slab_termidor')
-    : null;
+// The certificate's warranty choice for the plan sold on the estimate. "No warranty" is a person's answer, never filled in.
+const PRETREAT_WARRANTY_BY_TIER = {
+  basic: 'Builder 1-year, renewable yearly to year 5',
+  extended: 'Renewable 5-year retreatment bond',
+};
+
+function parsedEstimateData(raw) {
+  if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function preSlabLineOf(data) {
+  const lines = data.engineResult?.lineItems || data.result?.lineItems;
+  if (!Array.isArray(lines)) return {};
+  return lines.find((l) => ['pre_slab_termiticide', 'pre_slab_termidor'].includes(l?.service) || l?.legacyService === 'pre_slab_termidor') || {};
+}
+
+// The slab job as it was sold: its size, the product and the warranty. Null when the estimate has no slab size.
+function preSlabJobFromEstimate(raw) {
+  const data = parsedEstimateData(raw);
+  if (!data) return null;
+  const line = preSlabLineOf(data);
   const { inp, svcCfg } = preSlabInputConfig(data);
-  const candidates = [preSlabLine?.slabSqFt, svcCfg.slabSqFt, svcCfg.foundationSqFt, inp.slabSqFt, inp.property?.slabSqFt];
+  const candidates = [line.slabSqFt, svcCfg.slabSqFt, svcCfg.foundationSqFt, inp.slabSqFt, inp.property?.slabSqFt];
   const val = candidates.map(Number).find((n) => Number.isFinite(n) && n > 0);
-  return val ? Math.round(val) : null;
+  if (!val) return null;
+  const { SPECIALTY } = require('../services/pricing-engine/constants');
+  return {
+    squareFootage: Math.round(val),
+    productName: SPECIALTY.preSlabTermiticide.products[line.productKey]?.catalogProductName || null,
+    warrantyType: PRETREAT_WARRANTY_BY_TIER[line.warrantyTier] || null,
+  };
+}
+
+// The service's own product list is a starting point. The soil product sold on the estimate takes the place of its
+// soil product; a Bora-Care or bait row stays.
+function withEstimateProduct(planned, productName, serviceLabel) {
+  if (!productName) return planned;
+  const isSoil = (row) => pretreatMethodForPlannedProduct(row.productName, row.serviceLabel) === 'Soil barrier (chemical)';
+  const at = planned.findIndex(isSoil);
+  if (at === -1) return [{ productName, serviceLabel }, ...planned];
+  return planned.map((row, index) => (index === at ? { ...row, productName } : row));
 }
 
 async function resolveProvenVisitPropertyKey(database, scopeRow) {
@@ -1630,22 +1658,20 @@ async function resolveProvenVisitPropertyKey(database, scopeRow) {
   return provenPrimary ? primary : null;
 }
 
-async function resolvePretreatSlabSqft(database, scheduled) {
+async function resolvePretreatEstimateJob(database, scheduled) {
   try {
     if (!scheduled?.customer_id) return null;
-    const scopeRow = scheduled.id
-      ? (await database('scheduled_services')
-        .where({ id: scheduled.id })
-        .first(
-          'id', 'customer_id', 'property_id', 'source_estimate_id',
-          'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
-        )
-        .catch(() => null)) || scheduled
-      : scheduled;
+    const scopeRow = await database('scheduled_services')
+      .where({ id: scheduled.id })
+      .first(
+        'id', 'customer_id', 'property_id', 'source_estimate_id',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+      )
+      .catch(() => null) || scheduled;
     if (scopeRow.source_estimate_id) {
       const est = await database('estimates').where({ id: scopeRow.source_estimate_id, customer_id: scopeRow.customer_id })
         .whereNull('archived_at').first('estimate_data').catch(() => null);
-      const fromLinked = extractPreSlabSqftFromEstimate(est?.estimate_data);
+      const fromLinked = preSlabJobFromEstimate(est?.estimate_data);
       if (fromLinked) return fromLinked;
     }
     const { sameResolvedProperty } = require('../services/service-report/visit-property-scope');
@@ -1657,7 +1683,7 @@ async function resolvePretreatSlabSqft(database, scheduled) {
     for (const row of rows || []) {
       const rowStreet = row.address ? normalizedEstimateStreet(row.address) : null;
       if (!rowStreet || !sameResolvedProperty(effectiveScope, rowStreet)) continue;
-      const val = extractPreSlabSqftFromEstimate(row.estimate_data);
+      const val = preSlabJobFromEstimate(row.estimate_data);
       if (val) return val;
     }
     return null;
@@ -1683,7 +1709,7 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
       return res.status(403).json({ error: 'Scheduled service access denied' });
     }
 
-    const squareFootage = await resolvePretreatSlabSqft(db, scheduled);
+    const { squareFootage = null, productName: soldProduct, warrantyType = null } = await resolvePretreatEstimateJob(db, scheduled) || {};
 
     const addonRows = await db('scheduled_service_addons')
       .where({ scheduled_service_id: scheduled.id })
@@ -1705,13 +1731,14 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
         label: libraryById.get(String(row.service_id || ''))?.name || row.service_name || 'Scheduled add-on',
       })),
     ];
-    const planned = serviceLines.flatMap((line) => {
+    const servicePlan = serviceLines.flatMap((line) => {
       const library = libraryById.get(String(line.serviceId || ''));
       return parseDefaultProductNames(library?.default_products).map((productName) => ({
         productName,
         serviceLabel: line.label,
       }));
     });
+    const planned = withEstimateProduct(servicePlan, soldProduct, serviceLines[0].label);
     const productNames = [...new Set(planned.map((row) => row.productName))];
     // Active catalog rows only, as the job card and the completion defaults read them: a retired row can share a live row's
     // name (two "Tekko Pro IGR" rows, the inactive one another EPA registration), and the record would carry its EPA number.
@@ -1732,7 +1759,7 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
       };
     });
 
-    return res.json({ applications, squareFootage, source: 'scheduled_service' });
+    return res.json({ applications, squareFootage, warrantyType, source: 'scheduled_service' });
   } catch (err) { return next(err); }
 });
 
