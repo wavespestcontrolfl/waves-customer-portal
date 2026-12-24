@@ -778,6 +778,13 @@ function filterAcceptedModeProposalLines(lineItems, estimate) {
   return lineItems;
 }
 
+// A discount leaves one total in place of the one-time rows; the free station setup still prints.
+function pushNoChargeSetup(lineItems, oneTimeRows) {
+  const row = oneTimeRows.find((r) => r && isNoChargeStationSetup(r));
+  if (!row || lineItems.some((item) => item.noCharge)) return;
+  lineItems.push(normalizeLineItem({ service: row.service, description: row.label || 'Station setup', noCharge: true, unitPrice: 0, frequency: 'one_time', taxable: false }));
+}
+
 // Build a single-building fallback proposal from the engine line items /
 // estimate fields so ANY estimate can still produce a PDF even before the
 // operator has authored an explicit multi-building proposal.
@@ -895,6 +902,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
       lineItems.push(normalizeLineItem({ description: 'One-time service', unitPrice: oneTime, frequency: 'one_time' }));
     }
   }
+  pushNoChargeSetup(lineItems, keptOneTimeRows);
 
   return {
     enabled: false,

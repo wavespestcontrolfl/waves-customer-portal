@@ -206,7 +206,7 @@ async function loadActiveRecurringServiceRows(database, customerId) {
   // customer_properties link (codex #3367 PR r8).
   if (cols.source_estimate_id) selectCols.push('source_estimate_id');
   if (cols.property_id) selectCols.push('property_id');
-  if (cols.recurring_pattern) selectCols.push('recurring_pattern');
+  if (cols.recurring_pattern) selectCols.push('recurring_pattern', 'recurring_interval_days');
   const hasStampedAddress = !!cols.service_address_line1;
   if (hasStampedAddress) {
     selectCols.push('service_address_line1');
@@ -416,6 +416,13 @@ async function loadExistingQualifyingServiceKeys(database, customerId, { streetS
   return qualifyingKeysFromRows(await filterRowsToStreet(database, rows, streetScope));
 }
 
+// A custom schedule counts by its days, as the coverage and invoice screens read it.
+function isQuarterlyRow(row) {
+  const pattern = require('./recurring-appointment-seeder').normalizeRecurringPattern(row.recurring_pattern);
+  if (pattern !== 'custom') return pattern === 'quarterly';
+  return require('./annual-prepay-renewals')._private.cadenceFromIntervalDays(row.recurring_interval_days) === 'quarterly';
+}
+
 // Quarterly recurring pest at ONE address: the termite price match's lower floor (termite-operator-terms.js). It moves a
 // price, so only a live upcoming visit counts (planGate: false runs those checks whatever the tier rollout says) and its
 // street must be on the visit, its property or its estimate: the customer's main address is no proof, so a visit no one
@@ -423,10 +430,13 @@ async function loadExistingQualifyingServiceKeys(database, customerId, { streetS
 async function hasQuarterlyPestAtAddress(database, customerId, address) {
   const estimateStreet = require('./estimate-property-linkage').normalizedEstimateStreet(address);
   if (!customerId || !estimateStreet) return false;
-  const { normalizeRecurringPattern } = require('./recurring-appointment-seeder');
+  const { normalizedStampedStreet, sameScopeKey } = require('./estimate-property-linkage');
   const rows = (await loadExistingRecurringQualifyingRows(database, customerId, { strict: true, planGate: false }))
-    .filter((row) => qualifyingKeysForRow(row).includes('pest_control') && normalizeRecurringPattern(row.recurring_pattern) === 'quarterly');
+    .filter((row) => qualifyingKeysForRow(row).includes('pest_control') && isQuarterlyRow(row));
   for (const row of rows) {
+    // A street on the visit itself must agree: filterRowsToStreet lets the property or estimate replace one with no city or ZIP.
+    const stamped = normalizedStampedStreet(row.service_address_line1, row.service_address_line2, row.service_address_city, row.service_address_zip);
+    if (stamped && !sameScopeKey(stamped, estimateStreet)) continue;
     const here = await filterRowsToStreet(database, [row], { estimateStreet, requireSharedLocality: true }).catch((err) => {
       if (err.code === 'STREET_UNPROVABLE') return [];
       throw err;

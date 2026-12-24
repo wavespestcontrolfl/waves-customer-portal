@@ -179,9 +179,10 @@ describe('finding quarterly pest at the quoted home', () => {
   const database = (rows, { fail, propertyFail }) => (table) => {
     const q = {
       where: () => q, whereNotIn: () => q, whereIn: () => q, leftJoin: () => q,
-      columnInfo: async () => ({ is_recurring: {}, recurring_pattern: {}, service_address_line1: {}, service_address_city: {}, service_address_zip: {}, property_id: {} }),
+      columnInfo: async () => ({ is_recurring: {}, recurring_pattern: {}, recurring_interval_days: {}, service_address_line1: {}, service_address_city: {}, service_address_zip: {}, property_id: {} }),
       first: async () => {
         if (propertyFail && table === 'customer_properties') throw new Error('property read failed');
+        if (table === 'customer_properties') return rows.find((row) => row.property)?.property || null;
         return (table === 'customers' ? { id: 'c1', active: true, waveguard_tier: 'Bronze', ...HOME } : null);
       },
       select: async () => { if (fail) throw new Error('db down'); return table === 'scheduled_services' ? rows : []; },
@@ -199,6 +200,9 @@ describe('finding quarterly pest at the quoted home', () => {
     expect(await found([visit({ service_address_line1: '900 Other Ave' })])).toBe(false);
     for (const recurring_pattern of ['monthly', 'bimonthly', 'semiannual', null]) expect(await found([visit({ recurring_pattern })])).toBe(false);
     expect(await found([visit({ service_type: 'Lawn Care' })])).toBe(false);
+    for (const [recurring_interval_days, counts] of [[90, true], [30, false], [null, false]]) {
+      expect(await found([visit({ recurring_pattern: 'custom', recurring_interval_days })])).toBe(counts);
+    }
   });
 
   test('pest linked to a second home that cannot be read stops the pricing; a home with no usable address is a no', async () => {
@@ -207,6 +211,10 @@ describe('finding quarterly pest at the quoted home', () => {
     expect(await found([linked])).toBe(false);
     expect(await found([linked, visit()])).toBe(true);
     expect(await found([{ ...linked, property_id: null }])).toBe(false);
+    const noCity = { ...linked, property: HOME };
+    expect(await found([noCity])).toBe(true);
+    expect(await found([{ ...noCity, service_address_line1: HOME.address_line1 }])).toBe(true);
+    expect(await found([{ ...noCity, service_address_line1: '900 Other Ave' }])).toBe(false);
   });
 
   test('a past, cancelled-series, callback or one-time visit is not an active plan, with the tier rollout on or off', async () => {
@@ -219,7 +227,7 @@ describe('finding quarterly pest at the quoted home', () => {
     }
   });
 
-  test('a sent quote that leaned on it asks for a new quote once the plan is gone, changed or unreadable', async () => {
+  test('a sent quote that leaned on it asks for a new quote once the plan is gone or changed; an unreadable one is not marked, and cannot be accepted', async () => {
     const db = require('../models/db');
     const open = async (rows, { terms = { ...free(205), quarterlyPestAtHome: true, yearlyFloors: FLOORS }, services = {}, status = 'sent', ...failing } = {}) => {
       db.mockImplementation(database(rows, failing));
@@ -231,7 +239,10 @@ describe('finding quarterly pest at the quoted home', () => {
     expect(await open([visit()])).toBe(false);
     expect(await open([])).toBe(true);
     expect(await open([visit({ recurring_pattern: 'monthly' })])).toBe(true);
-    expect(await open([visit()], { fail: true })).toBe(true);
+    expect(await open([visit()], { fail: true })).toBe(false);
+    const row = { engineInputs: inputs(20, { services: {} }), operatorTermiteTerms: { ...free(205), quarterlyPestAtHome: true, yearlyFloors: FLOORS } };
+    const data = { ...row, result: mapV1ToLegacyShape(generateEstimate({ ...row.engineInputs, ...row })) };
+    await expect(Terms.assertQuarterlyPestAtHome(database([visit()], { fail: true }), { status: 'sent', customer_id: 'c1', address: ADDRESS }, data, 'x')).rejects.toThrow('db down');
     expect(await open([], { status: 'accepted' })).toBe(false);
     expect(await open([], { services: PEST })).toBe(false);
     expect(await open([], { terms: { ...free(260), quarterlyPestAtHome: true, yearlyFloors: FLOORS } })).toBe(false);

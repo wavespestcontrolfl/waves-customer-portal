@@ -124,6 +124,17 @@ describe('estimate-pdf structured sections (fallback parity)', () => {
     expect(extractPdfText(await buildEstimateProposalPDFBuffer(priced, { billsPerApplication: false }))).not.toContain('No charge');
   });
 
+  test('free station setup still prints beside a discounted one-time total', async () => {
+    const { free } = require('./helpers/free-station-setup-estimate');
+    const quote = JSON.parse(JSON.stringify(free));
+    quote.estimate_data.result.oneTime.items.push({ name: 'Wasp Nest Removal', service: 'wasp', price: 100 });
+    quote.onetime_total = 90;
+    const text = extractPdfText(await buildEstimateProposalPDFBuffer(quote, { billsPerApplication: false }));
+    expect(text).toContain('$90.00');
+    expect(text.match(/No charge/g)).toHaveLength(1);
+    expect(text).not.toContain('$0.00');
+  });
+
   test('the yearly termite fee prints as one yearly price, never a month of it', async () => {
     const { priced, free } = require('./helpers/free-station-setup-estimate');
     const { buildPricingBundle } = require('../routes/estimate-public');

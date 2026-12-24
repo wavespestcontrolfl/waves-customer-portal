@@ -102,16 +102,12 @@ async function stampQuarterlyPestAtHome(carrier, database, { customerId, lead, a
 }
 
 // An open quote whose fee leaned on that pest plan alone (no quarterly pest on the quote itself), each time it is shown
-// or accepted: true once the plan is gone or changed, or cannot be read. The caller then asks for a new quote; it never
-// re-prices what was sent.
+// or accepted: true once the plan is gone or changed. The caller then asks for a new quote; it never re-prices what was
+// sent. A failed read throws: the page keeps the sent quote, and an accept stops with nothing saved.
 async function quarterlyPestAtHomeLapsed(estimateData, database, { customer_id: customerId, address }) {
   const { needsPestAtHome } = estimateData?.result?.results?.tmBait?.termiteTermsApplied || {};
   if (needsPestAtHome !== true || !savedFeeDependsOnPest(estimateData)) return false;
-  try {
-    return !(await require('../waveguard-existing-services').hasQuarterlyPestAtAddress(database, customerId, address));
-  } catch {
-    return true;
-  }
+  return !(await require('../waveguard-existing-services').hasQuarterlyPestAtAddress(database, customerId, address));
 }
 
 // Both accepts, on the row they have locked. An already accepted quote keeps its deal.
