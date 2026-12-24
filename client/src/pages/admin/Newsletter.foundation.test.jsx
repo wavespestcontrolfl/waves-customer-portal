@@ -135,13 +135,15 @@ it.each(['bulk', 'merge'])('recovers inbox polling after a failed %s action canc
  fireEvent(window,new Event('online'));
  await waitFor(()=>expect(cancelledSignal).toBeDefined());
  fireEvent.click(action==='merge'?screen.getByRole('button',{name:'Merge 2'}):within(screen.getByText('2 selected').parentElement).getByRole('button',{name:'Approve',exact:true}));
- if(action==='bulk')await screen.findByText('0 of 2 events updated. Bulk approve failed: Synthetic action failure. 2 still selected.');
+ if(action==='bulk')await screen.findByText('0 of 2 events updated. 2 could not be updated and are still selected.');
  else {
   fireEvent.click(screen.getByRole('button',{name:'Merge events'}));
-  await screen.findByText('Merge failed: Synthetic action failure');
+  await screen.findByText('The events were not merged. Try again.');
  }
+ // The server's own failure text is not printed.
+ expect(screen.queryByText(/Synthetic action failure/)).not.toBeInTheDocument();
  expect(cancelledSignal.aborted).toBe(true);
- expect(screen.queryByText('Loading events...')).not.toBeInTheDocument();
+ expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
  fireEvent(window,new Event('online'));
  expect(await screen.findByText('Refreshed event')).toBeInTheDocument();
 });

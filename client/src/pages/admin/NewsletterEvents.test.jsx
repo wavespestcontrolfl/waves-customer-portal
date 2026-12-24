@@ -15,7 +15,8 @@ const FIRST_PAGE = range(0, 100);
 const pages = (query) => response({ events: query.get('offset') === '100' ? range(100, 3) : FIRST_PAGE, counts: {} });
 
 // `inbox(query, options, n)` answers the n-th read of the Events list.
-function stubInbox(inbox) {
+// `other(route)` may answer any other route; without an answer it gets an empty OK.
+function stubInbox(inbox, other = () => null) {
   const reads = [];
   const fetchMock = vi.fn((url, options = {}) => {
     const [route, search] = String(url).split('?');
@@ -26,7 +27,7 @@ function stubInbox(inbox) {
     }
     if (route.endsWith('/subscribers')) return Promise.resolve(response({ subscribers: [], counts: {}, total: 0 }));
     if (route.endsWith('/sends')) return Promise.resolve(response({ sends: [], counts: {} }));
-    return Promise.resolve(response({}));
+    return Promise.resolve(other(route) || response({}));
   });
   vi.stubGlobal('fetch', fetchMock);
   return { fetchMock, reads };
@@ -35,6 +36,7 @@ function stubInbox(inbox) {
 const openEvents = () => render(
   <MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage /></MemoryRouter>,
 );
+const queue = (name) => within(screen.getByRole('navigation', { name: 'Events queue' })).getByRole('button', { name });
 const row = (title) => screen.getByText(title).closest('tr');
 const tick = (title) => fireEvent.click(within(row(title)).getByRole('checkbox'));
 const bulk = (count, name) => within(screen.getByText(`${count} selected`).parentElement).getByRole('button', { name });
@@ -65,11 +67,55 @@ describe('Newsletter events list', () => {
     tick('Event 1');
     expect(screen.getByText('2 selected')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'approved' }));
-    await screen.findByText('Loading events...');
+    fireEvent.click(queue('Approved'));
+    await screen.findByText('Loading…');
     expect(screen.queryByText('2 selected')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Merge 2' })).not.toBeInTheDocument();
     expect(reads[1]).toMatchObject({ status: 'approved' });
+  });
+
+  it('offers the queues as a second row of sections, on Events only, and All reads every state', async () => {
+    const { reads } = stubInbox(() => response({ events: range(0, 1), counts: {} }));
+    openEvents();
+    await screen.findByText('Event 0');
+    expect(reads[0]).toMatchObject({ status: 'pending' });
+    expect(queue('Pending')).toHaveAttribute('aria-current', 'page');
+
+    fireEvent.click(queue('All'));
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(reads[1]).not.toHaveProperty('status');
+
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    expect(screen.queryByRole('navigation', { name: 'Events queue' })).not.toBeInTheDocument();
+  });
+
+  it('reads the list for what is typed once the typing pauses, with one read for the whole word', async () => {
+    const { reads } = stubInbox(() => response({ events: range(0, 1), counts: {} }));
+    openEvents();
+    await screen.findByText('Event 0');
+    const box = screen.getByRole('searchbox', { name: 'Search events' });
+    fireEvent.change(box, { target: { value: 'st' } });
+    fireEvent.change(box, { target: { value: ' stale ' } });
+    await waitFor(() => expect(reads).toHaveLength(2), { timeout: 3000 });
+    expect(reads[1]).toMatchObject({ q: 'stale', status: 'pending' });
+    await settle();
+    expect(reads).toHaveLength(2);
+    // No picker and no second search button are left beside the box.
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
+  });
+
+  it('says in plain words that an event was not saved, without the server text', async () => {
+    const { fetchMock } = stubInbox(
+      () => response({ events: range(0, 1), counts: {} }),
+      (route) => (route.endsWith('/events/event-0') ? response({ error: 'violates check constraint "events_raw_admin_status"' }, false, 500) : null),
+    );
+    openEvents();
+    await screen.findByText('Event 0');
+    fireEvent.click(within(row('Event 0')).getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The event was not saved. Try again.');
+    expect(screen.queryByText(/violates/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/events/sources'))).toBe(false);
   });
 
   it('says the list could not be read instead of saying no events match', async () => {
@@ -78,7 +124,7 @@ describe('Newsletter events list', () => {
       : response({ events: range(0, 1), counts: {} })));
     openEvents();
     expect(await screen.findByText('Events could not be loaded.')).toBeInTheDocument();
-    expect(screen.queryByText('No events match the current filters.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No events found.')).not.toBeInTheDocument();
     expect(screen.queryByText(/relation/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -104,7 +150,7 @@ describe('Newsletter events list', () => {
     const { reads } = stubInbox(pages);
     openEvents();
     await screen.findByText('Event 0');
-    const box = screen.getByRole('searchbox', { name: 'Search' });
+    const box = screen.getByRole('searchbox', { name: 'Search events' });
     fireEvent.change(box, { target: { value: 'fair' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(reads).toHaveLength(2));
@@ -134,7 +180,7 @@ describe('Newsletter events list', () => {
     await screen.findByText('Event updated.');
     await waitFor(() => expect(reads).toHaveLength(3));
     expect(screen.getByText('Event 0')).toBeInTheDocument();
-    expect(screen.queryByText('Loading events...')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
 
     release();
     await waitFor(() => expect(reads).toHaveLength(4));
