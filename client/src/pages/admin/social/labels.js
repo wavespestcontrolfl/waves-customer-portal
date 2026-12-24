@@ -1,5 +1,5 @@
 // Platform and status names as staff say them, never the stored key.
-const PLATFORMS = { gbp: "GBP", linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", all: "All platforms" };
+const PLATFORMS = { gbp: "Google Business", linkedin: "LinkedIn", twitter: "X (Twitter)", tiktok: "TikTok", youtube: "YouTube", all: "All platforms" };
 
 export const words = (key) => {
   const text = String(key || "").replace(/_/g, " ");
