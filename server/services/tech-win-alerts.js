@@ -10,6 +10,7 @@ const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
 const { namedDeviceRows, deviceMap, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
 const { scopeRouteNotices, FEED_LIMIT } = require('./tech-notice-scope');
+const { hideTurnedOffCards } = require('./alert-choice-scope');
 const staffPhones = (id, conn) => namedDeviceRows(id, conn).where('ps.role', 'technician')
   .whereRaw("ps.subscription_data::jsonb->>'session_jti' IS NOT NULL")
   .whereRaw("NOT EXISTS (SELECT 1 FROM staff_revoked_tokens WHERE jti IN (ps.subscription_data::jsonb->>'session_jti', ps.subscription_data::jsonb->>'session_sid'))");
@@ -43,7 +44,7 @@ async function ready(conn, id, now, delivering = null, sub) {
       const kept = ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking', 'tech_open_visit_nudge',
         'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'lawn_watering_tech_note', 'truck_left_stop'];
       // Every other category ranks above wins. Today also hides wins for an inline visit or two kept cards.
-      const higher = scopeRouteNotices(open(), conn, etDateString(now)).whereNotIn('type', [...WIN_TYPES]);
+      const higher = hideTurnedOffCards(scopeRouteNotices(open(), conn, etDateString(now)), id).whereNotIn('type', [...WIN_TYPES]);
       q.whereExists(open().where({ id: delivering.id, read: false }))
         .whereNotExists(higher.select('technician_id').groupBy('technician_id').havingRaw(
           'COUNT(*) >= ? OR COUNT(*) FILTER (WHERE type = ANY(?::text[])) >= 2 OR BOOL_OR(type = ANY(?::text[]))',
