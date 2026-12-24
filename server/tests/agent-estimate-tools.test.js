@@ -1486,6 +1486,18 @@ describe('Agent Estimate compute input boundary', () => {
     }));
   });
 
+  test('home termite bait is priced on the yearly plan unless the office names another; a business is left alone (owner 2026-12-23)', async () => {
+    const asked = async (input) => {
+      mockGenerateEstimate.mockClear();
+      const result = await executeEstimateTool('compute_estimate', { homeSqFt: 2000, lotSqFt: 8000, propertyType: 'Single Family', ...input });
+      expect(result.error).toBeUndefined();
+      return mockGenerateEstimate.mock.calls[0][0].services.termiteBait;
+    };
+    expect(await asked({ services: { termiteBait: {} } })).toEqual({ system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' });
+    expect(await asked({ services: { termiteBait: { plan: 'quarterly' } } })).toEqual({ plan: 'quarterly' });
+    expect((await asked({ propertyType: 'Commercial', isCommercial: true, buildingSqFt: 4000, buildingSizeMeasured: true, services: { termiteBait: {} } })).plan).toBeUndefined();
+  });
+
   test('a buildingSqFt-only quote aliases it into homeSqFt with no footprint flag (flea reads it as a living area)', async () => {
     const result = await executeEstimateTool('compute_estimate', {
       buildingSqFt: 1500, stories: 2, services: { flea: {} }, propertyType: 'Single Family',

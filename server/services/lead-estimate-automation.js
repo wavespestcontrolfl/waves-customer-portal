@@ -16,6 +16,7 @@ const HOME_SIZE_ABOVE_LIMIT_REASON = 'home_size_above_public_limit';
 
 const { generateEstimate } = require('./pricing-engine');
 const { withTrustedCatalogPricing } = require('./pricing-engine/trusted-catalog-pricing');
+const { NEW_TERMITE_BAIT_OFFER, savedTermitePlanFields } = require('./pricing-engine/new-termite-bait-offer');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -257,8 +258,7 @@ function mapServiceInterestToEstimateServices(serviceInterest) {
 
   if (wants(/\btermites?\b/)) {
     if (/\bmonitoring\b|\bprotection\b|\bbait\b/.test(text) || recurring) {
-      // Trelona-only menu (owner 2026-07-28); 'advance' is replay-only.
-      services.termite = { system: 'trelona', monitoringTier: 'basic' };
+      services.termite = { ...NEW_TERMITE_BAIT_OFFER };
     } else {
       return {
         services,
@@ -680,6 +680,7 @@ function compactLineItem(item = {}) {
     perApplicationBilled: item.perApplicationBilled === true ? true : undefined,
     stations: Number(item.stations) > 0 ? Number(item.stations) : undefined,
     pricingBasis: item.pricingBasis ?? undefined,
+    ...savedTermitePlanFields(item),
     // A generated lead draft is persisted directly and its engine input is
     // nested under automation, so the public replay path cannot reconstruct
     // trapping scope from that input. Keep the finite allowance on the saved
@@ -755,7 +756,8 @@ function provisionalTotalsForEstimate(estimate) {
   return {
     monthly: Number(s.recurringMonthlyAfterDiscount || 0),
     annual: Number(s.recurringAnnualAfterDiscount || 0),
-    oneTimeTotal: Number(s.oneTimeTotal || 0) + Number(s.specialtyTotal || 0),
+    // installationTotal: the station setup on a termite bait quote, upfront money the engine reports on its own.
+    oneTimeTotal: Number(s.oneTimeTotal || 0) + Number(s.specialtyTotal || 0) + Number(s.installationTotal || 0),
   };
 }
 
@@ -943,12 +945,7 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
     // zero turf is a hand price: saved totals stay zero and never auto-send.
     const zeroTurfLawn = automation.review.includes('zero_turf_verified');
     const quoteRequired = manualQuoteLines.length > 0 || engineInput.homeSizeAboveLimit || zeroTurfLawn;
-    const monthly = quoteRequired ? 0 : Number(estimate?.summary?.recurringMonthlyAfterDiscount || 0);
-    const annual = quoteRequired ? 0 : Number(estimate?.summary?.recurringAnnualAfterDiscount || 0);
-    const oneTimeTotal = quoteRequired ? 0 : (
-      Number(estimate?.summary?.oneTimeTotal || 0) +
-      Number(estimate?.summary?.specialtyTotal || 0)
-    );
+    const { monthly, annual, oneTimeTotal } = provisionalTotalsForEstimate(quoteRequired ? null : estimate);
 
     // Gate ON: an unresolved/defaulted property type PARKS the draft
     // (manual_review_required, never auto-sendable 'generated') — the

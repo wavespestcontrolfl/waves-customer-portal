@@ -7,6 +7,7 @@
  */
 
 const { mapServiceInterestToEstimateServices } = require('./lead-estimate-automation');
+const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-offer');
 
 // Canonical alphanumeric-only keys (lowercased, punctuation/underscores stripped), grouped by checkbox.
 const SERVICE_KEY_GROUPS = Object.freeze([
@@ -99,9 +100,16 @@ function applyServiceSubtypes(key, val, flags) {
     if (mapped && !flags.otLawnType) flags.otLawnType = mapped;
     return;
   }
-  if (key === 'pest' || key === 'pestcontrol') {
+  if (['pest', 'pestcontrol'].includes(key)) {
     const mod = normalizedRoachModifier(val.roachType);
     if (mod) flags.roachModifier = mod;
+    return;
+  }
+  if (['termite', 'termitebait'].includes(key)) {
+    // The form opens on today's plan, so say which plan this draft was priced on. A draft keeps several copies of its
+    // request and the visitor's own has no plan: a stamp on any copy decides, and no stamp at all is the older quarterly one.
+    const { plan } = NEW_TERMITE_BAIT_OFFER;
+    flags.termitePlan = [val.plan, flags.termitePlan].includes(plan) ? plan : 'quarterly';
     return;
   }
   if (key === 'germanroach' || key === 'germanroachinitial') {

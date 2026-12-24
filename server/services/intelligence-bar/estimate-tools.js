@@ -40,6 +40,7 @@ const {
   normalizeProtocolKey,
 } = require('../protocol-reader');
 const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-catalog');
+const { withNewTermiteBaitOffer } = require('../pricing-engine/new-termite-bait-offer');
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
@@ -1447,12 +1448,12 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // guard on the next revision round-trip.
 // compute_estimate builds engine_input from a fixed field list that never carries livingAreaSqFt, so a draft that carries one
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
-// so the two cannot price the same measurements differently.
+// so the two cannot price the same measurements differently. Every draft here is a new quote, so home termite bait with
+// no plan named gets today's plan in the same place; a plan the office asked for by name stays.
 function normalizeAgentEngineInputs(engineInputs) {
-  if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)
-    || !Object.prototype.hasOwnProperty.call(engineInputs, 'livingAreaSqFt')) return engineInputs;
+  if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return rest;
+  return { ...rest, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial }) };
 }
 
 async function resolveAgentActivePlanMembership(accountPricing) {
@@ -1720,7 +1721,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
   const estimatedTurfSf = optionalBoundedNumber(input.estimatedTurfSf, { min: 0, max: 10000000 });
   if (estimatedTurfSf === null) return { error: 'estimatedTurfSf must be 0-10000000 when provided' };
 
-  const engineInput = Object.fromEntries(Object.entries({
+  const engineInput = normalizeAgentEngineInputs(Object.fromEntries(Object.entries({
     homeSqFt,
     lotSqFt,
     lotSizeMeasured,
@@ -1747,7 +1748,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
     yearBuilt: input.yearBuilt,
     pool: input.pool,
     poolCage: input.poolCage,
-  }).filter(([, value]) => value !== undefined));
+  }).filter(([, value]) => value !== undefined)));
 
   let accountPricing = accountPricingFromContext();
   if (input.leadId) {

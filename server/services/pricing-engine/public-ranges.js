@@ -26,6 +26,7 @@
 const constants = require('./constants');
 const sp = require('./service-pricing');
 const { calculatePerimeter } = require('./property-calculator');
+const { NEW_TERMITE_BAIT_OFFER } = require('./new-termite-bait-offer');
 
 // Typical SW Florida residential property, as measured by the estimator's own
 // property lookups: the 10th/25th/50th/75th/90th percentiles of the 1,022
@@ -426,9 +427,9 @@ function buildRows() {
     unit: 'per installation',
     values: sweepValues(
       TYPICAL_FOOTPRINTS,
-      (f) => sp.priceTermiteBait({ footprint: f }, {}),
+      (f) => sp.priceTermiteBait({ footprint: f }, NEW_TERMITE_BAIT_OFFER),
       (r) => (r.quoteRequired ? NaN : r.installation && r.installation.price)),
-    notes: 'Priced by home size; larger, more complex homes or a measured perimeter override price higher.',
+    notes: 'One-time station setup on the yearly plan, added to the first yearly fee; priced by the number of stations the home needs.',
   }));
 
   add('termite_bait_monitoring', () => rangeRow({
@@ -437,9 +438,9 @@ function buildRows() {
     unit: 'per application',
     values: sweepValues(
       TYPICAL_FOOTPRINTS.flatMap((f) => TERMITE_BAIT_PROFILES.map((opts) => ({ f, opts }))),
-      ({ f, opts }) => sp.priceTermiteBait({ footprint: f }, opts),
+      ({ f, opts }) => sp.priceTermiteBait({ footprint: f }, { ...opts, ...NEW_TERMITE_BAIT_OFFER }),
       (r) => (r.quoteRequired ? NaN : r.perApp)),
-    notes: 'Quarterly station-check applications; priced by home size and structural complexity. Counts toward your WaveGuard multi-service tier.',
+    notes: 'The yearly fee, billed once a year, with one full station inspection a year; priced by the number of stations. The first year also has the one-time station setup. Counts toward your WaveGuard multi-service tier.',
   }));
 
   // Station rental publishes only while its purchase gate is on — the

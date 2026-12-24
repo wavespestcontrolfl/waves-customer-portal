@@ -13,6 +13,7 @@
  */
 const db = require('../models/db');
 const { LAWN_TIERS, TREE_SHRUB } = require('./pricing-engine/constants');
+const { NEW_TERMITE_BAIT_OFFER, NEW_TERMITE_BAIT_CADENCE } = require('./pricing-engine/new-termite-bait-offer');
 
 const FAMILY_LABELS = {
   pest_control: 'Pest Control',
@@ -71,11 +72,10 @@ const PUBLIC_QUOTE_REQUESTS = Object.freeze({
   // key flea_package) — the engine's only flea offer since the owner ruling
   // 2026-09-03 ("flea should be two visits"; migration 20260903000060).
   flea_tick: { flea: {} },
-  // Station RENTAL, not purchase (owner ruling 2026-08-29): the website shows
-  // the monthly rental number; no $600+ installation charge. Instant only
-  // while GATE_TERMITE_STATION_RENTAL is on (see instantForRow) — with the
-  // gate off the engine silently prices purchase, which is the wrong number.
-  termite_bait: { termite: { ownership: 'rent' } },
+  // The yearly plan (owner 2026-12-23). The catalog row stays quarterly because
+  // existing customers are scheduled from it, so the cadence check below keeps
+  // this key priced by our team, not instant.
+  termite_bait: { termite: { ...NEW_TERMITE_BAIT_OFFER } },
   rodent_inspection: { rodentInspection: {} },
   // Service-menu phase 2 (2026-09-03): one-time products the engine already
   // prices from the lookup alone. Mosquito prices by treatable lot area;
@@ -138,7 +138,7 @@ const REQUEST_CADENCE = {
   mosquito: { seasonal9: [9, 'seasonal_feb_oct'], monthly12: [12, 'monthly'] },
   treeShrub: { light: [4, 'quarterly'], standard: [6, 'bimonthly'], enhanced: [9, 'every_6_weeks'] },
   rodentBait: [4, 'quarterly'],
-  termite: [4, 'quarterly'],
+  termite: [NEW_TERMITE_BAIT_CADENCE.visitsPerYear, NEW_TERMITE_BAIT_CADENCE.frequency],
 };
 function expectedCadenceForRequest(request) {
   if (!request) return null;
@@ -212,15 +212,11 @@ function mergeKeyedRequestOptions(request, bodyServices) {
   if (out.flea && FLEA_COMPLEXITIES.has(fleaComplexity)) out.flea.fleaComplexity = fleaComplexity;
   return out;
 }
-function termiteRentalGateOn() {
-  return ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_STATION_RENTAL || '').toLowerCase());
-}
 function turfPricingV2GateOn() {
   const { turfPricingV2Live } = require('../config/feature-gates');
   return Boolean(turfPricingV2Live && turfPricingV2Live());
 }
 const INSTANT_KEY_GATES = Object.freeze({
-  termite_bait: termiteRentalGateOn,
   area_addon_fire_ant_yard: turfPricingV2GateOn,
   area_addon_web_sweep: turfPricingV2GateOn,
 });
@@ -256,10 +252,14 @@ function menuItem(row, opts = {}) {
     public_instant_quote: instantForRow(row, opts),
   };
   if (mode === 'recurring') {
+    // A new customer is sold the yearly bait plan, whatever cadence the row schedules existing ones at.
+    const sold = PUBLIC_QUOTE_REQUESTS[row.service_key]?.termite
+      ? { frequency: NEW_TERMITE_BAIT_CADENCE.frequency, visits_per_year: NEW_TERMITE_BAIT_CADENCE.visitsPerYear }
+      : row;
     item.cadence = {
-      key: row.frequency || null,
-      label: CADENCE_LABELS[row.frequency] || null,
-      visits_per_year: row.visits_per_year == null ? null : Number(row.visits_per_year),
+      key: sold.frequency || null,
+      label: CADENCE_LABELS[sold.frequency] || null,
+      visits_per_year: sold.visits_per_year == null ? null : Number(sold.visits_per_year),
     };
   }
   return item;

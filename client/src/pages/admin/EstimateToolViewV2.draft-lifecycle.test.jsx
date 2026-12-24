@@ -246,6 +246,17 @@ describe('automated draft service prefill (null inputs)', () => {
     expect(screen.getByDisplayValue('Lawn Pest (+30%)')).toHaveValue('PEST');
   });
 
+  it.each(['quarterly', 'annual_monitoring'])('a termite bait draft with no saved form opens on the plan it was priced on: %s', async (termitePlan) => {
+    currentSource = {
+      ...structuredClone(source), inputs: null, result: null, engineRequest: null,
+      serviceInterest: 'Termite Bait Stations', draftRequestedServices: { svcTermiteBait: true, termitePlan },
+    };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    const plans = screen.getAllByRole('combobox').filter((el) => [...el.options].some((o) => o.value === 'annual_monitoring'));
+    expect(plans.map((el) => el.value)).toEqual([termitePlan]);
+  });
+
   it('ignores draftRequestedServices when builder inputs were already saved', async () => {
     currentSource = {
       ...structuredClone(source),

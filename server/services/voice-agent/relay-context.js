@@ -1771,8 +1771,8 @@ async function pricingText(input = {}, { practiceLine = false } = {}) {
   } else if (service === 'tree_shrub') {
     engineInput.services.treeShrub = { access: 'easy' };
   } else if (service === 'termite_bait') {
-    // Trelona/basic FORCED for unauthenticated pricing, mirroring public-quote.
-    engineInput.services.termite = { system: 'trelona', monitoringTier: 'basic' };
+    // FORCED for unauthenticated pricing, mirroring public-quote.
+    engineInput.services.termite = { ...require('../pricing-engine/new-termite-bait-offer').NEW_TERMITE_BAIT_OFFER };
   }
 
   const { generateEstimate } = require('../pricing-engine');
@@ -1832,19 +1832,14 @@ async function pricingText(input = {}, { practiceLine = false } = {}) {
         + 'it with another recurring service, or pay for the year up front');
     }
   } else if (service === 'termite_bait') {
-    const install = fmtMoney(line.install && line.install.price);
-    if (install) bits.push(`${install} station installation`);
-    // Residential termite bait monitoring is billed PER APPLICATION, not per
-    // month (owner 2026-07-20, recorded in routes/public-quote.js: residential
-    // termite bait is deliberately NOT in MONTHLY_BILLED_SERVICE_KEYS, and
-    // public-ranges.js publishes `termite_bait_monitoring` with
-    // `unit: 'per application'` / "Quarterly station-check applications").
-    // "$X per month monitoring" quoted a billing unit the customer never pays.
-    if (perApp) {
-      bits.push(`then ${perApp} per application for monitoring`);
-      if (visitsPerYear) bits.push(`${visitsPerYear} applications per year`);
-    } else if (monthly) {
-      bits.push(`then ${monthly} per month monitoring`);
+    // The yearly plan: the first year is the station setup plus the first yearly
+    // fee, and neither is ever said alone (owner 2026-12-23).
+    const setup = Number(line.installation?.price);
+    if (setup > 0 && perApp) {
+      return `Termite bait station pricing for this property size: ${fmtMoney(setup + line.perApp)} the first year `
+        + `(a one-time ${fmtMoney(setup)} station setup plus the first ${perApp} yearly fee), then ${perApp} a year. `
+        + 'That covers one full station inspection a year. '
+        + 'Quote ONLY these numbers, always the first-year price and the yearly price together — never negotiate, discount, or estimate beyond them.';
     }
   } else if (perAppInfo) {
     // The canonical per-application resolution (perApp OR the perVisit that

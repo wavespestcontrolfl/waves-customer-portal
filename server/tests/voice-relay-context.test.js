@@ -1254,26 +1254,19 @@ describe('GATE ON — get_pricing (estimator read path only)', () => {
     expect(new Set(dollars)).toEqual(new Set(['$112', '$99']));
   });
 
-  test('termite_bait forces the trelona/basic program like public-quote and reports install + monitoring', async () => {
+  test('termite_bait asks for the yearly plan and says the first-year and yearly prices together, never the yearly price alone', async () => {
     generateEstimate.mockReturnValue({
-      lineItems: [{ service: 'termite_bait', perApp: 72, monthly: 35, annual: 420, monthlyAfterDiscount: 35, annualAfterDiscount: 420, visitsPerYear: 4, install: { price: 610 }, requiresManualReview: false }],
+      lineItems: [{ service: 'termite_bait', plan: 'annual_monitoring', perApp: 299, monthly: 24.92, annual: 299, annualAfterDiscount: 299, visitsPerYear: 1, installation: { price: 450, kind: 'setup' }, requiresManualReview: false }],
       summary: {},
     });
     const out = await executeTool('get_pricing', { service: 'termite_bait', home_sqft: 2000 }, { customerId: 'c-1111' });
     expect(generateEstimate).toHaveBeenCalledWith(expect.objectContaining({
-      services: { termite: { system: 'trelona', monitoringTier: 'basic' } },
+      services: { termite: { system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' } },
     }));
-    expect(out).toContain('$610 station installation');
-    // ⭐ Residential termite bait monitoring is billed PER APPLICATION, not per
-    // month (owner 2026-07-20 — routes/public-quote.js deliberately keeps
-    // residential termite bait OUT of MONTHLY_BILLED_SERVICE_KEYS, and
-    // public-ranges.js publishes `termite_bait_monitoring` with
-    // `unit: 'per application'`). "$35 per month monitoring" quoted a billing
-    // unit the customer never pays.
-    expect(out).toContain('then $72 per application for monitoring');
-    expect(out).toContain('4 applications per year');
-    expect(out).not.toMatch(/per month/i);
-    expect(out).not.toContain('$420');
+    expect(out).toContain('$749 the first year (a one-time $450 station setup plus the first $299 yearly fee), then $299 a year');
+    expect(out).toContain('one full station inspection a year');
+    expect(out).not.toMatch(/per month|per application|quarterly|pest visit/i);
+    expect(new Set(out.match(/\$[\d.]+/g))).toEqual(new Set(['$749', '$450', '$299']));
   });
 
   // ⭐ COMMERCIAL IS NEVER PRICED AS A HOUSE. The residential fallback used to
