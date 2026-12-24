@@ -132,9 +132,6 @@ const FROZEN_LEGACY_INSERT_SITES_2026_09 = {
     "ensureCallFollowUpVisit :: const [fuRow] = await sp( scheduled_services').insert({",
     "processRecording :: const [created] = await trx( scheduled_services').insert(insertData",
   ],
-  'scripts/import-ical-appointments.js': [
-    "importToDatabase :: const [inserted] = await db( scheduled_services').insert(row",
-  ],
 };
 
 function walk(dir, out = []) {
