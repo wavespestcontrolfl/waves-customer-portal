@@ -323,6 +323,12 @@ describe('a SiteOne email with several invoices in one PDF', () => {
     expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({ auto_action: 'invoice_detected:several_invoices' })]);
   });
 
+  test.each([['names one invoice', '<td>900000001-001</td><td>$10.00</td>'], ['names none', '<p>See attached</p>'], ['is empty', null]])('a body that %s still books no expense', async (_label, body) => {
+    extraction(invoices[0]);
+    await processVendorInvoice({ ...email, body_html: body }, paid);
+    expect(inserted()).toBeUndefined();
+  });
+
   test.each([
     ['one merged invoice', () => extraction(invoices[0])],
     ['a list holding something that is not an invoice', () => extraction({ invoices: [invoices[0], 'x'] })],

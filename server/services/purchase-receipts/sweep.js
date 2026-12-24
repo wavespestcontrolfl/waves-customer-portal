@@ -384,8 +384,14 @@ async function siteOneInvoiceLines(email, { now, since }) {
     const invoice = await oneInvoiceLines(email, number, { now, since });
     if (invoice) found.push(invoice);
   }
+  // An email that says it holds several invoices but names none still gets one bell, keyed by the email itself.
+  if (!siteOne.emailInvoices(email).length && siteOne.isCombinedInvoiceEmail(email)) {
+    found.push({ invoice: { number: null, shipmentKey: email.gmail_id, problem: 'unreadable' }, lines: unreadableLines(email) });
+  }
   return found;
 }
+
+const unreadableLines = (email) => [{ item: { title: email.subject, quantity: 1 }, lineNo: 1, forcedStatus: 'unreadable' }];
 
 // One invoice's lines, or null for none this pass: still being read, already
 // in the physical count (another copy came before the cutoff), or the other
@@ -401,15 +407,15 @@ async function oneInvoiceLines(email, number, { now, since }) {
     .where({ vendor: siteOne.VENDOR, shipment_key: invoice.number }).whereNot({ email_id: email.id }).first('id');
   if (otherCopy) return null;
   if (invoice.problem === 'unreadable') {
-    return { invoice, lines: [{ item: { title: email.subject, quantity: 1 }, lineNo: 1, forcedStatus: 'unreadable' }] };
+    return { invoice, lines: unreadableLines(email) };
   }
   // A zero line (backordered, nothing shipped) has nothing to record — on an
   // invoice that reconciles. On one that doesn't, a 0 may be the misread, so
   // every line is recorded and a stocked one still gets its bell.
-  const lines = invoice.lines.filter((line) => invoice.problem || line.quantity !== 0).map(({ title, quantity, lineNo, uom, itemNumber }) => ({
+  const lines = invoice.lines.filter((line) => invoice.problem || line.quantity !== 0).map(({ title, quantity, lineNo, uom, itemNumber, unitPrice }) => ({
     item: { title, quantity, ...(itemNumber ? { itemNumber } : {}) },
     lineNo,
-    holdAs: siteOneHold(invoice.problem, quantity, uom, title),
+    holdAs: siteOneHold(invoice.problem, { quantity, uom, title, unitPrice }),
     purchaseOrder: invoice.purchaseOrder,
     purchasedOn: invoice.purchasedOn,
     branchName: invoice.branchName ?? null,
@@ -425,8 +431,9 @@ async function oneInvoiceLines(email, number, { now, since }) {
 // pack or count wording at all: the size it states is then that bag's. A
 // "2-Pack 50 LB BAG" sold by the bag could be one bag or two per unit, so it
 // is held like any other unit.
-function siteOneHold(problem, quantity, uom, title) {
-  if (quantity < 0) return 'returned';
+// A credit prints as a negative quantity, or as a positive one at a negative price.
+function siteOneHold(problem, { quantity, uom, title, unitPrice }) {
+  if (quantity < 0 || unitPrice < 0) return 'returned';
   return problem || !countsContainers(uom, title) ? 'unverified' : undefined;
 }
 
@@ -458,10 +465,10 @@ async function processSiteOneInvoices({ floor, since, now, notifyAdmin, totals }
 }
 
 async function recordInvoice(email, { invoice, lines }, { notifyAdmin, totals }) {
-  const receipt = { vendor: siteOne.VENDOR, noun: 'SiteOne invoice', label: `SiteOne invoice ${invoice.number}` };
+  const receipt = { vendor: siteOne.VENDOR, noun: 'SiteOne invoice', label: `SiteOne invoice ${invoice.number || '(number not read)'}` };
   const summary = emptySummary();
   for (const line of lines) {
-    await recordLineOutcome({ ...line, receipt, email, orderNumber: invoice.number, shipmentKey: invoice.number, notifyAdmin, summary });
+    await recordLineOutcome({ ...line, receipt, email, orderNumber: invoice.number, shipmentKey: invoice.number || invoice.shipmentKey, notifyAdmin, summary });
   }
   for (const [bucket, rows] of Object.entries(summary)) totals[bucket].push(...rows.map((row) => ({ ...row, emailId: email.id })));
 }

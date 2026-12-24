@@ -92,7 +92,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { gateEnvValue } = require('../../config/feature-gates');
 const { matchTitleToProduct, matchTitleInCatalog, matchSiteOneItemNumber } = require('./product-matcher');
-const { parsePackSize, parsePackCount } = require('../product-costing');
+const { parsePackSize, parsePackCount, countUnitsCompatible } = require('../product-costing');
 const { convertInventoryQuantity, normalizeInventoryUnit } = require('../inventory-units');
 const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { adjustStock } = require('../inventory-operations');
@@ -282,12 +282,14 @@ function amountPerItem(title, container, aliasMatch) {
 }
 
 // How many pieces one invoiced unit of a counted product is: 1, or null when
-// the title could mean a pack (any number of its own, or pack wording).
+// the title could mean a pack (any number of its own, or pack wording) or the
+// catalog container is one (a box, a case).
 function countPerItem(title, product) {
   if (normalizeInventoryUnit(product.inventory_unit) !== 'each') return null;
   if (PACK_CLAIM_RE.test(title) || PLURAL_CONTAINER_RE.test(title) || /(?<![a-z\d])\d/i.test(title)) return null;
-  const onePiece = parsePackCount(product.container_size)?.count === 1;
-  return onePiece || /\beach\b/i.test(title) ? 1 : null;
+  const pack = parsePackCount(product.container_size);
+  if (!pack || !countUnitsCompatible(pack.unit, 'each')) return null;
+  return pack.count === 1 || /\beach\b/i.test(title) ? 1 : null;
 }
 
 async function matchItem(item, conn, catalog) {

@@ -591,10 +591,29 @@ jest.setTimeout(30000);
           await combinedEmail(split(), { receivedAt: new Date('2026-12-24T11:00:00Z') });
           await runPurchaseReceiptRestockSweep({ notify });
           expect([await stock(), await rows()]).toEqual([0, []]);
+          // Nor is the same email sent again later.
           await combinedEmail(split(), { receivedAt: new Date('2026-12-24T13:00:00Z') });
           await runPurchaseReceiptRestockSweep({ notify });
-          expect(await stock()).toBe(3 * 78);
+          expect([await stock(), await rows()]).toEqual([0, []]);
         } finally { process.env.PURCHASE_RECEIPT_SINCE = since; }
+      });
+
+      test('a combined email whose body names no invoice rings one bell, once', async () => {
+        await combinedEmail(split());
+        await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' }).update({ body_html: '<p>See attached</p>' });
+        await runPurchaseReceiptRestockSweep({ notify });
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status)]).toEqual([0, ['unreadable']]);
+        expect(await mockConn('notifications').where({ recipient_type: 'admin', category: 'inventory' })).toHaveLength(1);
+      });
+
+      test('a credit printed as a positive quantity at a negative price never adds stock', async () => {
+        const credit = invoice(SECOND, [{ ...taurusLine(2), unit_price: -95, total: -190 }]);
+        await combinedEmail({ invoices: [invoice(INVOICE, [taurusLine(1)]), credit] });
+        await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' })
+          .update({ body_html: `<td>${INVOICE}</td><td>$95.00</td><td>${SECOND}</td><td>$-190.00</td>` });
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status)]).toEqual([78, ['logged', 'returned']]);
       });
 
       describe('a title that names no product, by its item number', () => {
@@ -635,6 +654,7 @@ jest.setTimeout(30000);
         test.each([
           ['a title that may mean a pack', {}, {}, { description: 'Example Trap 6/CS Each' }, 'size_mismatch'],
           ['a size that is not the catalog container', { container_size: '16 fl oz', inventory_unit: 'fl_oz' }, {}, { description: 'Example Trap 1 gal. Jug' }, 'size_mismatch'],
+          ['a catalog container that is a box', { container_size: '1 box' }, {}, {}, 'size_mismatch'],
           ['a unit that is not each', {}, {}, { uom: 'CS' }, 'unverified'],
           ['a number saved on a product the title does not name', { name: 'Other Snap Trap' }, {}, {}, 'unmatched'],
           ['a price row nobody approved', {}, { approval_status: 'pending' }, {}, 'unmatched'],

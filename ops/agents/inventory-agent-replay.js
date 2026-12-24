@@ -248,7 +248,7 @@ async function siteOneLines(since) {
       continue;
     }
     for (const { invoice, lines: own } of found) {
-      lines.push(...own.map((line) => ({ vendor: 'siteone', email, orderNumber: invoice.number, shipmentKey: invoice.number, ...line })));
+      lines.push(...own.map((line) => ({ vendor: 'siteone', email, orderNumber: invoice.number, shipmentKey: invoice.number || invoice.shipmentKey, ...line })));
     }
   }
   return { lines, failures };
@@ -392,7 +392,7 @@ function settledRow(state, line, status, text = '') {
 // question was already asked, '--limit reached' past the cap, or a real
 // decideForTitle call against the saved catalog.
 async function agentProposal(conn, line, found, state, { recordEffects = true } = {}) {
-  const siteOneFields = line.vendor === 'siteone' ? await siteOneLineFields(conn, { email_id: line.email.id, line_no: line.lineNo }) : null;
+  const siteOneFields = line.vendor === 'siteone' ? await siteOneLineFields(conn, { email_id: line.email.id, line_no: line.lineNo, order_number: line.orderNumber }) : null;
   const question = JSON.stringify([line.vendor, line.item.title, line.item.quantity, siteOneFields]);
   const earlier = state.decided.get(question);
   if (earlier) return `${earlier} (same as an earlier line)`;
@@ -425,11 +425,11 @@ async function agentProposal(conn, line, found, state, { recordEffects = true } 
 // name or alias shares a word with the title, which is what the candidate
 // list and the duplicate-name check are built from; null when none do.
 // Deliberately broad: a mark only says the answer might differ.
-async function earlierProposalReach(savedCatalog, line, found, proposals) {
+async function earlierProposalReach(savedCatalog, line, found, proposals, conn) {
   const { products, aliases, containerSizes } = proposals;
   if (line.forcedStatus || !(products.length || aliases.length || containerSizes.size)) return null;
   const catalog = catalogWithProposals(savedCatalog, proposals);
-  const after = await classifyItem(line.item, null, catalog);
+  const after = await classifyItem(line.item, conn, catalog);
   if (after.status === 'logged') return 'rules';
   if (after.status !== found.status || (after.productId || null) !== (found.productId || null)) return 'context';
   const titleWords = new Set(normalizeForMatch(line.item.title).split(' ').filter(Boolean));
@@ -489,7 +489,7 @@ async function replayLine(conn, line, state) {
     return settledRow(state, line, disposition.status, disposition.product ? `matched: ${disposition.product.name}` : '');
   }
   state.handedToAgent += 1;
-  const reach = await earlierProposalReach(await loadMatchCatalog(conn), line, found, state.proposals);
+  const reach = await earlierProposalReach(await loadMatchCatalog(conn), line, found, state.proposals, conn);
   // A dependent line's proposal is only the answer when the earlier changes
   // do NOT all survive, so its own change never joins the all-survive view.
   const proposal = await agentProposal(conn, line, found, state, { recordEffects: !reach });
