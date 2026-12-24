@@ -135,18 +135,32 @@ describe('typedFollowupVerdict — the shared override chain', () => {
     expect(window.suggestedDate).toBe('2026-08-20');
   });
 
-  test('sealing visits: traps left in earn the final check a week out; no traps, no follow-up', () => {
-    const verdict = (serviceKey, remaining) => typedFollowupVerdict({
-      scheduledService: VISIT, profile: { serviceKey, followupPolicy: 'none', defaultFollowupDays: null }, findingsType: 'rodent_exclusion',
-      values: remaining ? { remaining_concerns: remaining } : {},
+  describe('sealing visits: traps left in earn one final check a week out', () => {
+    const verdict = (serviceKey, values, { visit = VISIT, findingsType = 'rodent_exclusion' } = {}) => typedFollowupVerdict({
+      scheduledService: visit, profile: { serviceKey, followupPolicy: 'none', defaultFollowupDays: null }, findingsType, values,
     });
-    for (const key of ['rodent_exclusion_only', 'rodent_trapping_exclusion']) {
-      expect(verdict(key, 'Area inaccessible, Trapping still active')).toMatchObject({ required: true, days: 7, reason: 'tech_marked_needed' });
-      expect(verdict(key, 'Area inaccessible').required).toBe(false);
-      expect(verdict(key).required).toBe(false);
-    }
-    // A trap check booked on its own stays billed separately: no included follow-up.
-    expect(verdict('rodent_trapping_followup', 'Trapping still active').required).toBe(false);
+    const LEFT_IN = { remaining_concerns: 'Area inaccessible, Trapping still active' };
+
+    test.each(['rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_trapping_exclusion'])('%s', (key) => {
+      expect(verdict(key, LEFT_IN)).toMatchObject({ required: true, days: 7, reason: 'tech_marked_needed' });
+      expect(verdict(key, { remaining_concerns: 'Area inaccessible' }).required).toBe(false);
+      expect(verdict(key, {}).required).toBe(false);
+    });
+
+    test('the check itself never earns another $0 check, and a trap check sold on its own earns none', () => {
+      expect(verdict('rodent_exclusion_only', LEFT_IN, { visit: { ...VISIT, followup_included: true } }).required).toBe(false);
+      expect(verdict('rodent_exclusion_only', LEFT_IN, { visit: { ...VISIT, followup_source_service_id: 'src-1' } }).required).toBe(false);
+      expect(verdict('rodent_trapping_followup', LEFT_IN).required).toBe(false);
+    });
+
+    test('trapping + exclusion needs no extra tick: traps set and sealing recorded are enough', () => {
+      const setup = { trap_visit_type: 'Initial setup', traps_checked: '4', exclusion_work_completed: 'Sealed entry point' };
+      const on = (values) => verdict('rodent_trapping_exclusion', values, { findingsType: 'rodent_trapping' }).required;
+      expect(on(setup)).toBe(true);
+      expect(on({ ...setup, exclusion_work_completed: '' })).toBe(false);
+      expect(on({ ...setup, traps_checked: '0' })).toBe(false);
+      expect(on({ ...setup, trap_actions: 'Traps reset, All traps removed (final check)' })).toBe(false);
+    });
   });
 
   test("palmetto knockdown: a checklist Yes earns the follow-up the none-policy profile withholds", () => {
