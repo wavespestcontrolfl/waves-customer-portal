@@ -39,7 +39,13 @@ test.each([
   const payload = tripEnd(end);
   await processTrackingEvent({ logId: 7, eventType: 'tripEnd', payload });
   await settle();
-  expect(noteEngineOff.mock.calls).toEqual([[{ tech: TECH, payload, point }]]);
+  expect(noteEngineOff.mock.calls).toEqual([[{ tech: TECH, payload, point, verified: false }]]);
+});
+
+test('whether the event was proved to come from the truck is passed on', async () => {
+  await processTrackingEvent({ logId: 7, eventType: 'tripEnd', payload: tripEnd(END), verified: true });
+  await settle();
+  expect(noteEngineOff.mock.calls[0][0]).toMatchObject({ verified: true });
 });
 
 test('a truck position reaches the left-stop check with the stored status, and is not waited for', async () => {

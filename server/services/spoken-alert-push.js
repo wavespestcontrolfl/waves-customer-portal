@@ -7,7 +7,7 @@
 // `speak`, to the technician's own Waves Admin app under a sign-in that still stands. Never a word of them is logged.
 const db = require('../models/db');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { countLine, fitPush } = require('./spoken-alert-words');
+const { countLine } = require('./spoken-alert-words');
 
 const PREFERENCE_KEY = 'spoken_alert';
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -43,7 +43,7 @@ async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUnt
     expiresAt: new Date(validUntilMs).toISOString(),
     speak: {
       v: 1, id, sentAt: sentAt.getTime(), exp: Math.floor(validUntilMs / 1000), atStop,
-      ...(offAtMs ? { offAt: Math.floor(offAtMs / 1000) } : {}), items: fitPush(sentences),
+      ...(offAtMs ? { offAt: Math.floor(offAtMs / 1000) } : {}), items: sentences,
     },
   };
   const phones = await speakingPhones(technicianId);
@@ -53,17 +53,21 @@ async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUnt
 }
 
 async function saveReceipt(technicianId, { id, outcome, heard, seconds, appStarted }) {
-  const mine = () => db('spoken_alerts').where({ id, technician_id: technicianId }).whereNotNull('sent_at');
-  const row = await mine().first('items', 'sent_at');
-  if (!row) return;
   const said = new Set(Array.isArray(heard) ? heard : []);
   const spoke = outcome === 'spoken' && Number.isFinite(seconds) && seconds >= 0 && seconds <= SPEECH_DELAY_MAX_S;
-  // Two phones can answer for one alert: the one that spoke counts.
-  await mine().whereNot({ outcome: 'spoken' }).update({
-    outcome,
-    heard: JSON.stringify(row.items.map((item) => item.id).filter((itemId) => said.has(itemId))),
-    spoken_at: spoke ? new Date(new Date(row.sent_at).getTime() + seconds * 1000) : null,
-    app_started: typeof appStarted === 'boolean' ? appStarted : null,
+  await db.transaction(async (trx) => {
+    const mine = () => trx('spoken_alerts').where({ id, technician_id: technicianId }).whereNotNull('sent_at');
+    const row = await mine().forUpdate().first('items', 'heard', 'outcome', 'sent_at');
+    if (!row) return;
+    // Two phones can answer for one alert. What either of them said is heard, and the one that spoke counts.
+    (row.heard || []).forEach((itemId) => said.add(itemId));
+    const update = { heard: JSON.stringify(row.items.map((item) => item.id).filter((itemId) => said.has(itemId))) };
+    await mine().update(row.outcome === 'spoken' ? update : {
+      ...update,
+      outcome,
+      spoken_at: spoke ? new Date(new Date(row.sent_at).getTime() + seconds * 1000) : null,
+      app_started: typeof appStarted === 'boolean' ? appStarted : null,
+    });
   });
 }
 

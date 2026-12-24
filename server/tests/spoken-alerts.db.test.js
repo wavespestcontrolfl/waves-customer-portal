@@ -89,12 +89,12 @@ describeDb('spoken alerts dry run', () => {
   async function logTrip(event, seconds, id, receivedSeconds = seconds + 4) {
     const payload = trip(event, seconds, id);
     await trx('bouncie_webhook_log').insert({
-      event_type: event, vehicle_imei: IMEI, payload: JSON.stringify(payload), received_at: at(receivedSeconds), dedupe_key: randomUUID().replace(/-/g, ''),
+      event_type: event, vehicle_imei: IMEI, payload: JSON.stringify(payload), received_at: at(receivedSeconds), webhook_verified: true, dedupe_key: randomUUID().replace(/-/g, ''),
     });
     return payload;
   }
   const rows = () => trx('spoken_alerts').orderBy('created_at');
-  const engineOff = (payload, now = NOW, point = null) => spokenAlerts.noteEngineOff({ tech, payload, point, now });
+  const engineOff = (payload, now = NOW, point = null, verified = true) => spokenAlerts.noteEngineOff({ tech, payload, point, verified, now });
   const missed = (callLogId, now = NOW) => spokenAlerts.noteMissedCall({ callLogId, now });
   // A call nobody answered and its open bell, five minutes later.
   async function addMissedCall(customerId, { seconds = -400, phone = '+12025550101', bell = {} } = {}) {
@@ -440,7 +440,7 @@ describeDb('spoken alerts dry run', () => {
 
   describe('speech on', () => {
     const HOUSE = { lat: 27.4, lng: -82.4 };
-    const NEAR = { lat: 27.4005, lng: -82.4 };
+    const NEAR = { lat: 27.4005, lng: -82.4, position_source: 'last_location', last_location_gap_s: 8 };
     async function addPhone({ data = {}, signedInFor = 3600 } = {}) {
       await trx('technicians').where({ id: tech.id }).update({ role: 'technician', active: true });
       const { auth_token_version: version } = await trx('technicians').where({ id: tech.id }).first('auth_token_version');
@@ -516,6 +516,76 @@ describeDb('spoken alerts dry run', () => {
       await engineOff(await logTrip('trip-end', -5), NOW, { lat: 27.41, lng: -82.4 });
       expect(pushes()).toMatchObject([{ body: '1 text', speak: { atStop: false } }]);
       expect(await rows()).toMatchObject([{ scheduled_service_id: null }]);
+    });
+
+    test('an older position is no stop signal', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addPrefs(customer, { pet_count: 2 });
+      await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await engineOff(await logTrip('trip-end', -5), NOW, { ...NEAR, last_location_gap_s: 31 });
+      expect(pushes()).toMatchObject([{ speak: { atStop: false } }]);
+    });
+
+    test('a truck event nobody proved is written down and never sent', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await trx('bouncie_webhook_log').where({ vehicle_imei: IMEI }).delete();
+      const payload = await logTrip('trip-end', -5);
+      await trx('bouncie_webhook_log').where({ vehicle_imei: IMEI }).update({ webhook_verified: false });
+      await text(await addText(customer, 'The gate is open'));
+      await addText(customer, 'The dog is out');
+      await engineOff(payload, NOW, NEAR, false);
+      expect((await rows()).map((row) => row.outcome)).toEqual(['dry_run', 'dry_run']);
+      expect(apns.send).not.toHaveBeenCalled();
+    });
+
+    test('card, account and sign-in details: the topic is said, the words go nowhere, now or at the next engine off', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await text(await addText(customer, 'To pay, the portal password: bluebird'));
+      await addText(customer, 'My login code is 552211', { seconds: -50 });
+      // One card number in two texts: neither reads as a card alone.
+      await addText(customer, '4111 1111', { seconds: -40 });
+      await addText(customer, '1111 1111', { seconds: -30 });
+      await engineOff(await logTrip('trip-end', -5, 'trip-2'));
+      expect(pushes()).toHaveLength(2);
+      expect(pushes()[0].speak.items).toEqual([{ ids: [expect.any(String)], say: `${SECRET} texted about a bill or a price.` }]);
+      expect(pushes()[1].speak.items).toEqual([{ ids: expect.any(Array), say: `${SECRET} sent 3 texts. Read them on your phone.` }]);
+      expect(withoutIds(JSON.stringify(pushes()))).not.toMatch(/bluebird|552211|4111|1111 1111/);
+    });
+
+    test('a visit on hold does not put its customer on the route', async () => {
+      process.env.GATE_VISIT_HOLD = 'true';
+      try {
+        const held = await addCustomer('+12025550101');
+        await addVisit(held, { held_at: at(-60) });
+        await addVisit(await addCustomer('+12025550102'));
+        await addPhone();
+        await spokenPush.setOn(tech.id, true);
+        await addText(held, 'The gate is open');
+        await engineOff(await logTrip('trip-end', -5));
+        expect(await rows()).toMatchObject([{ outcome: 'nothing_to_say' }]);
+      } finally { delete process.env.GATE_VISIT_HOLD; }
+    });
+
+    test('two phones each heard a part: both parts count, and spoken stays', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const [a, b] = [`text:${await addText(customer, 'The gate is open')}`, `text:${await addText(customer, 'The dog is out', { seconds: -50 })}`];
+      await engineOff(await logTrip('trip-end', -5));
+      const [{ id }] = await rows();
+      await receipt(id, 'spoken', [a]);
+      await receipt(id, 'driving', [b]);
+      expect(await rows()).toMatchObject([{ outcome: 'spoken', heard: [a, b], spoken_at: at(2) }]);
     });
 
     test('no position for the truck: the house notes are said, but the phone asks its own sensor', async () => {

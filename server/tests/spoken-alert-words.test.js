@@ -1,5 +1,5 @@
 // The sentences Waves says in the glasses, and the push that carries them.
-const { composeMessage, fitPush, countLine } = require('../services/spoken-alert-words');
+const { composeMessage, countLine } = require('../services/spoken-alert-words');
 const { buildApnsPayload } = require('../services/apns');
 
 const text = (n, code, body = 'Words', who = 'Jane') => ({ id: `text:SM${n}`, code, customer: who, who, body });
@@ -39,9 +39,25 @@ test('whatever customers send, the push stays under the 4 KB Apple takes', () =>
   for (const sentence of sentences) {
     expect(sentence.say.length).toBeLessThanOrEqual(120);
     expect(sentence.more.length).toBeLessThanOrEqual(600);
+    expect(sentence.more).toMatch(/The rest is on your phone\.$/);
   }
-  const payload = buildApnsPayload({ title: 'Waves', body: countLine(kept), silent: true, speak: { v: 1, items: fitPush(sentences) } });
+  const payload = buildApnsPayload({ title: 'Waves', body: countLine(kept), silent: true, speak: { v: 1, items: sentences } });
   expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(4096);
+});
+
+test('a later text that pressing twice could not read out in full is not in the group, and stays for later when it does not fit', () => {
+  const { sentences } = composeMessage([text(1, 'pet', 'long words '.repeat(50)), text(2, 'time', 'Sorry, come at 3 instead of 2, please and thank you so much for that')]);
+  expect(sentences.map((sentence) => sentence.ids)).toEqual([['text:SM1'], ['text:SM2']]);
+  expect(sentences[1].more).toContain('come at 3 instead of 2');
+});
+
+test('a private text: its topic only, on its own, and its words nowhere', () => {
+  const secret = { id: 'text:SM2', code: 'bill', customer: 'Jane', who: 'Jane', private: true };
+  const { sentences } = composeMessage([text(1, 'none', 'Hello'), secret, { ...secret, id: 'text:SM3', code: 'none' }]);
+  expect(sentences).toEqual([
+    { ids: ['text:SM1'], say: 'Jane texted. Press twice to hear it.', more: 'Jane wrote: Hello' },
+    { ids: ['text:SM2', 'text:SM3'], say: 'Jane sent 2 texts. Read them on your phone.' },
+  ]);
 });
 
 test('a hundred texts from one person: the push stays small, and what did not fit stays unheard', () => {
@@ -51,7 +67,7 @@ test('a hundred texts from one person: the push stays small, and what did not fi
   expect(dropped).toBeGreaterThan(0);
   expect(sentences.flatMap((sentence) => sentence.ids)).toEqual(kept.map((item) => item.id));
   expect(Math.max(...sentences.map((sentence) => sentence.ids.length))).toBe(10);
-  expect(Buffer.byteLength(JSON.stringify(fitPush(sentences)))).toBeLessThanOrEqual(3000);
+  expect(Buffer.byteLength(JSON.stringify(sentences))).toBeLessThanOrEqual(3000);
 });
 
 test('the push: a quiet alert that wakes the app, with counts only where the screen shows them', () => {

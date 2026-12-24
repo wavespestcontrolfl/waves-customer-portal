@@ -33,8 +33,9 @@ const VALID_MS = 90 * 1000;
 // The arrival mark lands a median 12 seconds before the engine goes off. An older arrival is an earlier stop.
 const ARRIVED_THIS_TRIP_MS = 10 * 60 * 1000;
 // Parked at the stop: at 653 of 670 engine offs within 10 minutes of an arrival (60 days) the truck was this close to the
-// house. At the other 17 it had gone on to somewhere else.
+// house. At the other 17 it had gone on to somewhere else. An older position proves nothing (665 of 670 were under 30 s).
 const AT_STOP_M = 250;
+const POSITION_MAX_AGE_S = 30;
 const HOUSE_FACTS_MAX = 3;
 const OFF_ROUTE_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
 // The inbound texts that ring an alert. A picker answer ("1") or an applicant's reply is consumed under another type.
@@ -69,7 +70,10 @@ function isQuietText(row) {
   return !String(row.message_body || '').trim() || isCourtesyOnly(row.message_body, { awaitingAnswer: false });
 }
 
-const textItem = (row) => ({ id: `text:${row.twilio_sid}`, code: topicOf(row.message_body, hasPhotoOf(row)), body: row.message_body });
+// A text with card, account or sign-in details is announced by its topic only: its words never go into a push.
+const textItem = (row, isPrivate) => ({
+  id: `text:${row.twilio_sid}`, code: topicOf(row.message_body, hasPhotoOf(row)), ...(isPrivate ? { private: true } : { body: row.message_body }),
+});
 
 // The later of trip-start and trip-end for this truck, by the event's own time (never later than when it reached us).
 // A tie, or a start with no time of its own, leans to driving. null = unknown.
@@ -79,7 +83,7 @@ async function engineState(imei, now) {
     .whereIn('event_type', ['trip-start', 'tripStart', 'trip-end', 'tripEnd'])
     .where('received_at', '>=', new Date(now.getTime() - ENGINE_STATE_MAX_MS))
     .orderBy('id', 'desc').limit(20)
-    .select('event_type', 'payload', 'received_at');
+    .select('event_type', 'payload', 'received_at', 'webhook_verified');
   let latest = null;
   for (const row of rows) {
     const on = normalizeEventType(row.event_type) === 'trip-start';
@@ -87,15 +91,15 @@ async function engineState(imei, now) {
     const statedMs = Date.parse(String(on ? tripStartTime(row.payload) : tripEndTime(row.payload)));
     if (!on && !Number.isFinite(statedMs)) continue;
     const atMs = Number.isFinite(statedMs) ? Math.min(statedMs, receivedMs) : receivedMs;
-    if (!latest || atMs > latest.atMs || (atMs === latest.atMs && on)) latest = { on, atMs };
+    if (!latest || atMs > latest.atMs || (atMs === latest.atMs && on)) latest = { on, atMs, verified: row.webhook_verified === true };
   }
   return latest && now.getTime() - latest.atMs <= ENGINE_STATE_MAX_MS ? latest : null;
 }
 
-const routeOn = (now) => db('scheduled_services as s').leftJoin('customers as c', 'c.id', 's.customer_id')
+const routeOn = (now) => require('./visit-hold').excludeHeld(db('scheduled_services as s').leftJoin('customers as c', 'c.id', 's.customer_id')
   .where('s.scheduled_date', etDateString(now)).whereNotIn('s.status', OFF_ROUTE_STATUSES)
   // A held slot, or a visit nobody has a customer for yet, would match every text from a number we do not know.
-  .whereNotNull('s.customer_id').whereNull('s.reservation_expires_at')
+  .whereNotNull('s.customer_id').whereNull('s.reservation_expires_at'), 's')
   .select('s.id', 's.visit_id', 's.customer_id', 's.technician_id', 's.status', 's.arrived_at', 'c.first_name', 'c.last_name', 'c.company_name',
     's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
     'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
@@ -133,15 +137,18 @@ async function speakableTexts(now, messageSid = null) {
     .where('s.created_at', '>=', dayStart(now)).where('s.created_at', '<=', now)
     .whereRaw('COALESCE(m.is_read, s.is_read, false) = false')
     .orderBy('s.created_at')
-    .select('s.twilio_sid', 's.customer_id', 's.from_phone', 's.message_body', 's.metadata');
+    .select('s.twilio_sid', 's.customer_id', 's.from_phone', 's.message_body', 's.metadata', 's.message_type', 's.created_at');
   if (messageSid) query.where('s.twilio_sid', messageSid);
-  const rows = (await query).filter((row) => row.twilio_sid && !isQuietText(row));
+  const { hasCardCredentials, isTechnicianHiddenText, numberPieces } = require('./tech-visit-texts');
+  // A text from somebody who pays another person's bill is the office's alone.
+  const rows = (await query).filter((row) => row.twilio_sid && !isQuietText(row) && !isTechnicianHiddenText({ ...row, body: '' }));
+  const pieces = await numberPieces(db, rows.map((row) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
   const unlinked = rows.filter((row) => !row.customer_id && !isStandaloneMessageRow(row)).map((row) => row.from_phone);
   const contacts = unlinked.length
     ? await require('./sms-household-link').resolveSavedHouseholdSmsContactsBatch(db, unlinked) : new Map();
-  return rows.map((row) => {
+  return rows.map((row, i) => {
     const contact = row.customer_id || isStandaloneMessageRow(row) ? null : contacts.get(phoneIdentityKey(row.from_phone));
-    return { item: textItem(row), customerId: row.customer_id || contact?.customerId || null, contact };
+    return { item: textItem(row, pieces[i] || hasCardCredentials(row.message_body)), customerId: row.customer_id || contact?.customerId || null, contact };
   });
 }
 
@@ -211,7 +218,7 @@ const writeRow = (conn, row) => conn('spoken_alerts')
 // A text and an engine off can decide at the same moment. What he already heard is read and the row is written under
 // one lock per technician, so one text is never announced by both. The push goes out after the lock is gone.
 async function writeUnheard({ speech, ...row }, now) {
-  const phones = row.outcome === 'dry_run' ? await speakingPhones(row.technician_id) : [];
+  const phones = speech && row.outcome === 'dry_run' ? await speakingPhones(row.technician_id) : [];
   const message = await db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`spoken-alerts:${row.technician_id}`]);
     const heard = await heardIds(trx, row.technician_id, now, phones.length > 0);
@@ -244,7 +251,7 @@ async function decideNow(entry, route, now) {
   if (engine.on) return null;
   return {
     ...row, items: [named(entry, namesOn(route))], engine_event_at: new Date(engine.atMs), outcome: 'dry_run',
-    speech: { validUntilMs: now.getTime() + VALID_MS, atStop: false },
+    speech: engine.verified ? { validUntilMs: now.getTime() + VALID_MS, atStop: false } : null,
   };
 }
 
@@ -278,7 +285,10 @@ function metersFrom(visit, point) {
   return stop && point?.lat != null ? distanceMeters(point.lat, point.lng, stop.lat, stop.lng) : null;
 }
 
-async function decideParked(tech, { endedMs, point }, now) {
+const isFresh = (point) => point?.position_source === 'trip_end_gps'
+  || (Number.isFinite(point?.last_location_gap_s) && point.last_location_gap_s <= POSITION_MAX_AGE_S);
+
+async function decideParked(tech, { endedMs, point, verified }, now) {
   if (!Number.isFinite(endedMs)) return { outcome: 'no_engine_state' };
   const route = await routeOn(now);
   const mine = route.filter((visit) => visit.technician_id === tech.id);
@@ -291,16 +301,17 @@ async function decideParked(tech, { endedMs, point }, now) {
 
   const items = await parkedItems(mine, current, namesOn(route), now);
   // Seen at that house, the phone may trust the truck for the first seconds. Anywhere else it asks its own sensor.
-  const atStop = Boolean(current) && metersFrom(current, point) !== null;
-  const speech = { validUntilMs: endedMs + VALID_MS, atStop, offAtMs: endedMs };
-  const row = { scheduled_service_id: current?.id || null, items, speech };
+  const atStop = Boolean(current) && isFresh(point) && metersFrom(current, point) !== null;
+  const validUntilMs = endedMs + VALID_MS;
+  const row = { scheduled_service_id: current?.id || null, items, speech: verified ? { validUntilMs, atStop, offAtMs: endedMs } : null };
   if (!items.length) return { ...row, outcome: 'nothing_to_say' };
   // Too late, or he already drove off: these items stay unheard for the next engine off.
   const engine = await engineState(tech.bouncie_imei, now);
   const droveOff = Boolean(engine?.on && engine.atMs >= endedMs);
-  return { ...row, outcome: droveOff || now.getTime() > speech.validUntilMs ? 'expired' : 'dry_run' };
+  return { ...row, outcome: droveOff || now.getTime() > validUntilMs ? 'expired' : 'dry_run' };
 }
 
+// `speech` is null when nobody proved that the event came from the truck: such a decision is written down, never sent.
 // Only the error's code or class is logged: a database error's message can hold the statement and its values.
 async function record(base, now, decide) {
   try {
@@ -324,7 +335,7 @@ async function noteMissedCall({ callLogId, now = new Date() }) {
   await record({ kind: 'call', trigger_ref: callLogId }, now, () => decideCall(callLogId, now));
 }
 
-async function noteEngineOff({ tech, payload, point = null, now = new Date() }) {
+async function noteEngineOff({ tech, payload, point = null, verified = false, now = new Date() }) {
   const endedMs = Date.parse(String(tripEndTime(payload)));
   const endedAt = Number.isFinite(endedMs) ? new Date(endedMs) : null;
   const trip = tripIdentity(payload) || (endedAt && `${tech.id}:${endedAt.toISOString()}`);
@@ -332,7 +343,7 @@ async function noteEngineOff({ tech, payload, point = null, now = new Date() }) 
   await record(
     { kind: 'parked', trigger_ref: trip, technician_id: tech.id, engine_event_at: endedAt },
     now,
-    () => decideParked(tech, { endedMs, point }, now),
+    () => decideParked(tech, { endedMs, point, verified }, now),
   );
 }
 
