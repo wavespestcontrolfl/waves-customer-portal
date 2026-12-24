@@ -79,9 +79,11 @@ async function setHomePerson({ homeId, personId, role, source = 'person', setBy,
     if (source === 'agent') await checkAgentMay(trx, homeId, personId, history);
     const values = {
       customer_id: homeId, person_customer_id: personId, role, source, set_by: setBy, quote,
-      evidence: evidence ? JSON.stringify(evidence) : null, property_id: await sharedProperty(trx, homeId, personId), updated_at: now(trx),
+      evidence: evidence ? JSON.stringify(evidence) : null, updated_at: now(trx),
     };
     const live = history.find((row) => !row.removed_at);
+    // A new role at the same home keeps the address it was tied at, even after the person moved.
+    if (live?.customer_id !== homeId || !live.property_id) values.property_id = await sharedProperty(trx, homeId, personId);
     const [row] = live
       ? await trx('home_people').where({ id: live.id }).update(values).returning('*')
       : await trx('home_people').insert(values).returning('*');
@@ -142,12 +144,13 @@ async function carryAnswer(trx, winnerId, personId, reason) {
  */
 async function endTiesBeforeMerge(trx, winnerId, loserId) {
   const both = [winnerId, loserId];
-  const rows = await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('id').forUpdate();
+  const rows = await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('id').forUpdate()
+    .select('*', trx.raw('updated_at::text AS changed_at'));
   const of = (id) => rows.filter((row) => row.customer_id === id || row.person_customer_id === id);
   const live = (list) => list.filter((row) => !row.removed_at);
   const kept = new Set(live(of(winnerId)).map((row) => other(row, winnerId)));
-  const ended = live(of(loserId)).filter((row) => other(row, loserId) === winnerId || kept.has(other(row, loserId))).map(({ id }) => id);
-  if (ended.length) await trx('home_people').whereIn('id', ended).update({ removed_at: now(trx), removed_by: BY_MERGE, updated_at: now(trx) });
+  const ended = live(of(loserId)).filter((row) => other(row, loserId) === winnerId || kept.has(other(row, loserId))).map(({ id, changed_at }) => ({ id, changed_at }));
+  if (ended.length) await trx('home_people').whereIn('id', ended.map(({ id }) => id)).update({ removed_at: now(trx), removed_by: BY_MERGE, updated_at: now(trx) });
   const tied = new Set(live(of(loserId)).map((row) => other(row, loserId)));
   const answers = [];
   for (const personId of new Set(of(loserId).map((row) => other(row, loserId)))) {
@@ -165,17 +168,18 @@ async function restoreTiesAfterUndo(trx, both, { ended = [], answers = [] } = {}
   await trx('customer_duplicate_dismissals').where({ created_by: BY_MERGE }).where((q) => q.whereIn('customer_id_a', both).orWhereIn('customer_id_b', both)).del();
   const keep = (row) => trx('customer_duplicate_dismissals').insert(row).onConflict(['customer_id_a', 'customer_id_b']).ignore();
   for (const { pair, before } of answers) if (before) await keep({ ...pair, ...before });
-  await trx('home_people').whereIn('id', ended).where({ removed_by: BY_MERGE }).update({ removed_at: null, removed_by: null, updated_at: now(trx) });
+  // With the time it had: no person changed it, and an older merge's undo must not read this one as a change.
+  for (const { id, changed_at } of ended) await trx('home_people').where({ id, removed_by: BY_MERGE }).update({ removed_at: null, removed_by: null, updated_at: changed_at });
   for (const tie of await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both))) {
     const [a, b] = ordered(tie.customer_id, tie.person_customer_id);
     if (!tie.removed_at) await answerNotADuplicate(trx, a, b, BY_MERGE);
     else if (a !== b && tie.removed_by !== BY_MERGE) await keep({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: BY_MERGE });
     const home = tie.property_id && await trx('customer_properties').where({ id: tie.property_id }).first('customer_id');
-    // The row's own time stays: this is no person's change, and an older merge's undo must not read it as one.
+    // The row's own time stays here too.
     if (home && home.customer_id !== tie.customer_id) {
       await trx('home_people').where({ id: tie.id }).update({ property_id: await sharedProperty(trx, tie.customer_id, tie.person_customer_id) });
     }
   }
 }
 
-module.exports = { ROLES, HomePeopleError, setHomePerson, removeHomePerson, listHomePeople, endTiesBeforeMerge, restoreTiesAfterUndo };
+module.exports = { ROLES, ANSWER, HomePeopleError, setHomePerson, removeHomePerson, listHomePeople, endTiesBeforeMerge, restoreTiesAfterUndo };

@@ -26,6 +26,7 @@ const express = require('express');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { ANSWER: HOME_TIE_REASON } = require('../services/home-people');
 const { duplicatesSameAddressLive, duplicatesSameNameLive } = require('../config/feature-gates');
 const {
   findDuplicateGroups, findSameAddressGroups, SAME_ADDRESS_KIND, findSameNameGroups, SAME_NAME_KIND, duplicatePairEligibility, executeMerge, revertMerge, recordLinkedProperty, acquirePairAdjudicationLock,
@@ -736,8 +737,8 @@ router.post('/dismiss', async (req, res) => {
   // reads as an undo suppression — the pair would stay visible and
   // mergeable instead of leaving the queue. Reserved, refused up front.
   const reasonText = reason == null ? '' : String(reason).trim();
-  if (reasonText === UNDO_MERGE_DISMISSAL_REASON) {
-    return res.status(400).json({ error: `"${UNDO_MERGE_DISMISSAL_REASON}" is a reserved system reason — describe why these are different people instead` });
+  if ([UNDO_MERGE_DISMISSAL_REASON, HOME_TIE_REASON].includes(reasonText)) {
+    return res.status(400).json({ error: `"${reasonText}" is a reserved system reason — describe why these are different people instead` });
   }
   try {
     // Under the pair's adjudication lock: a confirmed-card merge of this

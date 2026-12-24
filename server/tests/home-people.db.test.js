@@ -102,6 +102,17 @@ maybeDescribe('people at a home (live Postgres)', () => {
     expect(await listed(a, b)).toBe(false);
   });
 
+  test('a new role keeps the address the tie was made at, after the person moved away', async () => {
+    const at = home(9800 + serial);
+    const ids = { homeId: await customer('Grace', 'Fixture', at), personId: await customer('Pat', 'Tenantfixture', at) };
+    const address_key = `fixture-role-${serial}`;
+    for (const id of Object.values(ids)) await db('customer_properties').insert({ customer_id: id, active: true, address_key, ...at });
+    await tie(ids);
+    await db('customer_properties').where({ customer_id: ids.personId }).update({ active: false });
+    await tie(ids, { role: 'past_resident' });
+    expect(await Home.listHomePeople(ids.homeId)).toEqual([expect.objectContaining({ role: 'past_resident', address: at.address_line1 })]);
+  });
+
   test('two ties for one pair at the same moment leave one', async () => {
     const ids = await family();
     await Promise.all([tie(ids), tie({ homeId: ids.personId, personId: ids.homeId }, { role: 'owner' }), tie(ids, { role: 'household' })]);
@@ -200,6 +211,21 @@ maybeDescribe('people at a home (live Postgres)', () => {
       await dedupe.revertMerge({ journalId: first.journalId, performedBy: 'fixture' });
       expect(await answer(ids.homeId, ids.personId)).toBeUndefined();
       expect((await answer(tiedCopy, ids.personId)).reason).toBe('home_tie');
+    });
+
+    test('two merges on both sides of a tie undo, newest first, though the second had ended it', async () => {
+      const a = await family();
+      const c = await copyOf(a.homeId);
+      const d = await copyOf(a.personId);
+      await tie(a);
+      await tie({ homeId: c, personId: d });
+      await db('notification_prefs').whereIn('customer_id', [a.homeId, a.personId, c, d]).del();
+      const first = await merge(a.homeId, c);
+      const second = await merge(a.personId, d);
+      await dedupe.revertMerge({ journalId: second.journalId, performedBy: 'fixture' });
+      await dedupe.revertMerge({ journalId: first.journalId, performedBy: 'fixture' });
+      expect((await Home.listHomePeople(a.homeId)).map((p) => p.customerId)).toEqual([a.personId]);
+      expect((await Home.listHomePeople(c)).map((p) => p.customerId)).toEqual([d]);
     });
 
     test('undone, a tie made since then no longer shows the restored customer\'s address', async () => {
