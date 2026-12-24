@@ -133,9 +133,9 @@ async function recentTrappingVisits(db, customerId, { date = null, propertyId = 
  * 2026-12-24). An inspection only that found none, and a visit that took them all out, left none.
  * The trap map answers first; this covers a property whose traps were never put on it.
  */
-async function trapsLeftOut(db, svc) {
+async function trapsLeftOut(db, svc, { premiseMatcher } = {}) {
   const { visits } = await recentTrappingVisits(db, svc.customer_id, {
-    date: dateOnlyString(svc.scheduled_date), propertyId: svc.property_id, completedOnly: true, keys: [...new Set([...TRAPPING_VISIT_KEYS, ...SHORT_FORM_KEYS])],
+    date: dateOnlyString(svc.scheduled_date), propertyId: svc.property_id, premiseMatcher, completedOnly: true, keys: [...new Set([...TRAPPING_VISIT_KEYS, ...SHORT_FORM_KEYS])],
   });
   const last = visits.filter((visit) => visit.id !== svc.id).at(-1);
   if (!last) return false;
