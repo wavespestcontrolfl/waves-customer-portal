@@ -1,0 +1,21 @@
+[
+  {
+    "id": "1814c512a64febe7b0b7d75c",
+    "module": "NewsletterPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/NewsletterPage.jsx",
+      "line": 410,
+      "handler": "readEventPages"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/newsletter/events/inbox",
+      "resolution": "literal_or_template"
+    },
+    "baselineFingerprint": "6BVPA0KiIM3_5OH1Ze_t3Z40ryvnSr9fnlbZbYRy9fs",
+    "status": "unmapped",
+    "baselineSource": "7f95d6fa19f4d065483dfe2ef86effb84f3719ad",
+    "relocatedFrom": "92ca3e3303357b8e349d7e48",
+    "relocationReview": "Unchanged Events list GET moved from the EventInboxView callback into the page reader that the list hook calls, so the first page, the pages after it and the re-read after an action share one request. Existing unsupported IB status is preserved; the only new query value is offset, which the route already accepted. No endpoint, permission or write change."
+  }
+]
