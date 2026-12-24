@@ -73,6 +73,19 @@ describe('a saved quote', () => {
     expect(bait(restored.rawEngineResult)).toMatchObject({ stations: 15, installation: { price: installation.price } });
   });
 
+  test('keeps its count and yearly price when another service is added to it', async () => {
+    const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
+    const engineInputs = { homeSqFt: 2500, stories: 1, lotSqFt: 9000, propertyType: 'single_family', services: { termite: { ...PLAN } } };
+    const engineResult = JSON.parse(JSON.stringify(generateEstimate({ ...engineInputs, termitePricingKnobs: { system: 'trelona', stationCost: 24 } })));
+    const line = bait(engineResult);
+    delete line.pricingKnobs.spacingFt;
+    delete line.pricingKnobs.lineAllowanceFt;
+    expect([line.stations, line.installation.price, line.annual]).toEqual([17, 510, 349]);
+    const draft = await buildEstimateServiceRevisionDraft({ id: 'e1', estimate_data: { engineInputs, engineResult } }, 'pest_control');
+    expect(draft.status).toBe('priced');
+    expect(draft.draftEstimateData.result.results.tmBait).toMatchObject({ sta: 17, ti: 510 });
+  });
+
   test('on Advance stays at 10 ft', () => {
     expect(priceTermiteBait({}, { system: 'advance', perimeterLF: 224 }).stations).toBe(23);
     expect(priceTermiteBait({}, { system: 'advance', perimeterLF: 224, knobs: { system: 'advance', stationCost: 13.16 } }).stations).toBe(23);

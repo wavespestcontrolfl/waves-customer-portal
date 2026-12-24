@@ -195,9 +195,11 @@ function addRequestedServiceToInputs(engineInputs, estData, serviceKey, requeste
 function savedServiceKnobReplayOverrides(estData) {
   const knobReplay = require('./estimate-tree-shrub-knob-replay');
   const mistingKnobs = knobReplay.mistingKnobSignalForReplay(estData);
+  const termiteKnobs = knobReplay.termiteKnobSignalForReplay(estData);
   return {
     ...require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estData),
     ...(mistingKnobs ? { mistingPricingKnobs: mistingKnobs } : {}),
+    ...(termiteKnobs ? { termitePricingKnobs: termiteKnobs } : {}),
     ...knobReplay.termiticideReplayOverrides(estData),
     ...knobReplay.pluggingReplayOverrides(estData),
     ...require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estData),
