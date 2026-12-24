@@ -29,7 +29,7 @@ function postsUrl(status, { search, tag, city }, offset) {
   if (tag) url += `&tag=${encodeURIComponent(tag)}`;
   if (city) url += `&city=${encodeURIComponent(city)}`;
   if (search) url += `&search=${encodeURIComponent(search)}`;
-  if (status === "published") url += "&sort=seo_score&order=asc";
+  if (status === "published") url += "&sort=publish_date&order=desc";
   return url;
 }
 
@@ -132,13 +132,13 @@ function PostResults({ loading, error, posts, onRetry, onOpen }) {
   );
 }
 
-export default function PostList({ status, onSelectPost }) {
+// `place` is the search and page, kept by the page that shows this list.
+export default function PostList({ status, onSelectPost, place, onPlace }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [filters, setFilters] = useState(NO_FILTERS);
-  const [offset, setOffset] = useState(0);
+  const { filters = NO_FILTERS, offset = 0 } = place || {};
   const [total, setTotal] = useState(null);
 
   useEffect(() => {
@@ -171,10 +171,7 @@ export default function PostList({ status, onSelectPost }) {
       <PostFilters
         filters={filters}
         // A filter change starts again from the first page.
-        onChange={(next) => {
-          setFilters(next);
-          setOffset(0);
-        }}
+        onChange={(next) => onPlace({ filters: next, offset: 0 })}
         posts={posts}
         statusText={settled && posts.length ? postRangeLabel({ offset, shown: posts.length, total }) : ""}
       />
@@ -185,7 +182,7 @@ export default function PostList({ status, onSelectPost }) {
         onRetry={() => setRetry((value) => value + 1)}
         onOpen={onSelectPost}
       />
-      {settled && <PostPager offset={offset} shown={posts.length} total={total} onPage={setOffset} />}
+      {settled && <PostPager offset={offset} shown={posts.length} total={total} onPage={(next) => onPlace({ filters, offset: next })} />}
     </UiSurface>
   );
 }

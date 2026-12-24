@@ -70,8 +70,6 @@ const post = {
 };
 
 function bodyFor(url, method) {
-  if (url.pathname === "/api/admin/content/blog/analytics")
-    return { byStatus: { published: 4, draft: 1, queued: 2, idea: 3 } };
   if (url.pathname === "/api/admin/content/blog")
     return { posts: [post], counts: {} };
   if (url.pathname === "/api/admin/content/authors")
