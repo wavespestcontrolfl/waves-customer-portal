@@ -63,7 +63,7 @@ test('every existing tool has an explicit valid policy and a concrete executor',
 test('explain_alert rides a question that came from the bell, and a typed one finds it by discovery', () => {
   const scope = { role: 'admin', context: 'estimates' };
   const names = (extra) => registry.initialTools('estimates', { ...scope, ...extra }).map((t) => t.name);
-  expect(names({ aboutAlert: true })).toContain('explain_alert');
+  expect(names({ pageData: { alert_id: 'a1' } })).toContain('explain_alert');
   expect(names({})).not.toContain('explain_alert');
   expect(registry.discover({ query: 'what is this alert' }, scope).definitions[0].name).toBe('explain_alert');
 });
