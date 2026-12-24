@@ -885,3 +885,29 @@ it('shows the last copy of today with its visits, says it is held, and reports a
   forgetLastLists();
   localStorage.removeItem('waves_admin_token');
 });
+
+it('swipes to the next day on a phone, whose list loaded ahead, and asks the server for it again', async () => {
+  forgetLastLists();
+  localStorage.setItem('waves_admin_token', 'fixture');
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'staff-one', role: 'admin' }));
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const asked = [];
+  vi.mocked(adminFetch).mockImplementation(async (url) => {
+    const date = url.match(/^\/admin\/schedule\?date=(.+)/)?.[1];
+    if (!date) return {};
+    asked.push(date);
+    return { date, services: [{ id: date, customerName: `Fixture ${date}`, status: 'confirmed' }], technicians: [] };
+  });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  const visit = await screen.findByRole('button', { name: 'Open mobile Fixture 2026-10-14' });
+  await waitFor(() => expect(asked).toEqual(['2026-10-14', '2026-10-15', '2026-10-13']), { timeout: 3000 });
+  fireEvent.touchStart(visit, { touches: [{ clientX: 300, clientY: 300 }] });
+  fireEvent.touchMove(visit, { touches: [{ clientX: 100, clientY: 300 }] });
+  expect(screen.getByTestId('day-beside')).toHaveTextContent('Mobile visit');
+  fireEvent.touchEnd(visit, { touches: [] });
+  expect(await screen.findByRole('button', { name: 'Open mobile Fixture 2026-10-15' })).toBeVisible();
+  expect(asked.at(3)).toBe('2026-10-15');
+  forgetLastLists();
+  localStorage.removeItem('waves_admin_token');
+});
