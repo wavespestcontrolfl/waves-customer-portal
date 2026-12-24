@@ -1,0 +1,173 @@
+'use strict';
+
+/**
+ * Admin bells that open and clear themselves (owner 2026-12-24: "They have to have a way to trigger that they're
+ * done"). Every five minutes each kind in attention-bell-kinds.js is read again:
+ *   - a record that needs a person now and has no bell rings one;
+ *   - a bell whose record is settled (accepted, sent, paid, restocked, closed out ...) is marked done, with the reason;
+ *   - a record that needs a person again later rings again (admin-alert-episodes.js); one a person marked Done stays done.
+ * Work that was already waiting on the first run, or a burst of more than five, does not ring by name: one bell per
+ * kind counts it. Those record ids are kept in system_settings. A read that fails raises and closes nothing for its kind.
+ *
+ * Kill switch ATTENTION_BELLS=off (feature-gates.js attentionBellsLive). Writes only notifications and its own setting.
+ */
+
+const db = require('../models/db');
+const logger = require('./logger');
+const episodes = require('./admin-alert-episodes');
+const bellPolicy = require('./notification-bell-policy');
+const { composeAdminAlert } = require('./admin-alert-compose');
+const { attentionBellsLive } = require('../config/feature-gates');
+const { KINDS, WORK_THE_LIST } = require('./attention-bell-kinds');
+
+const BACKLOG_KEY = 'attention_bells_backlog';
+const MAX_NEW_BY_NAME = 5;
+
+const idOf = (kind, key) => key.slice(kind.prefix.length);
+const groupKey = (kind) => `attention-group:${kind.prefix.slice(0, -1)}`;
+
+// A name or an address can hold text the alert rules refuse: the bell still rings, dropping the line first, then the name.
+function compose(spec) {
+  const plainWhy = { ...spec, why: 'Open it to see what it is about.' };
+  for (const words of [spec, plainWhy]) {
+    try {
+      return composeAdminAlert(words);
+    } catch (err) {
+      if (err.code !== 'ADMIN_ALERT_RULE') throw err;
+    }
+  }
+  return composeAdminAlert({ ...plainWhy, action: 'something needs you' });
+}
+
+/** Raise one bell on a stable key: quiet while it stands or a person marked it Done, and again after it was settled. */
+function raiseBell(category, key, spec, { metadata, ...opts } = {}) {
+  const alert = compose(spec);
+  return episodes.raiseAdminAlertWithReopen(category, alert.headline, alert.why, {
+    ...opts, bellDefault: true, dedupeKey: key, link: alert.link, metadata: { ...metadata, ...alert.metadata },
+  });
+}
+
+// Owner switched the settings group off: nothing to write, and no silenced-alert record every five minutes.
+const groupIsOn = async (kind) => !bellPolicy.isBellPolicyEnabled()
+  || bellPolicy.bellAllowed({ category: kind.category, options: { bellDefault: true } });
+
+async function readBacklog() {
+  const row = await db('system_settings').where({ key: BACKLOG_KEY }).first('value');
+  return row?.value ? JSON.parse(row.value) : {};
+}
+
+async function writeBacklog(backlog) {
+  const value = JSON.stringify(backlog);
+  await db('system_settings').insert({ key: BACKLOG_KEY, value, category: 'notifications' })
+    .onConflict('key').merge({ value, updated_at: db.fn.now() });
+}
+
+// Why each of these records is done; a record not in the answer still needs a person.
+async function settledReasons(conn, kind, ids, liveIds) {
+  const gone = liveIds ? ids.filter((id) => !liveIds.has(id)) : ids;
+  if (!gone.length) return new Map();
+  return kind.settled ? kind.settled(conn, gone) : new Map(gone.map((id) => [id, kind.done]));
+}
+
+// Closed under the lock a raise takes, on a second read, so an alert raised meanwhile is never closed as old news.
+async function closeSettled(kind, standing, liveIds) {
+  const reasons = await settledReasons(db, kind, standing.map((key) => idOf(kind, key)), liveIds);
+  let closed = 0;
+  for (const id of reasons.keys()) {
+    const key = `${kind.prefix}${id}`;
+    closed += await db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
+      const reason = (await settledReasons(trx, kind, [id], liveIds)).get(id);
+      return reason ? episodes.closeAdminAlertKeys(trx, [key], 'settled', { resolution: reason }) : 0;
+    });
+  }
+  return closed;
+}
+
+// The records another open alert already names (an estimator draft's own bell, a new lead's).
+async function alreadyCovered(kind, items) {
+  if (!kind.coveredBy || !items.length) return new Set();
+  const ref = `COALESCE(metadata->>'${kind.coveredBy}', metadata->'payload'->>'${kind.coveredBy}')`;
+  const rows = await db('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw(`${ref} = ANY(?::text[])`, [items.map(({ id }) => id)])
+    .whereRaw("COALESCE(metadata->>'feed', '') <> 'activity'")
+    .select(db.raw(`${ref} AS id`));
+  return new Set(rows.map((row) => row.id));
+}
+
+// Which records are counted together instead of ringing by name.
+function backlogFor(kind, known, live, unrung) {
+  const liveIds = live.map(({ id }) => id);
+  if (kind.groupOnly) return liveIds;
+  if (!kind.backlog) return [];
+  if (!known) return liveIds;
+  const kept = known.filter((id) => liveIds.includes(id));
+  const fresh = unrung.filter(({ id }) => !kept.includes(id));
+  return fresh.length > MAX_NEW_BY_NAME ? [...kept, ...fresh.map(({ id }) => id)] : kept;
+}
+
+async function syncGroup(kind, count) {
+  if (!kind.group) return;
+  const key = groupKey(kind);
+  if (!count) {
+    await episodes.closeAdminAlertKeys(db, [key], 'settled', { resolution: 'All of them are done' });
+    return;
+  }
+  const { area, action, link } = kind.group;
+  await raiseBell(kind.category, key, {
+    area, action: action(count), why: WORK_THE_LIST, link, severity: 'needs-you', who: 'person',
+    subject: { type: 'check', id: key }, doneWhen: 'list_empty',
+  }, { refreshOnDedupe: true, ringOnRefresh: () => false });
+}
+
+async function reconcileKind(kind, backlog) {
+  const live = kind.load ? await kind.load() : null;
+  const standing = await episodes.openAdminAlertKeys(db, kind.prefix);
+  const result = { raised: 0, closed: await closeSettled(kind, standing, live && new Set(live.map(({ id }) => id))) };
+  if (!live) return result;
+
+  const rung = new Set(standing);
+  const unrung = live.filter(({ id }) => !rung.has(`${kind.prefix}${id}`));
+  const grouped = backlogFor(kind, backlog[kind.prefix], live, unrung);
+  // Saved before anything rings: a run cut short never rings its backlog by name on the next one.
+  if (kind.backlog && JSON.stringify(backlog[kind.prefix]) !== JSON.stringify(grouped)) {
+    backlog[kind.prefix] = grouped;
+    await writeBacklog(backlog);
+  }
+  if (!(await groupIsOn(kind))) return result;
+  await syncGroup(kind, grouped.length);
+  const fresh = unrung.filter(({ id }) => !grouped.includes(id));
+  const covered = await alreadyCovered(kind, fresh);
+  for (const { id, spec, metadata } of fresh.filter((row) => !covered.has(row.id))) {
+    const raised = await raiseBell(kind.category, `${kind.prefix}${id}`, spec, { metadata });
+    if (raised?.rang) result.raised += 1;
+  }
+  return result;
+}
+
+/** One pass over every kind. Never throws: one kind's failure is logged and the others still run. */
+async function runAttentionBells({ kinds = KINDS } = {}) {
+  const totals = { raised: 0, closed: 0, failed: [] };
+  if (!attentionBellsLive()) return totals;
+  let backlog;
+  try {
+    backlog = await readBacklog();
+  } catch (err) {
+    logger.warn(`[attention-bells] backlog not read, nothing done: ${err.code || err.name}`);
+    return { ...totals, failed: ['backlog'] };
+  }
+  for (const kind of kinds) {
+    try {
+      const { raised, closed } = await reconcileKind(kind, backlog);
+      totals.raised += raised;
+      totals.closed += closed;
+    } catch (err) {
+      totals.failed.push(kind.prefix);
+      logger.warn(`[attention-bells] ${kind.prefix} failed: ${err.code || err.name}`);
+    }
+  }
+  if (totals.raised || totals.closed) logger.info(`[attention-bells] raised ${totals.raised}, closed ${totals.closed}`);
+  return totals;
+}
+
+module.exports = { runAttentionBells, raiseBell };

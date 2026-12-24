@@ -19,6 +19,9 @@ hand-written title and body.
   the dashboard Action Inbox (`server/services/dashboard-alerts.js`) and on the page where
   the work happens, and it clears itself at zero. It may ring once when it first appears
   or when a new member joins (`count` / `newCount` / `itemKeys`, ring only on change).
+- **One exception: self-clearing work** (owner 2026-12-24, when the Alerts page was retired: "everything's going to admin
+  notifications", and each must "have a way to trigger that they're done"). A named record that waits for a person rings
+  one bell of its own and closes it when the record is settled. See "Self-clearing bells" in section 4.
 
 Test before you add a bell: can someone do something about this now, is it new, and would
 they miss it if it were only a count on a page? If any answer is no, it is not a bell.
@@ -459,6 +462,36 @@ customer's message by this rule.
    condition it was about has cleared (the emitter's own close, or the relevance sweep) or when
    a person marks it done by hand. A done row keeps a one-line `resolution` of what fixed it,
    and a comeback of the same alert clears the done state and rings again.
+
+### Self-clearing bells (owner 2026-12-24)
+
+`server/services/attention-bell-kinds.js` lists the kinds, `server/services/attention-bells.js` raises and closes them on the
+5-minute estimate tick. One bell per record, dedupeKey `<prefix><record id>`.
+
+| Bell | Opens | Clears itself when |
+|---|---|---|
+| `estimate-viewed:` | first open (the estimate page, at once) | accepted, declined, expired, archived, or now listed as expiring |
+| `estimate-declined:` | the decline (at once) | accepted, sent again or archived |
+| `estimate-expiring:` | the day before it expires | accepted, declined, expired, archived or given more time |
+| `estimate-unsent:` | a draft waits 24 hours | sent, or closed any other way |
+| `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
+| `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
+| `visit-overdue:` | the visit's day passed and it is still open | completed, cancelled or moved |
+| `stock-low:` | at its low mark, or short for the booked visits | restocked |
+| `stock-unit:` | the unit needs review | the unit is set |
+| `may-cancel:` | the latest health score is at risk | the score recovers |
+| `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
+| `customer-duplicate` (counted only) | possible duplicates wait | none are left |
+
+- The viewed, declined, expiring and may-cancel bells also clear once a person calls, texts or emails the customer
+  (`attention_contacted`, `admin-alert-relevance.js`).
+- Done by hand stays done while the same work stands. Work that was settled and comes back rings again.
+- Work already waiting on the first run, or more than five new records of a kind at once, does not ring by name: one bell
+  counts it (`attention-group:<kind>`), changes its number without ringing and clears at zero. Overdue visits and unsent
+  estimates have no such bell; the nightly visit sweep and the morning drafts digest already count them.
+- An unsent estimate or a waiting caller stays quiet while another open alert names the same record.
+- A read that fails raises nothing and closes nothing for its kind. The 3-day fall-off still applies, except to the billing
+  bells, which stay until settled. Kill switch: `ATTENTION_BELLS=off`.
 
 ## 5. Who may act
 

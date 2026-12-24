@@ -3898,14 +3898,6 @@ function proposalPestRecurringOnly(proposal, estimate = {}) {
     && (recurringClasses.includes('pest') || identityIsPest);
 }
 
-function proposalPriceLabel(estimate) {
-  const monthly = Number(estimate?.monthly_total || 0);
-  if (monthly > 0) return `${fmtMoney(monthly)}/mo as proposed`;
-  const oneTime = Number(estimate?.onetime_total || 0);
-  if (oneTime > 0) return `${fmtMoney(oneTime)} one-time as proposed`;
-  return `${fmtMoney(0)}/mo as proposed`;
-}
-
 function roundPositiveMoney(value) {
   const amount = Number(value || 0);
   return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : 0;
@@ -10145,10 +10137,7 @@ async function handleEstimateView(req, res, next) {
         logger.warn(`[estimate-view] linked lead view status update failed: ${e.message}`);
       }
 
-      try {
-        const NotificationService = require('../services/notification-service');
-        await NotificationService.notifyAdmin('estimate', `Estimate viewed: ${estimate.customer_name}`, `${estimate.address || 'no address'} \u2014 ${proposalPriceLabel(estimate)}`, { icon: '\u{1F4CB}', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id } });
-      } catch (e) { logger.error(`[notifications] Estimate viewed notification failed: ${e.message}`); }
+      await require('../services/estimate-event-bells').ringEstimateViewed(estimate);
     }
 
     const linkedAppointment = await withDayOnlyDisplay(await findLinkedUpcomingAppointment(estimate, estData, {
@@ -21020,13 +21009,9 @@ router.put('/:token/decline', acceptDeclineLimiter, async (req, res, next) => {
     }
 
     // Notify admin of declined estimate
-    try {
-      const NotificationService = require('../services/notification-service');
-      const reasonSuffix = customerReason
-        ? ` \u2014 ${customerReason.decline_reason}${customerReason.competitor_name ? ` (${customerReason.competitor_name}${customerReason.competitor_price != null ? ` at $${customerReason.competitor_price}` : ''})` : ''}`
-        : '';
-      await NotificationService.notifyAdmin('estimate', `Estimate declined: ${estimate.customer_name}`, `${estimate.address || 'no address'} \u2014 $${estimate.monthly_total || 0}/mo${reasonSuffix}`, { icon: '\u274C', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id, reason: customerReason?.disposition || null } });
-    } catch (e) { logger.error(`[notifications] Estimate declined notification failed: ${e.message}`); }
+    const rival = customerReason?.competitor_name
+      ? ` (${customerReason.competitor_name}${customerReason.competitor_price != null ? ` at $${customerReason.competitor_price}` : ''})` : '';
+    await require('../services/estimate-event-bells').ringEstimateDeclined(estimate, customerReason && `${customerReason.decline_reason}${rival}`);
 
     res.json({ success: true });
   } catch (err) { next(err); }
@@ -34126,15 +34111,7 @@ router.get('/:token/data', dataLimiter, async (req, res, next) => {
         logger.warn(`[estimate-data] linked lead view status update failed: ${e.message}`);
       }
 
-      try {
-        const NotificationService = require('../services/notification-service');
-        await NotificationService.notifyAdmin(
-          'estimate',
-          `Estimate viewed: ${estimate.customer_name}`,
-          `${estimate.address || 'no address'} — ${proposalPriceLabel(estimate)}`,
-          { icon: '\u{1F4CB}', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id } }
-        );
-      } catch (e) { logger.error(`[notifications] Estimate viewed notification failed: ${e.message}`); }
+      await require('../services/estimate-event-bells').ringEstimateViewed(estimate);
     }
 
     // scrubMapsKeysDeep: last line of defense — no server Maps key in this

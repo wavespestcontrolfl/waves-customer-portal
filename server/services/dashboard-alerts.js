@@ -392,6 +392,34 @@ async function loadCardExpiryExemptions(horizon) {
   return { coveredIds, partiallyCoveredIds, chargeMethodIds };
 }
 
+// Auto Pay cards that expire within `days`: the unrun query (wrapped, or awaiting this would run it). Shared by the
+// count below and the bells of attention-bell-kinds.js.
+async function expiringCardsQuery(days) {
+  const horizon = etDateString(addETDays(new Date(), days));
+  const { coveredIds, partiallyCoveredIds, chargeMethodIds } = await loadCardExpiryExemptions(horizon);
+  let expiringQuery = db('payment_methods')
+    .join('customers', 'customers.id', 'payment_methods.customer_id')
+    .where('customers.active', true)
+    .whereNull('customers.deleted_at')
+    .where('customers.autopay_enabled', true)
+    .where('payment_methods.autopay_enabled', true);
+  if (coveredIds.length) expiringQuery = expiringQuery.whereNotIn('customers.id', coveredIds);
+  if (partiallyCoveredIds.length) {
+    expiringQuery = expiringQuery.where(function partiallyCoveredOnlyChargedMethods() {
+      this.whereNotIn('customers.id', partiallyCoveredIds);
+      if (chargeMethodIds.length) this.orWhereIn('payment_methods.id', chargeMethodIds);
+    });
+  }
+  const query = expiringQuery
+    .whereRaw(
+      "(make_date(payment_methods.exp_year::int, payment_methods.exp_month::int, 1) + INTERVAL '1 month - 1 day')::date "
+        + "BETWEEN (NOW() AT TIME ZONE 'America/New_York')::date "
+        + "AND ((NOW() AT TIME ZONE 'America/New_York')::date + (? * INTERVAL '1 day'))",
+      [days],
+    );
+  return { query };
+}
+
 async function collectCardsExpiringAlert(alerts, failures) {
   // 4. Cards expiring in next 7 days. Tighter than billing-health's
   //    60-day window — this is "act this week or autopay breaks."
@@ -417,30 +445,10 @@ async function collectCardsExpiringAlert(alerts, failures) {
   //    hold's frozen card, not the Auto Pay card it leaves untouched. A
   //    charge whose method could not be resolved counts every card.
   try {
-    const horizon = etDateString(addETDays(new Date(), 7));
-    const { coveredIds, partiallyCoveredIds, chargeMethodIds } = await loadCardExpiryExemptions(horizon);
-    let expiringQuery = db('payment_methods')
-      .join('customers', 'customers.id', 'payment_methods.customer_id')
-      .where('customers.active', true)
-      .whereNull('customers.deleted_at')
-      .where('customers.autopay_enabled', true)
-      .where('payment_methods.autopay_enabled', true);
-    if (coveredIds.length) expiringQuery = expiringQuery.whereNotIn('customers.id', coveredIds);
-    if (partiallyCoveredIds.length) {
-      expiringQuery = expiringQuery.where(function partiallyCoveredOnlyChargedMethods() {
-        this.whereNotIn('customers.id', partiallyCoveredIds);
-        if (chargeMethodIds.length) this.orWhereIn('payment_methods.id', chargeMethodIds);
-      });
-    }
-    const expiring = await expiringQuery
-      .whereRaw(
-        "(make_date(payment_methods.exp_year::int, payment_methods.exp_month::int, 1) + INTERVAL '1 month - 1 day')::date "
-          + "BETWEEN (NOW() AT TIME ZONE 'America/New_York')::date "
-          + "AND ((NOW() AT TIME ZONE 'America/New_York')::date + INTERVAL '7 days')",
-      )
-      // No inner catch: a failed expiry query must reach the outer catch and
-      // land in `failures`, never read as an empty queue.
-      .count('* as count').first();
+    const { query } = await expiringCardsQuery(7);
+    // No inner catch: a failed expiry query must reach the outer catch and
+    // land in `failures`, never read as an empty queue.
+    const expiring = await query.count('* as count').first();
     const count = parseInt(expiring?.count || 0);
     if (count > 0) {
       alerts.push({
@@ -1195,6 +1203,7 @@ module.exports = {
   computeDashboardAlerts,
   computeDashboardAlertsUncached,
   unsentEstimateDraftIds,
+  expiringCardsQuery,
   toNotifications,
   __private: { resetCloseoutCarry: () => { closeoutGapCarry = { date: null, issueCounts: new Map() }; } },
   // Shared with routes/admin-leads.js so the bell's builder-warranty count

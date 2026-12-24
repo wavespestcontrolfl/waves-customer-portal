@@ -10467,3 +10467,10 @@ function finishPestAndBaitLive(env = process.env) {
 }
 // GATE_FINISH_PEST_AND_BAIT reader, on its own line so gate PRs never conflict.
 module.exports.finishPestAndBaitLive = finishPestAndBaitLive;
+
+// ATTENTION_BELLS read at CALL time: ships LIVE, on unless set to exactly 'off', 'false' or '0', so the env is a pure
+// kill switch (owner 2026-12-24). Off = attention-bells.js raises and closes nothing.
+function attentionBellsLive() {
+  return !['off', 'false', '0'].includes(String(process.env.ATTENTION_BELLS ?? '').trim().toLowerCase());
+}
+module.exports.attentionBellsLive = attentionBellsLive;
