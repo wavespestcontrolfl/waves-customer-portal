@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
-import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { HoldUntilFresh, useKeepLastList, usePhoneListReturn, usePhoneListPosition, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { readLastList, warmLastList } from "../../lib/adminReadCache";
+import { isAdminLogin } from "../../lib/adminAuth";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
 // Monochrome V2 of CommunicationsPage. Strict 1:1 on endpoints, payloads,
@@ -449,6 +451,32 @@ function parseCommunicationsHashTab(hashValue, tabs) {
   return tabs.some((item) => item.key === nextTab) ? nextTab : "sms"; // saved links to the old Queue and Needs you land here too
 }
 const SMS_LOG_PAGE_SIZE = 500;
+
+const blockedKeysOf = (numbers) => new Set(numbers.filter((b) => b.blockType !== "silent_voicemail")
+  .map((b) => smsThreadKey(b.number)).filter((key) => key !== "unknown"));
+
+const lastInboxKey = (filter, search) => `messages:${filter}:${search.trim()}`;
+const NO_INBOX = { rows: [], blocked: new Set(), scope: null };
+
+// The texts as last seen. A link to one text or list never starts from them.
+function lastInbox(customer, location, filter, search) {
+  if (customer || location.search || location.hash) return NO_INBOX;
+  return readLastList(lastInboxKey(filter, search)) || NO_INBOX;
+}
+
+// Opening Messages shows All, so its first page loads before the tab is tapped.
+export function warmTab() {
+  const admin = isAdminLogin();
+  return warmLastList(lastInboxKey("all", ""), async () => {
+    const [log, blocked] = await Promise.all([
+      adminFetch(`/admin/communications/log?limit=${SMS_LOG_PAGE_SIZE}&page=1${admin ? "&view=inbox" : ""}`),
+      adminFetch("/admin/communications/blocked-numbers"),
+    ]);
+    const { messages } = unpackInboxPage(log, admin);
+    if (!Array.isArray(messages)) throw new Error("No texts to keep");
+    return { rows: messages, blocked: blockedKeysOf(blocked.numbers || []), scope: null };
+  });
+}
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Short reviewer-facing labels for an Agent Review draft's intended_actions
@@ -1228,14 +1256,18 @@ function canMarkInboxRead({ smsIsTechnicianRole, hasMessages, smsSearch, statusF
     && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered";
 }
 
-function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage }) {
+function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage, last, loading, rows, blocked }) {
+  // Held until the first answer: a failed load leaves the last texts readable, never tappable.
+  const held = last !== NO_INBOX && !smsLoadedScope;
   const ready = inboxReady && smsView === "threads" && smsLoadedScope?.search === smsSearch.trim()
     && smsLoadedScope.statusFilter === statusFilter;
-  const rememberList = usePhoneListPosition(outlet, "communications", place, ready,
+  const list = useMemo(() => ({ rows, blocked, scope: smsLoadedScope }), [rows, blocked, smsLoadedScope]);
+  useKeepLastList(lastInboxKey(statusFilter, smsSearch), list, ready);
+  const rememberList = usePhoneListPosition(outlet, "communications", place, ready || held,
     { statusFilter, search: smsSearch, pages: Math.min(3, smsPage) });
-  const compact = outlet?.phoneLists && !smsSearch.trim();
-  const showInboxBooking = ready && compact && statusFilter === "unanswered";
-  return { rememberList, showInboxBooking, compact };
+  const compact = outlet?.phoneLists && outlet.user.role === "admin" && !smsSearch.trim();
+  const showInboxBooking = (ready || held) && compact && statusFilter === "unanswered";
+  return { rememberList, showInboxBooking, compact, held, updating: held && loading, blank: loading && !held };
 }
 
 // The list may show previews. Only complete threads can enter the reader.
@@ -1368,7 +1400,9 @@ export function SmsTab({
   // A queued text is sent later with no re-check of the sender's route, so a technician login only sends now.
   const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
   const navigate = useNavigate();
-  const [inboxRows, setMessages] = useState([]);
+  const initialStatusFilter = routeNeedsResponse ? "unanswered" : place?.options.statusFilter ?? "all";
+  const [last] = useState(() => lastInbox(customer, location, initialStatusFilter, place?.options.search ?? ""));
+  const [inboxRows, setMessages] = useState(last.rows);
   const messages = useMemo(() => inboxRows.filter((m) => !m.inboxPreview), [inboxRows]);
   const [opening, setOpening] = useState(null);
   const [readyToOpen, setReadyToOpen] = useState(null);
@@ -1513,12 +1547,8 @@ export function SmsTab({
   // keyed like threads (last 10 digits); any other country code keeps its
   // full digits so a foreign block can never hide a NANP thread sharing
   // its suffix (the server enforces the same split).
-  const [blocked, setBlocked] = useState(() => new Set());
-  const blockedFromNumbers = (numbers) => {
-    return new Set(numbers.map(smsThreadKey).filter((key) => key !== "unknown"));
-  };
+  const [blocked, setBlocked] = useState(last.blocked);
   // PR 4 — status filter chips, reply-from lock.
-  const initialStatusFilter = routeNeedsResponse ? "unanswered" : place?.options.statusFilter ?? "all";
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const staffChat = useStaffChatInbox({ active, customer, isAdmin: smsIsAdminRole, hash: location.hash, pile: statusFilter, search: smsSearch });
   const statusFilterRef = useRef(initialStatusFilter);
@@ -1765,7 +1795,7 @@ export function SmsTab({
       if (!options.background) {
         const blockedData = blockedResult.value;
         if (Array.isArray(blockedData?.numbers)) {
-          setBlocked(blockedFromNumbers(blockedData.numbers.filter((b) => b.blockType !== "silent_voicemail").map((b) => b.number)));
+          setBlocked(blockedKeysOf(blockedData.numbers));
         }
       }
       setLoading(false);
@@ -3368,8 +3398,8 @@ export function SmsTab({
     ) : null;
 
   const inboxReady = active && !customer && !loading && !smsLoadError;
-  const { rememberList, showInboxBooking, compact } = useInboxPosition({
-    outlet: smsOutletContext, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage,
+  const { rememberList, showInboxBooking, compact, held, updating, blank } = useInboxPosition({
+    outlet: smsOutletContext, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage, last, loading, rows: inboxRows, blocked,
   });
   useTabReady("communications", inboxReady);
 
@@ -3431,13 +3461,7 @@ export function SmsTab({
       setReadyToOpen(null);
     }} />;
   }
-  if (loading) {
-    return (
-      <PhoneListPreview place={place}>
-        <PhoneListLoading>Loading communications…</PhoneListLoading>
-      </PhoneListPreview>
-    );
-  }
+  if (blank) return <PhoneListLoading>Loading communications…</PhoneListLoading>;
 
   const recipientIdentity = { isAdmin: smsIsAdminRole, toNumber, selectedCustomerId };
   const booking = showInboxBooking && recipientIdentity;
@@ -3973,7 +3997,7 @@ export function SmsTab({
       {chatOpen ? null : smsView === "threads" ? (
         <Card className="phone-inbox-list">
           <ConversationReadError error={listReadError} />
-          <div className="md:max-h-[600px] md:overflow-y-auto">
+          <HoldUntilFresh held={held} noted={waiting > 0}><div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
               <EmptyTextList chat={staffChat} loadError={smsLoadError} />
             ) : (
@@ -3983,10 +4007,9 @@ export function SmsTab({
                 const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                    <InboxSectionStart chat={staffChat} waiting={waiting} index={i} />
+                    <InboxSectionStart chat={staffChat} waiting={waiting} index={i} updating={updating} />
                     <div
-                      data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
-                      data-place-detail={timeAgo(t.lastTimestamp)}
+                      data-place-id={t.messages.at(-1).id}
                       onClick={() => openRow(t)}
                       className={cn(
                         "staff-inbox-row w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
@@ -4027,7 +4050,7 @@ export function SmsTab({
               })
             )}
             <InboxListEnd chat={staffChat} waiting={waiting} count={filteredThreads.length} />
-          </div>{" "}
+          </div></HoldUntilFresh>
           {renderLoadMore("Load older conversations")}
         </Card>
       ) : (
