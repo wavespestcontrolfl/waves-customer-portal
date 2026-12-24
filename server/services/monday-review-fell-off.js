@@ -11,7 +11,7 @@
 //     reopened is open again and a row a person or another closer took over has another done_by: neither is here.
 //   - A customer contact: a bell row in a customer-contact category (admin-alert-routing.js
 //     CUSTOMER_CONTACT_CATEGORIES) or one that declares `contact`/`promise` itself or through its registry type
-//     (admin-alert-send-to-claude.js declaredContact). The money categories never fall off, so none is judged here.
+//     (declaredContact). The money categories never fall off, so none is judged here.
 //   - Not handled. "Handled" is the relevance sweep's own verdict (admin-alert-relevance.js: classify, loadSubjects,
 //     subjectFor, judge), never a second opinion written here. The sweep owns every boundary rule: the ask time a
 //     portal reminder keeps (askedAt), a re-rung bell's latest event, a shared phone, an unknown sender's latest text,
@@ -52,10 +52,21 @@ function parseMeta(metadata) {
   try { const parsed = JSON.parse(metadata); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; }
 }
 
+// A customer contact or a follow-up we owe a customer, as the row or its registry type declares it (docs/admin-notifications.md,
+// "Customer declaration"). A registry event's row stores only its trigger key, so the type's own rule is read too. An
+// unreadable registry adds nothing (the categories still hold).
+function declaredContact(meta) {
+  if (meta.contact === true || meta.promise === true) return true;
+  if (!meta.triggerKey) return false;
+  try {
+    const rule = require('./notification-triggers').TRIGGER_REGISTRY?.[meta.triggerKey]?.rule;
+    return rule?.contact === true || rule?.promise === true;
+  } catch { return false; }
+}
+
 // A customer contact, as the repo already classifies it (see the header).
 function isCustomerContact(row, meta) {
   const { CUSTOMER_CONTACT_CATEGORIES } = require('./admin-alert-routing');
-  const { declaredContact } = require('./admin-alert-send-to-claude');
   return CUSTOMER_CONTACT_CATEGORIES.has(row.category) || declaredContact(meta);
 }
 

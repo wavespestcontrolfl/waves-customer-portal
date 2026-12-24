@@ -518,74 +518,14 @@ service-report failures (each is about one customer's report). A customer-tied a
 fails when a registry rule says `who: 'claude'` and neither list names it. On the owner's Mac, the notif-dispatch
 launcher opens one Claude tab per `broken` queue row.
 
-**Send to Claude from the bell** (owner 2026-11-02: "for the stuff that needs to be fixed ... we need to be able to send
-that back to terminal, open a terminal session, to have Claude fix that"; scope narrowed to "A" below;
-owner 2026-11-03: "this should have been for sending to terminal, and opening a session to
-fix issues we run into, errors, etc, it should be for any issue").
-Every bell row the list below permits carries a **Send to Claude** button, under its text, with an
-optional note (500 characters) and a 10-second Undo. The button shows only on an alert whose words our own code wrote (owner 2026-11-02, "A": a Claude terminal tab can change code, and
-a customer's words had reached alerts with no contact mark, such as a service request typed in the portal). Offered on:
-a system alert (`system`, `inventory`, `llm_cost`, `agents`, `token_alert`) or a Mac ops check digest (`ops_digest` with
-`source` `ops-crons`; the portal's own owner digests can quote customers, such as the unworked-comms digest) that names
-no customer record;
-an alert the code marks Claude's (`who = 'claude'`, severity `broken`, or a registry rule that says who `claude`); and the
-reviewed checks on a customer's records in `CHECK_CLASSES` (`admin-alert-send-to-claude.js`, by dedupe-key class: a visit
-auto-dispatch cannot place, a recurring visit with no slot or window or map location, an accepted plan whose visits do not
-match, prepaid coverage, an unpriced series, a combined booking, a rain move, a lawn visit with no watering instruction, a
-series price guard, an unbilled visit, first-application invoices that disagree). Each class's emitter was read first; a
-new class joins only after the same read. Never offered, whatever else the row says: the customer-contact categories,
-`review`, `internal_admin_alert`, and a row whose metadata or registry rule declares `contact: true` or `promise: true`.
-Everything else stays with the owner. The list route marks each such row `sendToClaude: true` for the admin role
-(`withSendToClaudeFields`). One tap and an optional note (`POST /api/admin/notifications/:id/send-to-claude`, owner login only (ib-access `ibFullAccess`; Codex security review on #7548),
-fenced on the version the bell served like Done) moves the row into Claude's queue: Activity-only, `who = 'claude'`, `claudeQueue` =
-`sent-to-claude`, severity `broken` if it was broken and `needs-you` otherwise, and a `sentToClaude` stamp that holds
-trusted facts only (Codex security reviews): when, who sent it, the alert's `kind` (its trigger key or dedupe-key class),
-the `customerId` and the ids of the records it names, the row's own who and severity, and the admin's own `note` when one
-was typed (cleaned of control and invisible characters; an admin login typed it, and the owner is the only admin). No alert
-text, no customer name and no summary go into the handoff: a customer sets their own name, and receipts, model output and record fields can carry
-any words. The Claude tab reads the alert, its summary and its customer itself, read-only, as data, and names the customer
-in its first line. `needs-me` shows a sent row by its kind only ("Sent to Claude from the bell (kind)"), and gives each
-alert's customer by id only, never by name. While the
-row is open, a refresh of the same alert updates its text but keeps it in Claude's queue (`keepSentToClaude` in
-`admin-alert-routing.js`); a refresh that rings after it was closed brings it back to the bell without the stamp. The
-write takes the alert's dedupe lock, so a refresh in flight can never undo the send. The Undo (`markAdminUnsentFromClaude`)
-takes the same lock and re-checks its fence inside the transaction: open, sent at the stamped time, no `startedAt`. On the owner's Mac, the
-notif-dispatch launcher opens one Claude tab per sent row (its own kind, not counted in the daily tab cap). Its prompt
-gets the stamp's ids only; it never texts, emails or calls a customer,
-never moves money, and closes the row with what fixed it when the fix is live. `needs-me` marks a sent row `sent: true`,
-so the queue tab leaves it to its own tab.
-
-**Send an idea to Claude from the Intelligence Bar box** (owner 2026-11-03: "it should be for any issue, even ones that dont
-have an issue mid day, but ideas"). The owner types or dictates an idea in the Cmd+K / mobile
-box and taps the free **Send to Claude** button beside Ask (no model call; Ask stays the paid path). `POST /api/admin/claude-ideas`
-(`server/services/admin-claude-ideas.js`) writes one row through `notifyAdmin`, not `raiseAdminAlert`: it is not an alert,
-it carries the owner's own words. Shape: category `system`, title `Idea for Claude`, body `An idea from the owner.`, no
-`detail`, link `/admin`, Activity-only (`feed` `activity`, `who` `claude`, `severity` `needs-you`, `claudeQueue`
-`sent-to-claude`), **`ownerOnly: true`**, and a `sentToClaude` stamp with `kind` `owner-idea`, `idea` (the full cleaned idea,
-4,000 characters at most; the words live here and nowhere else), `at`, `by`, `records` (UUID-shaped ids),
-`page.route` (a plain `/admin/...` path or null), `viewedDate`, `pasted` and `was`. The dedupe key is `owner-idea:<16 hex of
-sha1 of the lowercased, whitespace-collapsed idea>`, so the same idea while its row is open answers `duplicate` and writes
-nothing. The 10-second Undo (`POST /api/admin/claude-ideas/:id/cancel`, `markAdminIdeaCancelled`) closes the row as done by the
-admin ("Cancelled by the owner.") under the same dedupe lock unless `sentToClaude.startedAt` is set. An `ownerOnly` row (metadata) is for the owner login alone
-(`ibFullAccess`; Codex security review round 4): the Recently done list (`getAdminDoneNotifications`, `fullAccess`) and the
-Activity feed (`getActivity`, `fullAccess`, focus included) leave it out for any other login, and `PUT /:id/done` and
-`PUT /:id/reopen` answer such a login 404 `not_found`, as for an unknown row. The Mac's `markAdminDone` is not affected. The Mac launcher opens a
-Claude tab that scopes the idea and asks the owner.
-
-**Send a copy to Claude (step 3)** (owner 2026-11-03, decision 1 = A: "customer alerts = a COPY, read-only until approval").
-"Send to Claude" refuses a bell row that is customer contact or whose words our own code did
-not write (`customer_contact`, `not_system_written`). For those rows only, the owner login gets **Send a copy to Claude
-(read-only)** (`sendCopyToClaude: true` on the bell row; `POST /api/admin/notifications/:id/send-copy-to-claude`,
-`server/services/admin-alert-copy-to-claude.js`). The tap writes ONE new row through `notifyAdmin` with title `Copy for Claude`
-and a fixed body, Activity-only, `ownerOnly: true`, `claudeQueue` `sent-to-claude`, dedupe key `claude-copy:<parent id>`, and a
-`sentToClaude` stamp: `kind` `guarded-copy`, `guarded: true`, `parentId`, `parentKind`, `parentCategory`, `records` (UUID-shaped
-ids) and the owner's optional note. No customer word is in the row; the locked Mac tab (launcher v2b, outside this repo)
-reads the parent alert itself, as data. The parent STAYS in the bell, because a reply may be owed. A step 1 row still uses step 1;
-an alert that step 1 can send gets no copy button. The 10-second Undo (`POST /:id/cancel-copy`, on the copy's id)
-closes the copy under the same dedupe lock unless a Mac tab started. The tab writes a plan that comes back as an owner-only
-bell (the bell list, `getAdminNotifications` with `fullAccess`, hides `ownerOnly` rows from every other login, and the alert
-button route refuses them). The owner acts with his own words: step 1 for a system alert, step 2 (Intelligence Bar) for the rest.
-Nothing here sends anything to a customer or makes a model call.
+**Send to Claude was removed** (owner 2026-12-24, "remove this from code collectively", everywhere). The bell's **Send to Claude**
+and **Send a copy to Claude (read-only)** buttons, the Ask box's **Send to Claude** button and the line under a stuck answer are
+gone, with their routes. Nothing in the portal writes a `sent-to-claude` row any more. Rows sent before then keep
+`claudeQueue` `sent-to-claude` and a `sentToClaude` stamp until they are closed, so three guards stay: a refresh of an open
+sent row keeps it in Claude's queue (`keepSentToClaude` in `admin-alert-routing.js`; a ring after it was closed brings it back
+to the bell without the stamp), `needs-me` shows it by its kind only and never by its own words, and an `ownerOnly` row
+(metadata) is served to the owner login alone (`ibFullAccess`): the bell, the Recently done list and the Activity feed leave
+it out for any other login, and Done, Reopen and a row's own button answer such a login 404 `not_found`, as for an unknown row.
 
 ### Bell order and Area chip (owner 2026-11-05)
 
@@ -612,7 +552,6 @@ the other order (a two-part one, from a panel left open across a deploy) restart
 | Customer declaration (owner 2026-10-29, "small" E1): a registry `rule` or a composed spec may declare `contact: true` (a customer reached us) or `promise: true` (a follow-up we owe a customer): only `true`, never both, and only on a `needs-you` type for a person. A declared alert rings whatever the bell policy's later steps say (a site's explicit `bell: false` still wins), and a customer's failed invoice payment (`bill_payment_error`) rings beside `payment_failed` | `bellAllowed` in `server/services/notification-bell-policy.js` (step 1b), fed by `triggerNotification` (the type's rule; its bell write then carries `bell: true`) and `NotificationService.create` (the row's metadata); the shape is checked by `server/tests/admin-alert-catalog-contract.test.js` and `composeAdminAlert` | enforced (requires `GATE_ADMIN_BELL_POLICY`, the policy it changes) |
 | Body over 110 chars moves to `detail`, read from the bell's "Show full text" | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
 | The bell names the customer a row is about (section 2) | `server/services/admin-alert-customer.js`, admin role only | enforced: the customer line always |
-| Send to Claude (section 5): a bell alert our own code wrote (system with no customer, marked Claude's, or a reviewed check class) can be moved to Claude's queue from the bell with an optional note, and un-sent for 10 seconds (`POST /api/admin/notifications/:id/unsend-from-claude`, while no Mac tab has started on it); fenced on the served version and the alert's dedupe lock; a refresh keeps an open sent row in Claude's queue; `needs-me` gives each alert's customer id and marks sent rows | `server/services/admin-alert-send-to-claude.js` behind `POST /api/admin/notifications/:id/send-to-claude` (admin only), `keepSentToClaude` in `server/services/admin-alert-routing.js`, `withCustomers` in `server/services/needs-me.js` | live (no explainer gate); `needs-me` adds customer ids |
 | Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` and `call_back` always; `call_back` is the one kind that leaves its row open) |
 
 Alert sounds (owner 2026-11-03): a Waves Admin iPhone push plays a sound per alert type. The map from
