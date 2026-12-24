@@ -52,7 +52,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/hooks/useGlassesAnswer.js",
-      "line": 27,
+      "line": 48,
       "handler": "useGlassesAnswer"
     },
     "operation": {
@@ -61,14 +61,14 @@
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "Q90LnVpoI8Ag61K8YtZjd-sB2k3skOxwAjg85qgtcxc",
+    "reviewedFingerprint": "eQ2pudMJVACBLmJVFNrz8a_Xtk3JqgKxzscDiQ-OffY",
     "evidence": [
       "client/src/components/admin/GlobalCommandPalette.glasses-answer.test.jsx",
       "server/tests/glasses-pass-db.test.js"
     ],
     "exception": {
       "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
-      "reason": "Finds the owner's newest spoken command, so Ask Waves can open the answer it already gave."
+      "reason": "Finds the spoken command a notification is about, so Ask Waves can open the answer it already gave."
     }
   },
   {
