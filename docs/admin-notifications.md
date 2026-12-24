@@ -672,8 +672,8 @@ One alert instead of several (owner 2026-12-24):
 - **Ad spend:** `ads-spend:<month>` holds every spend problem (the monthly cap, a campaign over its cost limit, a campaign with
   no wins). It rings again only for a problem, or a pause outcome, it did not show yet (`metadata.itemKeys`).
 - **Texts or calls not sending:** the third number that fails within an hour opens one alert (`twilio-outage:<channel>:<time>`)
-  that counts the rest without ringing, until it is marked done or 6 hours pass. A dead number, a landline or an opt-out is not
-  an outage and stays its own alert.
+  that counts the rest without ringing, until it is marked done or 6 hours pass. A dead number, a landline, an opt-out or a
+  call nobody picked up is not an outage and stays its own alert.
 - **A technician's evening:** the open-visits card also says to clock out while the shift runs (`payload.clock_out`), and the
   9 PM clock-out reminder then stays away.
 

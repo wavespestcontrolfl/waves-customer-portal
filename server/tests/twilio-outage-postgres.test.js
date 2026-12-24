@@ -49,6 +49,34 @@ describeDb('one alert per texting outage', () => {
     expect(PushService.sendToAdminUsers).toHaveBeenCalledTimes(4);
   });
 
+  test('failures arriving together share one outage alert, which rings once', async () => {
+    for (const n of [201, 202]) await fail(n);
+    await Promise.all([203, 204, 205, 206].map((n) => fail(n)));
+    const written = await rows();
+    expect(written).toHaveLength(3);
+    expect(written[2].title).toBe('6 texts did not go out');
+    expect(PushService.sendToAdminUsers).toHaveBeenCalledTimes(3);
+  });
+
+  test('one number failing in several ways is not an outage', async () => {
+    for (const errorCode of ['30007', '30008', '30001', '30002']) await fail(201, { errorCode });
+    expect((await rows()).filter((row) => /did not go out/.test(row.title))).toEqual([]);
+  });
+
+  test('people who did not pick up are not an outage', async () => {
+    for (const n of [201, 202, 203, 204]) await fail(n, { channel: 'voice', status: n % 2 ? 'no-answer' : 'busy', errorCode: undefined });
+    await fail(205, { channel: 'voice', errorCode: undefined });
+    expect((await rows()).filter((row) => /did not go out/.test(row.title))).toEqual([]);
+  });
+
+  test('the App Review demo account never counts', async () => {
+    const { outageAlert } = require('../services/twilio-failure-alerts')._test;
+    for (const n of [201, 202, 203]) await fail(n);
+    const failure = { channel: 'sms', direction: 'outbound', status: 'failed', toPhone: '+15555550209' };
+    expect(await outageAlert(failure)).toMatchObject({ payload: { outageCount: 1 } });
+    expect(await outageAlert({ ...failure, customerId: '3274944a-f509-413c-9dee-a8b0cdb16493' })).toBeNull();
+  });
+
   test('dead numbers and calls coming in are not an outage: each alerts by itself', async () => {
     for (const n of [201, 202, 203, 204]) await fail(n, { errorCode: '30005' });
     for (const n of [205, 206, 207]) await fail(n, { channel: 'voice', direction: 'inbound', from: `+15555550${n}`, to: '+15555550100' });

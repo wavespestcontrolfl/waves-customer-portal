@@ -125,7 +125,9 @@ async function emitAlertSafe(fields, opts, label) {
 }
 
 // One open alert a month for everything wrong with ad spend (owner 2026-12-24): the cap, a campaign over its cost limit,
-// a campaign with no wins. It rings again only for a problem, or a pause outcome, it did not already show.
+// a campaign with no wins. It rings again only for a problem, or a pause outcome, it did not show before: each one leaves
+// its own mark on the row, and a refresh keeps the marks already there, so one that comes and goes rings once.
+const shownMark = (key) => `shown:${key}`;
 async function raiseSpendAlert(issues, monthKey, metadata) {
   const [first, ...rest] = issues;
   const spec = rest.length
@@ -134,8 +136,8 @@ async function raiseSpendAlert(issues, monthKey, metadata) {
   const itemKeys = issues.map((i) => i.key);
   await emitAlertSafe({ ...spec, subject: { type: 'check', id: 'ad-spend' }, doneWhen: 'review_ads_spend' }, {
     dedupeKey: `ads-spend:${monthKey}`, refreshOnDedupe: true, bumpOnRefresh: true,
-    ringOnRefresh: (_row, meta) => itemKeys.some((key) => !(meta?.itemKeys || []).includes(key)),
-    metadata: { ...metadata, itemKeys }, ...(rest.length ? { detail: issues.map((i) => i.why).join('\n') } : {}),
+    ringOnRefresh: (_row, meta) => itemKeys.some((key) => !meta?.[shownMark(key)]),
+    metadata: { ...metadata, itemKeys, ...Object.fromEntries(itemKeys.map((key) => [shownMark(key), true])) }, ...(rest.length ? { detail: issues.map((i) => i.why).join('\n') } : {}),
   }, 'spend');
 }
 

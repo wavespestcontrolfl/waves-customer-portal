@@ -279,8 +279,8 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
       }),
     );
     const cpaOpts = mockRaiseAdminAlert.mock.calls.find((c) => c[2]?.dedupeKey?.startsWith('ads-spend:'))[2];
-    expect(cpaOpts.ringOnRefresh({}, { itemKeys: ['cost:c-pest:paused'] })).toBe(true);
-    expect(cpaOpts.ringOnRefresh({}, { itemKeys: ['cost:c-pest:pause_failed'] })).toBe(false);
+    expect(cpaOpts.ringOnRefresh({}, { 'shown:cost:c-pest:paused': true })).toBe(true);
+    expect(cpaOpts.ringOnRefresh({}, { 'shown:cost:c-pest:pause_failed': true })).toBe(false);
   });
 
   test('schedule-error monthly-cap fallback skips non-Search campaigns and fails closed if Google Search check returns null', async () => {

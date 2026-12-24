@@ -230,8 +230,8 @@ describe('notifyPortfolioSpend (real composeAdminAlert validation)', () => {
     expect(title).toBe('Leads — Ad spend: 3 problems');
     expect(body).toBe('Check the monthly cap, a campaign over its cost limit, a campaign with no wins.');
     expect(opts).toMatchObject({ dedupeKey: 'ads-spend:2026-12', detail: expect.stringContaining('Reason no-wins:b.') });
-    expect(opts.ringOnRefresh({}, { itemKeys: ['cap:paused', 'cost:a'] })).toBe(true);
-    expect(opts.ringOnRefresh({}, { itemKeys: ['cap:paused', 'cost:a', 'no-wins:b', 'cost:c'] })).toBe(false);
+    expect(opts.ringOnRefresh({}, { 'shown:cap:paused': true, 'shown:cost:a': true })).toBe(true);
+    expect(opts.ringOnRefresh({}, { 'shown:cap:paused': true, 'shown:cost:a': true, 'shown:no-wins:b': true, 'shown:cost:c': true })).toBe(false);
 
     // 4) 100% cap with pause failure + stale sync alert
     mockNotifyAdmin.mockClear();
@@ -257,8 +257,8 @@ describe('notifyPortfolioSpend (real composeAdminAlert validation)', () => {
       metadata: expect.objectContaining({ itemKeys: ['cap:pause_failed'] }),
     });
     expect(typeof capOpts.ringOnRefresh).toBe('function');
-    expect(capOpts.ringOnRefresh({}, { itemKeys: ['cap:paused'] })).toBe(true);
-    expect(capOpts.ringOnRefresh({}, { itemKeys: ['cap:pause_failed'] })).toBe(false);
+    expect(capOpts.ringOnRefresh({}, { 'shown:cap:paused': true })).toBe(true);
+    expect(capOpts.ringOnRefresh({}, { 'shown:cap:pause_failed': true })).toBe(false);
   });
 });
 

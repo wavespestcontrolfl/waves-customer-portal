@@ -4,6 +4,7 @@ const logger = require('./logger');
 const { triggerNotification } = require('./notification-triggers');
 const { toE164, isLikelyE164, phoneMatchDigits } = require('../utils/phone');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { isInternalTestCustomerId } = require('./internal-test-customers');
 
 const FAILURE_STATUSES = new Set([
   'failed',
@@ -343,33 +344,47 @@ const pendingDispatches = new Map();
 
 // Codes about one phone number (dead, landline, opted out): each needs its own fix and stays its own alert.
 const ONE_NUMBER_CODES = ['21211', '21610', '21614', '30003', '30005', '30006'];
+// The other person's phone was busy or rang out: Twilio did its job.
+const UNANSWERED_STATUSES = ['busy', 'no-answer', 'canceled'];
 const OUTAGE_AFTER = 3;
-const OUTAGE_HOURS = 6;
+const OUTAGE_MS = 6 * 3600e3;
 
-const recentFailures = (hours) => db('notifications').where({ recipient_type: 'admin' })
-  .whereRaw("metadata->>'triggerKey' = 'twilio_failure'").whereRaw("created_at > now() - (? * interval '1 hour')", [hours]);
+const mayBeOutage = ({ channel, direction, status, errorCode, customerId }) => Boolean(channel) && direction === 'outbound'
+  && !ONE_NUMBER_CODES.includes(errorCode) && !UNANSWERED_STATUSES.includes(status) && !isInternalTestCustomerId(customerId);
 
-async function failuresThisHour(channel) {
-  const row = await recentFailures(1).whereRaw("metadata->'payload'->>'channel' = ?", [channel])
-    .whereRaw("metadata->'payload'->>'direction' = 'outbound'")
-    .whereRaw("COALESCE(metadata->'payload'->>'errorCode', '') <> ALL(?::text[])", [ONE_NUMBER_CODES]).count('id as n').first();
+const failureAlerts = () => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'triggerKey' = 'twilio_failure'");
+
+// How many different numbers this hour's failures reached for, this one included.
+async function numbersThisHour(channel, toPhone) {
+  const row = await failureAlerts().whereRaw("created_at > now() - interval '1 hour'")
+    .whereRaw("metadata->'payload'->>'channel' = ? AND metadata->'payload'->>'direction' = 'outbound'", [channel])
+    .whereRaw("COALESCE(metadata->'payload'->>'errorCode', '') <> ALL(?::text[])", [ONE_NUMBER_CODES])
+    .whereRaw("COALESCE(metadata->'payload'->>'status', '') <> ALL(?::text[])", [UNANSWERED_STATUSES])
+    .whereRaw("metadata->'payload'->>'toPhone' IS DISTINCT FROM ?", [toPhone])
+    .first(db.raw("count(DISTINCT metadata->'payload'->>'toPhone') AS n"));
   return Number(row.n) + 1;
 }
 
 // One alert per outage (owner 2026-12-24). The third number we cannot reach within an hour opens it; every later failure
 // adds to its count without ringing, until a person marks it done or 6 hours pass. Null = this failure alerts by itself.
-async function outageAlert({ channel, direction, errorCode, status, link }) {
-  if (direction !== 'outbound' || !channel || ONE_NUMBER_CODES.includes(errorCode)) return null;
+// A new outage is keyed on the one before it, so failures arriving together agree on the key and share one row.
+async function outageAlert(failure) {
+  if (!mayBeOutage(failure)) return null;
+  const { channel, direction, status, link, toPhone } = failure;
   const prefix = `twilio-outage:${channel}:`;
   try {
-    const open = await recentFailures(OUTAGE_HOURS).whereNull('done_at').whereRaw("metadata->>'dedupeKey' LIKE ?", [`${prefix}%`])
-      .orderBy('created_at', 'desc').first('metadata');
-    const failed = open ? 1 : await failuresThisHour(channel);
+    const last = await failureAlerts().whereRaw("metadata->>'dedupeKey' LIKE ?", [`${prefix}%`]).orderBy('created_at', 'desc').first('id', 'done_at', 'created_at', 'metadata');
+    const open = last && !last.done_at && Date.now() - new Date(last.created_at) < OUTAGE_MS;
+    const failed = open ? 1 : await numbersThisHour(channel, toPhone);
     if (!open && failed < OUTAGE_AFTER) return null;
+    let joined = false; // it added to a standing alert, which already rang
     return {
       payload: { channel, direction, status, link, outageCount: failed },
-      options: { dedupeKey: open?.metadata.dedupeKey || `${prefix}${new Date().toISOString()}`, refreshOnDedupe: true, beforePush: () => !open,
-        refreshPayload: (_row, before) => ({ payload: { outageCount: Number(before.outageCount) + 1 }, keepContent: true }) },
+      options: { dedupeKey: open ? last.metadata.dedupeKey : `${prefix}${last?.id || 'first'}`, refreshOnDedupe: true, beforePush: () => !joined,
+        refreshPayload: (_row, before) => {
+          joined = true;
+          return { payload: { outageCount: Number(before.outageCount) + 1 }, keepContent: true };
+        } },
     };
   } catch (err) {
     logger.warn(`[twilio-alerts] outage check failed (alerting by itself): ${err.code || err.name}`);
@@ -753,6 +768,7 @@ module.exports = {
   sanitizeFailureText,
   _test: {
     lookupMatchDigits,
+    outageAlert,
     resolveRemoteParty,
     isServiceReportEmailMessage,
     extractServiceReportRecordId,
