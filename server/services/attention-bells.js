@@ -18,6 +18,7 @@ const episodes = require('./admin-alert-episodes');
 const bellPolicy = require('./notification-bell-policy');
 const { composeAdminAlert } = require('./admin-alert-compose');
 const { attentionBellsLive } = require('../config/feature-gates');
+const { startOfETDay } = require('../utils/datetime-et');
 const { KINDS, WORK_THE_LIST } = require('./attention-bell-kinds');
 
 const BACKLOG_KEY = 'attention_bells_backlog';
@@ -119,6 +120,17 @@ const ringOnNewWork = (kind, ids) => (row, meta) => {
   return ids.some((id) => !counted.has(id)) && (Boolean(row.done_at) || !kind.groupOnly);
 };
 
+// How many more bells this kind may ring today. A ring stamps created_at, a comeback's included. A record left out is
+// still waiting tomorrow, so it rings then.
+async function ringsLeftToday({ dailyLimit }) {
+  if (!dailyLimit) return Infinity;
+  const { count } = await db('notifications').where({ recipient_type: 'admin' }).where('created_at', '>=', startOfETDay())
+    .where((q) => dailyLimit.prefixes.forEach((prefix) => q.orWhereRaw("starts_with(metadata->>'dedupeKey', ?)", [prefix])
+      .orWhereRaw("metadata->>'dedupeKey' = ?", [groupKey({ prefix })])))
+    .count('* as count').first();
+  return Math.max(0, dailyLimit.rings - Number(count));
+}
+
 async function syncGroup(kind, ids) {
   if (!kind.group) return;
   const key = groupKey(kind);
@@ -149,10 +161,11 @@ async function reconcileKind(kind, backlog) {
     await writeBacklog(backlog);
   }
   if (!(await groupIsOn(kind))) return result;
-  await syncGroup(kind, grouped);
+  // Out of rings, a counted bell may still close; a new or bigger count waits for tomorrow.
+  if (!grouped.length || await ringsLeftToday(kind)) await syncGroup(kind, grouped);
   const fresh = unrung.filter(({ id }) => !grouped.includes(id));
   const covered = await alreadyCovered(kind, fresh);
-  for (const { id, spec, metadata } of fresh.filter((row) => !covered.has(row.id))) {
+  for (const { id, spec, metadata } of fresh.filter((row) => !covered.has(row.id)).slice(0, await ringsLeftToday(kind))) {
     const raised = await raiseBell(kind.category, `${kind.prefix}${id}`, spec, { metadata });
     if (raised?.rang) result.raised += 1;
   }

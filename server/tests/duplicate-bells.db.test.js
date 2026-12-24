@@ -1,0 +1,243 @@
+/**
+ * The "entered twice" bells (duplicate-bell-kinds.js) against live Postgres: a new pair rings once by name, each answer a
+ * person can give closes it for good, and a read that fails changes nothing. Made-up records; every row is deleted after.
+ */
+const SKIP = !process.env.DATABASE_URL;
+const maybeDescribe = SKIP ? describe.skip : describe;
+
+const { etDateString, addETDays } = require('../utils/datetime-et');
+
+const BACKLOG_KEY = 'attention_bells_backlog';
+const GATES = ['GATE_DUPLICATES_SAME_ADDRESS', 'GATE_DUPLICATES_SAME_NAME'];
+
+maybeDescribe('bells for something entered twice (live Postgres)', () => {
+  let db;
+  let runAttentionBells;
+  let DUPLICATE_KINDS;
+  let savedBacklog;
+  let serial = 0;
+  const savedGates = {};
+  const made = [];
+
+  const insert = async (table, row) => {
+    const [saved] = await db(table).insert(row).returning('*');
+    made.unshift([table, saved.id]);
+    return saved;
+  };
+  const change = (table, row, patch) => db(table).where({ id: row.id }).update(patch);
+  const kindOf = (prefix) => DUPLICATE_KINDS.find((entry) => entry.prefix === prefix);
+  // The real kind over this suite's records only.
+  const ours = (kind) => ({
+    ...kind,
+    load: async () => (await kind.load()).filter(({ id }) => id.split(':').every((part) => made.some(([, madeId]) => madeId === part))),
+  });
+  const run = (...prefixes) => runAttentionBells({ kinds: prefixes.map((prefix) => ours(kindOf(prefix))) });
+  const keyFor = (prefix, a, b) => `${prefix}${a.id}:${b.id}`;
+  const pairKey = (a, b) => `customer-duplicate:${[a.id, b.id].sort().join(':')}`;
+  const bell = (key) => db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [key]).orderBy('created_at', 'desc').first();
+  const customer = (first, last, patch = {}) => {
+    serial += 1;
+    return insert('customers', { first_name: first, last_name: last, phone: `+1555555${7400 + serial}`, active: true, pipeline_stage: 'active_customer', ...patch });
+  };
+  const home = (number) => ({ address_line1: `${number} Example Fixture Way`, city: 'Bradenton', state: 'FL', zip: '34202' });
+  const setBacklog = (value) => db('system_settings').insert({ key: BACKLOG_KEY, value: JSON.stringify(value) }).onConflict('key').merge(['value']);
+  const notDuplicates = (a, b, reason = null) => {
+    const [first, second] = [a.id, b.id].sort();
+    return insert('customer_duplicate_dismissals', { customer_id_a: first, customer_id_b: second, reason, created_by: 'fixture' });
+  };
+
+  beforeAll(async () => {
+    GATES.forEach((gate) => { savedGates[gate] = process.env[gate]; process.env[gate] = 'true'; });
+    db = require('../models/db');
+    ({ runAttentionBells } = require('../services/attention-bells'));
+    ({ DUPLICATE_KINDS } = require('../services/duplicate-bell-kinds'));
+    savedBacklog = await db('system_settings').where({ key: BACKLOG_KEY }).first();
+  });
+  const clearBells = async () => {
+    const ids = made.map(([, id]) => String(id));
+    await db('notifications').whereRaw("split_part(metadata->>'dedupeKey', ':', 2) = ANY(?::text[])", [ids]).del();
+    await db('notifications').whereRaw("starts_with(metadata->>'dedupeKey', 'attention-group:')").del();
+  };
+  // Every kind already had its first run, with nothing waiting.
+  beforeEach(async () => { await clearBells(); await setBacklog(Object.fromEntries(DUPLICATE_KINDS.map(({ prefix }) => [prefix, []]))); });
+  afterAll(async () => {
+    await clearBells();
+    for (const [table, id] of made) await db(table).where({ id }).del();
+    await db('system_settings').where({ key: BACKLOG_KEY }).del();
+    if (savedBacklog) await db('system_settings').insert(savedBacklog);
+    GATES.forEach((gate) => { if (savedGates[gate] === undefined) delete process.env[gate]; else process.env[gate] = savedGates[gate]; });
+    await db.destroy();
+  });
+
+  describe('customers', () => {
+    test('two names at one address ring once, by name; "not a duplicate" closes it and it never comes back', async () => {
+      const lee = await customer('Lee', 'Sample', home(9101));
+      const kim = await customer('Kim', 'Demo', home(9101));
+      await run('customer-duplicate:');
+      const opened = await bell(pairKey(lee, kim));
+      expect(opened).toMatchObject({ category: 'customer', body: 'Same address, different phone numbers.', link: '/admin/customers/duplicates', done_at: null });
+      expect(opened.title).toMatch(/^Customers — (Lee Sample and Kim Demo|Kim Demo and Lee Sample) may be one customer$/);
+      expect((await run('customer-duplicate:')).raised).toBe(0);
+
+      await notDuplicates(kim, lee);
+      await run('customer-duplicate:');
+      expect(await bell(pairKey(lee, kim))).toMatchObject({ id: opened.id, resolution: 'Merged, or marked as not a duplicate' });
+      expect((await run('customer-duplicate:')).raised).toBe(0);
+      expect((await bell(pairKey(lee, kim))).done_at).not.toBeNull();
+    });
+
+    test('one name at two addresses rings, and a merge closes it', async () => {
+      const kept = await customer('Robin', 'Twicefixture', home(9111));
+      const copy = await customer('Robin', 'Twicefixture', home(9222));
+      await run('customer-duplicate:');
+      expect(await bell(pairKey(kept, copy))).toMatchObject({
+        title: 'Customers — Robin Twicefixture may be in twice', body: 'Same name, but the phone and address are different.', done_at: null,
+      });
+      await change('customers', copy, { active: false, deleted_at: new Date() });
+      await run('customer-duplicate:');
+      expect(await bell(pairKey(kept, copy))).toMatchObject({ resolution: 'Merged, or marked as not a duplicate' });
+    });
+
+    test('two records with a Stripe profile each: the alert says they cannot be merged yet', async () => {
+      const [a, b] = [await customer('Paid', 'Twicefixture', { ...home(9121), stripe_customer_id: 'cus_fixture_a' }), await customer('Paid', 'Twicefixture', { ...home(9121), stripe_customer_id: 'cus_fixture_b' })];
+      await run('customer-duplicate:');
+      expect((await bell(pairKey(a, b))).body).toBe('Both have a Stripe profile, so they cannot be merged until one is removed in Stripe.');
+    });
+
+    test('a merge a person undid stays on the page and does not ring', async () => {
+      const kept = await customer('Undone', 'Fixture', home(9131));
+      const copy = await customer('Undone', 'Fixture', home(9131));
+      await notDuplicates(kept, copy, require('../services/customer-dedupe').UNDO_MERGE_DISMISSAL_REASON);
+      expect((await run('customer-duplicate:')).raised).toBe(0);
+      const listed = (await require('../services/duplicate-pairs').customerDuplicatePairs(db)).map(({ id }) => id);
+      expect(listed).toContain([kept.id, copy.id].sort().join(':'));
+    });
+
+    test('the pairs already waiting on the first run are one counted bell', async () => {
+      await db('system_settings').where({ key: BACKLOG_KEY }).del();
+      const [a, b] = [await customer('Old', 'Pilefixture', home(9141)), await customer('Old', 'Pilefixture', home(9141))];
+      await run('customer-duplicate:');
+      expect(await bell(pairKey(a, b))).toBeUndefined();
+      expect((await bell('attention-group:customer-duplicate')).title).toMatch(/^Customers — \d+ possible duplicates? to review$/);
+    });
+
+    test.each([
+      ['the "not a duplicate" answers', 'customer_duplicate_dismissals'],
+      ['the saved addresses', 'customer_properties'],
+    ])('a failed read of %s closes nothing and rings nothing', async (_name, table) => {
+      const [a, b] = [await customer('Failed', 'Readfixture', home(9151)), await customer('Failed', 'Readfixture', home(9151))];
+      await run('customer-duplicate:');
+      await change('customers', b, { active: false });
+      await db.raw('ALTER TABLE ?? RENAME TO ??', [table, `${table}_away`]);
+      try {
+        expect((await run('customer-duplicate:')).failed).toEqual(['customer-duplicate:']);
+      } finally {
+        await db.raw('ALTER TABLE ?? RENAME TO ??', [`${table}_away`, table]);
+      }
+      expect((await bell(pairKey(a, b))).done_at).toBeNull();
+      await run('customer-duplicate:');
+      expect((await bell(pairKey(a, b))).done_at).not.toBeNull();
+    });
+
+    test('a list whose switch is off names no pair', async () => {
+      const [a, b] = [await customer('Gate', 'Offfixture', home(9161)), await customer('Gate', 'Offfixture', home(9161))];
+      process.env.GATE_DUPLICATES_SAME_ADDRESS = 'false';
+      try { await run('customer-duplicate:'); } finally { process.env.GATE_DUPLICATES_SAME_ADDRESS = 'true'; }
+      expect(await bell(pairKey(a, b))).toBeUndefined();
+    });
+  });
+
+  test('two spellings of one neighborhood ring once and close on "not the same"', async () => {
+    const place = (name) => insert('neighborhoods', { name, county: 'manatee', active: true });
+    const [one, two] = [await place('Quokka Fixture Phase 1'), await place('Quokka Fixture Phase 2')];
+    const key = `neighborhood-duplicate:${[one.id, two.id].sort().join(':')}`;
+    await run('neighborhood-duplicate:');
+    expect(await bell(key)).toMatchObject({ title: expect.stringMatching(/^Customers — Quokka Fixture Phase \d/), link: '/admin/dispatch?tab=gate-codes', done_at: null });
+    await require('../services/neighborhood-merge').dismissSuggestion(db, { sourceId: two.id, targetId: one.id });
+    await run('neighborhood-duplicate:');
+    expect(await bell(key)).toMatchObject({ resolution: 'Merged, or marked as different places' });
+    await db('neighborhood_merge_dismissals').where({ source_id: two.id }).del();
+  });
+
+  describe('visits, bills, homes and codes', () => {
+    let person;
+    const far = () => etDateString(addETDays(new Date(), 30));
+    const visit = (patch = {}) => insert('scheduled_services', { customer_id: person.id, scheduled_date: far(), service_type: 'Fixture Pest Control', status: 'confirmed', ...patch });
+    const bill = (visitRow, patch = {}) => {
+      serial += 1;
+      const number = `FIXTURE-DUP-${Date.now()}-${serial}`;
+      return insert('invoices', { customer_id: person.id, scheduled_service_id: visitRow.id, invoice_number: number, token: number, status: 'sent', total: 120, ...patch });
+    };
+    const code = (patch = {}) => insert('customer_access_codes', {
+      customer_id: person.id, kind: 'door', code: '4 5 6 7', life: 'standing', status: 'active', source_type: 'staff', value_hash: `fixture-${serial += 1}`, ...patch,
+    });
+    beforeAll(async () => { person = await customer('Pat', 'Repeatfixture'); });
+
+    test('a visit with two live bills rings; a draft or a void one does not; voiding the extra closes it', async () => {
+      const row = await visit();
+      const first = await bill(row, { created_at: addETDays(new Date(), -1) });
+      await bill(row, { status: 'void' });
+      await bill(row, { status: 'draft' });
+      expect((await run('visit-billed-twice:')).raised).toBe(0);
+      const extra = await bill(row, { total: 95.5 });
+      await run('visit-billed-twice:');
+      const key = keyFor('visit-billed-twice:', first, extra);
+      expect(await bell(key)).toMatchObject({ category: 'billing', body: 'One visit has two bills, $120.00 and $95.50.', link: `/admin/invoices?invoice=${extra.id}`, done_at: null });
+      await change('invoices', extra, { status: 'void' });
+      await run('visit-billed-twice:');
+      expect(await bell(key)).toMatchObject({ resolution: 'Only one bill is left for the visit' });
+    });
+
+    test('the same service booked twice in one day rings; another service, or a day the morning email covers, does not', async () => {
+      const first = await visit({ created_at: addETDays(new Date(), -1), service_type: 'Fixture Lawn' });
+      await visit({ service_type: 'Fixture Termite' });
+      const soon = etDateString(addETDays(new Date(), 3));
+      await visit({ scheduled_date: soon, service_type: 'Fixture Soon' });
+      await visit({ scheduled_date: soon, service_type: 'Fixture Soon' });
+      expect((await run('visit-booked-twice:')).raised).toBe(0);
+      const again = await visit({ service_type: 'fixture lawn' });
+      await run('visit-booked-twice:');
+      const key = keyFor('visit-booked-twice:', first, again);
+      const opened = await bell(key);
+      expect(opened).toMatchObject({ category: 'schedule', link: `/admin/schedule?date=${far()}&appointment=${again.id}`, done_at: null });
+      expect(opened.title).toMatch(/^Schedule — Pat Repeatfixture may be booked twice/);
+      await change('scheduled_services', again, { status: 'cancelled' });
+      await run('visit-booked-twice:');
+      expect((await bell(key)).done_at).not.toBeNull();
+    });
+
+    test('one code saved twice rings without showing it; two different codes never do', async () => {
+      const first = await code({ created_at: addETDays(new Date(), -1) });
+      await code({ code: '9999' });
+      expect((await run('code-saved-twice:')).raised).toBe(0);
+      const again = await code({ code: '4567' });
+      await run('code-saved-twice:');
+      const key = keyFor('code-saved-twice:', first, again);
+      const opened = await bell(key);
+      expect(opened).toMatchObject({ title: "Customers — Pat Repeatfixture's access code is saved twice", done_at: null });
+      expect(JSON.stringify([opened.title, opened.body, opened.link])).not.toMatch(/4 5 6 7|4567/);
+      await change('customer_access_codes', again, { status: 'retired' });
+      await run('code-saved-twice:');
+      expect(await bell(key)).toMatchObject({ resolution: 'The code is saved once' });
+    });
+
+    test('no more than ten of these ring in one day, over all kinds; the rest ring the next day', async () => {
+      const count = async () => Number((await db('notifications').whereRaw("metadata->>'dedupeKey' ~ '^(code-saved-twice|visit-booked-twice):'").count('* as n').first()).n);
+      const five = (make) => Promise.all(Array.from({ length: 5 }, (_, i) => make(i)));
+      const codes = (from) => five(async (i) => { await code({ code: `cap-${from}-${i}` }); await code({ code: `cap-${from}-${i}` }); });
+      await codes('a');
+      await run('code-saved-twice:', 'visit-booked-twice:');
+      await five(async (i) => { await visit({ service_type: `Fixture Cap ${i}` }); await visit({ service_type: `Fixture Cap ${i}` }); });
+      await run('code-saved-twice:', 'visit-booked-twice:');
+      const { rings } = kindOf('code-saved-twice:').dailyLimit;
+      expect(rings).toBe(10);
+      expect(await count()).toBe(10);
+      await codes('b');
+      expect((await run('code-saved-twice:', 'visit-booked-twice:')).raised).toBe(0);
+      expect(await count()).toBe(10);
+      // The next day.
+      await db('notifications').whereRaw("metadata->>'dedupeKey' ~ '^(code-saved-twice|visit-booked-twice):'").update({ created_at: addETDays(new Date(), -1) });
+      expect((await run('code-saved-twice:', 'visit-booked-twice:')).raised).toBe(5);
+    });
+  });
+});

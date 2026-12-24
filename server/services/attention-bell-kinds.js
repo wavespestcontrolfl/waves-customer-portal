@@ -13,12 +13,14 @@
  *   raises    false: the bell is raised by the event itself (estimate-event-bells.js); only the close is here.
  *   backlog   records already there on the first run, or a burst of more than five, do not ring by name.
  *   group     the one bell that counts them. Without it another alert already counts them.
+ *   dailyLimit { rings, prefixes }: these kinds together ring at most this often in one Eastern day; the rest wait.
  */
 
 const db = require('../models/db');
 const { fitAction } = require('./admin-alert-names');
 const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
+const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
@@ -264,13 +266,6 @@ async function cardsDone(_conn, ids) {
   return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'Card was updated or is no longer used']));
 }
 
-// The review page's own pairs, each by its two customers: a new pair is new work even when the count is the same.
-// If the "not a duplicate" answers cannot be read this throws, and the notification stays as it is.
-async function loadDuplicates() {
-  const groups = await require('./customer-dedupe').findDuplicateGroups(db, { failClosedOnDismissals: true });
-  return groups.flatMap(({ winner, candidates }) => candidates.map(({ loser }) => ({ id: [winner.id, loser.id].sort().join(':') })));
-}
-
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 const WORK_THE_LIST = 'Open the list to work through them.';
 
@@ -295,8 +290,7 @@ const KINDS = [
     group: { area: 'Customers', action: (n) => `${plural(n, 'more customer', 'more customers')} may cancel`, link: '/admin/customers?healthRisk=at_risk' } },
   { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
-  { prefix: 'customer-duplicate:', category: 'customer', load: loadDuplicates, groupOnly: true, done: 'Duplicates were reviewed',
-    group: { area: 'Customers', action: (n) => `${plural(n, 'possible duplicate', 'possible duplicates')} to review`, link: '/admin/customers/duplicates' } },
+  ...DUPLICATE_KINDS,
   ...CHECK_KINDS,
 ];
 

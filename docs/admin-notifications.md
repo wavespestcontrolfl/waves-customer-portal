@@ -473,7 +473,12 @@ customer's message by this rule.
 | `stock-unit:` | the unit needs review | the unit is set |
 | `may-cancel:` | the latest health score is at risk | the score recovers |
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
-| `customer-duplicate` (counted only) | possible duplicates wait | none are left |
+| `customer-duplicate:` | two customers look like one person (the Duplicates page's own lists) | they are merged, or marked as not a duplicate |
+| `neighborhood-duplicate:` | two neighborhoods look like one place | they are merged, or marked as different places |
+| `visit-billed-twice:` | one visit has two live bills | one bill is left |
+| `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
+| `home-saved-twice:` | one customer has the same address on two properties | one property is left |
+| `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
 | `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
 | `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
 | `builder-warranty` (counted only) | a lead's builder warranty is ending | the window passes or the lead closes |
