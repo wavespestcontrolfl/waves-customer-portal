@@ -422,6 +422,9 @@ const EVIDENCE_BACKFILL_KEYS = {
   // an existing resolved permit is never overwritten by a later null.
   _permitBuildingFacts: "(NOT (property_record \\? '_permitBuildingFacts') OR property_record->'_permitBuildingFacts' = 'null'::jsonb OR COALESCE((property_record->'_permitBuildingFacts'->>'conditionedSqft')::int, 0) <= 0)",
   _permitLiveStatus: 'TRUE',
+  // County wall lengths (termite-bait-walls.js). A drawing of this row's parcel is never replaced, only completed with
+  // its photo (`replaces`), so one that finishes late cannot overwrite a newer one.
+  _countyWalls: "(property_record->'_countyWalls' IS NULL OR property_record->'_countyWalls'->>'parcelId' IS DISTINCT FROM property_record->'_parcel'->>'paoParcelId')",
 };
 
 // The profile as it may be stored. Google's Places policies allow storing a
@@ -463,7 +466,7 @@ async function attachEvidenceToCachedLookup(
   address,
   key,
   value,
-  { attemptId, dataSavedAt, requireRowVersionGuard = false } = {},
+  { attemptId, dataSavedAt, requireRowVersionGuard = false, replaces = null, parcelId = null } = {},
 ) {
   if (isCacheDisabled() || !value) return;
   const guard = EVIDENCE_BACKFILL_KEYS[key];
@@ -472,8 +475,10 @@ async function attachEvidenceToCachedLookup(
     const { hash } = addressKey(address);
     const query = db('property_lookups')
       .where({ address_hash: hash })
-      .whereNotNull('property_record')
-      .whereRaw(guard);
+      .whereNotNull('property_record');
+    if (replaces) query.whereRaw('property_record->? = ?::jsonb', [key, JSON.stringify(replaces)]);
+    else query.whereRaw(guard);
+    if (parcelId) query.whereRaw("property_record->'_parcel'->>'paoParcelId' = ?", [parcelId]);
     const guarded = applyRowVersionGuard(query, { attemptId, dataSavedAt });
     if (requireRowVersionGuard && !guarded) return;
     await query.update({
@@ -493,6 +498,13 @@ async function attachFloodZoneToCachedLookup(address, floodZone) {
 
 async function attachWaterGisToCachedLookup(address, waterGis) {
   return attachEvidenceToCachedLookup(address, '_waterGis', waterGis);
+}
+
+// Written only to the lookup and parcel it was measured for, and only over the drawing it completes (`replaces`).
+async function attachCountyWallsToCachedLookup(address, walls, { replaces = null, attemptId, dataSavedAt } = {}) {
+  return attachEvidenceToCachedLookup(address, '_countyWalls', walls, {
+    replaces, parcelId: walls.parcelId, attemptId, dataSavedAt, requireRowVersionGuard: true,
+  });
 }
 
 async function attachPoolPermitsToCachedLookup(address, poolPermits) {
@@ -926,6 +938,7 @@ module.exports = {
   verifiedOverridesOfRow,
   isCacheDisabled,
   attachFloodZoneToCachedLookup,
+  attachCountyWallsToCachedLookup,
   attachWaterGisToCachedLookup,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,

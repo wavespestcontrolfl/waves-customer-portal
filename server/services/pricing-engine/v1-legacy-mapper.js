@@ -702,7 +702,8 @@ function termiteInstallRowFields(tbLI) {
   };
 }
 
-function termiteServiceRowExtras(tbLI) {
+// The quick check rides a pest visit, so only a quote with a recurring pest plan on it promises one.
+function termiteServiceRowExtras(tbLI, hasPestPlan) {
   const installFields = termiteInstallRowFields(tbLI);
   if (tbLI?.plan !== 'annual_monitoring') return installFields;
   return {
@@ -710,7 +711,7 @@ function termiteServiceRowExtras(tbLI) {
     plan: 'annual_monitoring',
     annual: tbLI.annualFee ?? Math.round((tbLI.monitoring?.monthly || 0) * 12 * 100) / 100,
     stationsOwnedBy: tbLI.stationsOwnedBy || 'waves',
-    detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)',
+    detail: `Annual station protection (1 annual inspection${hasPestPlan ? ' + quick check on bundled pest visits' : ''}; signed retreatment-only PDF)`,
   };
 }
 
@@ -1257,7 +1258,7 @@ function mapV1ToLegacyShape(v1Result) {
     const tbLegacyDiscount = tbLI.legacyTermiteBaitPercentDiscount === true;
     svcAdd('Termite Bait', tbLI, {
       service: 'termite_bait',
-      ...termiteServiceRowExtras(tbLI),
+      ...termiteServiceRowExtras(tbLI, Boolean(pestLI)),
       countsTowardWaveGuardTier: true,
       waveGuardTierEligible: true,
       discountable: tbLegacyDiscount,

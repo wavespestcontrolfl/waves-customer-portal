@@ -126,7 +126,7 @@ function currentServiceObjectsFor(keys, context) {
     };
     if (key === 'mosquito') services.mosquito = { tier: 'monthly12' };
     if (key === 'tree_shrub') services.treeShrub = { tier: 'standard' };
-    // Trelona-only menu (owner 2026-07-28); 'advance' is replay-only.
+    // What the customer already has, never a new sale: no plan, so the older quarterly program.
     if (key === 'termite') services.termite = { system: 'trelona', monitoringTier: 'basic' };
     if (key === 'rodent_bait') services.rodentBait = {};
   }
@@ -144,7 +144,7 @@ function optionServices(option, context) {
   };
   if (option.serviceKey === 'mosquito') return { mosquito: { tier: option.program } };
   if (option.serviceKey === 'tree_shrub') return { treeShrub: { tier: option.tier } };
-  if (option.serviceKey === 'termite') return { termite: { system: 'trelona', monitoringTier: 'basic' } };
+  if (option.serviceKey === 'termite') return { termite: { ...require('./pricing-engine/new-termite-bait-offer').NEW_TERMITE_BAIT_OFFER } };
   if (option.serviceKey === 'rodent_bait') return { rodentBait: {} };
   if (option.serviceKey === 'palm') return {
     palm: {
@@ -238,7 +238,7 @@ function variantsForService(serviceKey, prompt = '', generic = false) {
     // station check prices by station count — two identically-priced
     // "tiers" would let a customer request a plan that no longer exists.
     return [
-      { id: 'termite-basic', serviceKey, label: 'Termite bait monitoring', monitoringTier: 'basic', cadence: 'Quarterly station check, billed per application' },
+      { id: 'termite-basic', serviceKey, label: 'Termite bait monitoring', monitoringTier: 'basic', cadence: 'One full station inspection a year, billed yearly' },
     ];
   }
   if (serviceKey === 'one_time_lawn') {
