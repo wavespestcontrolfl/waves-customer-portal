@@ -26,7 +26,7 @@ describe("WinLossSlicesCard still-deciding block", () => {
   it("shows accepted rows alone in 'Accepted afterwards' and the booked wins as '+N booked another way'", async () => {
     adminFetch.mockResolvedValue(payload({ signaled: 4, wonAfter: 2, wonBookedAfter: 1, lostAfter: 1, expiredViewedAfter: 0 }));
     render(<WinLossSlicesCard />);
-    const row = (await screen.findByText("Accepted afterwards")).closest("tr");
+    const row = (await screen.findByText("Accepted afterwards")).closest("li");
     expect(row).toHaveTextContent("2");
     expect(row).toHaveTextContent("+1 booked another way");
   });
@@ -34,7 +34,7 @@ describe("WinLossSlicesCard still-deciding block", () => {
   it("shows no booked note when there are none (older payloads too)", async () => {
     adminFetch.mockResolvedValue(payload({ signaled: 2, wonAfter: 2, lostAfter: 0, expiredViewedAfter: 0 }));
     render(<WinLossSlicesCard />);
-    const row = (await screen.findByText("Accepted afterwards")).closest("tr");
+    const row = (await screen.findByText("Accepted afterwards")).closest("li");
     expect(row).not.toHaveTextContent("booked another way");
   });
 });

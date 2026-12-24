@@ -77,6 +77,20 @@ describe('AdsResultsCard', () => {
     expect(screen.getByText('Oct 1, 2026')).toBeInTheDocument();
   });
 
+  it('gives each step as a share of the one before, and only a count when the step is bigger', async () => {
+    const row = (campaign_id, campaign, counts) => ({ ...zero, date: '2026-10-01', campaign_id, campaign, platform: 'google_ads', ...counts });
+    reply({ rows: [
+      row('a', 'Steady', { spend: 9, clicks: 200, leads: 40, booked: 20, paid_customers: 15 }),
+      row('b', 'Calls only', { spend: 1, clicks: 0, leads: 12, booked: 14, paid_customers: 7 }),
+    ], totals: zero });
+    render(<AdsResultsCard />);
+    await screen.findByText('Steady');
+    const values = (label) => screen.getAllByText(label, { selector: 'li *' }).map((name) => name.closest('li').textContent.replace(label, ''));
+    expect(values('Leads').slice(0, 2)).toEqual(['40 · 20% of clicks', '12']);
+    expect(values('Booked').slice(0, 2)).toEqual(['20 · 50% of leads', '14']);
+    expect(values('Paid').slice(0, 2)).toEqual(['15 · 75% of booked', '7 · 50% of booked']);
+  });
+
   it('a slow old reply never replaces the newer period', async () => {
     let finishOld;
     const oldBody = new Promise((resolve) => { finishOld = resolve; });
