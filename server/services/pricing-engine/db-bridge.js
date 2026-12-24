@@ -1966,7 +1966,7 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       const t = config.termite_install;
       setNumber(constants.TERMITE, 'installMultiplier', t.multiplier ?? t.install_multiplier, Number);
       // station_spacing_ft is RETIRED (owner 2026-07-28): spacing is
-      // per-system LABEL truth (Trelona 15 ft, Advance 10 — systems[].spacingFt
+      // per-system LABEL truth (Trelona 20 ft, Advance 10 — systems[].spacingFt
       // in constants), so every normalized system bypasses the global
       // fallback and syncing this key would change nothing while the admin
       // UI reported success. The admin PUT strips the key on save

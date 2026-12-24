@@ -20,7 +20,7 @@ function chain({ rows = [], first: firstVal } = {}) {
   const calls = [];
   const q = { calls };
   for (const m of ['where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'orWhereNotNull', 'whereNot', 'orWhereNull', 'orWhereNotIn',
-    'andWhere', 'orWhere', 'select', 'orderBy', 'limit', 'leftJoin', 'join', 'from', 'count', 'whereNotExists']) {
+    'andWhere', 'orWhere', 'orWhereRaw', 'select', 'orderBy', 'limit', 'leftJoin', 'join', 'from', 'count', 'whereNotExists']) {
     q[m] = jest.fn((...args) => {
       calls.push([m, ...args]);
       if (typeof args[0] === 'function') args[0].call(q);

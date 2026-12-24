@@ -120,37 +120,34 @@ function yearly(match) {
 
 // The owner's note above the ready-to-forward email: what each item is worth to us (never shown to the rep), the
 // smaller ones that were left out, and what to do. Plain text lines.
-function ownerNote(composed, rest) {
+function ownerNote(composed, { rest = [], note = [] }) {
   return [
     `Nothing was sent to SiteOne. Forward the email below to Mark, or send it from ${adminPortalUrl()}/admin/price-match.`,
     'Delete this note before you forward it.',
     'What each match is worth to us:',
     ...composed.included.map(yearly),
     ...(rest.length ? ['Also cheaper elsewhere, not in the email:', ...rest.map(yearly)] : []),
+    ...(note.length ? ['', ...note] : []),
   ];
 }
 
-function logNotifyFailure(row, err) {
+function logNotifyFailure(what, err) {
   // NEVER interpolate err.message: a SendGrid validation rejection echoes the
   // offending address (`SendGrid 400: ... does not match a verified Sender
   // Identity: <email>`), which would leak the owner/rep email into Railway logs
-  // on this best-effort path. Log the draft id plus a sanitized status/category.
+  // on this best-effort path. Log what it was plus a sanitized status/category.
   const status = sendFailureStatus(err);
   const reason = status != null
     ? `SendGrid ${status}`
     : (err && typeof err.message === 'string' && /timed out/.test(err.message))
       ? 'timed out'
       : 'send error';
-  logger.warn(`[price-scan] owner draft-notify email failed (draft ${row && row.id}): ${reason}`);
+  logger.warn(`[price-scan] owner draft-notify email failed (${what}): ${reason}`);
 }
 
-// Email the owner a freshly STAGED draft: a short note, then the exact email for Mark.
-// Goes ONLY to the owner — never to Mark — and never throws: a mailer outage must not
-// fail draft creation. No-op unless opted in.
-// `opts.sendgrid` is injectable for tests.
-async function notifyOwnerOfStagedDraft(row, composed, opts = {}) {
+// Email the OWNER, never Mark, and never throw: a mailer outage must not fail a scan or a draft. No-op unless opted in.
+async function emailOwner({ subject, html, text }, { what, rep, mailer = sendgrid }) {
   if (!ownerNotifyEnabled()) return;
-  const mailer = opts.sendgrid || sendgrid;
   try {
     if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) return;
     const to = ownerNotifyEmail();
@@ -158,21 +155,13 @@ async function notifyOwnerOfStagedDraft(row, composed, opts = {}) {
     // mis-set PRICE_MATCH_OWNER_EMAIL (or a from-address fallback) that equals the draft
     // recipient would otherwise auto-deliver the draft to Mark before any admin approval,
     // breaking the never-auto-send invariant. Skip rather than leak.
-    if (sameAddress(to, row.recipient) || sameAddress(to, markEmail())) {
+    if (sameAddress(to, rep) || sameAddress(to, markEmail())) {
       // Don't log the address itself — email addresses in logs are PII (repo rule).
-      logger.warn(`[price-scan] owner draft-notify SKIPPED (draft ${row && row.id}) — owner-copy address resolves to the rep; set a distinct PRICE_MATCH_OWNER_EMAIL`);
+      logger.warn(`[price-scan] owner draft-notify SKIPPED (${what}) — owner-copy address resolves to the rep; set a distinct PRICE_MATCH_OWNER_EMAIL`);
       return;
     }
-    const note = ownerNote(composed, opts.rest || []);
-    // composed.html is a full document: the note goes just inside <body>, never above the doctype.
-    const noteHtml = `<div style="padding:12px 16px;margin:0 0 4px 0;background:#FFFFFF;border-bottom:2px solid #1B2C5B;font-family:Inter,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1B2C5B;">${note.map(esc).join('<br>')}</div>`;
     const sendPromise = mailer.sendOne({
-      to,
-      fromEmail: fromEmail(),
-      fromName: FROM_NAME,
-      subject: composed.subject, // Mark sees it when it is forwarded, so it says nothing about what an item is worth to us
-      html: composed.html.replace(/<body[^>]*>/i, (body) => `${body}${noteHtml}`),
-      text: `${note.join('\n')}\n\n----\n\n${composed.text}`,
+      to, fromEmail: fromEmail(), fromName: FROM_NAME, subject, html, text,
       categories: ['price-match', 'price-match-owner-copy'],
       // PII: a SendGrid validation body echoes the address — suppress sendOne's raw-body
       // log on this best-effort path; the catch below logs only a sanitized status.
@@ -183,8 +172,31 @@ async function notifyOwnerOfStagedDraft(row, composed, opts = {}) {
     sendPromise.catch(() => {});
     await withTimeout(sendPromise, OWNER_NOTIFY_TIMEOUT_MS, 'owner draft-notify');
   } catch (err) {
-    logNotifyFailure(row, err);
+    logNotifyFailure(what, err);
   }
+}
+
+const noteBlock = (lines) => `<div style="padding:12px 16px;margin:0 0 4px 0;background:#FFFFFF;border-bottom:2px solid #1B2C5B;font-family:Inter,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1B2C5B;">${lines.map(esc).join('<br>')}</div>`;
+
+// Email the owner a freshly STAGED draft: a short note, then the exact email for Mark.
+// `opts.sendgrid` is injectable for tests.
+async function notifyOwnerOfStagedDraft(row, composed, opts = {}) {
+  const note = ownerNote(composed, opts);
+  await emailOwner({
+    subject: composed.subject, // Mark sees it when it is forwarded, so it says nothing about what an item is worth to us
+    // composed.html is a full document: the note goes just inside <body>, never above the doctype.
+    html: composed.html.replace(/<body[^>]*>/i, (body) => `${body}${noteBlock(note)}`),
+    text: `${note.join('\n')}\n\n----\n\n${composed.text}`,
+  }, { what: `draft ${row.id}`, rep: row.recipient, mailer: opts.sendgrid });
+}
+
+/** The Monday note on its own, for a week with nothing new to ask Mark. */
+async function emailOwnerNote(note, opts = {}) {
+  if (!note.length) return;
+  const lines = [...note, '', `${adminPortalUrl()}/admin/price-match`];
+  await emailOwner({
+    subject: 'Price match: this week at SiteOne', html: `<!DOCTYPE html><html><body style="margin:0;background:#FFFFFF;">${noteBlock(lines)}</body></html>`, text: lines.join('\n'),
+  }, { what: 'Monday note', mailer: opts.sendgrid });
 }
 
 // status may be a single value or an array (e.g. the 'active' view shows pending
@@ -207,10 +219,11 @@ async function tooSoonToAskMark(db, id, now = new Date()) {
   const draft = await getDraft(db, id);
   if (!draft || draft.status !== 'pending') return null; // the claim below answers these
   if (parseMatches(draft.matches).some((m) => m.yearlySaving >= MARK_ANYTIME_YEARLY)) return null;
-  // One read of both: a send can finish while this one asks. A send that never finished may have reached Mark too.
+  // One read of all: a send can finish while this one asks. One that never finished, or was cleared by hand after it was
+  // tried, may have reached Mark too.
   const since = addETDaysAtWallClock(now, -MARK_WAIT_DAYS);
-  const asked = (await db('price_match_drafts').whereIn('status', ['sent', 'sending']))
-    .filter((d) => d.status === 'sending' || new Date(d.sent_at) > since).map((d) => d.sent_at || d.claimed_at);
+  const asked = (await db('price_match_drafts').whereIn('status', ['sent', 'sending', 'dismissed']))
+    .map((d) => d.sent_at || d.send_attempted_at || (d.status === 'sending' && d.claimed_at)).filter((at) => at && new Date(at) > since);
   return asked.sort((a, b) => new Date(b) - new Date(a))[0] || null;
 }
 
@@ -378,5 +391,5 @@ async function resetStuckDraft(db, id, { nowMs = Date.now() } = {}) {
 }
 
 module.exports = {
-  createDraft, retireDrafts, DRAFTS_CHANGED, listDrafts, getDraft, sendDraft, dismissDraft, resetStuckDraft, markEmail,
+  createDraft, emailOwnerNote, retireDrafts, DRAFTS_CHANGED, listDrafts, getDraft, sendDraft, dismissDraft, resetStuckDraft, markEmail,
 };

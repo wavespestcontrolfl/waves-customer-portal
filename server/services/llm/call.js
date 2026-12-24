@@ -233,7 +233,12 @@ function isTimeoutError(err) {
 // `<provider>_<status>` from the SDK / message, `<provider>_timeout` for the
 // adapter's own deadline (so the failure classifier files it as timeout, not
 // as broken plumbing — Codex on PR #3793), else 'error'.
+// A call refused here before it went out (spoken-wallet.js) is no provider call: failedLeg writes no row for it.
+const NOT_SENT = 'not_sent';
+const failureReason = (provider, err) => (err?.notSent ? NOT_SENT : isTimeoutError(err) ? `${provider}_timeout` : 'error');
+
 function providerErrorReason(provider, err) {
+  if (err?.notSent) return NOT_SENT;
   const directStatus = Number(err?.status || err?.statusCode);
   if (Number.isInteger(directStatus) && directStatus >= 100 && directStatus <= 599) {
     return `${provider}_${directStatus}`;
@@ -333,7 +338,7 @@ function usageOf(provider, data) {
 const billedUsage = (usage) => (usage && (Number.isFinite(usage.input_tokens) || Number.isFinite(usage.output_tokens)) ? usage : null);
 const incompleteTextOf = new WeakMap();
 function failedLeg(base, served, code, partialText) {
-  recordLedgerCall(base, { ...served, ok: false, errorCode: code });
+  if (code !== NOT_SENT) recordLedgerCall(base, { ...served, ok: false, errorCode: code });
   const usage = billedUsage(served.usage);
   const res = { ok: false, reason: code, ...(usage ? { usage } : {}) };
   if (partialText) incompleteTextOf.set(res, partialText);
@@ -439,9 +444,10 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
   const base = { provider: 'openai', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
   try {
-    const body = JSON.stringify(openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort }));
+    const wire = openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort });
+    const body = JSON.stringify(wire);
     const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, body, ...abortAfter(timeoutMs, signal) };
-    spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId });
+    spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId, request: body, maxTokens: wire.max_output_tokens });
     const resp = await fetch(OPENAI_RESPONSES_API, fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] OpenAI ${resp.status}`);
@@ -459,7 +465,7 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
   } catch (err) {
     // fetch / body-read failures carry no HTTP status; only the adapter's own
     // timeout is distinguished (a stray number in a parse error is not one).
-    const reason = isTimeoutError(err) ? 'openai_timeout' : 'error';
+    const reason = failureReason('openai', err);
     logger.error(`[llm] callOpenAI failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
@@ -516,7 +522,7 @@ async function callTypeSafe({ model, state, questions, timeoutMs = 15000, laneId
     ledgerIdOf.set(result, recordLedgerCall(base, { ...served, ok: true }));
     return result;
   } catch (err) {
-    const reason = isTimeoutError(err) ? 'typesafe_timeout' : 'error';
+    const reason = failureReason('typesafe', err);
     logger.error(`[llm] callTypeSafe failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
@@ -586,8 +592,8 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
   const refusal = clefImagesRefusal(plan, bodyText, images);
   if (refusal) return failedLeg(base, { latencyMs: 0 }, refusal);
   const t0 = nowMs();
-  spendWriteGuard.observeLlmDispatch({ provider: 'cloudflare', model, policy: policyLabel }, { laneId });
   try {
+    spendWriteGuard.observeLlmDispatch({ provider: 'cloudflare', model, policy: policyLabel }, { laneId });
     const resp = await fetch(`${WORKERS_AI_ACCOUNTS_API}/${encodeURIComponent(account)}/ai/run/@cf/cloudflare/${model}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -617,7 +623,7 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
     ledgerIdOf.set(result, recordLedgerCall(base, { ...served, ok: true }));
     return result;
   } catch (err) {
-    const reason = isTimeoutError(err) ? 'cloudflare_timeout' : 'error';
+    const reason = failureReason('cloudflare', err);
     logger.error(`[llm] callWorkersAIDecision failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
@@ -625,7 +631,7 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
 
 async function callGeminiDecision(args = {}) {
   return runGeminiDecision(args, {
-    failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs,
+    failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, failureReason, nowMs, elapsedMs,
     observeLlmDispatch: spendWriteGuard.observeLlmDispatch,
   });
 }
@@ -706,7 +712,7 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
   try {
     const body = JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel }));
     const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body, ...abortAfter(timeoutMs, signal) };
-    spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
+    spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId, request: body, maxTokens });
     const resp = await fetch(geminiUrl(model), fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] Gemini ${resp.status}`);
@@ -720,7 +726,7 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
     const out = geminiText(data);
     return settleLeg(base, served, out, jsonMode, { model, usage: served.usage });
   } catch (err) {
-    const reason = isTimeoutError(err) ? 'gemini_timeout' : 'error';
+    const reason = failureReason('gemini', err);
     logger.error(`[llm] callGemini failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
@@ -837,7 +843,7 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
     const req = anthropicRequest({
       model, system, text, images, documents, tools, jsonMode, jsonSchema, maxTokens, effort, cacheTtl,
     });
-    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId });
+    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId, request: req, maxTokens: req.max_tokens, timeoutMs });
     // maxRetries:0 whenever a budget is supplied — the SDK's per-request
     // timeout applies to EACH attempt, so its default retry policy (2 retries)
     // could hold a caller for ~3x its ceiling. Callers with a timeoutMs budget
@@ -1288,8 +1294,12 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, befor
 // digest. Lazy-required and fire-and-forget so the metrics path can never
 // slow down or break the dispatch it observes.
 function recordDispatchOutcome(policy, outcome) {
+  // A leg that was refused here says nothing about a provider, and a chain that asked none has nothing to count.
+  const failures = outcome.failures.filter(({ reason }) => reason !== NOT_SENT);
+  const nobodyAsked = !outcome.ok && failures.length < outcome.failures.length && failures.every(({ reason }) => reason === 'circuit_open');
+  if (nobodyAsked) return;
   try {
-    metrics.recordDispatch(policy, outcome);
+    metrics.recordDispatch(policy, { ...outcome, failures, fallbackUsed: Boolean(outcome.fallbackUsed && failures.length) });
   } catch (err) {
     logger.debug(`[llm] dispatch metrics skipped: ${err.message}`);
   }

@@ -184,6 +184,7 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
         url: require('./field-links').NOTICES_URL,
         // The tag of the general banner for the same text (notification-triggers.js sms_reply): one text is one banner.
         tag: `waves-sms_reply-${messageSid}`,
+        techAlert: 'tech_customer_text',
         alertRef: require('./shown-alerts').alertRef('card', cardId),
         priority: 'high',
       });

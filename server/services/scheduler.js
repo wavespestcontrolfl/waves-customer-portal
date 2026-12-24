@@ -1087,17 +1087,37 @@ async function runUnsentDraftAgingCron() {
   }
 }
 
-async function runMondayLeadAndRiskyClaimTick() {
-  if (process.env.LEAD_WHY_WEEKLY !== 'off') {
-    try {
-      await runExclusive('lead-why-weekly', async () => {
-        const result = await require('./lead-why-weekly').runLeadWhyWeekly();
-        logger.info(`Lead why weekly: ${result.leads} lead(s) (${result.outcome})`);
-      });
-    } catch (err) {
-      logger.error(`Lead why weekly failed: ${err.message}`);
-    }
-  }
+async function runMissedCallSweeps() {
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => require('./missed-call-bell').sweepMissedCalls()),
+    Promise.resolve().then(() => require('./tech-line-call-alerts').sweepTechLineCalls()),
+    Promise.resolve().then(() => require('./missed-call-bell').retireCalledBackMissedCalls()),
+    Promise.resolve().then(() => require('./missed-call-text-back').sweepMissedCallTextBacks()),
+    // The promise-chaser bell's ONE path: a stateless, idempotent sweep
+    // (see that file's docstring). Wrapped in the cross-instance cron lock ON ITS
+    // OWN — a Railway deploy overlap or a slow prior tick could otherwise have
+    // two instances paging the same window at once (Codex #5019 r16 P2); the other
+    // sweeps here are already fleet-safe through
+    // their own atomic claims and stay unwrapped and uncoupled from this
+    // one — a held lease elsewhere is a quiet skip (runExclusive resolves,
+    // never rejects, on a skip), so it needs no special handling in the
+    // results.forEach below.
+    // Gate-checked BEFORE the lock (codex r9 P2): dark means no lock, no
+    // connection, no job_health row, the same conjunction the sweep checks.
+    (isEnabled('promiseChaserBell') && isEnabled('callCommitments'))
+      ? runExclusive('promise-chaser-bell', () => require('./promise-chaser-bell').sweepPromiseChasers())
+      : Promise.resolve(0),
+    // One more admin push for a missed-call bell still unread 30 minutes on,
+    // in office hours. The sweep stamps repushed_at atomically, so
+    // overlapping instances cannot send twice.
+    Promise.resolve().then(() => require('./missed-call-repush').sweepMissedCallRepush()),
+  ]);
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') logger.warn(`[scheduler] ${['missed-call', 'tech-line-call', 'missed-call-retire', 'missed-call-text-back', 'promise-chaser', 'missed-call-repush'][index]} sweep failed: ${result.reason.message}`);
+  });
+}
+
+async function runMondayRiskyClaimTick() {
   if (process.env.CALL_RISKY_CLAIM_WEEKLY !== 'off') {
     try {
       await runExclusive('call-risky-claim-weekly', async () => {
@@ -2818,7 +2838,8 @@ function initScheduledJobs() {
 
   // =========================================================================
   // WEEKLY VENDOR PRICE SCAN (gated: cronJobs AND priceScanWeekly)
-  // Scans top-spend products for a cheaper competitor per-unit price and stages a
+  // Scans the ten top-spend products (all of them on the first Monday of the month) for a cheaper
+  // competitor per-unit price and stages a
   // price-match draft for the SiteOne rep in /admin/price-match. Never auto-sends.
   // Monday 6:00am ET.
   // =========================================================================
@@ -2826,8 +2847,8 @@ function initScheduledJobs() {
   // deploy interrupted, or that mostly hit fetch failures, throws here so job_health
   // records 'failed' (it used to record 'success' with nothing scanned, 2026-10-26).
   const runPriceScanBody = async () => {
-    const { runWeeklyScan, throwIfScanFailed } = require('./price-scan/weekly-scan');
-    const result = await runWeeklyScan();
+    const { runWeeklyScan, mondayRun, throwIfScanFailed } = require('./price-scan/weekly-scan');
+    const result = await runWeeklyScan({ monday: mondayRun() });
     logger.info(`[price-scan] cron run: ${JSON.stringify(result)}`);
     throwIfScanFailed(result);
   };
@@ -4838,13 +4859,9 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // MONDAYS 8:15AM ET — "Why we win and lose" weekly bell (owner ruling 2026-11-25). ONE needs-you
-  // row for the Monday-to-Sunday week that ended: wins vs not booked, top switch reasons, top rivals,
-  // top not-booked reasons, and leads with a promised quote or callback still owed. Key = the ET
-  // Monday reported, so a rerun writes nothing; a week with no leads raises nothing. Sends nothing to
-  // a customer, no paid API. Kill switch: LEAD_WHY_WEEKLY=off (not a gate).
+  // MONDAYS 8:15AM ET — last week's risky call claims (call-risky-claim-weekly.js). Kill switch: CALL_RISKY_CLAIM_WEEKLY=off.
   // =========================================================================
-  cron.schedule('15 8 * * 1', runMondayLeadAndRiskyClaimTick, { timezone: 'America/New_York' });
+  cron.schedule('15 8 * * 1', runMondayRiskyClaimTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // HOURLY :40 — Call re-transcription backfill (voice-corpus training).
@@ -8082,36 +8099,7 @@ function initScheduledJobs() {
   // post-call timer is in-memory and the sweep window is 24h, so a Gmail
   // hang must never be able to starve it (hook P1).
   // =========================================================================
-  cron.schedule('*/2 * * * *', async () => {
-    const results = await Promise.allSettled([
-      Promise.resolve().then(() => require('./missed-call-bell').sweepMissedCalls()),
-      Promise.resolve().then(() => require('./missed-call-bell').retireCalledBackMissedCalls()),
-      Promise.resolve().then(() => require('./missed-call-text-back').sweepMissedCallTextBacks()),
-      // The promise-chaser bell's ONE path: a stateless, idempotent sweep
-      // (see that file's docstring — eligibility is now a per-call stamp,
-      // not a boot-time boundary, so this require is lazy like the other
-      // three sweeps here). Wrapped in the cross-instance cron lock ON ITS
-      // OWN — a Railway deploy overlap or a slow prior tick could otherwise
-      // have two instances paging the same window at once (Codex #5019 r16
-      // P2); the other three sweeps here are already fleet-safe through
-      // their own atomic claims and stay unwrapped and uncoupled from this
-      // one — a held lease elsewhere is a quiet skip (runExclusive resolves,
-      // never rejects, on a skip), so it needs no special handling in the
-      // results.forEach below.
-      // Gate-checked BEFORE the lock (codex r9 P2): dark means no lock, no
-      // connection, no job_health row, the same conjunction the sweep checks.
-      (isEnabled('promiseChaserBell') && isEnabled('callCommitments'))
-        ? runExclusive('promise-chaser-bell', () => require('./promise-chaser-bell').sweepPromiseChasers())
-        : Promise.resolve(0),
-      // One more admin push for a missed-call bell still unread 30 minutes on,
-      // in office hours. The sweep stamps repushed_at atomically, so
-      // overlapping instances cannot send twice.
-      Promise.resolve().then(() => require('./missed-call-repush').sweepMissedCallRepush()),
-    ]);
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') logger.warn(`[scheduler] ${['missed-call', 'missed-call-retire', 'missed-call-text-back', 'promise-chaser', 'missed-call-repush'][index]} sweep failed: ${result.reason.message}`);
-    });
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/2 * * * *', runMissedCallSweeps, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 8:00 PM — Inbox hygiene: quarantine sweep + spam-folder rescue.
@@ -9788,12 +9776,13 @@ function initScheduledJobs() {
   cron.schedule('40 7 * * *', async () => {
     try {
       await runExclusive('llm-cost-check', async () => {
-        const { runLlmCostCheck } = require('./llm-cost');
-        const result = await runLlmCostCheck();
+        const result = await require('./llm-cost').runLlmCostCheck();
         if (result.raised) logger.info(`[llm-cost] spend spike item raised: ${result.spikes} lane(s)`);
         if (result.reason === 'alert_not_persisted') throw new Error('spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] daily spend check failed: ${e.message}`); }
+    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
+    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] daily check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

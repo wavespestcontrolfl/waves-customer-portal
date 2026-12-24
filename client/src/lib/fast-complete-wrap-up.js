@@ -123,7 +123,8 @@ export function wrapUpBilling(service, notBilled, visitOutcome = 'completed') {
   const activeCardHold = lane.activeCardHold === true;
   const canSkipCardCharge = lane.canSkipCardCharge === true && !activeCardHold && !payer && isChargeableSkipOutcome(visitOutcome);
   return {
-    willInvoice,
+    // `alsoInvoices`: the visit finished on the same sheet sends the customer a bill (FastCompleteBothVisits.jsx).
+    willInvoice: willInvoice || visit.alsoInvoices === true,
     reviewAwaitsPayment,
     payerBanner,
     ...(activeCardHold ? { activeCardHold: true } : {}),

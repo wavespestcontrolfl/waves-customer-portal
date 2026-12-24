@@ -1,5 +1,5 @@
 const { PDFDocument } = require('pdf-lib');
-const { findEpaLabel, selectEpaSource, downloadEpaLabel, checkEpaSource, findEpaRegistrationByName } = require('../services/epa-product-label');
+const { findEpaLabel, selectEpaSource, downloadEpaLabel, checkEpaSource, epaFacts, findEpaRegistrationByName } = require('../services/epa-product-label');
 const statusOf = async (source, options) => (await checkEpaSource(source, options)).status;
 const row = () => ({ eparegno: '123-456', productname: 'Synthetic product', product_status: 'Active', cancel_flag: 'No', pdffiles: [
   { epa_reg_num: '123-456', pdffile: '000123-00456-20250101.pdf' },
@@ -137,6 +137,20 @@ test('EPA\'s own record of a cancelled registration or a removed label is "inact
   expect(await check([{ ...row(), pdffiles: [] }])).toBe('inactive');
   expect(await check([])).toBe('unavailable');
   expect(await check([row(), row()])).toBe('unavailable');
+});
+
+test('epaFacts says when the ingredient list it gives is not the whole list EPA has', async () => {
+  const read = async (active_ingredients) => {
+    jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ items: [{ ...row(), active_ingredients }] })));
+    return epaFacts('123-456');
+  };
+  const one = { active_ing: ' Synthetic ingredient ', active_ing_percent: '9.1' };
+  expect(await read([one])).toMatchObject({ ingredients: [{ name: 'Synthetic ingredient', percent: 9.1 }], partial: false });
+  expect(await read([one, {}])).toMatchObject({ ingredients: [{ name: 'Synthetic ingredient' }], partial: true });
+  expect(await read([one, { active_ing: 'x'.repeat(400) }])).toMatchObject({ partial: true });
+  const many = await read(Array.from({ length: 21 }, () => one));
+  expect(many.partial).toBe(true);
+  expect(many.ingredients).toHaveLength(20);
 });
 
 describe('findEpaRegistrationByName — exact brand-name proof, never containment', () => {

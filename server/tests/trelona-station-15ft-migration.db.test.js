@@ -1,7 +1,7 @@
 // Migration 20261222190000 on real Postgres. Runs inside a transaction that is always rolled back.
 const SKIP = !process.env.DATABASE_URL;
 
-(SKIP ? describe.skip : describe)('Trelona stations read 1 each/15ft, the quoted spacing (real PG)', () => {
+(SKIP ? describe.skip : describe)('Trelona stations read 1 each/15ft, the spacing quoted until 20261224150500 (real PG)', () => {
   const migration = require('../models/migrations/20261222190000_trelona_station_15ft');
   const NAME = 'Trelona ATBS Bait Station';
   const ACTION = 'migration:20261222190000_trelona_station_15ft:catalog_row';
@@ -24,14 +24,12 @@ const SKIP = !process.env.DATABASE_URL;
   };
   const events = (trx, id) => trx('audit_log').where({ action: ACTION, resource_id: String(id) });
 
-  test('the label-maximum row becomes the quoted spacing, once, in the unit the engine and /complete use', () => (
+  test('the label-maximum row becomes 15 ft, once, in a unit /complete uses', () => (
     rolledBack({ default_rate: '1', default_unit: 'each/20ft' }, async (trx, id) => {
       await migration.up(trx);
       await migration.up(trx);
       expect(await rate(trx, id)).toBe('1 each/15ft');
       expect(await events(trx, id)).toHaveLength(1);
-      const { TERMITE } = require('../services/pricing-engine/constants');
-      expect(`each/${TERMITE.systems.trelona.spacingFt}ft`).toBe('each/15ft');
       expect(require('../../shared/rate-units.json')).toContain('each/15ft');
     })
   ));

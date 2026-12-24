@@ -118,18 +118,18 @@ describe('a yearly termite bait start sells what the card showed', () => {
   const { quoteAmountFromLine, optionServices, variantsForService } = require('../services/customer-pricing-ai');
   const { planStartQuoteMismatch } = require('../services/cancellation-resolution/restart')._test;
 
-  test('the mint publishes it, and the page shows one $299 application and the $450 setup', async () => {
+  test('the mint publishes it, and the page shows one $299 application and the $360 setup', async () => {
     const [option] = variantsForService('termite', '', false);
     const engineInputs = { homeSqFt: 2000, lotSqFt: 8000, stories: 1, propertyType: 'single_family', services: optionServices(option, {}) };
     const engineResult = generateEstimate(engineInputs);
     const line = engineResult.lineItems.find((item) => item.service === 'termite_bait');
     const shown = { ...quoteAmountFromLine(line), setupFee: null };
-    expect(shown).toMatchObject({ monthly: 24.92, perVisit: 299, dueAtStart: 450 });
+    expect(shown).toMatchObject({ monthly: 24.92, perVisit: 299, dueAtStart: 360 });
     const data = {
       engineInputs, engineResult, result: mapV1ToLegacyShape(engineResult),
       planStart: { families: ['termite_bait'], serviceKey: 'termite', optionId: option.id, mintedAt: '2026-12-24T12:00:00.000Z' },
     };
-    const row = planStartRow('ps-bait', data, { monthly_total: 24.92, annual_total: 299, onetime_total: 450 });
+    const row = planStartRow('ps-bait', data, { monthly_total: 24.92, annual_total: 299, onetime_total: 360 });
     const bundle = await page(row);
     expect(displayedPerApplication(openingEntryForService(bundle, 'termite_bait'))).toEqual({ amount: 299, visits: 1 });
     expect(planStartQuoteMismatch({ bundle, row, data, family: 'termite_bait', shown, servesAsIs: sentSnapshotServesAsIs })).toBeNull();
