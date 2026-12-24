@@ -813,4 +813,29 @@ function cleanRecipientName(value) {
   return str || null;
 }
 
+// The Intelligence Bar's new_contract: the text the handler below would issue, with nothing saved. `req` carries the staff
+// member who signs for Waves. Null when the template cannot be issued.
+async function renderContractForBar({ templateKey, customer, values, req }) {
+  const loaded = await loadTemplateByKey(templateKey);
+  if (loaded?.template.status !== 'active' || !loaded.activeVersion) return null;
+  const { context, rendered } = await renderIssuedTemplate({ loaded, sanitizedBody: { values: sanitizeManualValues(values) }, customer, propertyAddress: '', req });
+  return { ...loaded, context, rendered };
+}
+
+// The send panel's own create handler, as registered above, asked for a draft.
+function createDraftContractFromBar({ templateKey, customerId, values, req }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === '/:key/contracts' && layer.route.methods.post);
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json }); return this; },
+    };
+    const request = { ...req, params: { key: templateKey }, body: { customerId, values, draftOnly: true } };
+    Promise.resolve(route.stack.at(-1).handle(request, res, reject)).catch(reject);
+  });
+}
+
 module.exports = router;
+module.exports.renderContractForBar = renderContractForBar;
+module.exports.createDraftContractFromBar = createDraftContractFromBar;

@@ -96,7 +96,8 @@ async function main() {
       else if (api === '/admin/seo/dashboard') body = { current: {}, change: {}, topQueries: [], topPages: [], daily: [] };
       else if (api === '/admin/seo/sync-health') body = {};
       else if (api === '/admin/seo/ai-overview') body = { results: [] };
-      else if (api === '/admin/seo/rankings') body = { rankings: [] };
+      else if (api === '/admin/seo/rankings') body = { rankings: [{ id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', movement: 'single', currentPosition: 4, checkedOn: '2026-12-20' }], summary: { total: 1, checked: 1 } };
+      else if (api === '/admin/seo/weekly-clicks') body = { weeks: [] };
       else if (api === '/admin/seo/backlinks') body = { backlinks: [] };
       else if (api === '/admin/customers') body = { customers: [], total: 0, totalPages: 1 };
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
@@ -191,8 +192,7 @@ async function main() {
       await page.goto(`${server.baseUrl}/admin/ppc?tab=call-bridge`);
       await page.getByText('Bridge Queue', { exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/seo`);
-      await page.getByRole('button', { name: 'AI Visibility', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Organic Rankings', exact: true }).click();
+      await page.getByRole('searchbox', { name: 'Search keywords' }).waitFor();
     });
     await scenario('customer and communication labels retain existing tab keys', async () => {
       await page.goto(`${server.baseUrl}/admin/customers`);

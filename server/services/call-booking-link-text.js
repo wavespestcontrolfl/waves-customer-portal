@@ -413,8 +413,7 @@ function metadataPatch(conn, value) {
 // uses: hasPriorContact (outbound-call-reason.js) checks an actual
 // customer relationship, a real prior inbound CALL, a real prior inbound
 // TEXT, or any lead record at all with a matching phone before `before` —
-// unbounded, not the 48h lookback resolveOutboundCallReason's own reason
-// classifier uses for a different question. Reused verbatim rather than
+// unbounded. Reused verbatim rather than
 // reimplemented (CLAUDE.md rule 15).
 //
 // customerId reuses outboundPriorContactCustomerId (call-recording-
@@ -590,9 +589,7 @@ function computeSendAt(callEnd) {
 // The Waves-owned line THIS call actually used, so the automated text rides
 // the SAME line the caller reached instead of deriveOutboundNumber's
 // location-based fallback (a Bradenton default when no fromNumber/
-// customerId narrows it — codex r1 P2). Mirrors outbound-voicemail-sms.js's
-// own replyFromNumber in
-// spirit: reuse the line the customer already saw. Validated against the
+// customerId narrows it — codex r1 P2): reuse the line the customer already saw. Validated against the
 // registry — never a tech line (owner ruling: automated texts stay on the
 // location lines), a staff-forward/CSR cell, or the AI toll-free line. A
 // lead-webhook auto-bridge's own from_phone/to_phone are the INTERNAL alert
@@ -1026,8 +1023,8 @@ async function claimMetadata(conn, call, value) {
 }
 
 // Atomically moves exactly one 'pending' row to 'claimed' — the same
-// single-row, single-statement claim tech-line.js / outbound-voicemail-sms.js
-// use, sized for this lane's one-resource shape (no cross-table lock order
+// single-row, single-statement claim tech-line.js
+// uses, sized for this lane's one-resource shape (no cross-table lock order
 // to join: this touches only call_log, plus the ordinary reads/writes the
 // canonical send path already owns).
 async function claimForDispatch(conn, callId) {

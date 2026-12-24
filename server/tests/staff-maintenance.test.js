@@ -78,6 +78,7 @@ describe('Staff maintenance HTTP interlock', () => {
     '/api/service/records/record-1/validate-photo-chain',
     '/api/ai/admin/escalations',
     '/api/visual-moments/moment-1',
+    '/api/glasses/command',
     '/api/jobs/job-1/visual-moments',
     '/api/bouncie/auth',
     '/api/bouncie/callback?code=oauth-code&state=signed-state',

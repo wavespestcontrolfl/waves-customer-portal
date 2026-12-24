@@ -670,4 +670,4 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   return bundles;
 }
 
-module.exports = { loadContactBundles, personEmailsAfter, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };
+module.exports = { loadContactBundles, personEmailsAfter, loadAutoSentGmailIds, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };

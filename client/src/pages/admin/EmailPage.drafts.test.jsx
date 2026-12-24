@@ -55,12 +55,15 @@ function emailRoute(active = true, userId = "fixture-owner") {
   </Route></Routes></BrowserRouter>;
 }
 function mount(userId = "fixture-owner") { return render(emailRoute(true, userId)); }
+// The box shows its buttons once it is tapped.
+const tapBox = (name = "Reply") => fireEvent.focus(screen.getByRole("textbox", { name: new RegExp(`^${name}`) }));
 async function compose() {
   fireEvent.click(await screen.findByRole("button", { name: "New email" }));
   const dialog = screen.getByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("To *"), { target: { value: "recipient@example.invalid" } });
   fireEvent.change(within(dialog).getByLabelText("Subject"), { target: { value: "Synthetic subject" } });
   fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Unsent compose text" } });
+  tapBox("Message");
   return dialog;
 }
 // Trash asks first, in the page; Archive acts at once.
@@ -169,9 +172,9 @@ describe("Email draft and navigation preservation", () => {
     await compose();
     for (let i = 0; i < 2; i++) {
       const trigger = screen.getByRole("button", { name: "Quick Links", exact: true });
-      expect(trigger).toHaveClass("ui-btn-primary");
+      expect(trigger).toHaveClass("ui-mic");
       expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
-      expect(trigger).not.toHaveAttribute("aria-expanded");
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
       fireEvent.click(trigger);
       const picker = await screen.findByRole("dialog", { name: "Quick Links" });
       expect(picker).toHaveStyle({ zIndex: 1100 });
@@ -214,6 +217,7 @@ describe("Email draft and navigation preservation", () => {
     loadResponses["link-library"] = () => response({ links: [] });
     const view = mount();
     fireEvent.change(await open(a), { target: { value: "Reply for A" } });
+    tapBox();
     fireEvent.click(screen.getByRole("button", { name: "Quick Links", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: /^Portal login/ }));
     expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue("Reply for A\n\nManage your account and appointments here: https://portal.wavespestcontrol.com/login");
@@ -241,6 +245,7 @@ describe("Email draft and navigation preservation", () => {
     view.rerender(emailRoute(false));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     view.rerender(emailRoute());
+    tapBox("Message");
     fireEvent.click(screen.getByRole("button", { name: "Quick Links", exact: true }));
     expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
     await act(async () => complete(response({ success: true, message: "Fixture guide emailed." })));
@@ -461,7 +466,8 @@ describe("Email draft and navigation preservation", () => {
     await screen.findByText(a.body_text);
     fireEvent.click(screen.getByRole("button", { name: `Star ${a.subject}` }));
     expect(await screen.findByRole("button", { name: `Unstar ${a.subject}` })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Reclassify/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Label" }));
+    fireEvent.click(screen.getByRole("button", { name: "Let AI choose" }));
     expect(await screen.findByText("AI classification:")).toBeInTheDocument();
   });
 
@@ -565,6 +571,7 @@ describe("Email draft and navigation preservation", () => {
     let finish;
     draftResponse = () => new Promise((resolve) => { finish = resolve; });
     mount(); const reply = await open(a);
+    tapBox();
     fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
     fireEvent.change(reply, { target: { value: "Owner edited while waiting" } });
     await act(async () => finish(response({ reply_draft: "Late synthetic suggestion" })));
@@ -586,9 +593,11 @@ describe("Email draft and navigation preservation", () => {
     let finish;
     draftResponse = () => new Promise((resolve) => { finish = resolve; });
     mount(); await open(a);
+    tapBox();
     fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
     expect(screen.getByRole("button", { name: /AI draft/ })).toBeDisabled();
     await open(b);
+    tapBox();
     const other = screen.getByRole("button", { name: /AI draft/ });
     expect(other).not.toHaveAttribute("aria-busy", "true");
     expect(other).toBeDisabled();
@@ -600,6 +609,7 @@ describe("Email draft and navigation preservation", () => {
     draftResponse = async () => response({ reply_draft: "It is $39 a month.", check: ["$39"] });
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "My own words" } });
+    tapBox();
     fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
     expect(await screen.findByText(/Check before sending, not in this conversation or our records: \$39\./)).toBeInTheDocument();
     expect(reply).toHaveValue("It is $39 a month.");
@@ -610,6 +620,7 @@ describe("Email draft and navigation preservation", () => {
     expect(reply).toHaveValue("My own words");
     expect(screen.queryByText(/AI draft loaded/)).toBeNull();
     fireEvent.change(reply, { target: { value: "" } });
+    tapBox();
     fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
     expect(await screen.findByText(/AI draft loaded/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo AI draft" })).toBeNull();
@@ -618,6 +629,7 @@ describe("Email draft and navigation preservation", () => {
   it("names a file that stays behind in the Gmail draft", async () => {
     draftResponse = async () => response({ reply_draft: "Please see the attached.", files_in_gmail: ["Quote.pdf"] });
     mount(); const reply = await open(a);
+    tapBox();
     fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
     await waitFor(() => expect(reply).toHaveValue("Please see the attached."));
     expect(screen.getByRole("alert")).toHaveTextContent("Only in the Gmail draft, not in this reply: Quote.pdf.");
@@ -629,13 +641,15 @@ describe("Email draft and navigation preservation", () => {
     try {
       mount(); expect(await screen.findByText("Draft ready")).toBeInTheDocument();
       const reply = await open(a);
-      expect(screen.getByText(/^Draft ready\. Tap AI draft/)).toBeInTheDocument();
+      expect(screen.getByText(/^Draft ready\. Tap the box, then AI draft/)).toBeInTheDocument();
+      tapBox();
       fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
       await waitFor(() => expect(reply).toHaveValue("Synthetic AI suggestion"));
       expect(asked()).toEqual({ useReady: true });
       expect(screen.queryByText(/^Only in the Gmail draft/)).toBeNull();
       expect(screen.queryByText(/^Draft ready/)).toBeNull();
       await waitFor(() => expect(screen.getByRole("button", { name: "AI draft" })).toBeEnabled());
+      tapBox();
       fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
       await waitFor(() => expect(asked()).toEqual({ useReady: false }));
     } finally { delete a.draft_ready; }
@@ -645,6 +659,7 @@ describe("Email draft and navigation preservation", () => {
     let finish;
     draftResponse = () => new Promise((resolve) => { finish = resolve; });
     const view = mount(); const reply = await open(a);
+    tapBox();
     fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
     fireEvent.change(reply, { target: { value: "Discard this reply" } });
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
@@ -863,6 +878,7 @@ it("keeps a failed suggestion local to its reply without reporting a failed send
   draftResponse = () => response({}, 503);
   mount();
   await open(a);
+  tapBox();
   fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
   expect(await screen.findByText(/Could not create an AI draft/)).toBeVisible();
   await open(b);

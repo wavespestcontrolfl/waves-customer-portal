@@ -1025,6 +1025,10 @@ const PINNED_DISPLAY_BUILDERS = {
   send_contract: (params, preview) => (preview?.preview === true && preview.tool === 'send_contract'
     ? { name: preview.name, document: preview.title, to: preview.recipient }
     : null),
+  // new_contract: the card names the document, the customer and the address it goes to.
+  new_contract: (params, preview) => (preview?.preview === true && preview.tool === 'new_contract'
+    ? { name: preview.name, document: preview.title, to: preview.recipient }
+    : null),
   // place_call: the card names who is called and the number dialed.
   place_call: (params, preview) => (preview?.preview === true && preview.tool === 'place_call'
     ? { name: preview.contact ? `${preview.contact} (for ${preview.name})` : preview.name, phone: preview.phone }
@@ -1209,6 +1213,8 @@ const VERIFIED_VERSION_PARAMS = {
   place_call: '_verified_place_call_version',
   // send_contract binds the document and its last change, the customer, the recipient and the message.
   send_contract: '_verified_contract_version',
+  // new_contract binds the whole document, every blank, the recipient and any open one like it.
+  new_contract: '_verified_new_contract_version',
   // enter_expense binds every field, the category, the deductible amount and the look-alikes shown.
   enter_expense: '_verified_expense_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
@@ -3829,7 +3835,8 @@ RULES:
 - Invoice reminders and payment plans (when they are in your tools): pause_invoice_reminders, resume_invoice_reminders and stop_invoice_reminders change one invoice's automatic reminders and send nothing; send_invoice_reminder_now texts and emails the customer the next reminder, and schedule_invoice_send sends the invoice later at a set Eastern time (give send_at_et as YYYY-MM-DDTHH:MM); create_payment_plan records a plan of equal installments and emails the customer the plan confirmation but never charges a card; cancel_payment_plan cancels the active plan. Each shows a confirmation card first. Never promise a plan collects money on its own.
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
-- Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document: that is done on the Contracts page.
+- Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document.
+- New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
@@ -3919,7 +3926,7 @@ function takesVoiceFastPath(req, images) {
 // A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
 // like every other, and always as a card: the owner's no-card edits stay with typed words. True = answered; false when
 // today's path must take the command (nothing was proposed then).
-async function answerSpokenCommand({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
+async function answerOnShortPath({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
   if (!takesVoiceFastPath(req, images)) return false;
   const VoiceFast = require('../services/intelligence-bar/voice-fast');
   const startedAt = Date.now();
@@ -3952,6 +3959,32 @@ async function answerSpokenCommand({ req, res, context, activeTask, taskContext,
   res.json(saved);
   return true;
 }
+
+// A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
+// limit it ends here, with nothing proposed. True = answered.
+const spokenLimitReply = (activeTask, historyBase = []) => ({ response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+  toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
+async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
+  if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
+  const payload = spokenLimitReply(activeTask, historyBase);
+  await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'responded', response: payload });
+  res.json(payload);
+  return true;
+}
+
+// How a run that stopped on an error is saved. A round that had no money left (spoken-wallet.js) was never sent, so
+// nothing is unknown: the phone says why, and the cards made before it still wait.
+function stoppedTask(err, activeTask, proposals, failureTurn) {
+  if (!err?.notSent) return { state: 'outcome_unknown' };
+  const state = proposals.length ? 'awaiting_approval' : 'responded';
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase), taskState: state } };
+}
+
+const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);
+
+// What the model is told about spoken words. The first line is for the ear only when the glasses asked.
+const FOR_THE_EAR = '\n\nSPOKEN THROUGH GLASSES:\nThe operator is outside and hears only the first line of your answer. Make it one short plain sentence that answers the request or asks the one thing you need: no list, no table, no colon, no code, no balance. Details go below it, for the phone.';
+const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR : ''}` : '');
 
 // How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
 // and still cards every write after pasted or dictated words (owner-direct.js, PASTED TEXT, DICTATED WORDS).
@@ -4171,7 +4204,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ownerDirectCommits) systemPrompt += OwnerDirect.OWNER_DIRECT_TARGET_RULES_PROMPT;
     // A dictated message's amounts are read back (clear) or asked ($61.33 or $6,133).
     // Kept out of the cached system block so per-request amounts never bust the 1h prefix.
-    const dictatedNote = req.body.dictation_used === true ? dictatedAmountsNote(prompt) : '';
+    const dictatedNote = spokenNotes(req, prompt);
     // Live page data (current date, schedule stats, etc.) is injected on the
     // current user turn by buildUserMessageContent, NOT here — appending it to
     // the system prompt made the prefix unique per request and defeated
@@ -4862,7 +4895,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ModelFailure.isModelCallError(err) && !res.headersSent
         && await answerModelFailure(req, res, { err, activeTask, pendingProposals: requestPendingProposals, failureTurn })) return;
     if (activeTask) {
-      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'outcome_unknown' }); }
+      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, ...stoppedTask(err, activeTask, requestPendingProposals, failureTurn) }); }
       catch { /* Existing action receipts remain authoritative. */ }
     }
     logger.error(`[intelligence-bar] Query failed (code=${err.code || 'unknown'})`);
@@ -6085,6 +6118,9 @@ module.exports.CONFIRMED_ACTION_TOOL_NAMES = CONFIRMED_ACTION_TOOL_NAMES;
 module.exports.liveTeamPrompt = liveTeamPrompt;
 // Exposed for the idle-thread rollover identity test.
 module.exports.taskRequestsFor = taskRequestsFor;
+// The glasses' door runs the same two functions as /query and /confirm-action (services/glasses-commands.js).
+module.exports.queryHandler = runQueryWithConcurrency;
+module.exports.commitPendingAction = commitPendingAction;
 module.exports.startFreshWhenThreadIdle = startFreshWhenThreadIdle;
 module.exports.AGENT_ESTIMATE_TOOL_NAMES = new Set(AGENT_ESTIMATE_TOOLS.map((tool) => tool.name));
 // Exposed for the full-access tool-offering test (owner ruling 2026-09-28) —
