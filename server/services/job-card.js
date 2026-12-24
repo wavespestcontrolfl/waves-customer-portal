@@ -34,6 +34,7 @@ const { asInstruction } = require('../config/protocol-step-instructions');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
 const { stopReference } = require('./stop-reference');
+const { labelSections } = require('./protocol-product-documents');
 const { getHourlyRainOutlook } = require('./weather-forecast');
 const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
@@ -2202,6 +2203,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       signalWord: p.signal_word || null,
       precautions: precautionText(p),
       labelUrl: p.label_url || null,
+      labelSections: labelSections(p),
       sdsUrl: p.sds_url || null,
       rotation,
       spreader: spreaderForCard(facts, line, p, { governed }),
