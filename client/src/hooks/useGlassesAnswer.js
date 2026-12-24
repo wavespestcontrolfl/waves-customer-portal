@@ -6,7 +6,7 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const PAGE_LOADS_WITHIN_MS = 15 * 1000;
 
 /**
- * A tap on "Your answer is ready." opens ?ask=<that command> (server glasses-commands.js, tellPhone; `latest` = the newest):
+ * A tap on "Your answer is ready." opens ?spoken=<that command> (server glasses-commands.js, tellPhone):
  * show it in Ask Waves, with its card. `show(taskId)`, or `show(null, words)` when there is none to open.
  * The mark leaves the address first, because the box starts clean whenever the address changes.
  *
@@ -33,19 +33,19 @@ export default function useGlassesAnswer(sessionId, epochRef, pageResetsRef, sho
 
   useEffect(() => {
     const search = new URLSearchParams(location.search);
-    const ask = search.get('ask');
-    if (ask === 'latest' || UUID.test(ask)) {
-      wanted.current = ask;
-      search.delete('ask');
+    const spoken = search.get('spoken');
+    if (UUID.test(spoken)) {
+      wanted.current = spoken;
+      search.delete('spoken');
       navigate({ pathname: location.pathname, search: search.toString(), hash: location.hash }, { replace: true });
       return;
     }
-    if (!wanted.current) return;
-    const command = wanted.current === 'latest' ? '' : `?command=${wanted.current}`;
+    const command = wanted.current;
+    if (!command) return;
     wanted.current = null;
     const now = { path: location.pathname, until: Date.now() + PAGE_LOADS_WITHIN_MS, his: his() };
     tap.current = now;
-    adminFetch(`/admin/glasses/last${command}`)
+    adminFetch(`/admin/glasses/last?command=${command}`)
       .then((response) => (response.ok ? response.json() : {}))
       .catch(() => ({}))
       .then(({ last, running }) => {

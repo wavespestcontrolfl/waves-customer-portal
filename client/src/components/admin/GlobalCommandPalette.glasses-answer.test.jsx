@@ -19,6 +19,8 @@ const task = () => ({ taskId: TASK, response: 'Shakedown Test moves to Tuesday, 
   pendingActions: [{ id: CARD, tool: 'move_stops_to_day', summary: 'Move Shakedown Test to Tuesday', contract: { hash: 'h' }, expiresInMs: 600000 }] });
 
 let last;
+const COMMAND = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+const LAST = '/admin/glasses/last?command=';
 let slow;
 let slowTask;
 let resumed; // what /threads/latest gives
@@ -58,29 +60,29 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 it('a tap on the notification shows the spoken command with its card, and leaves no mark in the address', async () => {
-  open('/admin/schedule?tab=board&ask=latest');
+  open(`/admin/schedule?tab=board&spoken=${COMMAND}`);
   expect(await screen.findByText('Shakedown Test moves to Tuesday, December 29.')).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
   expect(screen.getByTestId('address')).toHaveTextContent('/admin/schedule?tab=board');
-  expect(asked('/admin/glasses/last')).toHaveLength(1);
+  expect(asked(LAST)).toHaveLength(1);
 });
 
 it('works again for the next notification while the same page is open', async () => {
   open('/admin/schedule');
   await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/admin/schedule'));
-  expect(asked('/admin/glasses/last')).toHaveLength(0);
-  act(() => go('/admin/schedule?ask=latest'));
-  await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(1));
-  act(() => go('/admin/schedule?ask=latest'));
-  await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(2));
+  expect(asked(LAST)).toHaveLength(0);
+  act(() => go(`/admin/schedule?spoken=${COMMAND}`));
+  await waitFor(() => expect(asked(LAST)).toHaveLength(1));
+  act(() => go(`/admin/schedule?spoken=${COMMAND}`));
+  await waitFor(() => expect(asked(LAST)).toHaveLength(2));
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
 });
 
 it('a question he asks while the answer is on its way is not replaced by it', async () => {
   let answer;
   slow = new Promise((resolve) => { answer = resolve; });
-  open('/admin/schedule?ask=latest');
-  await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(1));
+  open(`/admin/schedule?spoken=${COMMAND}`);
+  await waitFor(() => expect(asked(LAST)).toHaveLength(1));
   const box = screen.getByLabelText('Ask Waves AI');
   fireEvent.change(box, { target: { value: 'Synthetic ask' } });
   fireEvent.keyDown(box, { key: 'Enter' });
@@ -92,20 +94,20 @@ it('a question he asks while the answer is on its way is not replaced by it', as
 it.each(['while the answer is on its way', 'after the answer is shown'])('the page behind it finishes loading %s: the card is there', async (when) => {
   let answer;
   if (when.startsWith('while')) slow = new Promise((resolve) => { answer = resolve; });
-  open('/admin/schedule?ask=latest');
-  await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(1));
+  open(`/admin/schedule?spoken=${COMMAND}`);
+  await waitFor(() => expect(asked(LAST)).toHaveLength(1));
   if (!answer) await screen.findByRole('button', { name: /confirm/i });
   act(() => pageLoaded('2026-12-24'));
   await act(async () => { answer?.(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
-  expect(asked('/admin/glasses/last')).toHaveLength(1);
+  expect(asked(LAST)).toHaveLength(1);
 });
 
 it('the last conversation, which the box loads by itself when it opens, does not come over the answer', async () => {
   let answer;
   slowTask = new Promise((resolve) => { answer = resolve; });
   resumed = { id: 'old', messages: [{ role: 'user', content: 'Old question' }, { role: 'assistant', content: 'Old answer' }] };
-  open('/admin/schedule?ask=latest');
+  open(`/admin/schedule?spoken=${COMMAND}`);
   await waitFor(() => expect(asked(`/tasks/${TASK}`)).toHaveLength(1));
   fireEvent.focus(screen.getByLabelText('Ask Waves AI'));
   await act(async () => { answer(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
@@ -114,14 +116,19 @@ it('the last conversation, which the box loads by itself when it opens, does not
 });
 
 it('a late answer opens the command it belongs to, not the newest', async () => {
-  const command = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
-  open(`/admin/schedule?ask=${command}`);
+  open(`/admin/schedule?spoken=${COMMAND}`);
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
-  expect(asked(`/admin/glasses/last?command=${command}`)).toHaveLength(1);
+  expect(asked(`/admin/glasses/last?command=${COMMAND}`)).toHaveLength(1);
+});
+
+it("Inventory's own ?ask=<id> link is left alone", async () => {
+  open(`/admin/schedule?ask=${COMMAND}`);
+  await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+  expect(asked(LAST)).toHaveLength(0);
 });
 
 it('New chat puts the answer away for good, also when the page changes after it', async () => {
-  open('/admin/schedule?ask=latest');
+  open(`/admin/schedule?spoken=${COMMAND}`);
   await screen.findByRole('button', { name: /confirm/i });
   fireEvent.click(screen.getByText('New chat'));
   act(() => pageLoaded('2026-12-24'));
@@ -132,12 +139,12 @@ it('New chat puts the answer away for good, also when the page changes after it'
 
 it('nothing to show any more: says so', async () => {
   last = null;
-  open('/admin/schedule?ask=latest');
+  open(`/admin/schedule?spoken=${COMMAND}`);
   expect(await screen.findByText('That answer is gone. Ask again here.')).toBeInTheDocument();
 });
 
 it('the restock page keeps its own ?ask=', async () => {
   open('/admin/inventory?tab=restock&ask=7');
   await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/admin/inventory?tab=restock&ask=7'));
-  expect(asked('/admin/glasses/last')).toHaveLength(0);
+  expect(asked(LAST)).toHaveLength(0);
 });

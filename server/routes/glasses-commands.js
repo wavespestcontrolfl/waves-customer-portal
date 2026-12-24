@@ -56,8 +56,10 @@ async function command(req, res, next) {
     const { refused, ...said } = readCommand(req.body);
     if (refused) return res.status(refused[0]).json(refused[1]);
     const work = Commands.run(req.glassesPass, said);
-    const done = await Promise.race([work, after(ANSWER_WITHIN_MS)]);
-    if (done && !res.destroyed) await Commands.willBeHeard(done);
+    const deadline = after(ANSWER_WITHIN_MS);
+    const done = await Promise.race([work, deadline]);
+    // The answer is there and goes out; a slow or failed mark never holds it back.
+    if (done && !res.destroyed) await Promise.race([Commands.willBeHeard(done).catch((err) => logger.warn(`[glasses-commands] not marked as heard (${err.code || err.name || 'error'})`)), deadline]);
     if (!res.destroyed) res.json(done?.answer || { say: Commands.SAY.later, ends: 'phone' });
     if (!done || res.destroyed) {
       void work.then(() => Commands.tellPhone(req.glassesPass, said.id)).catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));

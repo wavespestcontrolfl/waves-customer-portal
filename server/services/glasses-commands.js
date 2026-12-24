@@ -224,7 +224,7 @@ async function tellPhone(holder, requestId) {
     .whereExists(db('glasses_passes').where({ id: holder.passId, session_sid: holder.sid }).whereNull('ended_at').where('expires_at', '>', db.fn.now()).select(db.raw('1')));
   for (const row of rows) {
     const { topic, environment } = typeof row.subscription_data === 'string' ? JSON.parse(row.subscription_data) : row.subscription_data;
-    await apns.send(row.device_token, { title: 'Waves', body: 'Your answer is ready.', url: `/admin/schedule?ask=${requestId}`, silent: true, tag: 'glasses-answer' },
+    await apns.send(row.device_token, { title: 'Waves', body: 'Your answer is ready.', url: `/admin/schedule?spoken=${requestId}`, silent: true, tag: 'glasses-answer' },
       { topic, production: environment === 'production' });
   }
 }

@@ -258,7 +258,7 @@ suite('commands from the glasses', () => {
       expect(mockPush).toHaveBeenCalledTimes(1);
       const [token, notice, route] = mockPush.mock.calls[0];
       expect(token).toBe(`this-${tag}`);
-      expect(notice).toMatchObject({ silent: true, body: 'Your answer is ready.', url: `/admin/schedule?ask=${id}` });
+      expect(notice).toMatchObject({ silent: true, body: 'Your answer is ready.', url: `/admin/schedule?spoken=${id}` });
       expect(JSON.stringify(notice)).not.toContain(name);
       expect(route).toEqual({ topic: STAFF_APP_BUNDLE_ID, production: true });
       const holder = await require('../services/glasses-pass').holderOf(pass);
