@@ -227,6 +227,7 @@ describe('persist and replay paths are accounted for', () => {
     'routes/stripe-webhook.js': 'NO CHANGE: billing',
     'services/billing-cron.js': 'NO CHANGE: billing',
     'services/payer-invoice-sms.js': 'NO CHANGE: billing',
+    'services/refund-text.js': 'NO CHANGE: billing',
     'services/complete-scheduled-service.js': 'NO CHANGE: service-completion texts',
     'services/contact-report-text.js': 'NO CHANGE: service report text',
   };

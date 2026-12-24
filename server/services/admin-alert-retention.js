@@ -122,6 +122,7 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
   'inbound_sms',
   'inbound_email',
   'new_lead',
+  'voicemail_callback', // owner 2026-12-24: an unreturned voicemail no longer closes itself after 3 days
 ];
 // Pre-deploy unpriced-series rows stored under 'alert' stay protected from both quiet-72h and age30
 // alongside new rows filed under 'billing' (owner ruling 2026-12-06).
@@ -227,6 +228,8 @@ const RERING = [
     decision: 'expire: only a new Auto Pay hold charge attempt raises it again; an attempt keeps its invoice out of the charge sweep, and a review (over the agreed price, no price, not performed, a payer, a refusal) re-rings only after the bill or visit price changes' },
   { emitter: 'owner-idea', files: ['services/admin-claude-ideas.js'], prefixes: ['owner-idea:'], kind: 'event',
     decision: 'expire: only the owner sending the same idea again raises it again (an idea row is Activity-only, so the sweep never reaches it before Claude closes it)' },
+  { emitter: 'sms-account-match', files: ['services/sms-account-match.js'], prefixes: ['sms-account-match:'], kind: 'event',
+    decision: 'expire: only a new text asking for service from the same number raises it again' },
   { emitter: 'dead-number', files: ['services/dead-number-alert.js'], prefixes: ['dead-number:'], kind: 'event',
     decision: 'expire: only a failed text (30003 or 30005) to the same number sent after the row\'s newest failure (metadata.lastFailureAt) raises it again; a retried or late callback does not' },
   { emitter: 'claude-copy', files: ['services/admin-alert-copy-to-claude.js'], prefixes: ['claude-copy:'], kind: 'event',

@@ -7,7 +7,8 @@
 // paid AI call, and only what the tech plainly wrote is kept: a denied, doubtful
 // or unclear mention stays blank. Everything read is shown and can be tapped off.
 import shortForm from '../../../shared/termite-short-form.json';
-import { lookupPretreatProduct } from './termitePretreatRates';
+import methods from '../../../shared/termite-treatment-methods.json';
+import { lookupPretreatProduct, soilRunGallons } from './termitePretreatRates';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
 import { termiteRecordFromVisit } from './typed-findings-rules';
@@ -19,13 +20,29 @@ export const TERMITE_INSPECTION_TYPE = 'termite_inspection';
 // The work, as the tech taps it. `method` is the typed form's treatment_method,
 // `application` the way a product with no way of its own went down
 // (trench and rod is a soil treatment, as the termite protocol records it).
+// `soilRun` work treats soil along the foundation: feet, foundation and depth.
 export const WORK_CHOICES = [
-  { value: 'trench', label: 'Trench or rod', method: 'Trenching', application: 'soil_drench' },
-  { value: 'foam', label: 'Foam or drill', method: 'Foam / void injection', application: 'foam' },
+  { value: 'trench', label: 'Trench', method: 'Trenching', application: 'soil_drench', soilRun: true },
+  { value: 'rod', label: 'Rod', method: 'Rodding', application: 'soil_drench', soilRun: true },
+  // A liquid injected through drill holes is placed at spots, not foamed.
+  { value: 'drill', label: 'Drill', method: 'Drill-and-inject', application: 'spot_treatment' },
+  { value: 'foam', label: 'Foam', method: 'Foam / void injection', application: 'foam' },
   { value: 'spot', label: 'Spot treatment', method: 'Spot treatment', application: 'spot_treatment' },
   { value: 'wood', label: 'Wood treatment', method: 'Wood treatment', application: 'wood_spray' },
 ];
 const workOf = (value) => WORK_CHOICES.find((choice) => choice.value === value) || WORK_CHOICES[0];
+export const isSoilRun = (work) => !!workOf(work).soilRun;
+export const FOUNDATIONS = methods.FOUNDATION_TYPES.map((value) => ({ value, label: value }));
+
+/** The trench as dug: 6 × 6 in on a slab until the tech changes it. How the soil was opened, never the treatment depth. */
+export function trenchSize({ work, foundation, trenchWidth, trenchDepth }) {
+  if (work !== 'trench') return null;
+  const usual = foundation === FOUNDATIONS[0].value ? '6' : '';
+  return { width: trenchWidth ?? usual, depth: trenchDepth ?? usual };
+}
+
+/** The label's gallons for the feet and depth, or null until the foundation is picked too. */
+export const labelGallons = ({ work, feet, foundation, depth }) => (isSoilRun(work) && foundation ? soilRunGallons(Number(feet), Number(depth)) : null);
 
 // The termite protocol's products (server/config/protocols.json), shown as tiles.
 export const PROTOCOL_PRODUCTS = [
@@ -66,15 +83,18 @@ export function rowAmount(row) {
 function rowApplication(row, work) {
   if (row.info.kind === 'foam') return 'foam';
   if (row.info.kind === 'wood') return 'wood_spray';
-  // A liquid injected through drill holes is placed at spots, not foamed.
   if (row.info.kind === 'mix' && work === 'foam') return 'spot_treatment';
   return workOf(work).application;
 }
 
-function treatmentMethod({ work, rows, heard }) {
-  if (work === 'trench' && heard.rodding) return 'Rodding';
-  if (work === 'foam' && rows.every((row) => row.info.kind === 'mix')) return 'Drill-and-inject';
-  return workOf(work).method;
+function soilFindings(visit) {
+  if (!isSoilRun(visit.work)) return {};
+  const size = trenchSize(visit);
+  return {
+    foundation_type: visit.foundation,
+    treatment_depth_ft: String(visit.depth),
+    ...(size?.width && size.depth ? { trench_size: `${size.width} in wide × ${size.depth} in deep` } : {}),
+  };
 }
 
 // "0.06%", or "0.06% (Termidor SC); 0.005% (Termidor Foam)" with several products.
@@ -84,18 +104,20 @@ function strengthText(rows) {
 }
 
 /** The typed termite_treatment record. Anything the tech did not say is left out. */
-export function termiteFindings({ work, rows, feet, notice, heard }) {
+export function termiteFindings(visit) {
+  const { work, rows, feet, notice, heard } = visit;
   const record = termiteRecordFromVisit({
     products: rows.map((row) => ({
       productId: row.productId, name: row.name, ...rowAmount(row),
       ...(row.info.kind === 'mix' ? { rateUnit: 'fl_oz/gal', carrierGallons: row.gallons, carrierGallonsManual: true } : {}),
     })),
     catalog: rows.map((row) => ({ id: row.productId, epa_reg_number: epaOf(row) })),
-    tracedFeet: work === 'trench' ? feet : null,
+    tracedFeet: isSoilRun(work) ? feet : null,
   });
   return {
     ...Object.fromEntries(Object.entries(record).map(([key, entry]) => [key, entry.value])),
-    treatment_method: treatmentMethod({ work, rows, heard }),
+    treatment_method: workOf(work).method,
+    ...soilFindings(visit),
     percent_solution: strengthText(rows),
     posted_notice: notice,
     ...(heard.termite ? { target_termite: heard.termite } : {}),
@@ -151,22 +173,22 @@ const AREAS = [
   ['Crawlspace', /\bcrawl\s?space\b/i],
   ['Exposed wood framing', /\b(?:exposed|bare)\s+(?:wood|framing)\b/i],
 ];
-const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
+export const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
 // Work advised, planned or done on another day is not this visit's.
-const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
+export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan(?:s|ned|ning)?|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
 const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
 // Past tense only: "treating the attic" may be advice.
 const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied)\b/i;
 const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
 
-const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
+export const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
 const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
 
 // "No live termites, frass, or wood damage" denies all three: a denial carries
 // along the commas until "but" or a new statement. A doubtful one stays blank.
-function clausesOf(sentence) {
+export function clausesOf(sentence) {
   return sentence.split(/\bbut\b|\bhowever\b|\bthough\b/i).flatMap((part) => {
     let denied = false;
     return part.split(',').map((clause) => {
@@ -188,7 +210,7 @@ function states(clause, phrase) {
   const about = `${before} ${after.split(/\b(?:and|then|so)\b/i)[0]}`;
   return ![DENIED_BEFORE.test(before), DENIED_AFTER.test(after), OTHER_DAY.test(about), LOOKED_FOR.test(before)].includes(true);
 }
-const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
+export const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
 
 // Another place in a list ("treated the attic, the garage and back crawlspace"):
 // nothing but the place and small words. Any other action is not a list item.
@@ -199,7 +221,7 @@ const isPlaceOnly = (part, areas) => !/\w/.test(areas.reduce((rest, [, phrase]) 
 // `did` verb and no `other` one, or a bare place listed after one. Seeing, advising
 // or planning is not treating, so "Trenched the house, inspected the attic" leaves
 // the attic out of the areas treated.
-function placeClauses(note, { did, other = null, areas }) {
+export function placeClauses(note, { did, other = null, areas }) {
   return sentencesOf(note).flatMap((sentence) => {
     let listing = false;
     return clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then|after|before|while|when|where)\b/i)).filter((part) => {
@@ -221,7 +243,7 @@ function termiteTypeIn(note, clauses) {
   return !mentioned && clauses.some((clause) => states(clause, PREVENTIVE)) ? UNKNOWN_TYPE : '';
 }
 
-/** `{ termite, evidence, areas, rodding }` as the note plainly states them; `off` holds what the tech tapped off. */
+/** `{ termite, evidence, areas }` as the note plainly states them; `off` holds what the tech tapped off. */
 export function readTermiteNote(note, off = new Set()) {
   const text = String(note || '');
   const clauses = sentencesOf(text).flatMap(clausesOf);
@@ -232,7 +254,6 @@ export function readTermiteNote(note, off = new Set()) {
     termite: off.has(termite) ? '' : termite,
     evidence: evidence.filter((name) => !off.has(name)),
     areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS).filter((name) => !off.has(name)),
-    rodding: clauses.some((clause) => states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
   };
 }
 
@@ -289,13 +310,14 @@ const REFUSED_WORDS = /\b(?:infestations?|dangerous|toxic|poison(?:ous)?|safe(?:
 const NOT_FOR_REPORT = /\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|said|says|told|asked|codes?|gate|lock\s?box|keypad|combo|combination|pin|pass(?:word|code|phrase)|keys?|alarm|minutes?|hours?)\b|\d{4,}|\$/i;
 
 const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
-function reportLines(note) {
+/** `isSeen(sentence)` picks what the report quotes as found; advice is found the same way for every form. */
+export function reportLines(note, isSeen = (part) => SEEN.test(part)) {
   const parts = sentencesOf(note).flatMap(splitAdvice)
     .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:(?:and|so|then|i|we)(?:['’]d|\s+would)?\s*)*$/gi, '').trim())
     .filter((part) => part && !NOT_FOR_REPORT.test(part));
   const quote = (matches) => [...new Set(parts.filter((part) => matches(part) && !REFUSED_WORDS.test(part)).map(asSentence))];
-  const refused = parts.filter((part) => SEEN.test(part) || ADVICE.test(part)).map((part) => REFUSED_WORDS.exec(part)?.[0].toLowerCase()).find(Boolean) || '';
-  return { found: quote((part) => SEEN.test(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
+  const refused = parts.filter((part) => isSeen(part) || ADVICE.test(part)).map((part) => REFUSED_WORDS.exec(part)?.[0].toLowerCase()).find(Boolean) || '';
+  return { found: quote((part) => isSeen(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
 }
 
 /** What the note plainly says: where the tech looked, and the lines the report quotes. `off` holds what the tech tapped off. */

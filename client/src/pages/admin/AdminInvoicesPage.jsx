@@ -82,6 +82,7 @@ import ChemicalReviewHoldBanner, {
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
+import { TierMark } from "../../components/admin/TierShield";
 import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
 import {
   ServicePickerSubtitle,
@@ -1662,11 +1663,7 @@ function InvoiceRowFacts({ inv, lineItems, cardOnFile }) {
           lineItems[0]?.description ||
           "Service"}
       </span>
-      {inv.waveguard_tier && (
-        <Badge className="max-w-full whitespace-normal">
-          {inv.waveguard_tier}
-        </Badge>
-      )}
+      <TierMark tier={inv.waveguard_tier} />
       {annualPrepayInvoiceLabel(inv) && (
         <Badge className="max-w-full whitespace-normal">
           {annualPrepayInvoiceLabel(inv)}
@@ -6812,11 +6809,7 @@ function CreateInvoice({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-ui-field font-medium text-zinc-900">
                   {selectedCustomer.first_name} {selectedCustomer.last_name}
-                  {selectedCustomer.waveguard_tier && (
-                    <Badge className="max-w-full whitespace-normal">
-                      {selectedCustomer.waveguard_tier}
-                    </Badge>
-                  )}
+                  <TierMark tier={selectedCustomer.waveguard_tier} />
                 </div>
                 <div className="text-ui-body text-ink-secondary">{formatPhone(selectedCustomer.phone)}</div>
               </div>
@@ -6892,16 +6885,7 @@ function CreateInvoice({
                       >
                         {formatPhone(c.phone)}
                       </span>
-                      {c.waveguard_tier && (
-                        <Badge
-                          style={{
-                            marginLeft: 8,
-                          }}
-                          className="max-w-full whitespace-normal"
-                        >
-                          {c.waveguard_tier}
-                        </Badge>
-                      )}
+                      <span className="ml-2 inline-flex"><TierMark tier={c.waveguard_tier} /></span>
                     </Button>
                   ))}
                 </div>

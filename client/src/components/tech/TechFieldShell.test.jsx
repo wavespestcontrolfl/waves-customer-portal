@@ -47,7 +47,7 @@ it.each([
 ])('retains navigation and visit context at %s', (path, section, returnVisible) => {
   renderShell(`${path}?visit=row%3Atwo`);
   expect(screen.getByRole('link', { name: section, exact: true })).toHaveAttribute('aria-current', 'page');
-  expect(Boolean(screen.queryByRole('link', { name: 'Return to visit' }))).toBe(returnVisible);
+  expect(Boolean(screen.queryByRole('link', { name: 'Visit' }))).toBe(returnVisible);
   expect(screen.getByRole('link', { name: 'Today', exact: true })).toHaveAttribute('href', '/admin/today?visit=row%3Atwo');
   expect(screen.getByRole('link', { name: 'Tools' })).toHaveAttribute('href', '/admin/today/tools?visit=row%3Atwo');
   expect(screen.queryByText('Messages')).not.toBeInTheDocument();

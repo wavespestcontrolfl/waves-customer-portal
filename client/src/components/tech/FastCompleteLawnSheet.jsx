@@ -68,7 +68,7 @@
 //     access), then Tips from your tech (optional, one tip);
 //  5. Blog post for the customer (optional, GATE_REPORT_BLOG_POST);
 //  6. Treatment zone map (optional, a closed row that opens the tracer);
-//  7. one Complete lawn visit button. While it is off, its label says the one
+//  7. one Send and finish button. While it is off, its label says the one
 //     thing missing: Add a photo, Confirm photos, Add the products applied.
 //     The confirm it does itself (the photo
 //     step's own handlers, same disabled rules); the rest wait on the tech.
@@ -103,6 +103,7 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -110,10 +111,11 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import CloseoutExtras from './CloseoutExtras';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
-import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
+import { TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import VisitPhotoReview from './VisitPhotoReview';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -137,8 +139,9 @@ import {
 import { isMlUnit, submittedAmount } from '../../lib/measure-units';
 import {
   AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, useFastCompleteCloseGuard,
-  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
+  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, fittingChoices, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
   methodLabel, techTipsOf, unitLabel, useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock,
+  SEND_LABEL,
 } from './FastCompleteParts';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
@@ -1282,7 +1285,7 @@ const heightProblem = (height) => height != null && !(height >= MIN_HEIGHT_IN &&
 // with no reason held against it; a busy step shows its busy text as the disabled
 // button's label. Otherwise it is Complete, held by the reason as before.
 function footerFor({ barAction, missingReason, submission, submit }) {
-  const complete = { missingReason, reasonInButton: LABEL_REASONS.has(missingReason), label: 'Complete service', onSubmit: submit };
+  const complete = { missingReason, reasonInButton: LABEL_REASONS.has(missingReason), label: SEND_LABEL, onSubmit: submit };
   if (!barAction || !missingReason || submission.failure || submission.retryPending) return complete;
   if (barAction.disabled) return { ...complete, missingReason: barAction.label, reasonInButton: true };
   // The bar's own step (Confirm photos), not the completion: never relabelled as a save.
@@ -1747,7 +1750,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   const savedRef = useClearLawnDraftOnSave(service, submission);
   if (submission.done) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {collectOnSheet && <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />}
       </SavedView>
     );
@@ -2347,9 +2350,10 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           )}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
-          {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
-          <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]}>
+            {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
+            {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
+          </CloseoutExtras>
         </fieldset>
         <CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -2357,9 +2361,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
       </VisitBody>
       <CompleteFooter
         submission={wrapUp.lock(submission)}
-        {...footerFor({ barAction, missingReason, submission, submit })}
-        warn={!!stockRow}
-        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
+        {...footerFor({ barAction, missingReason, submission, submit })} warn={!!stockRow}
+        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
         coverProps={picker.coverProps}
       >
         {(stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (
@@ -2866,10 +2869,11 @@ function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, note = nu
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.fromProtocol ? 'from the protocol' : row.added ? 'added by you' : 'planned'].filter(Boolean).join(' · ')}</span>
       </div>
-      <MethodSection row={row} methods={methods} locked={locked} onChange={onChange} layout="select" />
+      <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />
       {/* Spot rules: the amount used comes first, right under How; the area is optional. */}
       {row.spotRule && amountBlock}
       {areaText && <p className="tech-visit-muted">{areaText}</p>}

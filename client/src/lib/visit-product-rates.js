@@ -64,8 +64,8 @@ export function visitProductRates(protocol, product, gallons = null) {
 function outsideTanks(card, picked) {
   const plan = pestTankPlan(card, picked);
   if (!plan) return undefined;
-  const steps = plan.tanks.map(({ name, gallons, products, rinseFirst }) => ({
-    tank: name, rinse_or_switch_tanks_first: rinseFirst, gallons, fills_gal: tankFills(gallons),
+  const steps = plan.tanks.map(({ name, gallons, products, rinseFirst, note }) => ({
+    tank: name, sprayer: note, rinse_or_switch_tanks_first: rinseFirst, gallons, fills_gal: tankFills(gallons),
     mix: products.map((row) => ({ product: row.product, where: row.where, amount_each_fill: fillAmounts(row, gallons) })),
   }));
   return { sized_from: picked ? `${picked} ft around, picked by the technician` : plan.size, steps, skip_today: plan.skip };

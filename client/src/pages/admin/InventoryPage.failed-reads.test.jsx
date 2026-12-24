@@ -56,7 +56,9 @@ it.each([
   ['tab=restock', '/inventory/restock-requests?', 'restock requests', 'Loading restock requests...'],
   ['tab=lawnFacts', '/inventory/lawn-outline-facts', 'lawn product facts', 'Loading lawn product facts...'],
   ['tab=lawnContent', '/service-outlines/content-modules', 'lawn content', 'Loading lawn content modules...'],
-  ['tab=price-sync', '/price-sync/review-queue', 'prices', 'Loading price sync...'],
+  ['tab=vendors', '/price-sync/vendors', 'vendors', 'Loading vendors...'],
+  ['tab=mapping', '/price-sync/needs-mapping', 'products to map', 'Loading products to map...'],
+  ['tab=approvals', '/price-sync/review-queue', 'vendor price updates', 'Loading approvals...'],
 ])('%s: a failed read shows the error and Retry, not an endless spinner', async (query, endpoint, what, spinner) => {
   failing = [endpoint];
   mount(query);

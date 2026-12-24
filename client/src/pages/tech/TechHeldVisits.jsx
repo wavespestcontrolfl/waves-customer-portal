@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { etDateString } from '../../lib/timezone';
-import { fromCall, heldWhen, kindText, moveLinkLabel, moveVisitHref } from '../admin/HeldVisitsStrip';
+import HeldBestTime from '../admin/HeldBestTime';
+import { callHref, fromCall, heldWhen, moveLinkLabel, moveVisitHref } from '../admin/HeldVisitsStrip';
 
 // "From calls, not on the calendar" on the Today page (GATE_CALL_HELD_VISIT, owner
 // 2026-10-12): visits promised or discussed on a recorded call for today that nothing on the
@@ -56,17 +57,21 @@ export default function TechHeldVisits() {
         const place = [row.address?.line1, row.address?.line2, row.address?.city].filter(Boolean).join(', ');
         return (
           <div key={row.call_log_id} className="tf-alert">
-            <strong>{heldWhen(row)} · {row.caller_name}</strong>
-            <div><span className="tf-tag">{kindText(row).tag}</span></div>
-            {(place || row.service) && <div>{[place, row.service].filter(Boolean).join(' · ')}</div>}
-            <div className="tf-muted">{fromCall(row)}{row.phone ? ` · ${row.phone}` : ''}</div>
-            {row.notes && <div className="tf-muted">From the call: {row.notes}</div>}
+            <strong>{row.caller_name}</strong>
+            <div>{heldWhen(row)}</div>
+            {place && <div>{place}</div>}
+            {row.service && <div>{row.service}</div>}
+            <HeldBestTime row={row} />
+            {/* No Call button here, so the number stays readable on this card. */}
+            {row.phone && <div className="tf-muted">{row.phone}</div>}
+            {row.notes && <div className="tf-muted">{row.notes}</div>}
+            <div><Link to={callHref(row.call_log_id)}>{fromCall(row)}</Link></div>
             {/* A move is not a booking: link the old-day visit, never "Book" (Codex #6345 r3). */}
             {row.kind === 'move_day_only' && <div><Link to={moveVisitHref(row)}>{moveLinkLabel(row)}</Link></div>}
           </div>
         );
       })}
-      <div className="tf-actions"><Link className="tf-button" to={`/admin/dispatch?tab=schedule&date=${state.date}`}>Open in Dispatch</Link></div>
+      <div className="tf-actions"><Link className="tf-button" to={`/admin/dispatch?tab=schedule&date=${state.date}`}>Dispatch</Link></div>
     </section>
   );
 }

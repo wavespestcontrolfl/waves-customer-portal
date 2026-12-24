@@ -16,6 +16,10 @@
  *                                       for a reschedule request): the service and their own words, never a price,
  *                                       a pricing snapshot or an office-written description.
  *
+ * A portal message or an account-wide portal request from before the day of the customer's last completed service (any type,
+ * tech-visit-texts.js lastServiceDay) is left out (owner 2026-12-23). What belongs to this visit stays whatever its age: the
+ * booking note, the re-service words and a reschedule note for this appointment.
+ *
  * Words from the re-service gather keep its customer-words scrub ('reservice' lane). A booking note and a portal
  * request are shown as typed: a technician needs the access details and the "call before you come" lines the scrub
  * would drop, and un-scrubbing would need new code.
@@ -429,6 +433,13 @@ async function safeCodes(svc, dbh) {
   }
 }
 
+// Said on the portal before the day of the last completed service, and not about this one appointment. No known last service
+// (none, or a failed read) leaves nothing out.
+const beforeLastService = (item, lastDay) => Boolean(lastDay)
+  && (item.kind === 'portal_request' || item.kind === 'portal_message')
+  && !belongsToAppointment(item)
+  && etDateString(new Date(item.at)) < lastDay;
+
 /**
  * @param {object} svc the visit's scheduled_services row
  * @returns {Promise<{ items: object[] } | null>} Newest first, one entry per wording, at most 8; null when nothing.
@@ -442,7 +453,8 @@ async function customerAskedFacts(svc, dbh) {
   if (codes === false) return null;
   // The premises proof is read once for both portal sources; it never rejects (a failed read is "not single").
   const single = singlePremises(svc, dbh);
-  const lists = await Promise.all([
+  const [lastDay, ...lists] = await Promise.all([
+    require('./tech-visit-texts').lastServiceDay(dbh, svc),
     safely('re-service asks', () => reserviceItems(svc, dbh, codes)),
     safely('booking note', () => bookingNoteItems(svc, dbh, codes)),
     safely('portal requests', () => portalItems(svc, dbh, single, codes)),
@@ -456,7 +468,7 @@ async function customerAskedFacts(svc, dbh) {
   // blocks its repeats, so wording whose preferred copy is capped out still shows from a source with room.
   const seen = new Set();
   const rank = (item) => KIND_PRIORITY.indexOf(item.kind);
-  const ordered = lists.flat().filter(Boolean).sort((a, b) => rank(a) - rank(b) || newestFirst(a, b));
+  const ordered = lists.flat().filter((item) => item && !beforeLastService(item, lastDay)).sort((a, b) => rank(a) - rank(b) || newestFirst(a, b));
   const taken = { portal_request: 0, portal_message: 0 };
   const items = ordered.filter((item) => {
     const words = wordsKey(item.text);

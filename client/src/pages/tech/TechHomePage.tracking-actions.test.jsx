@@ -108,7 +108,8 @@ beforeEach(() => {
         customer_name: 'Example',
         service_type: 'Quarterly Pest Control',
         when: 'Today, 9–11 AM',
-        promised_window: { start_at: start9, end_at: end11 },
+        // Still open, whatever hour the test runs at.
+        promised_window: { start_at: start9, end_at: new Date(Date.now() + 35 * 60000).toISOString() },
       },
       visits: [{ id: 'svc-1', date: today, status: 'confirmed', customerId: 'cust-1', customerName: 'Jordan Example', customerFirstName: 'Jordan', customerPhone: '+19415550199', serviceType: 'Quarterly Pest Control', address: '100 Example Lane' }],
     },
@@ -149,7 +150,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
   it('opens Quick Move pre-set to running_late before first fetch, picks a later-only slot, opens Message in place, and routes En Route through drivewayBridge', async () => {
     mount('/admin/today', 'technician');
     const card = await screen.findByTestId('tracking-notice');
-    expect(card).toHaveTextContent('Window ending soon');
+    expect(card).toHaveTextContent('Leave now');
 
     // Message client reuses CustomerSmsPanel.
     // The notice can render before the route resolves its stop and enables actions.
@@ -250,7 +251,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     // Stored visit group cannot be held individually: Hold control stays hidden.
     expect(screen.queryByRole('button', { name: /Customer will call - put on hold/i })).not.toBeInTheDocument();
     // Quick Move targets grp-b (Lawn Care), NOT grp-a (Pest Control).
-    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
   });
 
@@ -269,8 +270,8 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     cleanup();
     mount('/admin/today?alertVisit=missing-id', 'admin');
     await waitFor(() => expect(screen.getByTestId('arrival-alert-missing-sheet')).toHaveTextContent(/no longer on today/i));
-    expect(screen.getByRole('button', { name: 'Back to Today' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open Dispatch' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dispatch' })).toBeInTheDocument();
   });
 
   it('saves dirty appointment notes when loaded, blocks note editing when notes are unloaded, and transitions on Open full stop', async () => {
@@ -291,7 +292,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     await screen.findByTestId('arrival-alert-sheet-header');
     const noteBox = await screen.findByDisplayValue('Original gate note');
     fireEvent.change(noteBox, { target: { value: 'Gate latch sticks' } });
-    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/dispatch/svc-1/note'), expect.objectContaining({ method: 'PATCH' })));
   });
 
@@ -321,7 +322,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     await screen.findByText('Property brief for grp-b');
     fireEvent.click(screen.getByRole('button', { name: 'En route' }));
     expect(mocks.bridgeEnRoute).toHaveBeenCalledWith('grp-b');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
   });
 
@@ -379,7 +380,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     mount('/admin/today?alertVisit=svc-1', 'admin');
     const errSheet = await screen.findByTestId('arrival-alert-error');
     expect(errSheet).toHaveTextContent(/Could not verify arrival alert/i);
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
 
     // 2. Stale tracking notice on an already on_site stop hides the visit-arrival-banner.
     cleanup();

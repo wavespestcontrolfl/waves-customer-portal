@@ -7,7 +7,8 @@ import {
 
 const pinnedIds = (registry) => registry.stations.filter((station) => station.pinned).map((station) => station.id);
 
-export default function useStationMarks({ program, registry, registryRef, inspectionOnly = false }) {
+export default function useStationMarks({ program, registry, registryRef, visitOutcome = 'completed' }) {
+  const inspectionOnly = visitOutcome === 'inspection_only';
   const [marks, setMarks] = useState(EMPTY_STATION_MARKS);
   const marksRef = useRef(marks);
   marksRef.current = marks;
@@ -34,13 +35,15 @@ export default function useStationMarks({ program, registry, registryRef, inspec
     [registryRef, inspectionOnly],
   );
   const countsFor = useCallback((next) => {
-    if (registryRef.current.state !== 'ready') return null;
+    const ready = registryRef.current.state === 'ready';
+    // A declined visit checked nothing, whether or not the stations loaded.
+    if (!ready && visitOutcome !== 'customer_declined') return null;
     const statuses = checkedStatuses(next, inspectionOnly);
-    return stationAutoCounts({
-      program, activeKeys: pinnedIds(registryRef.current), statuses,
-      visitOutcome: inspectionOnly ? 'inspection_only' : 'completed', isExplicit: (id) => Object.hasOwn(statuses, id),
+    const { total_stations: total, ...visitCounts } = stationAutoCounts({
+      program, activeKeys: pinnedIds(registryRef.current), statuses, visitOutcome, isExplicit: (id) => Object.hasOwn(statuses, id),
     });
-  }, [program, registryRef, inspectionOnly]);
+    return ready && total !== undefined ? { total_stations: total, ...visitCounts } : visitCounts;
+  }, [program, registryRef, inspectionOnly, visitOutcome]);
 
   return {
     marks,

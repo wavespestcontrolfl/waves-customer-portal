@@ -85,7 +85,7 @@ describe('ReviewTextCompose', () => {
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Your sentence' })).toHaveValue('Glad we got those ants.'));
     const [, options] = mockFetch.mock.calls.find(([path]) => path === '/tech/review-text/ai-options');
     expect(JSON.parse(options.body)).toEqual({ visitId: VISIT, cue: 'Thanks for having us out.' });
-    fireEvent.click(screen.getByRole('button', { name: 'Try another' })); // no second model call
+    fireEvent.click(screen.getByRole('button', { name: 'Another' })); // no second model call
     expect(screen.getByRole('textbox', { name: 'Your sentence' })).toHaveValue('Hope the ants are gone.');
     expect(mockFetch.mock.calls.filter(([path]) => path.endsWith('/ai-options'))).toHaveLength(1);
     expect(screen.queryByText(/Follow-ups/)).not.toBeInTheDocument(); // one text, no reminder

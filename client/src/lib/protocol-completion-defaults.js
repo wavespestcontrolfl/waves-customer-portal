@@ -1,3 +1,6 @@
+import { houseMixKey } from './fast-complete-dosage';
+import { isTested } from './pest-tanks';
+
 // client/src/lib/protocol-completion-defaults.js
 //
 // Owner ruling 2026-09-26: the Complete Service drawer's product list
@@ -88,9 +91,16 @@ export function labelUseItemFor(response, productId) {
 // lands (the seeded row, or the tech removing it and adding it again from the picker). A method the caller names wins.
 // The visit card's own tank rate for this product (response.cardRates: the bed bug cards' Antapex at 20 g per gallon, catalog
 // band 10-30), or null. It covers every line of the card, also one the visit does not seed (the bed bug follow-up).
-function cardRateFor(response, productId) {
+function cardRateFor(response, product) {
+  const tested = testedBandRate(response?.pestBand, product);
+  if (tested) return tested;
   if (!Array.isArray(response?.cardRates) || isOwnedElsewhereProgram(response)) return null;
-  return response.cardRates.find((row) => String(row?.id) === String(productId)) || null;
+  return response.cardRates.find((row) => String(row?.id) === String(product.id)) || null;
+}
+
+// Crosscheck's own rate at a tested sprayer's output on the pest band (server/services/pest-band-sprayer.js), or null.
+export function testedBandRate(band, product) {
+  return isTested(band) && houseMixKey(product.name) === 'crosscheck' ? { cardStartRate: band.crosscheckPerGal } : null;
 }
 
 // `startRate`: where the form starts the row's per-gallon rate instead of the bottom of the catalog band: the card's rate, or
@@ -98,7 +108,7 @@ function cardRateFor(response, productId) {
 // band's top stays the review ceiling. The method is the card's too, for a seeded product the tech removes and adds again.
 export function cardRateRow(response, product, methodOverride) {
   const item = labelUseItemFor(response, product.id);
-  const rate = cardRateFor(response, product.id);
+  const rate = cardRateFor(response, product);
   const seeded = shouldApplyProtocolCompletionDefaults(response)
     ? response.products.find((row) => String(row?.id) === String(product.id)) : null;
   const start = rate?.cardStartRate === '' ? '' : Number(rate?.cardStartRate);

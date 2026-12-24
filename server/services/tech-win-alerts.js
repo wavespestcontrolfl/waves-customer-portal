@@ -126,7 +126,7 @@ async function notify(conn, id, push, clock) {
     if (allowed) started = true;
     return allowed;
   };
-  const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent };
+  const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent, alertRef: require('./shown-alerts').alertRef('card', row.id) };
   const details = { ...common, title: COPY[row.payload.kind][0],
     body: row.payload.pushOnly ? '' : 'Open Waves for details.',
     url: techRewardsScoreboardLive() ? '/admin/dispatch?tab=scoreboard' : '/admin/today' };

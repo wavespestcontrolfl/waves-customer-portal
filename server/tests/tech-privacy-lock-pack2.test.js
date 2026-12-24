@@ -8,9 +8,7 @@
  */
 const {
   sanitizeTechDispatchJob,
-  sanitizeTechServiceDropdownGroups,
   sanitizeTechCompletionPayload,
-  sanitizeTechScheduleRows,
   sanitizeTechInvoicePayload,
   sanitizeTechVisitCloseoutInvoice,
 } = require('../services/tech-response-filter');
@@ -63,27 +61,6 @@ describe('Pack 2 centralized technician response filter', () => {
     expect(adminOut).toEqual(baseJob);
   });
 
-  test('services-dropdown: strips catalog price fields for technicians; leaves admin untouched', () => {
-    const groups = [
-      {
-        category: 'pest_control',
-        items: [
-          { id: 's1', name: 'Quarterly Pest', duration: 60, priceMin: 119, priceMax: 189, base_price: 129, serviceKey: 'pest_general_quarterly' },
-        ],
-      },
-    ];
-    const techGroups = sanitizeTechServiceDropdownGroups(TECH_REQ, groups);
-    expect(techGroups[0].items[0]).toEqual({
-      id: 's1', name: 'Quarterly Pest', duration: 60, serviceKey: 'pest_general_quarterly',
-    });
-    expect(techGroups[0].items[0]).not.toHaveProperty('priceMin');
-    expect(techGroups[0].items[0]).not.toHaveProperty('priceMax');
-    expect(techGroups[0].items[0]).not.toHaveProperty('base_price');
-
-    const adminGroups = sanitizeTechServiceDropdownGroups(ADMIN_REQ, groups);
-    expect(adminGroups).toEqual(groups);
-  });
-
   test('completion and staged payloads: strip permanent invoiceToken/token for technicians at every nesting level; keep for admin', () => {
     const payload = {
       success: true,
@@ -116,46 +93,6 @@ describe('Pack 2 centralized technician response filter', () => {
     const adminPayload = sanitizeTechCompletionPayload(ADMIN_REQ, payload);
     expect(adminPayload.invoiceToken).toBe('public-bearer-tok');
     expect(adminPayload.staged.result.invoiceToken).toBe('staged-bearer-tok');
-  });
-
-  test('schedule rows: strips non-balance money/prepay/payer fields across day/week/list; preserves admin untouched', () => {
-    const today = etDateString();
-    const makeRow = (overrides = {}) => ({
-      id: 'svc-1',
-      scheduledDate: today,
-      monthlyRate: 89,
-      leadScore: 80,
-      estimatedPrice: 129,
-      primaryLinePrice: 129,
-      prepaidAmount: 45,
-      prepaidMethod: 'card',
-      prepaidAt: '2026-12-01T12:00:00Z',
-      payerId: 'payer-1',
-      poNumber: 'PO-999',
-      selfPayOverride: true,
-      billingLane: { mode: 'monthly_membership', monthlyRate: 89, openBalance: 84, prediction: { kind: 'invoice', amount: 84, grossAmount: 129 } },
-      ...overrides,
-    });
-
-    const dayRows = [makeRow()];
-    sanitizeTechScheduleRows(TECH_REQ, dayRows);
-    expect(dayRows[0].checkoutPrepaidCredit).toBe(45);
-    expect(dayRows[0].hasAuthoritativePrimaryPrice).toBe(true);
-    for (const key of ['monthlyRate', 'leadScore', 'primaryLinePrice', 'prepaidAmount', 'prepaidMethod', 'prepaidAt', 'payerId', 'poNumber', 'selfPayOverride']) {
-      expect(dayRows[0]).not.toHaveProperty(key);
-    }
-    expect(dayRows[0].billingLane).not.toHaveProperty('monthlyRate');
-    expect(dayRows[0].billingLane.openBalance).toBe(84);
-
-    const futureListRows = [makeRow({ scheduledDate: '2099-03-01' })];
-    sanitizeTechScheduleRows(TECH_REQ, futureListRows, { stripNonTodayEstimatedPrice: true });
-    expect(futureListRows[0]).not.toHaveProperty('estimatedPrice');
-    expect(futureListRows[0]).not.toHaveProperty('checkoutPrepaidCredit');
-    expect(futureListRows[0].billingLane.prediction).toEqual({ kind: 'invoice', amount: null, grossAmount: null });
-
-    const adminRows = [makeRow()];
-    sanitizeTechScheduleRows(ADMIN_REQ, adminRows, { stripNonTodayEstimatedPrice: true });
-    expect(adminRows[0]).toEqual(makeRow());
   });
 
   test('single invoice payload: exposes balance_due only (no subtotal/tax/total/amount_paid/token/credits)', () => {
@@ -311,7 +248,7 @@ describe('Pack 2 Stripe Terminal balance-only lines & session revocation', () =>
     });
   });
 
-  test('services-dropdown route strips prices for technicians and keeps prices for admins', async () => {
+  test('services-dropdown route gives a technician the same price range as an admin', async () => {
     await new Promise((resolve, reject) => {
       jest.isolateModules(() => {
         (async () => {
@@ -334,13 +271,10 @@ describe('Pack 2 Stripe Terminal balance-only lines & session revocation', () =>
             return body;
           };
           const techOut = await call('technician');
-          expect(techOut.groups[0].items[0]).not.toHaveProperty('priceMin');
-          expect(techOut.groups[0].items[0]).not.toHaveProperty('priceMax');
-          expect(techOut.groups[0].items[0]).not.toHaveProperty('base_price');
-          expect(techOut.groups[0].items[0].name).toBe('Quarterly Pest');
 
           const adminOut = await call('admin');
           expect(adminOut.groups[0].items[0]).toMatchObject({ priceMin: 119, priceMax: 189, base_price: 129 });
+          expect(techOut).toEqual(adminOut);
         })().then(resolve, reject);
       });
     });

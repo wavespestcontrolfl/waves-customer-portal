@@ -146,6 +146,7 @@ async function repushOne(row, { triggers, trigger, to, PushService, hours, clock
           title: row.title,
           body: row.body,
           url: row.link || '/admin',
+          alertRef: require('./shown-alerts').alertRef('bell', row.id),
           tag: triggers.__private.pushTagFor(TRIGGER_KEY, payload),
           priority: trigger.priority,
           vibrate: wantsSound ? triggers.__private.PRIORITY_VIBRATE[trigger.priority] : [0],

@@ -9,6 +9,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 import RouteFocus, { PendingDayControls, selectRouteFocus } from './RouteFocus';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
+vi.mock('../tech/TechServicePhotosModal', () => ({ default: ({ serviceId, onClose }) => <div role="dialog" aria-label={`Photos ${serviceId}`}><button type="button" onClick={onClose}>Close photos</button></div> }));
 const render = (ui) => rtlRender(ui, { wrapper: MemoryRouter });
 
 const TODAY = etDateString(new Date());
@@ -310,32 +311,37 @@ describe('the brief on the phone card', () => {
   };
   const row = (label) => screen.getByText(label, { selector: 'dt' }).nextElementSibling;
 
-  it('shows how to get in, notes, the request, the last visit and what to collect', async () => {
+  const showMore = () => fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+
+  it('opens to how to get in, notes, the request, the last visit and what to collect', async () => {
     adminFetch.mockResolvedValue({ brief: null, facts: FACTS });
     render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
-    await waitFor(() => expect(row('Asked')).toHaveTextContent('Ants by the pool cage'));
+    showMore();
+    expect(await screen.findByText('Ants by the pool cage')).toBeInTheDocument();
     expect(row('Get in')).toHaveTextContent('#4812');
     expect(screen.getByText('Dog in backyard')).toBeInTheDocument();
-    expect(row('Last visit')).toHaveTextContent('Sep 14. Treated lanai');
+    expect(screen.getByText('Treated lanai')).toBeInTheDocument();
     expect(row('Collect')).toHaveTextContent('$45');
     // Opening by itself, the card must not mark the customer's photos as seen.
     expect(adminFetch).toHaveBeenCalledExactlyOnceWith('/admin/schedule/svc-1/visit-brief?peek=1');
   });
 
-  it('keeps the day-feed rows when the brief cannot load, and says so under Everything else', async () => {
+  it('keeps the day-feed rows when the brief cannot load, and says so under Show more', async () => {
     adminFetch.mockRejectedValue(new Error('offline'));
     render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
+    showMore();
     expect(row('Get in')).toHaveTextContent('#4812');
-    fireEvent.click(screen.getByRole('button', { name: 'Everything else' }));
     expect(await screen.findByText('Some of this visit could not load.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Full brief' })).toHaveAttribute('href', '/admin/today?visit=row%3Asvc-1');
   });
 
-  it("never shows one stop's answer on another", async () => {
+  it("never shows one stop's answer on another, and closes again at the next stop", async () => {
     adminFetch.mockImplementation((url) => (url.includes('svc-1') ? Promise.resolve({ facts: FACTS }) : new Promise(() => {})));
     const { rerender } = render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
-    await waitFor(() => expect(row('Asked')).toBeInTheDocument());
+    showMore();
+    expect(await screen.findByText('Ants by the pool cage')).toBeInTheDocument();
     rerender(<RouteFocus {...BASE_PROPS} services={[{ ...STOP, id: 'svc-2', customerId: 'c2' }]} />);
+    showMore();
     expect(screen.queryByText('Ants by the pool cage')).toBeNull();
   });
 });
@@ -406,5 +412,20 @@ describe('phone Schedule reply shortcut', () => {
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText('Needs attention')).toBeNull();
     expect(screen.getByText('Day controls')).toBeVisible();
+  });
+});
+
+describe('RouteFocus photos', () => {
+  const card = (stop) => rtlRender(<MemoryRouter><RouteFocus {...BASE_PROPS} services={[stop]} focus={selectRouteFocus({ viewMode: 'day', activeTab: 'board', date: TODAY, dataDate: TODAY, verifiedRole: 'technician', isMobile: true, services: [stop] })} verifiedRole="technician"><div /></RouteFocus></MemoryRouter>);
+
+  it('opens the stop photos from the on-site stop, and only there', () => {
+    card(BASE_STOP);
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
+    expect(screen.getByRole('dialog', { name: `Photos ${BASE_STOP.id}` })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close photos' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    cleanup();
+    card({ ...BASE_STOP, status: 'confirmed' });
+    expect(screen.queryByRole('button', { name: 'Photos' })).toBeNull();
   });
 });

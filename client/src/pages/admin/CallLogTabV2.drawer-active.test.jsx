@@ -65,6 +65,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
 
     const callerBtn = await screen.findByRole("button", { name: "Elena Vance" });
     fireEvent.click(callerBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
     expect(await screen.findByTestId("call-log-c360-drawer")).toHaveTextContent("cust-42");
 
     rerender(
@@ -160,6 +161,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
         if (u.includes("/admin/call-recordings/audio/")) {
           return { ok: true, status: 200, blob: async () => new Blob(["mp3"], { type: "audio/mpeg" }) };
         }
+        if (/waiting=1|promised=1/.test(u)) return { ok: true, json: async () => ({ calls: [] }) };
         if (u.includes("/ai/admin/calls") && !u.includes("route-calibration")) {
           listCallsCount += 1;
           const rows = [
@@ -201,7 +203,8 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
     expect(await screen.findByText("First Caller")).toBeInTheDocument();
     expect(listCallsCount).toBe(1);
 
-    fireEvent.click(screen.getByRole("button", { name: /Load call recording/i }));
+    fireEvent.click(screen.getByRole("button", { name: "First Caller" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Listen/ }));
     await waitFor(() => expect(document.querySelector("audio")?.getAttribute("src")).toBe("blob:call-rec"));
 
     rerender(

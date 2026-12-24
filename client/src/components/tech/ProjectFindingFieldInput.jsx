@@ -449,6 +449,7 @@ function rowChemistryInputs(row = {}) {
     productName: row.product_name,
     squareFootage: row.square_footage,
     linearFeet: row.linear_feet,
+    foundationType: row.foundation_type,
     trenchDepthFt: row.trench_depth_ft,
     concentrationPct: row.concentration_pct,
   };
@@ -481,7 +482,7 @@ function applyRowChemistry(prevRow, nextRow) {
   return out;
 }
 
-const CHEMISTRY_INPUTS = ['product_name', 'square_footage', 'linear_feet', 'trench_depth_ft', 'concentration_pct'];
+const CHEMISTRY_INPUTS = ['product_name', 'square_footage', 'linear_feet', 'foundation_type', 'trench_depth_ft', 'concentration_pct'];
 
 // One edit of the findings. A certificate's first application keeps these same keys at the top
 // level. Only an edit of one of the inputs recalculates: the numbers of a saved certificate do
@@ -529,7 +530,7 @@ function ApplicationsRepeaterInput({ field, id, name, value, onChange, products 
           if (!['concentration_pct', 'gallons_applied'].includes(key)) return '';
           if (chem.status === 'not_applicable') return 'Not applicable for this product — kept blank on the certificate.';
           if (chem.status !== 'ok') return '';
-          if (key === 'gallons_applied') return chem.note && `Auto-calculated: ${chem.note}.`;
+          if (key === 'gallons_applied') return chem.needsDepth ? chem.note : chem.note && `Auto-calculated: ${chem.note}.`;
           return "Auto-filled with the label's standard pre-construction dilution — overtype to record a different labeled rate.";
         };
         return (

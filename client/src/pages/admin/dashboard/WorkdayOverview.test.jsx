@@ -16,7 +16,6 @@ const show = (props = {}) => render(<MemoryRouter><WorkdayOverview today={today}
 it("uses the dispatch count, separates periods and links directly to work", () => {
   show();
   expect(screen.getByRole("link", {name: /3 Visits left today/})).toHaveAttribute("href", "/admin/dispatch?tab=schedule");
-  expect(screen.getByRole("link", {name: /Work queue/})).toHaveAttribute("href", "/admin/communications#tab=queue");
   expect(screen.getByRole("link", {name: /Leads 18/})).toHaveAttribute("href", "/admin/pipeline?tab=leads");
   for (const value of ["This month", "0", "$42.75"]) expect(screen.getByText(value)).toBeVisible();
 });

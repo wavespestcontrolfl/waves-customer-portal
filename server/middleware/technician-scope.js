@@ -198,12 +198,16 @@ const TECHNICIAN_ALLOW_LIST = [
   // stats, the compliance export, outbound calls from the business line,
   // and link library configuration.
   // Quick Links (owner 2026-12-21, "build all"): the link builders make a link only for a customer on the
-  // technician's own route, never one whose page shows prices, and for a text only while
+  // technician's own route, and for a text only while
   // GATE_TECH_QUICK_LINK_TEXTS is on (services/tech-quick-links.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(customer|reschedule|reservice|moving)-link$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
-  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|attach|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },
+  // Analyze photos a customer texted, and read the result (owner 2026-12-23); the router holds a technician to customers
+  // they may text and to these two routes (services/tech-photo-assessments.js).
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)$/ },
+  { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)\/[^/]+$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/sender$/ },
@@ -256,7 +260,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // jobs, aliases, movements (rows carry costUsed), service-usage,
   // protocol-health, the label tools and the unit-review queue (an admin-only
   // tab: its one action is an admin write) are admin-only.
-  { bucket: 'equipment-read', methods: READ, pattern: /^\/api\/admin\/inventory(\/(stats|waveguard-forecast|restock-requests|order-catalog))?$/ },
+  { bucket: 'equipment-read', methods: READ, pattern: /^\/api\/admin\/inventory(\/(stats|waveguard-forecast|restock-requests|order-catalog|photos))?$/ },
   // Two field writes a technician keeps (owner 2026-10-03; Order screen 2026-12-21).
   // Both file a restock REQUEST only: the route records the requesting technician
   // (created_by), dedupes against a live request, strips office/price fields, and
@@ -264,12 +268,16 @@ const TECHNICIAN_ALLOW_LIST = [
   // stay admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/waveguard-forecast\/[^/]+\/restock-request$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/restock-requests$/ },
+  // Ask for something that is not listed (owner 2026-12-23). The router pins it to the signed-in technician; answering is the office's.
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/item-asks$/ },
   // Truck check (docs/tool-inventory-tracker-scope.md): a
   // technician reads their own truck's kit and records a check of it. The
   // route resolves the truck from the login (the equipment row with category
   // vehicle assigned to req.technicianId), never from the body. Marking a tool
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
+  // The Truck page: the route gives a technician only their own truck and visits.
+  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];
@@ -296,6 +304,7 @@ const OFFICE_MESSAGES_ALLOW_LIST = [
   { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/[^/]+\/done$/ },
   // The Queue's lead follow-ups.
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/leads\/followup-queue\/dismiss$/ },
 ];
 
 function technicianMayReach(method, fullPath, { officeMessages = false } = {}) {

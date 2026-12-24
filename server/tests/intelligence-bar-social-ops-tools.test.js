@@ -67,7 +67,6 @@ describe('intelligence bar social ops tool', () => {
     process.env.SOCIAL_DRY_RUN = 'true';
     process.env.FACEBOOK_ACCESS_TOKEN = 'tok';
     process.env.FACEBOOK_PAGE_ID = 'page';
-    process.env.LINKEDIN_ACCESS_TOKEN = 'li';
     mockLimit.mockResolvedValueOnce([
       { title: 'New blog: chinch bugs', status: 'published', source_type: 'rss', platforms_posted: ['facebook'], scheduled_for: null, published_at: new Date('2026-07-17T15:00:00Z'), created_at: new Date() },
       { title: 'x'.repeat(300), status: 'failed', source_type: 'manual', platforms_posted: [], scheduled_for: null, published_at: null, created_at: new Date() },
@@ -78,8 +77,9 @@ describe('intelligence bar social ops tool', () => {
     expect(result.channels.facebook).toEqual({ enabled: true, credentials_present: true });
     // Flag on but no token — the silent-failure combination the tool exists to surface
     expect(result.channels.linkedin.enabled).toBe(true);
-    expect(result.channels.linkedin.credentials_present).toBe(true);
-    expect(result.channels.twitter).toEqual({ enabled: false, credentials_present: false });
+    // LinkedIn and X do not sign in through a setting, so the tool must not claim either way
+    expect(result.channels.linkedin.credentials_present).toBeNull();
+    expect(result.channels.twitter).toEqual({ enabled: false, credentials_present: null });
     expect(result.switches.dry_run).toBe(true);
     expect(result.switches.paused_by_admin).toBe(false);
     expect(result.recent_posts[0].platforms_posted).toEqual(['facebook']);

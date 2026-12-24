@@ -13,6 +13,7 @@ import StopBrief from './StopBrief';
 import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
+import TechServicePhotosModal from '../tech/TechServicePhotosModal';
 import VisitNotes, { visitNoteRows } from './VisitNotes';
 import { customerMessageHref } from './customerMessageHref';
 import { canMarkEnRoute } from './visitActions';
@@ -248,6 +249,16 @@ function StopMainButton({ stop, onGo, onReviewVisit }) {
   return <Button density="touch" className={className} disabled={busy} onClick={run}>{content}</Button>;
 }
 
+function StopPhotosButton({ stop, className }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={className} onClick={() => setOpen(true)} aria-haspopup="dialog">Photos</button>
+      {open && <TechServicePhotosModal serviceId={stop.id} customerName={stop.customerName} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 function PhoneStopActions({ stop, rawName, isAdmin, onGo, onReviewVisit, onMessage, onProtocol, onOpenStopMenu }) {
   const canMessage = Boolean(onMessage && customerMessageHref(stop, { requireCustomerId: !isAdmin }));
   const onSite = normStatus(stop) === 'on_site';
@@ -258,6 +269,7 @@ function PhoneStopActions({ stop, rawName, isAdmin, onGo, onReviewVisit, onMessa
       <StopMainButton key={stop.id} stop={stop} onGo={onGo} onReviewVisit={onReviewVisit} />
       <div className="route-focus-actions u-mobile-slider">
         {!onSite && stop.address && <a className={quietStyle} href={stopDirectionsHref(stop)} target="_blank" rel="noopener noreferrer">{canMarkEnRoute(stop) ? 'Map only' : 'Map'}</a>}
+        {onSite && <StopPhotosButton key={stop.id} stop={stop} className={quietStyle} />}
         {onSite && onProtocol && <button type="button" className={quietStyle} onClick={() => onProtocol(stop)}>Protocol</button>}
         {canMessage && <button type="button" className={quietStyle} onClick={() => onMessage(stop)} aria-label={rawName ? `Message ${rawName}` : 'Message customer'}>Message</button>}
         {onOpenStopMenu && <button type="button" className={quietStyle} onClick={() => onOpenStopMenu(stop)} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}>More</button>}
@@ -295,7 +307,7 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   const rain = stop.rainAtStop;
   return (
     <>
-      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null, checkoutPrepaidCredit: null }) }} /></div>
+      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null }) }} /></div>
       <div className="route-focus-facts">
         <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
         {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}

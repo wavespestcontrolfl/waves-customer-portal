@@ -241,6 +241,18 @@ describe('known-sender thread bell', () => {
     expect(lastCall()[2]).toMatchObject({ techLine: '+19415550188' });
   });
 
+  test('one piece of a card number sent in parts is marked as billing; any other text is not', async () => {
+    const texts = require('../services/tech-visit-texts');
+    const piece = jest.spyOn(texts, 'isPieceOfNumber').mockResolvedValue(true);
+    try {
+      await ring('SM-4', '4242');
+      expect(piece).toHaveBeenCalledWith(expect.anything(), { from: input.From, body: '4242', messageSid: 'SM-4' });
+      expect(lastCall()[1].billing).toBe(true);
+    } finally { piece.mockRestore(); }
+    await ring();
+    expect(lastCall()[1].billing).toBe(false);
+  });
+
   test('keys the row on the customer and asks for an in-place refresh that bumps it, deciding the count under the lock', async () => {
     await ring();
     const [key, payload, options] = lastCall();

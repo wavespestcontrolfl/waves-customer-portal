@@ -17,6 +17,9 @@ import FastCompleteLawnSheet, { LAWN_CONDITION_OPTIONS, plainRefusalMessage } fr
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 vi.mock('./TechTreatmentZoneModal', () => ({
   default: ({ onClose, onSaved, lawnMode, serviceId, openVisitOnly }) => (
@@ -510,7 +513,7 @@ describe('opening the sheet', () => {
     });
     render(<FastCompleteLawnSheet service={{ id: 'svc-lawn', customerName: 'Saved completion', serviceType: 'Lawn visit', recoveryOnly: true }}
       request={request} catalog={CATALOG} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Undo \/ Edit/i });
+    await screen.findByRole('button', { name: /^Undo$/ });
     expect(screen.getByRole('button', { name: /Send now/i })).toBeTruthy();
     expect(screen.queryByText(/No saved completion is left for this visit/)).toBeNull();
   });
@@ -626,7 +629,7 @@ describe('the screen', () => {
 });
 
 describe('what Complete says while it is off', () => {
-  test('Add Front & Close-up photos, Confirm photos, then Complete service; one thing at a time, in the button', async () => {
+  test('Add Front & Close-up photos, Confirm photos, then Send and finish; one thing at a time, in the button', async () => {
     await openSheet();
     expect(completeButton().textContent).toBe('Add Front & Close-up photos');
     expect(completeButton().disabled).toBe(true);
@@ -634,7 +637,7 @@ describe('what Complete says while it is off', () => {
     await waitFor(() => expect(completeButton().textContent).toBe('Confirm photos'));
     expect(completeButton().disabled).toBe(false);
     await confirm();
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
     expect(completeButton().disabled).toBe(false);
     expect(footerNote()).toBe('');
   });
@@ -666,7 +669,7 @@ describe('what Complete says while it is off', () => {
       addedDetails: [],
     });
     expect(completeCalls()).toHaveLength(0);
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
     await submit();
     expect(completeCalls()[0].body.lawnAssessmentId).toBe('assessment-1');
   });
@@ -705,7 +708,7 @@ describe('what Complete says while it is off', () => {
     await waitFor(() => expect(completeButton().textContent).toBe('Products applied required'));
     expect(completeButton().disabled).toBe(true);
     await addProductByName('Iron Plus');
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
     expect(completeButton().disabled).toBe(false);
   });
 
@@ -853,10 +856,11 @@ describe('products', () => {
     expect(screen.queryByLabelText(/label max/)).toBeNull();
   });
 
-  test('the method is one dropdown from the context\'s list, the common three first, no chips and no More methods box', async () => {
+  test('the method is one dropdown of the ways that fit the product, no chips and no More methods box', async () => {
     await openSheet();
     const talak = editorFor('Talak 7.9%');
-    expect([...methodSelect(talak).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray', 'Granular broadcast', 'Soil drench']);
+    expect([...methodSelect(talak).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray']);
+    expect([...methodSelect(editorFor('Iron Plus')).options].map((o) => o.textContent)).toEqual(['Broadcast spray', 'Spot treatment']);
     expect(within(talak).queryByRole('group', { name: 'How' })).toBeNull();
     expect(within(talak).queryByLabelText('More methods for Talak 7.9%')).toBeNull();
     expect(within(talak).queryByText('Perimeter spray? Use Full form.')).toBeNull();
@@ -885,9 +889,9 @@ describe('products', () => {
     });
   });
 
-  test('an older context with no methods still offers the common three', async () => {
+  test('an older context with no methods still offers the common ones that fit', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ methods: undefined }) }) });
-    expect([...methodSelect(editorFor('Talak 7.9%')).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray', 'Granular broadcast']);
+    expect([...methodSelect(editorFor('Talak 7.9%')).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray']);
   });
 
   test('moving a planned broadcast row to Spot treatment drops its area and the plan\'s rate; the amount stays', async () => {
@@ -1110,8 +1114,8 @@ describe('products', () => {
     expect(within(editorFor('Talak 7.9%')).getByText('No amount entered. It is recorded without one.')).toBeTruthy();
   });
 
-  test('a method past the common three is sent as is', async () => {
-    await openSheet();
+  test('a method past the common three is sent as is (a drench the catalog sets on the product)', async () => {
+    await openSheet({ props: { catalog: [{ ...CATALOG[0], application_method: 'soil_drench' }, ...CATALOG.slice(1)] } });
     const talak = editorFor('Talak 7.9%');
     pickMethod(talak, 'Soil drench');
     expect(pressedMethod(talak)).toBe('Soil drench');
@@ -1845,7 +1849,7 @@ describe('the treatment zone map', () => {
   test('opens the lawn tracer over the sheet for this visit, makes the sheet inert, and marks it saved', async () => {
     await openSheet();
     await openLawnExtras();
-    fireEvent.click(screen.getByRole('button', { name: 'Outline the treated lawn (optional)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Outline (optional)' }));
     const tracer = await screen.findByRole('dialog', { name: 'Tracer' });
     expect(tracer.getAttribute('data-lawn')).toBe('true');
     expect(tracer.getAttribute('data-service')).toBe('svc-lawn');
@@ -1857,14 +1861,14 @@ describe('the treatment zone map', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tracer' })).toBeNull());
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(within(row).getByText('Saved')).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Edit saved lawn outline (optional)' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Edit (optional)' })).toBeTruthy();
   });
 
   test('when the property already has a prior outline, notes it honestly and stays optional', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ hasPriorTreatmentZone: true }) }) });
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(within(row).getByText('Prior outline on file')).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Outline the treated lawn (optional)' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Outline (optional)' })).toBeTruthy();
   });
 
   test('a visit the schedule says cannot be traced shows no row', async () => {
@@ -2167,11 +2171,11 @@ describe('header and customer block, as on the full form\'s Complete service pag
     }
   });
 
-  test('the bottom pill reads Complete service when ready, and the page\'s own wording while off', async () => {
+  test('the bottom pill reads Send and finish when ready, and the page\'s own wording while off', async () => {
     await openSheet();
     expect(completeButton().textContent).toBe('Add Front & Close-up photos');
     await analyze();
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
   });
 });
 
@@ -2439,7 +2443,7 @@ describe('weed spots and the spot area', () => {
     await open();
     addWeedSpots();
     const ask = within(weedCard()).getByRole('group', { name: 'How many gallons did you spray at this stop?' });
-    expect(within(ask).getAllByRole('button').map((b) => b.textContent)).toEqual(['¼', '½', '¾', '1', '1½', '2', '3', 'Other']);
+    expect(within(ask).getAllByRole('button').map((b) => b.textContent)).toEqual(['¼', '½', '¾', '1', '1½', '2', '3', '4', 'Other']);
     for (const chip of within(ask).getAllByRole('button')) expect(chip.getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByLabelText(AREA_LABEL)).toBeNull();
     expect(within(weedCard()).queryByText(/ gal = /)).toBeNull();

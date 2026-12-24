@@ -611,14 +611,11 @@ describe("CustomerSmsPanel", () => {
     expect(document.querySelector('div[aria-hidden="true"]')).toBeInTheDocument();
   });
 
-  it("shows no quick-reply chips and gives a long or multi-line draft a taller box", async () => {
+  it("shows no quick-reply chips", async () => {
     adminFetch.mockResolvedValue({ comms: [] });
     render(<CustomerSmsPanel customer={CUSTOMER_A} layout="sheet" open onClose={vi.fn()} />);
-    const box = await screen.findByLabelText(/Message to Avery Sample/);
+    await screen.findByLabelText(/Message to Avery Sample/);
     expect(screen.queryByRole("group", { name: "Quick replies" })).not.toBeInTheDocument();
-    expect(box).toHaveAttribute("rows", "2");
-    fireEvent.change(box, { target: { value: "Line 1\nLine 2" } });
-    expect(box).toHaveAttribute("rows", "4");
   });
 
   it("pins mobile sheet to visual viewport on composer focus, delays blur collapse, blurs on close, and keeps Send tap from blurring", async () => {

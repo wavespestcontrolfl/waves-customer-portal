@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Gift } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { ActionFeedback, Button, SearchInput, cn } from "../../components/ui";
+import { ActionFeedback, Button, SearchInput, cn, useConfirmDialog } from "../../components/ui";
 import { getAdminUser } from "../../lib/adminAuth";
 import { formatETDate } from "../../lib/timezone";
 import { ConvertDialog, EnrollDialog, customerDisplayName } from "./referrals/CustomerDialogs";
@@ -12,8 +12,10 @@ import { DashboardTab } from "./referrals/DashboardTab";
 import { ErrorRow, LINK, PageFrame, ROW, Section, fd } from "./referrals/parts";
 import { PayoutsTab } from "./referrals/PayoutsTab";
 import { PromotersTab } from "./referrals/PromotersTab";
-import { EMPTY_REFERRAL, QueueSection, SubmitAction, SubmitDialog } from "./referrals/ReferralQueue";
+import { QueueSection, SubmitAction, SubmitDialog, payoutQuestion, rejectQuestion, submitQuestion } from "./referrals/ReferralQueue";
 import { SettingsTab } from "./referrals/SettingsTab";
+import { useCustomerSearch } from "./referrals/useCustomerSearch";
+import { useReferralDraft } from "./referrals/useReferralDraft";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -396,7 +398,7 @@ function ThankYouNotes({ flash }) {
   );
 }
 
-function QueueTab({ inbound, queue, errors, isAdmin, onRetry, flash, onStatus, onConvert }) {
+function QueueTab({ inbound, queue, errors, isAdmin, onRetry, flash, onStatus, onReject, onConvert }) {
   return <div className="space-y-4">
     {errors.inbound && <ErrorRow what="inbound referrals needing confirmation" onRetry={onRetry} />}
     {inbound.items.length > 0 && (
@@ -408,7 +410,7 @@ function QueueTab({ inbound, queue, errors, isAdmin, onRetry, flash, onStatus, o
       </Section>
     )}
     <ThankYouNotes flash={flash} />
-    <QueueSection queue={queue} failed={errors.queue} isAdmin={isAdmin} onRetry={onRetry} onStatus={onStatus} onConvert={onConvert} />
+    <QueueSection queue={queue} failed={errors.queue} isAdmin={isAdmin} onRetry={onRetry} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />
   </div>;
 }
 
@@ -451,12 +453,7 @@ export default function ReferralsPageV2() {
   const [enrollModal, setEnrollModal] = useState(false);
   const [settingsEditing, setSettingsEditing] = useState(null);
 
-  // Customer search for enroll/convert. custReq numbers each lookup so a
-  // reply for an older query, or one landing after a pick, a clear or a
-  // close, is dropped.
-  const [custSearch, setCustSearch] = useState("");
-  const [custResults, setCustResults] = useState([]);
-  const custReq = useRef(0);
+  const { custSearch, setCustSearch, custResults, setCustResults, custReq, resetCustSearch } = useCustomerSearch();
 
   // Dialog + payout request state. A request in flight disables its control;
   // a failure stays inside the dialog (or beside the payout) with the draft kept.
@@ -471,19 +468,15 @@ export default function ReferralsPageV2() {
 
   const closeConvert = () => {
     if (inFlight.current.has("convert")) return;
-    custReq.current += 1;
     setConvertModal(null);
     setConvertError("");
-    setCustSearch("");
-    setCustResults([]);
+    resetCustSearch();
   };
   const closeEnroll = () => {
     if (inFlight.current.has("enroll")) return;
-    custReq.current += 1;
     setEnrollModal(false);
     setEnrollError("");
-    setCustSearch("");
-    setCustResults([]);
+    resetCustSearch();
   };
   const [analyticsError, setAnalyticsError] = useState(false);
   const loadAnalytics = useCallback(() => {
@@ -612,6 +605,8 @@ export default function ReferralsPageV2() {
     }
   };
 
+  const [confirm, confirmDialog] = useConfirmDialog();
+
   const flash = (m) => {
     setMsg(m);
     setTimeout(() => setMsg(null), 3000);
@@ -734,7 +729,8 @@ export default function ReferralsPageV2() {
   };
 
   // Submit referral dialog. The draft stays when it closes; a failure shows inside it.
-  const [refForm, setRefForm] = useState(EMPTY_REFERRAL);
+  const draft = useReferralDraft();
+  const refForm = draft.form;
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -742,9 +738,11 @@ export default function ReferralsPageV2() {
     if (submitting) return;
     setSubmitOpen(false);
     setSubmitError("");
+    resetCustSearch();
   };
   const handleSubmitRef = async () => {
-    if (submitting || !refForm.name || !refForm.phone) return;
+    if (submitting || !draft.referrer || !refForm.name || !refForm.phone) return;
+    if (!(await confirm(...submitQuestion(draft)))) return;
     setSubmitting(true);
     setSubmitError("");
     try {
@@ -752,7 +750,7 @@ export default function ReferralsPageV2() {
         method: "POST",
         body: JSON.stringify(refForm),
       });
-      setRefForm(EMPTY_REFERRAL);
+      draft.reset();
       setSubmitOpen(false);
       flash("Referral submitted");
       load();
@@ -764,10 +762,8 @@ export default function ReferralsPageV2() {
 
   // Editing after a pick is handled in searchCustomers. The picked result unmounts, so focus moves to the next field.
   const pickConvertCustomer = (c) => {
-    custReq.current += 1;
     setConvertModal((m) => ({ ...m, customerId: c.id }));
-    setCustSearch(customerDisplayName(c));
-    setCustResults([]);
+    resetCustSearch(customerDisplayName(c));
     setConvertError("");
     tierSelectRef.current?.focus();
   };
@@ -815,7 +811,7 @@ export default function ReferralsPageV2() {
           dashboard: () => <DashboardTab stats={stats} month={analytics} monthFailed={analyticsError} onRetryMonth={loadAnalytics}
             queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />,
           queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} onRetry={load} flash={flash}
-            onStatus={handleStatusChange}
+            onStatus={handleStatusChange} onReject={async (r) => { if (await confirm(...rejectQuestion(r))) handleStatusChange(r.id, "rejected"); }}
             onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />,
           promoters: () => <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
             firstPageError={loadErrors.promotersTab} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
@@ -823,7 +819,7 @@ export default function ReferralsPageV2() {
             onRetry={() => fetchPromoters(...promoterLast.current)}
             onMore={() => fetchPromoters(search.trim(), promoterPage + 1)} />,
           payouts: () => <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} approvingId={approvingId}
-            error={payoutError} onApprove={handleApprovePayout} />,
+            error={payoutError} onApprove={async (p) => { if (await confirm(...payoutQuestion(p))) handleApprovePayout(p.id); }} />,
           settings: () => <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
             onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />,
         }[tab]()}
@@ -833,8 +829,10 @@ export default function ReferralsPageV2() {
         pending={convertPending} error={convertError} onConvert={handleConvert} onClose={closeConvert} />}
       {enrollModal && <EnrollDialog search={custSearch} onSearch={searchCustomers} results={custResults} onPick={handleEnroll}
         pending={enrollPending} error={enrollError} onClose={closeEnroll} />}
-      {submitOpen && <SubmitDialog form={refForm} onChange={(change) => setRefForm((f) => ({ ...f, ...change }))}
+      {submitOpen && <SubmitDialog draft={draft} search={custSearch} onSearch={searchCustomers} results={custResults}
+        onPick={(c) => { draft.pick(c); resetCustSearch(); }}
         submitting={submitting} error={submitError} onSubmit={handleSubmitRef} onClose={closeSubmit} />}
+      {confirmDialog}
     </PageFrame>
   );
 }

@@ -150,13 +150,15 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
   const repliesToSender = phoneOnFileTexted(customer, from);
   const senderName = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'Your customer';
   // Messages hides money and card texts from a technician (owner 2026-11-29); this card and the lock screen do too.
-  const text = require('./tech-visit-texts').textForTechnician(body);
+  const text = await require('./tech-visit-texts').incomingTextForTechnician(conn, { from, body, messageSid });
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
   let sent = 0;
   for (const tech of techs) {
+    const cardId = require('node:crypto').randomUUID();
     try {
       await conn('tech_notifications').insert({
+        id: cardId,
         technician_id: tech.id,
         type: TEXT_CARD_TYPE,
         message: `Text from ${senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
@@ -182,6 +184,7 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
         url: '/tech',
         // The tag of the general banner for the same text (notification-triggers.js sms_reply): one text is one banner.
         tag: `waves-sms_reply-${messageSid}`,
+        alertRef: require('./shown-alerts').alertRef('card', cardId),
         priority: 'high',
       });
     } catch (pushErr) {

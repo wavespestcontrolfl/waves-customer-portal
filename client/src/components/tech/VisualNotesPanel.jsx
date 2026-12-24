@@ -165,6 +165,7 @@ export default function VisualNotesPanel({ service }) {
   const [note, setNote] = useState('');
   const [media, setMedia] = useState(null);
   const [saving, setSaving] = useState(false);
+  const cursor = saving ? 'wait' : 'pointer';
   const [deletingId, setDeletingId] = useState(null);
   const [moments, setMoments] = useState([]);
   const [loadingMoments, setLoadingMoments] = useState(false);
@@ -417,9 +418,8 @@ export default function VisualNotesPanel({ service }) {
           />
           <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
             <button
-              type="button"
+              type="button" aria-label="Add photo" disabled={saving}
               onClick={() => photoInputRef.current?.click()}
-              disabled={saving}
               style={{
                 flex: 1,
                 minHeight: 38,
@@ -429,15 +429,14 @@ export default function VisualNotesPanel({ service }) {
                 color: DARK.text,
                 fontSize: 12,
                 fontWeight: 500,
-                cursor: saving ? 'wait' : 'pointer',
+                cursor,
               }}
             >
-              Add photo
+              Photo
             </button>
             <button
-              type="button"
+              type="button" aria-label="Add short clip" disabled={saving}
               onClick={() => videoInputRef.current?.click()}
-              disabled={saving}
               style={{
                 flex: 1,
                 minHeight: 38,
@@ -447,10 +446,10 @@ export default function VisualNotesPanel({ service }) {
                 color: DARK.text,
                 fontSize: 12,
                 fontWeight: 500,
-                cursor: saving ? 'wait' : 'pointer',
+                cursor,
               }}
             >
-              Add short clip
+              Clip
             </button>
           </div>
           <input
@@ -489,10 +488,10 @@ export default function VisualNotesPanel({ service }) {
                 color: DARK.onAccent,
                 fontSize: 13,
                 fontWeight: 500,
-                cursor: saving ? 'wait' : 'pointer',
+                cursor,
               }}
             >
-              {saving ? 'Saving...' : 'Save moment'}
+              {saving ? 'Saving...' : 'Save'}
             </button>
             <button
               type="button"
@@ -507,7 +506,7 @@ export default function VisualNotesPanel({ service }) {
                 fontSize: 13,
                 fontWeight: 500,
                 padding: '0 14px',
-                cursor: saving ? 'wait' : 'pointer',
+                cursor,
               }}
             >
               Cancel

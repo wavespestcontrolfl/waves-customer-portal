@@ -6,6 +6,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.setConfig({ testTimeout: 30000 });

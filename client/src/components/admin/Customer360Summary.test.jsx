@@ -58,14 +58,14 @@ describe("Customer360Summary needs attention", () => {
   const inbound = { id: "m1", channel: "sms", direction: "inbound", body: "Gate is open", createdAt: "2026-11-03T15:00:00Z" };
   const clear = { complete: true, openBalance: 0, overdueCount: 0, overdueBalance: 0 };
 
-  it("leaves only the balance when nothing waits, and nothing for a technician", () => {
+  it("leaves only the balance when nothing waits, for the office and a technician", () => {
     renderSummary({ isAdmin: true, comms: [inbound], balance: clear });
     expect(screen.queryByRole("heading", { name: "Needs attention" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Balance" })).toBeInTheDocument();
     expect(screen.getByText("$0.00 owed")).toBeInTheDocument();
     cleanup();
     renderSummary({ comms: [inbound], balance: clear });
-    expect(screen.queryByRole("heading", { name: /Needs attention|Balance/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Balance" })).toBeInTheDocument();
   });
 
   it("shows a technician the customer's own latest text, past our newer one, with Reply", () => {
@@ -127,9 +127,9 @@ describe("Customer360Summary needs attention", () => {
     expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
   });
 
-  it("shows a technician no money, even when it is passed", () => {
-    renderSummary({ balance: { complete: true, openBalance: 145.5, overdueCount: 1, overdueBalance: 145.5 }, alerts: [{ alert: true, label: "CARD", text: "Card ending 4242" }] });
-    expect(screen.queryByText(/145\.50|Card ending/)).not.toBeInTheDocument();
+  it("shows a technician what is overdue", () => {
+    renderSummary({ balance: { complete: true, openBalance: 145.5, overdueCount: 1, overdueBalance: 145.5 } });
+    expect(screen.getByText(/145\.50 overdue/)).toBeInTheDocument();
   });
 });
 
@@ -158,6 +158,27 @@ describe("Customer360Summary order, last message and account", () => {
     renderSummary({ comms: [text], unread: 1 });
     expect(screen.getAllByText("Gate is open")).toHaveLength(1);
     expect(headings()).not.toContain("Last message");
+  });
+
+  it("leaves out a message from before the last completed visit, and still opens the conversation", () => {
+    const onMessage = vi.fn();
+    const visit = (service_date, status) => ({ id: service_date, service_type: "Pest Control", service_date: `${service_date}T00:00:00.000Z`, status });
+    renderSummary({ comms: [text], services: [visit("2026-12-03", "completed")], onMessage });
+    expect(screen.queryByText("Gate is open")).not.toBeInTheDocument();
+    expect(screen.getByText("None since the last visit.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open conversation" }));
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    cleanup();
+    // The day of the visit counts, by the Eastern day: 9 PM on Nov 3 is already Nov 4 in UTC.
+    renderSummary({ comms: [{ ...text, createdAt: "2026-11-04T02:00:00Z" }], services: [visit("2026-11-03", null)] });
+    expect(screen.getByText("Gate is open")).toBeInTheDocument();
+    cleanup();
+    renderSummary({ comms: [{ ...text, createdAt: "2026-11-04T02:00:00Z" }], services: [visit("2026-11-04", null)] });
+    expect(screen.queryByText("Gate is open")).not.toBeInTheDocument();
+    cleanup();
+    // A visit that was not completed is not the last visit.
+    renderSummary({ comms: [text], services: [visit("2026-12-03", "incomplete"), visit("2026-10-01", "completed")] });
+    expect(screen.getByText("Gate is open")).toBeInTheDocument();
   });
 
   it("says when the history failed to load, and leaves out what is not on file", () => {
@@ -249,11 +270,11 @@ describe("Customer360Summary visits", () => {
     expect(onViewServices).toHaveBeenCalledTimes(2);
   });
 
-  it("offers no buttons when there is no visit either way", () => {
+  it("offers no visit buttons when there is no visit either way", () => {
     renderSummary();
     expect(screen.getByText("None booked.")).toBeInTheDocument();
     expect(screen.getByText("None yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Billing"]);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

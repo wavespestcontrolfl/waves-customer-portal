@@ -40,6 +40,13 @@ async function smallPhoto(file) {
   }
 }
 
+// Every active product that has a picture, by id, for the screens that name products without carrying one.
+async function allProductPhotos() {
+  const rows = await db('products_catalog').where((active) => active.where('active', true).orWhereNull('active')).select('id', 'name', 'photo_s3_key');
+  const pairs = await Promise.all(rows.map(async (row) => [row.id, await photoFor(row)]));
+  return Object.fromEntries(pairs.filter(([, url]) => url));
+}
+
 async function deleteQuietly(key) {
   if (key) await PhotoService.deletePhoto(key).catch((err) => logger.warn(`[product-photos] old photo not deleted (code=${err.code || err.name})`));
 }
@@ -58,4 +65,4 @@ async function setProductPhoto(productId, file) {
   return { photoUrl: await productPhotoUrl(key) };
 }
 
-module.exports = { photoFor, productPhotoUrl, setProductPhoto };
+module.exports = { allProductPhotos, photoFor, productPhotoUrl, setProductPhoto };

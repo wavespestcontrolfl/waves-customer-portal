@@ -1521,6 +1521,21 @@ describe('pasted text cards every write (owner 2026-10-24)', () => {
   });
 });
 
+describe('dictated words card every write (owner 2026-12-24)', () => {
+  const edit = { customer_id: id(101), updates: { last_name: 'Sample' } };
+  const grounding = () => OwnerDirect.targetGrounding({ targets: [], groundedCustomerIds: [id(101)], page: { ids: {} } });
+  const taintOf = (body) => { const taint = OwnerDirect.newRequestTaint([]); OwnerDirect.noteWordSource(taint, body); return taint; };
+
+  test('a spoken edit keeps its card and leaves the thread marker; typed words still run direct', () => {
+    const spoken = taintOf({ dictation_used: true });
+    expect(spoken).toMatchObject({ untrustedRead: true, untrustedV2: true, untrustedGeneral: false });
+    expect(OwnerDirect.executesWithoutCard('update_customer', edit, null, spoken, grounding())).toBe(false);
+    expect(OwnerDirect.mayExecuteWithoutCard('update_customer', edit, spoken, grounding())).toBe(false);
+    expect(OwnerDirect.executesWithoutCard('update_customer', edit, null, taintOf({ pasted_text: true }), grounding())).toBe(false);
+    expect(OwnerDirect.executesWithoutCard('update_customer', edit, null, taintOf({}), grounding())).toBe(true);
+  });
+});
+
 describe('same-name choice marker on the thread (Codex #6369 r16)', () => {
   const IbThreads = require('../services/intelligence-bar/threads');
   const edit = { customer_id: id(101), updates: { last_name: 'Sample' } };

@@ -153,8 +153,8 @@ describe('FastCompleteSheet — Rodent Inspection Mode', () => {
 
     // Generate -> Complete sends met_agent_property_manager + timeOnSite: 35, products: [], zero /voice-fill calls.
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByRole('button', { name: 'Complete & send' });
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByRole('button', { name: 'Send and finish' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     await waitFor(() => expect(request.bodies('/complete')).toHaveLength(1));
     expect(request.calls().some((c) => c.path.includes('voice-fill'))).toBe(false);
@@ -177,20 +177,20 @@ describe('FastCompleteSheet — Rodent Inspection Mode', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Met agent / property manager' }));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByRole('button', { name: 'Complete & send' });
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByRole('button', { name: 'Send and finish' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     await waitFor(() => expect(request.bodies('/complete')).toHaveLength(1));
     const [payload] = request.bodies('/complete');
     expect(payload.timeOnSite).toBeUndefined();
   });
 
-  test('passes selected overnight duration chip through one-tap completion submissions for admins', async () => {
+  test('passes the gallons sprayed and the selected overnight duration chip through one-tap completion submissions for admins', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'staff-1', role: 'admin' }));
     const { oneTapVisitCompletionBody } = await import('./fastCompleteOneTap');
     const body = oneTapVisitCompletionBody({
       form: { note: 'Completed exterior perimeter', customerHome: 'tech_home_spoke_with_them', tipId: '', customTip: '' },
-      rows: [],
+      rows: [{ productId: 'demand', active: true, totalAmount: '0.3', amountUnit: 'fl_oz', sprayedGallons: 1.5 }],
       mode: null,
       lane: null,
       houseMix: false,
@@ -206,5 +206,6 @@ describe('FastCompleteSheet — Rodent Inspection Mode', () => {
       followsVisitMethod: () => false,
     });
     expect(body.timeOnSite).toBe(35);
+    expect(body.products).toEqual([{ productId: 'demand', totalAmount: 0.3, amountUnit: 'fl_oz', sprayedGallons: 1.5 }]);
   });
 });

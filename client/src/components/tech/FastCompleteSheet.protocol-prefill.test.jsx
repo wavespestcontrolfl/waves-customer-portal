@@ -140,7 +140,7 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.click(await screen.findByRole('button', { name: 'This home, 275 ft' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Taurus SC').value).toBe('1.75');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.4');
@@ -258,9 +258,9 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').value).toBe('2');
 
     // Locking the submission disables Bait used amount/unit/chip/Remove controls.
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(within(baitRegion).getByRole('button', { name: 'Remove' }).disabled).toBe(true));
     expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').disabled).toBe(true);
     expect(within(baitRegion).getByLabelText('Unit for Trelona Compressed Termite Bait Cartridges').disabled).toBe(true);

@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { ProductPhotoById } from "../ProductPhoto";
 import { Button, SearchInput } from "../ui";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getAdminAuthToken } from "../../lib/adminAuth";
@@ -118,6 +119,7 @@ function LawnConditionalPicker({ items, selectedIds, onToggle }) {
         return (
           <label key={id} className="flex min-h-[48px] items-start gap-3 py-1 cursor-pointer text-[14px]">
             <input type="checkbox" checked={selectedIds.includes(id) || Boolean(item.selected)} onChange={() => onToggle(id)} aria-label={`Select ${item.product.name}`} className="pg-checkbox mt-1 h-5 w-5 shrink-0" />
+            <ProductPhotoById productId={item.product.id} size={40} />
             <span><strong className="font-bold">{item.product.name}</strong>{item.raw && <span className="block pg-muted">{stripPriceTokens(item.raw)}</span>}</span>
           </label>
         );
