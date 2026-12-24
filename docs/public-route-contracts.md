@@ -5094,7 +5094,16 @@ TwiML before lead creation, quoting, alerts or
 auto-replies. A compliance-eligible sender's genuine consent command
 (including a natural-language opt-out or a wrong-number report) bypasses
 enforcement — decided before the classifier ever runs — and retains
-suppression and its existing responses. A non-eligible sender's opt-out-
+suppression and its existing responses. One wrong-number text is not a command
+(owner 2026-12-24): "sorry wrong number" alone, or the sender's own slip ("I texted the
+wrong number"), from the ONE live customer the phone names in any phone field, whose texts are on. It writes no
+suppression, preference change or TwiML message; it is logged as ordinary inbound with
+`sms_log.metadata.wrong_number_unclear: true` and raises one office alert
+(`services/messaging/unclear-wrong-number.js`). Wording addressed to us ("you have the wrong
+number", "this is the wrong number", "nobody by that name here"), any stop wording, an unknown
+sender, a shared or applicant phone and a failed lookup still unsubscribe. Every reader that
+re-reads a saved text for a command uses `loggedOptCommand`, which honors that stamp.
+A non-eligible sender's opt-out-
 shaped phrasing, including a vendor's own reply-instruction footer such as
 `Reply NO if you need me to stop texting`, is never treated as the sender's
 own opt-out: enforcement for them requires the classifier's explicit model
@@ -11787,3 +11796,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar place a call (`GATE_IB_PLACE_CALL`, owner 2026-12-24): no public route changes.** `POST /api/admin/communications/call` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for an admin. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar send a document (`GATE_IB_SEND_CONTRACT`, owner 2026-12-24): no public route changes.** `POST /api/admin/contracts/:id/send`, `/send-email`, `/send-sms` and `/remind` keep their guards, bodies, responses and status codes, and the signing page is untouched; the Intelligence Bar calls the same delivery service for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar make a new document (`GATE_IB_NEW_CONTRACT`, owner 2026-12-24): no public route changes.** `POST /api/admin/document-templates/:key/contracts` keeps its guard, body, responses and status codes, and the signing page is untouched; the Intelligence Bar runs the same handler in process for an admin, then the same delivery service. The new gate is read only by the Intelligence Bar.

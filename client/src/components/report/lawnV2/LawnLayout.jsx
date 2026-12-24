@@ -27,14 +27,12 @@ import {
   CardTitle,
   KeyLine,
   LawnFollowUpCard,
-  LawnInsightCards,
   LawnPhotoFindings,
   LawnPhotoStrip,
   LawnProgramLine,
   LawnWateringBanner,
   MowingHeightGauge,
   RainLast7DaysChart,
-  WaterIntakeBar,
   hasMowingContent,
   hasWaterIntakeContent,
   nextVisitSentence,
@@ -42,7 +40,6 @@ import {
 } from './LawnReportV2';
 import {
   LAYOUT_COPY,
-  OFFICE_PHONE,
   appliedRepeatsResult,
   bannerCarriesWatering,
   bannerRepeatsAftercare,
@@ -52,9 +49,11 @@ import {
   nextVisitPlacement,
   treatmentMayHaveBeenApplied,
   watchingLine,
-  whenToCallLines,
+  whenToCallLine,
   withoutRepeatedApplied,
 } from './lawnLayoutRules';
+import { lawnStory, summaryAddsNothing } from './lawnFindings';
+import { FoundAndDid, LawnWaterRow } from './LawnStory';
 
 const BODY = 'var(--text)';
 const MUTED = 'var(--muted)';
@@ -147,10 +146,11 @@ function summaryPrintsNextVisit(slots) {
 }
 
 // ── (a) the next lawn visit's reason ────────────────────────────────────────
-function NextVisit({ data, slots }) {
+function NextVisit({ data, slots, story }) {
   const { lead, snapshot } = data.reportV2;
   const dateLine = nextVisitPlacement(data, { summaryPrintsNext: summaryPrintsNextVisit(slots) }).leadDrops ? null : nextVisitSentence(snapshot?.nextVisit);
-  const value = [dateLine, lead.next].filter(Boolean).join(' — ');
+  // The recorded findings lead. lead.next is the photo model's next-visit focus (also stored as followUp.reason), not a booked plan.
+  const value = [dateLine, story.next || lead.next].filter(Boolean).join(' — ');
   if (!value) return null;
   return (
     <Card>
@@ -164,44 +164,45 @@ function NextVisit({ data, slots }) {
 // sentence the lead says in full) and the Visit Summary card.
 const normLine = (value) => String(value || '').replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '').toLowerCase();
 
-function resolvedVisitSummaryText({ summary, whole, applied, recordedFindings, todaysResult }) {
+function resolvedVisitSummaryText({ summary, whole, applied, story, printedResult }) {
   if (!summary) return null;
   const text = whole ? summary.text || null : withoutRepeatedApplied(summary.text, applied);
-  if (!whole && !recordedFindings && text && normLine(text) === normLine(todaysResult)) return null;
+  if (!whole && text && (normLine(text) === normLine(printedResult) || summaryAddsNothing(text, story))) return null;
   return text;
 }
 
-function whatWeDidParts(data, slots) {
+// The Visit Summary stays only while it says something the page does not already print: a technician's own words always do.
+function whatWeDidParts(data, slots, story) {
   const v2 = data.reportV2;
+  const printedResult = story.headline || v2.todaysResult;
   const { lead } = v2;
   const sinceLast = Array.isArray(lead.sinceLast?.lines) ? lead.sinceLast.lines.filter(Boolean) : [];
   const tech = withoutRepeatedApplied(lead.techParagraph, lead.applied);
   const summary = slots.visitSummary;
   const whole = Boolean(summary && reportSectionsForText(summary.sections, summary.text)) || data.summaryIsOwnNote === true;
   const summaryNextLabel = summary && !nextVisitPlacement(data, { summaryPrintsNext: summaryPrintsNextVisit(slots) }).summaryDrops ? summary.nextVisitLabel : null;
-  const summaryText = resolvedVisitSummaryText({ summary, whole, applied: lead.applied, recordedFindings: slots.recordedFindings, todaysResult: v2.todaysResult });
+  const summaryText = resolvedVisitSummaryText({ summary, whole, applied: lead.applied, story, printedResult });
   const sinceLastBox = sinceLast.length ? (
     <LeadBox label={sinceLastLabel(lead.sinceLast)} testId="lawn-since-last">
       {sinceLast.map((line, i) => <div key={i} style={i ? { marginTop: 4 } : null}>{line}</div>)}
     </LeadBox>
   ) : null;
-  const visitSummary = summaryText || slots.recordedFindings ? (
+  const visitSummary = summaryText ? (
     <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
       <h2>Visit Summary</h2>
-      {summaryText ? <ReportText text={summaryText} sections={summary.sections} nextVisitLabel={summaryNextLabel} /> : null}
-      {slots.recordedFindings}
+      <ReportText text={summaryText} sections={summary.sections} nextVisitLabel={summaryNextLabel} />
     </section>
   ) : null;
-  return { v2, lead, sinceLastBox, tech, visitSummary };
+  return { v2, lead, sinceLastBox, tech, visitSummary, printedResult };
 }
 
-// Owner 2026-10-23: "we dont incorporate the products along with the content". The
-// applied sentence opens the products section, which explains each product where the customer reads about the
+// Owner 2026-10-23: "we dont incorporate the products along with the content". One
+// line opens the products section, which explains each product where the customer reads about the
 // visit ("Your treatment, explained", visible, with its Poison Control note). An applied sentence with no
 // product cards to open stays in the card. The Visit Summary card is collapsed under one line.
-function StoryWhatWeDid({ data, slots }) {
-  const { v2, lead, sinceLastBox, tech, visitSummary } = whatWeDidParts(data, slots);
-  const applied = appliedRepeatsResult(lead.applied, v2.todaysResult) ? null : lead.applied;
+function StoryWhatWeDid({ data, slots, story }) {
+  const { v2, lead, sinceLastBox, tech, visitSummary, printedResult } = whatWeDidParts(data, slots, story);
+  const applied = appliedRepeatsResult(lead.applied, printedResult) ? null : lead.applied;
   const appliedWithoutProducts = applied && slots.productsKind !== 'products';
   return (
     <>
@@ -212,7 +213,7 @@ function StoryWhatWeDid({ data, slots }) {
           {appliedWithoutProducts ? <p style={{ margin: 0 }}>{applied}</p> : null}
         </Card>
       ) : null}
-      {cloneElement(slots.products, { presentation: 'story', intro: applied })}
+      {cloneElement(slots.products, { presentation: 'story', intro: story.productsIntro })}
       <LawnProgramLine snapshot={v2.snapshot} />
       {visitSummary ? (
         <Collapsible summary={<span className="lawn-story-summary-label">{LAYOUT_COPY.storySummaryToggle} <Icon name="chevronDown" size={20} className="lawn-story-chevron" aria-hidden="true" /></span>} className="lawn-story-summary">
@@ -224,17 +225,18 @@ function StoryWhatWeDid({ data, slots }) {
 }
 
 // ── (d) photos + findings ───────────────────────────────────────────────────
-function PhotosAndFindings({ data, slots, nowMs, printing }) {
+function PhotosAndFindings({ data, slots, story, nowMs, printing }) {
   const v2 = data.reportV2;
   const { lead } = v2;
-  const hasPhotos = v2.photos?.length || v2.photoSet?.length || v2.photoSummary;
+  const hasPhotos = [v2.photos?.length, v2.photoSet?.length, story.photoNote].some(Boolean);
+  const photoFindings = v2.photoSet?.length ? v2.photoFindings || [] : [];
   const insights = insightsWithoutRepeats(v2.insights, { banner: v2.banner, aftercare: v2.aftercare, nowMs, printing });
   return (
     <>
-      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead /> : null}
-      {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
-      {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
-      {insights.length ? <LawnInsightCards insights={insights} intro={lead.why} lead={lead} /> : null}
+      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={story.photoNote} lead /> : null}
+      {photoFindings.length ? <LawnPhotoFindings findings={photoFindings} /> : null}
+      {v2.followUp?.scheduled && v2.followUp.reason && !lead.next && !story.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
+      <FoundAndDid story={story} insights={insights} intro={lead.why} photoFindings={photoFindings.length > 0} />
       {slots.markedPhotos}
       {slots.highlights}
       {slots.recommendations}
@@ -243,44 +245,36 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
 }
 
 // ── (e) what to expect, when to call ────────────────────────────────────────
-function WhatToExpect({ data }) {
+// A treated weed card carries its own "What to expect"; the rest of the saved text stays here.
+function WhatToExpect({ data, story }) {
   const v2 = data.reportV2;
   const watching = watchingLine(v2.lead, v2.insights);
-  if (!v2.lead.whatToExpect && !watching) return null;
+  if (!story.expect && !watching) return null;
   return (
     <Card style={{ background: TAN, display: 'grid', gap: 10 }}>
-      {v2.lead.whatToExpect ? <LeadBox label="What to expect" testId="lawn-lead-expect">{v2.lead.whatToExpect}</LeadBox> : null}
+      {story.expect ? <LeadBox label="What to expect" testId="lawn-lead-expect">{story.expect}</LeadBox> : null}
       {watching ? <LeadBox label="Watching" testId="lawn-lead-watching">{watching}</LeadBox> : null}
     </Card>
   );
 }
 
-// The first approved line is about "the area we treated", so it prints only when a treatment may have been
-// applied (the products section's own verdict). With no treatment the damage line stands alone; the office
-// number then prints by itself (no new sentence), the way the footer prints it.
 function WhenToCall({ treated }) {
   return (
     <Card>
       <div data-testid="lawn-when-to-call">
         <CardTitle>{LAYOUT_COPY.whenToCallTitle}</CardTitle>
-        {whenToCallLines({ treated }).map((line) => (
-          <p key={line} className="sr-v2-body" style={{ margin: '0 0 8px', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{line}</p>
-        ))}
-        {treated ? null : (
-          <p style={{ margin: 0, fontSize: 16, lineHeight: 1.5 }}>
-            <a data-testid="lawn-when-to-call-phone" href={OFFICE_PHONE.tel} style={{ color: COLORS.glassNavy, fontWeight: 700 }}>{OFFICE_PHONE.display}</a>
-          </p>
-        )}
+        <p className="sr-v2-body" style={{ margin: 0, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{whenToCallLine({ treated })}</p>
       </div>
     </Card>
   );
 }
 
 // ── (f) Lawn care this week (water, 7-day rain, mowing stacked in one card) ──
-function WaterAndMowing({ data }) {
+function WaterAndMowing({ data, story, nowMs, printing }) {
   const v2 = data.reportV2;
   const line = mowingLine(data.lawnLayout.mowingRange, v2.mowing);
   const coverageCardShown = (v2.insights || []).some((card) => card && card.kind === 'coverage_watch');
+  const scheduleTip = (data.techNote?.tips || []).some((tip) => tip?.id === 'lawn_irrigation_portal');
   const hasWater = hasWaterIntakeContent(v2.water);
   const hasRain = Array.isArray(v2.rain7d) && v2.rain7d.some((d) => d && Number.isFinite(Number(d.in)));
   const hasMowing = hasMowingContent(v2.mowing);
@@ -289,7 +283,7 @@ function WaterAndMowing({ data }) {
     <Card className="lawn-weekly-care-card">
       <div data-testid="lawn-weekly-care">
         <CardTitle>Lawn care this week</CardTitle>
-        {hasWater ? <WaterIntakeBar water={v2.water} aftercare={v2.aftercare} lead coverageCardShown={coverageCardShown} embedded /> : null}
+        {hasWater ? <LawnWaterRow v2={v2} story={story} coverageCardShown={coverageCardShown} scheduleTip={scheduleTip} nowMs={nowMs} printing={printing} /> : null}
         {hasRain ? <RainLast7DaysChart days={v2.rain7d} confidence={v2.rain7dConfidence} source={v2.rain7dSource} embedded /> : null}
         {hasMowing ? <MowingHeightGauge mowing={v2.mowing} embedded /> : null}
         {line ? (
@@ -401,7 +395,8 @@ function useBannerClock(banner) {
   return nowMs;
 }
 
-export function LawnLayoutBody({ data, slots }) {
+export function LawnLayoutBody({ data, slots, purposeOf }) {
+  const story = lawnStory(data, purposeOf);
   const nowMs = useBannerClock(data.reportV2?.banner);
   // The same signal LawnWateringBanner reads (usePrintRequested: the browser's print pass): while printing, the
   // banner prints its lines even after expiry, so the dedupe must follow it.
@@ -411,7 +406,7 @@ export function LawnLayoutBody({ data, slots }) {
     <PrintContext.Provider value={false}>
       <div className={`lawn-layout${banner} lawn-story-layout`} style={{ display: 'contents' }}>
         <style>{LAYOUT_CSS}</style>
-        {LAYOUT_ORDER.map((key) => <div className="lawn-story-section" data-story-section={key} id={`lawn-section-${key}`} key={key}>{SECTIONS[key]({ data, slots, nowMs, printing })}</div>)}
+        {LAYOUT_ORDER.map((key) => <div className="lawn-story-section" data-story-section={key} id={`lawn-section-${key}`} key={key}>{SECTIONS[key]({ data, slots, story, nowMs, printing })}</div>)}
       </div>
     </PrintContext.Provider>
   );

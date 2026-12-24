@@ -39,6 +39,7 @@ on:
     types: [reopened, labeled, unlabeled]
   push:
     branches: [main]
+  workflow_dispatch: # one run for several PRs, started by merge-batch.yml on a merge-batch/ branch
 
 # Only PR runs cancel their superseded predecessor. On main every push shares
 # the one ref, and merges land faster than a full run finishes, so
@@ -57,15 +58,19 @@ permissions:
 
 # Installs are cached between runs (2026-11-20, owner *a*): .github/actions/npm-install.
 # Kept only if 20 first-try PR runs show the median run 30 s or more faster.
-# Jest's cache folder is NOT restored: it also holds Jest's saved test times, which
-# reorder the files in each shard (slowest and last-failed first). With it, a
-# server-unit (4) worker crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
+# Of Jest's cache only the prepared code is restored (.github/actions/jest-transforms).
+# NOT the rest: it holds Jest's saved test times, which reorder the files in each
+# shard (slowest and last-failed first). With them, a server-unit (4) worker
+# crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
 jobs:
   # Fast diff-only scope classifier (no npm install, blobless checkout).
   # Every scope defaults to fail-open ('true' / 'full') on empty/unreadable diff,
   # lockfile/manifest changes, or cross-directory imports. `gates` always runs
   # unconditionally so no workflow run can ever finish with all jobs skipped.
+  # While batches are on (docs/merge-lock.md), a PR's own run skips every job: the PR is tested in a batch. Except with
+  # the tests-alone label, and for a fork, which never joins one. Each job must look at `scope`, or it would still run.
   scope:
+    if: ${{ (github.event_name != 'pull_request' || vars.MERGE_BATCH != 'on' || contains(github.event.pull_request.labels.*.name, 'tests-alone') || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -82,7 +87,7 @@ jobs:
       - name: Classify changed paths
         id: scope
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
           EVENT_NAME: ${{ github.event_name }}
           PUSH_AFTER: ${{ github.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -91,7 +96,7 @@ jobs:
 
   server:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_db != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -150,6 +155,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433 5434'
@@ -419,7 +425,7 @@ jobs:
   # to give these suites a schema.
   server-pg:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_db != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -479,6 +485,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433 5434'
@@ -656,6 +663,7 @@ jobs:
             tests/intelligence-bar-split-visit-postgres.test.js \
             tests/intelligence-bar-complete-visit-postgres.test.js \
             tests/intelligence-bar-send-contract-postgres.test.js \
+            tests/intelligence-bar-new-contract-postgres.test.js \
             tests/intelligence-bar-enter-expense-postgres.test.js \
             tests/intelligence-bar-property-access-postgres.test.js \
             tests/invoice-settlement-lock-order-postgres.test.js \
@@ -826,7 +834,7 @@ jobs:
   # balanced by server/tests/helpers/ci-shard-timings.json.
   server-db:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_db != 'false' }}
     name: server-db (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -880,6 +888,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433'
@@ -930,13 +939,14 @@ jobs:
   # one red shard does not cancel the others and hide their failures.
   server-unit:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_unit != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_unit != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        # One shard is enough for the suites that read screen code (`client`).
+        shard: ${{ fromJSON(needs.scope.outputs.server_unit == 'client' && '[1]' || '[1, 2, 3, 4, 5]') }}
     env:
       NODE_ENV: test
       JWT_SECRET: ci-only-test-secret
@@ -947,6 +957,8 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
+        id: transforms
       - name: Server tests (no DB — golden masters keep in-memory semantics)
         working-directory: server
         # Recycle cumulative worker heaps between suites before V8 exhausts its limit.
@@ -968,11 +980,20 @@ jobs:
         # this file grows that large.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/5 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+          UNIT_TESTS: ${{ needs.scope.outputs.server_unit }}
+        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+      - name: Save Jest's prepared code (main, once a day)
+        # A PR cannot save: what it saved would only be visible to itself.
+        if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.transforms.outputs.save-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.transforms.outputs.path }}
+          key: ${{ steps.transforms.outputs.save-key }}
 
   client:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1003,7 +1024,7 @@ jobs:
   # in exactly one shard. No coverage here; the floor is the `client` job's.
   client-unit:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -1025,7 +1046,7 @@ jobs:
   # and run only the ~22 client tests that directly import or read ../server/ files.
   client-parity:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client == 'parity' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.client == 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1049,7 +1070,7 @@ jobs:
 
   browser-previews:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.browser != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.browser != 'false' }}
     runs-on: ubuntu-24.04
     # Match package-lock.json so Chromium, WebKit and their system libraries
     # are ready before the previews start. Update the image when Playwright changes.
@@ -1095,7 +1116,7 @@ jobs:
 
   application-qa:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.browser != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.browser != 'false' }}
     # ubuntu-24.04, not ubuntu-latest: on the Ubuntu 26.04 image (2026-10-31)
     # `playwright install` fails with "Playwright does not support chromium
     # on ubuntu26.04-x64". Move back once the pinned Playwright supports it.
@@ -1164,7 +1185,7 @@ jobs:
     # main it also says yes after any change to client/ or shared/.
     # Fails open: no answer still builds.
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.mobile != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -1192,7 +1213,7 @@ jobs:
     # Same scope rule as native-android. macOS runners are capped at 5 at a
     # time on this plan, so a build nobody needs is the costliest one to queue.
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.mobile != 'false' }}
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -1238,6 +1259,7 @@ jobs:
   # build (brand/domain/blog gates) or slipping through a bypassed pre-commit
   # hook (lint — `git commit -n` is a documented escape hatch).
   gates:
+    if: ${{ (github.event_name != 'pull_request' || vars.MERGE_BATCH != 'on' || contains(github.event.pull_request.labels.*.name, 'tests-alone') || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1268,9 +1290,9 @@ jobs:
         # eslint.config.js encodes that decision. Full-repo lint would flag
         # untouched legacy code. PR events only: a push to main already ran
         # this on its PR.
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
         run: |
           files=$(git diff --name-only --diff-filter=ACMR \
             "origin/${BASE_REF}...HEAD" -- \
@@ -1288,10 +1310,10 @@ jobs:
         # so baseline growth is checked against the actual previous tip.
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" != "push" ]; then
             node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
@@ -1303,15 +1325,29 @@ jobs:
         # CI without blocking edits inside pre-existing >80-line screens.
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" != "push" ]; then
             node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --strict
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
             node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --strict
           fi
+
+  # Tells merge-batch.yml on main that this batch ended, red or green. GitHub sends no `workflow_run` event for a run
+  # that a workflow started, but it does let a workflow start another by hand. No code from the batch runs in this job.
+  batch-ended:
+    needs: [scope, server, server-pg, server-db, server-unit, client, client-unit, client-parity, browser-previews, application-qa, native-android, native-ios, gates]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'merge-batch/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run merge-batch.yml --repo "$GITHUB_REPOSITORY" --ref main -f ended="$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # Spaces out the full runs on main (2026-12-23, owner "ok do whatever you think").
   # Measured that evening: 18 full main runs back to back in 4.2 hours used 21% of

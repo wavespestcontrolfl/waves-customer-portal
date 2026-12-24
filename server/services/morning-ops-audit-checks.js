@@ -28,6 +28,7 @@ const {
 const {
   loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
 } = require('./morning-ops-audit-gap-checks');
+const { runAlertAuditChecks } = require('./morning-ops-alert-audit');
 const { loadLsaSimulationLines } = require('./ads/lsa-simulation');
 
 const MATT_WATCH_START = '2027-01-04';
@@ -930,6 +931,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),
+    ...await runAlertAuditChecks(conn, nowDate, runCheck),
     await runCheck('matt_launch_watch', 'Matt launch watch (Jan 4–31)', () => checkMattLaunchWatch(conn, nowDate)),
   ];
   if (isFriday) {

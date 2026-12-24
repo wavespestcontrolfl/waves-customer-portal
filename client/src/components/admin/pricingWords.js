@@ -40,6 +40,7 @@ const LABELS = {
   "estimate_deposit.oneTimeAmount": "One-time work", "estimate_deposit.recurringAmount": "Regular plan", "estimate_card_hold.noShowFeeAmount": "Fee", "estimate_card_hold.cancelWindowHours": "Hours to cancel free",
   "inspection_credit.amount": "Credit", "inspection_credit.creditableWithinDays": "Days to use it", "rodent_inspection.creditable_within_days": "Days to use it as credit",
   "rodent_inspection.waive_if_approved_total_over": "Free when the job is over",
+  "termite_annual_plan.setup_first_stations": "Stations at the first setup price", "termite_annual_plan.setup_per_station_after": "Setup, each station after those",
   "termite_annual_plan.bracket_floor": "Stations in the starting price", "termite_annual_plan.annual_base": "Starting price, a year", "termite_annual_plan.annual_step": "Each step up, a year",
   "termite_monitoring.base_monthly": "Starting price, a month", "termite_monitoring.step_monthly": "Each step up, a month",
   "onetime_flea.exterior.tiers.min": "From, sq ft", "onetime_flea.exterior.tiers.max": "To, sq ft",

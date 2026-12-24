@@ -13,6 +13,7 @@ const config = require('./config');
 const { testedCommit } = require('./carry-over');
 const { decide } = require('./decide');
 const { byCodex, latest } = require('./review');
+const { enabled, isBatchRun, members, batchRuns } = require('./batch');
 
 const REPO = process.env.GITHUB_REPOSITORY || 'wavespestcontrolfl/waves-customer-portal';
 const AUTHOR = 'author{__typename login}';
@@ -40,8 +41,8 @@ function fetchPr(number) {
 }
 
 /** The list can lag a few seconds behind the event that says a run started or finished, so add the event's own run. */
-function fetchRuns(sha, eventRun) {
-  const runs = api(`repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&per_page=100&head_sha=${sha}`).workflow_runs;
+function fetchRuns(sha, eventRun, startedBy = 'pull_request') {
+  const runs = api(`repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=${startedBy}&per_page=100&head_sha=${sha}`).workflow_runs;
   if (eventRun?.head_sha !== sha) return runs;
   const listed = runs.find((r) => r.id === eventRun.id);
   const attempt = listed?.run_attempt ?? 0;
@@ -49,9 +50,14 @@ function fetchRuns(sha, eventRun) {
   return eventIsNewer ? [...runs.filter((r) => r !== listed), eventRun] : runs;
 }
 
-function openGit(pr) {
+function plainGit() {
   const git = (...args) => run('git', args);
   git.try = (...args) => { try { return git(...args); } catch { return null; } };
+  return git;
+}
+
+function openGit(pr) {
+  const git = plainGit();
   const ref = `refs/merge-ready/${pr.number}`;
   git('fetch', '-q', '--no-write-fetch-head', 'origin', `+refs/pull/${pr.number}/head:${ref}/head`, `+refs/heads/${pr.baseRefName}:${ref}/base`);
   git.base = git('rev-parse', `${ref}/base`).trim();
@@ -67,7 +73,8 @@ function lastEvent(pr, runs) {
 function check(number, finished) {
   const pr = fetchPr(number);
   const git = openGit(pr);
-  const { sha: tested, runs, carried } = testedCommit({ git, head: pr.headRefOid, base: git.base, runsOf: (sha) => fetchRuns(sha, finished) });
+  const runsOf = (sha) => [...fetchRuns(sha, finished), ...batchRuns({ sha, git, api, repo: REPO, fetchRuns, eventRun: finished })];
+  const { sha: tested, runs, carried } = testedCommit({ git, head: pr.headRefOid, base: git.base, runsOf });
   return { pr, answer: { ...decide({ pr, runs, git, carried }), tested, lastEvent: lastEvent(pr, runs) } };
 }
 
@@ -84,6 +91,16 @@ function subject(event) {
   const open = pulls.filter((p) => p.state === 'open' && p.base.ref === event.repository.default_branch);
   const later = new Set(open.map((p) => p.head.sha).filter((head) => head !== sha));
   return { sha, numbers: open.filter((p) => p.head.sha === sha).map((p) => p.number), later };
+}
+
+/** A finished batch is about every PR in it. */
+function subjects(event) {
+  if (!isBatchRun(event.workflow_run)) return [subject(event)];
+  if (!enabled()) return []; // a trial
+  const git = plainGit();
+  git('fetch', '-q', '--no-write-fetch-head', 'origin', event.workflow_run.head_sha);
+  const heads = members(git, event.workflow_run.head_sha, `origin/${event.repository.default_branch}`) || [];
+  return heads.map((sha) => subject({ ...event, workflow_run: { head_sha: sha } }));
 }
 
 function answerFor(number, sha, eventRun) {
@@ -129,9 +146,9 @@ const ownStamp = (sha) => api(`repos/${REPO}/commits/${sha}/statuses?per_page=10
  * answered since the last event, its answer stands: it can know of a test run the list does not show yet. A "no" that
  * comes in the same moment as this pass is put back.
  */
-function stampOthers(event, ownSha) {
+function stampOthers(event, done) {
   for (const sha of unstamped(event.repository.default_branch)) {
-    if (sha === ownSha) continue;
+    if (done.includes(sha)) continue;
     const answer = answerOn(subject({ ...event, workflow_run: { head_sha: sha } }));
     if (answer?.state !== 'success') continue;
     const before = ownStamp(sha);
@@ -153,11 +170,13 @@ function stampCarried(event, { sha, later }) {
 
 function postAll() {
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const own = subject(event);
-  const answer = answerOn(own, event.workflow_run);
-  if (answer) post(own.sha, answer);
-  stampCarried(event, own);
-  stampOthers(event, own.sha);
+  const own = subjects(event);
+  for (const one of own) {
+    const answer = answerOn(one, event.workflow_run);
+    if (answer) post(one.sha, answer);
+    stampCarried(event, one);
+  }
+  stampOthers(event, own.map((one) => one.sha));
 }
 
 if (require.main === module) {
@@ -165,4 +184,4 @@ if (require.main === module) {
   else console.log(check(Number(process.argv[2])).answer);
 }
 
-module.exports = { fetchPr, fetchRuns, openGit };
+module.exports = { REPO, run, api, check, openGit };

@@ -153,6 +153,8 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'place_call',
   // The customer gets an email or a text with a link to the document.
   'send_contract',
+  // The customer gets an email or a text with a link to the new document.
+  'new_contract',
   'reply_via_sms',
   'trigger_review_request',
   // The confirmed run emails and/or texts the customer their paid receipt.
@@ -211,6 +213,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
 CURATED_PREVIEW_TOOL_NAMES.add('place_call');
 // send_contract: its card lines come from its own preview (send-contract-tools.js cardLines).
 CURATED_PREVIEW_TOOL_NAMES.add('send_contract');
+// new_contract: its card lines come from its own preview (new-contract-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('new_contract');
 // enter_expense: its card lines come from its own preview (enter-expense-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('enter_expense');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
@@ -325,6 +329,7 @@ const ACTION_LABELS = {
   complete_visit: 'Complete a pest visit',
   place_call: 'Call a customer or lead',
   send_contract: 'Send a document to a customer',
+  new_contract: 'Make and send a new document',
   enter_expense: 'Record a business expense',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
@@ -424,6 +429,8 @@ const OWN_CARD_LINES = {
   place_call: (p) => require('./place-call-tools').cardLines(p),
   // Which document, to which address, the message itself, and what happens to the old link.
   send_contract: (p) => require('./send-contract-tools').cardLines(p),
+  // Every blank filled in, the whole document, where it goes, and any open one like it.
+  new_contract: (p) => require('./new-contract-tools').cardLines(p),
   // The amount, who was paid, the category and any look-alike already in the books.
   enter_expense: (p) => require('./enter-expense-tools').cardLines(p),
 };
