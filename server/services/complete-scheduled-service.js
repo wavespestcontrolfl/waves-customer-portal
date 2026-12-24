@@ -8620,7 +8620,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // completion's request-context screens rejected (codex r58).
             serviceData.technicianReportBodyRejected = technicianReportBodyRejection;
           }
-          let typedActivity = null;
+          typedActivityScore = require('./station-plan').scoreToKeep(typedActivityScore, { visitOutcome, entries: termiteStations, stationRosterSeen }); let typedActivity = null;
           let typedVisitSequence = 1;
           if (typedFindings) {
             if (typedIndicator && typedActivityScore != null && activityScoresAvailable) {

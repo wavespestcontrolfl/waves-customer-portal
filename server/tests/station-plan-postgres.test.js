@@ -143,6 +143,15 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect(await stations()).toEqual([]);
   });
 
+  test('a closed visit shows no plan and takes no more edits', async () => {
+    for (const status of ['completed', 'cancelled', 'no_show']) {
+      await trx('scheduled_services').where({ id: visitId }).update({ status });
+      expect((await mapped()).stationPlan).toBeNull();
+      expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2), seen: [spot(0.3), spot(0.6)] })).toBe(false);
+    }
+    expect((await plan()).spots).toHaveLength(2);
+  });
+
   test('a plan is refused once the switch is off, or the visit is at another home', async () => {
     process.env.GATE_STATION_AI_PLACEMENT = 'false';
     await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
@@ -186,7 +195,16 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       expect(StationPlan.installCopy(built, sent, own).todaysResult).toMatchObject({ body: own, bodySource: 'technician_report', headline: copy.todaysResult.headline });
       // One written for a pest visit finished with it stays on that visit's report.
       expect(StationPlan.installCopy(built, { ...sent, body: { finishedWith: 'pest' } }, own).todaysResult.body).toMatch(/^We installed 2/);
-      expect(StationPlan.installCopy(built, sent, 'We found heavy activity at the stations.').todaysResult.body).toMatch(/^We installed 2/);
+      for (const wrong of ['We found heavy activity at the stations.', 'We checked 2 bait stations and all is well.', 'All stations were inspected.', 'We installed 8 bait stations.', 'We installed eight new rodent bait stations.']) {
+        expect(StationPlan.installCopy(built, sent, wrong).todaysResult.body).toMatch(/^We installed 2/);
+      }
+      const ahead = 'We installed two bait stations. The stations will be checked every quarter.';
+      expect(StationPlan.installCopy(built, sent, ahead).todaysResult.body).toBe(ahead);
+      // As the completion builds it: the default zero is no reading, so no score, trend or "decreased" headline.
+      expect(StationPlan.scoreToKeep(0, sent)).toBeNull();
+      expect([StationPlan.scoreToKeep(4, sent), StationPlan.scoreToKeep(0, { ...sent, stationRosterSeen: ['a'] })]).toEqual([4, 0]);
+      const silent = StationPlan.installCopy(buildTypedReportSnapshot({ projectType, values, visitSequence: 2, activity: null }), sent);
+      expect(silent.todaysResult).toMatchObject({ headline: copy.todaysResult.headline, body: copy.todaysResult.body });
       expect(StationPlan.installCopy(built, { ...sent, stationRosterSeen: ['a'] })).toBe(built);
       expect(StationPlan.installCopy(built, { visitOutcome: 'completed' })).toBe(built);
     }

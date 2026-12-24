@@ -27,6 +27,10 @@ async function bookedHome(conn, visitId) {
 const ARRANGED = 'arranged';
 const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly'];
 
+// A visit finished or called off has no plan to show or arrange.
+const CLOSED = ['completed', 'cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
+const isOpen = async (conn, visitId) => !!(await conn('scheduled_services').where({ id: visitId }).whereNotIn('status', CLOSED).first('id'));
+
 // ── The plan on the sheet ─────────────────────────────────────────────────
 
 const planned = (conn, visitId, program) => conn(TABLE).where({ scheduled_service_id: visitId, program, status: 'planned' });
@@ -73,7 +77,7 @@ async function planForMap(conn, { visitId, payload: map }) {
   const program = await sheetProgramOf(conn, visitId);
   if (payload.stations.some((station) => station.program === program)) return { ...payload, stationPlan: null, stationPhoto: payload.stationPhotos[program] || null };
   const none = { ...payload, stationPlan: null, stationPhoto: null };
-  if (!program || !(await canInstall(conn, visitId)) || payload.nextStationNumberByProgram[program] !== 1) return none;
+  if (!program || !(await isOpen(conn, visitId)) || !(await canInstall(conn, visitId)) || payload.nextStationNumberByProgram[program] !== 1) return none;
   const shapes = (await planned(conn, visitId, program).first('spots'))?.spots || [];
   const photo = await photoBehind(shapes);
   if (!photo || !sameSpot(photo.center, payload.image.center)) return none;
@@ -103,7 +107,7 @@ async function savePlan(conn, { visitId, entries, seen }) {
   return conn.transaction(async (trx) => {
     const plan = await planShown(trx, { visitId, program, shapes: seen });
     // Every pin stays on the plan's own photo: without it the plan could not be shown again.
-    if (!plan || spots.some((spot) => spot?.ref?.photo !== plan.spots[0].ref.photo)) return false;
+    if (!plan || !(await isOpen(trx, visitId)) || spots.some((spot) => spot?.ref?.photo !== plan.spots[0].ref.photo)) return false;
     await trx(TABLE).where({ id: plan.id }).update({ spots: JSON.stringify(spots), reason: ARRANGED, updated_at: trx.fn.now() });
     return true;
   });
@@ -114,6 +118,9 @@ async function savePlan(conn, { visitId, entries, seen }) {
 /** The sheet's planned stations: every entry new, and the sheet saw no station on record. */
 const isPlanCompletion = ({ visitOutcome, entries, stationRosterSeen }) => visitOutcome === 'completed' && Array.isArray(stationRosterSeen) && !stationRosterSeen.length
   && entries.length > 0 && entries.every((entry) => entry?.id == null && entry?.shape != null && entry.retire !== true);
+
+/** The visit's activity score. An install's zero is the form's default, not a reading: it is not kept, so it never enters the home's trend. */
+const scoreToKeep = (score, completion) => (score === 0 && isPlanCompletion({ ...completion, entries: completion.entries || [] }) ? null : score);
 
 /** The visit's frozen report copy, in an install's words when its planned stations went in: the technician's reviewed report, unless that one covers the pest visit too (`finishedWith`). */
 const installCopy = (snapshot, completion, reviewed) => (snapshot?.todaysResult && isPlanCompletion({ ...completion, entries: completion.entries || [] })
@@ -139,4 +146,4 @@ async function plannedCount(conn, { visitId, program }) {
 /** Whether the visit put its stations in from its plan: the report's map then says installed, not inspected. */
 const installedOn = async (conn, visitId) => !!visitId && !!(await conn(TABLE).where({ scheduled_service_id: visitId, status: 'recorded' }).first('id').catch(() => null));
 
-module.exports = { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, installCopy, syncsAfterCommit, installedOn, withStationPhotos, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+module.exports = { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, installCopy, scoreToKeep, syncsAfterCommit, installedOn, withStationPhotos, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };

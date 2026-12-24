@@ -1885,9 +1885,10 @@ function baitStationSentence(projectType, values = {}) {
 }
 
 // The visit that put its planned stations in (station-plan.js) checked none: the built snapshot's own copy says installed.
+const IN_PLACE = { termite_bait_station: 'Your termite bait stations are in place.', rodent_bait_station: 'Your rodent bait stations are in place.' };
 const NOTHING_FOUND_YET = {
-  'No termite activity was observed in the accessible bait stations today.': 'Your termite bait stations are in place.',
-  'No bait consumption or visible rodent evidence was observed today.': 'Your rodent bait stations are in place.',
+  'No termite activity was observed in the accessible bait stations today.': IN_PLACE.termite_bait_station,
+  'No bait consumption or visible rodent evidence was observed today.': IN_PLACE.rodent_bait_station,
 };
 // Defaults of the station form: a station minutes old has no activity to report. A real finding stays.
 const NOTHING = ['0', 'None', 'None observed', 'None — bait intact'];
@@ -1896,9 +1897,18 @@ const CHECK_FIELDS = ['stations_inaccessible', 'stations_with_activity', 'termit
 const installValues = (values) => values && Object.fromEntries(Object.entries(values)
   .filter(([key, value]) => key !== 'stations_checked' && !(CHECK_FIELDS.includes(key) && NOTHING.includes(String(value)))));
 // `reviewed`: the report the technician read before sending. It is the customer's unless it goes against the recorded facts.
+// Not when it says the new stations were checked, or gives another number of them than went in.
+const STATIONS_CHECKED_RE = /(?<!\bbe )\b(?:checked|inspected)\b[^.\n]*\bstations?\b|\bstations?\b[^.\n]*(?<!\bbe )\b(?:checked|inspected)\b/i;
+const STATION_COUNT_RE = /(\d+)\s+(?:[a-z-]+\s+){0,4}stations?\b/gi;
+function fitsInstall(snapshot, reviewed) {
+  const text = normalizeWordNumbers(reviewed);
+  return Boolean(text) && !STATIONS_CHECKED_RE.test(text)
+    && [...text.matchAll(STATION_COUNT_RE)].every(([, count]) => count === String(snapshot.values?.stations_checked))
+    && !typedBodyContradictions(snapshot.type, snapshot.values, snapshot.activity?.score ?? 0, reviewed).length;
+}
 function asStationInstall(snapshot, reviewed = null) {
   const { headline, body } = snapshot.todaysResult;
-  const own = reviewed && !typedBodyContradictions(snapshot.type, snapshot.values, snapshot.activity?.score, reviewed).length;
+  const own = fitsInstall(snapshot, reviewed);
   return {
     ...snapshot,
     // Read by the report's own views, whether or not its map can be drawn.
@@ -1906,7 +1916,7 @@ function asStationInstall(snapshot, reviewed = null) {
     findings: snapshot.findings.filter((item) => !CHECK_FIELDS.includes(item.fieldKey) || !NOTHING.includes(String(item.value))).map((item) => (item.fieldKey === 'stations_checked' ? { ...item, customerLabel: 'Stations installed' } : item)),
     todaysResult: {
       ...snapshot.todaysResult,
-      headline: NOTHING_FOUND_YET[headline] || headline,
+      headline: snapshot.activity ? NOTHING_FOUND_YET[headline] || headline : IN_PLACE[snapshot.type],
       body: String(body || '').replace(/^We (?:inspected|checked(?: and serviced)?) (?=\d+ (?:termite|exterior rodent) bait station)/, 'We installed '),
       ...(own ? { body: reviewed, bodySource: 'technician_report' } : {}),
     },
