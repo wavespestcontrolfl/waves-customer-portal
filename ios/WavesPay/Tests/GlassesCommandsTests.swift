@@ -1,0 +1,357 @@
+import MWDATCore
+import XCTest
+@testable import WavesPay
+
+@MainActor
+private final class Ears: GlassesHearing {
+    var failed = false, words = "", starts = 0
+    private var on = false, talks = false
+    // The app asks this for the first time right after "Go ahead" ended: only from then on do words count.
+    var isListening: Bool {
+        get {
+            if on, talks {
+                talks = false
+                Task { onWords?(words, true) }
+            }
+            return on
+        }
+        set { on = newValue }
+    }
+    private var onWords: ((String, Bool) -> Void)?
+    func start(onWords: @escaping @MainActor (String, Bool) -> Void) async throws { starts += 1; isListening = true; self.onWords = onWords }
+    func talk() { talks = true }
+    func talkNow() { onWords?(words, true) }
+    func stop() async { isListening = false }
+}
+
+@MainActor
+private final class Mouth: WavesSpeaker {
+    let label = "Test voice"
+    var said: [String] = [], onSentence: ((String) -> Void)?
+    private(set) var isTalking = false
+    private var queue: [String] = [], run = 0
+    func prepare(_ sentences: [String], within seconds: TimeInterval) async -> Bool { run += 1; queue = sentences; return true }
+    func play(mayContinue: @escaping @MainActor () -> Bool) async -> Bool {
+        let mine = run
+        isTalking = true
+        defer { isTalking = false }
+        for sentence in queue {
+            guard mine == run, mayContinue() else { return false }
+            said.append(sentence)
+            onSentence?(sentence)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return mine == run
+    }
+    func stop() { run += 1 }
+}
+
+// The server of these tests: what it was asked, and what it answers.
+@MainActor
+private final class Door {
+    var asked: [(door: String, body: [String: Any], within: TimeInterval)] = []
+    var answers: [String: Any] = [:]
+    var trouble: GlassesCommands.Trouble?
+    var takes: TimeInterval = 0
+    func send(_ door: String, _ body: [String: Any], _ within: TimeInterval) async throws -> Data {
+        asked.append((door, body, within))
+        let answer = answers[door] ?? [:], trouble = trouble
+        try? await Task.sleep(nanoseconds: UInt64(takes * 1_000_000_000))
+        if let trouble { throw trouble }
+        return try JSONSerialization.data(withJSONObject: answer)
+    }
+}
+
+@MainActor
+final class GlassesCommandsTests: XCTestCase {
+    private final class Log { var phone = 0, doublePresses = 0, onCall = false, failures: [String] = [] }
+    private struct Rig { let bridge: GlassesBridge, ears: Ears, mouth: Mouth, door: Door, log: Log }
+    private static let card: [String: Any] = ["say": "Shakedown Test moves to Tuesday. Press twice to do it.", "ends": "press", "cardId": "card-1", "cardHash": "hash-1"]
+
+    private func rig(stop: String? = nil, pass: String? = "the-pass") -> Rig {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("waves-commands-\(UUID().uuidString)", isDirectory: true)
+        let name = "waves-commands-\(UUID().uuidString)", store = UserDefaults(suiteName: name)!
+        addTeardownBlock { @MainActor in
+            try? FileManager.default.removeItem(at: dir)
+            store.removePersistentDomain(forName: name)
+            Keychain.delete(key: GlassesCommands.keychainKey)
+        }
+        let bridge = GlassesBridge(offlineQueue: GlassesOfflineQueue(directoryURL: dir))
+        let ears = Ears(), mouth = Mouth(), door = Door(), log = Log()
+        mouth.onSentence = { if $0 == WavesLine.goAhead { ears.talk() } }
+        bridge.resumePassiveListenersIfConnected()
+        bridge.voice.speakers = [mouth]
+        bridge.glassesHaveSound = { true }
+        bridge.onDoublePress = { log.doublePresses += 1 }
+        bridge.sayPressResult = { log.failures.append($0) }
+        bridge.houseNotes = HouseNotes(microphone: NoteMicrophone(store: store)) { ears }
+        bridge.houseNotes.microphone.status = { .granted }
+        bridge.houseNotes.firstWordWithin = 0.4
+        bridge.houseNotes.silenceEnds = 0.2
+        bridge.commands.setPass(pass)
+        bridge.commands.isOnCall = { log.onCall }
+        bridge.commands.showOnPhone = { log.phone += 1 }
+        bridge.commands.send = door.send
+        bridge.commands.yesCounts = 0.8
+        bridge.setActiveStop(id: stop, label: stop.map { _ in "Test Home" }, staffId: "staff-1", customerId: "home-1")
+        return Rig(bridge: bridge, ears: ears, mouth: mouth, door: door, log: log)
+    }
+
+    private func until(_ seconds: Double = 5, _ done: () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+    private func hold(_ rig: Rig, _ words: String) async {
+        rig.ears.words = words
+        rig.bridge.handleCapturePress("hold")
+        await until { !rig.bridge.isTakingNote }
+    }
+    private func finished(_ rig: Rig) async { await until { !rig.bridge.commands.isBusy } }
+    private func heardTheCard(_ rig: Rig, _ words: String = "Move Shakedown Test to Tuesday") async {
+        rig.door.answers = ["command": Self.card, "press": ["done": true, "say": "Done."]]
+        await hold(rig, words)
+        await until { rig.mouth.said.last == "Press twice to do it." }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+    }
+
+    func testWithoutAPassAHoldIsAHouseNoteAsBefore() async {
+        let rig = rig(stop: "svc-1", pass: nil)
+        await hold(rig, "Move Shakedown Test to Tuesday")
+        XCTAssertTrue(rig.door.asked.isEmpty)
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.kind), ["house_note"])
+        let none = self.rig(pass: nil)
+        await hold(none, "Anything")
+        XCTAssertEqual(none.ears.starts, 0, "And it needs an open visit.")
+    }
+
+    func testACommandNeedsNoVisitAndTheAnswerIsSaid() async {
+        let rig = rig()
+        rig.door.answers = ["command": ["say": "It will rain at 3. Dry after 5."]]
+        await hold(rig, "Will it rain today")
+        XCTAssertTrue(rig.bridge.isBusyForAlerts, "No alert starts before the answer.")
+        await finished(rig)
+        XCTAssertEqual(rig.mouth.said, ["Go ahead.", "It will rain at 3.", "Dry after 5."])
+        let asked = rig.door.asked.first
+        XCTAssertEqual(asked?.door, "command")
+        XCTAssertEqual(asked?.body["words"] as? String, "Will it rain today")
+        XCTAssertNil(asked?.body["visitId"])
+        XCTAssertNotNil(UUID(uuidString: asked?.body["id"] as? String ?? ""))
+        XCTAssertEqual(Double(asked?.body["at"] as? Int ?? 0) / 1000, Date().timeIntervalSince1970, accuracy: 30)
+        XCTAssertEqual(rig.log.phone, 0)
+        XCTAssertTrue(rig.bridge.offlineQueue.list().isEmpty)
+        XCTAssertFalse(rig.bridge.isBusyForAlerts)
+    }
+
+    func testTheWordNoteMakesANoteAndTheOpenVisitGoesAlongWithACommand() async {
+        let rig = rig(stop: "svc-1")
+        rig.door.answers = ["command": ["say": "Fine."]]
+        await hold(rig, "Note, the dog is out back.")
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.stopId), ["svc-1"])
+        XCTAssertEqual(rig.bridge.offlineQueue.list().first?.toPayload()["takenBy"] as? String, "staff-1")
+        XCTAssertTrue(rig.door.asked.isEmpty)
+        await hold(rig, "What is the gate code")
+        await finished(rig)
+        XCTAssertEqual(rig.door.asked.first?.body["visitId"] as? String, "svc-1")
+        let away = self.rig()
+        await hold(away, "Note, the dog is out back.")
+        XCTAssertTrue(away.door.asked.isEmpty)
+        XCTAssertTrue(away.log.failures.last?.contains("No visit is started") == true)
+    }
+
+    // A hold can wait behind a photo. Here the visit changes before its turn comes.
+    func testAVisitThatChangedBeforeTheHoldHadItsTurnGetsNoNoteAndNoCommand() async {
+        let rig = rig(stop: "svc-1")
+        rig.door.answers = ["command": ["say": "Fine."]]
+        for words in ["Note, the dog is out back.", "What is the gate code"] {
+            rig.bridge.setActiveStop(id: "svc-1", label: "Test Home", staffId: "staff-1", customerId: "home-1")
+            rig.ears.words = words
+            rig.bridge.handleCapturePress("hold")
+            rig.bridge.setActiveStop(id: "svc-2", label: "Next Home", staffId: "staff-1", customerId: "home-2")
+            await until { !rig.bridge.isTakingNote }
+            await finished(rig)
+        }
+        XCTAssertTrue(rig.bridge.offlineQueue.list().isEmpty)
+        XCTAssertTrue(rig.log.failures.last?.contains("You are away from the open visit") == true)
+        XCTAssertEqual(rig.door.asked.count, 1)
+        XCTAssertNil(rig.door.asked.first?.body["visitId"])
+    }
+
+    func testANoteForSomebodyGoesToWavesAndNeverToTheOpenVisit() async {
+        for words in ["House note for Robert Fielding, the dog bites", "Note for Robert Fielding the dog bites", "home note on Robert Fielding's place, the dog bites"] {
+            let rig = rig(stop: "svc-1")
+            rig.door.answers = ["command": ["say": "Fine."]]
+            await hold(rig, words)
+            await finished(rig)
+            XCTAssertTrue(rig.bridge.offlineQueue.list().isEmpty, words)
+            XCTAssertEqual(rig.door.asked.first?.body["words"] as? String, words)
+        }
+        for words in ["Note, the dog is out back", "Note the gate sticks", "note. On the left is a wasp nest"] { XCTAssertTrue(HouseNotes.isForTheOpenVisit(words), words) }
+        XCTAssertFalse(HouseNotes.isForTheOpenVisit("Notebook"))
+    }
+
+    func testHalfASentenceIsNoCommand() async {
+        let rig = rig()
+        rig.mouth.onSentence = { if $0 == WavesLine.goAhead { Task { await self.until { !rig.mouth.isTalking }; try? await Task.sleep(nanoseconds: 100_000_000); rig.ears.talkNow(); rig.ears.failed = true; rig.ears.isListening = false } } }
+        await hold(rig, "Move Shakedown Test to")
+        XCTAssertTrue(rig.door.asked.isEmpty)
+        XCTAssertEqual(rig.log.failures, [HouseNotes.nothingRan(.brokeOff)])
+    }
+
+    func testANoteNeedsASignedInPerson() async {
+        let rig = rig(stop: "svc-1")
+        rig.bridge.setActiveStop(id: "svc-1", label: "Test Home", staffId: nil, customerId: "home-1")
+        await hold(rig, "Note, the dog is out back.")
+        XCTAssertTrue(rig.bridge.offlineQueue.list().isEmpty)
+        XCTAssertEqual(rig.log.failures, [HouseNotes.Failure.notSignedIn.rawValue])
+    }
+
+    func testPressTwiceIsTheYesToTheCardHeHeard() async {
+        let rig = rig()
+        await heardTheCard(rig)
+        XCTAssertTrue(rig.bridge.isBusyForAlerts, "No alert talks while the yes is open.")
+        rig.bridge.handleCapturePress("doublePress")
+        await finished(rig)
+        XCTAssertEqual(rig.door.asked.map(\.door), ["command", "press"])
+        XCTAssertEqual(rig.door.asked.last?.body as? [String: String], ["cardId": "card-1", "cardHash": "hash-1"])
+        XCTAssertEqual(rig.door.asked.last?.within, 5)
+        XCTAssertEqual(rig.mouth.said.last, "Done.")
+        XCTAssertEqual(rig.log.doublePresses, 0)
+        XCTAssertEqual(rig.log.phone, 0)
+        rig.bridge.handleCapturePress("doublePress")
+        XCTAssertEqual(rig.log.doublePresses, 1, "After that it reads the last alert again.")
+        XCTAssertEqual(rig.door.asked.count, 2)
+    }
+
+    func testALateDoublePressIsNoYes() async {
+        let rig = rig()
+        await heardTheCard(rig)
+        await finished(rig)
+        rig.bridge.handleCapturePress("doublePress")
+        XCTAssertEqual(rig.log.doublePresses, 1)
+        XCTAssertEqual(rig.door.asked.map(\.door), ["command"])
+        XCTAssertEqual(rig.log.phone, 1, "The card waits on the phone.")
+    }
+
+    func testAPhotoACallDrivingAHandOffAndANewHoldEndTheYes() async {
+        let ends: [(String, (Rig) -> Void)] = [
+            ("photo", { $0.bridge.handleCapturePress("shortPress") }),
+            ("photo in the page's window", { $0.bridge.photoWindowOpen = true; $0.bridge.isAppInFront = { true }; $0.bridge.handleCapturePress("shortPress") }),
+            ("call", { $0.log.onCall = true }), ("driving", { $0.bridge.applySpeed(12) }),
+            ("hand-off", { $0.bridge.pauseForHandoff() }), ("sign-out", { $0.bridge.signOut() }), ("hold", { $0.bridge.handleCapturePress("hold") }),
+        ]
+        for (name, end) in ends {
+            let rig = rig()
+            await heardTheCard(rig)
+            end(rig)
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            rig.log.onCall = false
+            rig.bridge.handleCapturePress("doublePress")
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertFalse(rig.door.asked.contains { $0.door == "press" }, name)
+        }
+    }
+
+    func testACardThatWasNotSaidToItsEndCannotBeConfirmedByAPress() async {
+        let rig = rig()
+        rig.mouth.onSentence = { [ears = rig.ears] in
+            if $0 == WavesLine.goAhead { ears.talk() }
+            if $0.hasPrefix("Shakedown") { rig.log.onCall = true }
+        }
+        rig.door.answers = ["command": Self.card]
+        await hold(rig, "Move Shakedown Test to Tuesday")
+        await finished(rig)
+        rig.log.onCall = false
+        rig.bridge.handleCapturePress("doublePress")
+        XCTAssertEqual(rig.door.asked.map(\.door), ["command"])
+        XCTAssertEqual(rig.log.phone, 1)
+    }
+
+    func testAnAnswerForThePhoneShowsOneNotificationAndTakesNoYes() async {
+        let rig = rig()
+        rig.door.answers = ["command": ["say": "The rest is on your phone.", "ends": "phone", "cardId": "card-1", "cardHash": "hash-1"]]
+        await hold(rig, "Cancel Shakedown Test")
+        await finished(rig)
+        XCTAssertEqual(rig.log.phone, 1)
+        rig.bridge.handleCapturePress("doublePress")
+        XCTAssertEqual(rig.door.asked.count, 1)
+        XCTAssertEqual(rig.log.doublePresses, 1)
+    }
+
+    func testAYesThatGetsNoAnswerIsNotTriedAgain() async {
+        let rig = rig()
+        await heardTheCard(rig)
+        rig.door.trouble = .noAnswer
+        rig.bridge.handleCapturePress("doublePress")
+        await finished(rig)
+        XCTAssertEqual(rig.mouth.said.suffix(2), ["I could not check that.", "Look at your phone."])
+        XCTAssertEqual(rig.door.asked.count, 2)
+        XCTAssertEqual(rig.log.phone, 1)
+    }
+
+    func testWhatGoesWrongIsSaid() async {
+        for (trouble, line) in [(GlassesCommands.Trouble.noSignal, WavesLine.noSignal), (.noAnswer, WavesLine.noAnswer), (.refused(status: 500, say: nil), WavesLine.noAnswer),
+                                (.refused(status: 401, say: "Commands are off. Open Waves on your phone and turn them on."), "Commands are off. Open Waves on your phone and turn them on.")] {
+            let rig = rig()
+            rig.door.trouble = trouble
+            await hold(rig, "Will it rain today")
+            await finished(rig)
+            XCTAssertEqual(rig.mouth.said, ["Go ahead."] + WavesVoice.sentences(line))
+            XCTAssertTrue(rig.bridge.commands.isOn, "A dead pass stays, so his next command does not become a house note.")
+            XCTAssertTrue(rig.bridge.offlineQueue.list().isEmpty, "The words are forgotten.")
+        }
+        let off = rig()
+        off.door.trouble = .refused(status: 404, say: nil)
+        await hold(off, "Will it rain today")
+        await finished(off)
+        XCTAssertEqual(off.mouth.said.last, WavesLine.commandsOff)
+        XCTAssertFalse(off.bridge.commands.isOn, "Switched off in Waves: a hold is a house note again.")
+    }
+
+    func testASlowAnswerSaysOneMoment() async {
+        let rig = rig()
+        rig.bridge.commands.momentAfter = 0.1
+        rig.door.takes = 0.4
+        rig.door.answers = ["command": ["say": "Four stops left."]]
+        await hold(rig, "What is left today")
+        await finished(rig)
+        XCTAssertEqual(rig.mouth.said, ["Go ahead.", "One moment.", "Four stops left."])
+        XCTAssertEqual(rig.door.asked.first?.within, 25)
+    }
+
+    func testAHoldWhileWavesWorksStartsOverAndTheOldAnswerIsNotSaid() async {
+        let rig = rig()
+        rig.door.takes = 0.5
+        rig.door.answers = ["command": ["say": "Old answer."]]
+        await hold(rig, "First")
+        rig.door.answers = ["command": ["say": "New answer."]]
+        await hold(rig, "Second")
+        await finished(rig)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(rig.mouth.said, ["Go ahead.", "Go ahead.", "New answer."])
+    }
+
+    func testSilentWhileDrivingAndInACall() async {
+        for start in [{ (rig: Rig) in rig.bridge.applySpeed(12) }, { $0.log.onCall = true }] {
+            let rig = rig()
+            start(rig)
+            await hold(rig, "Will it rain today")
+            XCTAssertEqual(rig.ears.starts, 0)
+            XCTAssertEqual(rig.mouth.said, [])
+        }
+        let leaving = rig()
+        leaving.door.takes = 0.2
+        leaving.door.answers = ["command": ["say": "Four stops left."]]
+        await hold(leaving, "What is left today")
+        leaving.bridge.applySpeed(12)
+        await finished(leaving)
+        XCTAssertEqual(leaving.mouth.said, ["Go ahead."])
+        XCTAssertEqual(leaving.log.phone, 1)
+    }
+
+    func testSignOutForgetsThePass() {
+        let rig = rig()
+        XCTAssertTrue(rig.bridge.commands.isOn)
+        rig.bridge.signOut()
+        XCTAssertFalse(rig.bridge.commands.isOn)
+    }
+}

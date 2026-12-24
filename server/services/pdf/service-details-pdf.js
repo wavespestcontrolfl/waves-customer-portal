@@ -429,7 +429,7 @@ function stationMapIllustration(doc) {
   doc.circle(L + 18, top + H - 16, 5).fillColor(GOLD_PILL).fill();
   doc.circle(L + 18, top + H - 16, 5).lineWidth(0.8).strokeColor('#B8860B').stroke();
   doc.font('Helvetica').fontSize(8).fillColor(BODY)
-    .text('Trelona\u00ae bait station — numbered, mapped, checked quarterly', L + 28, top + H - 20);
+    .text('Trelona\u00ae bait station — numbered and mapped', L + 28, top + H - 20);
   doc.restore();
   doc.font('Helvetica').fontSize(8).fillColor(MUTED)
     .text('Illustration only — your installation report maps the actual numbered stations at your home, including any inaccessible perimeter sections.', L, top + H + 5, { width: W, align: 'center' });
