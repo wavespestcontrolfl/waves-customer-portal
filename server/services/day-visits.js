@@ -13,7 +13,8 @@ const live = () => require('../config/feature-gates').dayReminderFirstStopLive?.
 
 /**
  * The customer's live visits on one ET day, any technician, in driving order (first-stop-run.js). Route positions of two
- * technicians do not compare, so on a shared day the arrival window alone decides. Throws on a failed read.
+ * technicians do not compare, so on a shared day the arrival window alone decides. A row with a customer is a real booking
+ * whatever its hold expiry says (slot-reservation.js uncommittedHoldQuery). Throws on a failed read.
  */
 async function loadDayVisits(conn, customerId, day) {
   const query = conn('scheduled_services as s')
@@ -22,10 +23,9 @@ async function loadDayVisits(conn, customerId, day) {
     })
     .where({ 's.customer_id': customerId, 's.scheduled_date': day })
     .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', RETAINED_HISTORY_STATUSES))
-    .where((q) => q.whereNull('s.reservation_expires_at').orWhereRaw('s.reservation_expires_at > NOW()'))
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
-  const rows = await query.select('s.id', 's.customer_id', 's.property_id', 's.status', 's.track_state', 's.arrived_at',
+  const rows = await query.select('s.id', 's.customer_id', 's.property_id', 's.visit_id', 's.status', 's.track_state', 's.arrived_at',
     's.payer_id', 's.service_type', 's.scheduled_date', 's.window_start', 's.window_end', 's.source_action', 's.customer_confirmed',
     's.service_address_line1', 's.service_address_line2', 's.service_address_city', 's.service_address_state',
     's.service_address_zip', 's.technician_id', 's.route_order', conn.raw("to_char(s.window_start, 'HH24:MI') as start"),

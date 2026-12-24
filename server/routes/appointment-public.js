@@ -47,7 +47,7 @@ const { parseETDateTime, etDateString, addETDays, formatETDate } = require('../u
 const NotificationService = require('../services/notification-service');
 const { getDailyRainOutlookBounded } = require('../services/weather-forecast');
 const { resolveTechPhotoUrl } = require('../services/tech-photo');
-const { stampedDivergesSql, VISIT_HOME_COLUMNS, visitAtCustomerHome } = require('../services/stamped-address');
+const { stampedDivergesSql, VISIT_HOME_COLUMNS, visitAtCustomerHome, inheritReferenceUnit } = require('../services/stamped-address');
 const { isLawnTreatmentVisit } = require('../services/lawn-treatment-visit');
 const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { loadWateringHome } = require('../services/watering-home');
@@ -65,7 +65,6 @@ const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
 const { dayOnlyVisit, dayOnlyIds, dayOnlyFields, shownSlotFor } = require('../services/time-display');
 const { lastVisitTechRelation } = require('../services/last-visit-tech');
-const { propertyStreetLine } = require('../utils/property-display');
 const { customerTrackState } = require('../services/track-transitions');
 
 // Token-keyed appointment data — never cacheable.
@@ -690,12 +689,14 @@ async function wateringLineFor(svc) {
   }
 }
 
-// A visit with no stamped address stands at its own property, which may be a rental: only then is the property read.
+// Where the visit is: its stamped address, with what the stamp leaves out (all of it, or the unit) from its own property,
+// which may be a rental.
 async function withPropertyPlace(svc) {
-  if (svc.service_address_line1 || !svc.property_id) return svc;
+  if (svc.service_address_line2 || !svc.property_id) return svc;
   const p = await db('customer_properties').where({ id: svc.property_id, customer_id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
   if (!p?.address_line1) return svc;
-  return { ...svc, service_address_line1: p.address_line1, service_address_line2: p.address_line2, service_address_city: p.city, service_address_zip: p.zip };
+  const place = { service_address_line1: p.address_line1, service_address_line2: p.address_line2, service_address_city: p.city, service_address_zip: p.zip };
+  return svc.service_address_line1 ? inheritReferenceUnit(svc, place) : { ...svc, ...place };
 }
 
 // "Before your lawn visit" card (owner 2026-11-14, no gate: a page card with no write). Additive: `{ lawnPrep: { petsOnFile,
@@ -774,10 +775,11 @@ async function dayLawnPrep(svc, { customer, visits }) {
   return {};
 }
 
-// Where the technician goes: the address stamped on the visit, else its property, else the customer's home.
+// Where the technician goes: the address stamped on the visit, with its property's unit when the stamp has none; else its
+// property; else the customer's home. `v` carries both its stamp and its property's street and unit (day-visits.js).
 function dayVisitAddress(v, customer) {
   const { formatDigestAddress } = require('../services/same-day-reminder-digest');
-  return formatDigestAddress(v) || propertyStreetLine(v) || formatDigestAddress(v, customer) || null;
+  return formatDigestAddress(v, v) || formatDigestAddress(v, customer) || null;
 }
 
 async function dayVisitsField(svc, dayKey) {
@@ -787,13 +789,15 @@ async function dayVisitsField(svc, dayKey) {
     // One 24-hour text stands for the day, so every window it held back is shown from the day's earliest visit on, this
     // one included when it was cancelled since. This visit's own hour is judged as the rest of the page judges it: the
     // confirm must prove the hour shown.
+    // Services of one grouped stop share the stop's start, as in the page's header.
+    const stopStart = (v) => (v.visit_id ? listed.visits.filter((x) => x.visit_id === v.visit_id).map((x) => x.window_start).filter(Boolean).sort()[0] : v.window_start);
     const earliest = [svc, ...listed.visits].map((v) => v.window_start).filter(Boolean).sort()[0];
-    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? svc.window_start : earliest) })));
+    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? stopStart(v) : earliest) })));
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
         address: dayVisitAddress(v, listed.customer),
         service: await memberServiceLabel(v),
-        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(v.window_start)),
+        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(stopStart(v))),
         dayOnly: dayOnly.has(String(v.id)),
         state: dayVisitState(v),
         thisVisit: String(v.id) === String(svc.id),

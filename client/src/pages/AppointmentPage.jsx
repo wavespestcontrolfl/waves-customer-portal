@@ -301,15 +301,16 @@ function PlanNote({ plan, grouped }) {
 
 // The customer's whole day (GATE_DAY_REMINDER_FIRST_STOP): one reminder goes out about the first stop, so the page it
 // links to lists every visit that day, in order. The server decides when; an absent key renders nothing.
-const DAY_VISIT_STATE = { en_route: 'On the way', on_property: 'Here now', complete: 'Done' };
+const DAY_VISIT_STATE = { en_route: 'On the way', on_property: 'Here now', complete: 'Done', past: 'This time has passed' };
 
 // Without `when` this visit is not coming up (cancelled, say): the rest of the day is what the customer needs to know.
-function dayVisitsHeading(visits, when) {
+function dayVisitsHeading(visits, when, date) {
   if (when) return `Your visits ${when}`;
-  if (visits.some((v) => v.thisVisit)) return 'Your visits that day';
+  const day = date ? `on ${formatDateLabel(date)}` : 'that day';
+  if (visits.some((v) => v.thisVisit)) return `Your visits ${day}`;
   const left = visits.filter((v) => !['complete', 'past'].includes(v.state)).length;
-  if (!left) return 'Your other visits that day';
-  return left > 1 ? 'Your other visits are still on' : 'Your other visit is still on';
+  if (!left) return `Your other visits ${day}`;
+  return left > 1 ? `Your other visits ${day} are still on` : `Your other visit ${day} is still on`;
 }
 
 function DayVisitsCard({ data, when }) {
@@ -321,7 +322,7 @@ function DayVisitsCard({ data, when }) {
   return (
     <Card data-testid="day-visits">
       <h2 data-gt="h3x" style={{ margin: 0, fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3 }}>
-        {dayVisitsHeading(visits, when)}
+        {dayVisitsHeading(visits, when, data.appointment?.date)}
       </h2>
       {windowsLater ? <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>Arrival windows come the day before.</div> : null}
       <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0 }}>

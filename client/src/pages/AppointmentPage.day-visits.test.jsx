@@ -51,7 +51,7 @@ it('three days out: the date is in the heading and the missing hours are said on
 
 it('the first visit is cancelled: the page still lists the rest of the day', async () => {
   renderPage({ state: 'cancelled', dayVisits: VISITS.slice(1, 2), lawnPrep: { petsOnFile: false } });
-  expect(await screen.findByRole('heading', { name: 'Your other visit is still on' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Your other visit on Sunday, December 27 is still on' })).toBeInTheDocument();
   expect(screen.getByText('2 Example Court')).toBeInTheDocument();
   expect(screen.getByText('Arrival windows come the day before.')).toBeInTheDocument();
   expect(screen.getByTestId('lawn-prep-card')).toBeInTheDocument();
@@ -59,10 +59,16 @@ it('the first visit is cancelled: the page still lists the rest of the day', asy
 
 it.each(['complete', 'past'])('the first visit is cancelled: a visit that is %s is not "still on"', async (state) => {
   renderPage({ state: 'cancelled', dayVisits: VISITS.slice(2).map((v) => ({ ...v, state })) });
-  expect(await screen.findByRole('heading', { name: 'Your other visits that day' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Your other visits on Sunday, December 27' })).toBeInTheDocument();
   cleanup();
   renderPage({ state: 'cancelled', dayVisits: VISITS.slice(1) });
-  expect(await screen.findByRole('heading', { name: 'Your other visit is still on' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Your other visit on Sunday, December 27 is still on' })).toBeInTheDocument();
+});
+
+it('a visit whose time is over says so instead of its arrival window', async () => {
+  renderPage({ dayVisits: VISITS.slice(0, 2).map((v, i) => (i ? { ...v, state: 'past', arrivalWindow: '8:00 AM - 10:00 AM', dayOnly: false } : v)) });
+  await screen.findByRole('heading', { name: 'Your visits tomorrow' });
+  expect(within(screen.getByTestId('day-visits')).getAllByRole('listitem')[1]).toHaveTextContent('2 Example CourtLawn CareThis time has passed');
 });
 
 it('a visit with no window set never promises one', async () => {

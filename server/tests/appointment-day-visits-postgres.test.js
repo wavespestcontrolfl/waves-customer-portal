@@ -48,6 +48,7 @@ postgres('the appointment page lists a customer\'s day', () => {
     await mockPg('appointment_reminders').whereIn('customer_id', made.customers).del();
     await mockPg('notification_prefs').whereIn('customer_id', made.customers).del();
     await mockPg('scheduled_services').whereIn('id', made.visits).del();
+    await mockPg('service_visits').whereIn('customer_id', made.customers).del();
     await mockPg('customer_properties').whereIn('customer_id', made.customers).del();
     await mockPg('customers').whereIn('id', made.customers).del();
     await mockPg('payers').whereIn('id', made.payers).del();
@@ -164,6 +165,35 @@ postgres('the appointment page lists a customer\'s day', () => {
     const c = await makeCustomer();
     const [a] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { service_address_line1: '77 Moved Lane', service_address_line2: 'Unit 4' })];
     expect((await list(a, await keyOf(a))).map((v) => v.address)).toEqual(['1 Example Court', '77 Moved Lane, Unit 4']);
+  });
+
+  test('a stamp with no unit takes its own property\'s unit, in the list and for the prep card', async () => {
+    const c = await makeCustomer();
+    await mockPg('customer_properties').where({ id: c.props[1] }).update({ address_line1: '1 Example Court', address_line2: 'Unit 2' });
+    await mockPg('customers').where({ id: c.id }).update({ address_line2: 'Unit 1' });
+    const [a] = [await visit(c, 0, '08:00', { service_address_line1: '1 Example Court', service_address_line2: 'Unit 1' }), await visit(c, 1, '09:00', { service_type: 'Lawn Care', service_address_line1: '1 Example Court' })];
+    const field = await dayVisitsField(a, await keyOf(a));
+    expect(field.dayVisits.map((v) => v.address)).toEqual(['1 Example Court, Unit 1', '1 Example Court, Unit 2']);
+    expect(field).not.toHaveProperty('lawnPrep');
+  });
+
+  test('a booked visit whose old hold time was never cleared is still listed, and its payer still counts', async () => {
+    const c = await makeCustomer();
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { reservation_expires_at: new Date(Date.now() - 86400000) })];
+    const key = await keyOf(a);
+    expect(await list(a, key)).toHaveLength(2);
+    const [payer] = await mockPg('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
+    made.payers.push(payer.id);
+    await mockPg('scheduled_services').where({ id: b.id }).update({ payer_id: payer.id });
+    expect(await list(a, key)).toBeUndefined();
+  });
+
+  test('two services of one grouped stop share the stop\'s arrival window', async () => {
+    const c = await makeCustomer();
+    const [stop] = await mockPg('service_visits').insert({ customer_id: c.id, scheduled_date: TOMORROW, stop_base_key: `synthetic-${c.id}`, created_by: 'test' }).returning('id');
+    const grouped = { visit_id: stop.id };
+    const [a] = [await visit(c, 0, '09:00', grouped), await visit(c, 0, '10:00', { ...grouped, service_type: 'Lawn Care' }), await visit(c, 1, '14:00')];
+    expect((await list(a, await keyOf(a))).map((v) => v.arrivalWindow)).toEqual(['9:00 AM - 11:00 AM', '9:00 AM - 11:00 AM', '2:00 PM - 4:00 PM']);
   });
 
   test('GET: the linked lawn visit at a rental with no stamped address brings no prep card; at the home it does', async () => {
