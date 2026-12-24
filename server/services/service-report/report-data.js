@@ -4802,9 +4802,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     ? normalizeTechFindings(structured?.treeShrubTechFindings)
     : null;
   const staffViewer = opts.staffViewer === true;
-  const companionSnapshots = Array.isArray(serviceData.companionReportSnapshots)
-    ? serviceData.companionReportSnapshots.filter((s) => s && typeof s === 'object' && s.type).map(reportCard)
-    : [];
+  // The bait station visit finished with this pest visit prints as one more section (services/finished-together.js).
+  const joined = await require('../finished-together').reportSections(service, serviceData, knex);
+  const companionSnapshots = joined.companions.map(reportCard);
   const reportTodayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const { loadMarksByS3Key, buildMarkedPhotoContext, photoMarksGateOn } = require('./photo-marks');
 
@@ -4840,7 +4840,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     scheduledServicePromise,
     loadApprovedVisualServiceMomentsForReport(service, knex).catch(() => []),
     knex('termite_stations').where({ customer_id: service.customer_id }).orderBy('station_number').catch(() => []),
-    knex('termite_station_checks').where({ service_record_id: service.id }).catch(() => []),
+    knex('termite_station_checks').where({ service_record_id: joined.stationRecordId }).catch(() => []),
   ]));
   const pressureAndConfigPromise = startSafe(() => Promise.all([
     preloadedPestPressureConfig === undefined
@@ -6977,7 +6977,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     token,
     serviceRecordId: service.id,
     serviceType: service.service_type,
-    serviceDisplayName: linkedServiceName,
+    serviceDisplayName: [linkedServiceName, ...joined.serviceNames].join(' and '),
     serviceLine,
     serviceLineDisplay: config.displayName,
     serviceDate: service.service_date,

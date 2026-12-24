@@ -55,6 +55,7 @@ jest.mock('../services/service-report/pdf-storage', () => ({
   // admin-dispatch-reentry.test.js for the components' own tests).
   timeOnSiteAdjustedPdfSignature: () => '',
   reentryAdjustedPdfSignature: () => '',
+  joinedReportPdfSignature: () => '',
   treeShrubReviewPdfSignature: jest.requireActual('../services/service-report/pdf-storage').treeShrubReviewPdfSignature,
   // Applicator-identity key component (Poison Control lane): stubbed empty
   // like the other adjustment components above — this suite asserts the
