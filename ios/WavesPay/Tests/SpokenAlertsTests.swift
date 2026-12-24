@@ -167,6 +167,23 @@ final class SpokenAlertsTests: XCTestCase {
         XCTAssertEqual(outcomes(rig), [.spoken], "The next person's phone remembers nothing of it.")
     }
 
+    func testASignOutEndsWhatWaitsAndWhatIsBeingSaidAlsoWhenSomebodySignsInAgain() async {
+        let rig = rig()
+        rig.voice.sentenceSeconds = 0.2
+        rig.voice.duringSentence = { if $0 == 0 { rig.alerts.signOut(); rig.alerts.signIn() } }
+        let first = Task { await rig.alerts.received(push(items: [["ids": ["text:1"], "say": "Jane texted."], ["ids": ["house:pet:1"], "say": "Pets: 2 dogs."]]), appStarted: false) }
+        await Task.yield()
+        let second = Task { await rig.alerts.received(push("row-2", items: [["ids": ["text:2"], "say": "Bob texted."]]), appStarted: false) }
+        await first.value
+        await second.value
+        XCTAssertEqual(rig.voice.said, ["Jane texted."])
+        XCTAssertEqual(rig.alerts.receipts, [])
+        rig.voice.said = []
+        rig.voice.duringSentence = nil
+        await rig.alerts.readLast()
+        XCTAssertEqual(rig.voice.said, [WavesLine.nothingToRead], "The next person hears nothing of it.")
+    }
+
     func testAnUnknownFormSaysNothing() async {
         let rig = rig()
         var other = push(); other["v"] = 2
@@ -223,6 +240,12 @@ final class SpokenAlertsTests: XCTestCase {
         rig.motion.answer = .driving // The sensor lags right after he parked; the alert he just heard proves the stop.
         await rig.alerts.readLast()
         XCTAssertEqual(rig.voice.said, ["Jane wrote: The gate is open.", "Please close it."])
+        rig.voice.said = []
+        rig.motion.answer = .still
+        rig.voice.duringSentence = { _ in rig.motion.answer = .driving }
+        await rig.alerts.readLast()
+        XCTAssertEqual(rig.voice.said, ["Jane wrote: The gate is open."], "He drives off while it is read out.")
+        rig.voice.duringSentence = nil
         rig.voice.said = []
         rig.bridge.applySpeed(12)
         await rig.alerts.readLast()

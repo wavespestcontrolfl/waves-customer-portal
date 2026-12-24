@@ -145,6 +145,8 @@ final class SpokenAlerts {
     private let calls = CXCallObserver()
     lazy var isOnCall: () -> Bool = { [calls] in calls.calls.contains { !$0.hasEnded } }
     private var queue: Task<Void, Never>?
+    // Grows at every sign-out. What was asked for before it neither starts nor goes on, also when somebody signs in again.
+    private var signOuts = 0
     // What pressing twice reads out. In memory only: it holds a customer's words.
     private var last: (item: SpokenMessage.Item, at: Date)?
 
@@ -169,6 +171,7 @@ final class SpokenAlerts {
 
     func signOut() {
         isSignedIn = false
+        signOuts += 1
         last = nil
         receipts = []
         store.removeObject(forKey: "spokenAlerts.heard")
@@ -183,16 +186,17 @@ final class SpokenAlerts {
     }
 
     private func inTurn(_ work: @escaping @MainActor () async -> Void) async {
-        let before = queue
+        let before = queue, asked = signOuts
         let mine = Task { @MainActor in
             await before?.value
-            await work()
+            if asked == signOuts { await work() }
         }
         queue = mine
         await mine.value
     }
 
     private func handle(_ message: SpokenMessage, appStarted: Bool, arrived: Date) async {
+        let asked = signOuts
         let new = message.items.filter { !heardToday.isSuperset(of: $0.ids) }
         var outcome = Outcome.repeat
         var startedAt: Date?
@@ -204,7 +208,7 @@ final class SpokenAlerts {
             outcome = heard.isEmpty ? result.stoppedBy : .spoken
             startedAt = heard.isEmpty ? nil : result.startedAt
             // Signed out in the middle of it: nothing is kept.
-            guard isSignedIn else { return }
+            guard asked == signOuts else { return }
             markHeard(heard.flatMap(\.ids))
             if let item = heard.last(where: { $0.more != nil }) ?? heard.last { last = (item, Date()) }
         }
@@ -226,11 +230,11 @@ final class SpokenAlerts {
     private func speak(_ sentences: [String], message: SpokenMessage, deadline: Date) async -> (said: Int, startedAt: Date?, stoppedBy: Outcome) {
         motion.start()
         defer { motion.stop() }
-        let motionBy = Date().addingTimeInterval(motionWithin)
+        let motionBy = Date().addingTimeInterval(motionWithin), asked = signOuts
         let engineOffAt = message.atStop ? message.engineOffAt : nil
         var reason = Outcome.expired
         var triedSound = false
-        while Date() < deadline {
+        while Date() < deadline, asked == signOuts {
             if isBusy { return (0, nil, .busy) }
             switch check(engineOffAt: engineOffAt) {
             case .driving: return (0, nil, .driving)
@@ -257,6 +261,7 @@ final class SpokenAlerts {
                     if startedAt == nil {
                         guard Date() < deadline else { refused = .expired; return false }
                     }
+                    guard asked == signOuts else { return false }
                     refused = stopReason(truckSaidParked: truckSaidParked)
                     if refused == nil, startedAt == nil { startedAt = Date() }
                     return refused == nil
@@ -289,18 +294,24 @@ final class SpokenAlerts {
     }
 
     private func sayLast() async {
-        guard isSignedIn, !isBusy, await mayReadLast() else { return }
-        let words = last.map { $0.item.more ?? $0.item.say } ?? WavesLine.nothingToRead
-        _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in stopReason(truckSaidParked: true) == nil }
-        if last != nil { last?.at = Date() }
-    }
-
-    private func mayReadLast() async -> Bool {
+        guard isSignedIn, !isBusy else { return }
         // The same trust, counted from the last words he heard.
-        let heardAt = last.map(\.at)
-        let trusted = ParkedCheck.isFresh(heardAt, maxAge: Self.pressTrust, now: Date())
+        let heardAt = last.map(\.at), asked = signOuts
+        var trusted: Bool { ParkedCheck.isFresh(heardAt, maxAge: Self.pressTrust, now: Date()) }
         motion.start()
         defer { motion.stop() }
+        guard await mayReadLast(trusted: trusted), asked == signOuts else { return }
+        let words = last.map { $0.item.more ?? $0.item.say } ?? WavesLine.nothingToRead
+        // The sensor can still report the drive that just ended. Once it has said anything else, driving means driving.
+        var lagging = true
+        _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
+            lagging = lagging && trusted && motion.latest.map { $0 == .driving } ?? true
+            return asked == signOuts && stopReason(truckSaidParked: lagging) == nil
+        }
+        if asked == signOuts { last?.at = Date() }
+    }
+
+    private func mayReadLast(trusted: Bool) async -> Bool {
         let motionBy = Date().addingTimeInterval(motionWithin)
         while true {
             switch check(engineOffAt: trusted ? Date() : nil) {
