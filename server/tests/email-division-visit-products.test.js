@@ -489,7 +489,7 @@ describe('treatmentTargets (area-intel treatment evidence)', () => {
 // Owner ruling 2026-09-29: getActivityRatingAverages excludes a legacy
 // NULL-flag first-visit 5 only from this exact instant onward — the
 // first-visit default rating's own ship time (owner ruling 2026-09-24,
-// server/services/pest-pressure/first-visit.js, #4741 / #4767). Pinned here
+// server/services/visit-history/performed-visits.js, #4741 / #4767). Pinned here
 // so an accidental edit to the exported constant is caught immediately,
 // without needing Postgres.
 describe('FIRST_VISIT_DEFAULT_SHIPPED_AT (owner ruling 2026-09-29)', () => {

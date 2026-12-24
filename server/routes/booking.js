@@ -1168,8 +1168,6 @@ router.get('/config', async (req, res, next) => {
       // Multi-service selector on /book — fail-closed dark-ship flag; the
       // server independently refuses composite service keys while off.
       multi_service: isEnabled('multiServiceBooking'),
-      // "Look for this van" scene on the confirmation step (GATE_VAN_SCENE).
-      van_scene: isEnabled('vanScene'),
       // "Can't find a time?" block + preferred day/time request form
       // (GATE_BOOK_PREFERRED_TIME) — fail-closed dark-ship flag; the POST
       // route also answers 404 while off.

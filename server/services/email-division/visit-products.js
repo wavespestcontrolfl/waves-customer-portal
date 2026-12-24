@@ -24,8 +24,8 @@
 const db = require('../../models/db');
 const { etDateString } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
-const { applyCustomerVisibleServiceRecordFilter } = require('../pest-pressure/history-filter');
-const { NON_PERFORMED_VISIT_OUTCOMES, applyPerformedVisitHistoryFilter } = require('../pest-pressure/first-visit');
+const { applyCustomerVisibleServiceRecordFilter } = require('../visit-history/history-filter');
+const { NON_PERFORMED_VISIT_OUTCOMES, applyPerformedVisitHistoryFilter } = require('../visit-history/performed-visits');
 // service-report/report-data loads this module back through its own tree (a require cycle). When report-data
 // loads first, as in the production boot, a destructure at load reads its exports before they exist: the four
 // helpers were undefined and readVisitSummary threw. So they are read at call time, never at load.
@@ -539,7 +539,7 @@ async function readVisitSummary(serviceRecordId, { conn = db } = {}) {
 }
 
 // The instant the first-visit default rating (owner ruling 2026-09-24)
-// shipped — server/services/pest-pressure/first-visit.js, #4741 / #4767. A
+// shipped — #4741 / #4767. A
 // legacy row (client_pest_rating_defaulted IS NULL — written before the
 // 2026-09-29 column existed) can only be the untouched default if it is
 // dated at or after this instant; before it, no default existed to confuse
@@ -551,19 +551,17 @@ const FIRST_VISIT_DEFAULT_SHIPPED_AT = '2026-09-24T10:21:12Z';
  * #2 are different cohorts and must never be averaged together), rounded
  * to one decimal. A (service_line, visit_number) cohort with fewer than 20
  * rated visits is omitted. Rows are restricted to the same completed /
- * customer-visible / performed-outcome predicate Pest Pressure's first-visit
- * history uses (server/services/pest-pressure/first-visit.js +
- * history-filter.js) — an incomplete, inspection-only, or customer-declined
+ * customer-visible / performed-outcome predicate the first-visit history
+ * uses (server/services/visit-history/) — an incomplete, inspection-only, or customer-declined
  * closeout can carry a selected rating but never represents a real
  * treatment outcome, and a report-suppressed row was never shown to this
  * customer either.
  *
  * Only OUR measured data counts: a technician-entered rating
  * (client_pest_rating_source = 'technician', written at closeout). A
- * customer-submitted rating (reports-public.js writes 'customer') is not,
- * and neither is a legacy row with no source — every canonical reader
- * (pest-pressure/components/client-rating.js, customer-view.js) treats a
- * missing source as the customer's. The min-20 cohort floor applies AFTER
+ * customer-submitted rating (source 'customer', older reports) is not,
+ * and neither is a legacy row with no source — a missing source reads as
+ * the customer's. The min-20 cohort floor applies AFTER
  * every filter below.
  *
  * Owner ruling 2026-09-29: the untouched first-visit default rating (owner
@@ -571,9 +569,7 @@ const FIRST_VISIT_DEFAULT_SHIPPED_AT = '2026-09-24T10:21:12Z';
  * technician rating at 5, and a tech who never touches it leaves it at 5)
  * must NOT count here — it never reflects the technician's own judgment. A
  * 5 the tech deliberately chose (including re-entering 5 on purpose) still
- * counts. This does not change the Pest Pressure engine, the report's pest
- * pressure score, or the recap — the 2026-09-24 ruling stands unchanged
- * there, and the recap already hides the default from the customer.
+ * counts. This does not change the recap, which already hides the default from the customer.
  * Enforcement is two-layered:
  *   1. client_pest_rating_defaulted = true (completion write, this ruling's
  *      column) is always excluded — the completion transaction itself

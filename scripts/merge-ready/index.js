@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const config = require('./config');
 const { decide } = require('./decide');
+const { byCodex, latest } = require('./review');
 
 const REPO = process.env.GITHUB_REPOSITORY || 'wavespestcontrolfl/waves-customer-portal';
 const AUTHOR = 'author{__typename login}';
@@ -21,6 +22,9 @@ const QUERY = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){re
   reviews(last:100){pageInfo{hasPreviousPage} nodes{submittedAt commit{oid} comments{totalCount} ${AUTHOR}}}
   reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path
     comments(first:1){nodes{createdAt body ${AUTHOR} originalCommit{oid}}}}}}}}`;
+const OPEN_QUERY = `query($owner:String!,$name:String!,$main:String!,$stamp:String!){repository(owner:$owner,name:$name){
+  pullRequests(states:OPEN,baseRefName:$main,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
+    headRefOid commits(last:1){nodes{commit{status{context(name:$stamp){state}}}}}}}}}`;
 
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 const api = (...args) => JSON.parse(run('gh', ['api', ...args]));
@@ -53,9 +57,16 @@ function openGit(pr) {
   return git;
 }
 
+/** When something last happened that starts this PR's own check (the triggers in merge-ready.yml). */
+function lastEvent(pr, runs) {
+  const comments = pr.comments.nodes.filter((c) => byCodex(c) || c.body.startsWith('/ready'));
+  return latest([...runs.map((r) => r.updated_at), ...comments.map((c) => c.lastEditedAt || c.createdAt)]);
+}
+
 function check(number, finished) {
   const pr = fetchPr(number);
-  return { pr, answer: decide({ pr, runs: fetchRuns(pr.headRefOid, finished), git: openGit(pr) }) };
+  const runs = fetchRuns(pr.headRefOid, finished);
+  return { pr, answer: { ...decide({ pr, runs, git: openGit(pr) }), lastEvent: lastEvent(pr, runs) } };
 }
 
 function post(sha, { state, description }) {
@@ -85,13 +96,54 @@ function answerFor(number, sha, eventRun) {
   }
 }
 
+function answerOn({ sha, numbers }, eventRun) {
+  const answers = numbers.map((n) => answerFor(n, sha, eventRun)).filter(Boolean);
+  // The status belongs to the commit, so when two PRs share one, a refusal of either holds both.
+  return answers.find((a) => a.state !== 'success') || answers[0];
+}
+
+/** Final commits of open PRs into main that have green tests and no green stamp yet. */
+function unstamped(main) {
+  const [owner, name] = REPO.split('/');
+  const runs = api(`repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&status=success&per_page=100`).workflow_runs;
+  const green = new Set(runs.map((r) => r.head_sha));
+  const pulls = api('graphql', '-f', `query=${OPEN_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `main=${main}`, '-f', `stamp=${config.statusContext}`)
+    .data.repository.pullRequests.nodes;
+  const waiting = pulls.filter((p) => green.has(p.headRefOid) && p.commits.nodes[0].commit.status?.context?.state !== 'SUCCESS');
+  return new Set(waiting.map((p) => p.headRefOid));
+}
+
+const BY_ANOTHER = " Stamped by another PR's check.";
+
+/** The newest stamp this PR's own check gave its commit. */
+const ownStamp = (sha) => api(`repos/${REPO}/commits/${sha}/statuses?per_page=100`)
+  .find((s) => s.context === config.statusContext && !s.description.endsWith(BY_ANOTHER));
+
+/**
+ * On a full night a PR's own check waits 45 minutes for a machine, while some PR's check runs every minute. So each
+ * check also stamps the other PRs that are ready, in place of a check that still waits. When that PR's own check has
+ * answered since the last event, its answer stands: it can know of a test run the list does not show yet. A "no" that
+ * comes in the same moment as this pass is put back.
+ */
+function stampOthers(event, ownSha) {
+  for (const sha of unstamped(event.repository.default_branch)) {
+    if (sha === ownSha) continue;
+    const answer = answerOn(subject({ ...event, workflow_run: { head_sha: sha } }));
+    if (answer?.state !== 'success') continue;
+    const before = ownStamp(sha);
+    if (before?.created_at >= answer.lastEvent) continue;
+    post(sha, { ...answer, description: answer.description + BY_ANOTHER });
+    const after = ownStamp(sha);
+    if (after && after.id !== before?.id && after.state !== 'success') post(sha, after);
+  }
+}
+
 function postAll() {
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const { sha, numbers } = subject(event);
-  const answers = numbers.map((n) => answerFor(n, sha, event.workflow_run)).filter(Boolean);
-  // The status belongs to the commit, so when two PRs share one, a refusal of either holds both.
-  const answer = answers.find((a) => a.state !== 'success') || answers[0];
-  if (answer) post(sha, answer);
+  const own = subject(event);
+  const answer = answerOn(own, event.workflow_run);
+  if (answer) post(own.sha, answer);
+  stampOthers(event, own.sha);
 }
 
 if (require.main === module) {

@@ -31,6 +31,19 @@ function walk(dir, out = []) {
 
 afterEach(cleanup);
 
+// A box's mic sits inside the box (owner 2026-12-24). AskBarTools and BoxWithTools put it there.
+const INSIDE_ITS_OWN_WAY = [
+  "components/schedule/NoTreatmentOption.jsx",
+  "components/tech/ProjectFindingFieldInput.jsx",
+];
+// Still beside the box. Take a screen off this list when its mic moves inside; never add one.
+const STILL_BESIDE = [
+  "components/dashboard/AiChartsPanel.jsx",
+  "components/tech/FastCompleteParts.jsx",
+  "components/tech/TechIntelligenceBar.jsx",
+  "pages/admin/email/MessageEditor.jsx",
+];
+
 describe("DictationButton data-own-mic coverage guard", () => {
   it("every non-test file importing default DictationButton marks its field with data-own-mic", () => {
     const missing = [];
@@ -42,6 +55,14 @@ describe("DictationButton data-own-mic coverage guard", () => {
       }
     }
     expect(missing).toEqual([]);
+  });
+
+  it("a new screen puts its mic inside the box", () => {
+    const beside = walk(SRC_ROOT).filter((file) => {
+      const src = fs.readFileSync(file, "utf8");
+      return src.includes("<DictationButton") && !/<(AskBarTools|BoxWithTools)\b/.test(src);
+    }).map((file) => path.relative(SRC_ROOT, file)).filter((file) => !INSIDE_ITS_OWN_WAY.includes(file));
+    expect(beside.sort()).toEqual(STILL_BESIDE);
   });
 
   it("TipSection OwnTipField opts out of FocusedBoxMic when its own mic is mounted", () => {

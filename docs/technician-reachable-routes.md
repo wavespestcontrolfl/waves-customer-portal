@@ -358,6 +358,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/dictation/availability` | tech-dictation |
 | POST | `/api/tech/dictation/outcome` | tech-dictation |
 | POST | `/api/tech/dictation/tidy` | tech-dictation |
+| POST | `/api/tech/dictation/when` | tech-dictation |
 | GET | `/api/tech/estimates` | tech-estimates |
 | POST | `/api/tech/estimates` | tech-estimates |
 | GET | `/api/tech/estimates/:id` | tech-estimates |
@@ -673,4 +674,5 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |
 | POST | `/api/knowledge/queries/:id/rate` | knowledge |
 | POST | `/api/knowledge/query` | knowledge |
+| GET | `/api/tech/walkup-estimates/discounts` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/pricing-config/:key` | tech-walkup-estimates |

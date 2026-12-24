@@ -57,7 +57,7 @@ function Breakdown({ title, rows, max, emptyText }) {
     <UiSurface as={Card} density="comfortable">
       <CardBody>
         <figure className="m-0">
-          <figcaption className="mb-4 text-14 font-medium text-ink-secondary">{title}</figcaption>
+          <figcaption className="mb-4 text-16 font-medium text-zinc-900">{title}</figcaption>
           {rows.length > 0 ? <DrawIn><BarRows rows={rows} max={max} /></DrawIn> : <div className="text-14 text-ink-secondary">{emptyText}</div>}
         </figure>
       </CardBody>

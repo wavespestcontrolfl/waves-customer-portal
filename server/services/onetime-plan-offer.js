@@ -62,7 +62,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { assertInternalEmailRecipient } = require('../utils/internal-email-recipients');
 const { REASONS: EMAIL_VERDICT } = require('./email-division/eligibility');
 const { CUSTOMER_STAGES, whereLiveCustomer } = require('./customer-stages');
-const { NON_PERFORMED_VISIT_OUTCOMES } = require('./pest-pressure/first-visit');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-history/performed-visits');
 const { planOfferOf, samePlanOffer } = require('./plan-offer-estimate');
 const { undeliveredSelfServeSql, isUndeliveredSelfServe } = require('./self-serve-estimates');
 const { planOfferCrossQueueGuard } = require('./followup-emails-auto');
@@ -231,7 +231,7 @@ function offerKey(jobId) {
 
 // The day the service of a visit was done: the service day of the visit's service record that says the service
 // was performed (status completed, and an outcome that is not one of the shared "nothing was performed" outcomes
-// of pest-pressure/first-visit.js: inspection only, declined by the customer, incomplete). The newest one, if a
+// of visit-history/performed-visits.js: inspection only, declined by the customer, incomplete). The newest one, if a
 // visit has two. The record must be of the visit's own customer, as in visit-completion-packets.js: a record of
 // another customer that names this visit proves nothing here. A visit with no such record has no day, so it is
 // never due: the offer says "that job is plan visit one", and only a record of the service proves there was one.

@@ -118,6 +118,20 @@ it("reports today's visits for the time clock, and never another day's", async (
   expect(onToday).not.toHaveBeenCalled();
 });
 
+it("keeps the owner's waiting decisions inside Show more, and reads them only once it is open", async () => {
+  const feed = adminFetch.getMockImplementation();
+  adminFetch.mockImplementation(async (url, ...rest) => (url === '/admin/needs-me/between-stops'
+    ? { items: [{ kind: 'text', id: 'd1', name: 'Robin T.', text: 'Friday at 1 works.' }], failed: [] } : feed(url, ...rest)));
+  const reads = () => adminFetch.mock.calls.filter(([url]) => url === '/admin/needs-me/between-stops');
+  renderPage({ role: 'admin' });
+  const hero = within(await screen.findByTestId('route-focus'));
+  expect(reads()).toHaveLength(0);
+  fireEvent.click(hero.getByRole('button', { name: 'Show more' }));
+  fireEvent.click(await hero.findByRole('button', { name: '1 thing needs you' }));
+  expect(within(await screen.findByRole('dialog', { name: 'Between stops' })).getByText('Robin T.')).toBeInTheDocument();
+  expect(reads()).toHaveLength(1);
+});
+
 describe('DispatchPageV2 RouteFocus integration', () => {
   it('renders RouteFocus on today board, wires mobile Close out, Message, and More without extra writes', async () => {
     renderPage({ role: 'technician', isMobile: true });
@@ -193,14 +207,15 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
 
 describe('Today on an office phone', () => {
-  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, its safety warning showing and its other notes one tap away', async (role) => {
+  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, its warning and notes one tap away', async (role) => {
     appointments = [LATER, NEXT];
     renderPage({ role });
     const hero = within(await screen.findByTestId('route-focus'));
     expect(hero.getByText('Jordan Brooks')).toBeVisible();
-    expect(hero.getByText('No spray near the pond.')).toBeVisible();
-    expect(hero.queryByText('Dog in backyard. Use the front door.')).toBeNull();
+    const notes = ['No spray near the pond.', 'Dog in backyard. Use the front door.'];
+    notes.forEach((text) => expect(hero.queryByText(text)).toBeNull());
     fireEvent.click(hero.getByRole('button', { name: 'Show more' }));
+    expect(hero.getByText('No spray near the pond.')).toBeVisible();
     expect(hero.getByText('Dog in backyard. Use the front door.')).toBeVisible();
     expect(Array.from(document.querySelectorAll('[data-place-id]'), (el) => el.dataset.placeId)).toEqual(['visit-2']);
     expect(statusWrites()).toEqual([]);

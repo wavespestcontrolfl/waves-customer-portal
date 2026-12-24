@@ -117,7 +117,7 @@ const KNOWN_PAGE_KEYS = new Set([
 
 // Deep path segments that are real route structure (the route table's
 // static subpages — customers/duplicates, customers/new,
-// settings/pest-pressure, estimates/:id/proposal, design-system/flags —
+// estimates/:id/proposal, design-system/flags —
 // plus the entity-subpage words retained from r3). ANY other segment after
 // the page segment collapses to ':id': a route-word-shaped name
 // ('/admin/settings/alice-smith') must not persist in the path column any
@@ -125,7 +125,7 @@ const KNOWN_PAGE_KEYS = new Set([
 // entity-route rule to every route).
 const KNOWN_SUBPAGE_WORDS = new Set([
   'new', 'import', 'map', 'directory', 'kanban', 'search', 'settings',
-  'duplicates', 'pest-pressure', 'proposal', 'flags',
+  'duplicates', 'proposal', 'flags',
   // /admin/today field workspace subpages (Codex #5573 r11).
   'tools', 'more', 'estimate', 'protocols', 'reference', 'documents', 'pay-growth', 'lawn-diagnostic', 'social-post',
 ]);
