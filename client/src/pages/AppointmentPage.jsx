@@ -307,7 +307,7 @@ const DAY_VISIT_STATE = { en_route: 'On the way', on_property: 'Here now', compl
 function dayVisitsHeading(visits, when) {
   if (when) return `Your visits ${when}`;
   if (visits.some((v) => v.thisVisit)) return 'Your visits that day';
-  const left = visits.filter((v) => v.state !== 'complete').length;
+  const left = visits.filter((v) => !['complete', 'past'].includes(v.state)).length;
   if (!left) return 'Your other visits that day';
   return left > 1 ? 'Your other visits are still on' : 'Your other visit is still on';
 }

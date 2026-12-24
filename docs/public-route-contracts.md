@@ -8869,7 +8869,7 @@ logged, never a 500).
 Under `GATE_DAY_REMINDER_FIRST_STOP` `GET /api/public/appointment/:token?day=<key>` also carries an additive top-level
 `dayVisits`, in every page state, until the day is over: one entry per live visit of the same customer that ET day, in order,
 with exactly `address` (street line), `service`, `arrivalWindow` (null when only the day is promised or no window is set), `dayOnly` (true: the window comes the day before; judged at the day's earliest visit, so one 24-hour text releases them all), `state` (`scheduled`,
-`en_route`, `on_property`, `complete`, from `customerTrackState`) and `thisVisit`; no ids, tokens, notes, access codes, city or
+`en_route`, `on_property`, `complete`, from `customerTrackState`; `past` when it is still open after its time) and `thisVisit`; no ids, tokens, notes, access codes, city or
 coordinates. `day` is an HMAC over this visit, the customer and the visit's date (`services/appointment-link.js`
 `dayListKeyValid`, `JWT_SECRET`); only the link in that day's one reminder text carries it, under its own short code
 (`appointment_day`), because the visit's token may have been given to a tenant or buyer who has since left the account. A

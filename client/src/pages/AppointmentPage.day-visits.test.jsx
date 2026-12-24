@@ -57,8 +57,8 @@ it('the first visit is cancelled: the page still lists the rest of the day', asy
   expect(screen.getByTestId('lawn-prep-card')).toBeInTheDocument();
 });
 
-it('the first visit is cancelled: a finished visit is not "still on"', async () => {
-  renderPage({ state: 'cancelled', dayVisits: VISITS.slice(2) });
+it.each(['complete', 'past'])('the first visit is cancelled: a visit that is %s is not "still on"', async (state) => {
+  renderPage({ state: 'cancelled', dayVisits: VISITS.slice(2).map((v) => ({ ...v, state })) });
   expect(await screen.findByRole('heading', { name: 'Your other visits that day' })).toBeInTheDocument();
   cleanup();
   renderPage({ state: 'cancelled', dayVisits: VISITS.slice(1) });

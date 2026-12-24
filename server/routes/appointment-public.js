@@ -756,9 +756,11 @@ function appointmentTimeFields(svc, visitInfo, dayOnly) {
 const DAY_VISIT_STATUS_STATE = { en_route: 'en_route', on_site: 'on_property' };
 
 // The tracker's own state first (the tracker page's resolver); the visit's status where the tracker has not moved.
+// `past`: still open, but its time is over (missed, or not closed out yet), as this page says of its own visit.
 function dayVisitState(v) {
   const tracked = customerTrackState(v);
-  return tracked && tracked !== 'scheduled' ? tracked : DAY_VISIT_STATUS_STATE[v.status] || 'scheduled';
+  if (tracked && tracked !== 'scheduled') return tracked;
+  return DAY_VISIT_STATUS_STATE[v.status] || (visitTimeElapsed(v) ? 'past' : 'scheduled');
 }
 
 // "Before your lawn visit" for a lawn visit later in the day: its own reminder, which carries this, was not sent.
@@ -782,9 +784,11 @@ async function dayVisitsField(svc, dayKey) {
   try {
     const listed = await require('../services/day-visits').listedDay(db, svc, apptDateStr(svc.scheduled_date), dayKey);
     if (!listed) return {};
-    // One 24-hour text stands for the day, so every window it held back is shown from the day's earliest visit on.
-    const earliest = listed.visits.map((v) => v.window_start).filter(Boolean).sort()[0];
-    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && earliest })));
+    // One 24-hour text stands for the day, so every window it held back is shown from the day's earliest visit on, this
+    // one included when it was cancelled since. This visit's own hour is judged as the rest of the page judges it: the
+    // confirm must prove the hour shown.
+    const earliest = [svc, ...listed.visits].map((v) => v.window_start).filter(Boolean).sort()[0];
+    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? svc.window_start : earliest) })));
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
         address: dayVisitAddress(v, listed.customer),

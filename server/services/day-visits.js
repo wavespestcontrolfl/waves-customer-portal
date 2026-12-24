@@ -26,7 +26,7 @@ async function loadDayVisits(conn, customerId, day) {
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
   const rows = await query.select('s.id', 's.customer_id', 's.property_id', 's.status', 's.track_state', 's.arrived_at',
-    's.payer_id', 's.service_type', 's.scheduled_date', 's.window_start', 's.source_action', 's.customer_confirmed',
+    's.payer_id', 's.service_type', 's.scheduled_date', 's.window_start', 's.window_end', 's.source_action', 's.customer_confirmed',
     's.service_address_line1', 's.service_address_line2', 's.service_address_city', 's.service_address_state',
     's.service_address_zip', 's.technician_id', 's.route_order', conn.raw("to_char(s.window_start, 'HH24:MI') as start"),
     'p.address_line1', 'p.address_line2');

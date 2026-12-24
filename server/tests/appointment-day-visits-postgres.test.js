@@ -181,6 +181,19 @@ postgres('the appointment page lists a customer\'s day', () => {
     } finally { await new Promise((done) => { server.close(done); }); }
   });
 
+  test('a visit still open after its time is past, and a missed lawn visit brings no prep card', async () => {
+    const c = await makeCustomer();
+    // A one-minute visit just after midnight: its two-hour window is over from 2:01 AM on.
+    const early = parseETDateTime(`${etDateString()}T02:05`) < new Date();
+    const today = { scheduled_date: etDateString(), window_end: '00:02' };
+    const [a, b] = [await visit(c, 1, '23:58', today), await visit(c, 0, '00:01', { ...today, service_type: 'Lawn Care' })];
+    if (!early) return;
+    const field = await dayVisitsField(a, await keyOf(a, etDateString()));
+    expect(field.dayVisits.map((v) => v.state)).toEqual(['past', 'scheduled']);
+    expect(field).not.toHaveProperty('lawnPrep');
+    expect(b.status).toBe('confirmed');
+  });
+
   test('one route: ties and visits with no window follow the route; two technicians: the window decides', async () => {
     const c = await makeCustomer(3);
     const techs = await mockPg('technicians').insert(['One', 'Two'].map((n) => ({ name: `Synthetic ${n}` }))).returning('id');
@@ -216,6 +229,10 @@ postgres('the appointment page lists a customer\'s day', () => {
     const near = await reminded(0, '00:15', TOMORROW);
     await reminded(1, '23:30', TOMORROW);
     expect(await shown(near, TOMORROW)).toEqual([[false, true], [false, true]]);
+    // The early visit is cancelled after its text: the window it released stays shown.
+    const key = await keyOf(near);
+    await mockPg('scheduled_services').where({ id: near.id }).update({ status: 'cancelled' });
+    expect((await list(near, key)).map((v) => [v.thisVisit, v.dayOnly])).toEqual([[false, false]]);
     const far = await reminded(0, '08:00', dayPlus(4));
     await reminded(1, '14:00', dayPlus(4));
     expect(await shown(far, dayPlus(4))).toEqual([[true, false], [true, false]]);
