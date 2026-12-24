@@ -1191,6 +1191,14 @@
     "approval": null,
     "scope": "scoped"
   },
+  "explain_switch": {
+    "module": "switch-tools.js",
+    "domain": "ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
   "get_scheduled_job_health": {
     "module": "job-health-tools.js",
     "domain": "job-health",
@@ -2338,6 +2346,22 @@
   "schedule_sms": {
     "module": "schedule-sms-tools.js",
     "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "mark_en_route": {
+    "module": "en-route-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "split_visit": {
+    "module": "split-visit-tools.js",
+    "domain": "schedule",
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",

@@ -21,7 +21,7 @@ export function amountInTank(perGallon, gallons) {
   const steps = amount >= 1 ? 20 : 48;
   return Math.floor(amount * steps + 1e-9) / steps;
 }
-const amountFor = (perGallon, gallons) => tankFills(gallons).reduce((sum, fill) => sum + amountInTank(perGallon, fill), 0);
+export const amountFor = (perGallon, gallons) => tankFills(gallons).reduce((sum, fill) => sum + amountInTank(perGallon, fill), 0);
 
 /** The gallons in each tank, and each product's total for the visit in fl oz. `band`: the sprayer's tested output and mix. */
 export function pestTanks(feet, band = null) {

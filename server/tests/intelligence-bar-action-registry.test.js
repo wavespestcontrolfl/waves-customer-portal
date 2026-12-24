@@ -365,7 +365,7 @@ const SCOPE_SNAPSHOT = {
     // Provider and operations text that can echo customer identifiers (the
     // route's PII list): alert bodies, error text, log lines, targeting
     // predicates, trip traces, redacted call quotes still keyed by call id.
-    'get_growthbook_experiments', 'get_growthbook_features', 'get_managed_agent_runs', 'get_railway_logs', 'get_scheduled_job_health',
+    'explain_switch', 'get_growthbook_experiments', 'get_growthbook_features', 'get_managed_agent_runs', 'get_railway_logs', 'get_scheduled_job_health',
     'get_sentry_issue_detail', 'get_sentry_new_issues', 'get_sentry_top_issues', 'get_truck_trips', 'get_twilio_alerts', 'search_call_research',
     // list_gap_reports' free-text summary/attempted fields are cleaned but not
     // customer-proven — a gap report can still carry an operator's phrasing.
@@ -469,6 +469,10 @@ const SCOPE_SNAPSHOT = {
     'update_customer_irrigation',
     // schedule_sms carries customer_id: the queued text is that customer's own.
     'schedule_sms',
+    // mark_en_route carries appointment_id: the visit is that customer's own.
+    'mark_en_route',
+    // split_visit carries appointment_id: the visit is that customer's own.
+    'split_visit',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).
     'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft',
     // resolve_dispatch_alert carries alert_id or job_id: inside a customer-specific task validateRecordTarget binds it to the alert's own visit (alertVisitBinding), so only that customer's alert passes.

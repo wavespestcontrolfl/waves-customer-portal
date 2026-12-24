@@ -2381,15 +2381,15 @@ describe('rain-out service', () => {
     test('sanitizer: mirrors the outbound sms-guard so the note fails BEFORE the move, not the send after', () => {
       // sms-guard.js rejects assembled bodies containing these \u2014 a note
       // that trips it would strand a committed move with no SMS (codex r2 P2).
-      expect(sanitize()('Gate code 1970 still works')).toEqual({ error: 'note_guard_blocked', guardReason: 'broken-render:1970' });
+      expect(sanitize()('back on Invalid Date')).toEqual({ error: 'note_guard_blocked', guardReason: 'broken-render:Invalid Date' });
       expect(sanitize()('{gate_code} is 4482')).toEqual({ error: 'note_guard_blocked', guardReason: 'unsubstituted-variable:{gate_code}' });
       expect(sanitize()('the code is null for now')).toEqual({ error: 'note_guard_blocked', guardReason: 'broken-render:null' });
       // Words merely CONTAINING guard tokens pass, same as the guard itself.
       expect(sanitize()('we will annull nothing, promise')).toEqual({ note: 'we will annull nothing, promise' });
+      expect(sanitize()('Gate code 1970 still works')).toEqual({ note: 'Gate code 1970 still works' });
       // The check runs on the GSM-NORMALIZED note — the send path deletes
-      // zero-width chars before ITS guard, so "19​70" fuses into
-      // "1970" after a raw-text check would have passed (codex r4 P2).
-      expect(sanitize()('code 19\u200B70 works')).toEqual({ error: 'note_guard_blocked', guardReason: 'broken-render:1970' });
+      // zero-width chars before ITS guard, so "un⁠defined" fuses into
+      // "undefined" after a raw-text check would have passed (codex r4 P2).
       expect(sanitize()('value un\u2060defined here')).toEqual({ error: 'note_guard_blocked', guardReason: 'broken-render:undefined' });
     });
 
@@ -5030,11 +5030,11 @@ describe('rain-out service', () => {
     });
 
     test('commit: template-static send blockers (guard markers) reject the move BEFORE it commits', async () => {
-      // A broken-render marker like '1970' in the
+      // A broken-render marker like 'Invalid Date' in the
       // TEMPLATE's static text passes every note guard, renders truthy,
       // and would strand a committed move when the send layer blocks it.
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
-      for (const staticTail of [' Since 1970.']) {
+      for (const staticTail of [' Since Invalid Date.']) {
         renderSmsTemplate.mockImplementationOnce(async (key, vars) => (
           `Hi Pat - ${vars.custom_message}\n\nWe've moved your ${vars.service_type} to ${vars.new_option}.${vars.link_clause}${staticTail}`
         ));
