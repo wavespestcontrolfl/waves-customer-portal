@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render, renderHook, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearStaffDeviceData } from "../lib/adminAuth";
 import {
-  forgetPhoneLists, PhoneListPreview, switchPhoneTab, usePhoneListPosition, usePhoneListReturn, useRecentDays,
+  forgetPhoneLists, HoldUntilFresh, switchPhoneTab, usePhoneListPosition, usePhoneListReturn,
 } from "./usePhoneListReturn";
 
 const user = { id: "staff-one", role: "admin" };
@@ -13,8 +13,7 @@ const options = { date: "2026-12-18", viewMode: "day" };
 let main;
 function row(id, top) {
   const node = document.createElement("div");
-  Object.assign(node.dataset, { placeId: id, placeName: "Sample " + id, placeDetail: "9 AM" });
-  node.textContent = "Private note and address";
+  node.dataset.placeId = id;
   node.getBoundingClientRect = () => ({ top, bottom: top + 100 });
   main.appendChild(node);
 }
@@ -45,16 +44,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("shows only read-only row labels while waiting, then restores the same stop once after an insertion", () => {
+it("restores the same stop once after an insertion", () => {
   save();
   const place = read();
   expect(place.options).toEqual(options);
   expect(place.rows.map(({ id }) => id)).toEqual(["a", "b"]);
-  const { container } = render(<PhoneListPreview place={place}><button>Move visit</button></PhoneListPreview>);
-  expect(screen.getByRole("status").textContent).toContain("Dec 18");
-  expect(container.textContent).toContain("Sample a");
-  expect(container.textContent).not.toMatch(/Private|hidden/);
-  expect(container.querySelector("button,a,input")).toBeNull();
   main.replaceChildren();
   main.scrollTop = 0;
   row("added", 100);
@@ -108,18 +102,27 @@ it("retapping the tab scrolls to the top without saving a position", () => {
   expect(read()).toBeNull();
 });
 
-it("previews only the selected recent day for this staff session", () => {
-  const labels = vi.fn(() => [{ id: "visit", name: "Example", detail: "9 AM" }]);
-  const { result, rerender } = renderHook(({ date, ready, context }) => useRecentDays({ outlet: context, date, ready, getRows: labels }),
-    { initialProps: { date: options.date, ready: true, context: outlet } });
-  rerender({ date: "2026-12-19", ready: false, context: outlet });
-  expect(result.current).toBeNull();
-  rerender({ date: options.date, ready: false, context: outlet });
-  expect(result.current.rows[0].name).toBe("Example");
-  rerender({ date: options.date, ready: false, context: { ...outlet, user: { ...user, id: "another" } } });
-  expect(result.current).toBeNull();
-  clearStaffDeviceData();
-  rerender({ date: options.date, ready: false, context: outlet });
-  expect(result.current).toBeNull();
-  expect(labels).toHaveBeenCalledTimes(1);
+it("shows the last list with every button and link locked, then unlocks the same rows", () => {
+  const tapped = vi.fn();
+  const list = (held) => <>
+    <span id="admin-mobile-title-status" role="status" />
+    <HoldUntilFresh held={held}>
+      <div onClick={tapped}>Sample visit</div>
+      <button type="button" onClick={tapped}>Move visit</button>
+      <a href="#map" onClick={tapped}>Go</a>
+    </HoldUntilFresh>
+  </>;
+  const { rerender } = render(list(false));
+  const row = screen.getByText("Sample visit");
+  rerender(list(true));
+  expect(screen.getByRole("status").textContent).toBe("Updating…");
+  expect(screen.getByRole("button", { name: "Move visit" }).matches(":disabled")).toBe(true);
+  for (const name of ["Sample visit", "Move visit", "Go"]) fireEvent.click(screen.getByText(name));
+  expect(fireEvent.click(screen.getByText("Go"))).toBe(false);
+  expect(tapped).not.toHaveBeenCalled();
+  rerender(list(false));
+  expect(screen.getByText("Sample visit")).toBe(row);
+  expect(screen.getByRole("status").textContent).toBe("");
+  fireEvent.click(screen.getByText("Move visit"));
+  expect(tapped).toHaveBeenCalledTimes(1);
 });

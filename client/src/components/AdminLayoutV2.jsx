@@ -121,7 +121,7 @@ function MobileTabLinks({ location, navigate, unreadConversations }) {
       "aria-current": active ? "page" : undefined,
     };
     const { path } = item;
-    const targetPath = role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
+    const targetPath = item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
     const warmTab = () => preloadAdminRouteOnIntent(targetPath);
     return (
       <Link
@@ -206,6 +206,7 @@ function MobilePageTitle({ title }) {
   return <>
     <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
       {title ? <span className="admin-mobile-title">{title}</span> : null}
+      <span id="admin-mobile-title-status" aria-live="polite" className="ml-1 truncate text-14 text-ink-secondary" />
     </div>
   </>;
 }
@@ -234,13 +235,13 @@ function CodesButton({ user, sidebar = false }) {
 function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
   const location = useLocation();
   const navigation = useNavigationType();
-  const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
+  const phoneLists = Boolean(isMobile && user?.id);
   const returnTab = navigation === "PUSH" ? location.state?.returnTab : null;
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
       <OfficeButtonSlot user={user} pathname={location.pathname} />
-      <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
+      <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists && user.role === "admin" ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );

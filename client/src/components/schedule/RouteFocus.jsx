@@ -18,6 +18,7 @@ import VisitNotes, { visitNoteRows } from './VisitNotes';
 import { customerMessageHref } from './customerMessageHref';
 import { canMarkEnRoute } from './visitActions';
 import { NOT_OCCUPYING } from './openHours';
+import { HoldUntilFresh } from '../../hooks/usePhoneListReturn';
 import './RouteFocus.css';
 
 const KNOWN_ROLES = new Set(['admin', 'technician']);
@@ -399,12 +400,12 @@ export function PendingDayControls({ date, onToday }) {
   );
 }
 
-export default function RouteFocus({ children, focus = undefined, ...props }) {
+export default function RouteFocus({ children, focus = undefined, held = false, ...props }) {
   const shown = focus === undefined ? selectRouteFocus(props) : focus;
   if (!shown) return children ?? null;
   return <>
-    <VisitCard {...props} focus={shown} />
+    <HoldUntilFresh held={held} noted><VisitCard {...props} focus={shown} /></HoldUntilFresh>
     {children}
-    {props.isMobile && children && <PendingCloseouts {...props} focus={shown} />}
+    {props.isMobile && children && <HoldUntilFresh held={held} noted><PendingCloseouts {...props} focus={shown} /></HoldUntilFresh>}
   </>;
 }

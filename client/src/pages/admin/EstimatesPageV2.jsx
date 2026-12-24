@@ -41,6 +41,8 @@ import {
   detectCompetitor,
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
+import { HoldUntilFresh, useKeepLastList } from "../../hooks/usePhoneListReturn";
+import { readLastList } from "../../lib/adminReadCache";
 import RowActionsMenu from "../../components/admin/RowActionsMenu";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
@@ -3853,6 +3855,23 @@ function QuoteTotals({ listRows, filter, setFilter, setDate, setPage }) {
   );
 }
 
+// Opening Quotes shows Leads, so the page's reader for its first list is the Leads one.
+export { warmTab } from "./LeadsTabs";
+
+const OPEN_ESTIMATES = "estimates:open";
+
+// The open estimates as last seen, held until the server first answers.
+function useLastEstimates(selectedQuote, filter, loading) {
+  const [last] = useState(() => (selectedQuote ? null : readLastList(OPEN_ESTIMATES)));
+  const [estimates, setEstimates] = useState(last || []);
+  // What the server last sent: "archived" rows, "open" ones plus archived wins (which only Won
+  // shows, as on desktop), or null before its first answer.
+  const [loadedKind, setLoadedKind] = useState(null);
+  useKeepLastList(OPEN_ESTIMATES, estimates, loadedKind === "open" && !selectedQuote);
+  const held = Boolean(last && !loadedKind && filter !== "archived");
+  return { estimates, setEstimates, loadedKind, setLoadedKind, held, blank: loading && !held };
+}
+
 function EstimatesMobileListView({
   selectedQuote,
   deepLinkEstimateId = null,
@@ -3862,14 +3881,14 @@ function EstimatesMobileListView({
   const [reasonTarget, setReasonTarget] = useState(null);
   const [declineTarget, setDeclineTarget] = useState(null);
   const [followUpTarget, setFollowUpTarget] = useState(null);
-  const [estimates, setEstimates] = useState([]);
   const [estimatesTruncated, setEstimatesTruncated] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [search, setSearch] = useState("");
   const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter(selectedQuote);
+  const [loading, setLoading] = useState(true);
+  const { estimates, setEstimates, loadedKind, setLoadedKind, held, blank } = useLastEstimates(selectedQuote, filter, loading);
   const [dateFilter, setDateFilter] = useState("all");
   const [customerPanelId, setCustomerPanelId] = useState(null);
   const [auditTarget, setAuditTarget] = useState(null);
@@ -3885,8 +3904,6 @@ function EstimatesMobileListView({
   const activeFilterRef = useRef(filter);
   activeFilterRef.current = filter;
   const estimatesRequestRef = useRef(0);
-  // The list holds the archived rows, or the open ones plus archived wins (which only Won shows, as on desktop).
-  const rowsArchivedRef = useRef(false);
   const refreshEstimates = useCallback(() => {
     const requestId = ++estimatesRequestRef.current;
     const loadFilter = activeFilterRef.current;
@@ -3895,7 +3912,7 @@ function EstimatesMobileListView({
     (ownRead ? fetchEstimatePipelineRows(loadFilter, selectedQuote) : fetchEstimateAnalyticsRows())
       .then(({ rows, truncated }) => {
         if (requestId === estimatesRequestRef.current) {
-          rowsArchivedRef.current = loadFilter === "archived";
+          setLoadedKind(loadFilter === "archived" ? "archived" : "open");
           setEstimates(rows);
           setEstimatesTruncated(!!truncated);
         }
@@ -4085,7 +4102,7 @@ function EstimatesMobileListView({
     tableControlsEnabled,
     callOutcomes,
   ]);
-  const filterOptions = useMemo(() => listOptions(estimates, rowsArchivedRef.current), [estimates]);
+  const filterOptions = useMemo(() => listOptions(estimates, loadedKind === "archived"), [estimates, loadedKind]);
 
   // Flat list across all days — mirrors CustomersPageV2 directory layout.
   const flat = useMemo(() => groups.flatMap(([, items]) => items), [groups]);
@@ -4232,7 +4249,7 @@ function EstimatesMobileListView({
       <DraftsTriageBanner filter={filter} rows={flat} />
       </div>
       {/* List */}
-      {loading ? (
+      {blank ? (
         <div className="p-10 text-center text-ui-body text-ink-secondary">
           Loading estimates…
         </div>
@@ -4244,7 +4261,7 @@ function EstimatesMobileListView({
           </CardBody>{" "}
         </Card>
       ) : (
-        <div className="flex flex-col gap-2">
+        <HoldUntilFresh held={held}><div className="flex flex-col gap-2">
           {paging.displayedRows.map((e) => (
             <MobileEstimateRow
               key={e.id}
@@ -4281,7 +4298,7 @@ function EstimatesMobileListView({
               approvalFilter={filter}
             />
           ))}
-        </div>
+        </div></HoldUntilFresh>
       )}
 
       <EstimateTablePagination

@@ -105,6 +105,8 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 .admin-shell-v2 .admin-mobile-title {
   min-width: 0;
+  flex-shrink: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -117,6 +119,9 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   .admin-shell-v2 .admin-mobile-topbar > img { display: none; }
 
 }
+/* The last list while its fresh rows load: actions dim, words stay readable. */
+.admin-shell-v2 [data-held] :is(a.ui-control, summary) { opacity: 0.5; }
+.admin-shell-v2 [data-held] .lead-queue-record button.ui-control[aria-expanded] { opacity: 1; }
 .admin-shell-v2 .admin-mobile-topbar-action { color: var(--waves-navy); border-radius: 10px; }
 .admin-shell-v2 .admin-mobile-topbar-action:hover { background-color: var(--surface-hover); }
 

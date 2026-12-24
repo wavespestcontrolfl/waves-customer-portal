@@ -48,10 +48,10 @@ export function SmsWaitBadge({ waitLabel }) {
 
 // "All" shows the texts that wait for a reply first, under their own heading.
 // staffWaiting: technicians already listed above these rows, under a "Needs reply" heading that counts both.
-export function SmsThreadSectionHeader({ waiting, index, staffWaiting = 0 }) {
+export function SmsThreadSectionHeader({ waiting, index, staffWaiting = 0, updating = false }) {
   if (!(waiting + staffWaiting) || (index !== 0 && index !== waiting)) return null;
   if (staffWaiting && index !== waiting) return null;
-  return <div className="staff-inbox-heading">{index < waiting ? `Needs reply (${waiting})` : "Earlier and handled"}</div>;
+  return <div className="staff-inbox-heading">{index < waiting ? `Needs reply (${waiting})` : "Earlier and handled"}{updating && index === 0 && " · Updating…"}</div>;
 }
 
 // The piles of the text list. The Log of single texts is for the desktop.
