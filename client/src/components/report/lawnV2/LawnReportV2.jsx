@@ -722,7 +722,7 @@ export function LawnInsightCards({ insights = [], intro = null, lead = null }) {
   );
 }
 
-function InsightLine({ label, value, strong, size = 14.5 }) {
+export function InsightLine({ label, value, strong, size = 14.5 }) {
   return (
     <div style={{ fontSize: size, lineHeight: 1.5, color: strong ? TEXT : BODY }}>
       <span style={{ fontWeight: 700, color: COLORS.glassNavy }}>{label}: </span>
@@ -867,7 +867,7 @@ const PLAN_CREDIT_COPY = {
   hold: 'Today’s treatment comes first — follow the after-visit watering note below. Beyond that one watering-in, this week’s plan stands: no extra runs.',
 };
 
-function WeekPlanCallout({ weekPlan, aftercare }) {
+export function WeekPlanCallout({ weekPlan, aftercare }) {
   if (!weekPlan?.title) return null;
   const care = aftercare || {};
   const verdict = aftercareVerdict(care);
@@ -951,17 +951,17 @@ function scheduleCtaHref(water, href) {
   return water.scheduleKind && href === IRRIGATION_SETUP_HREF ? IRRIGATION_SECTION_HREF : href;
 }
 
-function WaterScheduleCta({ water, irrOnFile, href }) {
+export function WaterScheduleCta({ water, irrOnFile, href = IRRIGATION_SETUP_HREF, body = null }) {
   if (irrOnFile || !href) return null;
   const inches = water.scheduleKind === 'runtime_only';
   return (
     <div className="lawn-water-cta" style={{ marginTop: 14, padding: '13px 15px', background: COLORS.sand, border: `1px solid ${BORDER}`, borderRadius: 12 }}>
       <div style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14.5, color: TEXT }}>{inches ? POLISH_COPY.ctaTitle : 'Get a water reading built for your lawn'}</div>
       {/* Running prose is 16px (customer-surface policy); state C keeps today's 14px paragraph byte for byte. */}
-      <div style={{ fontSize: inches ? 16 : 14, color: BODY, lineHeight: 1.5, margin: '4px 0 11px' }}>
+      <div style={{ fontSize: inches || body ? 16 : 14, color: BODY, lineHeight: 1.5, margin: '4px 0 11px' }}>
         {inches
           ? scheduleCtaBody(water)
-          : 'We’re estimating right now because we don’t have your watering schedule yet. Add it once and every report is tailored to exactly what your lawn gets.'}
+          : body || 'We’re estimating right now because we don’t have your watering schedule yet. Add it once and every report is tailored to exactly what your lawn gets.'}
       </div>
       <a
         data-glass-accent=""
@@ -981,14 +981,14 @@ function WaterScheduleCta({ water, irrOnFile, href }) {
 
 // GATE_LAWN_WATER_RAIN: once, in a rain-covered week, for a property whose rain sensor field is not true. The server
 // sets water.rainSensorLine; the sentence is fixed (shared/lawn-water-rain-copy.json) and prints on the card only.
-function WaterRainSensorLine({ water }) {
+export function WaterRainSensorLine({ water }) {
   if (!rainSensorLineOnCard(water)) return null;
   return <p data-testid="lawn-water-rain-sensor" style={{ margin: '10px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{RAIN_COPY.sensorLine}</p>;
 }
 
 // GATE_LAWN_REPORT_POLISH: the longer-cycles advice, one fixed sentence, once, only when the server sets
 // water.longerCycles (3 or more watering days on file, no banner / weekly plan / after-visit watering note, no new sod).
-function LongerCyclesLine({ water }) {
+export function LongerCyclesLine({ water }) {
   if (water.longerCycles !== true) return null;
   return <div data-testid="lawn-water-longer-cycles" style={{ marginTop: 12, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{POLISH_COPY.longerCyclesLine}</div>;
 }
@@ -996,7 +996,7 @@ function LongerCyclesLine({ water }) {
 // Whether the card prints the server's explanation. A weekly plan on the card is the sole watering instruction; with no
 // schedule on file the irrigation-flavored prose is withheld alongside the "Not on file" row. The rain card's sentences
 // (water.rainCard, GATE_LAWN_WATER_RAIN) are about the week's rain and stand without a schedule.
-function explanationPrinted(water, irrOnFile) {
+export function explanationPrinted(water, irrOnFile) {
   if (!water.explanation || weekPlanOnCard(water)) return false;
   return water.rainCard === true || irrOnFile || !/irrigat|schedul|sprinkler|total|combined/i.test(water.explanation);
 }
@@ -1018,6 +1018,57 @@ function useChartPrintState() {
   return { print, instant: print || browserPrint };
 }
 
+// The week's readings: rain, irrigation (or "Not on file"), total and the target range. `note` is the line under them.
+export function WaterFacts({ water, note = null }) {
+  const known = (v) => v != null && v !== '' && Number.isFinite(Number(v));
+  const hasRain = known(water.rainInches);
+  const hasIrr = known(water.irrigationInches);
+  const target = Number(water.targetInches);
+  // "Not on file" keys off the schedule alone: a no-schedule payload can carry irrigationInches null or 0 (codex P2 r24).
+  const irrOnFile = water.scheduleOnFile !== false;
+  const total = known(water.totalInches) ? Number(water.totalInches) : (Number(water.rainInches) || 0) + (Number(water.irrigationInches) || 0);
+  const rows = [
+    hasRain ? ['Rain', inchLabel(Number(water.rainInches))] : null,
+    hasIrr && irrOnFile ? ['Irrigation', inchLabel(Number(water.irrigationInches))] : null,
+    irrOnFile ? null : ['On file'],
+    // A Total needs a server total or known rain, and an accounted-for irrigation side (codex P2 r7, r9).
+    (known(water.totalInches) || hasRain) && irrOnFile ? ['Total', inchLabel(total)] : null,
+    known(water.targetInches) ? ['Target range', `~${inchLabel(Math.max(0, target - 0.25))}–${inchLabel(target + 0.25)}/wk`] : null,
+  ].filter(Boolean);
+  return (
+    <div className="lawn-fact-list lawn-water-facts" role="group" aria-label="Weekly water readings" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, fontSize: 14, color: BODY, marginBottom: 16 }}>
+      {rows.map(([label, value]) => (value
+        ? <div className="lawn-fact" key={label}><span style={{ color: MUTED }}>{label}</span><strong style={{ color: TEXT }}>{value}</strong></div>
+        : <IrrigationOnFileRow key={label} water={water} />))}
+      {/* GATE_LAWN_REPORT_COPY_FIXES: one fixed sentence from the server naming where the target came from. */}
+      {known(water.targetInches) && typeof note === 'string' && note.trim() ? (
+        <span data-testid="lawn-water-target-note" style={{ gridColumn: '1 / -1', color: MUTED, fontSize: 14, lineHeight: 1.45 }}>{note}</span>
+      ) : null}
+      <WaterBasisNote water={water} />
+    </div>
+  );
+}
+
+// The saved sprinkler settings belong to an old address, so they are not counted.
+export function ScheduleUnconfirmedNote({ water }) {
+  if (!water.scheduleUnconfirmed) return null;
+  return (
+    <p data-testid="lawn-schedule-unconfirmed" style={{ margin: '10px 0 0', fontSize: 14, color: MUTED, lineHeight: 1.5 }}>
+      Your address changed after your sprinkler settings were saved, so they aren’t counted here. Re-enter your zone minutes, watering days and head type (and your weekly inches, if you use them) under Irrigation in your portal to bring your irrigation figure back.
+    </p>
+  );
+}
+
+// Amount-adequate but a localized dry/uneven area: coverage, not "water more".
+export function CoverageWatchNote({ water }) {
+  if (!water.coverageWatch) return null;
+  return (
+    <div className="lawn-callout-watch" style={{ marginTop: 10, padding: '9px 12px', background: COLORS.sand, border: `1px solid ${COLORS.glassNavy}`, borderRadius: 8, fontSize: 14, color: BODY, lineHeight: 1.5 }}>
+      <strong style={{ color: TEXT }}>Coverage watch:</strong> total weekly water looks adequate, but a few areas may not be getting even coverage — worth checking that your sprinklers reach those spots rather than watering the whole lawn more.
+    </div>
+  );
+}
+
 // ── 3. Water This Week (stacked bar vs target band) ──────────────────────────────
 function CareContainer({ embedded, children }) {
   return embedded ? <div className="lawn-weekly-care-row">{children}</div> : <Card>{children}</Card>;
@@ -1029,7 +1080,7 @@ export function hasWaterIntakeContent(water) {
   return known(water.rainInches) || known(water.irrigationInches) || water.scheduleOnFile === false;
 }
 
-export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false, embedded }) {
+export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false }) {
   const [barRef, mounted] = useInViewOnce(0.25);
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
@@ -1093,25 +1144,9 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
   const afterNote = Boolean(aftercare && aftercare.watering);
 
   return (
-    <CareContainer embedded={embedded}>
+    <Card>
       <CardTitle>Water This Week</CardTitle>
-      <div className="lawn-fact-list lawn-water-facts" role="group" aria-label="Weekly water readings" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, fontSize: 14, color: BODY, marginBottom: 16 }}>
-        {hasRain ? <div className="lawn-fact"><span style={{ color: MUTED }}>Rain</span><strong style={{ color: TEXT }}>{inchLabel(rain)}</strong></div> : null}
-        {hasIrr && irrOnFile ? <div className="lawn-fact"><span style={{ color: MUTED }}>Irrigation</span><strong style={{ color: TEXT }}>{inchLabel(irrigation)}</strong></div> : null}
-        {/* "Not on file" keys off !irrOnFile alone — the no-schedule payload
-            can carry irrigationInches: null, and gating on a finite amount
-            hid the promised row exactly when the schedule was missing
-            (codex P2 r24). */}
-        {!irrOnFile ? <IrrigationOnFileRow water={water} /> : null}
-        {hasTotal ? <div className="lawn-fact"><span style={{ color: MUTED }}>Total</span><strong style={{ color: TEXT }}>{inchLabel(total)}</strong></div> : null}
-        {hasTarget ? <div className="lawn-fact"><span style={{ color: MUTED }}>Target range</span><strong style={{ color: TEXT }}>~{inchLabel(Math.max(0, target - 0.25))}–{inchLabel(target + 0.25)}/wk</strong></div> : null}
-        {/* GATE_LAWN_REPORT_COPY_FIXES: one fixed sentence from the server naming where the
-            target came from. Absent key (gate off, or a target with no honest source) prints nothing. */}
-        {hasTarget && typeof water.targetNote === 'string' && water.targetNote.trim() ? (
-          <span data-testid="lawn-water-target-note" style={{ gridColumn: '1 / -1', color: MUTED, fontSize: 14, lineHeight: 1.45 }}>{water.targetNote}</span>
-        ) : null}
-        <WaterBasisNote water={water} />
-      </div>
+      <WaterFacts water={water} note={water.targetNote} />
       {/* Stacked bar with a target marker — segments grow on mount. Skipped
           entirely when nothing is measurable (all-missing payload kept alive
           for the CTA). */}
@@ -1152,11 +1187,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
         <p style={{ margin: '12px 0 0', fontSize: explanationSize(water), color: BODY, lineHeight: 1.55 }}>{water.explanation}</p>
       ) : null}
       <WaterRainSensorLine water={water} />
-      {water.scheduleUnconfirmed ? (
-        <p data-testid="lawn-schedule-unconfirmed" style={{ margin: '10px 0 0', fontSize: 14, color: MUTED, lineHeight: 1.5 }}>
-          Your address changed after your sprinkler settings were saved, so they aren’t counted here. Re-enter your zone minutes, watering days and head type (and your weekly inches, if you use them) under Irrigation in your portal to bring your irrigation figure back.
-        </p>
-      ) : null}
+      <ScheduleUnconfirmedNote water={water} />
       {/* This week's watering plan (server-gated): the same decision the Monday
           email sent, so the card and the inbox never disagree. */}
       {/* Treatment aftercare outranks the weekly plan (lawn-diagnostic-plan:
@@ -1188,12 +1219,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
           ) : null}
         </details>
       ) : null}
-      {/* Amount-adequate but a localized dry/uneven area → coverage, not "water more". */}
-      {(!lead || !coverageCardShown) && water.coverageWatch ? (
-        <div className="lawn-callout-watch" style={{ marginTop: 10, padding: '9px 12px', background: COLORS.sand, border: `1px solid ${COLORS.glassNavy}`, borderRadius: 8, fontSize: 14, color: BODY, lineHeight: 1.5 }}>
-          <strong style={{ color: TEXT }}>Coverage watch:</strong> total weekly water looks adequate, but a few areas may not be getting even coverage — worth checking that your sprinklers reach those spots rather than watering the whole lawn more.
-        </div>
-      ) : null}
+      {!lead || !coverageCardShown ? <CoverageWatchNote water={water} /> : null}
       {/* Watering after today, from the product label (or a safe default). */}
       {!lead && afterNote ? (
         <div className="lawn-callout-after" style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${BORDER}`, fontSize: 14.5, color: BODY, lineHeight: 1.5 }}>
@@ -1212,7 +1238,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
           watering schedule yet" (codex P2 r4). */}
       <LongerCyclesLine water={water} />
       <WaterScheduleCta water={water} irrOnFile={irrOnFile} href={irrigationHref} />
-    </CareContainer>
+    </Card>
   );
 }
 
