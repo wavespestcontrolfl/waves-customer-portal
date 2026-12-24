@@ -106,12 +106,16 @@ test('the price on screen carries the discount too, through the same handler tec
   const router = require('../routes/property-lookup-v2');
   const layer = router.stack.find((l) => l.route?.path === '/calculate-estimate' && l.route.methods.post);
   const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+  const withDiscount = (body, manualDiscount) => (manualDiscount ? { ...body, options: { ...body.options, manualDiscount } } : body);
   const preview = (extra) => new Promise((resolve) => {
     const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(payload) { resolve({ status: this.statusCode, payload }); } };
-    handler({ body: JSON.parse(JSON.stringify({ ...REQUEST, options: { ...REQUEST.options, ...extra?.options } })), techRole: 'technician', _operatorAdjustmentsAllowed: false, ...extra?.req }, res);
+    handler({ body: withDiscount(JSON.parse(JSON.stringify({ ...REQUEST, options: { ...REQUEST.options, ...extra?.options } })), extra?.discount), techRole: 'technician', _operatorAdjustmentsAllowed: false }, res);
   });
   const discount = await resolveCatalogDiscount(mockDb, 'senior');
-  const withIt = await preview({ req: { _catalogDiscount: discount } });
+  // The walk-up route hands the engine the server's own object; a copy of it would be refused.
+  const scoped = require('../routes/tech-walkup-estimates').scopeCalculateEstimateBody({ submitted_address: INTAKE.submitted_address }, { options: { catalogDiscountKey: 'senior' } }, { catalogDiscount: discount });
+  expect(scoped.options.catalogDiscountKey).toBeUndefined();
+  const withIt = await preview({ discount: scoped.options.manualDiscount });
   expect(withIt).toMatchObject({ status: 200, payload: { manualDiscount: { presetKey: 'senior', value: 5 } } });
   expect(withIt.payload.manualDiscount.amount).toBeGreaterThan(0);
   const forged = await preview({ options: { manualDiscount: { type: 'PERCENT', value: 50 } } });

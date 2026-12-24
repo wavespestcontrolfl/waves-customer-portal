@@ -141,7 +141,7 @@ router.post('/intakes/:intakeId/turf-preview', async (req, res, next) => {
   }
 });
 
-function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, effectiveCustomerId = undefined } = {}) {
+function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, effectiveCustomerId = undefined, catalogDiscount = null } = {}) {
   const raw = isPlainObject(rawBody) ? rawBody : {};
   if (!isAdmin) assertNoOperatorPriceAdjustments(raw);
   const rawOptions = isPlainObject(raw.options) ? raw.options : {};
@@ -159,6 +159,8 @@ function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, eff
       estimateGroupId: undefined,
       reviseEstimateId: undefined,
       catalogDiscountKey: undefined,
+      // The server's own object from the Discounts list. The engine refuses any other for a technician.
+      ...(catalogDiscount && { manualDiscount: catalogDiscount }),
     },
     lead: undefined,
     ...(isAdmin ? {} : { operatorSetupFeeWaiver: undefined, operatorFirstVisitDiscount: undefined }),
@@ -173,12 +175,13 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       isAdmin: req.techRole === 'admin',
     });
     const resolvedIdentity = await walkup.resolveIntakeCustomerBinding(intake);
-    req._catalogDiscount = await techDiscounts.resolveCatalogDiscount(db, req.body?.options?.catalogDiscountKey, {
+    const catalogDiscount = await techDiscounts.resolveCatalogDiscount(db, req.body?.options?.catalogDiscountKey, {
       byTechnician: req.techRole !== 'admin',
     });
     req.body = scopeCalculateEstimateBody(intake, req.body, {
       isAdmin: req.techRole === 'admin',
       effectiveCustomerId: resolvedIdentity.effectiveCustomerId,
+      catalogDiscount,
     });
     if (req.techRole !== 'admin') {
       req._operatorAdjustmentsAllowed = false;

@@ -401,7 +401,12 @@ function DocumentVisualSlot({ mistingLayout, misting, exclusionStudio, onExclusi
 
 function DocumentStandaloneVisual({ intelligence, misting, exclusionStudio, data, address, onExclusionError, onFieldFindingError }) {
   const fieldFindingPhoto = data?.fieldFindingPhoto || null;
-  const findingEl = fieldFindingPhoto ? <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="document" onImageError={onFieldFindingError} /> : null;
+  const findingEl = (
+    <>
+      <CustomerNoteCard note={data?.estimate?.customerNote} variant="document" />
+      {fieldFindingPhoto && <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="document" onImageError={onFieldFindingError} />}
+    </>
+  );
   if (intelligence) return findingEl;
   if (misting) return <>{findingEl}{misting}</>;
   if (!exclusionStudio) return findingEl;
@@ -1027,7 +1032,6 @@ export default function EstimateProposalDocument({ data, token }) {
         ) : null}
 
         {/* No "How your price was built" block to hold it: the layout still prints, here. */}
-        <CustomerNoteCard note={estimate.customerNote} variant="document" />
         <DocumentStandaloneVisual intelligence={intelligence} misting={misting} exclusionStudio={exclusionStudio} data={data} address={estimate.address} onExclusionError={() => setExclusionFailed(true)} onFieldFindingError={() => setFieldFindingFailed(true)} />
 
         {/* Terms + next steps — avoid outer doc-keep on long commercial terms

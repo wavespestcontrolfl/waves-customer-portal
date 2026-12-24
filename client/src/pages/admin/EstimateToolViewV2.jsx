@@ -53,11 +53,10 @@ import { addressAskNotice, filterAddressAsks } from "../../lib/addressAsks";
 import { describeTurfProvenance } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
-import EstimateTalkPanel from "../../components/estimates/EstimateTalkPanel";
+import EstimateViews from "../../components/estimates/EstimateViews";
 import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/estimates/QuotePhoneControls";
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
-import { ExternalLink, FileText } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { ExternalLink } from "lucide-react";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import { OfficeOnly, createEstimateTransport } from "../tech/walkupEstimateHelpers";
 import {
@@ -2481,7 +2480,7 @@ function EstimateToolViewV2({
   // What "Next estimate", "Add another property" or an offline note starts this quote with (NO_SEED).
   seed,
   walkupScope,
-  // Start on the quick screen (EstimateTalkPanel). An estimate the office reopens, a move and a grouped property start on the full form.
+  // Start on the quick view (EstimateViews). An estimate the office reopens, a move and a grouped property start on the full form.
   sayIt,
   onDraftSaved,
   onBack,
@@ -3114,7 +3113,6 @@ function EstimateToolViewV2({
   // updater later, when the ref already holds the new person's values.
   const typedContact = (f, key, picked) => (f[key] && f[key] !== picked[key] ? f[key] : "");
   const [generating, setGenerating] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(!sayIt || !!moveId || !!seed.groupAnchorId || (!!editEstimateId && !walkupScope));
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
   const token = localStorage.getItem("waves_admin_token");
@@ -5208,9 +5206,8 @@ function EstimateToolViewV2({
   }
 
   async function doGenerate(overrides = {}) {
-    const calcForm = overrides.form || form;
-    // The quick screen shows what went wrong in place; the full form keeps its dialog.
-    const tell = overrides.tell || inform;
+    // The quick view passes `tell` to show what went wrong in place; the full form keeps its dialog.
+    const { form: calcForm, tell } = { form, tell: inform, ...overrides };
     if (editEstimateId && !editMode) return null;
     if (generating) return null;
     // An open scope question blocks pricing (the server refuses it too).
@@ -6413,25 +6410,6 @@ function EstimateToolViewV2({
   const presentQuoteRequired = !!estimate && estimateRequiresQuote(estimate);
   const generateBusy = generating || saving || sending || (!!editEstimateId && !editMode) || moveSeedPending;
 
-  const openDetails = (section) => {
-    setDetailsOpen(true);
-    requestAnimationFrame(() => document.getElementById(`estimate-${section}`)?.scrollIntoView?.({ block: "start", behavior: "instant" }));
-  };
-  // Everything the quick screen may use. It changes the same form and calls the same Generate, Save and Send.
-  const quickTool = () => ({
-    form, set, toggle, estimate, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, openDetails, discountsReady, ask,
-    generate: doGenerate, save: () => doSave(), send: reviewAndSend, lookup: doLookup,
-    blocked: (!!editEstimateId && !editMode) || moveSeedPending, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
-    isLive: ["sent", "viewed"].includes(editMode?.status), canPreview: !isWalkupScope, quoteRequired: presentQuoteRequired,
-    hasProfile: !!enrichedProfile, lawnSqFt: effectiveTurfSqFt, commercial: commercialDetected,
-    scopeOpen: !!scopeQuestion,
-    scope: { profile: enrichedProfile, question: scopeQuestion, answer: "", notice: scopeQuestion === SCOPE_STALE_NOTICE ? SCOPE_STALE_NOTICE : "", busy: lookupStatus.type === "loading", onAnswer: answerScope },
-    discounts: discountPresets.filter((row) => !isCustomDiscountTemplate(row)), applyDiscount: applyDiscountPreset, canCustomDiscount: !isWalkupScope,
-    flags: { newServices: estimatorNewServicesV1Available, misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
-    canChangeCustomer: canUnlink && !isWalkupScope && !moveMode,
-    who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: canChangeLeadLink ? leadMatches : [], status: customerSearchStatus, leadStatus: leadSearchStatus, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink },
-  });
-
   // ═══════════════════════════════════════════════════════════════
   // RENDER
   // ═══════════════════════════════════════════════════════════════
@@ -6439,24 +6417,13 @@ function EstimateToolViewV2({
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
       {dialog}
-      <AdminCommandHeader
-        title={editMode ? "Edit estimate" : "Create estimate"}
-        icon={FileText}
-        sticky={false}
-        className="!mb-4"
-        action={{ label: "Back", variant: "ghost", onClick: async () => { if (!dirty || await confirmLeave()) onBack?.(); } }}
-        sections={sayIt ? [{ key: "quick", label: "Quick" }, { key: "details", label: "Details" }] : []}
-        activeKey={detailsOpen ? "details" : "quick"}
-        onSectionChange={(key) => setDetailsOpen(key === "details")}
-        ariaLabel="Estimate view"
-      />
-      <div hidden={!detailsOpen} className="mb-3 space-y-3">
-        <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
-        <OfficeOnly hide={isWalkupScope || !detailsOpen}>{form.customerPhone && <Button variant="primary" className="block" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
-      </div>
-      {!detailsOpen && <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={() => startNew("Discard this restored quote draft?")} />}
-      {!detailsOpen && <EstimateTalkPanel tool={quickTool()} />}
-      <div hidden={!detailsOpen}>
+      <EstimateViews sayIt={sayIt} startOnDetails={moveId || seed.groupAnchorId || (editEstimateId && !walkupScope)} restoredAt={restoredAt}
+        onDiscardDraft={() => startNew("Discard this restored quote draft?")} onBack={async () => { if (!dirty || await confirmLeave()) onBack?.(); }}
+        builder={{ form, set, toggle, ask, estimate, editMode, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
+          generate: doGenerate, save: () => doSave(), send: reviewAndSend, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
+          profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { newServices: estimatorNewServicesV1Available, misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
+          who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
+      <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mb-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       <EstimateSections />
       {" "}
       <div
@@ -10959,7 +10926,7 @@ function EstimateToolViewV2({
           </aside>{" "}
         </div>{" "}
       </div>{" "}
-      </div>
+      </EstimateViews>
       </UiSurface>
     </FormCtx.Provider>
   );

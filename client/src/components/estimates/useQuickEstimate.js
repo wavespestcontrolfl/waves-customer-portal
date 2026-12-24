@@ -30,13 +30,13 @@ function firstQuestion(tool, services, fresh, answered) {
 
 // Look up the property once somebody picked a service: the lookup costs money, so opening the screen does not start one.
 function usePropertyLookup(tool, services) {
-  const wanted = services.length > 0 && !tool.blocked && Boolean(tool.form.address?.trim()) && !tool.hasProfile && tool.lookupStatus.type === '';
+  const wanted = services.length > 0 && !tool.busy && Boolean(tool.form.address?.trim()) && !tool.hasProfile && tool.lookupStatus.type === '';
   const lookup = useRef(tool.lookup);
   lookup.current = tool.lookup;
   useEffect(() => { if (wanted) void lookup.current(); }, [wanted, tool.form.address]);
 }
 
-const priceBusy = (tool) => tool.blocked || tool.generating || tool.saving || tool.sending || tool.lookupStatus.type === 'loading';
+const priceBusy = (tool) => tool.busy || tool.lookupStatus.type === 'loading';
 
 // Prices the estimate by itself once nothing is open. One set of answers is tried once (twice when an edit
 // overtook the first try); after that the screen shows what went wrong with Try again.

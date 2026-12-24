@@ -79,14 +79,15 @@ async function resolveCatalogDiscount(database, key, { byTechnician = true } = {
 }
 
 /**
- * Save path: puts the discount named by `estimateData.catalogDiscountKey` on the engine input, and
+ * Save path: the discounts already on the estimate, then the one picked from the list. Puts the discount named by `estimateData.catalogDiscountKey` on the engine input, and
  * writes it into the saved form fields so the estimate reopens with it. The key itself is not kept.
  */
-async function applySavedCatalogDiscount(v1Input, estimateData, { database, operatorAdjustmentsAllowed, replay }) {
+async function applySavedDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed, { database, replaySavedPricingKnobs }) {
+  require('./operator-price-adjustments').applyAllowedOperatorReplayDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed);
   const key = estimateData.catalogDiscountKey;
   if (key === undefined) return;
   delete estimateData.catalogDiscountKey;
-  if (replay) return;
+  if (replaySavedPricingKnobs === true) return;
   const discount = await resolveCatalogDiscount(database || require('../../models/db'), key, {
     byTechnician: operatorAdjustmentsAllowed === false,
   });
@@ -106,5 +107,5 @@ module.exports = {
   isApprovedCatalogDiscount,
   listTechDiscounts,
   resolveCatalogDiscount,
-  applySavedCatalogDiscount,
+  applySavedDiscounts,
 };

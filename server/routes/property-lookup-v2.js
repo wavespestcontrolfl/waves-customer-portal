@@ -6582,8 +6582,6 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
         && String(stored.customer_id || '') === String(options.existingCustomerId || ''));
     }
     let v1Input = translateV2CallToV1Input(profile, selectedServices || [], options || {});
-    // Walk-up estimates only: the discount the server read from the Discounts list.
-    if (req._catalogDiscount) v1Input.manualDiscount = req._catalogDiscount;
     // Canonical qualifying families of the MATCHED account (codex #3591 r16
     // P1): the estimator forwards only existingCustomerId (+ the quoted
     // address / group anchor); the keys are derived server-side through the
