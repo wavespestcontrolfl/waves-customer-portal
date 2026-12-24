@@ -84,7 +84,7 @@ describe('lawn watering tech note', () => {
     }, expect.anything());
     // The card is read too late on its own: the technician's phone rings too (owner 2026-12-21).
     expect(h.deps.pushFieldTechnician.mock.calls).toEqual([['tech-1', {
-      title: 'Do not water this lawn now', body: h.tech.mock.calls[0][1].message, tag: 'lawn_watering_tech_note:svc-1',
+      title: 'Do not water this lawn now', body: h.tech.mock.calls[0][1].message, tag: 'lawn_watering_tech_note:svc-1', techAlert: 'tech_watering',
     }]]);
     expect(h.raiseAdminAlert).not.toHaveBeenCalled();
     expect(h.deps.sendCustomerMessage).not.toHaveBeenCalled();

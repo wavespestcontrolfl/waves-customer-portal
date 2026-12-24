@@ -179,7 +179,7 @@ describe('the banner', () => {
     const built = TRIGGER_REGISTRY.lead_call_reminder.build({ alertTitle: 'Leads — call Pat Sample back', alertBody: 'Missed call request: Pat replied CALL.', alertLink: '/admin/leads?lead=x' });
     expect(built).toEqual({ title: 'Leads — call Pat Sample back', body: 'Reminder: nobody has reached this lead yet. Missed call request: Pat replied CALL.', link: '/admin/leads?lead=x' });
     expect(TRIGGER_REGISTRY.lead_call_reminder.build({})).toEqual({ title: 'Leads — call a lead back', body: 'Reminder: nobody has reached this lead yet.', link: '/admin/leads' });
-    expect(require('../services/alert-sounds').soundForTrigger('lead_call_reminder')).toBe('waves-missed-call.caf');
+    expect(require('../services/alert-sounds').soundForTrigger('lead_call_reminder')).toBe('waves-reminder.caf');
   });
 
   test('a stamp the fence refused (closed, or changed since it was read) sends nothing', async () => {

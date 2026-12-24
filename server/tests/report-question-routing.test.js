@@ -250,7 +250,6 @@ describe('service report — every shipped chip answers its own category (AW-06)
       reentry: { customerSummary: 'Treated areas are ready for normal use.' },
       premiumExperience: { primaryMove: { title: 'Recheck bait stations at the next visit.' } },
     },
-    pressureIndex: 1.8,
     findings: [{ title: 'Ant activity noted', detail: 'Near the garage.', recommendation: 'Keep pet food sealed.' }],
   };
   const nextAppointment = { service_type: 'Pest Control', scheduled_date: '2026-10-01', window_start: '09:00:00' };
@@ -334,9 +333,9 @@ describe('service report — every shipped chip answers its own category (AW-06)
       .toMatch(/Sources used: this service report/);
   });
 
-  test('chip "What does Pest Pressure mean?" answers with the pressure trend', () => {
+  test('"What does Pest Pressure mean?" answers with what was found, never a score', () => {
     expect(answerServiceReportQuestion({ question: 'What does Pest Pressure mean?', data: pestData }))
-      .toMatch(/pressure index is 1\.8/);
+      .toMatch(/Ant activity noted/);
   });
 
   test('chip "What should I do about the inaccessible area?" answers customer next steps', () => {
@@ -489,7 +488,7 @@ describe('service report — every shipped chip answers its own category (AW-06)
   test.each([
     'What is the pressure score used for?',
     'How is Pest Pressure used?',
-  ])('a pressure/score question with generic "used" gets the trend answer: %s', (question) => {
+  ])('a pressure/score question with generic "used" is not a sources question: %s', (question) => {
     expect(answerServiceReportQuestion({ question, data: pestData })).not.toMatch(/Sources used: this service report/);
   });
 
@@ -531,9 +530,9 @@ describe('service report — every shipped chip answers its own category (AW-06)
     expect(answerServiceReportQuestion({ question, data: pestData, nextAppointment })).toMatch(/Sources used: this service report/);
   });
 
-  test('"How did the pressure change?" still gets the trend answer', () => {
+  test('"How did the pressure change?" answers with what was found', () => {
     expect(answerServiceReportQuestion({ question: 'How did the pressure change?', data: pestData }))
-      .toMatch(/pressure index is 1\.8/);
+      .toMatch(/Ant activity noted/);
   });
 
   test.each([
@@ -572,7 +571,7 @@ describe('service report — every shipped chip answers its own category (AW-06)
       .toMatch(/ready for normal use|re-entry/i);
   });
 
-  test('"How did the treatment affect the pressure score?" gets the trend answer', () => {
+  test('"How did the treatment affect the pressure score?" is not a sources question', () => {
     expect(answerServiceReportQuestion({ question: 'How did the treatment affect the pressure score?', data: pestData }))
       .not.toMatch(/Sources used: this service report/);
   });

@@ -100,7 +100,7 @@ Required (fail-closed in the engine): `treatmentType` (nutrition / insecticide /
 
 | Field | Required | Collected by | Validation | Missing-data behaviour | Required behaviour |
 |---|---|---|---|---|---|
-| Footprint sq ft or perimeter LF | yes → stations = max(8, ceil(perimeter ÷ 15 ft)) | UI-A (`termiteFootprintSqFt` / `termitePerimeterLF` override), lookup | positive numbers | quote required (`from` price = 8-station rate) | keep |
+| Footprint sq ft or perimeter LF | yes → stations = max(8, ceil((perimeter + 12) ÷ 20 ft)) | UI-A (`termiteFootprintSqFt` / `termitePerimeterLF` override), lookup | positive numbers | quote required (`from` price = 8-station rate) | keep |
 | Layout complexity | perimeter × 1.25 / 1.35 | UI-A | enum | standard | keep |
 | Stories source | review flag only | lookup | — | — | keep |
 | Ownership (own / rent) | install $ vs rental uplift | UI-A (gated) | literal 'rent' | own | keep |

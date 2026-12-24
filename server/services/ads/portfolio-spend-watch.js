@@ -116,26 +116,49 @@ function capAlertWhy(portfolio, { liveGateOn, pauseSummary }) {
   return `Total ad spend hit $${spend} of $${cap}, auto-pause is off so pause campaigns manually.`;
 }
 
-async function emitAlertSafe(spec, { dedupeKey, metadata, refreshOnDedupe = false, bumpOnRefresh = false, ringOnRefresh = null }, label) {
-  try { await raiseAdminAlert('lead', spec, { bell: true, dedupeKey, metadata, refreshOnDedupe, bumpOnRefresh, ringOnRefresh }); } catch (err) {
+const ALERT_BASE = Object.freeze({ area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ppc?tab=route-fill' });
+async function emitAlertSafe(fields, opts, label) {
+  const spec = { ...ALERT_BASE, ...fields };
+  try { await raiseAdminAlert('lead', spec, { ...opts, bell: true }); } catch (err) {
     logger.warn(`[ads-portfolio-watch] ${label} alert failed: ${err.message}`);
   }
 }
 
-/** Emits truthful owner alerts for 100% cap, 80% warning, and stale spend sync (>26h / failed). */
-async function notifyPortfolioSpend(portfolio, { liveGateOn = false, pauseSummary = null, now = new Date() } = {}) {
-  if (!portfolio || portfolio.error) return;
-  const [todayEt, monthKey] = [etDateString(now), portfolio.monthKey || etDateString(now).slice(0, 7)];
-  const base = { area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ppc?tab=route-fill' };
-  const spendMeta = { monthSpend: portfolio.monthSpend, capDollars: portfolio.capDollars, byPlatform: portfolio.byPlatform };
-  if (portfolio.tripped) {
-    const pauseOutcome = capAlertOutcome(liveGateOn, pauseSummary);
-    await emitAlertSafe({ ...base, action: 'Monthly ad spend cap reached', why: capAlertWhy(portfolio, { liveGateOn, pauseSummary }), subject: { type: 'check', id: 'portfolio-spend-cap' }, doneWhen: 'review_ads_spend' }, { dedupeKey: `ads-portfolio:monthly-cap:${monthKey}`, metadata: { ...spendMeta, pauseSummary, pauseOutcome }, refreshOnDedupe: true, bumpOnRefresh: true, ringOnRefresh: (_row, meta) => (meta?.pauseOutcome || null) !== pauseOutcome }, 'monthly cap');
-  } else if (portfolio.warning80) {
-    await emitAlertSafe({ ...base, action: 'Monthly ad spend reached 80 percent of cap', why: `Combined Google, LSA, and Meta spend reached $${fmtDollars(portfolio.monthSpend)} of the $${fmtDollars(portfolio.capDollars)} monthly limit.`, subject: { type: 'check', id: 'portfolio-spend-80' }, doneWhen: 'review_ads_spend' }, { dedupeKey: `ads-portfolio:spend-80:${monthKey}`, metadata: spendMeta }, '80% warning');
+// One open alert a month for everything wrong with ad spend (owner 2026-12-24): the cap, a campaign over its cost limit,
+// a campaign with no wins. It rings again only for a problem, or a pause outcome, it did not show before: each one leaves
+// its own mark on the row, and a refresh keeps the marks already there, so one that comes and goes rings once.
+const shownMark = (key) => `shown:${key}`;
+async function raiseSpendAlert(issues, monthKey, metadata) {
+  const [first, ...rest] = issues;
+  const spec = rest.length
+    ? { action: `Ad spend: ${issues.length} problems`, why: `Check ${[...new Set(issues.map((i) => i.short))].join(', ')}.` }
+    : { action: first.action, why: first.why };
+  const itemKeys = issues.map((i) => i.key);
+  await emitAlertSafe({ ...spec, subject: { type: 'check', id: 'ad-spend' }, doneWhen: 'review_ads_spend' }, {
+    dedupeKey: `ads-spend:${monthKey}`, refreshOnDedupe: true, bumpOnRefresh: true,
+    ringOnRefresh: (_row, meta) => itemKeys.some((key) => !meta?.[shownMark(key)]),
+    metadata: { ...metadata, itemKeys, ...Object.fromEntries(itemKeys.map((key) => [shownMark(key), true])) }, ...(rest.length ? { detail: issues.map((i) => i.why).join('\n') } : {}),
+  }, 'spend');
+}
+
+function capIssue(portfolio, run) {
+  if (!portfolio.tripped) return [];
+  return [{ key: `cap:${capAlertOutcome(run.liveGateOn, run.pauseSummary)}`, short: 'the monthly cap', action: 'Monthly ad spend cap reached', why: capAlertWhy(portfolio, run) }];
+}
+
+/** Truthful owner alerts: one for spend problems (the 100% cap plus the caller's `issues`), the 80% warning, and a stale spend sync (>26h / failed). */
+async function notifyPortfolioSpend(portfolio, { liveGateOn = false, pauseSummary = null, now = new Date(), issues = [] } = {}) {
+  // A cap that could not be read still lets the campaign problems through.
+  const known = portfolio && !portfolio.error ? portfolio : {};
+  const [todayEt, monthKey] = [etDateString(now), known.monthKey || etDateString(now).slice(0, 7)];
+  const spendMeta = { monthSpend: known.monthSpend, capDollars: known.capDollars, byPlatform: known.byPlatform };
+  const problems = [...capIssue(known, { liveGateOn, pauseSummary }), ...issues];
+  if (problems.length) await raiseSpendAlert(problems, monthKey, { ...spendMeta, pauseSummary });
+  if (known.warning80 && !known.tripped) {
+    await emitAlertSafe({ action: 'Monthly ad spend reached 80 percent of cap', why: `Combined Google, LSA, and Meta spend reached $${fmtDollars(known.monthSpend)} of the $${fmtDollars(known.capDollars)} monthly limit.`, subject: { type: 'check', id: 'portfolio-spend-80' }, doneWhen: 'review_ads_spend' }, { dedupeKey: `ads-portfolio:spend-80:${monthKey}`, metadata: spendMeta }, '80% warning');
   }
-  if (Array.isArray(portfolio.alertableStaleJobs) && portfolio.alertableStaleJobs.length > 0) {
-    await emitAlertSafe({ ...base, action: 'Ad spend sync is stale', why: 'Spend data is over 26 hours old so monthly cap tracking is incomplete and ad raises are blocked.', subject: { type: 'check', id: 'portfolio-spend-sync' }, doneWhen: 'check_ads_sync' }, { dedupeKey: `ads-portfolio:spend-sync-stale:${todayEt}`, metadata: { staleJobs: portfolio.alertableStaleJobs } }, 'stale sync');
+  if (known.alertableStaleJobs?.length) {
+    await emitAlertSafe({ action: 'Ad spend sync is stale', why: 'Spend data is over 26 hours old so monthly cap tracking is incomplete and ad raises are blocked.', subject: { type: 'check', id: 'portfolio-spend-sync' }, doneWhen: 'check_ads_sync' }, { dedupeKey: `ads-portfolio:spend-sync-stale:${todayEt}`, metadata: { staleJobs: known.alertableStaleJobs } }, 'stale sync');
   }
 }
 

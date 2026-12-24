@@ -35,16 +35,16 @@ async function main() {
     const page = await engine.newPage({ viewport: { width, height: width < 600 ? 844 : 1000 }, hasTouch: coarse, timezoneId: timezone });
     page.setDefaultTimeout(15000);
     page.setDefaultNavigationTimeout(60000);
-    await page.addInitScript((darkMode) => {
+    await page.addInitScript(([darkMode, signedInAs]) => {
       if (window !== window.top) return;
       localStorage.setItem('waves_admin_token', 'fixture-token');
-      localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'fixture-owner', role: 'admin' }));
+      localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'fixture-owner', role: signedInAs }));
       localStorage.setItem('waves_admin_navigation:fixture-owner', JSON.stringify({ version: 2, pins: [], groups: {}, darkMode, fieldView: false }));
       const realFetch = window.fetch.bind(window);
       window.fetch = (url, options) => String(url).endsWith('/admin/usage/track') ? Promise.resolve(new Response('{}', { headers: { 'Content-Type': 'application/json' } })) : realFetch(url, options);
       navigator.sendBeacon = () => true;
       if (navigator.serviceWorker) navigator.serviceWorker.register = async () => ({ scope: 'fixture' });
-    }, theme === 'dark');
+    }, [theme === 'dark', role]);
     page.on('pageerror', (error) => report.pageErrors.push({ stage, message: error.message }));
     page.on('dialog', (dialog) => dialog.accept());
     await page.route('**/*', async (route) => {
@@ -106,6 +106,9 @@ async function main() {
       else if (api === '/admin/email-templates/suppressions') body = { suppressions: state.empty ? [] : [
         { id: 'entry-1', email: a.from_address, group_key: 'service', group_name: 'Service', suppression_type: 'manual', status: 'active', suppressed_at: stamp(15), customer: { id: 'fixture-customer', first_name: 'Jo', last_name: 'Li', phone: '+19415550100' } },
       ], stats: [] };
+      // A phone loads its other tabs' first lists in the background.
+      else if (api === '/admin/schedule') body = { date: url.searchParams.get('date'), services: [], technicians: [] };
+      else if (api === '/admin/leads') body = { leads: [], total: 0 };
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
       else if (api === '/ai/admin/calls') body = { calls: [] };
       else if (api === '/admin/communications/blocked-numbers') body = { blocked: [] };
@@ -752,7 +755,7 @@ async function main() {
             await page.close();
           }
           const requests = report.requests.filter((r) => r.stage === stage);
-          assert.deepEqual(requests.filter((r) => r.path.startsWith('/admin/email') || r.path === '/admin/leads/followup-queue'
+          assert.deepEqual(requests.filter((r) => r.path.startsWith('/admin/email') || r.path.startsWith('/admin/leads')
             || r.path === '/ai/admin/calls' || r.path === '/admin/portal-inbox' || new URLSearchParams(r.search).has('needsResponse')), []);
         });
       }

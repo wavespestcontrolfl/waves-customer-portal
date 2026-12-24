@@ -1,14 +1,8 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { buildWavesAiSummaryContext, loadAiSummaryRows } = require('./ai-summary');
-const { buildNeighborhoodPressureContext } = require('./neighborhood-pressure');
 const { buildPremiumExperienceContext, loadPremiumRows } = require('./premium-experience');
-const { buildPressureTrendContext } = require('./pressure-trend');
 const { buildReentryContext } = require('./reentry');
-const { buildSinceLastVisitContext } = require('./since-last-visit');
-const { loadActiveConfig, loadScoreForServiceRecord } = require('../pest-pressure/store');
-const { buildPestPressureCustomerView } = require('../pest-pressure/customer-view');
-const { isOneTimePressureExcludedRecord } = require('../pest-pressure/one-time-exclusion');
 const {
   getProtocolWindowContext,
   summarizeProtocolContext,
@@ -65,15 +59,10 @@ async function loadHasTable(tableName, knex) {
 async function loadServiceRecordForDynamicContext(recordId, knex = db) {
   const customerCols = await loadTableColumnInfo('customers', knex);
   const customerSelect = [
-    // Pest-pressure context keys off the VISIT's location: the stamped
-    // service ZIP when present (a rental in another town has that town's
-    // pest pressure), the customer mirror otherwise (codex round-9 P2).
+    // The visit's own location: the stamped service ZIP when present, the
+    // customer mirror otherwise. A stamped ZIP that differs from the customer's
+    // drops the customer's county, which no longer describes the visit.
     knex.raw('COALESCE(ss.service_address_zip, customers.zip) as zip'),
-    // County follows the same rule: when the stamped ZIP wins AND differs
-    // from the customer's, the primary's county no longer describes the
-    // visit — neighborhood-pressure filters on county+zip together, and a
-    // mismatched pair drops or mangles the context (codex round-10 P2).
-    // Same-ZIP (or unstamped) visits keep the customer county.
     customerCols.county
       ? knex.raw(`CASE WHEN ss.service_address_zip IS NOT NULL AND NULLIF(${sqlZip5('ss.service_address_zip')}, '') IS DISTINCT FROM NULLIF(${sqlZip5('customers.zip')}, '') THEN NULL ELSE customers.county END as county`)
       : null,
@@ -458,88 +447,16 @@ async function buildServiceReportDynamicContext({
   recordId,
   mode = 'live',
   now = new Date(),
-  currentPressureIndexOverride,
-  // Caller may force-omit. When undefined (the common case), we compute
-  // the visibility decision internally so PDF and email render paths —
-  // which don't know about the pest-pressure module — still respect
-  // showOnCustomerReport + the service-line/recurrence scope without
-  // having to thread the flag through manually.
-  omitPestPressureContext,
-  pestPressureConfig,
   knex = db,
 } = {}) {
   const record = await loadServiceRecordForDynamicContext(recordId, knex);
   if (!record) return {};
-
-  let omitDecision = omitPestPressureContext;
-  if (omitDecision === undefined) {
-    // Internal visibility check — mirrors the gate in buildReportV1Data so
-    // every caller of dynamic-context (PDF, email, public JSON) gets the
-    // same answer without having to compute it themselves.
-    try {
-      const configPromise = pestPressureConfig === undefined
-        ? loadActiveConfig(knex).catch(() => null)
-        : Promise.resolve(pestPressureConfig);
-      const [config, scoreRow, oneTimeExcluded] = await Promise.all([
-        configPromise,
-        loadScoreForServiceRecord(knex, record.id).catch(() => null),
-        // Profile-resolved one-time exclusion (codex r7): a one-time
-        // treatment for a customer with PRIOR recurring scores would
-        // otherwise get a pressure trend whose "current" point is an
-        // earlier visit — the omit decision suppresses the trend,
-        // since-last-visit, and neighborhood context together.
-        isOneTimePressureExcludedRecord(record, knex),
-      ]);
-      const view = buildPestPressureCustomerView({ config, scoreRow, serviceRecord: record, oneTimeExcluded });
-      omitDecision = (view === null);
-    } catch (err) {
-      logger.warn('[service-report-dynamic] pest-pressure visibility check failed', { message: err.message });
-      omitDecision = false;
-    }
-  }
-
-  // Mask the column for downstream builders. Non-destructive — we don't
-  // touch the DB row, only the in-memory copy we hand to the builders.
-  if (omitDecision) {
-    record.pressure_index = null;
-  }
 
   const lawnProtocolPromise = isLawnService(record)
     ? safeBuild('lawn_protocol', async () => {
       return buildLawnProtocolReportContext(record, knex, now);
     })
     : Promise.resolve(undefined);
-
-  const pressurePromise = omitDecision
-    ? Promise.resolve(undefined)
-    : safeBuild('pressure_trend', () => buildPressureTrendContext({
-      record,
-      currentPressureIndexOverride,
-      // Report tokens are permanent and this context is computed at render
-      // time: without the bound, visits completed AFTER this report become
-      // the trend's "current" point, so an old link describes a later visit
-      // (and contradicts sinceLastVisit, which is bounded).
-      beforeDate: record.service_date || undefined,
-      beforeStartedAt: record.started_at || undefined,
-      knex,
-    }));
-  const sinceLastVisitPromise = omitDecision
-    ? Promise.resolve(undefined)
-    : safeBuild('since_last_visit', () => buildSinceLastVisitContext({
-      record,
-      currentPressureIndexOverride,
-      knex,
-      // Customer-report path: callbacks are not "since last visit"
-      // baselines while the re-service gate is on (#3623 — the tech
-      // pre-visit brief calls the builder directly without this flag).
-      excludeCallbacks: true,
-    }));
-  const neighborhoodPromise = omitDecision
-    ? Promise.resolve(undefined)
-    : safeBuild('neighborhood_pressure', () => buildNeighborhoodPressureContext({
-      record,
-      knex,
-    }));
 
   const aiSummaryRowsPromise = record?.id && typeof loadAiSummaryRows === 'function'
     ? loadAiSummaryRows(record.id, knex).catch(() => null)
@@ -548,15 +465,12 @@ async function buildServiceReportDynamicContext({
     ? loadPremiumRows(record, knex).catch(() => null)
     : Promise.resolve(null);
 
-  const [pressureTrend, reentry, sinceLastVisit, neighborhoodPressure, lawnProtocol, aiSummaryRows, premiumRows] = await Promise.all([
-    pressurePromise,
+  const [reentry, lawnProtocol, aiSummaryRows, premiumRows] = await Promise.all([
     safeBuild('reentry', () => buildReentryContext({
       record,
       now,
       knex,
     })),
-    sinceLastVisitPromise,
-    neighborhoodPromise,
     lawnProtocolPromise,
     aiSummaryRowsPromise,
     premiumRowsPromise,
@@ -564,9 +478,7 @@ async function buildServiceReportDynamicContext({
 
   const aiSummary = await safeBuild('ai_summary', () => buildWavesAiSummaryContext({
     record,
-    pressureTrend,
     reentry,
-    sinceLastVisit,
     now,
     knex,
     preloadedRows: aiSummaryRows || undefined,
@@ -574,12 +486,7 @@ async function buildServiceReportDynamicContext({
 
   const premiumExperience = await safeBuild('premium_experience', () => buildPremiumExperienceContext({
     record,
-    dynamicContext: {
-      aiSummary,
-      pressureTrend,
-      reentry,
-      sinceLastVisit,
-    },
+    dynamicContext: { aiSummary },
     now,
     knex,
     preloadedRows: premiumRows || undefined,
@@ -588,10 +495,7 @@ async function buildServiceReportDynamicContext({
   return {
     mode,
     aiSummary,
-    pressureTrend,
     reentry,
-    sinceLastVisit,
-    neighborhoodPressure,
     lawnProtocol,
     premiumExperience,
     forecast30Day: undefined,

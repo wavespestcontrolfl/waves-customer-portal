@@ -157,7 +157,7 @@ describe('admin dispatch lawn assessment completion guard', () => {
     })).rejects.toThrow('assessment lookup failed');
   });
 
-  test('does not allow technician Pest Pressure rating for internal-only consultations', () => {
+  test('does not allow a technician activity rating for internal-only consultations', () => {
     expect(completionAllowsTechnicianPestRating({
       typedFindingsType: null,
       isInternalOnlyCompletion: true,
@@ -169,23 +169,23 @@ describe('admin dispatch lawn assessment completion guard', () => {
         findingsType: null,
         deliveryMode: null,
       },
-      pestPressureConfig: {
-        allowTechnicianClientRatingEntry: true,
+      settings: {
+        entryAllowed: true,
         enabledServiceLines: ['pest'],
       },
       serviceLine: 'pest',
     })).toBe(false);
   });
 
-  test('allows technician Pest Pressure rating for routine pest services when config allows it', () => {
+  test('allows a technician activity rating for routine pest services when the settings allow it', () => {
     expect(technicianPestRatingAllowedForService({
       completionProfile: {
         completionMode: 'service_report',
         findingsType: null,
         deliveryMode: 'auto_send',
       },
-      pestPressureConfig: {
-        allowTechnicianClientRatingEntry: true,
+      settings: {
+        entryAllowed: true,
         enabledServiceLines: ['pest'],
       },
       serviceLine: 'pest',

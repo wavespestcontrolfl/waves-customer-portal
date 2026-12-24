@@ -319,6 +319,13 @@ function audioInputRates(rates) {
   return { ...rates, input, cacheRead: input };
 }
 
+// Every token of summed counts, each once: what a provider reports inside
+// another count (see costUsd) is not added again.
+function totalTokens(provider, t) {
+  const n = (v) => Math.max(0, Number(v) || 0);
+  return promptTokens(provider, t) + n(t.output_tokens) + (provider === 'gemini' ? n(t.reasoning_tokens) : 0);
+}
+
 function costUsd(provider, t, p) {
   if (!p || p.input == null || p.output == null) return null;
   const n = (v) => Math.max(0, Number(v) || 0);
@@ -352,8 +359,11 @@ function costUsd(provider, t, p) {
 // (`per_call`), so each can be priced at its own long-prompt tier; a sum of
 // several calls cannot say which tier any of them reached. A session_turn
 // row is itself a delta over one or more model calls: below the floor every
-// call in it was too, at or above it the turn is ambiguous.
-function laneModelRows(from, to, conn = db, { tierFloor = null } = {}) {
+// call in it was too, at or above it the turn is ambiguous. `unit` ('hour' or
+// 'day') splits every row by its ET bucket too, keyed as text.
+const BUCKET_FORMATS = Object.freeze({ hour: 'YYYY-MM-DD"T"HH24', day: 'YYYY-MM-DD' });
+function laneModelRows(from, to, conn = db, { tierFloor = null, unit = null } = {}) {
+  const bucket = unit ? [conn.raw("to_char(created_at AT TIME ZONE 'America/New_York', ?) AS bucket", [BUCKET_FORMATS[unit]])] : [];
   const scoped = () => conn(LEDGER)
     .whereIn('row_kind', ROW_KINDS)
     .whereNotNull('lane_id')
@@ -372,12 +382,14 @@ function laneModelRows(from, to, conn = db, { tierFloor = null } = {}) {
   // cache-writing calls are summed apart: a model with no listed write rate
   // leaves only them unpriced, not the whole lane × model
   grouped
-    .groupByRaw('lane_id, provider, COALESCE(served_model, requested_model), COALESCE(cache_write_tokens, 0) > 0')
+    .groupByRaw(`lane_id, provider, COALESCE(served_model, requested_model), COALESCE(cache_write_tokens, 0) > 0${unit ? ', bucket' : ''}`)
     .select(
+      ...bucket,
       'lane_id',
       'provider',
       conn.raw('COALESCE(served_model, requested_model) AS model'),
       conn.raw('COUNT(*)::int AS calls'),
+      conn.raw('COUNT(*) FILTER (WHERE NOT ok)::int AS errors'),
       conn.raw(`COUNT(*) FILTER (WHERE ${USAGE_UNKNOWN_SQL})::int AS usage_unknown`),
       ...sums,
     );
@@ -385,11 +397,13 @@ function laneModelRows(from, to, conn = db, { tierFloor = null } = {}) {
   const long = scoped()
     .whereRaw(`${PROMPT_TOKENS_SQL} >= ?`, [tierFloor])
     .select(
+      ...bucket,
       'lane_id',
       'row_kind',
       'provider',
       conn.raw('COALESCE(served_model, requested_model) AS model'),
       conn.raw('1 AS calls'),
+      conn.raw('(NOT ok)::int AS errors'),
       conn.raw(`(${USAGE_UNKNOWN_SQL})::int AS usage_unknown`),
       conn.raw('true AS per_call'),
       ...['input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens']
@@ -399,32 +413,33 @@ function laneModelRows(from, to, conn = db, { tierFloor = null } = {}) {
 }
 
 /**
- * Fold lane × model rows into per-lane estimates (pure):
- * Map(laneId → { usd, unpricedCalls }). unpricedCalls = calls with no usage
- * (not counting failed calls the provider refused: they bill nothing),
- * plus every call on a model the price table does not list, at a
- * long-prompt tier the feed gives no rate for, or in a session turn whose
- * total prompt reaches a tier (one turn can be several shorter calls).
+ * Estimated cost of one laneModelRows row (pure): { usd, unpricedCalls }.
+ * unpricedCalls = calls with no usage (not counting failed calls the provider
+ * refused: they bill nothing), plus every call on a model the price table does
+ * not list, at a long-prompt tier the feed gives no rate for, or in a session
+ * turn whose total prompt reaches a tier (one turn can be several shorter calls).
  */
+function rowCost(r, prices) {
+  const price = priceFor(prices, r.model);
+  // a summed row holds only calls below every tier threshold: base rates
+  let rates = price && r.per_call ? ratesForCall(price, promptTokens(r.provider, r)) : price;
+  // a session turn that reached a tier may be several shorter calls: unknown which rate applies
+  if (r.row_kind === 'session_turn' && rates !== price) rates = null;
+  if (AUDIO_INPUT_LANES.has(r.lane_id)) rates = audioInputRates(rates);
+  const cost = costUsd(r.provider, r, rates);
+  if (cost == null) return { usd: 0, unpricedCalls: Number(r.calls) || 0 };
+  return { usd: cost, unpricedCalls: Number(r.usage_unknown) || 0 };
+}
+
+/** Fold lane × model rows into per-lane estimates (pure): Map(laneId → { usd, unpricedCalls, calls }). */
 function foldLaneCosts(rows, prices) {
   const out = new Map();
   for (const r of rows) {
     const lane = out.get(r.lane_id) || { usd: 0, unpricedCalls: 0, calls: 0 };
-    const calls = Number(r.calls) || 0;
-    const unknown = Number(r.usage_unknown) || 0;
-    lane.calls += calls;
-    const price = priceFor(prices, r.model);
-    // a summed row holds only calls below every tier threshold: base rates
-    let rates = price && r.per_call ? ratesForCall(price, promptTokens(r.provider, r)) : price;
-    // a session turn that reached a tier may be several shorter calls: unknown which rate applies
-    if (r.row_kind === 'session_turn' && rates !== price) rates = null;
-    if (AUDIO_INPUT_LANES.has(r.lane_id)) rates = audioInputRates(rates);
-    const cost = costUsd(r.provider, r, rates);
-    if (cost == null) lane.unpricedCalls += calls;
-    else {
-      lane.usd += cost;
-      lane.unpricedCalls += unknown;
-    }
+    const cost = rowCost(r, prices);
+    lane.calls += Number(r.calls) || 0;
+    lane.usd += cost.usd;
+    lane.unpricedCalls += cost.unpricedCalls;
     out.set(r.lane_id, lane);
   }
   return out;
@@ -735,11 +750,15 @@ async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
 }
 
 module.exports = {
+  REFUSED_STATUSES,
   audioInputRates,
   AUDIO_INPUT_LANES,
   pullPrices,
   loadPrices,
   laneCosts,
+  laneModelRows,
+  rowCost,
+  totalTokens,
   runLlmCostCheck,
   runIntradayLlmCostCheck,
   // exported for tests
@@ -754,7 +773,6 @@ module.exports = {
   findSpikes,
   findIntradaySpikes,
   findSkippedUnpriced,
-  laneModelRows,
   ALERT_CATEGORY,
   KEY_PREFIX,
   INTRADAY_KEY_PREFIX,

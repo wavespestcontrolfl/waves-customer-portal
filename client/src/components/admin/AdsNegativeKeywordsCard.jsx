@@ -248,7 +248,7 @@ function NegativeKeywordsCard({ highlightId }) {
   if (phase === "error") {
     return (
       <Card className="p-6" aria-label="Blocked search words">
-        <ActionFeedback error>Could not load the blocked search words.</ActionFeedback>
+        <ActionFeedback error onRetry={load}>Could not load the blocked search words.</ActionFeedback>
       </Card>
     );
   }

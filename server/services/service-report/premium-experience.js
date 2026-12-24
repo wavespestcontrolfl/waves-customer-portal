@@ -2,9 +2,6 @@ const { provenFindingRows } = require('./finding-provenance');
 const crypto = require('crypto');
 const db = require('../../models/db');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
-const { customerVisiblePressureIndex } = require('../pest-pressure/display');
-const { resolveLabel } = require('../pest-pressure/label');
-const { DEFAULT_CONFIG } = require('../pest-pressure/config');
 const { detectServiceLine } = require('./service-line-configs');
 const { buildRainOutlookLine } = require('./pest-rain-outlook');
 
@@ -178,8 +175,8 @@ function normalizeFinding(finding = {}) {
 }
 
 async function loadPremiumRows(record, knex = db) {
-  if (!record?.id) return { findings: [], applications: [], zones: [], visitRows: [], pressureScoreRow: null };
-  const [findings, products, zones, visitRows, pressureScoreRow] = await Promise.all([
+  if (!record?.id) return { findings: [], applications: [], zones: [] };
+  const [findings, products, zones] = await Promise.all([
     knex('service_findings')
       .where({ service_record_id: record.id })
       .select('id', 'service_record_id', 'category', 'severity', 'title', 'detail', 'recommendation', 'zone_id')
@@ -191,20 +188,6 @@ async function loadPremiumRows(record, knex = db) {
       .where({ customer_id: record.customer_id, is_active: true })
       .select('id', 'letter', 'label', 'category')
       .catch(() => []),
-    knex('service_records')
-      .where({ customer_id: record.customer_id, status: 'completed' })
-      .where(function sameServiceLine() {
-        if (record.service_line) this.where({ service_line: record.service_line });
-        else this.where({ service_type: record.service_type });
-      })
-      .select('id', 'pressure_index')
-      .catch(() => []),
-    // The report's own persisted label, so the Pressure row matches the
-    // gauge even when the labels were edited in Settings.
-    knex('pest_pressure_scores')
-      .where({ service_record_id: record.id })
-      .first('displayed_score', 'label_name', 'is_overridden', 'config_snapshot')
-      .catch(() => null),
   ]);
 
   return {
@@ -218,8 +201,6 @@ async function loadPremiumRows(record, knex = db) {
       label: cleanText(zone.label),
       category: normalizeKey(zone.category),
     })),
-    visitRows,
-    pressureScoreRow: pressureScoreRow || null,
   };
 }
 
@@ -251,7 +232,6 @@ function buildPrimaryMoveContext({ findings = [] } = {}) {
 
 function buildAiSummaryPersonalityContext({
   aiSummary,
-  pressureTrend,
   primaryMove,
   findings = [],
   applications = [],
@@ -260,7 +240,6 @@ function buildAiSummaryPersonalityContext({
 } = {}) {
   const inputHash = sha256(stableStringify({
     aiSummary,
-    pressureTrend,
     primaryMove,
     serviceLine,
     findings: findings.map((finding) => ({
@@ -278,7 +257,6 @@ function buildAiSummaryPersonalityContext({
   }));
 
   const mainFinding = [...findings].sort(compareFindingPriority)[0];
-  const pressureLine = pressureTrend?.customerSummary || 'Service is complete.';
   // Dedupe methods (mirrors applicationSummary in ai-summary.js) — two products
   // sharing broadcast_spray must not read "broadcast spray and broadcast spray".
   const treatedMethods = [...new Set(applications.map((app) => app.methodLabel.toLowerCase()).filter(Boolean))];
@@ -296,23 +274,17 @@ function buildAiSummaryPersonalityContext({
   const variants = {
     straight: {
       mode: 'straight',
-      headline: aiSummary?.headline || `Service is complete. ${pressureLine}`,
+      headline: aiSummary?.headline || 'Service is complete.',
       body: aiSummary?.body || [findingLine, treatedLine].join(' '),
       bullets: [
-        sourceBacked(pressureLine, ['pressure_trend']),
         primaryMove ? sourceBacked(`Recommended next step: ${primaryMove.title}`, primaryMove.sourceKeys) : null,
       ].filter(Boolean),
     },
     simple: {
       mode: 'simple',
-      headline: pressureTrend?.direction === 'down'
-        ? 'Good news: pressure is down.'
-        : 'Today’s service is wrapped.',
+      headline: 'Today’s service is wrapped.',
       body: `${findingLine} ${treatedLine}`,
       bullets: [
-        // "Lower pressure is better" is pest-pressure framing — meaningless on
-        // lawn reports, which have no pressure gauge.
-        serviceLine === 'lawn' ? null : sourceBacked('Lower pressure is better.', ['pressure_trend']),
         primaryMove ? sourceBacked(moveLine, primaryMove.sourceKeys) : null,
       ].filter(Boolean),
     },
@@ -325,8 +297,8 @@ function buildAiSummaryPersonalityContext({
         ? unfilteredBody(primaryMove, mainFinding)
         : 'The report is clean: keep watching the documented areas and text Waves if activity changes.',
       bullets: [
-        primaryMove ? sourceBacked(moveLine, primaryMove.sourceKeys) : sourceBacked(pressureLine, ['pressure_trend']),
-      ],
+        primaryMove ? sourceBacked(moveLine, primaryMove.sourceKeys) : null,
+      ].filter(Boolean),
     },
   };
 
@@ -367,32 +339,7 @@ function unfilteredBody(primaryMove, finding) {
   return `${primaryMove.title} This is the one move that gives today’s treatment more help between visits.`;
 }
 
-// The persisted label only describes the number it was calculated for; a
-// pressure that differs from that row's displayed score (or no row at all)
-// falls back to the six-band default scale.
-function snapshotLabels(pressureScoreRow) {
-  let snapshot = pressureScoreRow?.config_snapshot;
-  if (typeof snapshot === 'string') {
-    try { snapshot = JSON.parse(snapshot); } catch { snapshot = null; }
-  }
-  return Array.isArray(snapshot?.labels) && snapshot.labels.length ? snapshot.labels : null;
-}
-
-function pressureLabelName(pressure, pressureScoreRow) {
-  const stored = pressureScoreRow?.displayed_score;
-  // An admin override changes displayed_score but not label_name, so an
-  // overridden row's stored label describes a different number.
-  if (pressureScoreRow?.label_name && !pressureScoreRow.is_overridden
-    && stored != null && Number(stored) === Number(pressure)) {
-    return pressureScoreRow.label_name;
-  }
-  // Otherwise resolve against the label set the score was calculated with
-  // (a customized scale stays customized), then the six-band default.
-  return resolveLabel(pressure, snapshotLabels(pressureScoreRow) || DEFAULT_CONFIG.labels)?.name || 'Tracking';
-}
-
-function buildPropertyDefenseStatusContext({ record, findings = [], applications = [], zones = [], pressureTrend, pressureScoreRow = null } = {}) {
-  const pressure = pressureTrend?.current?.pressureIndex ?? customerVisiblePressureIndex(record?.pressure_index);
+function buildPropertyDefenseStatusContext({ findings = [], applications = [], zones = [] } = {}) {
   const activeMethods = new Set(applications.map((app) => app.method));
   const textByZone = new Map(zones.map((zone) => [zone.id, `${zone.letter} ${zone.label}`.toLowerCase()]));
   // A "no activity" finding records that nothing was found (completion
@@ -422,10 +369,6 @@ function buildPropertyDefenseStatusContext({ record, findings = [], applications
     || anyFindingText.some((text) => text.includes('pool'));
   const highAction = findings.some((finding) => ['critical', 'high'].includes(finding.severity) && finding.recommendation);
   const anyRecommendation = findings.some((finding) => finding.recommendation);
-  const lowPressure = Number.isFinite(pressure) && pressure < 2;
-  const pressureLabel = Number.isFinite(pressure)
-    ? `${pressureLabelName(pressure, pressureScoreRow)} · ${Number(pressure).toFixed(1)} / 5`
-    : 'Tracking after more visits';
 
   const items = [
     {
@@ -458,40 +401,29 @@ function buildPropertyDefenseStatusContext({ record, findings = [], applications
       detail: hasPoolActivity ? 'Pool equipment area activity was documented.' : 'No pool equipment pad activity was documented.',
       sourceKeys: findings.filter((finding) => /pool/i.test(`${finding.title} ${finding.detail}`)).map((finding) => `finding:${finding.id}`),
     }] : []),
-    {
-      key: 'pressure',
-      label: 'Pressure',
-      status: lowPressure ? 'active' : 'watched',
-      detail: pressureLabel,
-      sourceKeys: ['pressure_trend'],
-    },
   ];
 
   const overallLabel = highAction
     ? 'action_required'
     : anyRecommendation
       ? 'needs_attention'
-      : lowPressure
-        ? 'strong'
-        : 'watch';
+      : 'watch';
 
   return {
     overallLabel,
-    summary: overallLabel === 'strong'
-      ? 'Your property is in a strong position after this visit.'
-      : overallLabel === 'needs_attention'
-        ? 'One customer action would help strengthen the service plan.'
-        : overallLabel === 'action_required'
-          ? 'One recommendation needs attention to reduce recurring activity.'
-          // With nothing documented this visit, the summary never claims a
-          // treated "documented activity" (owner report review 2026-10-03).
-          : activityFindings.length
-            ? (applications.length
-              ? 'We treated the documented activity today and are tracking those areas between visits — the breakdown below shows exactly what we’re watching.'
-              : 'We’re tracking the documented areas between visits — the breakdown below shows exactly what we’re watching.')
-            : (applications.length
-              ? 'We treated your property today and are watching activity levels between visits — the breakdown below shows what we’re tracking.'
-              : 'We’re watching activity levels between visits — the breakdown below shows what we’re tracking.'),
+    summary: overallLabel === 'needs_attention'
+      ? 'One customer action would help strengthen the service plan.'
+      : overallLabel === 'action_required'
+        ? 'One recommendation needs attention to reduce recurring activity.'
+        // With nothing documented this visit, the summary never claims a
+        // treated "documented activity" (owner report review 2026-10-03).
+        : activityFindings.length
+          ? (applications.length
+            ? 'We treated the documented activity today and are tracking those areas between visits — the breakdown below shows exactly what we’re watching.'
+            : 'We’re tracking the documented areas between visits — the breakdown below shows exactly what we’re watching.')
+          : (applications.length
+            ? 'We treated your property today and are watching activity levels between visits — the breakdown below shows what we’re tracking.'
+            : 'We’re watching activity levels between visits — the breakdown below shows what we’re tracking.'),
     items,
   };
 }
@@ -682,46 +614,6 @@ function buildWeatherCallContext({ record, applications = [] } = {}) {
   };
 }
 
-function buildPressureReceiptContext({ pressureTrend, visitRows = [], findings = [], zones = [] } = {}) {
-  const stats = [];
-  if (pressureTrend?.points?.length >= 2 && pressureTrend.percentChange > 0 && pressureTrend.direction === 'down') {
-    stats.push({
-      label: 'Pressure down',
-      value: `${pressureTrend.percentChange}%`,
-      // Same recent-window baseline as pressure-trend.js — it's the oldest of
-      // the last few visits, not the customer's first-ever reading.
-      detail: 'Over your recent visits',
-      sourceKeys: ['pressure_trend'],
-    });
-  }
-  const visitCount = Math.max(visitRows.length, pressureTrend?.points?.length || 0);
-  if (visitCount > 0) {
-    stats.push({
-      label: 'Visits completed',
-      value: String(visitCount),
-      sourceKeys: ['service_history'],
-    });
-  }
-  if (zones.length) {
-    stats.push({
-      label: 'Zones tracked',
-      value: String(zones.length),
-      sourceKeys: ['property_zones'],
-    });
-  }
-  const interiorToday = findings.some((finding) => /interior|inside|kitchen|bath|garage/i.test(`${finding.title} ${finding.detail}`));
-  stats.push({
-    label: 'Interior activity today',
-    value: interiorToday ? 'Observed' : 'None documented',
-    sourceKeys: findings.map((finding) => `finding:${finding.id}`).slice(0, 4),
-  });
-  if (!stats.length) return undefined;
-  return {
-    headline: 'Since starting WaveGuard',
-    stats,
-  };
-}
-
 async function buildPremiumExperienceContext({
   record,
   dynamicContext = {},
@@ -734,7 +626,6 @@ async function buildPremiumExperienceContext({
   const primaryMove = buildPrimaryMoveContext({ findings: rows.findings });
   const aiSummaryPersonality = buildAiSummaryPersonalityContext({
     aiSummary: dynamicContext.aiSummary,
-    pressureTrend: dynamicContext.pressureTrend,
     primaryMove,
     findings: rows.findings,
     applications: rows.applications,
@@ -742,12 +633,9 @@ async function buildPremiumExperienceContext({
     now,
   });
   const propertyDefenseStatus = buildPropertyDefenseStatusContext({
-    record,
     findings: rows.findings,
     applications: rows.applications,
     zones: rows.zones,
-    pressureTrend: dynamicContext.pressureTrend,
-    pressureScoreRow: rows.pressureScoreRow,
   });
   const bugFiles = buildBugFilesContext({
     findings: rows.findings,
@@ -760,12 +648,6 @@ async function buildPremiumExperienceContext({
     applications: rows.applications,
   });
   const weatherCall = buildWeatherCallContext({ record, applications: rows.applications });
-  const pressureReceipt = buildPressureReceiptContext({
-    pressureTrend: dynamicContext.pressureTrend,
-    visitRows: rows.visitRows,
-    findings: rows.findings,
-    zones: rows.zones,
-  });
 
   return {
     aiSummaryPersonality,
@@ -774,7 +656,6 @@ async function buildPremiumExperienceContext({
     primaryMove,
     whyActivity,
     weatherCall,
-    pressureReceipt,
   };
 }
 
@@ -788,8 +669,6 @@ module.exports = {
     findings = [],
     applications = [],
     zones = [],
-    visitRows = [],
-    pressureScoreRow = null,
     dynamicContext = {},
     now = new Date(),
   } = {}) => {
@@ -814,7 +693,6 @@ module.exports = {
     return {
       aiSummaryPersonality: buildAiSummaryPersonalityContext({
         aiSummary: dynamicContext.aiSummary,
-        pressureTrend: dynamicContext.pressureTrend,
         primaryMove,
         findings: normalizedFindings,
         applications: normalizedApplications,
@@ -823,12 +701,9 @@ module.exports = {
       }),
       primaryMove,
       propertyDefenseStatus: buildPropertyDefenseStatusContext({
-        record,
         findings: normalizedFindings,
         applications: normalizedApplications,
         zones: normalizedZones,
-        pressureTrend: dynamicContext.pressureTrend,
-        pressureScoreRow,
       }),
       bugFiles: buildBugFilesContext({
         findings: normalizedFindings,
@@ -841,12 +716,6 @@ module.exports = {
         applications: normalizedApplications,
       }),
       weatherCall: buildWeatherCallContext({ record, applications: normalizedApplications }),
-      pressureReceipt: buildPressureReceiptContext({
-        pressureTrend: dynamicContext.pressureTrend,
-        visitRows,
-        findings: normalizedFindings,
-        zones: normalizedZones,
-      }),
     };
   },
   buildPrimaryMoveContext,
@@ -854,5 +723,6 @@ module.exports = {
   buildWeatherCallContext,
   buildWhyActivityContext,
   formatEnumLabel,
+  SEVERITY_RANK,
   validateCustomerCopy,
 };

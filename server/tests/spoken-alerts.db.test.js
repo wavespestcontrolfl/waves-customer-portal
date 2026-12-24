@@ -494,6 +494,20 @@ describeDb('spoken alerts dry run', () => {
       expect(apns.send).not.toHaveBeenCalled();
     });
 
+    test('every alert turned off on the settings page stops the spoken ones too, and turning them on again brings them back', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await trx('notification_preferences').insert({ admin_user_id: tech.id, trigger_key: 'all', push_enabled: false, bell_enabled: true, sound_enabled: false, level: 'off' });
+      await text(await addText(customer, 'The gate is open'));
+      expect(apns.send).not.toHaveBeenCalled();
+      await trx('notification_preferences').where({ admin_user_id: tech.id, trigger_key: 'all' }).del();
+      await text(await addText(customer, 'The gate is still open'));
+      expect(apns.send).toHaveBeenCalledTimes(1);
+    });
+
     test('its own quiet push: the sentences in speak, only counts on the screen, no word in the row or the log', async () => {
       const customer = await addCustomer('+12025550101');
       await addPrefs(customer, { pet_count: 2 });

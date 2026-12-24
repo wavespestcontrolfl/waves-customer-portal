@@ -686,6 +686,7 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
   try {
     value = await fn();
   } catch (err) {
+    if (err.notSent) throw err; // refused here before it went out (spoken-wallet.js): no provider call to record
     // The adapters' own reason (`<provider>_<status>`, `<provider>_timeout`),
     // plus `invalid_response` when a 200 body fails JSON decoding (`resp.json()`
     // throws SyntaxError) — llm/call.js requires this module, so its require is lazy.
@@ -711,7 +712,7 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
     errorCode,
     usage: extractUsage(provider, value),
     latencyMs: Math.round(performance.now() - t0),
-    providerRef: provider === 'gemini' ? (value?.responseId || value?.id) : value?.id,
+    providerRef: (provider === 'gemini' && value?.responseId) || value?.id,
     promptVersion,
     laneId,
     policyLabel: policy,
