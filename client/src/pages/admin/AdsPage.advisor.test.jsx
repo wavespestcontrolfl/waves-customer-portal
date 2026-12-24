@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdvisorTab } from "./AdsPage";
 
@@ -154,9 +154,76 @@ describe("Ads page Advisor tab", () => {
   it("a successful Regenerate clears a failed initial load's alert", async () => {
     stubFetch({ loadFails: true });
     await openAdvisor();
-    expect(await screen.findByText(/Couldn't load the advisor report/)).toBeInTheDocument();
+    expect(await screen.findByText("The advisor report did not load.")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
-    await waitFor(() => expect(screen.queryByText(/Couldn't load the advisor report/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("The advisor report did not load.")).not.toBeInTheDocument());
+  });
+
+  // A run costs an AI call: a failed read must not read as "no reports, press Regenerate".
+  it("a failed report read offers Retry and never says there are no reports", async () => {
+    stubFetch({ loadFails: true });
+    await openAdvisor();
+    expect(await screen.findByRole("alert")).toHaveTextContent("The advisor report did not load.");
+    expect(screen.queryByText("No Reports Yet")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Press "Regenerate"/)).not.toBeInTheDocument();
+
+    const fetchMock = stubFetch();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(REPORT_DATA.overall_assessment)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/admin/ads/advisor/history", expect.anything());
+  });
+
+  it("offers no Retry while a run is in progress", async () => {
+    stubFetch({ historyFails: true, onGenerate: () => new Promise(() => {}) });
+    await openAdvisor();
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    await screen.findByRole("button", { name: "Regenerating..." });
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("a double tap on Regenerate starts one run", async () => {
+    let release;
+    const fetchMock = stubFetch({
+      onGenerate: () => new Promise((resolve) => {
+        release = () => resolve({ ok: true, status: 200, json: async () => ({ report: REPORT_DATA }) });
+      }),
+    });
+    const runs = () => fetchMock.mock.calls.filter(([url]) => url === "/api/admin/ads/advisor/generate");
+    await openAdvisor();
+    const button = await screen.findByRole("button", { name: "Regenerate" });
+    // Two taps in one tick: the second lands before the button re-renders as disabled.
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(runs()).toHaveLength(1);
+    release();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Regenerate" })).toBeEnabled());
+    expect(runs()).toHaveLength(1);
+  });
+
+  it("after Regenerate the previous reports are read again, so the replaced report is listed", async () => {
+    const history = [
+      { date: "2026-12-14", grade: "B", recommendation_count: 2, applied_count: 0 },
+      { date: "2026-12-07", grade: "A", recommendation_count: 1, applied_count: 1 },
+    ];
+    stubFetch({
+      report: { date: "2026-12-14", grade: "B", report_data: REPORT_DATA },
+      history,
+      onGenerate: () => {
+        history.unshift({ date: "2026-12-21", grade: "A", recommendation_count: 2, applied_count: 0 });
+        return { ok: true, status: 200, json: async () => ({ report: REPORT_DATA }) };
+      },
+    });
+    await openAdvisor();
+    expect(await screen.findByText("Dec 7")).toBeInTheDocument();
+    expect(screen.queryByText("Dec 14")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(await screen.findByText("Dec 14")).toBeInTheDocument();
+    expect(screen.getByText("Dec 7")).toBeInTheDocument();
   });
 
   // Codex r2 on #5486: adminFetch does not check r.ok, so a history 500 body
@@ -165,8 +232,9 @@ describe("Ads page Advisor tab", () => {
     stubFetch({ historyFails: true });
     await openAdvisor();
     expect(await screen.findByText(REPORT_DATA.overall_assessment)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(/Couldn't load the previous reports/);
-    expect(screen.queryByText(/Couldn't load the advisor report/)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Previous reports did not load.");
+    expect(screen.queryByText(/The advisor report did not load/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("a healthy history request shows no alert", async () => {

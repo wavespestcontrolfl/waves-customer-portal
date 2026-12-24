@@ -17,7 +17,11 @@ const LOADERS = {
     () => import('../pages/admin/DispatchPageV2'),
   ],
   messages: [() => import('../pages/admin/CommunicationsPageV2')],
-  quotes: [() => import('../pages/admin/EstimatesPageV2')],
+  quotes: [
+    () => import('../pages/admin/EstimatesPageV2'),
+    // Quotes opens on Leads, which reads that first list.
+    () => import('../pages/admin/LeadsTabs'),
+  ],
   customers: [() => import('../pages/admin/CustomersPageV2')],
   menu: [() => import('../pages/admin/MorePage')],
   dashboard: [() => import('../pages/admin/DashboardPageV2')],
@@ -111,20 +115,23 @@ const ROUTE_PRELOAD_KEYS = new Map([
 const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers', 'menu'];
 
 const preloaded = new Set();
+// Each loaded page's own reader for its first list (`warmTab`), for the phone tabs.
+const loaded = new Map();
 
 function runLoaders(key, loaders = LOADERS) {
   if (!key || preloaded.has(key)) return false;
   const fns = loaders[key];
   if (!fns?.length) return false;
   preloaded.add(key);
-  for (const fn of fns) {
+  const pages = fns.map((fn) =>
     // Track every speculative staff chunk load so an in-flight prefetch that
     // fails after navigating back to a customer route never triggers the
     // global vite:preloadError reload on that customer page.
-    trackStaffImport(() => fn()).catch(() => {
-      preloaded.delete(key);
-    });
-  }
+    trackStaffImport(() => fn()));
+  loaded.set(key, Promise.all(pages).catch(() => {
+    preloaded.delete(key);
+    return [];
+  }));
   return true;
 }
 
@@ -173,6 +180,13 @@ export function canIdlePrefetch(nav = typeof navigator !== 'undefined' ? navigat
   return !['slow-2g', '2g', '3g'].includes(nav.connection?.effectiveType);
 }
 
+// A phone tab opens on a list that is already here. The open tab reads its own.
+function warmTabLists(openKey) {
+  for (const key of DAILY_TAB_KEYS) {
+    if (key !== openKey) loaded.get(key)?.then((pages) => pages.forEach((page) => page?.warmTab?.()));
+  }
+}
+
 export function scheduleDailyAdminPrefetch(options = {}) {
   const {
     hasToken = () => Boolean(getAdminAuthToken()),
@@ -186,6 +200,7 @@ export function scheduleDailyAdminPrefetch(options = {}) {
   const run = () => {
     if (cancelled || !hasToken() || !canIdlePrefetch(nav)) return;
     for (const key of DAILY_TAB_KEYS) runLoaders(key, loaders);
+    if (win.innerWidth < 768) warmTabLists(routePreloadKeyForPath(win.location?.pathname, { isMobile: true }));
   };
   if (typeof win.requestIdleCallback === 'function') {
     const id = win.requestIdleCallback(run, { timeout: timeoutMs });
@@ -203,4 +218,5 @@ export function scheduleDailyAdminPrefetch(options = {}) {
 
 export function resetAdminRoutePreloadForTests() {
   preloaded.clear();
+  loaded.clear();
 }

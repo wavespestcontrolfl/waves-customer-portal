@@ -579,7 +579,7 @@ describe('triggerNotification bell outcome', () => {
     expect(await pushFor('customer_missed_call', missed)).toMatchObject({ sound: 'waves-missed-call.caf', silent: false });
     expect(await pushFor('portal_ask', { itemKey: 'request:r-9', title: 't', body: 'b' })).toMatchObject({ sound: 'waves-text.caf' });
     // An alert type with no file sends no sound, so APNs plays the default.
-    expect(await pushFor('twilio_failure', {})).not.toHaveProperty('sound');
+    expect(await pushFor('property_lookup_canary_failed', {})).not.toHaveProperty('sound');
     // Sound switch off: the push stays silent and names no file.
     db.mockImplementation(soundPref(false));
     const quiet = await pushFor('customer_missed_call', missed);

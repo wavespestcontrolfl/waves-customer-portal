@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { surfactantSpotPlan, tankWarningsForRow } from './lawn-tank-warnings';
 
 describe('lawn-tank-warnings', () => {
+  it('says Vendra II is for beds only, with Recognition in the tank too', () => {
+    const rows = [{ name: 'Vendra II Herbicide' }, { name: 'Recognition Post Emergent Herbicide' }];
+    expect(tankWarningsForRow(rows[0], rows)).toEqual([expect.stringMatching(/landscape beds only/)]);
+    expect(tankWarningsForRow({ name: 'Fusilade II Post Emergent Liquid Herbicide' }, rows)).toEqual([]);
+  });
+
   it('warns on non-selective herbicides, Fusilade II without Recognition, and SedgeHammer+ with extra surfactant', () => {
     expect(tankWarningsForRow({ name: 'Ranger Pro Herbicide' }, [])).toEqual([
       expect.stringMatching(/dedicated non-selective sprayer only/i),

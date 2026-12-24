@@ -2252,6 +2252,10 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
 
 /* ── main engine ────────────────────────────────────────────── */
 
+// Mirrors TERMITE.systems.trelona in server/services/pricing-engine/constants.js (owner 2026-12-24: 20 ft on every new quote).
+const TRELONA_SPACING_FT = 20;
+const TRELONA_LINE_ALLOWANCE_FT = 12;
+
 function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
   const ap = TERMITE_ANNUAL_PLAN;
   return {
@@ -2262,6 +2266,8 @@ function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
     misc: TI.misc,
     installMultiplier: TI.multiplier,
     minStations: TI.minStations,
+    spacingFt: tmSystem === 'advance' ? 10 : TRELONA_SPACING_FT,
+    lineAllowanceFt: tmSystem === 'advance' ? 0 : TRELONA_LINE_ALLOWANCE_FT,
     ...(isAnnualMonitoring ? { plan: 'annual_monitoring', setupPerStation: ap.setupPerStation, annualBase: ap.annualBase, annualStep: ap.annualStep, bracketStations: ap.bracketStations, bracketFloor: ap.bracketFloor } : {}),
   };
 }
@@ -2316,7 +2322,7 @@ function buildTermiteClientMaterialSource(tmSystem, TI) {
 function resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI) {
   const ap = TERMITE_ANNUAL_PLAN;
   const staAdv = Math.max(TI.minStations, Math.ceil(perim / 10));
-  const staTre = Math.max(TI.minStations, Math.ceil(perim / 15));
+  const staTre = Math.max(TI.minStations, Math.ceil((perim + TRELONA_LINE_ALLOWANCE_FT) / TRELONA_SPACING_FT));
   const sta = tmSystem === 'advance' ? staAdv : staTre;
   const annualSetupFee = Math.round(sta * ap.setupPerStation);
   const annualBrackets = Math.max(0, Math.ceil((sta - ap.bracketFloor) / ap.bracketStations));

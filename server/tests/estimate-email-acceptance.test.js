@@ -138,7 +138,7 @@ describe('detectEstimateEmailAcceptance (single open estimate & strict auth)', (
     expect(def.rule.contact).toBe(true);
     expect(_private.TRIGGER_BELL_ALLOWLIST.has('estimate_email_accepted')).toBe(true);
     expect(await bellAllowed({ category: def.category, triggerKey: 'estimate_email_accepted', declared: def.rule })).toBe(true);
-    expect(soundForTrigger('estimate_email_accepted')).toBe('waves-email.caf');
+    expect(soundForTrigger('estimate_email_accepted')).toBe('waves-win.caf');
   });
 
   test('hasPriorBellForEmail checks estimate bells so one reply never rings twice', () => {

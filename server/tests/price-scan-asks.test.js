@@ -99,4 +99,10 @@ describe('planAsks', () => {
     expect(plan([match('Old', 65)], past, answered).top[0].yearlySaving).toBe(350);
     expect(plan([match('Old', 65, { spend: 100 })], past, answered)).toMatchObject({ top: [], retire: true });
   });
+
+  test('the same saving at other prices is not the same ask: Mark must read the prices of today', () => {
+    const past = { open: [{ id: 1, matches: [match('A', 80)] }] };
+    const dearer = match('A', 120, { base: 150 });
+    expect(plan([dearer], past, new Set([answerKey('A', 'DoMyOwn')])).top).toEqual([dearer]);
+  });
 });

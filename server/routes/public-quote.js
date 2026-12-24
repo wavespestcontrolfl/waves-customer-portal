@@ -4081,7 +4081,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         // token attached this form to. The new-lead re-alert (new-lead-reminder.js intakeMarked) then counts a person's
         // contact from the lead's creation, not only from this bell, and only within 15 minutes of that creation.
         // bannerKind: a row that rings also sends ONE phone banner, at any hour, like a web form lead (bell-banners.js
-        // kind new_lead_quote). The option is never stored, so the bell row is written exactly as without it.
+        // kind new_lead_quote); the row keeps it as `choiceKey`, for that alert's own setting.
         { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
       );
     } catch (e) {

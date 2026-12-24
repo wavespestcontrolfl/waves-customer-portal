@@ -225,6 +225,15 @@ jest.mock('../services/customer-credit', () => ({
       t.string('done_by', 64);
       t.text('resolution');
     });
+    // Each person's alert picks (migrations 20260414000028, 20261224180000), which a signed-in person's bell list reads.
+    await db.schema.withSchema(mockSchema).createTable('notification_preferences', (t) => {
+      t.uuid('admin_user_id').notNullable();
+      t.string('trigger_key', 50).notNullable();
+      t.boolean('push_enabled').defaultTo(true);
+      t.boolean('bell_enabled').defaultTo(true);
+      t.string('level', 8);
+      t.unique(['admin_user_id', 'trigger_key']);
+    });
 
     inbound = require('../services/referral-inbound');
     ({ postCreditMovement } = require('../services/customer-credit'));

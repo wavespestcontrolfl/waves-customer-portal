@@ -87,22 +87,22 @@ describe('POST /api/public/quote/calculate for termite bait', () => {
   test('one yearly price, one visit, and the station setup named and counted as upfront money', async () => {
     const { status, body, saved, data } = await quote({ termite: { enabled: true } }, 'one@example.com');
     expect(status).toBe(200);
-    expect(body).toMatchObject({ per_application: 299, visits_per_year: 1, annual_total: 299, one_time_total: 450, termite_setup_amount: 450 });
-    expect(Number(saved.onetime_total)).toBe(450);
+    expect(body).toMatchObject({ per_application: 299, visits_per_year: 1, annual_total: 299, one_time_total: 360, termite_setup_amount: 360 });
+    expect(Number(saved.onetime_total)).toBe(360);
     expect(data.engineInput.services.termite).toEqual({ system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' });
     expect(data.engineResult.lineItems.find((l) => l.service === 'termite_bait')).toMatchObject({ plan: 'annual_monitoring', stationsOwnedBy: 'waves', annualFee: 299 });
   });
 
   test('a caller who asks for a rental, a bond or the old plan still gets a 200 and the yearly plan', async () => {
     const { status, body, data } = await quote({ termite: { ownership: 'rent', bondTerm: '5yr', plan: 'quarterly', system: 'advance' } }, 'two@example.com');
-    expect({ status, setup: body.termite_setup_amount, fee: body.per_application }).toEqual({ status: 200, setup: 450, fee: 299 });
+    expect({ status, setup: body.termite_setup_amount, fee: body.per_application }).toEqual({ status: 200, setup: 360, fee: 299 });
     expect(data.engineResult.lineItems.map((l) => l.service)).toEqual(['termite_bait']);
   });
 
   test('beside pest: both lines, one setup, and a quote without termite never names a setup', async () => {
     const both = await quote({ pest: { frequency: 'quarterly' }, termite: { enabled: true } }, 'three@example.com');
     expect(both.body.recurring_lines).toEqual(expect.arrayContaining([expect.objectContaining({ per_application: 299, visits_per_year: 1 })]));
-    expect(both.body.termite_setup_amount).toBe(450);
+    expect(both.body.termite_setup_amount).toBe(360);
     expect((await quote({ pest: { frequency: 'quarterly' } }, 'four@example.com')).body).not.toHaveProperty('termite_setup_amount');
   });
 });

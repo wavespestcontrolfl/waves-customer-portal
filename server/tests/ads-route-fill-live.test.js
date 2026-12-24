@@ -272,15 +272,15 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
       expect.objectContaining({ action: 'Route Fill ad hit CPA guard', why: expect.stringContaining('auto-pause failed'), link: '/admin/ppc?tab=route-fill' }),
       expect.objectContaining({
         bell: true,
-        dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-12',
+        dedupeKey: 'ads-spend:2026-12',
         refreshOnDedupe: true,
         bumpOnRefresh: true,
-        metadata: { pauseOutcome: 'pause_failed' },
+        metadata: expect.objectContaining({ itemKeys: ['cost:c-pest:pause_failed'] }),
       }),
     );
-    const cpaOpts = mockRaiseAdminAlert.mock.calls.find((c) => c[2]?.dedupeKey?.startsWith('ads-route-fill:cpa-guard:'))[2];
-    expect(cpaOpts.ringOnRefresh({}, { pauseOutcome: 'paused' })).toBe(true);
-    expect(cpaOpts.ringOnRefresh({}, { pauseOutcome: 'pause_failed' })).toBe(false);
+    const cpaOpts = mockRaiseAdminAlert.mock.calls.find((c) => c[2]?.dedupeKey?.startsWith('ads-spend:'))[2];
+    expect(cpaOpts.ringOnRefresh({}, { 'shown:cost:c-pest:paused': true })).toBe(true);
+    expect(cpaOpts.ringOnRefresh({}, { 'shown:cost:c-pest:pause_failed': true })).toBe(false);
   });
 
   test('schedule-error monthly-cap fallback skips non-Search campaigns and fails closed if Google Search check returns null', async () => {

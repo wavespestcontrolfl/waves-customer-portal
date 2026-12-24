@@ -329,6 +329,7 @@ async function deliverBlockReminder(block, deps = {}) {
       body: pushBody,
       url: link,
       tag,
+      techAlert: 'tech_block',
       alertRef: ref,
     });
   } catch (pushErr) {

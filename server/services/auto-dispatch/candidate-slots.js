@@ -65,6 +65,7 @@ const {
   PACK_CLOSE_MIN,
   canShareHour,
   isHardConflictRow,
+  allSameCustomer,
   isSamePremiseSameHourPartner,
   coVisitSpillsIntoBlock,
   packingPolicyForTech,
@@ -645,9 +646,9 @@ function sharedSlotFit(placement, overlaps, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return null;
   const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
   if (!cand?.technician_id || !geo || service?.visit_id != null) return null;
-  if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
+  if (!allSameCustomer(overlaps, service.customer_id) || overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
   const w = placement.windows[0];
-  const ramp = sharedCtx.rampExtraMinutes || 0;
+  const ramp = sharedCtx.rampExtraMinutes;
   const candidateStop = withRamp({
     ...service, lat: geo.lat, lng: geo.lng, technician_id: cand.technician_id, window_start: w.start, window_end: w.end, route_order: null,
   }, ramp);

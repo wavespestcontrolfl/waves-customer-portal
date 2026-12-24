@@ -315,6 +315,21 @@ describe('workflow', () => {
     expect(workflow).toContain('cancel-in-progress: false');
   });
 
+  test('a tests run asks for one check when it is requested and one when it ends; a re-run also when it starts', () => {
+    const condition = workflow.match(/^ {4}if: >-\n((?: {6,}.+\n)+)/m)[1];
+    const starts = (action, run) => new Function('github', 'startsWith', `return Boolean(${condition})`)(
+      { event_name: 'workflow_run', event: { action, issue: {}, workflow_run: { event: 'pull_request', conclusion: null, run_attempt: 1, ...run } } },
+      (text, start) => String(text).startsWith(start),
+    );
+    expect(starts('requested')).toBe(true);
+    expect(starts('in_progress')).toBe(false);
+    expect(starts('in_progress', { run_attempt: 2 })).toBe(true);
+    expect(starts('completed', { conclusion: 'success' })).toBe(true);
+    expect(starts('completed', { conclusion: 'failure', run_attempt: 2 })).toBe(true);
+    expect(starts('completed', { conclusion: 'skipped' })).toBe(false);
+    expect(starts('requested', { event: 'push' })).toBe(false);
+  });
+
   test('it follows the tests workflow by its real name', () => {
     const [, name] = testsYml.match(/^name: (.+)$/m);
     expect(workflow).toContain(`workflows: [${name}]`);

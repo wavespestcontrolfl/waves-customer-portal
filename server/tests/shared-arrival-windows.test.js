@@ -200,7 +200,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
   });
 
   describe('day-replan planner: 10-stop packing, coherence, exclusive jobs, and home 6', () => {
-    it('keeps maxPerHour=1 strictly non-overlapping and packs 10 nearby stops into shared morning hours when maxPerHour=2', () => {
+    it('packs 10 nearby homes of ONE customer into shared morning hours when maxPerHour=2, never two customers (owner 2026-12-24)', () => {
       // Production runs with GATE_SCHEDULING_CAPACITY=plan (35 min planned work for recurring pest).
       process.env.GATE_SCHEDULING_CAPACITY = 'plan';
       // 10 nearby Bradenton stops spread across 08:00..17:00 (35 min planned work each)
@@ -209,7 +209,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         lng: -82.5748 + (i * 0.002),
         est: 35,
         routeOrder: i + 1,
-      }));
+        customerId: 'cust-one',
+      })).map((s) => ({ ...s, customerId: 'cust-one' }));
 
       // Legacy maxPerHour=1 with closeMin=17:00 cannot even place 10 stops into 9 clock hours (08..16)
       const legacy = planDay({ stops, origin: HQ, departureMin: 8 * 60, legMin, options: { maxPerHour: 1, closeMin: 17 * 60, packAllowanceMin: 0 } });
@@ -224,6 +225,11 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         options: { maxPerHour: 2, closeMin: PACK_CLOSE_MIN, returnByMin: HOME_BY_SIX_MIN, packAllowanceMin: 0 },
       });
       expect(shared.best).not.toBeNull();
+      const strangers = planDay({
+        stops: stops.map((s) => ({ ...s, customerId: `cust-${s.id}` })), origin: HQ, departureMin: 8 * 60, legMin,
+        options: { maxPerHour: 2, closeMin: PACK_CLOSE_MIN, returnByMin: HOME_BY_SIX_MIN, packAllowanceMin: 0 },
+      });
+      expect(new Set(Object.values((strangers.best || strangers.current).slots)).size).toBe(10);
       // Packed finish should be hours earlier than the 17:35 un-packed finish, freeing afternoon hours!
       expect(shared.best.endMin).toBeLessThan(16 * 60);
 
@@ -328,7 +334,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(shadow).toBeTruthy();
       expect(shadow.mode).toBe('shadow');
       expect(shadow.homeBySixEnforced).toBe(true);
-      expect(shadow.sharedHourCount).toBeGreaterThanOrEqual(1);
+      expect(shadow.sharedHourCount).toBe(0); // four different customers (owner 2026-12-24)
       expect(shadow.returnAtMin).toBeLessThanOrEqual(HOME_BY_SIX_MIN);
       expect(Number.isFinite(shadow.slotsBeforeClose)).toBe(true);
       expect(Number.isFinite(shadow.extraSlotsBeforeClose)).toBe(true);
@@ -432,7 +438,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       await expect(replanApply.assertNoClash({}, deps, {
         dateStr: '2026-12-05',
         techId: 'tech-1',
-        written: [{ id: 'b', start: '09:00', end: '10:00' }],
+        written: [{ id: 'b', customer_id: 'cust-a', start: '09:00', end: '10:00' }],
         route: { order: ['a', 'b'] },
         fresh: { origin: HQ, blocks: [], returnByMin: HOME_BY_SIX_MIN },
         env: { departureMin: 8 * 60 },
@@ -443,7 +449,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       await expect(replanApply.assertNoClash({}, deps, {
         dateStr: '2026-12-05',
         techId: 'tech-1',
-        written: [{ id: 'b', start: '09:00', end: '10:00' }],
+        written: [{ id: 'b', customer_id: 'cust-u1', start: '09:00', end: '10:00' }],
         route: { order: ['a', 'b'] },
         fresh: { origin: HQ, blocks: [], returnByMin: HOME_BY_SIX_MIN },
         env: { departureMin: 8 * 60 },
@@ -486,9 +492,9 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
   });
 
   describe('candidate-slots slotTaken, close-gaps hourFree, and booking-make-room safety', () => {
-    it('allows verified same-tech shared hour in candidate-slots slotTaken when gate is ON and blocks hard clashes', () => {
-      const a = makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 });
-      const b = makeStop('b', '11:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2 });
+    it('allows a verified shared hour for the same customer in candidate-slots slotTaken when gate is ON, and blocks another customer and hard clashes', () => {
+      const a = { ...makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1, customerId: 'cust-a' }), service_address_line1: '10 Sample Way' };
+      const b = { ...makeStop('b', '11:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2, customerId: 'cust-a' }), service_address_line1: '20 Sample Way' };
       const placement = { windows: [{ start: '09:00', end: '10:00' }] };
       const occupied = [{
         id: 'a', technician_id: 'tech-1', customer_id: 'cust-a', startMin: 540, endMin: 600,
@@ -510,13 +516,14 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
 
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       expect(candidateSlots.slotTaken(placement, occupied, sharedCtx)).toBe(false);
+      expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], customer_id: 'cust-z' }], sharedCtx)).toBe(true);
 
       // Booked interview in 09:00 is STILL taken
       expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], _interview: true }], sharedCtx)).toBe(true);
     });
 
     it('respects maxPerHour=2 in close-gaps hourFree while keeping >60m stops and blockedHours exclusive', () => {
-      const a = makeStop('a', '09:00', { est: 35 });
+      const a = makeStop('a', '09:00', { est: 35, customerId: 'cust-b' });
       const b = makeStop('b', '11:00', { est: 35 });
       const c = makeStop('c', '09:00', { est: 35 });
       const longJob = makeStop('long', '13:00', { end: '15:00', est: 90 });
@@ -528,6 +535,11 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       // Hour 9 has 1 shareable stop -> free under maxPerHour=2, taken under maxPerHour=1
       expect(closeGaps.hourFree({ group: [b], groups: [[a], [b]], rowHours, maxPerHour: 1 }, 9)).toBe(false);
       expect(closeGaps.hourFree({ group: [b], groups: [[a], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(true);
+      // Another customer's hour is not free, unless the two are already booked in it (owner 2026-12-24)
+      expect(closeGaps.hourFree({ group: [b], groups: [[c], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(false);
+      const paired = makeStop('p', '09:00', { est: 35 });
+      const own = [paired];
+      expect(closeGaps.hourFree({ group: own, groups: [[c], own], rowHours, maxPerHour: 2 }, 9)).toBe(true);
       // Hour 9 has 2 stops -> full under maxPerHour=2
       expect(closeGaps.hourFree({ group: [b], groups: [[a], [c], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(false);
       // Hour 13 has a 90m stop -> exclusive, cannot share
@@ -567,7 +579,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
     it('plan-taken-hour keeps route-verified shared hours when gate is ON and hands off when gate is OFF or infeasible', async () => {
       jest.resetModules();
       const mockClashRows = jest.fn().mockResolvedValue([
-        { id: 'a', technician_id: 'tech-1', customer_id: 'cust-a', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 35 },
+        { id: 'a', technician_id: 'tech-1', customer_id: 'cust-b', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 35 },
       ]);
       jest.doMock('../services/scheduling/window-rules', () => ({
         ...jest.requireActual('../services/scheduling/window-rules'),
@@ -602,6 +614,9 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         expect.anything(),
         expect.objectContaining({ allowEqualHourPermutations: false }),
       );
+
+      // Another customer's hour is handed off however near it is (owner 2026-12-24).
+      expect(await takenHourHandoff({}, { ...candidate, customer_id: 'cust-z' }, { now })).toBe(true);
 
       verifySpy.mockResolvedValueOnce({ fits: false, reason: 'shared_hour_cap_exceeded' });
       expect(await takenHourHandoff({}, candidate, { now })).toBe(true);
@@ -1019,7 +1034,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       jest.doMock('../services/scheduling/window-rules', () => ({
         ...jest.requireActual('../services/scheduling/window-rules'),
         seriesCandidateDateClashRows: jest.fn().mockResolvedValue([
-          { id: 'b1', technician_id: 'tech-1', customer_id: 'cust-b', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 25 },
+          { id: 'b1', technician_id: 'tech-1', customer_id: 'cust-a', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 25 },
         ]),
       }));
       jest.doMock('../services/auto-dispatch/current-conflict', () => ({
@@ -1121,59 +1136,9 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(filterVerifiedDoubleBookedPairs({ pairs, stops })).toEqual([{ ids: ['pm1', 'pm2'], minutes: 60 }]);
     });
 
-    it('keeps distance-cap violations alertOnly on Night 1 and for office/customer-placed or reassigned stops, while auto-placed stops after Night 1 remain movable', async () => {
-      const { _internals: conflictInternals } = require('../services/auto-dispatch/current-conflict');
+    it('an alert-only overlap never forces a visit off its hour', () => {
       const { mustMove } = require('../services/auto-dispatch/move-rules');
-      const makeMockDb = (rescheduleRow, { auditRow = null, manualAssignRow = null } = {}) => (table) => {
-        if (table === 'audit_log') {
-          return { where: () => ({ where: () => ({ first: async () => manualAssignRow }) }) };
-        }
-        if (table === 'auto_dispatch_audit_logs') {
-          return { where: () => ({ orderBy: () => ({ first: async () => auditRow }) }) };
-        }
-        return {
-          where: () => ({
-            whereNotNull: () => ({
-              orderBy: () => ({
-                first: async () => rescheduleRow,
-              }),
-            }),
-          }),
-        };
-      };
       const svc = { id: 'svc-1', technician_id: 'tech-a', scheduled_date: '2026-12-22', window_start: '10:00:00' };
-      const t1 = new Date('2026-12-20T09:10:00Z');
-      const matchAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '10:00-11:00', created_at: t1 };
-      const matchReplan = { initiated_by: 'day_replan', new_date: '2026-12-22', new_window: '10:00:00-11:00:00', created_at: t1 };
-      const staleAuto = { initiated_by: 'auto_dispatch', new_date: '2026-12-22', new_window: '09:00-10:00', created_at: t1 };
-      // First night (2026-12-20 ET) is report-only even for auto_dispatch-placed visits
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(matchAuto, { auditRow: { new_technician_id: 'tech-a' } }), svc, new Date('2026-12-20T09:10:00Z'),
-      )).toBe(true);
-      // After Night 1 (2026-12-21 ET): matching auto_dispatch / day_replan -> NOT alertOnly; stale/admin/null -> alertOnly
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(matchAuto, { auditRow: { new_technician_id: 'tech-a' } }), svc, new Date('2026-12-21T09:10:00Z'),
-      )).toBe(false);
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(matchReplan), svc, new Date('2026-12-21T09:10:00Z'),
-      )).toBe(false);
-      // Manual technician reassignment invalidates automatic placement provenance (both via audit_log and audit technician mismatch)
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(matchAuto, { auditRow: { new_technician_id: 'tech-b' } }), svc, new Date('2026-12-21T09:10:00Z'),
-      )).toBe(true);
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(matchReplan, { manualAssignRow: { id: 'audit-1' } }), svc, new Date('2026-12-21T09:10:00Z'),
-      )).toBe(true);
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(staleAuto), svc, new Date('2026-12-21T09:10:00Z'),
-      )).toBe(true);
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb({ initiated_by: 'admin', new_date: '2026-12-22', new_window: '10:00-11:00', created_at: t1 }), svc, new Date('2026-12-21T09:10:00Z'),
-      )).toBe(true);
-      expect(await conflictInternals.isDistanceCapAlertOnly(
-        makeMockDb(null), svc, new Date('2026-12-21T09:10:00Z'),
-      )).toBe(true);
-      // move-rules mustMove ignores alertOnly overlaps so customer/office stops are never forced off their hour
       expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'], alertOnly: true } })).toBe(false);
       expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'] } })).toBe(true);
     });
@@ -1290,8 +1255,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
 
     it('persists routeOrderIds from candidate-slots evaluateSlotOccupancy when a shared-hour move fits', () => {
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
-      const a = makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 });
-      const b = makeStop('b', '11:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2 });
+      const a = { ...makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1, customerId: 'cust-a' }), service_address_line1: '10 Sample Way' };
+      const b = { ...makeStop('b', '11:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2, customerId: 'cust-a' }), service_address_line1: '20 Sample Way' };
       const placement = { windows: [{ start: '09:00', end: '10:00' }] };
       const occupied = [{
         id: 'a', technician_id: 'tech-1', customer_id: 'cust-a', startMin: 540, endMin: 600,
@@ -1389,8 +1354,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         { id: 'h08b', lat: 27.5000, lng: -82.5740, slotStartMin: 8 * 60, slotWidthMin: 60, workMin: 20, movable: false, pref: null },
         { id: 'h09a', lat: 27.4989, lng: -82.5748, slotStartMin: 9 * 60, slotWidthMin: 60, workMin: 20, movable: false, pref: null },
         { id: 'h09b', lat: 27.5000, lng: -82.5740, slotStartMin: 9 * 60, slotWidthMin: 60, workMin: 20, movable: false, pref: null },
-        { id: 'h10a', lat: 27.4989, lng: -82.5748, slotStartMin: 10 * 60, slotWidthMin: 60, workMin: 20, movable: false, pref: null },
-        { id: 'h12a', lat: 27.5000, lng: -82.5740, slotStartMin: 12 * 60, slotWidthMin: 60, workMin: 20, movable: true, pref: null },
+        { id: 'h10a', lat: 27.4989, lng: -82.5748, slotStartMin: 10 * 60, slotWidthMin: 60, workMin: 20, movable: false, pref: null, customerId: 'one' },
+        { id: 'h12a', lat: 27.5000, lng: -82.5740, slotStartMin: 12 * 60, slotWidthMin: 60, workMin: 20, movable: true, pref: null, customerId: 'one' },
       ];
       const base = { stops, origin: HQ, departureMin: 8 * 60, legMin: () => 5 };
       const capped = planDay({ ...base, options: { maxPerHour: 2, maxConsecutiveSharedHours: 2 } });

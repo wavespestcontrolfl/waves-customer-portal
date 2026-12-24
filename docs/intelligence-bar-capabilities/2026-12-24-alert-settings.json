@@ -1,0 +1,3 @@
+[
+  {"id":"d7ac333e734aacaea692ea09","module":"PushSettingsV2.jsx","ui":{"file":"client/src/components/admin/PushSettingsV2.jsx","line":15,"handler":"alertSettings"},"operation":{"method":"GET","endpoint":"/admin/push/alert-settings","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"xNc-KTxL6bJgCkaCJ0QIk_vI2ph_N4QIVF_LXikBC6k","exception":{"review":"2026-12-24 Alert settings page: alert-choices-postgres.test.js and PushSettingsV2.test.jsx.","reason":"Notification settings: reads the signed-in person's own alert choices and saves one (Ring, List or Off). Sends nothing to customers. No Intelligence Bar action."}}
+]
