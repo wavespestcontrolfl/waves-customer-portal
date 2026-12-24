@@ -52,6 +52,7 @@ const shareText = (part, whole) => {
 
 // Every area by cost, tokens, calls and failures; a row opens the area.
 export function AreaFigures({ usage, areas, areaOf, costed, onOpen }) {
+  if (usage.rows.length === 0) return <p className="m-0 text-14 text-ink-secondary">No calls {periodText(usage.period)}.</p>;
   const groups = groupBy(usage.rows, (r) => areaOf.get(r.lane));
   const label = new Map(areas.map((a) => [a.key, a.label]));
   const t = total(usage.rows);
@@ -69,7 +70,7 @@ export function AreaFigures({ usage, areas, areaOf, costed, onOpen }) {
     .map((a) => ({ ...a, rate: percent(a.errors, a.calls) })).sort((a, b) => b.rate - a.rate);
   return (
     <Swipe label="Usage by area">
-      {(costed ? ["usd", "tokens", "calls"] : ["tokens", "calls"]).map(by)}
+      {["usd", "tokens", "calls"].filter((m) => measuresOf(costed, usage.rows).includes(m)).map(by)}
       {t.errors > 0 && rates.length > 1 && (
         <Fig key="errors" name="Failed calls" value={`${percent(t.errors, t.calls).toFixed(1)}%`} note={`of calls failed ${when}, most often in ${label.get(rates[0].key)}`}>
           <Bars rows={rates.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.rate, text: `${a.rate.toFixed(1)}%`, onOpen: () => onOpen(a.key) }))} />
@@ -93,9 +94,9 @@ export function ModelFigures({ usage, pick, costed, start, catalog, models, lane
   return (
     <>
       <MeasureFigures usage={usage} pick={pick} costed={costed} start={measure} onMeasure={setMeasure} />
-      {top && (
+      {list.length + quiet.length > 0 && (
         <Swipe label={`${label} by model`}>
-          <Fig key="all" name={`${label} by model`} value={shareText(top.amount, t)} note={`of the ${label.toLowerCase()} ${measure === "calls" ? "go" : "is"} ${measure === "calls" ? "to " : ""}${catalog[top.key]?.label || top.key}`}>
+          <Fig key="all" name={`${label} by model`} value={top ? shareText(top.amount, t) : format(0)} note={!top ? `${phrase} ${periodText(usage.period)}` : `of the ${label.toLowerCase()} ${measure === "calls" ? "go" : "is"} ${measure === "calls" ? "to " : ""}${catalog[top.key]?.label || top.key}`}>
             <Bars rows={[
               ...list.map((m) => ({ key: m.key, label: <ModelName catalog={catalog} id={m.key} />, amount: m.amount, text: format(m.amount), onOpen: () => onModel(m.key) })),
               ...quiet.map((m) => ({ key: m.id, label: <ModelName catalog={catalog} id={m.id} />, amount: 0, text: m.backupOnly ? "Backup" : "Not used", onOpen: () => onModel(m.id) })),
