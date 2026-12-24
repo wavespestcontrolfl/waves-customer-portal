@@ -59,25 +59,27 @@ async function settle(claim, usage) {
 
 // ── A long answer: the full bar makes several calls, and its tools may make their own ──
 
-const NOTHING_USED = { input_tokens: 0, output_tokens: 0 };
+const giveBack = (claim) => db(TABLE).where({ id: claim.id }).update({ spent_usd: 0 });
 const refuse = (wallet, claim) => { wallet.refused = claim.refused; };
 
 /** Pay one dollar ahead for calls from deeper down; every other call then pays for itself. False = no money for it. */
 async function openWallet(wallet, taskId) {
-  Object.assign(wallet, { taskId, left: Wallet.PAID_AHEAD_USD });
+  Object.assign(wallet, { taskId, left: Wallet.PAID_AHEAD_USD, state: 'opening' });
   const { map } = await llmCost.loadPrices(db);
   wallet.mostFor = ({ provider, model, request, maxTokens }) => mostFor(llmCost.priceFor(map, model), { provider, maxInputTokens: mostTokens(request), maxOutputTokens: maxTokens, cached: provider === 'anthropic' });
   const claim = await reserveUsd({ lane: wallet.lane, model: 'paid ahead', usd: wallet.left, keepUsd: wallet.keepUsd, taskId });
+  const opened = !claim.refused && wallet.state === 'opening';
   if (claim.refused) refuse(wallet, claim);
-  Object.assign(wallet, claim.refused ? { state: 'closed' } : { state: 'open', ahead: claim });
-  return !claim.refused;
+  else if (!opened) await giveBack(claim); // it ended while the money was being set aside
+  Object.assign(wallet, opened ? { state: 'open', ahead: claim } : { state: 'closed' });
+  return opened;
 }
 
 /** One model call of the bar or of its own tools. Inside a wallet the most it can cost is reserved first; without the money it is not made. */
 async function payForCall(params, call) {
   const wallet = Wallet.current();
   if (!wallet) return call();
-  if (wallet.state !== 'open') throw Wallet.unpaid('This spoken command has ended');
+  if (wallet.state !== 'open') throw Wallet.unpaid('This spoken command is not open');
   if (Wallet.searchesWeb(params)) throw Wallet.unpaid('A web search has no known price before it runs');
   const claim = await reserve({ lane: wallet.lane, model: params.model, maxInputTokens: mostTokens(params), maxOutputTokens: params.max_tokens, cached: true, keepUsd: wallet.keepUsd, taskId: wallet.taskId });
   if (claim.refused) {
@@ -85,13 +87,13 @@ async function payForCall(params, call) {
     throw Object.assign(new Error('The monthly limit for spoken commands is reached'), { code: 'SPOKEN_LIMIT' });
   }
   if (wallet.state !== 'open') { // it ended while the reserve was being made
-    await settle(claim, NOTHING_USED);
+    await giveBack(claim);
     throw Wallet.unpaid('This spoken command has ended');
   }
   // One try only: the reserve covers one, and each try can be billed.
   const message = await call({ maxRetries: 0 }).catch(async (err) => {
     // Refused outright = nothing was billed. Anything else may follow an attempt that was: the reserve stays.
-    if (llmCost.REFUSED_STATUSES.includes(String(err?.status))) await settle(claim, NOTHING_USED).catch(() => {});
+    if (llmCost.REFUSED_STATUSES.includes(String(err?.status))) await giveBack(claim).catch(() => {});
     throw err;
   });
   // Not settled = the reserve keeps counting; the answer is paid for and goes on.
@@ -101,8 +103,9 @@ async function payForCall(params, call) {
 
 /** What was taken from the dollar paid ahead, at its highest price; the rest is free again. */
 async function closeWallet(wallet) {
-  if (wallet.state !== 'open') return;
+  const { state } = wallet;
   wallet.state = 'closed';
+  if (state !== 'open') return; // nothing was set aside, or openWallet gives it back
   await db(TABLE).where({ id: wallet.ahead.id }).update({ spent_usd: round6(Wallet.PAID_AHEAD_USD - wallet.left) });
 }
 

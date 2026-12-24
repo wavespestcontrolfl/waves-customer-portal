@@ -293,6 +293,38 @@ suite('the glasses pass and the money of a long answer', () => {
       expect(Number((await log())[1].spent_usd)).toBe(0);
     });
 
+    test('while the money is being set aside no call goes out, and an answer that ends then gives it back', async () => {
+      const call = jest.fn(async () => message());
+      await Wallet.within(wallet, async () => {
+        const opening = Spend.openWallet(wallet, null);
+        await expect(Spend.payForCall(params, call)).rejects.toMatchObject(unpaid);
+        expect(() => Wallet.beforeCall({ provider: 'openai', model: 'x' }, { request: 'x', maxTokens: 1 })).toThrow('no money');
+        await Spend.closeWallet(wallet);
+        expect(await opening).toBe(false);
+        await expect(Spend.payForCall(params, call)).rejects.toMatchObject(unpaid);
+      });
+      expect(call).not.toHaveBeenCalled();
+      expect(wallet.state).toBe('closed');
+      expect((await log()).map((row) => Number(row.spent_usd ?? row.reserved_usd))).toEqual([0]);
+    });
+
+    test('an adapter that states no size answers "no" as it promises, and asks no provider', async () => {
+      const { callWorkersAIDecision, callGeminiDecision } = require('../services/llm/call');
+      const { MODEL_CATALOG } = require('../config/models');
+      const decider = (provider) => Object.keys(MODEL_CATALOG).find((key) => MODEL_CATALOG[key].provider === provider && MODEL_CATALOG[key].caps?.includes('decision'));
+      const realFetch = global.fetch;
+      const keys = { CF_WORKERS_AI_TOKEN: 'made-up', CF_ACCOUNT_ID: 'made-up', GEMINI_API_KEY: 'made-up' };
+      const before = Object.fromEntries(Object.keys(keys).map((key) => [key, process.env[key]]));
+      Object.assign(process.env, keys);
+      global.fetch = jest.fn();
+      try {
+        const ask = { state: { text: 'x' }, input: 'x', questions: { a: { question: 'x' } }, laneId: 'someone_elses' };
+        const answers = await inWallet(async () => [await callWorkersAIDecision({ ...ask, model: decider('cloudflare') }), await callGeminiDecision({ ...ask, model: decider('gemini') })]);
+        expect(answers.map(({ ok, reason }) => [ok, reason])).toEqual([[false, 'error'], [false, 'error']]);
+        expect(global.fetch).not.toHaveBeenCalled();
+      } finally { global.fetch = realFetch; for (const [key, value] of Object.entries(before)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+    });
+
     test('the knowledge search uses words only: an embedding call has no reserve', async () => {
       const { embedQuery } = require('../services/llm/embed');
       const realFetch = global.fetch;

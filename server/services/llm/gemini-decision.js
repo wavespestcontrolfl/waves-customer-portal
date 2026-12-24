@@ -50,8 +50,8 @@ async function runGeminiDecision(
   const prep = prepareGeminiDecisionCall(args);
   if (prep.error) return failedLeg(base, { latencyMs: 0 }, prep.error);
   const t0 = nowMs();
-  if (observeLlmDispatch) observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
   try {
+    if (observeLlmDispatch) observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
     const resp = await fetch(GEMINI_DECISIONS_API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': prep.apiKey },

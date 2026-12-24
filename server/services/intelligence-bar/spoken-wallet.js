@@ -15,7 +15,7 @@ const PAY_FOR_THEMSELVES = new Set(['ib_admin', 'ib_tools']);
 
 const store = new AsyncLocalStorage();
 const within = (wallet, work) => store.run(wallet, work);
-// Its state is 'open', then 'closed'. Before that the short path runs, which reserves for itself.
+// Its state is 'opening', 'open', then 'closed'; only 'open' pays. Before that the short path runs, which reserves for itself.
 const current = () => { const wallet = store.getStore(); return wallet?.state ? wallet : null; };
 const unpaid = (why) => Object.assign(new Error(why), { code: 'SPOKEN_CALL_UNPAID' });
 

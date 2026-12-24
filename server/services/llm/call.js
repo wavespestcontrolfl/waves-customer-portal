@@ -587,8 +587,8 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
   const refusal = clefImagesRefusal(plan, bodyText, images);
   if (refusal) return failedLeg(base, { latencyMs: 0 }, refusal);
   const t0 = nowMs();
-  spendWriteGuard.observeLlmDispatch({ provider: 'cloudflare', model, policy: policyLabel }, { laneId });
   try {
+    spendWriteGuard.observeLlmDispatch({ provider: 'cloudflare', model, policy: policyLabel }, { laneId });
     const resp = await fetch(`${WORKERS_AI_ACCOUNTS_API}/${encodeURIComponent(account)}/ai/run/@cf/cloudflare/${model}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
