@@ -4,7 +4,7 @@
 // keeps the standard pest layout.
 import React from 'react';
 import CustomerReportHeader from '../CustomerReportHeader';
-import { actionButtonStyle } from '../panels/reportPanelUtils';
+import { actionButtonStyle, reserviceLeadRows } from '../panels/reportPanelUtils';
 import './reserviceLead.css';
 
 const textOf = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -12,22 +12,13 @@ const textOf = (value) => (typeof value === 'string' ? value.trim() : '');
 export function reserviceLeadView(data, mode) {
   const report = data?.reserviceAsksReport;
   if (mode !== 'live' || !Array.isArray(report?.items)) return null;
-  const items = report.items
-    .map((item) => ({
-      label: textOf(item?.label),
-      words: textOf(item?.words),
-      line: textOf(item?.line),
-      why: textOf(item?.why?.text) ? { title: textOf(item.why.title), text: textOf(item.why.text) } : null,
-    }))
-    .filter((item) => item.label && item.line);
+  const { items, steps } = reserviceLeadRows(report);
   if (!items.length) return null;
   return {
     headline: textOf(report.headline) || 'we came back and took care of it',
     items,
     expectation: textOf(report.expectation),
-    steps: (Array.isArray(report.expectationSteps) ? report.expectationSteps : [])
-      .map((step) => ({ when: textOf(step?.when), text: textOf(step?.text) }))
-      .filter((step) => step.when && step.text),
+    steps,
     topic: data.reserviceEligible === true ? textOf(report.stillSeeing) : '',
     billingLine: textOf(data.reserviceReport?.billingLine),
   };
@@ -42,7 +33,7 @@ function AskCard({ item }) {
       {item.why && (
         <div data-glass="soft" className="reservice-row reservice-lead-why">
           <h3 data-gt="h3x">{item.why.title}</h3>
-          {item.why.text.split('\n').filter(Boolean).map((line) => <p key={line}>{line}</p>)}
+          {item.why.lines.map((line) => <p key={line}>{line}</p>)}
         </div>
       )}
     </section>

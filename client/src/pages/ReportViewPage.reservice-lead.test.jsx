@@ -5,7 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import ReportViewPage from './ReportViewPage';
+import ReportViewPage, { reportAskPrompts } from './ReportViewPage';
 import pestReportV2 from './__fixtures__/pest-report-v2.json';
 
 const ASKS = {
@@ -24,9 +24,10 @@ const ITEM = {
 };
 const product = (name, category) => ({ id: name, product: { name, category, active_ingredient: 'Test', epa_reg: 'N/A' } });
 
-async function renderReport(asks) {
+async function renderReport(asks, extra = {}) {
   const payload = {
     ...pestReportV2, isCallback: true, reserviceEligible: true, reserviceAsksReport: asks,
+    ...extra,
     applications: [product('Test Surfactant', 'adjuvant'), product('Test Product', 'insecticide')],
   };
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => payload })));
@@ -58,6 +59,20 @@ describe('re-service lead report', () => {
     expect(details).toHaveTextContent('1-800-222-1222');
     expect(container.querySelector('#visit-summary')).toBeNull();
     expect(container.querySelector('#service-timeline')).toBeNull();
+  });
+
+  it('says "Ready once dry", never a clock time, and asks about the product rather than the spreader', async () => {
+    const readyAt = new Date(Date.now() + 3600e3).toISOString();
+    const reentry = {
+      displayTimezone: 'America/New_York', generatedAt: new Date().toISOString(),
+      targets: [{ key: 'exterior', label: 'Exterior', readyAt }],
+      petAdvisory: 'Keep people and pets off treated areas until sprays have dried.',
+    };
+    const container = await renderReport({ ...ASKS, items: [ITEM] }, { dynamicContext: { ...pestReportV2.dynamicContext, reentry } });
+    const ready = container.querySelector('#re-entry');
+    expect(ready).toHaveTextContent('Ready once dry');
+    expect(ready).not.toHaveTextContent(/after|\d:\d\d/i);
+    expect(reportAskPrompts({ applications: [product('Test Surfactant', 'adjuvant'), product('Test Product', 'insecticide')] })).toContain('Why was Test Product used?');
   });
 
   it('keeps the standard pest layout when the payload has no items', async () => {

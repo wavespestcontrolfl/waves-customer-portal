@@ -94,8 +94,8 @@ import {
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
 import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
-import ReserviceLead, { reserviceLeadView } from '../components/report/pestV2/ReserviceLead';
 import BoraCareReportCard, { isBoraCareApplication, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
+import ReserviceLead, { reserviceLeadView } from '../components/report/pestV2/ReserviceLead';
 
 export {
   formatDate,
@@ -806,8 +806,13 @@ export function serviceReportDateTimeLabel(data = {}) {
   return serviceDate || serviceTime;
 }
 
+// A sentence about our own form that older fallback reports stored (reworded 2026-12-24). It says nothing to a customer.
+export function withoutFormNote(text) {
+  return String(text || '').replace(/\s*No separate technician finding was supplied with the structured details used for this fallback\./, '').trim();
+}
+
 export function cleanVisitSummary(value) {
-  let text = String(value || '').replace(/\s+/g, ' ').trim();
+  let text = withoutFormNote(value).replace(/\s+/g, ' ').trim();
   if (!text) return '';
   text = text.replace(/^Thanks for having us out today\.\s*/i, 'Your routine service is complete. ');
   text = text.replace(/\band also knocked\b/i, 'and knocked');
@@ -3019,7 +3024,9 @@ export function reportAskPrompts(data = {}, serviceLine = 'pest') {
     const clean = String(text || '').trim();
     if (clean && !prompts.some((prompt) => prompt.toLowerCase() === clean.toLowerCase())) prompts.push(clean);
   };
-  const product = uniqueStrings((data.applications || []).map((app) => applicationProductName(app)))[0];
+  // A spreader is not what treated the pest, so the question names it only when nothing else was used.
+  const productsAsked = [...(data.applications || [])].sort((a, b) => Number(a?.product?.category === 'adjuvant') - Number(b?.product?.category === 'adjuvant'));
+  const product = uniqueStrings(productsAsked.map((app) => applicationProductName(app)))[0];
   const hasReentry = reentryInfoPresent(data.dynamicContext?.reentry);
   const coverage = normalizeServiceCoverage(data);
   const hasCoverage = Array.isArray(coverage?.items) && coverage.items.length > 0;
@@ -4476,9 +4483,11 @@ function ReserviceReadyLine({ context, mode, token }) {
   useEffect(() => {
     if (mode === 'live' && reentryIsTimed(context)) trackReportEvent(token, 'reentry_timer_viewed');
   }, [context, mode, token]);
+  // The label says "until dry", not a clock time (owner 2026-12-24), so a line that already says so gets no time.
+  const untilDry = !readiness.allReady && /\b(?:dry|dried)\b/i.test(readiness.precautions);
   return (
     <div className="reservice-lead-ready" id="re-entry">
-      <span className={`status-badge status-${readiness.allReady ? 'ready' : 'pending'}`}>{readiness.status}</span>
+      <span className={`status-badge status-${readiness.allReady ? 'ready' : 'pending'}`}>{untilDry ? 'Ready once dry' : readiness.status}</span>
       <p>{readiness.precautions}</p>
     </div>
   );
