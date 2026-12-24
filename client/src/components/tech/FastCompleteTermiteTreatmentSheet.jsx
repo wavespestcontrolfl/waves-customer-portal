@@ -132,7 +132,7 @@ function TreatmentForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      placeholder="What you treated, where, and what you saw"
+      placeholder="What you treated and saw"
       slots={PHOTO_SLOTS}
       state={state}
       heardNames={[said.termite, ...said.evidence, ...said.areas].filter(Boolean)}

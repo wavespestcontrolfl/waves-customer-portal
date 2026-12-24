@@ -424,22 +424,6 @@ function stockState(rows, ctx) {
   return ctx.stockAdvisory ? { hold: undefined, notices: out } : { hold: out[0], notices: [] };
 }
 
-// The lines for the products at 0 in stock while the stock is advisory (none holds the send; the office gets an alert
-// for each), one each, and Check stock for a count the office has fixed since.
-function StockNotices({ rows, checking, locked, onCheck }) {
-  if (!rows.length) return null;
-  return (
-    <>
-      {rows.map((row) => (
-        <p key={row.productId} className="tech-visit-muted tech-visit-status--warn" role="status">
-          {`${row.name} shows 0 in stock. You can still send. The office will restock it.`}
-        </p>
-      ))}
-      {!locked && <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checking} onClick={onCheck}>Check stock</Button>}
-    </>
-  );
-}
-
 function distinctPhotoCount(photos) {
   const unique = new Set();
   for (const photo of photos || []) {
@@ -776,7 +760,6 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
         onSubmit={submit}
         coverProps={picker.coverProps}
       >
-        <StockNotices rows={stockNotices} checking={checkingStock} locked={locked} onCheck={checkStock} />
         {stockRow && !locked && (
           <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         )}

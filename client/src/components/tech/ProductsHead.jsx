@@ -1,11 +1,11 @@
 // client/src/components/tech/ProductsHead.jsx
 //
 // The top of every Products section on the completion sheets (owner 2026-12-24): the search bar itself says
-// "Products used" and holds the section's buttons (Edit or Done, Hide) and its short note, with no title row above it.
+// "Products" and holds the section's buttons (Edit or Done, Hide) and its short note, with no title row above it.
 // With no search bar (no catalog loaded, or the product picker is open) the title row carries them instead.
 import React, { cloneElement } from 'react';
 
-const TITLE = 'Products used';
+const TITLE = 'Products';
 
 export default function ProductsHead({ search, note = null, children = null }) {
   const tools = note || children ? (

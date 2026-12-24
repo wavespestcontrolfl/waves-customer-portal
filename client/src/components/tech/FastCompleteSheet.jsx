@@ -87,7 +87,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  PestTankGallons, ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -110,7 +110,7 @@ import { resolveVisitPhotoPresets } from '../../lib/service-photo-presets';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
-import ProductsSummary from './ProductsSummary';
+import ProductList from './ProductList';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -1148,7 +1148,6 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             quickAmounts={ctx.fastCompletePhase1 === true}
             dosageCtx={dosageCtxFor(ctx)}
           />
-          <PestTankGallons rows={rows} locked={formLocked} onScale={products.scaleRows} />
           <PestsSection form={form} setField={setField} locked={formLocked} />
           <ChoiceSection title="Where" columns={3}>
             {AREA_CHIPS.map((label) => (
@@ -1188,7 +1187,6 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
         label={SEND_LABEL} onSubmit={submit}
         coverProps={picker.coverProps}
       >
-        <StockNotices rows={stockNotices} checking={checkingStock} locked={locked} disabled={voiceMicPending} onCheck={checkStock} />
         {stockRow && !locked && (
           <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} disabled={voiceMicPending} onClick={checkStock}>Check stock</Button>
         )}
@@ -1488,23 +1486,6 @@ function reportFlowMissing({ active, dictationPending, photoHold, traceHold, pho
     ] : []),
   ].find(([missing]) => missing) || [];
   return { reason, stockRow, fix, stockNotices: stockAdvisory ? active.filter(isOutOfStockRow) : [] };
-}
-
-// The lines for the products at 0 in stock while the stock is advisory (none holds the send; the office gets an alert
-// for each), one each, and Check stock for a count the office has fixed since (`disabled` while a voice capture runs:
-// another tap would drop its words).
-function StockNotices({ rows, checking, locked, onCheck, disabled }) {
-  if (!rows.length) return null;
-  return (
-    <>
-      {rows.map((row) => (
-        <p key={row.productId} className="tech-visit-muted tech-visit-status--warn" role="status">
-          {`${row.name} shows 0 in stock. You can still send. The office will restock it.`}
-        </p>
-      ))}
-      {!locked && <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checking} disabled={disabled} onClick={onCheck}>Check stock</Button>}
-    </>
-  );
 }
 
 // One-tap: the "Feet sprayed" box, where a perimeter spray has no saved trace the sheet knows of: none saved, or a
@@ -2404,7 +2385,6 @@ function ReportFlowForm({
   const stockButton = generateMissing.stockRow && !locked ? (
     <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
   ) : null;
-  const stockNotices = <StockNotices rows={generateMissing.stockNotices} checking={checkingStock} locked={locked} onCheck={checkStock} />;
 
   const write = async (fresh) => {
     if (writing || preReading || generateMissing.reason) return;
@@ -2562,7 +2542,7 @@ function ReportFlowForm({
         removingTrace={removingTrace}
         traceError={traceError}
         feetField={feetFieldFor({ oneTap, trace, active, draft, value: typedFeet, onChange: setTypedFeet })}
-        pdfPreviewRequest={diagUi.pdfPreviewRequest(ctx, record, draft, visitPhotos.photos, request)} stockNotices={stockNotices}
+        pdfPreviewRequest={diagUi.pdfPreviewRequest(ctx, record, draft, visitPhotos.photos, request)}
         sources={writerSources({
           productCount: active.length,
           photoCount: visitPhotos.photos.length,
@@ -2615,7 +2595,7 @@ function ReportFlowForm({
       onFullForm={onFullForm}
       isMobile={isMobile}
       onAddProduct={addProduct}
-      productVoice={productVoice} noteClipEnabled={voiceFill} noteOutcome={noteOutcome} stockNotices={stockNotices}
+      productVoice={productVoice} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
@@ -2646,7 +2626,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 function ReportStep({
   ctx, wrapUp, service, onSiteSince, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
   blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, mapOpen, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
-  onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest,
+  onBackFromPrompt, feetField, outlineReuse, pdfPreviewRequest,
 }) {
   const { draft, writing, writeError } = report;
   const [editing, setEditing] = useState(false);
@@ -2683,7 +2663,6 @@ function ReportStep({
         {writing && <WritingView sources={sources} />}
         {writeError && !writing && <ActionFeedback error className="tech-visit-feedback">{writeError}</ActionFeedback>}
         {traceError && <ActionFeedback error className="tech-visit-feedback">{traceError}</ActionFeedback>}
-        {stockNotices}
         {showDraft && (
           <ReportCard
             draft={draft}
@@ -2725,14 +2704,13 @@ function VisitPromisesSlot({ visitPromises }) {
 
 function VisitStepProducts({
   hidden, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
-  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices, classic,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, classic,
 }) {
   if (hidden) return null;
-  const Folded = classic ? ProductsLine : ProductsSummary;
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
-      {productsOpen ? (
+      {productsOpen || !classic ? (
         <ProductsSection
           products={products}
           heardLines={<ProductHeardLines voice={productVoice} rows={products.rows} />}
@@ -2743,10 +2721,8 @@ function VisitStepProducts({
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
-        <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
+        <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
       )}
-      <PestTankGallons rows={products.rows} locked={locked} onScale={products.scaleRows} />
-      {stockNotices}
     </>
   );
 }
@@ -2787,7 +2763,7 @@ function VisitStep({
   asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
-  productVoice, noteClipEnabled = false, noteOutcome, stockNotices, trace, tracer, onTrace,
+  productVoice, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded = false, outlineReuse,
   diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
@@ -2872,7 +2848,7 @@ function VisitStep({
             hidden={diagUi.active} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices} classic={keepsClassicCompleteSheet(service)}
+            phase1={phase1} stationServicedCount={stationServicedCount} classic={keepsClassicCompleteSheet(service)}
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
@@ -2948,9 +2924,21 @@ function ProductsSection({
     setEditingId(null);
   };
   const removeEditing = () => {
-    other.buttonRef.current?.focus();
+    other.buttonRef?.current?.focus();
     removeRow(editing.productId);
   };
+  const addedEditorFor = (row, id) => (
+    <AddedProductEditor
+      key={row.productId} id={id} row={row} method={method} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts}
+      suggestedDose={suggestedDoseForRow(row, dosageCtx)} onChange={(patch) => updateRow(row.productId, patch)} onRemove={removeEditing} onDone={closeEditor}
+    />
+  );
+  const amountRowFor = (row) => (
+    <AmountRow
+      key={row.productId} row={row} rate={rowRate(row, method)} quickAmounts={quickAmounts} suggestedDose={suggestedDoseForRow(row, dosageCtx)}
+      onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)))}
+    />
+  );
   const editAmountsButton = (
     <Button type="button" variant="ghost" className="tech-visit-action" aria-pressed={editAmounts} onClick={onToggleEdit}>
       {editAmounts ? 'Done' : 'Edit'}
@@ -2960,12 +2948,13 @@ function ProductsSection({
     <section className="tech-visit-choice-section">
       {/* The report flow folds the products back into one line. */}
       <ProductsHead search={search}>
-        {editAmountsButton}
-        {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
+        {classic && editAmountsButton}
+        {classic && onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
       </ProductsHead>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
-      <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
-      <div className={classic ? 'tech-visit-tile-grid' : 'tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines'}>
+      <ProductSizingControls rows={rows} dosageCtx={dosageCtx} />
+      {classic ? (
+      <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile
             key={row.productId}
@@ -2980,34 +2969,17 @@ function ProductsSection({
           />
         ))}
       </div>
-      {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
-      {heardLines}
-      {editing && (
-        <AddedProductEditor
-          key={editing.productId}
-          id={editorId}
-          row={editing}
-          method={method}
-          stickyPicks={stickyPicks}
-          locked={locked}
-          quickAmounts={quickAmounts}
-          suggestedDose={suggestedDoseForRow(editing, dosageCtx)}
-          onChange={(patch) => updateRow(editing.productId, patch)}
-          onRemove={removeEditing}
-          onDone={closeEditor}
+      ) : (
+        <ProductList
+          rows={rows} locked={locked} addedId={editing?.productId || null} onAdded={setEditingId} onScale={scaleRows}
+          onActive={(row, active) => updateRow(row.productId, { active })} renderAmount={amountRowFor} renderAdded={addedEditorFor}
         />
       )}
-      {editAmounts && rows.filter((row) => row.active).map((row) => (
-        <AmountRow
-          key={row.productId}
-          row={row}
-          rate={rowRate(row, method)}
-          quickAmounts={quickAmounts}
-          suggestedDose={suggestedDoseForRow(row, dosageCtx)}
-          onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)))}
-        />
-      ))}
-      <OtherProductButton {...other} popover={popover} />
+      {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
+      {heardLines}
+      {classic && editing && addedEditorFor(editing, editorId)}
+      {classic && editAmounts && rows.filter((row) => row.active).map(amountRowFor)}
+      {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
 }
