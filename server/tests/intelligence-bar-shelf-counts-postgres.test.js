@@ -165,6 +165,19 @@ jest.setTimeout(60000);
     expect(readAmount('less than 2 jugs of zorvex', ['Zorvex'])).toEqual({ ask: 'words', words: 'less than' });
     for (const words of ['zorvex is almost empty', 'zorvex is not empty', 'about none of the zorvex']) expect(readAmount(words, ['Zorvex'])).toEqual({ ask: 'none' });
   });
+  test('a count cut in two, a blank one and a "not zero" save nothing', async () => {
+    expect(await preview({ said: 'zorvex one jug' }, { said: 'and a half' })).toMatchObject({ code: 'invalid_input', error: expect.stringMatching(/names no product/) });
+    expect(await preview({ said: 'zorvex one jug' }, { said: ' ' })).toMatchObject({ code: 'invalid_input' });
+    expect(await preview({ said: 'zorvex is not zero' })).toMatchObject({ code: 'needs_answer' });
+    expect((await preview({ said: 'zorvex is zero' }, { said: 'fernbrook zero bags' })).lines).toEqual([expect.objectContaining({ product: 'Fernbrook 91-0-13 PolyMix', after: 0 })]);
+    expect(tools.groundedInWords({ preview: { lines: [], quotes: [''] }, prompt: 'we bought zorvex' })).toMatchObject({ failed: true });
+  });
+  test("a formulation in the name is never grams", () => {
+    const dyl = ['Dylox 6.2 G Granular Insecticide'];
+    expect(readAmount('dylox 6.2G', dyl)).toEqual({ ask: 'none' });
+    expect(readAmount('dylox 6.2 G, two bags', dyl)).toMatchObject({ amount: 2, unit: 'container' });
+    expect(readAmount('dylox 60 g', dyl)).toMatchObject({ amount: 60, unit: 'g' });
+  });
   test('a pack of several containers on file is asked about', async () => {
     await db('products_catalog').where({ id: ids.quillTl }).update({ container_size: '2 x 1 gal jugs' });
     expect((await preview({ said: 'quillrite TL, two jugs' })).needs_answer[0].ask).toMatch(/isn't clear on file/);

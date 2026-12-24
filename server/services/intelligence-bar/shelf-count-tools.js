@@ -15,7 +15,7 @@ const inventory = require('../inventory-operations');
 const { parsePackIntoUnit, unitLabel } = require('../inventory-order-sizes');
 const { parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
-const { AMOUNT_RE, ANALYSIS_RE, aroundCounts, readAmount, strengthsIn } = require('../shelf-count-words');
+const { AMOUNT_RE, ANALYSIS_RE, aroundCounts, isPiece, readAmount, strengthsIn } = require('../shelf-count-words');
 
 const MAX_COUNTS = 40;
 
@@ -121,7 +121,7 @@ function countedAmount(count, product) {
   const counted = product.inventory_unit ? ` ${product.name} is counted in ${unitLabel(product.inventory_unit)}.` : '';
   if (UNCLEAR[said.ask]) return { problem: question(count, UNCLEAR[said.ask](said)) };
   // An empty shelf needs no unit, and a product counted in pieces needs none either.
-  const unit = said.unit || (said.amount === 0 || (product.inventory_unit === 'each' && !said.words) ? normalizeInventoryUnit(product.inventory_unit) : null);
+  const unit = said.unit || (!said.words && (said.amount === 0 || product.inventory_unit === 'each') ? normalizeInventoryUnit(product.inventory_unit) : null);
   if (!unit) return { problem: question(count, `${said.amount} of what?${counted}`) };
   if (unit === 'container') return containerAmount(count, product, said);
   if (!product.inventory_unit && unitDefinition(unit)?.dimension === 'ambiguous') return { problem: question(count, 'Is that by weight or fluid ounces?') };
@@ -163,6 +163,8 @@ async function previewCounts(input) {
   const counts = Array.isArray(input.counts) ? input.counts.slice(0, MAX_COUNTS + 1) : [];
   if (!counts.length || counts.length > MAX_COUNTS) return { error: `Pass 1 to ${MAX_COUNTS} counts.`, code: 'invalid_input' };
   const catalog = await loadCatalog();
+  const piece = counts.find((raw) => isPiece(raw?.said) && !productsSaid(raw?.said || '', catalog).length);
+  if (piece) return { error: `"${piece.said || ''}" names no product. No count was saved. Copy each count whole, its product and all of its amount together; if they named no product, ask which one.`, code: 'invalid_input' };
   const asked = counts.map((raw) => ({ ...raw, said: String(raw?.said || '').trim() }));
   const read = [];
   for (const count of asked) read.push(await readCount(count, catalog));
@@ -184,8 +186,8 @@ async function previewCounts(input) {
 function groundedInWords({ preview, prompt, grounded }) {
   if (grounded) return {};
   const { missing, words = [] } = aroundCounts(prompt, preview.quotes);
-  if (!missing && !words.length) return {};
-  const problem = missing ? `"${missing}" is not in the operator's message.` : `The operator's message also says "${words.join(' ')}", which is in no count and could change one.`;
+  if (missing === undefined && !words.length) return {};
+  const problem = missing !== undefined ? `"${missing}" is not in the operator's message.` : `The operator's message also says "${words.join(' ')}", which is in no count and could change one.`;
   return { failed: true, modelResult: { error: `${problem} No count was saved. Copy every count in full from their latest message; if other words remain, ask them to say only what is on the shelf now. A purchase, a use or a write-off goes to adjust_stock.`, code: 'target_clarification_required' } };
 }
 

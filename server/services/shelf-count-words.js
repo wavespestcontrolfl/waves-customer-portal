@@ -67,7 +67,10 @@ function withoutNameNumbers(text, names) {
   const strengths = new RegExp(`\\b${N}\\s*(?:%|percent\\b|(?:${CODES}|se|me|sp|tg|f)\\b)`, 'g');
   // A plain number that runs into another one ("Mefenoxam 2 1/2 gallons") could be the name's or the amount's: it stays, on its own.
   const drop = (number) => (all, at, whole) => (/^[\d.]+$/.test(number) && MORE_NUMBER_RE.test(whole.slice(at + all.length)) ? `${number} ; ` : ' ');
-  return own.reduce((words, number) => words.replace(new RegExp(`(?<![\\w./])${number.replace(/[.\\/-]/g, '\\$&')}(?![\\w/]|\\.\\d|\\s*${UNIT_WORDS})`, 'g'), drop(number)), clean(text))
+  // "6.2 G" in a name is a formulation, so "Dylox 6.2G" is never 6.2 grams.
+  const grades = (lower(names.join(' ; ')).match(/\d+(?:\.\d+)?\s*[gl]\b/g) || []).map((grade) => new RegExp(`(?<![\\w./])${grade.replace('.', '\\.').replace(/\s*([gl])$/, '\\s*$1')}\\b`, 'g'));
+  const said = grades.reduce((words, grade) => words.replace(grade, ' '), clean(text));
+  return own.reduce((words, number) => words.replace(new RegExp(`(?<![\\w./])${number.replace(/[.\\/-]/g, '\\$&')}(?![\\w/]|\\.\\d|\\s*${UNIT_WORDS})`, 'g'), drop(number)), said)
     .replace(ANALYSIS_RE, ' ').replace(strengths, ' ').replace(/\b[a-z]+\d[a-z0-9]*\b/g, ' ');
 }
 
@@ -98,6 +101,9 @@ function readAmount(text, names) {
   return Number(numbers[0]) === 0 && !strange ? { amount: 0, unit: null, size: null } : { ask: 'unit', amount: Number(numbers[0]), words: strange };
 }
 
+/** A piece of a count that names nothing ("and a half", "40 ounces"): it belongs to another count, so neither can be trusted. */
+const isPiece = (text) => !strangeWords(STEPS.reduce((said, [pattern, to]) => said.replace(pattern, to), clean(text)).replace(new RegExp(`\\b(?:${UNIT})\\b|\\d`, 'g'), ' '), []).length;
+
 /** The words of a message, numbers in one form ("1½" and "1 1/2" are the same). */
 const spoken = (text) => STEPS.slice(0, 5).reduce((said, [pattern, to]) => said.replace(pattern, to), clean(text)).match(/\d+(?:\.\d+)?(?:\/\d+)?[a-z]*|[a-z0-9]+/g) || [];
 
@@ -117,4 +123,4 @@ function aroundCounts(text, quotes) {
   return { words: said.filter((word, i) => !used.has(i) && !SMALL_WORDS.has(word)) };
 }
 
-module.exports = { AMOUNT_RE, ANALYSIS_RE, aroundCounts, readAmount, strengthsIn };
+module.exports = { AMOUNT_RE, ANALYSIS_RE, aroundCounts, isPiece, readAmount, strengthsIn };
