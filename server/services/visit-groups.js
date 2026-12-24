@@ -479,7 +479,20 @@ async function carryVisitReminderState(t, visit, rows) {
   }
 }
 
-async function splitChild({ visitId, scheduledServiceId, createdBy }) {
+// The live services on a stop as a confirm card pins them (Intelligence Bar split_visit).
+async function liveMemberSnapshot(conn, visitId) {
+  const rows = await conn('scheduled_services').where({ visit_id: visitId }).whereNotIn('status', TERMINAL_ROW_STATUSES).orderBy('id')
+    .select('id', 'service_type', 'status', 'technician_id', 'scheduled_date', 'window_start', 'window_end');
+  return rows.map((row) => ({ ...row, scheduled_date: dateOnly(row.scheduled_date) }));
+}
+
+// Refuses, under the stop lock, when the stop is no longer the one an approval showed. No approval passed: no check.
+async function assertExpectedMembers(t, visitId, expected) {
+  if (!expected || JSON.stringify(await liveMemberSnapshot(t, visitId)) === JSON.stringify(expected)) return;
+  throw Object.assign(new Error('the stop changed after it was approved'), { code: 'VISIT_MEMBERS_CHANGED' });
+}
+
+async function splitChild({ visitId, scheduledServiceId, createdBy, expectedMembers }) {
   return db.transaction(async (t) => {
     const visit = await t('service_visits').where({ id: visitId }).first();
     if (!visit) throw new Error('visit not found');
@@ -489,8 +502,10 @@ async function splitChild({ visitId, scheduledServiceId, createdBy }) {
     if (!gate.ok) {
       const err = new Error(`split refused: ${gate.reason}`);
       err.code = 'VISIT_SPLIT_REFUSED';
+      err.reason = gate.reason;
       throw err;
     }
+    await assertExpectedMembers(t, visitId, expectedMembers);
     const child = await t('scheduled_services')
       .where({ id: scheduledServiceId, visit_id: visitId }).first();
     if (!child) throw new Error('row is not a member of this visit');
@@ -3172,6 +3187,8 @@ module.exports = {
   incompleteMoveMessage,
   appointmentSendHeld,
   splitChild,
+  canSplit,
+  liveMemberSnapshot,
   handleChildTerminal,
   handleChildStopChanged,
   ensureLegacyCompletable,
