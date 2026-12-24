@@ -754,7 +754,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(onCustomerHomeChange).toHaveBeenCalledWith('not_home_full_access');
     cleanup();
 
-    // Direct closeout with #9363 autofill context sends products: [] and offers Same-Driveway handoff button.
+    // Direct closeout with #9363 autofill context sends products: [] and opens the next service at the home by itself.
     const directReq = trapRequest(TRAP_READ, {
       propertySizedAutofill: true,
       dosageHints,
@@ -768,7 +768,6 @@ describe('counts and the technician\'s rating (step 4)', () => {
     fireEvent.click(sendButton());
     await screen.findByTestId('fast-complete-sent');
     expect(directReq.bodies('/complete')[0]).toMatchObject({ products: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Next: Quarterly Pest →' }));
     expect(onOpenNextAfterSave).toHaveBeenCalledTimes(1);
   });
 
