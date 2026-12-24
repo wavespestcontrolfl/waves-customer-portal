@@ -34,6 +34,10 @@ import {
 // this fixture is the tripwire: add a target the patterns don't recognize and
 // this test fails instead of the prefill quietly going empty in the field.
 const CATALOG_TARGETS = [
+  // Written by migration 20261224130000.
+  "Dandelion", "Plantain", "Oxalis", "Matchweed", "Pennywort",
+  "Oleander caterpillar", "Aedes mosquitoes", "Culex mosquitoes", "White clover", "Common chickweed", "Annual bluegrass (Poa annua)",
+  "Crabgrass (pre-emergent)", "Take-all patch", "Gray leaf spot", "Florida pusley", "Virginia buttonweed", "Mealybugs", "Soft scale",
   "Aedes mosquitoes", "Aedes mosquitoes (container breeders)", "American cockroach",
   "American cockroaches", "Annual bluegrass (Poa annua)", "annual grassy weeds",
   "Anthracnose", "ants", "Ants", "Aphids", "Armyworms", "Bed bugs",
@@ -327,6 +331,13 @@ describe("labelTargetLines", () => {
   it("classifies every target in the live catalog", () => {
     const unclassified = CATALOG_TARGETS.filter((t) => labelTargetLines(t).length === 0);
     expect(unclassified).toEqual([]);
+  });
+
+  it("keeps the oleander caterpillar off a lawn visit", () => {
+    const targets = ["Oleander caterpillar", "Armyworms", "Sod webworms"];
+    expect(filterLabelTargetsForLine(targets, lines("Lawn Care"))).toEqual(["Armyworms", "Sod webworms"]);
+    expect(filterLabelTargetsForLine(targets, lines("Tree & Shrub Care"))).toEqual(["Oleander caterpillar"]);
+    expect(labelTargetLines("Caterpillars")).toEqual(["tree_shrub", "lawn"]);
   });
 
   it("fails closed on a target no pattern recognizes", () => {
