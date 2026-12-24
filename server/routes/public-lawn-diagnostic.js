@@ -182,7 +182,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
   const primaryRow = Array.isArray(diagnosis.findings)
     ? diagnosis.findings.find((f) => f && f.name === diagnosis.primary_finding)
     : null;
-  const heroConfidence = lowerConfidence(diagnosis.confidence, primaryRow && primaryRow.confidence);
+  const heroConfidence = lowerConfidence(diagnosis.confidence, primaryRow && (clampEnum(primaryRow.confidence, CONFIDENCE_VALUES) || 'unknown'));
 
 
   const newSod = newSodLine(contract);

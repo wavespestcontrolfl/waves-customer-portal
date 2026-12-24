@@ -114,6 +114,13 @@ describe('findings that read the same are listed once', () => {
     expect(describeEdits('lawn', row).findings.map((f) => f.label)).toEqual(['general lawn stress']);
   });
 
+  test('nor do the summary and main finding, when the main finding has no usable confidence', () => {
+    const contract = contractOf(FOUR);
+    contract.customer_summary = 'Chinch bugs are damaging the front lawn.';
+    contract.diagnosis = { ...contract.diagnosis, primary_finding: 'Chinch bugs', confidence: 'high', findings: [{ name: 'Chinch bugs', severity: 'severe' }] };
+    expect(JSON.stringify(buildPublicLawnReport(rowOf(contract)))).not.toMatch(/chinch/i);
+  });
+
   test('a severe finding past the first twelve still speaks for its line', () => {
     const contract = contractOf(FOUR);
     const mild = Array.from({ length: 12 }, () => ({ name: 'Turf color stress', confidence: 'low', severity: 'mild' }));
