@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { BrandName } from "../../components/admin/BrandLogo";
+import PriceMatchWeek from "../../components/admin/PriceMatchWeek";
 import {
   UiSurface,
   Button,
@@ -281,6 +282,7 @@ export default function PriceMatchPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
+      <PriceMatchWeek />
       <ActionSlider
         label="Scan actions"
         className="mb-4"
@@ -290,15 +292,9 @@ export default function PriceMatchPage() {
         ]}
       />
       <p className="mb-5 max-w-[720px] text-ui-body text-ink-secondary">
-        Vendor price-match request drafts for{" "}
-        {recipient ? (
-          <strong className="font-medium">{recipient}</strong>
-        ) : (
-          "the SiteOne rep"
-        )}
-        . The weekly scan stages a draft when a competitor's published per-unit
-        price beats our SiteOne price, with a proof link for each line. Nothing
-        is emailed until you review and click send.
+        Lower prices at other stores, each with a proof link, ready to send to{" "}
+        {recipient ? <strong className="font-medium">{recipient}</strong> : "Mark"}. The list is emailed to you every
+        Monday. Mark gets nothing unless you forward it or send it here.
       </p>
       <div
         className="mb-5 flex md:flex-wrap gap-2 u-mobile-slider"
