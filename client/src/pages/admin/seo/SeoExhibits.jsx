@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
 // The four search and website charts: AI answers, rankings, Google clicks and visits.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BarColumns, BarRows, ChartSlides, Exhibit, TONE } from "../../../components/dashboard/exhibits";
+import SmoothLine from "../../../components/dashboard/SmoothLine";
+import { BarRows, ChartSlides, Exhibit, TONE } from "../../../components/dashboard/exhibits";
 import { ActionFeedback } from "../../../components/ui";
 import { count } from "../../../lib/chartHeadlines";
 import { aiAnswersHeadline, clicksHeadline, rankingsHeadline, visitsHeadline } from "../../../lib/searchHeadlines";
@@ -24,7 +25,7 @@ export function AiAnswersExhibit({ total = 0, checked = 0, withAIO = 0, withSour
     ? [["Names Waves", wavesCited], ["Leaves us out", leftOut, TONE.bad], unread > 0 && ["Not read", unread, TONE.soft], ...rest]
     : [["AI answer", withAIO], ...rest];
   return (
-    <Exhibit label="AI answers" headline={aiAnswersHeadline({ named: wavesCited, leftOut, shown: withAIO, checked })}>
+    <Exhibit headline={aiAnswersHeadline({ named: wavesCited, leftOut, shown: withAIO, checked })}>
       <BarRows rows={counted(rows.filter(Boolean))} />
     </Exhibit>
   );
@@ -37,25 +38,19 @@ export function RankingsExhibit({ positions, up, down }) {
   const below = inRange(11, Infinity);
   if (positions.length === 0) return null;
   return (
-    <Exhibit label="Google rankings" headline={rankingsHeadline({ firstPage: top + page, total: positions.length, up, down })}>
+    <Exhibit headline={rankingsHeadline({ firstPage: top + page, total: positions.length, up, down })}>
       <BarRows rows={counted([["Top 3", top], ["4 to 10", page], ["Below 10", below, TONE.soft], ["Not found", positions.length - top - page - below, TONE.soft]])} />
     </Exhibit>
   );
 }
-
-// Eight numbers share a phone's width, so 1,240 is written 1.2K.
-const compact = (value) => value.toLocaleString("en-US", { notation: "compact" });
 
 function GoogleClicksExhibit({ weeks }) {
   if (!weeks || weeks.length < 3) return null;
   const first = weeks[0];
   const last = weeks.at(-1);
   return (
-    <Exhibit label="Google clicks" headline={clicksHeadline({ first: first.clicks, last: last.clicks, to: shortDay(last.end), since: shortDay(first.end) })}>
-      <BarColumns
-        rows={weeks.map((week) => ({ key: week.end, label: shortDay(week.end), value: week.clicks }))}
-        format={compact}
-      />
+    <Exhibit headline={clicksHeadline({ first: first.clicks, last: last.clicks, since: shortDay(first.end) })}>
+      <SmoothLine points={weeks.map(({ end, clicks }) => ({ key: end, name: `Week to ${shortDay(end)}`, label: shortDay(end), value: clicks, text: count(clicks) }))} />
     </Exhibit>
   );
 }
@@ -121,7 +116,7 @@ export function VisitsExhibit({ windows, days, onRetry }) {
   if (windows.failed) return <ActionFeedback error onRetry={onRetry}>Website visits could not be loaded.</ActionFeedback>;
   const { now, nowLabel, before, beforeLabel } = windows;
   return (
-    <Exhibit label="Website visits" headline={visitsHeadline({ now, before, days })}>
+    <Exhibit headline={visitsHeadline({ now, before, days })}>
       <BarRows rows={counted([[nowLabel, now], [beforeLabel, before, TONE.soft]])} />
     </Exhibit>
   );

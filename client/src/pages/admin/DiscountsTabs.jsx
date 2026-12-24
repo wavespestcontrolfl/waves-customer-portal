@@ -165,7 +165,7 @@ function DiscountChart({ stats }) {
     .filter((row) => row.given > 0)
     .sort((a, b) => b.given - a.given);
   return (
-    <Exhibit label="Discounts" headline={discountsHeadline({ rows: given, total: stats.totalGiven })}>
+    <Exhibit headline={discountsHeadline({ rows: given, total: stats.totalGiven })}>
       {given.length > 0 && (
         <BarRows
           rows={given.slice(0, 6).map((row) => ({

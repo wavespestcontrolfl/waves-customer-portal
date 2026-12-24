@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
-import React, { useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Button, Card, CardBody, cn } from "../../../components/ui";
+import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { MEASURES, bucketLabel } from "./usage";
 
 // The Agents charts: a card that opens with what the chart shows (`say`), one gray line on what it is (`sub`), then the marks. Days and
@@ -41,82 +42,15 @@ export function Fig({ name, say, sub, bad = false, children }) {
   );
 }
 
-// A smooth line through the points that never swings past them: each bend is flat where the run turns.
-export function curve(spots) {
-  const slope = (i) => {
-    const [before, at, after] = [spots[i - 1], spots[i], spots[i + 1]];
-    if (!before || !after || (at.y - before.y) * (after.y - at.y) <= 0) return 0;
-    const [a, b] = [at.y - before.y, after.y - at.y];
-    return (2 * a * b) / (a + b);
-  };
-  return spots.slice(1).reduce((path, to, i) => {
-    const from = spots[i];
-    const third = (to.x - from.x) / 3;
-    return `${path} C${from.x + third},${from.y + slope(i) / 3} ${to.x - third},${to.y - slope(i + 1) / 3} ${to.x},${to.y}`;
-  }, `M${spots[0].x},${spots[0].y}`);
-}
-
-// The points that carry their number: the last, the highest and the lowest, where they do not crowd each other.
-export function named(values) {
-  const room = Math.ceil(values.length / 7);
-  return [values.length - 1, values.lastIndexOf(Math.max(...values)), values.lastIndexOf(Math.min(...values))]
-    .reduce((kept, i) => (kept.every((k) => Math.abs(k - i) >= room) ? [...kept, i] : kept), []);
-}
-
-const FEW = 8;
-const FLOOR = 82; // percent down the chart where zero sits; the room under it is for a low point's number
-
-// How something went over days or hours. A tap on a day shows its number. On calls, the red line is the calls that failed.
+// How something went over days or hours. On calls, the red line is the calls that failed.
 export function Line({ points, unit, measure }) {
-  const fade = useId();
-  const [tapped, setTapped] = useState(null); // the day itself: its place moves when the period changes
   const { short, format } = MEASURES[measure];
-  const at = points.findIndex((p) => p.t === tapped);
-  const picked = at < 0 ? null : at;
-  const values = points.map((p) => p[measure]);
-  const most = Math.max(...values) || 1;
-  const few = points.length <= FEW;
-  const label = (p, brief) => bucketLabel(p.t, unit, brief);
   const failed = (p) => (measure === "calls" ? p.errors : 0);
-  const spots = (list) => list.map((value, i) => ({ x: ((i + 0.5) / points.length) * 100, y: FLOOR - (value / most) * (FLOOR - 18) }));
-  const main = spots(values);
-  const path = curve(main);
-  const shown = picked === null ? named(values) : [picked];
-  // A number sits outside the bend, so the line never runs through it.
-  const under = (i) => main[i].y > ((main[i - 1] ?? main[i]).y + (main[i + 1] ?? main[i]).y) / 2;
   return (
-    <div>
-      <div className="relative h-40">
-        <div aria-hidden="true" className="waves-fig-line absolute inset-0">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
-            <linearGradient id={fade} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="var(--waves-bar)" stopOpacity="0.28" />
-              <stop offset="1" stopColor="var(--waves-bar)" stopOpacity="0" />
-            </linearGradient>
-            <path d={`${path} L${main.at(-1).x},${FLOOR} L${main[0].x},${FLOOR} Z`} fill={`url(#${fade})`} />
-            <path d={path} className="waves-fig-stroke" />
-            {points.some(failed) && <path d={curve(spots(points.map(failed)))} className="waves-fig-stroke waves-fig-failed" />}
-          </svg>
-          {shown.map((i) => <i key={points[i].t} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }} />)}
-        </div>
-        {shown.map((i) => (
-          <span key={points[i].t} aria-hidden="true" className={cn("absolute -translate-x-1/2 whitespace-nowrap text-14 font-semibold leading-none u-nums", under(i) ? "mt-2.5" : "-mt-2.5 -translate-y-full")} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }}>
-            {short(values[i])}
-          </span>
-        ))}
-        <ol className="absolute inset-0 m-0 flex list-none p-0">
-          {points.map((p, i) => (
-            <li key={p.t} className="min-w-0 flex-1">
-              <button type="button" aria-pressed={picked === i} aria-label={`${label(p)}: ${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`}
-                onClick={() => setTapped(picked === i ? null : p.t)} className="u-focus-ring h-full w-full cursor-pointer rounded-xs border-0 bg-transparent p-0" />
-            </li>
-          ))}
-        </ol>
-      </div>
-      <div aria-hidden="true" className={cn("flex justify-between text-14 text-ink-secondary", few && "[&>span]:flex-1 [&>span]:text-center")}>
-        {(few ? points : [points[0], ...(picked === null ? [] : [points[picked]]), points.at(-1)]).map((p, i) => <span key={`${p.t}${i}`}>{label(p, few)}</span>)}
-      </div>
-    </div>
+    <SmoothLine points={points.map((p) => ({
+      key: p.t, value: p[measure], text: short(p[measure]), bad: failed(p), label: bucketLabel(p.t, unit, points.length <= 8), name: bucketLabel(p.t, unit),
+      spoken: `${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`,
+    }))} />
   );
 }
 

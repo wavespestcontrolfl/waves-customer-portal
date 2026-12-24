@@ -1,12 +1,13 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useState } from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
-import { BarRow, CHART_PRIMARY, ChartCard } from "../../../components/dashboard/chartPrimitives";
+import { BarRow, CHART_BAR } from "../../../components/dashboard/chartPrimitives";
+import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { BarRows, Exhibit, TONE } from "../../../components/dashboard/exhibits";
 import YouTubeShortsCard from "../../../components/social/YouTubeShortsCard";
 import { ActionFeedback, UiSurface } from "../../../components/ui";
 import { MIN_BASE } from "../../../lib/chartHeadlines";
-import { socialHeadline } from "../../../lib/teamHeadlines";
+import { socialHeadline, weeklyPostsHeadline } from "../../../lib/teamHeadlines";
 import { formatETDate, formatETDateOnly } from "../../../lib/timezone";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { platformLabel } from "./labels";
@@ -30,7 +31,7 @@ function PlatformResults({ byPlatform }) {
     .map(([key, counts]) => ({ key, counts, label: platformLabel(key), posted: counts.success || 0, failed: counts.failed || 0 }))
     .sort((a, b) => b.failed - a.failed || b.counts.total - a.counts.total);
   return (
-    <Exhibit label="Social posts" headline={socialHeadline(rows)}>
+    <Exhibit headline={socialHeadline(rows)}>
       <BarRows
         rows={rows.map(({ key, counts, label, posted, failed }) => ({
           key,
@@ -47,34 +48,10 @@ function PlatformResults({ byPlatform }) {
   );
 }
 
-// Every place we post has a row, so a platform with no posts shows as empty, not missing.
 const CHANNELS = ["gbp", "facebook", "instagram", "linkedin", "twitter", "youtube", "tiktok"];
 
-function WeeklyLine({ weeks }) {
-  const most = Math.max(1, ...weeks.map(({ posts }) => posts));
-  // The top fifth of the plot is left for the highest point's number.
-  const height = (posts) => (posts / most) * 80;
-  const line = weeks.map(({ posts }, i) => `${((i + 0.5) / weeks.length) * 100},${100 - height(posts)}`).join(" ");
-  return (
-    <div className="relative h-36 border-0 border-b border-solid border-[var(--border-default)]">
-      <svg className="waves-chart-mark absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <polyline points={line} fill="none" stroke={CHART_PRIMARY} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-      </svg>
-      <ul className="absolute inset-0 m-0 flex list-none p-0">
-        {weeks.map(({ week, posts }) => (
-          <li key={week} className="relative flex-1" aria-label={`Week of ${weekLabel(week)}: ${counted(posts, "post")}`}>
-            <span aria-hidden="true" className="u-nums absolute inset-x-0 flex flex-col items-center gap-1 text-14 text-ink-primary" style={{ bottom: `calc(${height(posts)}% - 4px)` }}>
-              {posts > 0 && <span className="bg-[var(--surface-primary)] px-0.5 leading-none">{posts}</span>}
-              <span className="h-2 w-2 rounded-full bg-[var(--waves-ocean)]" />
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-// One tile a week, under the same week on the line above.
+// Every place we post has a row, so a platform with no posts shows as empty, not missing. One tile a week, under the
+// same week on the line above.
 function ChannelWeeks({ channel, weeks }) {
   const counts = weeks.map(({ week, platforms }) => ({ week, count: platforms[channel] || 0 }));
   const total = counts.reduce((sum, { count }) => sum + count, 0);
@@ -90,7 +67,7 @@ function ChannelWeeks({ channel, weeks }) {
       <div className="waves-chart-mark flex" role="img" aria-label={`${platformLabel(channel)} by week: ${active.join(", ") || "no posts"}`}>
         {counts.map(({ week, count }) => (
           <span key={week} className="min-w-0 flex-1 px-0.5">
-            <span className={`u-nums flex h-6 items-center justify-center rounded-xs text-14 ${count ? "bg-[var(--waves-ocean)] text-[color:var(--surface-primary)]" : "bg-[var(--border-subtle)]"}`}>
+            <span className={`u-nums flex h-6 items-center justify-center rounded-xs text-14 ${count ? "bg-[var(--waves-bar-soft)] font-medium text-[color:var(--waves-navy)]" : "bg-[var(--waves-bar-track)]"}`}>
               {count > 0 && count}
             </span>
           </span>
@@ -101,17 +78,14 @@ function ChannelWeeks({ channel, weeks }) {
 }
 
 function WeeklyPosts({ weeks }) {
+  const places = CHANNELS.map((channel) => ({ label: platformLabel(channel), posts: weeks.reduce((sum, { platforms }) => sum + (platforms[channel] || 0), 0) }));
   return (
-    <ChartCard animate title="Posts each week">
-      <WeeklyLine weeks={weeks} />
-      <div className="mb-4 mt-2 flex justify-between text-14 text-ink-secondary">
-        <span>{weekLabel(weeks[0].week)}</span>
-        <span>{weekLabel(weeks.at(-1).week)}</span>
-      </div>
-      <ul className={LIST}>
+    <Exhibit headline={weeklyPostsHeadline({ places, total: weeks.reduce((sum, { posts }) => sum + posts, 0), since: weekLabel(weeks[0].week) })}>
+      <SmoothLine points={weeks.map(({ week, posts }) => ({ key: week, name: `Week of ${weekLabel(week)}`, label: weekLabel(week), value: posts, text: String(posts), spoken: counted(posts, "post") }))} />
+      <ul className={`${LIST} mt-4`}>
         {CHANNELS.map((channel) => <ChannelWeeks key={channel} channel={channel} weeks={weeks} />)}
       </ul>
-    </ChartCard>
+    </Exhibit>
   );
 }
 
@@ -128,7 +102,7 @@ function PostRanking({ posts, measured }) {
   const ranked = measured > 0;
   const best = Math.max(1, ...posts.map(({ engagement }) => engagement?.score || 0));
   return (
-    <ChartCard animate title={ranked ? "Top posts" : "Recent posts"}>
+    <Exhibit headline={ranked ? { say: "Top posts", sub: "Scored on likes, comments and shares" } : { say: "Recent posts", sub: "No likes or comments counted yet" }}>
       <ul className={LIST}>
         {posts.map(({ id, title, publishedAt, engagement }) => {
           const label = title || "Untitled";
@@ -142,13 +116,13 @@ function PostRanking({ posts, measured }) {
             );
           }
           return (
-            <BarRow as="li" key={id} label={label} value={`Score ${engagement.score}`} share={(engagement.score / best) * 100}>
+            <BarRow as="li" thick color={CHART_BAR} key={id} label={label} value={`Score ${engagement.score}`} share={(engagement.score / best) * 100}>
               <div className="mt-1 text-14 text-ink-secondary">{[date, reactions(engagement)].filter(Boolean).join(", ")}</div>
             </BarRow>
           );
         })}
       </ul>
-    </ChartCard>
+    </Exhibit>
   );
 }
 
