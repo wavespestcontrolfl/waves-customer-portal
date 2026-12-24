@@ -89,6 +89,24 @@ describe("the pest mix sheet", () => {
       await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 240]]));
     });
 
+    it("keeps the order when the tab is closed and opened again before the first save is done", async () => {
+      const waiting = [];
+      const save = vi.fn(() => new Promise((resolve) => { waiting.push(resolve); }));
+      render(<Panel card={cardWith()} save={save} />);
+      tap(300);
+      await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 300]]));
+      cleanup();
+      render(<Panel card={cardWith()} save={save} />);
+      tap(400);
+      await Promise.resolve();
+      expect(save).toHaveBeenCalledTimes(1);
+      waiting[0]({});
+      await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 300], ["visit-1", 400]]));
+      expect(screen.queryByText("Size saved for this home.")).toBeNull();
+      waiting[1]({});
+      expect(await screen.findByText("Size saved for this home.")).toBeInTheDocument();
+    });
+
     it("still sizes this visit when the save fails, and says so", async () => {
       render(<Panel card={cardWith()} save={async () => { throw new Error("offline"); }} />);
       tap(300);

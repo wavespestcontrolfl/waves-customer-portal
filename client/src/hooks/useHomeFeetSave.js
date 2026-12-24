@@ -1,4 +1,7 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
+
+// By visit, so a panel closed and opened again still waits for the save it sent before.
+const lastByVisit = new Map();
 
 /**
  * Keeps the feet a technician taps for the home, so its next visits open on them (owner 2026-12-24). `save(feet)` sends one tap.
@@ -6,13 +9,12 @@ import { useRef, useState } from 'react';
  */
 export default function useHomeFeetSave(visitId, save) {
   const [result, setResult] = useState(null);
-  const last = useRef(null);
   const keep = (feet) => {
     if (!save) return;
-    const sent = Promise.resolve(last.current).then(() => save(feet))
+    const sent = Promise.resolve(lastByVisit.get(visitId)).then(() => save(feet))
       .then(() => 'Size saved for this home.', () => 'Size used for this visit. It was not saved for next time.');
-    last.current = sent;
-    sent.then((line) => { if (last.current === sent) setResult({ visitId, line }); });
+    lastByVisit.set(visitId, sent);
+    sent.then((line) => { if (lastByVisit.get(visitId) === sent) setResult({ visitId, line }); });
   };
   return { kept: result?.visitId === visitId ? result.line : null, keep };
 }
