@@ -17,7 +17,7 @@ const { loadMatchCatalog, matchTitleInCatalog } = require('../purchase-receipts/
 const siteOne = require('../purchase-receipts/siteone-invoices');
 const { countsContainers } = require('../purchase-receipts/sweep');
 const { parseMultipack, PACK_CLAIM_RE, PLURAL_CONTAINER_RE } = require('../purchase-receipts/receipt-processor');
-const { extractSizeToken, quantityToOz } = require('./extract');
+const { extractSizeToken, quantityToOz, mapAvailability } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { addETDays, etDateString, startOfETDay } = require('../../utils/datetime-et');
 
@@ -128,7 +128,8 @@ async function loadNewestByItem(conn) {
 
 // Something we can order now. The seller's own words count too: a "by request" or removed listing is not stock.
 const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null || Number(row.available_quantity) > 0)
-  && !/by request|not stocked|removed|discontinued/i.test(row.availability || '');
+  && !isUnavailable({ availability: mapAvailability(row.availability) })
+  && !/by request|not stocked|removed/i.test(row.availability || '');
 
 // Prices we could buy at today.
 async function loadPrices(conn, now) {
@@ -137,6 +138,7 @@ async function loadPrices(conn, now) {
     .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
     .leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
     .whereRaw(`${READ_AT_SQL} >= ?`, [addETDays(now, -PRICE_MAX_AGE_DAYS)])
+    .whereRaw('vendors.active IS NOT FALSE')
     .select('vendor_pricing.*', 'vendors.name as vendor_name')
     .select(conn.raw(`${READ_AT_SQL} as price_read_at`)))
     .filter((row) => canOrder(row) && (!row.vendor_sku || newest.get(itemOf(row)) === amountOf(row)));
@@ -175,28 +177,28 @@ function namesBrand(row, product) {
   return Boolean(word) && compact(row.vendor_product_url).includes(word);
 }
 
-function genericsOf(product, generics) {
-  return generics.filter((g) => g.product_id === product.id && !g.former_name);
-}
+const genericsOf = (product, generics) => generics.filter((g) => g.product_id === product.id && !g.former_name);
+// The generic's own catalog product: linked, or named exactly so.
+const isGenericProduct = (product, g) => product.id === g.generic_product_id || compact(product.name) === compact(g.generic_name);
 
 // A product's own saved prices plus those saved under its approved generics' own products (`generic_name` marks them).
 function pricesOf(product, prices, generics, catalog) {
-  const own = prices.get(product.id) || [];
-  const others = genericsOf(product, generics).flatMap((g) => catalog.products
-    .filter((p) => p.id !== product.id && compact(p.name).startsWith(compact(g.generic_name)))
+  const others = genericsOf(product, generics).filter((g) => g.active).flatMap((g) => catalog.products
+    .filter((p) => p.id !== product.id && isGenericProduct(p, g))
     .flatMap((p) => (prices.get(p.id) || []).map((row) => ({ ...row, generic_name: g.generic_name }))));
-  return [...own, ...others];
+  return [...(prices.get(product.id) || []), ...others];
 }
 
-// What the winning price is for, and what to do about it. A generic is only something to buy when its jobs would be
-// recorded and counted right (approved_product_generics.buy_ok); so is a listing that names neither it nor the brand.
+// What the winning price is for, and what to do about it. A generic is only something to buy when it is approved today and
+// its jobs would be recorded and counted right (approved_product_generics.buy_ok). When a product has a generic that is
+// not, a listing that names neither it nor the brand could be that generic.
 function whatToDo(row, product, generics) {
-  const approved = genericsOf(product, generics);
-  const generic = approved.find((g) => g.generic_name === row.generic_name
+  const known = genericsOf(product, generics);
+  const buyable = (g) => g.active && g.buy_ok;
+  const generic = known.find((g) => g.generic_name === row.generic_name
     || compact(row.vendor_product_url).includes(compact(g.generic_name)));
-  if (generic) return { generic: generic.generic_name, action: generic.buy_ok ? 'buy' : 'ask_match' };
-  const sure = approved.every((g) => g.buy_ok) || namesBrand(row, product);
-  return { generic: null, action: sure ? 'buy' : 'ask_match' };
+  if (generic) return { generic: generic.generic_name, action: buyable(generic) ? 'buy' : 'ask_match' };
+  return { generic: null, action: known.every(buyable) || namesBrand(row, product) ? 'buy' : 'ask_match' };
 }
 
 // The best approved delivered price of a product, per ounce or per piece, or null.
@@ -207,6 +209,7 @@ function bestFor(product, rows, generics, scoreVendorRows) {
   if (!top || top.rank == null) return null;
   return {
     rate: top.rank, byOunce: mode === 'oz', vendor: top.row.vendor_name, ...whatToDo(top.row, product, generics),
+    shipping: top.shipping || null, // { amount, basis } from the seller's rule or an estimate; null when the price's own row states it
     url: top.row.vendor_product_url || null, checkedOn: etDateString(new Date(top.row.price_read_at)),
   };
 }
@@ -268,12 +271,28 @@ function summarizeItem(key, lines, { best, product, fromDay }) {
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
-    best: bestPrice == null ? null : { price: cents(bestPrice), vendor: best.vendor, generic: best.generic, action: best.action, url: best.url, checkedOn: best.checkedOn },
+    best: bestPrice == null ? null : {
+      price: cents(bestPrice), vendor: best.vendor, generic: best.generic, shipping: best.shipping, url: best.url, checkedOn: best.checkedOn,
+      action: gapOf(latest, best).checkItem ? 'check_item' : best.action, // too cheap to be sure it is the same thing
+    },
     checkItem: recent.some((l) => gapOf(l, best).checkItem),
     overpaidPerUnit: overpaid, risePerUnit: rise,
     yearlySaving: cents(Math.max(overpaid, rise) * sumOf(alike, (l) => l.quantity)),
     overpaidInWindow: cents(sumOf(recent, (l) => gapOf(l, best).dollars)),
   };
+}
+
+// Switching to an approved generic is a saving on the brand, so for savings the two are one item.
+function totalSaved(lines, lookup, generics) {
+  const brandOf = (product) => generics.find((g) => g.active && !g.former_name && g.product_id && g.product_id !== product.id
+    && isGenericProduct(product, g))?.product_id || product.id;
+  const families = new Map();
+  for (const [key, group] of groupLines(lines, lookup)) {
+    const family = group.product ? String(brandOf(group.product)) : key;
+    families.set(family, [...(families.get(family) || []), ...group.lines]);
+  }
+  const inOrder = (group) => group.sort((a, b) => a.paidOn.localeCompare(b.paidOn));
+  return cents(sumOf([...families.values()], (group) => savedOn(inOrder(group))));
 }
 
 function groupLines(lines, lookup) {
@@ -288,8 +307,8 @@ function groupLines(lines, lookup) {
 }
 
 async function loadGenerics(conn) {
-  return conn('approved_product_generics').where({ active: true })
-    .select('product_name', 'product_id', 'generic_name', 'former_name', 'buy_ok').orderBy('product_name');
+  return conn('approved_product_generics')
+    .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active').orderBy('product_name');
 }
 
 /**
@@ -306,7 +325,7 @@ async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAU
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
   const lookup = { catalog, listingKeys, byId };
-  const saved = cents(sumOf([...groupLines(allLines, lookup).values()], (group) => savedOn(group.lines)));
+  const saved = totalSaved(allLines, lookup, generics);
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
   const items = [...groupLines(lines, lookup)].map(([key, group]) => {

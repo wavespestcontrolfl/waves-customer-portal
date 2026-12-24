@@ -8,6 +8,7 @@ const knexFactory = require('knex');
 const { runInvoiceCheck, invoiceSpendByProduct } = require('../services/price-scan/invoice-check');
 const migration = require('../models/migrations/20261224070000_approved_product_generics');
 const buyOk = require('../models/migrations/20261224090000_approved_generics_buy_ok');
+const ownProduct = require('../models/migrations/20261224093000_approved_generics_own_product');
 
 const TABLES = ['emails', 'email_attachments', 'products_catalog', 'product_aliases', 'vendors', 'vendor_pricing', 'price_snapshots'];
 const TAURUS_LINE = 'CSI-Pest Taurus SC Broad Spectrum Liquid Concentrate Termiticide/Insecticide 78 fl oz. Bottle (QGCY)';
@@ -58,6 +59,7 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     ]);
     await migration.up(knex); // creates its table in this schema and links this schema's products
     await buyOk.up(knex);
+    await ownProduct.up(knex);
     await price(ids.taurus, ids.siteone, 88, '78 fl oz', siteOneUrl('13752-navigator-sc-termiticideinsecticide-78-oz-qgcy'));
     await price(ids.taurus, ids.amazon, 70, '78 fl oz', 'https://www.amazon.com/dp/X', { approval_status: 'pending' });
     await price(ids.tekko, ids.siteone, 61, '16 fl oz', siteOneUrl('82100005-csi-pest-tekko-pro-insect-liquid-concentrate-growth-regulator-1-pt-bottle'));
@@ -288,6 +290,11 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       expect((await check(brand)).best).toMatchObject({ price: 80, generic, action: 'ask_match' });
       await knex('approved_product_generics').where({ generic_name: generic }).update({ buy_ok: true });
       expect((await check(brand)).best).toMatchObject({ price: 80, generic, action: 'buy' });
+      // An approval that was taken back is never something to buy, and its price no longer competes.
+      await knex('approved_product_generics').where({ generic_name: generic }).update({ active: false });
+      expect(await check(brand)).toBeUndefined();
+      await knex('vendor_pricing').where({ product_id: id }).update({ price: 80, price_amount: 80, landed_cost: 80, vendor_product_url: 'https://www.amazon.com/quillmark-uniform/dp/1' });
+      expect((await check(brand)).best).toMatchObject({ price: 80, generic, action: 'ask_match' });
     });
 
     test('a listing that names neither the brand nor its restricted generic is not something to buy', async () => {
@@ -301,9 +308,9 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     });
 
     test('a listing we cannot order from is not a best price', async () => {
-      const limits = [{ available_quantity: 0 }, { availability: 'Available by Request at SiteOne' }, { availability: 'page removed' }];
+      const limits = [{ available_quantity: 0 }, { availability: 'Available by Request at SiteOne' }, { availability: 'page removed' }, { availability: 'Temporarily out of stock' }, { availability: 'Not Available' }];
       for (const [i, extra] of limits.entries()) {
-        const name = await product(`Zorvex Whiskey ${'ABC'[i]}`, 80, extra);
+        const name = await product(`Zorvex Whiskey ${'ABCDE'[i]}`, 80, extra);
         await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
         expect(await check(name)).toBeUndefined();
       }
@@ -312,6 +319,35 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     test('sizes that cannot be read are never compared as the same size', async () => {
       expect(await savedAfter(await product('Zorvex Xray', 88), [['2026-12-10', ['30 widgets', 1, 100]]], ['2026-12-26', ['20 widgets', 1, 88]])).toBe(0);
       expect(await savedAfter(await product('Zorvex Yankee', 88), [['2026-12-10', ['20 widgets', 1, 100]]], ['2026-12-26', ['20 widgets', 1, 88]])).toBe(12);
+    });
+
+    test('a longer name is another formulation, and a seller we switched off is not a seller', async () => {
+      const brand = await product('Zorvex Zulu', 100);
+      await product('Quillmark Zulu Plus', 80);
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      await knex('approved_product_generics').insert({ product_name: brand, product_id: id, generic_name: 'Quillmark Zulu', buy_ok: true, approved_on: '2026-12-02' });
+      const closed = randomUUID();
+      await knex('vendors').insert({ id: closed, name: 'Closed Seller', active: false });
+      await price(id, closed, 70, '16 fl oz', 'https://closed.example/zorvex-zulu');
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
+      expect(await check(brand)).toBeUndefined();
+    });
+
+    test('buying the approved generic instead of the brand is a saving', async () => {
+      const brand = await product('Zorvex Amber', 100);
+      const generic = await product('Quillmark Amber', 80);
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      await knex('approved_product_generics').insert({ product_name: brand, product_id: id, generic_name: generic, buy_ok: true, approved_on: '2026-12-02' });
+      const start = await savedAt(now);
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
+      await invoice(next(), '2026-12-26', [[`${generic} 16 oz.`, 2, 80]]);
+      expect((await savedAt(now)) - start).toBeCloseTo(40, 2);
+    });
+
+    test('a price too low to be the same thing is to be checked, not bought; the shipping is shown with its basis', async () => {
+      const name = await product('Zorvex Birch', 30, { shipping_cost: null, landed_cost: null });
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
+      expect((await check(name)).best).toMatchObject({ action: 'check_item', shipping: { amount: expect.any(Number), basis: expect.any(String) } });
     });
   });
 });
