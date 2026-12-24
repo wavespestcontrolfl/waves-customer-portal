@@ -176,10 +176,8 @@ function spotsFor(program, { house, by, door, cover, count }) {
     const route = G.routeAround(house, cages, G.TERMITE_OFFSET_FT, { patios, water });
     const hard = [...paved, ...patios];
     const spots = G.placeTermite(route, house, hard);
-    // Stations keep clear of water by rule: only pavement away from it is a place to drill.
-    const [gap] = G.gapsBetween(route, spots).filter(({ feet, mid }) => feet > DRILL_FT && hard.some((area) => G.pointInPolygon(mid, area))
-      && !water.some((area) => G.pointInPolygon(mid, area) || G.distanceToPolygonEdge(mid, area) < G.WATER_CLEAR_FT)).sort((a, b) => b.feet - a.feet);
-    return { points: spots.map((d) => G.pointAt(route, d)), gap: gap ? { feet: Math.round(gap.feet), side: sideOf(gap.mid, house) } : null };
+    const gap = G.longestPaved(route, hard);
+    return { points: spots.map((d) => G.pointAt(route, d)), gap: gap?.feet > DRILL_FT ? { feet: gap.feet, side: sideOf(gap.mid, house) } : null };
   }
   const wall = G.routeAround(house, [], G.RODENT_OFFSET_FT, { water });
   const outside = G.routeAround(house, cages, G.RODENT_OFFSET_FT, { patios, water });

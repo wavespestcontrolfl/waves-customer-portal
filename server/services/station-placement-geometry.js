@@ -325,11 +325,18 @@ function fillGaps(route, spots, paved) {
   return spots;
 }
 
-/** The stretches between neighbouring stations: { feet, mid: the point halfway }. */
-const gapsBetween = (route, spots) => spots.map((d, i) => {
-  const feet = ((spots[(i + 1) % spots.length] - d + route.total) % route.total) || route.total;
-  return { feet, mid: pointAt(route, d + feet / 2) };
-});
+/** The longest unbroken stretch of the line on pavement and away from water (no station goes by the water): { feet, mid: its halfway point }, or null. */
+function longestPaved(route, paved) {
+  const steps = Math.floor(route.total);
+  const on = Array.from({ length: steps }, (_, d) => pointAt(route, d)).map((p) => onAny(p, paved, 0) && !onAny(p, route.water, WATER_CLEAR_FT));
+  let [best, run] = [{ feet: 0, end: 0 }, 0];
+  // Twice around: a stretch may cross the line's start.
+  for (let d = 0; d < 2 * steps; d += 1) {
+    run = on[d % steps] ? Math.min(run + 1, steps) : 0;
+    if (run > best.feet) best = { feet: run, end: d };
+  }
+  return best.feet ? { feet: best.feet, mid: pointAt(route, best.end - best.feet / 2) } : null;
+}
 
 // The four outer corners in the house's own direction (its longest wall).
 function outerCorners(route, house) {
@@ -404,9 +411,9 @@ function placeRodent(route, house, count, { outside = route, blocked = [], paved
 }
 
 module.exports = {
-  ROOM_FT, WATER_CLEAR_FT,
+  ROOM_FT,
   TERMITE_SPACING_FT, TERMITE_OFFSET_FT, RODENT_OFFSET_FT,
   polygonArea, isSimplePolygon, pointInPolygon, distanceToPolygonEdge,
   edgeField, alignRings, slide,
-  routeAround, pointAt, placeTermite, placeRodent, gapsBetween,
+  routeAround, pointAt, placeTermite, placeRodent, longestPaved,
 };
