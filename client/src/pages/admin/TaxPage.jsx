@@ -692,10 +692,12 @@ function VehicleUseDialog({ vehicle, onCancel, onSave }) {
   );
 }
 
+const orToday = (day) => day ?? etDateString();
+
 const blankEquipment = () => ({
   name: "",
   assetCategory: "equipment",
-  purchaseDate: etDateString(),
+  purchaseDate: null, // today until staff pick a day
   purchaseCost: "",
   depreciationMethod: "section_179",
   usefulLifeYears: "7",
@@ -746,12 +748,13 @@ export function EquipmentTab() {
     setPendingAction("handleAdd");
     setActionError("");
     try {
-      if (!form.name || !form.purchaseDate || !form.purchaseCost) { setActionError("Enter a name, a purchase date and a purchase cost."); return; }
+      if (!form.name || form.purchaseDate === "" || !form.purchaseCost) { setActionError("Enter a name, a purchase date and a purchase cost."); return; }
       try {
         await adminFetch("/admin/tax/equipment", {
           method: "POST",
           body: JSON.stringify({
             ...form,
+            purchaseDate: orToday(form.purchaseDate),
             purchaseCost: parseFloat(form.purchaseCost),
             usefulLifeYears: parseInt(form.usefulLifeYears),
             // The recovery LIFE is the operator's choice (drives the MACRS class);
@@ -800,10 +803,7 @@ export function EquipmentTab() {
       {actionError && !showAdd && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
       <div className="flex justify-end empty:hidden" style={{ marginBottom: 14 }}>
         <MobileCreateAction
-          onClick={() => {
-            if (!showAdd && !form.name && !form.purchaseCost) setForm({ ...form, purchaseDate: etDateString() });
-            setShowAdd(!showAdd);
-          }}
+          onClick={() => setShowAdd(!showAdd)}
           type="button"
           variant="primary"
           className="min-w-11"
@@ -915,7 +915,7 @@ export function EquipmentTab() {
             <Field label="Purchase date *" className="min-w-0">
               <Input
                 type="date"
-                value={form.purchaseDate}
+                value={orToday(form.purchaseDate)}
                 onChange={(e) =>
                   setForm((f) => ({
                     ...f,
@@ -1268,7 +1268,7 @@ const blankExpense = () => ({
   categoryId: "",
   description: "",
   amount: "",
-  expenseDate: etDateString(),
+  expenseDate: null, // today until staff pick a day
   vendorName: "",
   paymentMethod: "card",
 });
@@ -1337,7 +1337,7 @@ export function ExpensesTab() {
     setPendingAction("handleAdd");
     setActionError("");
     try {
-      if (!form.description || !form.amount || !form.expenseDate) { setActionError("Enter a description, an amount and a date."); return; }
+      if (!form.description || !form.amount || form.expenseDate === "") { setActionError("Enter a description, an amount and a date."); return; }
       // Money-recording write — single-flight so a double click records one row.
       if (saving) return;
       setSaving(true);
@@ -1346,6 +1346,7 @@ export function ExpensesTab() {
           method: "POST",
           body: JSON.stringify({
             ...form,
+            expenseDate: orToday(form.expenseDate),
             amount: parseFloat(form.amount),
           }),
         });
@@ -1426,10 +1427,7 @@ export function ExpensesTab() {
           </Button>
         )}{" "}
         <MobileCreateAction
-          onClick={() => {
-            if (!showAdd && !form.description && !form.amount) setForm({ ...form, expenseDate: etDateString() });
-            setShowAdd(!showAdd);
-          }}
+          onClick={() => setShowAdd(!showAdd)}
           type="button"
           variant="primary"
           className="min-w-11"
@@ -1540,7 +1538,7 @@ export function ExpensesTab() {
             <Field label="Date *" className="min-w-0">
               <Input
                 type="date"
-                value={form.expenseDate}
+                value={orToday(form.expenseDate)}
                 onChange={(e) =>
                   setForm((f) => ({
                     ...f,
