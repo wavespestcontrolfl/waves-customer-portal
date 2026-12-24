@@ -1,8 +1,8 @@
 /**
  * "Not listed? Ask for it" on the Order screen (owner 2026-12-23): a technician asks for a product or a piece of equipment
- * that is not in Inventory or Equipment, and the office buys it or says no.
+ * that is not in Inventory or Equipment, and the office buys it, adds it, or says no.
  *
- * - An ask buys nothing and adds nothing. The office adds items on the usual forms.
+ * - An ask buys nothing and adds nothing. Only the office's own Save on the usual form adds an item.
  * - A technician reads and writes only their own asks, and is never told that a product exists but is hidden from them.
  * - The office gets one in-app alert per ask. No text, no email.
  */
@@ -135,7 +135,8 @@ async function shape(row, findOnFile) {
     photos: (await Promise.all((row.photos || []).map(viewPhoto))).filter(Boolean),
   };
   if (!findOnFile) return ask;
-  return { ...ask, askedBy: row.technician_name, onFile: row.status === 'open' ? findOnFile(row) : null };
+  const added = Boolean(row.product_id || row.equipment_id);
+  return { ...ask, askedBy: row.technician_name, added, onFile: row.status === 'open' && !added ? findOnFile(row) : null };
 }
 
 // active: what is still open, and for a technician also what was answered lately, so they see the answer. all: everything.
@@ -176,10 +177,26 @@ async function closeAsk({ id, action, adminId }) {
     if (ask.status !== 'open' && ask.status !== status) throw refuse(409, 'This ask was already answered. Reload the list.');
     if (ask.status === 'open') {
       await trx('item_asks').where({ id }).update({ status, closed_by: adminId, closed_at: trx.fn.now() });
-      await closeBell(trx, id, status === 'bought' ? 'Bought' : 'Not buying');
     }
+    // On a repeated answer too, so an alert that failed to close the first time gets another try.
+    await closeBell(trx, ask.id, status === 'bought' ? 'Bought' : 'Not buying');
     return { id, status };
   });
 }
 
-module.exports = { createAsk, listAsks, countOpenAsks, closeAsk };
+// The office's Save on the usual form, when it was opened from an ask: the item and its place on the ask are written
+// together. create(trx) returns the new row, or a refusal of its own. An ask that was answered or already has an item
+// refuses, so two open tabs never add the same thing twice.
+async function addForAsk(askId, kind, create) {
+  return db.transaction(async (trx) => {
+    if (!askId) return create(trx);
+    const link = `${kind}_id`;
+    const ask = UUID_RE.test(String(askId)) && await trx('item_asks').where({ id: askId, kind, status: 'open' }).whereNull(link).forUpdate().first('id');
+    if (!ask) throw refuse(409, 'This ask was already handled. Go back to the Order list and reload it.');
+    const item = await create(trx);
+    if (item?.id) await trx('item_asks').where({ id: ask.id }).update({ [link]: item.id });
+    return item;
+  });
+}
+
+module.exports = { createAsk, listAsks, countOpenAsks, closeAsk, addForAsk };
