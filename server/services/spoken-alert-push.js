@@ -91,13 +91,15 @@ async function setOn(technicianId, on) {
 async function sentToday(technicianId) {
   const rows = await db('spoken_alerts').where({ technician_id: technicianId }).whereNotNull('sent_at').whereNot('outcome', 'sending')
     .where('created_at', '>=', parseETDateTime(`${etDateString(new Date())}T00:00`))
-    .orderBy('created_at', 'desc').select('id', 'items', 'outcome', 'sent_at', 'not_useful_at');
+    .orderBy('created_at', 'desc').select('id', 'items', 'outcome', 'heard', 'sent_at', 'not_useful_at');
   const customers = await db('customers').whereIn('id', rows.flatMap((row) => row.items.map((item) => item.customer).filter(Boolean)))
     .select('id', 'first_name', 'last_name', 'company_name');
   const names = new Map(customers.map((c) => [c.id, [c.first_name, c.last_name].filter(Boolean).join(' ') || c.company_name]));
+  // A message that was cut names only what he heard; the rest comes again.
+  const shown = ({ items, outcome, heard }) => (outcome === 'spoken' && heard ? items.filter((item) => heard.includes(item.id)) : items);
   return rows.map((row) => ({
     id: row.id, at: row.sent_at, outcome: row.outcome, notUseful: Boolean(row.not_useful_at),
-    items: row.items.map((item) => ({ kind: item.id.split(':')[0], code: item.code, name: names.get(item.customer) || null })),
+    items: shown(row).map((item) => ({ kind: item.id.split(':')[0], code: item.code, name: names.get(item.customer) || null })),
   }));
 }
 

@@ -646,6 +646,7 @@ describeDb('spoken alerts dry run', () => {
     test.each([
       ['moved to somebody else', (other) => ({ technician_id: other.id })],
       ['is no longer arrived at', () => ({ arrived_at: null })],
+      ['is now their other home', async (_, customer) => ({ property_id: (await trx('customer_properties').insert({ customer_id: customer }).returning('id'))[0].id })],
     ])('the house he stands at %s before the send: his other visit of that customer does not carry its notes', async (_, change) => {
       const customer = await addCustomer('+12025550101');
       await addPrefs(customer, { pet_count: 2 });
@@ -657,7 +658,7 @@ describeDb('spoken alerts dry run', () => {
       const real = spokenPush.sendSpoken;
       const send = jest.spyOn(spokenPush, 'sendSpoken');
       send.mockImplementation(async (...args) => {
-        await trx('scheduled_services').where({ id: visit }).update(change(other));
+        await trx('scheduled_services').where({ id: visit }).update(await change(other, customer));
         return real(...args);
       });
       try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); }
@@ -933,6 +934,16 @@ describeDb('spoken alerts dry run', () => {
         available: true, on: true,
         today: [{ id, at: NOW, outcome: 'sent', notUseful: true, items: [{ kind: 'text', code: 'way_in', name: `${SECRET} Synthetic` }] }],
       });
+      // Cut in the middle: the list names only what he heard.
+      const neighbor = await addCustomer('+12025550102');
+      await addVisit(neighbor);
+      await addText(neighbor, 'The dog is out', { from: '+12025550102' });
+      const second = await addText(customer, 'Please spray the ants');
+      await engineOff(await logTrip('trip-end', -5));
+      const cut = (await rows()).find((row) => row.kind === 'parked');
+      expect(cut.items).toHaveLength(2);
+      await receipt(cut.id, 'spoken', [`text:${second}`]);
+      expect((await spokenPush.speechSettings(tech.id)).today.find((alert) => alert.id === cut.id).items).toMatchObject([{ code: 'work' }]);
       const other = await addTech(null);
       expect(await spokenPush.markNotUseful(other.id, id, false)).toBe(0);
       expect(await spokenPush.speechSettings(other.id)).toEqual({ available: false, on: false, today: [] });

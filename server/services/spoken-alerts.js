@@ -184,11 +184,12 @@ async function missedCalls(route, now, callLogId = null) {
 const named = ({ item, customerId, contact }, names) => ({ ...item, customer: customerId, who: whoTexted(contact, names.get(customerId)) });
 
 // Keyed by the home, so two visits at one stop do not say it twice, and a customer's second home has its own say.
+const homeOf = (visit) => visit.property_id || visit.customer_id;
 async function houseItems(current) {
   const codes = await codesOf(current.customer_id);
   const facts = (await require('./tech-instant-answers').houseFacts(db, current.id)).filter(({ say }) => !isPrivate(say, codes));
   return facts.slice(0, HOUSE_FACTS_MAX).map(({ code, say }) => (
-    { id: `house:${code}:${current.property_id || current.customer_id}`, code, customer: current.customer_id, say }));
+    { id: `house:${code}:${homeOf(current)}`, code, customer: current.customer_id, say }));
 }
 
 // The visits he needs no reminder about: closed and waiting out the 60-second undo, or he already answered
@@ -256,7 +257,7 @@ async function stillTrue({ technician_id: technicianId, scheduled_service_id: he
   const arrived = mine.find((visit) => visit.id === here && visit.arrived_at && visit.status !== 'completed');
   if (dayIsDone(mine) || (atStop && !arrived)) return false;
   return items.every(({ id, customer }) => {
-    if (id.startsWith('house:')) return arrived?.customer_id === customer;
+    if (id.startsWith('house:')) return arrived?.customer_id === customer && id.endsWith(`:${homeOf(arrived)}`);
     if (id.startsWith('report:')) return isOpen(id.slice('report:'.length), customer);
     return mine.some((visit) => visit.customer_id === customer);
   });
