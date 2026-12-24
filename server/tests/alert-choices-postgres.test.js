@@ -119,10 +119,11 @@ describeDb('alert choices', () => {
         { admin_user_id: bea, trigger_key: 'card_spend_alert', bell_enabled: true, ...flags, push_enabled: false },
         { admin_user_id: ann, trigger_key: 'category:lead', bell_enabled: false, ...flags },
         { admin_user_id: ann, trigger_key: 'category:payroll', bell_enabled: false, ...flags },
+        { admin_user_id: ann, trigger_key: 'category:dispute', bell_enabled: false, ...flags },
       ]);
       await keepSharedGroups(trx);
       const levels = async (who) => Object.fromEntries((await trx('notification_preferences').where({ admin_user_id: who }).whereNotNull('level')).map((r) => [r.trigger_key, r.level]));
-      const shared = { 'category:billing': 'all', 'category:payroll': 'off', card_spend_daily_digest: 'ring' };
+      const shared = { 'category:billing': 'all', 'category:payroll': 'off', 'category:dispute': 'off', dispute_opened: 'off', card_spend_daily_digest: 'ring' };
       expect(await levels(ann)).toEqual({ ...shared, card_spend_alert: 'ring' });
       expect(await levels(bea)).toEqual({ ...shared, card_spend_alert: 'list' });
       expect(await levels(tom)).toEqual({});
@@ -220,6 +221,19 @@ describeDb('alert choices', () => {
     expect(await saveAlertChoice(ann, OFFICE, { id: 'card_spend_alert', level: 'ring' })).toBe(false);
     expect(await levelIn(ann, OWNER, 'card_spend_alert')).toBe('off');
     expect(await saveAlertChoice(ann, OFFICE, { id: 'waiting_summary', level: 'list' })).toBe(false);
+  });
+
+  test('a clock-out card follows the switch its banner follows: the truck\'s, or the 11 PM close\'s', async () => {
+    const { hideTurnedOffCards } = require('../services/alert-choice-scope');
+    const card = (message, payload) => ({ technician_id: tom, type: 'tech_auto_clock_out', message, payload: JSON.stringify(payload) });
+    await db('tech_notifications').insert([card('truck', { clock_out: new Date().toISOString() }), card('evening', { hours: 9 })]);
+    const cards = () => hideTurnedOffCards(db('tech_notifications').where({ technician_id: tom, type: 'tech_auto_clock_out' }), tom).pluck('message');
+    await saveAlertChoice(tom, TECH, { id: 'tech_truck_clock', level: 'off' });
+    expect(await cards()).toEqual(['evening']);
+    await saveAlertChoice(tom, TECH, { id: 'tech_truck_clock', level: 'ring' });
+    await saveAlertChoice(tom, TECH, { id: 'tech_evening', level: 'off' });
+    expect(await cards()).toEqual(['truck']);
+    await db('tech_notifications').where({ technician_id: tom }).del();
   });
 
   test('a technician who moved a kind to the list gets the card and no banner; Off leaves the card out too', async () => {
