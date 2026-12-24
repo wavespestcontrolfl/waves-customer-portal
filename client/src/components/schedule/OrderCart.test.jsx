@@ -17,6 +17,7 @@ const line = (id, name, rest = {}) => ({
 const lowItem = (id, name, count = 1) => ({ productId: id, name, note: 'Out of stock', out: true, count, order: { orderSize: size, onList: null, request: null } });
 let lines;
 let low;
+let refreshing;
 let clock;
 let orders;
 const onStale = vi.fn();
@@ -25,6 +26,7 @@ const posts = () => adminFetch.mock.calls.filter(([, init]) => init).map(([path,
 beforeEach(() => {
   lines = [];
   low = [];
+  refreshing = false;
   clock = 0;
   orders = {};
   const now = () => new Date(Date.UTC(2026, 11, 23, 10, 0, (clock += 1))).toISOString();
@@ -32,7 +34,7 @@ beforeEach(() => {
   adminFetch.mockReset();
   adminFetch.mockImplementation(async (path, init) => {
     if (path.endsWith('/order-cart')) return { readAt: now(), lines, ...orders };
-    if (path.endsWith('/low')) return { readAt: now(), low };
+    if (path.endsWith('/low')) return { readAt: now(), low, refreshing };
     if (path.endsWith('/action')) { lines = lines.filter((l) => !path.includes(l.requestId)); return { request: { updated_at: now() } }; }
     const body = JSON.parse(init.body);
     lines = [...lines, line(body.productId, body.productId)];
@@ -70,6 +72,18 @@ describe('the order cart', () => {
     expect(none.getByText('78 fl oz, no price')).toBeTruthy();
     expect(none.queryByRole('link')).toBeNull();
   });
+
+  it('shows the last low list at once and swaps in the newer one when it is ready', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    low = [lowItem('b', 'Synthetic older')];
+    refreshing = true;
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByText('Synthetic older')).toBeTruthy();
+    low = [lowItem('c', 'Synthetic newer')];
+    refreshing = false;
+    expect(await screen.findByText('Synthetic newer', {}, { timeout: 4500 })).toBeTruthy();
+    expect(screen.queryByText('Synthetic older')).toBeNull();
+  }, 10000);
 
   it('a product taken off the cart is offered again without closing it', async () => {
     lines = [line('a', 'Synthetic spray')];
