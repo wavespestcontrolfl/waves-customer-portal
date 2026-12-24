@@ -619,11 +619,12 @@ async function verifyOwnRows(run) {
   const readings = [];
   for (const row of rows) readings.push(await rowReading(row));
   for (const line of added) {
-    // The identity cleanup is bound to: this line's own cart entry.
+    // The identity cleanup is bound to: this line's own cart entry, taken once, after its own add. A row someone put in
+    // its place later is never adopted.
     const withOurItem = readings.filter((r) => r.sku === line.sku);
-    if (withOurItem.length === 1) line.entry = withOurItem[0].entry || null;
+    if (withOurItem.length === 1 && !line.entry) line.entry = withOurItem[0].entry || null;
   }
-  const good = readings.length === added.length && added.every((line) => readings.some((r) => holdsLine(line, r)));
+  const good = readings.length === added.length && added.every((line) => readings.some((r) => holdsLine(line, r) && r.entry === (line.entry || '')));
   if (!good) throw new RefusedError('cart_mismatch', `SiteOne cart after add is not exactly ${added.map((line) => `${line.sku} x ${line.qty}`).join(', ')} (${readings.length} line(s))`, evidence);
 }
 

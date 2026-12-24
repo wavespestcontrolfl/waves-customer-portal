@@ -1234,6 +1234,12 @@ describe('one order for several products', () => {
     expect(w.cart).toEqual([{ sku: 'THEIRS', qty: 1, entry: 'X1' }]);
   });
 
+  test('a line someone put in place of ours while the next one was added stops the run, and stays in the cart', async () => {
+    const { w, error } = await run({ ...shown, lands(sku) { if (sku === B) this.cart[0] = { sku: SKU, qty: 2, entry: 'THEIRS' }; return true; } }, three);
+    expect(error.refuse).toBe('cart_mismatch');
+    expect(w.cart).toEqual([{ sku: SKU, qty: 2, entry: 'THEIRS' }]);
+  });
+
   test.each([
     ['a missing item', { moreReview: [{ sku: B, qty: 1 }] }, 'review_item_mismatch'],
     ['an item nobody ordered', { moreReview: [{ sku: B, qty: 1 }, { sku: 'Z-9', qty: 4 }] }, 'review_item_mismatch'],
