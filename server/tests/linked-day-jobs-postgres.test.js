@@ -12,7 +12,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const { randomUUID } = require('node:crypto');
 const { etDateString, addETDays } = require('../utils/datetime-et');
-const { backToBack, linkedSet } = require('../services/linked-day-jobs');
+const { linkedSet } = require('../services/linked-day-jobs');
 
 const job = (id, start, end, over = {}) => ({ id, start, end, technician_id: 't1', route_order: null, ownInvoice: null, choice: null, ...over });
 const linked = (jobs, others = []) => [...linkedSet(jobs, others)].sort();
@@ -47,12 +47,14 @@ describe('which jobs link', () => {
     const pair = [job('a', '08:00', '09:00', { choice: true }), job('b', '09:00', '10:00', { choice: true })];
     expect(linked([...pair, job('c', '14:00', '15:00'), job('d', '15:00', '16:00'), job('e', '16:00', '17:00')])).toEqual(['a', 'b']);
     expect(linked([...pair, job('c', '10:00', '11:00')])).toEqual(['a', 'b', 'c']);
+    const later = [job('d', '14:00', '15:00'), job('e', '15:00', '16:00'), job('f', '16:00', '17:00'), job('g', '17:00', '18:00')];
+    expect(linked([...pair, job('c', '10:00', '11:00'), ...later])).toEqual(['a', 'b', 'c']);
   });
 
   test('two technicians at once link; the longest run wins; a job with no time never links by itself', () => {
     expect(linked([job('a', '09:00', '10:00'), job('b', '09:00', '10:00', { technician_id: 't2' })])).toEqual(['a', 'b']);
     const day = [job('a', '08:00', '09:00'), job('b', '09:00', '10:00'), job('c', '13:00', '14:00'), job('d', '14:00', '15:00'), job('e', '15:00', '16:00')];
-    expect([...backToBack(day, [])].sort()).toEqual(['c', 'd', 'e']);
+    expect(linked(day)).toEqual(['c', 'd', 'e']);
     expect(linked([job('a', '08:00', '09:00'), job('b', null, null)])).toEqual([]);
   });
 
@@ -213,6 +215,17 @@ describeOrSkip('the Same-day jobs box', () => {
     const found = await box();
     expect(found.total).toBeNull();
     expect(found.jobs[1]).toMatchObject({ price: null, ownInvoice: null });
+  });
+
+  test("a new caller's stop in between keeps two jobs apart, and a business address bills on its own", async () => {
+    await db('scheduled_services').where({ id: ids.b }).update({ window_start: '10:00', window_end: '11:00' });
+    expect(onInvoice(await box())).toBe('ab');
+    await db('scheduled_services').where({ id: ids.x }).update({ customer_id: null, window_start: '09:00', window_end: '10:00' });
+    expect(onInvoice(await box())).toBe('');
+    await db('scheduled_services').where({ id: ids.x }).update({ customer_id: ids.other });
+    await db('customer_properties').where({ id: ids.home2 }).update({ property_type: 'Commercial' });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
+    await db('customer_properties').where({ id: ids.home2 }).update({ property_type: null });
   });
 
   test('a part prepayment counts once, a free callback counts nothing, and the visit address wins', async () => {

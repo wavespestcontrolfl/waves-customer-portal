@@ -7,7 +7,8 @@
  *
  *  - Same customer_id, same Eastern day, any technician, one home or several. Never across accounts.
  *  - Back-to-back jobs link by themselves. Another customer's live job in between, or more than an hour between one
- *    job's planned end and the next one's start, keeps them apart. When the order cannot be told, they stay apart.
+ *    job's planned end and the next one's start, keeps them apart. Arrival time leads and route_order breaks a tie, as in
+ *    first-stop-run.js, because route_order is often missing on part of a day. When the order cannot be told, they stay apart.
  *  - There is one linked set per customer and day: the longest back-to-back run (the earliest when two are as long).
  *  - The office's Link or Unlink (linked_day_choices) beats that, for the day it was given on. It saves an answer for
  *    every job that day, so a move or a later Link never brings back a job the office had left out.
@@ -44,8 +45,8 @@ function otherCustomerBetween(run, next, others) {
   return others.some((o) => same(o.technician_id, prev.technician_id) && orderOf(o, prev) >= 0 && orderOf(o, next) <= 0);
 }
 
-/** Pure: the ids of `jobs` (one customer's day) that link by themselves, given the day's other customers' jobs. */
-function backToBack(jobs, others) {
+// The back-to-back runs of two or more linkable `jobs` (one customer's day), given the day's other customers' jobs.
+function backToBackRuns(jobs, others) {
   const timed = jobs.filter((j) => j.start).sort((a, b) => a.start.localeCompare(b.start) || orderOf(a, b) || String(a.id).localeCompare(String(b.id)));
   const runs = [];
   let end = null;
@@ -54,17 +55,16 @@ function backToBack(jobs, others) {
     if (joins) runs.at(-1).push(job); else { runs.push([job]); end = null; }
     end = Math.max(end ?? 0, minutes(job.end || job.start));
   });
-  const linkable = runs.map((run) => run.filter((j) => !j.ownInvoice)).filter((run) => run.length > 1);
-  const longest = linkable.sort((a, b) => b.length - a.length)[0] || [];
-  return new Set(longest.map((j) => String(j.id)));
+  return runs.map((run) => run.filter((j) => !j.ownInvoice)).filter((run) => run.length > 1);
 }
 
 /** Pure: the linked set after the office's own answers. A set of one is no set. */
 function linkedSet(jobs, others) {
-  let auto = backToBack(jobs, others);
-  // Beside a set the office made, a job booked later joins only when it runs back to back with that set.
-  const chosen = jobs.filter((j) => j.choice === true).map((j) => String(j.id));
-  if (chosen.length && !chosen.some((id) => auto.has(id))) auto = new Set();
+  const runs = backToBackRuns(jobs, others);
+  // Beside a set the office made, a job booked later joins only when it runs back to back with one of its jobs.
+  const officeMade = jobs.some((j) => j.choice === true);
+  const picked = officeMade ? runs.filter((run) => run.some((j) => j.choice === true)) : runs.sort((a, b) => b.length - a.length).slice(0, 1);
+  const auto = new Set(picked.flat().map((j) => String(j.id)));
   const ids = jobs.filter((j) => !j.ownInvoice && (j.choice ?? auto.has(String(j.id)))).map((j) => String(j.id));
   return new Set(ids.length > 1 ? ids : []);
 }
@@ -74,7 +74,7 @@ function ownInvoiceReason(job, { invoiced, sibling, annualCovered }) {
   if (job.payer) return 'Billed to someone else';
   if (invoiced || !['none', 'review'].includes(sibling)) return 'Invoiced';
   if (annualCovered || job.billing_mode === 'annual_prepay') return 'Annual prepay';
-  const plain = LINKABLE_BILLING_MODES.includes(job.billing_mode) && !COMMERCIAL.includes(String(job.property_type || '').toLowerCase());
+  const plain = LINKABLE_BILLING_MODES.includes(job.billing_mode) && ![job.property_type, job.home_type].some((type) => COMMERCIAL.includes(String(type || '').toLowerCase()));
   return plain && sibling === 'none' ? null : 'Own invoice';
 }
 
@@ -114,7 +114,7 @@ async function markBilling(conn, jobs) {
 
 function dayRows(conn, days) {
   const query = conn('scheduled_services as s')
-    .join('customers as c', 'c.id', 's.customer_id')
+    .leftJoin('customers as c', 'c.id', 's.customer_id') // a new caller's visit has no customer yet and is still a stop
     .leftJoin('customer_properties as p', function ownProperty() { this.on('p.id', '=', 's.property_id').andOn('p.customer_id', '=', 's.customer_id'); })
     .leftJoin('linked_day_choices as l', function sameDay() { this.on('l.scheduled_service_id', '=', 's.id').andOn('l.service_date', '=', 's.scheduled_date'); })
     .whereIn('s.scheduled_date', days)
@@ -124,6 +124,7 @@ function dayRows(conn, days) {
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
   return query.select('s.*', 'l.linked as choice', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
+    'p.property_type as home_type',
     conn.raw(`trim(case when s.service_address_line1 is not null then concat_ws(' ', s.service_address_line1, s.service_address_line2)
       when p.address_line1 is not null then concat_ws(' ', p.address_line1, p.address_line2)
       else concat_ws(' ', c.address_line1, c.address_line2) end) as address`),
@@ -136,7 +137,7 @@ function dayRows(conn, days) {
 async function loadDays(conn, days, customerId = null) {
   const rows = await dayRows(conn, days);
   const byCustomerDay = new Map();
-  for (const row of rows.filter((r) => !customerId || same(r.customer_id, customerId))) {
+  for (const row of rows.filter((r) => r.customer_id && (!customerId || same(r.customer_id, customerId)))) {
     const key = `${row.customer_id}|${row.day}`;
     byCustomerDay.set(key, [...(byCustomerDay.get(key) || []), row]);
   }
@@ -219,6 +220,16 @@ async function readBox(req, visitId, conn = db) {
   return day && { box: day.found ? boxOf(req, visitId, day.found) : null };
 }
 
+// The jobs that share the invoice once `jobId` is linked or unlinked, or null when that cannot be done. With nothing
+// linked yet, Link joins the job to the opened one.
+function setAfter({ linked: now }, linkable, { visitId, jobId, linked }) {
+  const together = new Set(now.size || !linked ? now : [visitId]);
+  if (linked) together.add(jobId); else together.delete(jobId);
+  const possible = linkable.includes(jobId) && [...together].every((id) => linkable.includes(id));
+  if (!possible || (linked && together.size < 2)) return null;
+  return together.size > 1 ? together : new Set();
+}
+
 /** The office links or unlinks one job of the opened job's day. The route admits admins only. */
 async function setLink(req, visitId, { jobId, linked }, conn = db) {
   if (typeof linked !== 'boolean') throw refuse(400, 'bad_choice', 'Choose Link or Unlink.');
@@ -226,20 +237,19 @@ async function setLink(req, visitId, { jobId, linked }, conn = db) {
     const day = await dayOf(req, visitId, trx);
     if (!day) return null;
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['linked.day', `${day.found?.customerId}|${day.found?.day}`]);
-    const { found } = await dayOf(req, visitId, trx);
+    // Read again under the lock: the opened job may have moved to another day while the lock was awaited.
+    const found = (await dayOf(req, visitId, trx))?.found;
     const linkable = (found?.jobs || []).filter((j) => !j.ownInvoice).map((j) => String(j.id));
-    // With nothing linked yet, Link joins the job to the opened one.
-    const together = new Set(found?.linked.size || !linked ? found?.linked : [String(visitId).toLowerCase()]);
-    if (linked) together.add(String(jobId).toLowerCase()); else together.delete(String(jobId).toLowerCase());
-    if (!linkable.includes(String(jobId).toLowerCase()) || [...together].some((id) => !linkable.includes(id)) || (linked && together.size < 2)) {
-      throw refuse(409, 'not_linkable', 'This job changed. Refresh the visit.');
-    }
+    const together = found?.day === day.found?.day && found
+      ? setAfter(found, linkable, { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked })
+      : null;
+    if (!together) throw refuse(409, 'not_linkable', 'This job changed. Refresh the visit.');
     const chosenAt = new Date();
     await trx('linked_day_choices').insert(linkable.map((id) => ({
-      scheduled_service_id: id, service_date: found.day, linked: together.size > 1 && together.has(id), chosen_by: req.technicianId || null, chosen_at: chosenAt,
+      scheduled_service_id: id, service_date: found.day, linked: together.has(id), chosen_by: req.technicianId || null, chosen_at: chosenAt,
     }))).onConflict('scheduled_service_id').merge();
     return readBox(req, visitId, trx);
   });
 }
 
-module.exports = { backToBack, linkedSet, loadDays, linkedVisitIds, readBox, setLink };
+module.exports = { linkedSet, loadDays, linkedVisitIds, readBox, setLink };

@@ -2596,6 +2596,7 @@ export default function DispatchPageV2({
           // own snapshot. A visit the refetch misses (moved, week row) = null.
           onAccessChanged={async () => {
             const visitId = detailService?.id;
+            setScheduleRefreshKey((k) => k + 1); // the week list caches its own rows
             const fresh = await fetchSchedule(date, { silent: true });
             return (fresh?.services || []).find((r) => String(r.id) === String(visitId)) || null;
           }}
