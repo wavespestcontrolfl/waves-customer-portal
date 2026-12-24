@@ -151,11 +151,6 @@ async function isAssessedHome(assessment, estimate, knex) {
   return Boolean(street) && sameHome(street, estimate.address);
 }
 
-// May this assessment's own page point at this estimate (lawn-cards/quote.js)? The rule the Send window's box uses.
-async function assessmentIsForEstimate(assessment, estimate, knex = db) {
-  return !attachRefusal(assessment, estimate) && isAssessedHome(assessment, estimate, knex);
-}
-
 // The report the box would put on this estimate, or null when the box may not offer this assessment.
 async function offeredReport(type, assessment, estimate, knex, { lock = false } = {}) {
   const report = await nextSendReport({ assessment_type: type, assessment_id: assessment.id }, estimate, knex, { saved: true, lock });
@@ -315,7 +310,7 @@ async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRe
 }
 
 module.exports = {
-  TABLE, enabled, attachRefusal, assessmentIsForEstimate, attachToEstimate, detachFromEstimate,
+  TABLE, enabled, attachRefusal, attachToEstimate, detachFromEstimate,
   sendPreviewOffer, sendChoice, assertSendChoiceReady, sendResultField,
   freezePhotoAssessmentForEstimate, photoAssessmentDocBlock,
 };

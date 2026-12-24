@@ -5,7 +5,6 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import LawnReportViewPage from './LawnReportViewPage';
-import { LawnQuoteCard } from '../components/report/LawnPhotoCards';
 import PhotoAssessmentSection from '../components/estimate/PhotoAssessmentSection';
 
 const CARDS = {
@@ -37,22 +36,6 @@ it('prints the cards with the finding’s own photos, lead photo first', async (
   expect(screen.getByText('We check how damp the soil is.')).toBeInTheDocument();
   expect(screen.getByText('What happens when, on new sod')).toBeInTheDocument();
   expect(screen.queryByText('Old summary line.')).not.toBeInTheDocument();
-});
-
-it('shows the live quote in place of the lead form, and the form when there is no quote', async () => {
-  await open({ ...REPORT, quote: { url: '/estimate/tok', per_visit: 55, visits: 9 } });
-  expect(screen.getByRole('link', { name: 'See my quote and pick a time' })).toHaveAttribute('href', '/estimate/tok');
-  expect(screen.getByText('$55.00')).toHaveTextContent('$55.00 / application');
-  expect(screen.getByText('9 applications a year')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Get my free lawn plan' })).not.toBeInTheDocument();
-  cleanup();
-  await open(REPORT);
-  expect(screen.getByRole('button', { name: 'Get my free lawn plan' })).toBeInTheDocument();
-});
-
-it('staff open the quote as a staff preview', () => {
-  render(<LawnQuoteCard quote={{ url: '/estimate/tok', per_visit: 55, visits: 9 }} preview />);
-  expect(screen.getByRole('link')).toHaveAttribute('href', '/estimate/tok?adminPreview=1');
 });
 
 it('on an estimate that already has walkthrough photos, the cards print without theirs', () => {

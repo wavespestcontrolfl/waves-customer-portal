@@ -145,6 +145,13 @@ describe('staff edits', () => {
     expect(sent.findings.map(({ title }) => title)).toEqual(['Tan spots out front']);
   });
 
+  test('a broken stored card is left out of the editor, never an error', () => {
+    const broken = (findings) => row({ cards: { findings } });
+    expect(describeEdits('lawn', broken([null, 'x', { title: 'No id' }, FINDINGS[1]])).cards.map(({ id }) => id)).toEqual(['f2']);
+    expect(describeEdits('lawn', broken(undefined)).cards).toEqual([]);
+    expect(plan({ cards: { f2: { title: 'Dark spots on a blade' } } }, { cards: { findings: [null, FINDINGS[1]] } }).error).toBeUndefined();
+  });
+
   test('staff words pass the same checks, and hiding every card is refused', () => {
     expect(plan({ cards: { f1: { see: 'We will spray it for $20.' } } }).error).toMatch(/^Reword “What we see” on card 1:/);
     expect(plan({ cards: { f2: { could_be: 'This is large patch.' } } }).error).toMatch(/possibility/);

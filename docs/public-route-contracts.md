@@ -6164,10 +6164,7 @@ sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy law
 `sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
 ids; the written lines are screened again at egress and one that fails is left
 off; `photo_urls` are signed links to this diagnostic's own customer-visible
-photos only. On those reports `seasonal_context` is `null`, and `quote`
-`{ url, per_visit, visits }` is added only when the customer this link was first
-released to has a live lawn quote (the price is that quote's own; relinking the
-assessment to anyone else drops it). Every other report is unchanged, key for
+photos only. On those reports `seasonal_context` is `null`. Every other report is unchanged, key for
 key),
 `/api/public/lawn-diagnostic/:token/quote-request` (write; same token gate
 + sent/unexpired requirement + generic 404, 10 req/min limit, strict body

@@ -5,7 +5,7 @@ import { estimateInnerBox, ESTIMATE_CARD_BORDER } from '../components/estimate/c
 import { CustomerColumn, PublicStateCard } from '../components/brand';
 import CustomerReportHeader from '../components/report/CustomerReportHeader';
 import LawnReportCards from '../components/report/LawnReportCards';
-import LawnPhotoCards, { LawnAssessmentHeader, LawnQuoteCard } from '../components/report/LawnPhotoCards';
+import LawnPhotoCards, { LawnAssessmentHeader } from '../components/report/LawnPhotoCards';
 import { SectionCard, SectionTitle, StaffPreviewNote, TEXT, BODY } from '../components/report/photoReportCard';
 import usePhotoReport, { useStaffPreview } from '../hooks/usePhotoReport';
 import { useGlassSurface } from '../glass/glass-engine';
@@ -172,13 +172,13 @@ function AskForQuote({ report, token, placeLabel, preview }) {
   );
 }
 
-// A report made of photo cards. A customer who already has a live quote sees it in place of the lead form.
+// A report made of photo cards.
 function CardReport({ report, token, placeLabel, preview }) {
   return (
     <Page template>
       <LawnAssessmentHeader cards={report.cards} firstName={report.first_name} />
       <LawnPhotoCards cards={report.cards} />
-      {report.quote ? <LawnQuoteCard quote={report.quote} preview={preview} /> : <AskForQuote report={report} token={token} placeLabel={placeLabel} preview={preview} />}
+      <AskForQuote report={report} token={token} placeLabel={placeLabel} preview={preview} />
       <GuaranteeStrip />
       <QuestionsEscapeHatch context="lawn_report" />
     </Page>

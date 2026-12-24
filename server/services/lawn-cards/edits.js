@@ -39,6 +39,9 @@ const isObject = (value) => Boolean(value) && typeof value === 'object' && !Arra
 const trimmed = (value) => (typeof value === 'string' ? value.trim() : '');
 const linesOf = (source, names) => Object.fromEntries(names.map((name) => [name, trimmed(source?.[name])]).filter(([, value]) => value));
 
+// The stored cards that can be edited. A broken one is left out here, as it is on the page.
+const storedCards = (contract) => (Array.isArray(contract.cards.findings) ? contract.cards.findings : []).filter((finding) => isObject(finding) && typeof finding.id === 'string');
+
 /** Card edits in their stored form, or null when there is nothing to apply. */
 function cardEdits(raw) {
   const source = isObject(raw) ? raw : {};
@@ -60,7 +63,7 @@ function contractWithCardEdits(contract, raw) {
     cards: {
       ...cards,
       ...linesOf(edits, PAGE_LINES),
-      findings: (cards.findings || []).filter((finding) => !hidden.has(finding.id)).map((finding) => ({ ...finding, ...edits.cards?.[finding.id] })),
+      findings: storedCards(contract).filter((finding) => !hidden.has(finding.id)).map((finding) => ({ ...finding, ...edits.cards?.[finding.id] })),
     },
   };
 }
@@ -69,7 +72,7 @@ function refusedLine(contract, edits) {
   const ctx = { grass: contract.cards.grass, hasSod: Boolean(contract.new_sod) };
   const lines = [
     ...PAGE_LINES.map((field) => [field, edits[field], '']),
-    ...(contract.cards.findings || []).flatMap((finding, index) => CARD_LINES.map((field) => [field, edits.cards?.[finding.id]?.[field], ` on card ${index + 1}`])),
+    ...storedCards(contract).flatMap((finding, index) => CARD_LINES.map((field) => [field, edits.cards?.[finding.id]?.[field], ` on card ${index + 1}`])),
   ].filter(([, value]) => value);
   for (const [field, value, where] of lines) {
     const [code] = lineViolations(field, value, ctx);
@@ -82,7 +85,7 @@ function refusedLine(contract, edits) {
 function planCardDraft(contract, body) {
   const draft = cardEdits(body);
   if (!draft) return { draft: null };
-  const findings = contract.cards.findings || [];
+  const findings = storedCards(contract);
   const known = new Set(findings.map((finding) => finding.id));
   if ([...(draft.hidden_cards || []), ...Object.keys(draft.cards || {})].some((id) => !known.has(id))) {
     return { error: 'That card is no longer on this assessment. Reload and try again.' };
@@ -101,7 +104,7 @@ function describeCardEdits(contract, raw) {
     limits: LIMITS,
     headline: edits.headline || contract.cards.headline || '',
     intro: edits.intro || contract.cards.intro || '',
-    cards: (contract.cards.findings || []).map((finding) => ({
+    cards: storedCards(contract).map((finding) => ({
       id: finding.id,
       ...Object.fromEntries(CARD_LINES.map((field) => [field, edits.cards?.[finding.id]?.[field] || finding[field]])),
       visit: visitOf(finding),
@@ -110,7 +113,7 @@ function describeCardEdits(contract, raw) {
     // The report's own words, so the screen posts only what staff changed.
     original: {
       ...Object.fromEntries(PAGE_LINES.map((field) => [field, contract.cards[field] || ''])),
-      cards: Object.fromEntries((contract.cards.findings || []).map((finding) => [finding.id, linesOf(finding, CARD_LINES)])),
+      cards: Object.fromEntries(storedCards(contract).map((finding) => [finding.id, linesOf(finding, CARD_LINES)])),
     },
   };
 }
