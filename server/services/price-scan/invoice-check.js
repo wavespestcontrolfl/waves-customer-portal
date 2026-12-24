@@ -330,18 +330,23 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
 }
 
 // Switching to an approved generic is a saving on the brand, so for savings the two are one item: `familyOf` says which
-// one an item's savings are kept under.
+// one an item's savings are kept under, `boughtLast` the last day either was bought in a container.
 function savedPerItem(lines, lookup, generics) {
   const brandOf = (product) => generics.find((g) => g.active && !g.former_name && g.product_id && g.product_id !== product.id
     && isGenericProduct(product, g))?.product_id || product.id;
-  const [families, familyOf] = [new Map(), new Map()];
+  const [families, familyOf, lastDay] = [new Map(), new Map(), new Map()];
   for (const [key, group] of groupLines(lines, lookup)) {
     const family = group.product ? String(brandOf(group.product)) : key;
     familyOf.set(key, family);
     families.set(family, [...(families.get(family) || []), ...group.lines]);
+    for (const line of group.lines) {
+      const container = `${family} ${containerOf(line)}`;
+      if (!(lastDay.get(container) >= line.paidOn)) lastDay.set(container, line.paidOn);
+    }
   }
+  const boughtLast = (key, line) => lastDay.get(`${familyOf.get(key)} ${containerOf(line)}`);
   const inOrder = (group) => group.sort((a, b) => a.paidOn.localeCompare(b.paidOn));
-  return { familyOf, savedByItem: new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))])) };
+  return { familyOf, boughtLast, savedByItem: new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))])) };
 }
 
 function groupLines(lines, lookup) {
@@ -361,10 +366,10 @@ function groupLines(lines, lookup) {
 const containerOf = (line) => (isOneContainer(line) && line.ounces != null ? String(line.ounces) : `${itemKey(line.title)} ${line.uom}`);
 const sizeKey = (line) => `${line.generic}|${containerOf(line)}`;
 
-function bySizes(lines) {
+function bySizes(lines, keyOf) {
   const sizes = new Map();
   for (const line of lines) {
-    const key = sizeKey(line);
+    const key = keyOf(line);
     sizes.set(key, [...(sizes.get(key) || []), line]);
   }
   return [...sizes.values()];
@@ -375,7 +380,8 @@ async function loadGenerics(conn) {
     .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active').orderBy('product_name');
 }
 
-/** Every item bought in the last year against the best and the past, with the lines behind it. `eachSize`: one item a size bought. */
+/** Every item bought in the last year against the best and the past, with the lines behind it: one item a size.
+ * `eachSize`: also the brand's listing apart from a generic's under the same product. */
 async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows, eachSize = false } = {}) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
   const since = new Date(0); // every invoice: the first price paid, and the last one before the savings started
@@ -385,19 +391,21 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
   const lookup = { catalog, listingKeys, byId, generics };
-  const { savedByItem, familyOf } = savedPerItem(allLines, lookup, generics);
+  const { savedByItem, familyOf, boughtLast } = savedPerItem(allLines, lookup, generics);
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
-  const items = [...groupLines(allLines, lookup)].flatMap(([key, group]) => {
+  const found = [...groupLines(allLines, lookup)].flatMap(([key, group]) => {
     const bought = group.lines.filter((l) => l.paidOn >= yearStart);
     if (!bought.length) return [];
     const best = group.product ? bestFor(group.product, pricesOf(group.product, prices, generics, catalog), generics, score) : null;
-    const summary = (part, history) => summarizeItem(key, part, { best, product: group.product, fromDay, history });
-    const parts = eachSize ? bySizes(bought) : [bought];
-    if (parts.length === 1) return [summary(bought, group.lines)];
-    return parts.map((part) => summary(part, group.lines)).map((item) => ({ ...item, name: item.title }));
+    const items = bySizes(bought, eachSize ? sizeKey : containerOf).map((part) => {
+      const item = summarizeItem(key, part, { best, product: group.product, fromDay, history: group.lines });
+      const switched = boughtLast(key, part[part.length - 1]) > item.latest.on; // to the approved generic, or back: nothing left to save
+      return switched ? { ...item, yearlySaving: 0 } : item;
+    });
+    return items.length === 1 ? items : items.map((item) => ({ ...item, name: item.title }));
   });
-  return { items, lines, skipped, savedByItem, familyOf, fromDay };
+  return { items: found, lines, skipped, savedByItem, familyOf, fromDay };
 }
 
 /**
