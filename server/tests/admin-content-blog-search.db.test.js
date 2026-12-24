@@ -73,20 +73,21 @@ describeDb('blog list search and Save (PostgreSQL)', () => {
     if (database) await database.destroy();
   });
 
-  test('a typed topic or city finds the rows its filter found, inside the same status', async () => {
-    for (const [filter, words] of [
-      [{ tag: 'Termites' }, 'termites'],
-      [{ city: 'Venice' }, 'venice'],
-      [{ tag: 'Termites', city: 'Venice' }, 'termites venice'],
-      [{ tag: 'Lawn Care', city: 'Lakewood Ranch' }, 'lawn care lakewood ranch'],
+  test('a typed topic or city finds every post that carries it, inside the same status', async () => {
+    // What the Topic and City boxes returned for these rows before search replaced them.
+    for (const [words, expected] of [
+      ['termites', ['bait stations', 'swarm season']],
+      ['venice', ['ant trails', 'swarm season']],
+      ['termites venice', ['swarm season']],
+      ['lawn care lakewood ranch', ['brown patch']],
     ]) {
-      const filtered = await titles({ ...filter, search: MARK });
-      const searched = await titles({ search: `${MARK} ${words}` });
-      expect(filtered.length).toBeGreaterThan(0);
-      expect(searched).toEqual(expect.arrayContaining(filtered));
-      expect(searched).not.toContain('unpublished termites');
+      expect((await titles({ search: `${MARK} ${words}` })).sort()).toEqual(expected);
     }
-    expect((await titles({ search: `${MARK} termites venice` })).sort()).toEqual(['swarm season']);
+  });
+
+  test('the retired topic and city parameters no longer narrow the list', async () => {
+    expect((await titles({ tag: 'Ants', city: 'Venice', search: MARK })).sort())
+      .toEqual(['ant trails', 'bait stations', 'brown patch', 'swarm season']);
   });
 
   test('title and keyword still match, and a word found nowhere returns nothing', async () => {

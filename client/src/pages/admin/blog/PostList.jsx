@@ -1,15 +1,13 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import MobileListFilters from "../../../components/admin/MobileListFilters";
-import { ActionFeedback, Button, Card, Field, SearchInput, Select, UiSurface } from "../../../components/ui";
-import useIsMobile from "../../../hooks/useIsMobile";
+import { ActionFeedback, Button, Card, SearchInput, UiSurface } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 
 // One page of the Posts list. The API caps a response at 500 rows, so the
 // list pages by offset instead of trusting one response to hold every match.
 const POSTS_PAGE_SIZE = 200;
-const NO_FILTERS = { search: "", tag: "", city: "" };
+const NO_FILTERS = { search: "" };
 
 // blog_posts.publish_date is a pg DATE: knex hydrates it as a JS Date and the
 // API serializes a full ISO string ("2026-07-15T00:00:00.000Z"), while seeded
@@ -23,11 +21,9 @@ function publishDateLabel(value) {
     : parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-function postsUrl(status, { search, tag, city }, offset) {
+function postsUrl(status, { search }, offset) {
   let url = `/admin/content/blog?status=${status}&limit=${POSTS_PAGE_SIZE}`;
   if (offset) url += `&offset=${offset}`;
-  if (tag) url += `&tag=${encodeURIComponent(tag)}`;
-  if (city) url += `&city=${encodeURIComponent(city)}`;
   if (search) url += `&search=${encodeURIComponent(search)}`;
   if (status === "published") url += "&sort=publish_date&order=desc";
   return url;
@@ -37,50 +33,6 @@ function postRangeLabel({ offset, shown, total }) {
   if (total == null || total <= shown) return `${shown} ${shown === 1 ? "post" : "posts"}`;
   if (shown === 0) return `${total} posts`;
   return `${offset + 1}–${offset + shown} of ${total} posts`;
-}
-
-const optionsOf = (posts, key) => [...new Set(posts.map((post) => post[key]).filter(Boolean))].sort();
-
-function PostFilters({ filters, onChange, posts, statusText }) {
-  const mobile = useIsMobile();
-  const setSearch = (search) => onChange({ ...filters, search });
-  const selects = [
-    { key: "tag", label: "Topic", all: "All topics" },
-    { key: "city", label: "City", all: "All cities" },
-  ].map(({ key, label, all }) => (
-    <Field key={key} label={label} className="sm:w-48">
-      <Select value={filters[key]} onChange={(event) => onChange({ ...filters, [key]: event.target.value })}>
-        <option value="">{all}</option>
-        {optionsOf(posts, key).map((value) => <option key={value} value={value}>{value}</option>)}
-      </Select>
-    </Field>
-  ));
-  return (
-    <div className="grid gap-2">
-      {mobile ? (
-        <MobileListFilters
-          search={filters.search}
-          onSearchChange={setSearch}
-          searchLabel="Search posts"
-          activeFilterCount={[filters.tag, filters.city].filter(Boolean).length}
-          onClearFilters={() => onChange({ ...NO_FILTERS, search: filters.search })}
-        >
-          {selects}
-        </MobileListFilters>
-      ) : (
-        <div className="flex flex-wrap items-end gap-3">
-          <SearchInput
-            className="grow basis-64"
-            aria-label="Search posts"
-            value={filters.search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {selects}
-        </div>
-      )}
-      <span role="status" className="u-nums text-14 text-ink-secondary">{statusText}</span>
-    </div>
-  );
 }
 
 function PostRow({ post, onOpen }) {
@@ -162,19 +114,23 @@ export default function PostList({ status, onSelectPost, place, onPlace }) {
     };
   }, [status, filters, retry, offset]);
 
-  // The filter bar stays mounted while a request is in flight: unmounting
-  // it took keyboard focus out of Search after the first letter (BLOG-08).
+  // Search stays mounted while a request is in flight: unmounting it took
+  // keyboard focus out of the box after the first letter (BLOG-08).
   // The status line stays quiet while the results area says what happened.
   const settled = !loading && !error;
   return (
     <UiSurface density="comfortable" className="grid gap-4">
-      <PostFilters
-        filters={filters}
-        // A filter change starts again from the first page.
-        onChange={(next) => onPlace({ filters: next, offset: 0 })}
-        posts={posts}
-        statusText={settled && posts.length ? postRangeLabel({ offset, shown: posts.length, total }) : ""}
-      />
+      <div className="grid gap-2">
+        <SearchInput
+          aria-label="Search posts"
+          value={filters.search}
+          // A new search starts again from the first page.
+          onChange={(event) => onPlace({ filters: { search: event.target.value }, offset: 0 })}
+        />
+        <span role="status" className="u-nums text-14 text-ink-secondary">
+          {settled && posts.length ? postRangeLabel({ offset, shown: posts.length, total }) : ""}
+        </span>
+      </div>
       <PostResults
         loading={loading}
         error={error}
