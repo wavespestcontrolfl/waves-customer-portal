@@ -55,7 +55,7 @@ function compilePropertyAlerts({
         alert.neighborhoodEntryId = e.id;
         alert.neighborhoodEntryCode = e.code;
         alert.reportedWrong = !!e.flagged_wrong_at;
-        if (e.failed_here) alert.failedHere = true;
+        Object.assign(alert, e.failed_here && { failedHere: true });
       }
       alerts.push(alert);
     }
