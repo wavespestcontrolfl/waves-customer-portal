@@ -226,13 +226,13 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(row.getByRole("button", { name: "This quarter" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("opens the section a ?tab= link names, and Key numbers without one", async () => {
+  it("opens the section a ?tab= link names, and the Overview without one", async () => {
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=cash"]}><DashboardPageV2 /></MemoryRouter>);
     await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("today")).not.toBeInTheDocument();
     cleanup();
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
-    expect(await screen.findByRole("list", { name: "Key numbers" })).toBeInTheDocument();
+    expect(await screen.findByText("Customers won")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reports" }));
     await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));

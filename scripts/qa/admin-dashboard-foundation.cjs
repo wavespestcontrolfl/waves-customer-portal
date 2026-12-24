@@ -49,12 +49,12 @@ const keyFeeds = {
     },
   },
   '/admin/ads/capital-allocation': {
-    headline: { blendedCac: 63, blendedPlanCustomers: 48 },
+    headline: { blendedCac: 63, blendedPlanCustomers: 48, blendedLtv: 540, blendedLtvCac: 8.6 },
     channels: [
-      { source: 'Google Ads', planCustomers: 9, costPerPlanCustomer: 112, closeRate: 21, allInSpend: 1008 },
-      { source: 'Google Local Services Ads (Google Guaranteed)', planCustomers: 14, costPerPlanCustomer: 86, closeRate: 34, allInSpend: 1204 },
-      { source: 'Referral', planCustomers: 12, costPerPlanCustomer: 25, closeRate: 61, allInSpend: 300 },
-      { source: 'Facebook ads', planCustomers: 0, costPerPlanCustomer: null, closeRate: 0, allInSpend: 300 },
+      { source: 'Google Ads', planCustomers: 9, planLifetimeValue: 4860, profitAfterCost: 3852, costPerPlanCustomer: 112, closeRate: 21, allInSpend: 1008 },
+      { source: 'Google Local Services Ads (Google Guaranteed)', planCustomers: 14, planLifetimeValue: 7560, profitAfterCost: 6356, costPerPlanCustomer: 86, closeRate: 34, allInSpend: 1204 },
+      { source: 'Referral', planCustomers: 12, planLifetimeValue: 6480, profitAfterCost: 6180, costPerPlanCustomer: 25, closeRate: 61, allInSpend: 300 },
+      { source: 'Facebook ads', planCustomers: 0, planLifetimeValue: 0, profitAfterCost: -300, costPerPlanCustomer: null, closeRate: 0, allInSpend: 300 },
     ],
   },
   '/admin/dashboard/buyer-view': {
@@ -314,19 +314,16 @@ async function main() {
       }
     }
 
-    // Key numbers: every number and every view of it, by chart and by table.
+    // The Overview: today, then every slide of every card.
     await Promise.all([390, 820, 1440].flatMap((width) => ['light', 'dark'].map(async (theme) => {
       const page = await openPage(width, theme, null, keyFeeds);
       const label = `key-numbers-${width}-${theme}`;
       await page.goto(`${server.baseUrl}/admin/dashboard`);
-      const list = page.getByRole('list', { name: 'Key numbers', exact: true });
-      await list.waitFor();
-      await page.getByRole('img', { name: 'Revenue per route day, by day' }).waitFor();
       await page.getByText('8 of 10', { exact: true }).waitFor();
       await page.waitForTimeout(900);
       await verify(page, `${label}-cards`);
       // Every slide of the money cards: picked by tab, then by a swipe back.
-      for (const slide of ['Year', 'Trend', 'Changes', 'Total', 'Owed']) {
+      for (const slide of ['Year', 'Trend', 'Changes', 'Total', 'Kept', 'LTV', 'Cost', 'New', 'Costs']) {
         await page.getByRole('tab', { name: slide, exact: true }).first().click();
         await page.waitForTimeout(1400);
         await verify(page, `${label}-cards-${slide.toLowerCase()}`);
@@ -337,19 +334,6 @@ async function main() {
       assert.equal(await page.getByRole('tab', { name: 'Month', exact: true }).first().getAttribute('aria-selected'), 'true', 'a swipe picks its tab');
       await page.getByRole('button', { name: /^Dec 1 to 7: / }).click();
       await page.getByText(/^Dec 1 to 7, .* last month$/).waitFor();
-      for (const [id, name] of [['route', /^Revenue per route day/], ['cost', /^Cost to win/], ['kept', /^Plan revenue kept/], ['profit', /^Profit after/]]) {
-        await list.getByRole('button', { name }).click();
-        await page.waitForTimeout(150);
-        await verify(page, `${label}-${id}`);
-        const second = page.getByRole('tab').last();
-        if (await second.count()) {
-          await second.click();
-          await verify(page, `${label}-${id}-second`);
-        }
-      }
-      await page.getByRole('button', { name: 'Show table' }).click();
-      await page.getByRole('table').waitFor();
-      await verify(page, `${label}-table`);
       await page.getByRole('button', { name: 'Reports', exact: true }).click();
       await page.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
       await page.close();

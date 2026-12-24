@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-// A card of charts you swipe between, or pick by tab. Each slide states its number and one plain sentence, then draws its
-// chart when it comes into view. A slide is { name, value, sub, tone, chart, floor, note, legend, columns | rows }.
+// A card of charts you swipe between, or pick by tab. Each slide opens with what its chart shows (`say`) and one gray line
+// on what it is (`sub`), then draws when it comes into view. A slide is { name, say, sub, tone, floor, note, legend, columns | rows }.
 import { useEffect, useRef, useState } from "react";
 import { Card, CardTitle, Tab, TabList, Tabs, UiSurface, cn } from "../ui";
 import { BarRow, CHART_BAR } from "./chartPrimitives";
@@ -41,15 +41,15 @@ function Slide({ slide, active }) {
   const [ref, draw] = useDraw(active);
   const [picked, setPicked] = useState(null);
   const column = slide.columns?.find(({ key }) => key === picked);
-  const shown = column || slide;
+  const { tone, sub } = column || slide;
   return (
     <div ref={ref} role="group" aria-label={slide.name} data-chart-draw={draw} inert={active ? undefined : ""} className="px-4 pb-4 pt-3">
-      <div aria-live="polite" className="min-h-[86px]">
-        <div className={cn("u-nums text-28 font-semibold leading-tight", shown.tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{shown.value}</div>
-        <div className="text-14 text-ink-secondary">{column && `${column.name}, `}{shown.sub}</div>
+      <div aria-live="polite" className="min-h-[76px] pb-3">
+        <div className={cn("u-nums text-22 font-semibold leading-tight", tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{column ? column.value : slide.say}</div>
+        <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>
       </div>
-      {slide.columns?.length > 0 && <RoundedColumns columns={slide.columns} floor={slide.floor} label={slide.chart} picked={column ? picked : null} onPick={setPicked} />}
-      {slide.rows?.length > 0 && <Rows rows={slide.rows} label={slide.chart} />}
+      {slide.columns?.length > 0 && <RoundedColumns columns={slide.columns} floor={slide.floor} label={slide.sub} picked={column ? picked : null} onPick={setPicked} />}
+      {slide.rows?.length > 0 && <Rows rows={slide.rows} label={slide.sub} />}
       {(slide.legend || slide.note) && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-14 text-ink-secondary">
           {slide.legend?.map(([words, color]) => (
