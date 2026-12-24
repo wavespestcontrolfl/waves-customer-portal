@@ -620,6 +620,11 @@ const PRE_STAMP_TERMITE_INSTALL_KNOBS = Object.freeze({
   installMultiplier: TERMITE_INSTALL_BUILDUP.multiplier,
   minStations: 8,
 });
+// Absent on a quote counted before the 20 ft rule (owner 2026-12-24): the engine then keeps its old spacing.
+function storedSpacingKnobs(stamp) {
+  return Number(stamp.spacingFt) > 0 ? { spacingFt: Number(stamp.spacingFt), lineAllowanceFt: Number(stamp.lineAllowanceFt) || 0 } : {};
+}
+
 function termiteKnobSignalForReplay(estData = {}) {
   const stored = storedTermiteResult(estData);
   if (!stored) return null;
@@ -644,6 +649,7 @@ function termiteKnobSignalForReplay(estData = {}) {
       misc: knob('misc'),
       installMultiplier: knob('installMultiplier'),
       minStations: knob('minStations'),
+      ...storedSpacingKnobs(stamp),
       // The annual plan's own constants replay from day one (plan §A2).
       ...planKnobs,
     };

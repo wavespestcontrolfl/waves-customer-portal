@@ -4427,7 +4427,7 @@
         },
         "notes": "COGS scales with station count (Inventory tracks per-station cost). Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait.",
         "mixRates": [
-          { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Install 15 ft apart around accessible perimeter, the spacing we quote (label maximum 20 ft, only to clear an obstruction); inspect on 15-month label cadence (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
+          { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Space up to 20 ft apart around the accessible perimeter, the spacing we quote. 20 ft is the label limit: aim for 18 to 19 ft, never leave a gap over 20 ft where the soil is open, and add a station near known or likely termite activity. If the home needs more stations than the quote says, place them; inspect on 15-month label cadence (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
           { "product": "Trelona Compressed Termite Bait Cartridges", "where": "Inside installed Trelona stations", "dose": "2 cartridges per station; replace consumed or degraded cartridges at inspection", "epa": "499-557" }
         ]
       },

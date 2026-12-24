@@ -210,7 +210,7 @@ function normalizeIncomingConfigData(configKey, data) {
   }
   if (configKey === 'termite_install' && data && typeof data === 'object' && !Array.isArray(data)) {
     // station_spacing_ft is retired (owner 2026-07-28): spacing is
-    // per-system label truth (Trelona 15 ft, Advance 10) and the bridge no
+    // per-system label truth (Trelona 20 ft, Advance 10) and the bridge no
     // longer reads this key — stripping it on save keeps the row from
     // advertising a dial that changes nothing.
     const normalized = { ...data };
