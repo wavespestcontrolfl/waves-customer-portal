@@ -14,6 +14,7 @@
  *  - has no customer record, and no lead other than one THIS reader made.
  * One model call reads the thread. A new service request for a service Waves
  * offers, at confidence >= MIN_CONFIDENCE, goes through createLeadFromExtraction
+ * (unless the texter is probably an existing customer: sms-account-match.js)
  * (channel 'sms') and raises one admin bell per lead. A later text from the
  * same number is a new thread state: it is read again and fills the same lead
  * (the writer fills empty fields only) and refreshes the same bell.
@@ -185,7 +186,7 @@ async function knownState(phone, phone10) {
     const data = typeof row.extracted_data === 'string' ? (() => { try { return JSON.parse(row.extracted_data); } catch { return null; } })() : row.extracted_data;
     return data?.source || null;
   };
-  if (leads.length === 1 && source(leads[0]) === 'sms_agent') return { status: null };
+  if (leads.length === 1 && source(leads[0]) === 'sms_agent') return { status: null, ownLead: true };
   return { status: 'existing_lead' };
 }
 
@@ -273,6 +274,14 @@ function toExtracted(x) {
   };
 }
 
+// Before a NEW lead: is this texter probably an existing customer (sms-account-match.js)? Then the office gets that bell
+// and no lead is made. Judged on who owns the number now: the read took time, and a lead of ours is only filled.
+async function matchedAccount(candidate, extracted) {
+  const now = await knownState(candidate.from_phone, candidate.phone_last10);
+  if (now.status || now.ownLead) return false;
+  return require('./sms-account-match').suggestTexterAccount(db, { phone: candidate.from_phone, extracted });
+}
+
 // One bell per lead (docs/admin-notifications.md). A later read of the same
 // number rewrites it in place with what the new texts added.
 async function ringLeadBell(leadId, extracted) {
@@ -340,6 +349,9 @@ async function ringOwedBells(limit) {
   return rows.length;
 }
 
+// createLeadFromExtraction's `notOwned`: who has the number now, as this read's status.
+const OWNED_BY = { customer: 'known_customer', lead: 'existing_lead' };
+
 async function processCandidate(candidate) {
   const id = await claim(candidate);
   if (!id) return { status: 'claimed_elsewhere' };
@@ -366,6 +378,10 @@ async function processCandidate(candidate) {
       return { status: 'not_lead', kind };
     }
     const extracted = toExtracted(x);
+    if (await matchedAccount(candidate, extracted)) {
+      await finish(id, { status: 'account_match', kind, confidence, extracted: JSON.stringify(extracted) });
+      return { status: 'account_match' };
+    }
     const { createLeadFromExtraction } = require('./lead-from-extraction');
     const out = await createLeadFromExtraction(extracted, {
       phone: candidate.from_phone,
@@ -374,7 +390,7 @@ async function processCandidate(candidate) {
       messageSid: candidate.twilio_sid || null,
     });
     if (out?.notOwned) {
-      const status = out.notOwned === 'customer' ? 'known_customer' : 'existing_lead';
+      const status = OWNED_BY[out.notOwned];
       await finish(id, { status, kind, confidence });
       return { status };
     }
