@@ -448,7 +448,7 @@ describe('quantity and unit are checked together against what was said', () => {
     test.each([
       ['Placed four blocks of Tomcat', 4],
       ['Placed Tomcat, eight blocks in four stations', 8],
-      ['Placed eight Tomcat Bait Chunx along the back wall', 8],
+      ['Placed eight Tomcat blocks along the back wall', 8],
     ])('%s: %p blocks', (transcript, amount) => {
       expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBe(amount);
     });
@@ -462,6 +462,7 @@ describe('quantity and unit are checked together against what was said', () => {
       ['Placed Tomcat in four stations, two blocks each', 2],
       ['Each station got two blocks of Tomcat', 2],
       ['Placed Tomcat in four EVO stations', 4],
+      ['Serviced four Tomcat bait stations', 4],
     ])('%s: never %p blocks in all', (transcript, amount) => {
       expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBeNull();
     });

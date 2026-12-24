@@ -33,6 +33,7 @@ describe('bait blocks', () => {
     const common = { usualUnit: 'oz', usualAmount: 8 };
     expect(usualAmountText(TOMCAT, common)).toBe('8 blocks');
     expect(usualAmountFor(TOMCAT, common)).toEqual({ amount: 8, unit: 'each' });
+    expect(usualAmountFor(TOMCAT, { usualUnit: 'oz', usualAmount: 0.5 })).toEqual({ amount: 0.5, unit: 'each' });
     expect(stockHolds({ ...TOMCAT, inventory_on_hand: 0 }, 'each')).toBe(true);
     expect(stockHolds(TOMCAT, 'each')).toBe(false);
   });

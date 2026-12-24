@@ -1237,12 +1237,13 @@ function heardUnit(spoken, product) {
 }
 
 // Bait goes out so many blocks to a station, and one sentence can hold both numbers. A number is
-// the visit's blocks only when it is said of blocks ("eight blocks", "eight Contrac") and the
-// sentence does not also say each, every, apiece or per; the tech enters any other.
+// the visit's blocks only when the word is said with it ("eight blocks", "eight Contrac blocks") and
+// the sentence does not also say each, every, apiece or per; the tech enters any other.
 function countsBlocks(q, product, world) {
   const { from, to } = sentenceSpan(q, world);
   if (/\b(each|every|apiece|per)\b/.test(world.tokens.slice(from, to).join(' '))) return false;
-  return q.unit === 'block' || (q.unit === null && world.mentions.some((m) => m.id === product.id && m.start === q.end));
+  return q.unit === 'block'
+    || (q.unit === null && world.mentions.some((m) => m.id === product.id && m.start === q.end && world.tokens[m.end] === 'blocks'));
 }
 
 // Why a spoken unit word does not back the model's unit (null when it does).

@@ -181,7 +181,7 @@ function usualReading(product, common, dimension) {
   if (!common?.usualUnit || !(amount > 0)) return null;
   if (dimension === "block") {
     const perUnit = baseUnit(common.usualUnit) === "each" ? 1 : blocksPerStockUnit({ ...product, inventory_unit: common.usualUnit });
-    return perUnit ? { text: blockText(Math.round(amount * perUnit)), unit: "each" } : null;
+    return perUnit ? { text: blockText(Number((amount * perUnit).toFixed(2))), unit: "each" } : null;
   }
   const unit = measureUnit(common.usualUnit, dimension);
   const grams = isGelProduct(product) && GRAMS_PER_UNIT[unit];

@@ -19,6 +19,7 @@ describe('closeout-gap-prompts (Phase 2 deterministic gap prompts & slot answers
     expect(answer('block', 'eight blocks')).toMatchObject({ matched: true, patch: { totalAmount: '8', amountUnit: 'each' } });
     expect(answer('block', 'four stations')).toEqual({ matched: false });
     expect(answer('block', 'two blocks each')).toEqual({ matched: false });
+    expect(answer('block', 'two blocks apiece')).toEqual({ matched: false });
     expect(answer('count', 'four stations')).toMatchObject({ matched: true, patch: { totalAmount: '4', amountUnit: 'each' } });
     expect(answer('count', 'eight blocks')).toEqual({ matched: false });
   });
