@@ -290,10 +290,11 @@ customer's message by this rule.
    done as "Replaced by a newer alert about this lead" (`metadata.foldedInto`). Never folded: a call-back at a set time, a
    quote promised on a call, an alert that carries a draft to review, one a person reopened. An alert somebody turned
    off is never the one that stays. The one left gets louder: `new-lead-reminder.js` marks it unread and pushes it once
-   more at 15 business minutes. The 15-minute list (`lead-quote-sla-alarms.js`) takes only leads with no open alert.
+   more at 15 business minutes. The 15-minute list (`lead-quote-sla-alarms.js`) takes only leads with no open alert,
+   except outside that reminder's hours (evenings, Sunday), when it takes every lead.
    A promise made on a call is one subject too (`server/services/promise-own-alert.js`): while its own alert is open (the
    call's quote bell, or "called back, we still owe"), the one-hour list and the overdue reminder add no row. They mark
-   that alert unread and push it again, once a day. When it is closed and the promise is still owed, they take it over.
+   that alert unread and push it again, once a day and never from 9 PM to 7 AM. When it is closed and the promise is still owed, they take it over.
    A technician hears of a storm once (`storm-watch.js`): no second alert for 4 hours, whatever the stop, unless the
    weather service names a severe warning they have not been told about. A customer's unanswered texts are one card on a
    technician's list (`server/services/tech-text-card.js`), each with its own push. A visit with no departure or arrival

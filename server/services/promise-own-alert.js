@@ -4,12 +4,13 @@
  * A quote promised on a call has its own alert within minutes ("Quote promised on call", which later carries the draft),
  * and a caller who rings again raises "X called back, we still owe". The one-hour list (followup-sla-watcher.js) and the
  * overdue reminder (call-commitments-watchdog.js) each wrote another row for the same promise. While the promise's own
- * alert is open they push that one again instead, at most once a day. Once it is closed and the promise is still owed,
+ * alert is open they push that one again instead, at most once a day and never from 9 PM to 7 AM. Once it is closed and the promise is still owed,
  * they take it over as before.
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { isNightQuiet } = require('./bell-banners');
 const { hiddenFromSomeoneColumn } = require('./alert-choice-scope');
 
 const STAMP = 'promiseReminderAt';
@@ -55,19 +56,23 @@ async function ownAlertsFor(promises, conn = db) {
   return own;
 }
 
-/** Push each alert again, once a day, and mark it unread. Never throws. Returns how many it pushed. */
-async function remindOwnAlerts(own, { now = new Date() } = {}) {
+/** Push each alert again, once a day, and mark it unread. At night it waits for 7 AM. Never throws. Returns how many it pushed. */
+async function remindOwnAlerts(own, { now = new Date(), clock = () => new Date() } = {}) {
+  if (isNightQuiet(now)) return 0;
+  const awake = () => !isNightQuiet(clock());
+  // A phone that comes online later never shows it after 9 PM.
+  const expiresAt = new Date(Math.min(now.getTime() + PUSH_LIVE_MS, parseETDateTime(`${etDateString(now)}T21:00`).getTime())).toISOString();
   const { stampOnce, sendPush } = require('./lead-reminder-sweep').__private;
   let pushed = 0;
   for (const row of new Map([...own.values()].map((r) => [r.id, r])).values()) {
     const last = row.metadata[STAMP];
     if (last && etDateString(new Date(last)) === etDateString(now)) continue;
     try {
-      const patch = await stampOnce(STAMP, { row, meta: row.metadata }, () => now);
+      const patch = await stampOnce(STAMP, { row, meta: row.metadata }, () => now, awake);
       if (!patch) continue;
       pushed += 1;
       void sendPush({ row, customerId: row.metadata.customerId || null, stamped: { ...row.metadata, ...patch }, reminderPrefix: PREFIX }, LABEL,
-        () => true, async () => true, new Date(now.getTime() + PUSH_LIVE_MS).toISOString());
+        awake, async () => true, expiresAt);
     } catch (err) {
       logger.warn(`[${LABEL}] reminder failed for notification ${row.id}: ${err.code || err.name}`);
     }

@@ -9,7 +9,7 @@
  * - Only an alert that a person's contact with the lead settles is folded away. A call-back at a set time, a quote
  *   promised on a call, and an alert that carries a draft quote to review stay: the newer alert does not say those.
  * - An alert somebody turned off is never the one that is kept, or that person would lose the lead.
- * - A folded row a person reopens stays open (metadata.foldedInto is on it).
+ * - A row a person reopens stays open: one folded here (metadata.foldedInto), or one marked done (quietHoldFrom).
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -44,7 +44,7 @@ function leadAlertOf(row) {
   const reach = row.category === 'new_lead' || REACH_KEYS.some((prefix) => key.startsWith(prefix));
   if (!reach && meta.doneWhen !== 'lead_contacted') return null;
   const draft = Boolean(estimateId || meta.payload?.draftEstimateId || meta.draftEstimateId);
-  return { id: row.id, meta, leadId, at: at.getTime(), reach, folds: reach && !draft && !meta.foldedInto, keeps: !row.hidden_from_someone };
+  return { id: row.id, meta, leadId, at: at.getTime(), reach, folds: reach && !draft && !meta.foldedInto && !meta.quietHoldFrom, keeps: !row.hidden_from_someone };
 }
 
 /** [{ id, meta, into }]: the alerts a newer one about the same lead replaces. Pure. */

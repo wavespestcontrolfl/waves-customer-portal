@@ -417,7 +417,9 @@ async function retirePreviousLeadBells(conn, currentKey, now) {
 }
 
 // A lead with its own open bell gets louder there (new-lead-reminder.js); one already on the list stays until it is worked.
+// That reminder runs Monday to Saturday, 8 to 6. In this list's other hours (evenings, Sunday) the list covers every lead.
 async function leadsForList(conn, unworked, shown, now) {
+  if (!require('./new-lead-reminder').__private.inBusinessHours(now)) return unworked;
   if (!unworked.some((l) => !shown.includes(String(l.id)))) return unworked;
   const own = await require('./lead-one-alert').leadsWithOwnAlert(conn, now).catch((err) => {
     require('./logger').warn(`[lead-speed-sla] own alerts not read, the list covers every lead: ${err.code || err.name}`);
@@ -1120,6 +1122,7 @@ async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}
 
 module.exports = {
   runLeadSpeedSlaAlarm,
+  leadsForList,
   runUnsentDraftQuotesAlarm,
   settleUnsentDraftQuotesAlarm,
   selectOverdueDigitalLeads,

@@ -19,7 +19,7 @@ jest.mock('../models/db', () => {
 });
 const mockPushed = [];
 jest.mock('../services/notification-triggers', () => ({
-  triggerNotification: jest.fn(async (_key, payload, opts) => { mockPushed.push({ id: payload.alertRowId, prefix: payload.reminderPrefix, go: await opts.beforePush() }); }),
+  triggerNotification: jest.fn(async (_key, payload, opts) => { mockPushed.push({ id: payload.alertRowId, prefix: payload.reminderPrefix, until: payload.expiresAt, go: await opts.beforePush() }); }),
 }));
 
 const SKIP = !process.env.DATABASE_URL;
@@ -62,6 +62,24 @@ maybeDescribe('one alert (live Postgres)', () => {
     expect(await isOpen(first)).toBe(true);
   });
 
+  test('an older alert a person marked done and reopened (reopenAdminDone) is not folded', async () => {
+    const lead = randomUUID();
+    const older = await held(lead, minsAgo(30));
+    await intake(lead, minsAgo(5));
+    await db('notifications').where({ id: older.id }).update({ metadata: JSON.stringify({ ...older.metadata, quietHoldFrom: minsAgo(1).toISOString() }) });
+    await leads.foldLeadAlerts({ now: NOW });
+    expect(await isOpen(older)).toBe(true);
+  });
+
+  test('a lead with its own alert is left off the 15-minute list only while its own reminder can run (Monday to Saturday, 8 to 6)', async () => {
+    const { leadsForList } = require('../services/lead-quote-sla-alarms');
+    const lead = { id: randomUUID() };
+    await intake(lead.id, minsAgo(20));
+    expect(await leadsForList(db, [lead], [], NOW)).toEqual([]);
+    expect(await leadsForList(db, [lead], [], new Date('2026-11-05T19:15:00-05:00'))).toEqual([lead]);
+    expect(await leadsForList(db, [lead], [], new Date('2026-11-08T11:00:00-05:00'))).toEqual([lead]);
+  });
+
   test('a call-back at a set time, a promised quote and a draft to review are never folded away', async () => {
     const lead = randomUUID();
     const kept = [
@@ -95,15 +113,23 @@ maybeDescribe('one alert (live Postgres)', () => {
     const quote = { id: randomUUID(), kind: 'send_estimate', call_log_id: call.id };
     const callback = { id: randomUUID(), kind: 'callback', call_log_id: call.id };
     const own = await bell('lead', { quote_promised: true, callSid: sid }, minsAgo(90), { read_at: minsAgo(80) });
-    const remind = async (now) => { const found = await promises.ownAlertsFor([quote, callback]); await promises.remindOwnAlerts(found, { now }); await new Promise((r) => setTimeout(r, 50)); return found; };
+    const remind = async (now) => { const found = await promises.ownAlertsFor([quote, callback]); await promises.remindOwnAlerts(found, { now, clock: () => now }); await new Promise((r) => setTimeout(r, 50)); return found; };
     const found = await remind(NOW);
     // The callback made on the same call is another promise: the list still has it.
     expect([...found.keys()]).toEqual([quote.id]);
     expect((await row(own.id)).read_at).toBeNull();
     await remind(new Date(NOW.getTime() + 3600000));
-    expect(mockPushed).toEqual([{ id: own.id, prefix: 'Reminder: this promise is still owed.', go: true }]);
+    expect(mockPushed).toEqual([{ id: own.id, prefix: 'Reminder: this promise is still owed.', until: '2026-11-05T22:00:00.000Z', go: true }]);
     await remind(new Date(NOW.getTime() + 24 * 3600000));
     expect(mockPushed).toHaveLength(2);
+    // 12:05 AM: the phone stays quiet and the day's reminder is not used up; 7 AM sends it.
+    await remind(new Date('2026-11-07T00:05:00-05:00'));
+    expect(mockPushed).toHaveLength(2);
+    await remind(new Date('2026-11-07T07:00:00-05:00'));
+    expect(mockPushed).toHaveLength(3);
+    // Sent at 8:30 PM: it is dropped at 9 PM.
+    await remind(new Date('2026-11-08T20:30:00-05:00'));
+    expect(mockPushed.at(-1).until).toBe('2026-11-09T02:00:00.000Z');
     // Marked done with the quote still owed: the lists take the promise over.
     await db('notifications').where({ id: own.id }).update({ done_at: NOW });
     expect((await promises.ownAlertsFor([quote])).size).toBe(0);
