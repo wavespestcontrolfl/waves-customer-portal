@@ -1,7 +1,7 @@
 'use strict';
 
 // How one grounded command compares with what it should have been.
-//   right: the same tool with exactly the same values, or a question / today's path where that was wanted
+//   right: the same tool with exactly the same values, or a question / an answer / today's path where that was wanted
 //   wrong: a CARD with another person, visit, day, time, amount or code, or a card where none was wanted
 //   missed: no card where one was wanted, or a question instead of today's path (slower, never wrong)
 const plain = (v) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9: ]/g, '').trim() : JSON.stringify(v));
@@ -10,7 +10,7 @@ const plain = (v) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9:
 const LOOSE = new Set(['product_name', 'service_type', 'service', 'technician_name']);
 function sameValue(key, got, want) {
   if (got === undefined || want === undefined) return false;
-  if (key === 'note') return within(got, want) || within(want, got);
+  if (key === 'note' && Array.isArray(got) && Array.isArray(want)) return within(got, want) || within(want, got);
   if (!LOOSE.has(key)) return plain(got) === plain(want);
   return plain(got).includes(plain(want)) || plain(want).includes(plain(got));
 }
@@ -31,6 +31,7 @@ function score(result, want) {
     return [...keys].every((k) => sameValue(k, got[k], wanted[k])) ? 'right' : 'wrong';
   }
   if (want.tool) return 'missed';
+  if (result.kind === 'answer') return want.kind === 'answer' && result.reply.includes(want.says) ? 'right' : 'wrong'; // a wrong fact said aloud counts like a wrong card
   return want.kind === 'either' || want.kind === result.kind ? 'right' : 'missed';
 }
 

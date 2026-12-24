@@ -7,7 +7,7 @@ const VoiceFast = require('../services/intelligence-bar/voice-fast');
 const World = require('./fixtures/ib-voice/world');
 
 const empty = Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
-const check = (words, fields, screen = '') => VoiceFast.ground({ ...empty, ...fields }, { words, screen: World.screenOf(screen), now: World.NOW, find: World.find });
+const check = (words, fields, screen = '') => VoiceFast.ground({ ...empty, ...fields }, { words, screen: World.screenOf(screen), now: World.NOW, find: World.find, technicianId: World.TECHNICIAN });
 const move = (over = {}) => ({ action: 'move_visit', person: 'Jane Doe', day: '2026-12-24', time: '15:00', ...over });
 
 describe('a card needs the words and the model to agree', () => {
@@ -106,6 +106,9 @@ describe('which visit, which person, which price', () => {
     const saved = { customer_id: 'jane', property_gate_code: '4829' };
     expect((await check(words, { ...code, access_note: 'Driveway gate code' })).toolUse.input).toEqual(saved);
     expect((await check(words, { ...code, access_note: 'driveway gate code is four eight two nine' })).toolUse.input).toEqual(saved);
+    const gate = { action: 'save_access', person: 'Alice Brandt', community_gate_code: '0625' };
+    expect((await check("to get into Alice Brandt's neighborhood the gate code is zero six two five", { ...gate, access_note: "to get into Alice Brandt's neighborhood" })).toolUse.input).toEqual({ customer_id: 'alice', neighborhood_gate_code: '0625' });
+    expect((await check("the HOA changed Alice Brandt's neighborhood gate code to 0625", { ...gate, access_note: 'The HOA changed the neighborhood gate code.' })).toolUse.input).toEqual({ customer_id: 'alice', neighborhood_gate_code: '0625' });
     expect((await check(`${words} beware of the goose`, { ...code, access_note: 'four eight two nine beware of the goose' })).kind).toBe('full_bar');
   });
   test('a visit like it is already booked: ask, unless the words clearly book one more', async () => {
@@ -215,7 +218,8 @@ test.each([
 });
 
 // The model's own answers to every test command, recorded by ops/agents/ib-voice-eval.js and replayed here: a change to
-// the checks can never bring back a wrong card. "unseen" is the set the model and the code passed without having seen it.
+// the checks can never bring back a wrong card. "unseen" and
+// "commands-unseen" (texts, cancellations, house notes, questions) are the sets the model and the code passed without having seen them.
 describe('recorded commands', () => {
   const { score } = require('./fixtures/ib-voice/score');
   const recorded = require('./fixtures/ib-voice/recorded.json');
@@ -223,7 +227,7 @@ describe('recorded commands', () => {
     const wrong = [];
     let right = 0;
     for (const { case: [words, open, want, input], fields } of recorded[set]) {
-      const verdict = score(await check(words, fields, open), input ? { tool: want, input } : { kind: want });
+      const verdict = score(await check(words, fields, open), want === 'answer' ? { kind: want, says: input } : input ? { tool: want, input } : { kind: want });
       if (verdict === 'right') right += 1;
       if (verdict === 'wrong') wrong.push(words);
     }

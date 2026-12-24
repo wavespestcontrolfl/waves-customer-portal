@@ -100,7 +100,8 @@ function answerFor(payload, status) {
   if (payload.spokenLimit) return { outcome: 'limit', say: SAY.limit };
   if (payload.pendingActions?.length) return cardAnswer(payload);
   if (payload.taskState === 'needs_information') return { outcome: 'on_phone', say: SAY.whichCustomer };
-  return payload.voiceFast ? shortQuestion(payload) : fullAnswer(payload);
+  if (!payload.voiceFast) return fullAnswer(payload);
+  return payload.spokenAsk || payload.choices?.length ? shortQuestion(payload) : { outcome: 'answered', say: payload.response };
 }
 
 // ── The run ─────────────────────────────────────────────────────────

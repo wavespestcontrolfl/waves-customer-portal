@@ -1,0 +1,70 @@
+'use strict';
+
+// His own words on a card (voice-fast.js): the text to a customer and the note about a home. The model says where the
+// message starts, but the words are cut from what was said, never taken from the model. Everything before them must be the
+// request itself ("text Jane Doe that"), and nothing may follow: a word that fits neither would be lost without a word.
+
+const tokens = (text) => [...String(text || '').matchAll(/[A-Za-z0-9$]+(?:['’.,:/-][A-Za-z0-9]+)*/g)]
+  .map((m) => ({ word: m[0].toLowerCase().replace(/[’']s$/, '').replace(/[^a-z0-9]/g, ''), index: m.index, end: m.index + m[0].length }));
+
+const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer';
+const ASKS = {
+  message: new Set(`${COMMON} text texted send message sms tell let know saying say says shoot drop give gets fire off by via quick in one needs heads up`.split(' ')),
+  note: new Set(`${COMMON} add put stick jot log down make save keep leave write take new house home note notes about says saying of in visit stop one get place property`.split(' ')),
+};
+const AFTER_THAT = new Set('was is will would should looks look sounds works one time day'.split(' '));
+// "Text her the invoice", "text Jane Doe her gate code": something to send, not the words to send.
+const A_THING = /^(?:her|his|their)\b|^(?:the|a|an|my|our)(?: \w+){1,2}$/;
+// "Ask her if the dog is inside", "when I am done", "about the invoice": told to Waves, not to the customer.
+const TOLD_TO_WAVES = /^(?:(?:ask|tell|remind|let|thank|warn|wish|give|invite|see|check|find out) (?:her|him|them|if|whether|when|what|where|which|how|about|for)|(?:something|anything)(?: \w+){0,2} (?:about|for|to|like|saying)|if|whether|about|when|once|after|before|as soon as|later)\b/;
+const notAMessage = (text) => A_THING.test(text) || TOLD_TO_WAVES.test(text);
+const POLITE = new Set(['please', 'thanks', 'thank', 'you', 'okay', 'ok']);
+
+// Takes "Jon Carver on River Road" off the front of the words.
+function dropNames(wanted, names) {
+  while (names.has(wanted[0]?.word) || (['in', 'on', 'at'].includes(wanted[0]?.word) && names.has(wanted[1]?.word))) wanted.shift();
+}
+
+// "Home note, Jon Carver on River Road, ring the bell": a name said once says whose note it is. False when it could be either.
+function withoutHisName(wanted, said, names, value) {
+  if (!names.has(wanted[0]?.word) || said.filter(({ word }) => word === wanted[0].word).length > 1) return true;
+  if (/^(?:has|is|wants|likes|needs|says|said|will|does|keeps|asked|prefers)$/.test(wanted.find(({ word }) => !names.has(word))?.word)) return true;
+  const rest = [...wanted];
+  dropNames(rest, names);
+  if (!rest.length || !/[,.:;]/.test(value.slice(wanted[wanted.length - rest.length - 1].end, rest[0].index))) return false;
+  wanted.splice(0, wanted.length - rest.length);
+  return true;
+}
+
+// The message or note without the words around it that are not his, or null when it is none.
+function hisOwn(kind, value, said, names) {
+  const wanted = tokens(value);
+  if (kind === 'note' && !withoutHisName(wanted, said, names, value)) return null;
+  // "House note on John Carver in Venice park on the street": the city belongs to the name, not to his words.
+  if (wanted[0]?.word === 'in' && names.has(wanted[1]?.word)) dropNames(wanted, names);
+  // "tell her that we're late" says "We're late"; "tell her that was a wasp nest" keeps its first word.
+  if (wanted[0]?.word === 'that' && !AFTER_THAT.has(wanted[1]?.word)) wanted.shift();
+  return wanted.length && !(kind === 'message' && notAMessage(wanted.map((w) => w.word).join(' '))) ? wanted : null;
+}
+
+/** The words as he said them, or null when they are not all accounted for. `known` = the name and street of the person. */
+function saidExactly(kind, value, words, known) {
+  const said = tokens(words);
+  const names = new Set(tokens(known).map((t) => t.word));
+  const wanted = hisOwn(kind, value, said, names);
+  if (!wanted) return null;
+  const starts = said.map((_, i) => i).filter((i) => wanted.every((w, j) => said[i + j]?.word === w.word));
+  if (starts.length !== 1) return null;
+  const [start] = starts;
+  const isRequest = ({ word }) => ASKS[kind].has(word) || names.has(word);
+  const after = said.slice(start + wanted.length);
+  // The request comes first, or all of it comes after: "we're ten minutes out, send that as a text to Jane Doe".
+  if (!said.slice(0, start).every(isRequest) || !after.every(start ? ({ word }) => POLITE.has(word) : isRequest)) return null;
+  // "Text her please unlock the gate": that "please" is for the customer. "Please text her" and "text Jane please, ..." are not.
+  const please = start > 1 && said[start - 1].word === 'please' && /^\s+$/.test(words.slice(said[start - 1].end, said[start].index));
+  const { end } = said[start + wanted.length - 1];
+  const exact = words.slice(said[start - Number(please)].index, end) + /^[.?!]?/.exec(words.slice(end))[0];
+  return exact[0].toUpperCase() + exact.slice(1);
+}
+
+module.exports = { saidExactly };

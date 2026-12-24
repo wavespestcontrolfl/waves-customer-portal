@@ -19,6 +19,8 @@ const VALUE = new Map([...ONES.map((w, i) => [w, i]), ...TENS.map((w, i) => [w, 
 const ORDINAL = new Map([...ORDINALS.map((w, i) => [w, i + 1]), ['thirtieth', 30]]);
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+// The days people name instead of a date.
+const HOLIDAYS = { 'c eve': 'december 24th', 'c day': 'december 25th', 'n eve': 'december 31st', 'n day': 'january 1st' };
 const WEEKDAY = `(${WEEKDAYS.join('|')})`;
 const MONTH = `(${MONTHS.join('|')})`;
 // "this one", "the one", "one of": the word is not the number 1.
@@ -61,6 +63,7 @@ function isZero(tokens, i, before) {
 /** The words in lower case with every spoken number in digits: "At Three Thirty, Dec. 24th" -> "at 3 30 december 24th". */
 function fold(words) {
   const tokens = String(words || '').toLowerCase().replace(/[’‘]/g, "'")
+    .replace(/\b(christmas|new year'?s) (eve|day)\b|\b(?<=(?:on|for|to) )christmas\b(?! [a-z])/g, (m, feast = 'christmas', which = 'day') => HOLIDAYS[`${feast[0]} ${which}`])
     .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(?<!\d)\.(?=\d)/g, '0.').replace(/(^|[\s$])-(?=\$?\d)/g, '$1 minus ').replace(/\b([ap])\s?\.?\s?m\b\.?/g, ' $1m').replace(/\bo'? ?clock\b/g, "o'clock")
     .replace(/([a-z])-(?=[a-z])/g, '$1 ').replace(/[^a-z0-9$.:/#*%' ]/g, ' ').replace(/\.(?!\d)/g, ' ')
     .replace(/\b(jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)(?= +(?:the +)?(?:\d|[a-z]+(?:th|st|nd|rd|ty)\b))/g, (m) => MONTHS.find((name) => name.startsWith(m.slice(0, 3))))
@@ -238,8 +241,8 @@ function numbersIn(rest) {
 
 /** True when folded words hold a word that changes a number and is not read here: "2 thousand", "3 quarters", "10 percent". */
 const numberNotRead = (folded) => /\b(?:thousands?|millions?|grand|dozens?|couple|few|several|half|halves|quarters?|thirds?|fourths?|eighths?|percent|cents?|minus|negative|point \d)\b|%/.test(folded);
-// A change by an amount ("up by ten", "ten bucks off") is not the new price.
-const PRICE_BY = /\b(?:by \$?\d+|more|less|off|extra|additional|discount|increase of|decrease of)\b/;
+// A change by an amount ("up by ten", "ten bucks off", "go up fifteen dollars") is not the new price; "up to 85" is.
+const PRICE_BY = /\b(?:by \$?\d+|more|less|off|extra|additional|discount|increase of|decrease of|(?:up|down|raise|increase|bump|lower|drop|reduce|cut|knock)\b(?!.*\b(?:to|at) \$?\d))/;
 
 /** Runs of digits as a code is said: "4 5 1 2" and "45 12" are "4512". */
 const digitRuns = (folded) => [...folded.matchAll(/(?<![\w.])\d+(?: \d+)*(?![\w.])/g)].map((m) => m[0].replace(/ /g, ''));

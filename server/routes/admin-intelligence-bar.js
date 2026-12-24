@@ -3957,8 +3957,8 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
   const startedAt = Date.now();
   const actorId = getAdminActorId(req);
   const { prompt } = req.body;
-  const result = await VoiceFast.run({ words: prompt, pageData: req.body.pageData, history: historyBase.slice(-8), taskId: activeTask.id });
-  let reply = result.kind === 'ask' ? { response: result.question, choices: result.choices, pendingActions: [], toolActivity: [] } : null;
+  const result = await VoiceFast.run({ words: prompt, pageData: req.body.pageData, history: historyBase.slice(-8), thread: priorThread, taskId: activeTask.id, actorId, technicianId: req.technicianId });
+  let reply = VoiceFast.spokenReply(result);
   let turn = [];
   if (result.kind === 'action') {
     const toolUse = { type: 'tool_use', id: `toolu_voice_${activeTask.id.replace(/-/g, '')}`, ...result.toolUse };
@@ -3975,7 +3975,7 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
       result.reason = `refused_${proposed.modelResult?.code || 'by_check'}`;
     }
   }
-  const outcome = !reply ? 'full_bar' : reply.pendingActions.length ? 'card' : 'asked';
+  const outcome = !reply ? 'full_bar' : reply.pendingActions.length ? 'card' : reply.spokenAsk ? 'asked' : 'answered';
   await VoiceFast.record(result, { outcome, startedAt });
   if (!reply) return false;
   const saved = await require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,

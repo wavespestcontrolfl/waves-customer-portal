@@ -20,6 +20,12 @@ const ACTIONS = {
   stock_count: 'a count: we now have exactly this amount of a product',
   restock_request: 'ask for a product to be ordered',
   visit_price: "change the price of a customer's coming visits, or of the one visit that is open",
+  text_customer: 'send one text message with the given words to one customer (text, tell, let know)',
+  cancel_visit: 'cancel one booked visit',
+  house_note: "add words to a customer's house note (only when the words say house note or home note)",
+  next_stop: "the question which stop is next on the speaker's own route",
+  my_schedule: "the question what is on the speaker's own schedule on one day",
+  next_visit: 'the question when one customer is booked next',
   full_bar: 'anything else',
 };
 
@@ -30,9 +36,9 @@ const FIELDS = {
   street: text("The customer's street address, only if said."),
   open_record: { type: 'boolean', description: 'True when the words point at the record on screen: this customer, this visit, this house, her, him, them, it.' },
   service: text('The words that name the kind of service or visit (pest, lawn, mosquito treatment).'),
-  current_day: text('move_visit, assign_technician: the day the visit is on NOW, only if said. YYYY-MM-DD.'),
-  current_time: text('move_visit, assign_technician: the time the visit is at NOW, only if said. HH:MM, 24-hour.'),
-  day: text('The day the words ask for: the new day of a move, the day of a booking, the day an order is needed by. YYYY-MM-DD.'),
+  current_day: text('move_visit, assign_technician, cancel_visit: the day the visit is on NOW, only if said. YYYY-MM-DD.'),
+  current_time: text('move_visit, assign_technician, cancel_visit: the time the visit is at NOW, only if said. HH:MM, 24-hour.'),
+  day: text('The day the words ask for: the new day of a move, the day of a booking, the day an order is needed by, the day my_schedule asks about. YYYY-MM-DD.'),
   time: text('The time the words ask for. HH:MM, 24-hour, or morning, or afternoon.'),
   technician: text("The technician's name exactly as said."),
   product: text('The product exactly as said.'),
@@ -44,6 +50,7 @@ const FIELDS = {
   lockbox_code: text('Digits only.'),
   pets: text('What was said about pets, in the words that were said.'),
   access_note: text('What was said about how to get in or where to park, in the words that were said.'),
+  message: text('text_customer: the words for the customer, copied exactly as said, with nothing added, left out or corrected. house_note: the words of the note, copied the same way.'),
   left_over: text('The exact words of a request the other fields do not hold: a second request, a condition, a reason, a message to send. Never a remark of your own.'),
 };
 const SCHEMA = { type: 'object', additionalProperties: false, required: Object.keys(FIELDS), properties: FIELDS };
@@ -52,7 +59,7 @@ const SYSTEM = `You turn one spoken command from the owner of a pest control and
 Pick the one action the words ask for:
 ${Object.entries(ACTIONS).map(([name, line]) => `- ${name}: ${line}`).join('\n')}
 Rules:
-- Use full_bar for a question, two requests in one, more than one customer or visit, a repeating plan, a cancellation, a text, call or email, an invoice or payment, a discount or percent, a monthly price, and words that point back to an earlier message ("make it Friday instead").
+- Use full_bar for a question other than the three above, two requests in one, more than one customer or visit, a repeating plan, ending a customer's plan or service, a call or email, a text to write or to send later, an invoice or payment, a discount or percent, a monthly price, and words that point back to an earlier message ("make it Friday instead").
 - A field nobody said is an empty string (or 0, or false). Never guess, never fill a field from another field, and never correct a name.
 - When the speaker changes their mind ("Tuesday, no, Wednesday"), use the last value.
 - visit_price is one price for all of a customer's coming visits ("from now on", "future visits", "starting this visit") or for the open one. That is not a repeating plan.
