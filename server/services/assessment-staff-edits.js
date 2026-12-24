@@ -204,6 +204,9 @@ const EDITORS = {
   },
 };
 
+// A report made of photo cards (lawn-cards/) prints none of the lines edited here.
+const hasCards = (row) => Boolean(parseObject(row.report_contract).cards);
+
 /**
  * Check a posted edit against one assessment. Returns { draft } (a null draft
  * clears the edits) or { error }. `buildPreview` is the type's customer
@@ -211,7 +214,7 @@ const EDITORS = {
  */
 function planDraft({ type, row, body, buildPreview }) {
   const editor = EDITORS[type];
-  if (!editor) return { error: 'This assessment has no customer report to edit.' };
+  if (!editor || hasCards(row)) return { error: 'This assessment has no customer report to edit.' };
   const planned = editor.plan(row, body && typeof body === 'object' ? body : {});
   if (planned.error) return planned;
   const preview = buildPreview(asIfReleased({ ...row, staff_edits: { draft: planned.draft } }));
@@ -226,7 +229,7 @@ function planDraft({ type, row, body, buildPreview }) {
  */
 function describeEdits(type, row) {
   const editor = EDITORS[type];
-  if (!editor) return null;
+  if (!editor || hasCards(row)) return null;
   const { draft, released, edited_at: editedAt } = staffEdits(row);
   return {
     ...editor.describe(row, draft || {}),

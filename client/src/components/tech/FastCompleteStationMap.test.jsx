@@ -217,6 +217,13 @@ describe('an install visit whose stations AI planned', () => {
     expect(view.saved[0].body.stations.map((entry) => [entry.id, entry.shape.cx])).toEqual([[undefined, 0.7], [undefined, 0.2]]);
   });
 
+  test('after a planned pin is removed the rest show the numbers the visit will save', async () => {
+    await mount([planOf(spots(0.3, 0.6, 0.9))]);
+    await screen.findByTestId('map');
+    tap('remove 1');
+    expect(screen.getAllByRole('button', { name: /^remove / }).map((el) => el.textContent)).toEqual(['remove 1', 'remove 2']);
+  });
+
   test('inspection only or declined: nothing is sent or counted, and nothing says it was installed', async () => {
     const view = await mount([planOf(spots(0.3, 0.6))]);
     for (const outcome of ['inspection_only', 'customer_declined']) {

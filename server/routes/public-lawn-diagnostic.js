@@ -26,6 +26,7 @@ const { etParts } = require('../utils/datetime-et');
 const { publicFindingEvidence, publicBasis } = require('../services/lawn-diagnostic-evidence');
 const { lawnReportInForce } = require('../services/assessment-staff-edits');
 const { groupByReading, labeledFindings, newSodLine, publicConfidence, wateringSequenceInForce } = require('../services/lawn-public-findings');
+const { cardFields, withCardPhotos } = require('../services/lawn-cards/page');
 const featureGates = require('../config/feature-gates');
 
 function evidenceGateLive() {
@@ -216,6 +217,8 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     // Server-computed at claim time by the pricing engine (funnel reports only;
     // tech-sent reports have no snapshot and emit null). Re-clamped at egress.
     pricing: sanitizePricingSnapshot(parseJson(diagnostic.pricing_snapshot, null)),
+    // A staff-created card report (lawn-cards/): the page shows its cards in place of the lines above. Nothing on any other.
+    ...cardFields(diagnostic.source, contract),
   };
 }
 
@@ -266,6 +269,12 @@ function setPrivacyHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
+// A card report with its photos signed. Any other as it is.
+async function cardReport(row, built) {
+  if (!built?.cards) return built;
+  return withCardPhotos(built, { diagnosticId: row.id, knex: db });
+}
+
 // GET /api/public/lawn-diagnostic/:token
 router.get('/:token', readLimiter, async (req, res, next) => {
   try {
@@ -299,7 +308,7 @@ router.get('/:token', readLimiter, async (req, res, next) => {
     // This route only serves the live customer view, which always renders glass.
     return res.json({
       success: true,
-      report: buildPublicLawnReport(row, { photoCount }),
+      report: await cardReport(row, buildPublicLawnReport(row, { photoCount })),
       glassDefault: true,
     });
   } catch (err) {
@@ -378,6 +387,7 @@ module.exports = router;
 // payload can never be more permissive than the full report. (Same route-module
 // cross-export precedent as property-lookup-v2's performPropertyLookup.)
 module.exports.buildPublicLawnReport = buildPublicLawnReport;
+module.exports.cardReport = cardReport; // the staff preview serves the same page (routes/admin-photo-assessments.js)
 module.exports._test = {
   FULL_TOKEN_RE,
   buildPublicLawnReport,

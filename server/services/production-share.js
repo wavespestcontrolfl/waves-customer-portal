@@ -789,7 +789,7 @@ async function billedByVisit(conn, visitIds) {
       WHERE s.id = ANY(?::uuid[]) AND i.annual_prepay_term_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM annual_prepay_terms t WHERE t.prepay_invoice_id = i.id)
     ), members AS (
-      SELECT i.id AS invoice_id, m.id AS visit_id, COALESCE(m.estimated_price, m.primary_line_price) AS weight
+      SELECT i.id AS invoice_id, m.id AS visit_id, ${rr.MEMBER_WEIGHT_SQL} AS weight
       FROM invoices i
       JOIN LATERAL (
         ${rr.INVOICE_MEMBER_IDS_SQL}
@@ -797,6 +797,7 @@ async function billedByVisit(conn, visitIds) {
         UNION SELECT sr2.scheduled_service_id FROM service_records sr2 WHERE sr2.id = i.service_record_id AND sr2.scheduled_service_id IS NOT NULL
       ) mem ON true
       JOIN scheduled_services m ON m.id = mem.id
+      ${rr.MEMBER_AMOUNT_JOIN_SQL}
       WHERE i.id IN (SELECT invoice_id FROM links)
     )
     SELECT COALESCE((SELECT json_agg(row_to_json(l)) FROM links l), '[]'::json) AS links,

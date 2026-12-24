@@ -317,7 +317,9 @@ function LawnTechView({ contract }) {
     return (
       <>
         <SodRow sod={contract?.new_sod} />
-        <div className="text-[14px] text-zinc-500">No defensible findings — the report released in minimal mode.</div>
+        <div className="text-[14px] text-zinc-500">
+          {contract?.cards ? "Everything found is on the photo cards in the report." : "No defensible findings — the report released in minimal mode."}
+        </div>
       </>
     );
   }

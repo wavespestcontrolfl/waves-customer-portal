@@ -1899,13 +1899,20 @@ const installValues = (values) => values && Object.fromEntries(Object.entries(va
 // `reviewed`: the report the technician read before sending. It is the customer's unless it goes against the recorded facts.
 // Strict, as the standard words stand in: no sentence about the stations or the bait may give another number than went in, or
 // say anything of their condition.
+// It has to say they went in, too, and not that they will or could not.
+const WENT_IN_RE = /\b(?:installed|placed|put in|set up|set out|added)\b/i;
 const ABOUT_STATIONS_RE = /\b(?:stations?|bait|them|they|all|each|every|both)\b/i;
-const CONDITION_RE = /(?<!\bbe )\b(?:checked|inspected|serviced|monitored|refilled)\b|\b(?:consumption|feeding|intact|activity|evidence|signs?|damaged?|found|observed|noted|saw|seen|empty|eaten|replaced|not|no|none|never)\b/i;
+const CONDITION_RE = /(?<!\bbe )\b(?:checked|inspected|serviced|monitored|refilled)\b|\b(?:consumption|feeding|intact|activity|evidence|signs?|damaged?|found|observed|noted|saw|seen|empty|eaten|replaced|not|no|none|never|unable|cannot|without|instead|plan(?:ned|ning)?|scheduled)\b|n['’]t\b|\b(?:will|to|going to) (?:be )?(?:install|plac|put|set|add)/i;
 function fitsInstall(snapshot, reviewed) {
   const count = String(snapshot.values?.stations_checked);
   const about = normalizeWordNumbers(reviewed).split(/[.!?](?=\s|$)|\n/).filter((sentence) => ABOUT_STATIONS_RE.test(sentence));
-  return Boolean(reviewed) && about.every((sentence) => !CONDITION_RE.test(sentence) && (sentence.match(/\d+/g) || []).every((n) => n === count))
+  return about.some((sentence) => WENT_IN_RE.test(sentence)) && about.every((sentence) => !CONDITION_RE.test(sentence) && (sentence.match(/\d+/g) || []).every((n) => n === count))
     && !typedBodyContradictions(snapshot.type, snapshot.values, snapshot.activity?.score ?? 0, reviewed).length;
+}
+// A new station had no feeding: what the technician saw is said in the form's own words, not as a check-up's.
+function installFinding(item) {
+  if (item.fieldKey === 'stations_checked') return { ...item, customerLabel: 'Stations installed' };
+  return CHECK_FIELDS.includes(item.fieldKey) ? { ...item, customerValueLabel: String(item.value) } : item;
 }
 function asStationInstall(snapshot, reviewed = null) {
   const { headline, body } = snapshot.todaysResult;
@@ -1914,7 +1921,7 @@ function asStationInstall(snapshot, reviewed = null) {
     ...snapshot,
     // Read by the report's own views, whether or not its map can be drawn.
     installed: true,
-    findings: snapshot.findings.filter((item) => !CHECK_FIELDS.includes(item.fieldKey) || !NOTHING.includes(String(item.value))).map((item) => (item.fieldKey === 'stations_checked' ? { ...item, customerLabel: 'Stations installed' } : item)),
+    findings: snapshot.findings.filter((item) => !CHECK_FIELDS.includes(item.fieldKey) || !NOTHING.includes(String(item.value))).map(installFinding),
     todaysResult: {
       ...snapshot.todaysResult,
       headline: snapshot.activity ? headline : IN_PLACE[snapshot.type],
