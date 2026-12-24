@@ -204,9 +204,7 @@ async function loadActiveRecurringServiceRows(database, customerId) {
   // For per-property tier scoping: an unstamped row resolves its property via
   // the estimate that created it (codex #3244 r6) — or directly via its
   // customer_properties link (codex #3367 PR r8).
-  if (cols.source_estimate_id) selectCols.push('source_estimate_id');
-  if (cols.property_id) selectCols.push('property_id');
-  if (cols.recurring_pattern) selectCols.push('recurring_pattern', 'recurring_interval_days');
+  selectCols.push(...['source_estimate_id', 'property_id', 'recurring_pattern', 'recurring_interval_days'].filter((col) => cols[col]));
   const hasStampedAddress = !!cols.service_address_line1;
   if (hasStampedAddress) {
     selectCols.push('service_address_line1');

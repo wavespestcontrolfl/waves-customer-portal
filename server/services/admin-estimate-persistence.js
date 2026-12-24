@@ -2882,6 +2882,17 @@ function sanitizeClientSetupFeeWaivers(
   else delete trustedEstimateData.operatorPriceAdjustment;
 }
 
+// The staff termite terms of this save, with the server's own answer on quarterly pest at the home.
+async function applyOperatorTermiteTerms(trustedEstimateData, { database, body, ...rights }) {
+  sanitizeClientOperatorTermiteTerms(trustedEstimateData, rights);
+  try {
+    await stampQuarterlyPestAtHome(trustedEstimateData, database, { customerId: body.customerId, address: body.address });
+  } catch (err) {
+    logger.warn(`[admin-estimate] quarterly pest lookup failed — refusing save: ${err.message}`);
+    throw errorWithStatus('Could not confirm this customer\'s existing services. Retry the save.', 503);
+  }
+}
+
 async function resolveEstimateWritePayload({
   database = db,
   body,
@@ -2990,7 +3001,7 @@ async function resolveEstimateWritePayload({
   if (requireLivePricing && !liveConfigVerified) {
     throw errorWithStatus('Live pricing configuration is unavailable. Retry when pricing is available; no estimate was saved.', 503);
   }
-  sanitizeClientOperatorTermiteTerms(trustedEstimateData, { storedEstimateData, allowed: waiveSetupFeeAllowed, liveConfigVerified });
+  await applyOperatorTermiteTerms(trustedEstimateData, { database, body, storedEstimateData, allowed: waiveSetupFeeAllowed, liveConfigVerified });
   normalizeClientPestFloorMetadata(trustedEstimateData, { liveConfigVerified });
   assertLivePestBaseForClientPayload(trustedEstimateData, { liveConfigVerified, storedEstimateData });
   assertNoDarkTermiteBondPayload(trustedEstimateData);
@@ -3063,11 +3074,6 @@ async function resolveEstimateWritePayload({
       throw errorWithStatus('Could not confirm this customer\'s visit history. Retry the save.', 503);
     }
   }
-  await stampQuarterlyPestAtHome(trustedEstimateData, database, { customerId: body.customerId, address: body.address })
-    .catch((err) => {
-      logger.warn(`[admin-estimate] quarterly pest lookup failed — refusing save: ${err.message}`);
-      throw errorWithStatus('Could not confirm this customer\'s existing services. Retry the save.', 503);
-    });
   // Revise of a DELIVERED estimate only: a retained flea line keeps its stored row as sent unless the operator changed what moves its
   // price (estimate-flea-size-replay generateWithFleaRecord; the preview endpoint applies the same record).
   const fleaRecord = storedEstimateData

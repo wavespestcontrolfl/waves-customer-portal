@@ -6512,6 +6512,15 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   };
 }
 
+// What the customer already has, on the preview's input: qualifying services, and quarterly pest at the quoted home.
+async function stampCustomerServices(v1Input, options, lead) {
+  const evidence = await resolveCalculateQualifyingEvidence(options);
+  v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
+  v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+  await stampQuarterlyPestAtHome(v1Input, require('../models/db'), { customerId: options.existingCustomerId, lead, address: options.address });
+  return evidence;
+}
+
 // The technician walk-up wrapper refuses the office-only 4x shrub program before it calls the handler below; this
 // refuses it for a technician who posts here directly. Free termite station setup is an admin's choice too.
 const { postedOperatorTermiteTerms, stampQuarterlyPestAtHome } = require('../services/pricing-engine/termite-operator-terms');
@@ -6612,10 +6621,7 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
     // previewing a different result than the save persists.
     let evidence;
     try {
-      evidence = await resolveCalculateQualifyingEvidence(options || {});
-      v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
-      v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
-      await stampQuarterlyPestAtHome(v1Input, require('../models/db'), { customerId: options?.existingCustomerId, lead, address: options?.address });
+      evidence = await stampCustomerServices(v1Input, options || {}, lead);
       require('../services/estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, evidence);
       if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
         const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');

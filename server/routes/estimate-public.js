@@ -9512,6 +9512,20 @@ function estimateIsTerminalPriced(estimate) {
   return estimate.status === 'accepted' || estimate.status === 'declined' || !!estimate.price_locked_at;
 }
 
+// The runtime pricing cache key ignores estimate_data content, so it is cleared with every change here, to force a fresh
+// recompute.
+function saveReconciledData(estimate, estData, isString) {
+  invalidateSendSnapshotPricingBundle(estData);
+  estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
+  clearEstimatePricingCache(estimate.id);
+}
+
+function requireNewQuote(estimate, estData, isString, flag, error) {
+  estData[flag] = true;
+  saveReconciledData(estimate, estData, isString);
+  return { ok: false, error };
+}
+
 // Resolves undefined when there was nothing to reconcile, { ok: true } after a
 // reconcile, { ok: false, error } when the live lookup / reprice failed (the
 // row is then still the UNRECONCILED snapshot). Never rejects.
@@ -9543,11 +9557,7 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
       : (estimate.estimate_data || null);
     if (!estData) return;
     if (await quarterlyPestAtHomeLapsed(estData, db, estimate)) {
-      estData.membershipLapsedRequote = true;
-      invalidateSendSnapshotPricingBundle(estData);
-      estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
-      clearEstimatePricingCache(estimate.id);
-      return { ok: false, error: 'membership_lapsed_requote' };
+      return requireNewQuote(estimate, estData, isString, 'membershipLapsedRequote', 'membership_lapsed_requote');
     }
     const snapshot = estData.membershipSnapshot;
     const frozenSnapshot = !!(snapshot && snapshot.isExistingCustomer);
@@ -9632,11 +9642,7 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
         // setupWaiverUnverifiedRequote makes resolveEstimateQuoteRequirement
         // refuse self-serve accept until a request can verify it.
         logger.warn(`[estimate-public] setup-waiver evidence re-check failed for estimate ${estimate.id}: ${probeErr.message} — quote-required until verifiable`);
-        estData.setupWaiverUnverifiedRequote = true;
-        invalidateSendSnapshotPricingBundle(estData);
-        estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
-        clearEstimatePricingCache(estimate.id);
-        return { ok: false, error: 'setup_waiver_unverified_requote' };
+        return requireNewQuote(estimate, estData, isString, 'setupWaiverUnverifiedRequote', 'setup_waiver_unverified_requote');
       }
     }
     // Gained-family probe (codex #3591 r78 P1): the stored positive setup
@@ -9738,12 +9744,7 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
     } else {
       estData.membershipLapsedRequote = true;
     }
-    invalidateSendSnapshotPricingBundle(estData);
-    estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
-    // The runtime pricing cache key ignores estimate_data content, so bust it
-    // here to force a fresh recompute with the new-customer setup fee + annual
-    // prepay restored.
-    clearEstimatePricingCache(estimate.id);
+    saveReconciledData(estimate, estData, isString);
     if (!reprice.recomputed) return { ok: false, error: reprice.reason || 'membership_lapsed_requote' };
   } catch (err) {
     logger.warn(`[estimate-public] membership snapshot reconcile skipped: ${err.message}`);
@@ -12614,8 +12615,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // estimates → leads → call_log. This lock also removes the
         // read-then-update gap on the verdict below.
         const freshLinkRow = await trx('estimates').where({ id: estimate.id }).forUpdate().first(
-          'estimate_data', 'status', 'customer_id', 'address', 'price_locked_at', 'bill_by_invoice', 'show_one_time_option',
-        );
+          'estimate_data', 'status', 'customer_id', 'address', 'price_locked_at', 'bill_by_invoice', 'show_one_time_option');
         let freshLinkData = null;
         try {
           freshLinkData = typeof freshLinkRow?.estimate_data === 'string'
@@ -24569,6 +24569,15 @@ function buildAcceptNotificationCopy({
   };
 }
 
+// pestScheduleHeld: this quote's price stands on its pest schedule, so the page offers no other one.
+function offeredPestSchedules(pestTiers, estData, services) {
+  const quotedPest = services.find((svc) => isPestServiceName(svc?.name));
+  const offered = pestTiersOffered(pestTiers, estData, quotedPest?.visitsPerYear);
+  return { pestTiers: offered, pestScheduleHeld: offered.length < pestTiers.length };
+}
+const pestLaddersFor = (v1) => Object.entries(V1_LABEL_TO_LADDER)
+  .filter(([label]) => !v1.pestScheduleHeld || v1.pestTiers.some((tier) => tier?.label === label));
+
 function readV1Shape(estData) {
   if (!estData || typeof estData !== 'object') return null;
   const result = estData.result;
@@ -24586,10 +24595,8 @@ function readV1Shape(estData) {
   const recurring = result.recurring || {};
   const services = recurringServicesWithSupplements(result, estData);
   if (pestTiers.length === 0 && services.length === 0) return null;
-  const offeredTiers = pestTiersOffered(pestTiers, estData, services.find((svc) => isPestServiceName(svc?.name))?.visitsPerYear);
   return {
-    pestTiers: offeredTiers,
-    pestScheduleHeld: offeredTiers.length < pestTiers.length,
+    ...offeredPestSchedules(pestTiers, estData, services),
     services,
     tmBait: innerResults?.tmBait || result.tmBait || null,
     discount: Number(recurring.discount) || 0,
@@ -31605,10 +31612,8 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
     };
     const breachAuthorizedPestKey = v1BreachAuthorizedPestKey(estData, v1);
     const frequencies = [];
-    for (const [v1Label, ladder] of Object.entries(V1_LABEL_TO_LADDER)) {
+    for (const [v1Label, ladder] of pestLaddersFor(v1)) {
       const pestTier = v1.pestTiers.find((t) => t?.label === v1Label) || null;
-      // A quote held to its pest schedule (pestTiersOffered) offers no other one.
-      if (!pestTier && v1.pestScheduleHeld) continue;
       frequencies.push(shapeFromV1(v1, ladder, pestTier, prefs, {
         pestOnly: pestOnlyChoice,
         ...v1FloorOptions,

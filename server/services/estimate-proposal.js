@@ -72,6 +72,8 @@ const STANDALONE_NEW_SERVICE_IDENTITY = new Map([
   ['tick_control', { service: 'tick_control', catalogServiceKey: 'tick_control' }],
 ]);
 
+const noChargeMarker = (raw, unitPrice) => (raw.noCharge === true && unitPrice === 0 ? { noCharge: true } : {});
+
 function normalizeLineItem(raw = {}) {
   const mistingIdentity = require('../utils/mosquito-misting-system').mistingProposalIdentity(raw);
   const q = num(raw.quantity, 1);
@@ -108,7 +110,7 @@ function normalizeLineItem(raw = {}) {
     // one-time line for the totals; the marker rides the line so a re-normalization keeps the label.
     ...(perApplicationUnit ? { priceUnit: 'application' } : {}),
     // Free station setup prints "No charge" in place of $0.00, on the document page and the PDF.
-    ...(raw.noCharge === true && unitPrice === 0 ? { noCharge: true } : {}),
+    ...noChargeMarker(raw, unitPrice),
     frequencyLabel: perApplicationUnit ? FREQUENCY_LABELS.per_application : FREQUENCY_LABELS[frequency],
     taxable: raw.taxable === true,
     amount,
@@ -778,11 +780,10 @@ function filterAcceptedModeProposalLines(lineItems, estimate) {
   return lineItems;
 }
 
-// A discount leaves one total in place of the one-time rows; the free station setup still prints.
+// The free station setup prints last, whether the one-time rows print or a discount leaves one total in their place.
 function pushNoChargeSetup(lineItems, oneTimeRows) {
   const row = oneTimeRows.find((r) => r && isNoChargeStationSetup(r));
-  if (!row || lineItems.some((item) => item.noCharge)) return;
-  lineItems.push(normalizeLineItem({ service: row.service, description: row.label || 'Station setup', noCharge: true, unitPrice: 0, frequency: 'one_time', taxable: false }));
+  if (row) lineItems.push(normalizeLineItem({ service: row.service, description: row.label || 'Station setup', noCharge: true, unitPrice: 0, frequency: 'one_time', taxable: false }));
 }
 
 // Build a single-building fallback proposal from the engine line items /
@@ -865,7 +866,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
     keptOneTimeRows = dropUnselectedOneTimePestRows(normalizedRows, estimate);
     normalizedRows = keptOneTimeRows;
     const charged = normalizedRows.filter((row) => row && row.kind === 'charge' && num(row.amount) > 0);
-    const included = normalizedRows.filter((row) => row && row.kind === 'included');
+    const included = normalizedRows.filter((row) => row && row.kind === 'included' && !isNoChargeStationSetup(row));
     const rowsTotal = Math.round(charged.reduce((sum, row) => sum + num(row.amount), 0) * 100) / 100;
     // Included-only (every row comped, stored total $0) still prints the
     // approved scope — the charged sum ($0) reconciles to the $0 total.
@@ -875,10 +876,9 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
         if (!isCharged && !included.includes(row)) continue;
         lineItems.push(normalizeLineItem({
           service: row.service,
-          description: isCharged || isNoChargeStationSetup(row)
+          description: isCharged
             ? (row.label || row.service || 'One-time service')
             : `${row.label || row.service || 'One-time service'} (Included)`,
-          noCharge: isNoChargeStationSetup(row),
           unitPrice: isCharged ? num(row.amount) : 0,
           frequency: 'one_time',
           taxable: false,
@@ -896,11 +896,9 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
     const fallbackLine = legacyFallbackRecurringLine(estimate, estimateData, recurringMode);
     if (fallbackLine) lineItems.push(fallbackLine);
   }
-  if (shouldEmitGenericOneTimeFallback(lineItems, estimate, keptOneTimeRows)) {
-    const oneTime = num(estimate.onetime_total);
-    if (oneTime > 0) {
-      lineItems.push(normalizeLineItem({ description: 'One-time service', unitPrice: oneTime, frequency: 'one_time' }));
-    }
+  const oneTime = num(estimate.onetime_total);
+  if (oneTime > 0 && shouldEmitGenericOneTimeFallback(lineItems, estimate, keptOneTimeRows)) {
+    lineItems.push(normalizeLineItem({ description: 'One-time service', unitPrice: oneTime, frequency: 'one_time' }));
   }
   pushNoChargeSetup(lineItems, keptOneTimeRows);
 
