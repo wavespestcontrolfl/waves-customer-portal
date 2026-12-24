@@ -115,6 +115,28 @@ describe('estimate-pdf structured sections (fallback parity)', () => {
     expect(text).toContain('Interior visits beyond the schedule are billed per visit.');
   });
 
+  test('free termite station setup prints "No charge", with no $0.00 in either price column', async () => {
+    const { priced, free } = require('./helpers/free-station-setup-estimate');
+    const text = extractPdfText(await buildEstimateProposalPDFBuffer(free, { billsPerApplication: false }));
+    expect(text).toMatch(/Station/);
+    expect(text.match(/No charge/g)).toHaveLength(1);
+    expect(text).not.toContain('$0.00');
+    expect(extractPdfText(await buildEstimateProposalPDFBuffer(priced, { billsPerApplication: false }))).not.toContain('No charge');
+  });
+
+  test('the yearly termite fee prints as one yearly price, never a month of it', async () => {
+    const { priced, free } = require('./helpers/free-station-setup-estimate');
+    const { buildPricingBundle } = require('../routes/estimate-public');
+    for (const estimate of [priced, free]) {
+      const bundle = await buildPricingBundle(estimate);
+      const livePricing = { bundle, snapshotHit: false, defaultCandidate: bundle.frequencies[0] };
+      const text = extractPdfText(await buildEstimateProposalPDFBuffer(estimate, { billsPerApplication: true, livePricing }));
+      expect(text).toContain('1 application/yr');
+      expect(text).toContain('$249.00');
+      expect(text).not.toContain('$20.75');
+    }
+  });
+
   test('authored terms suppress the canned callback-guarantee line (terms govern — parity with React/SSR)', async () => {
     const structured = await buildEstimateProposalPDFBuffer(STRUCTURED_ESTIMATE, { billsPerApplication: false });
     expect(extractPdfText(structured)).not.toContain('callback guarantee between scheduled visits');

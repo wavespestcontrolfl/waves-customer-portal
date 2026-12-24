@@ -63,6 +63,7 @@ function normalizeFrequency(value) {
 }
 
 const { PROPOSAL_UNITS, roundDecimal, proposalLineAmount } = require('../../shared/proposal-bid.cjs');
+const { isNoChargeStationSetup } = require('./pricing-engine/termite-operator-terms');
 
 // Standalone Fire Ant / Tick Control identity comes only from the line's own service key.
 // A shared catalogServiceKey on an `area_addon` line must not rewrite that add-on.
@@ -106,6 +107,8 @@ function normalizeLineItem(raw = {}) {
     // A one-time line priced per application (an area add-on) reads "Per application", as on the estimate page. It stays a
     // one-time line for the totals; the marker rides the line so a re-normalization keeps the label.
     ...(perApplicationUnit ? { priceUnit: 'application' } : {}),
+    // Free station setup prints "No charge" in place of $0.00, on the document page and the PDF.
+    ...(raw.noCharge === true && unitPrice === 0 ? { noCharge: true } : {}),
     frequencyLabel: perApplicationUnit ? FREQUENCY_LABELS.per_application : FREQUENCY_LABELS[frequency],
     taxable: raw.taxable === true,
     amount,
@@ -664,7 +667,9 @@ function candidateRowDraft(row, candidate, hasRows, rowlessName) {
   // and every real combo carries a mandatory pest row, so inferring from
   // the row alone is what makes combos describable at all (codex #3120 r2).
   const hasPerApp = perApplication > 0 && visits > 0;
-  const provable = !AMBIGUOUS_CADENCE_SECTION_KEYS.has(section) || row.billedPerApplication === true;
+  // One visit a year is the yearly termite plan: one bill a year, never a flat month.
+  const provable = !AMBIGUOUS_CADENCE_SECTION_KEYS.has(section) || row.billedPerApplication === true
+    || (section === 'termite_bait' && visits === 1);
   if (hasPerApp && provable) {
     const name = candidateRowName(row, hasRows, rowlessName);
     return { draft: { name, visits, perApplication, annual: roundMoney(perApplication * visits) } };
@@ -732,7 +737,7 @@ function perApplicationLinesForCandidate(candidate, estimate, { annualTotal, bun
 
   return drafts.map((draft) => (draft.visits
     ? normalizeLineItem({
-      description: `${draft.name} — ${draft.visits} applications/yr`,
+      description: `${draft.name} — ${draft.visits} application${draft.visits === 1 ? '' : 's'}/yr`,
       unitPrice: draft.perApplication,
       frequency: 'per_application',
       visitsPerYear: draft.visits,
@@ -863,9 +868,10 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
         if (!isCharged && !included.includes(row)) continue;
         lineItems.push(normalizeLineItem({
           service: row.service,
-          description: isCharged
+          description: isCharged || isNoChargeStationSetup(row)
             ? (row.label || row.service || 'One-time service')
             : `${row.label || row.service || 'One-time service'} (Included)`,
+          noCharge: isNoChargeStationSetup(row),
           unitPrice: isCharged ? num(row.amount) : 0,
           frequency: 'one_time',
           taxable: false,

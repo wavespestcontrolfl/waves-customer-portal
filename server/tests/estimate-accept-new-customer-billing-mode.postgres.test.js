@@ -635,4 +635,56 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       expect(row.customer_id == null).toBe(true);
     });
   });
+
+  describe('a yearly termite quote whose station setup is free', () => {
+    const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+    const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+    const { TERMITE } = require('../services/pricing-engine/constants');
+    const TERMS = { waiveSetup: true, otherYearlyPrice: 240 };
+    const originalPlan = { ...TERMITE.annualPlan };
+    beforeEach(() => { Object.assign(TERMITE.annualPlan, { matchMinWithPest: 205, matchMinAlone: 235 }); });
+    afterEach(() => { Object.assign(TERMITE.annualPlan, originalPlan); });
+    const accept = async (terms, body = {}) => {
+      const engineInputs = {
+        homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family',
+        services: { termite: { system: 'trelona', plan: 'annual_monitoring' }, pest: { frequency: 'quarterly' } },
+      };
+      const engineResult = generateEstimate({ ...engineInputs, operatorTermiteTerms: terms });
+      const result = mapV1ToLegacyShape(engineResult);
+      const est = await estimateFixture(mockTransaction, {
+        estimateData: { engineInputs, engineResult, result, ...(terms ? { operatorTermiteTerms: terms } : {}) },
+        monthly: result.recurring.monthlyTotal, annual: result.recurring.monthlyTotal * 12, onetime: result.oneTime.total,
+      });
+      expect((await putAccept(est.token, body)).status).toBe(200);
+      const { customer_id: customerId } = await mockTransaction('estimates').where({ id: est.estimateId }).first();
+      const invoices = await mockTransaction('invoices').where({ customer_id: customerId });
+      const lines = invoices.flatMap((invoice) => invoice.line_items);
+      const pestVisit = result.recurring.services.find((row) => row.service === 'pest_control');
+      return { result, invoices, lines, customerId, firstPest: Math.round(pestVisit.perTreatment * 90) / 100 };
+    };
+
+    test('accept bills the yearly fee and the first pest visit, with no setup, $0 or negative line, and it is counted once', async () => {
+      const { result, invoices, lines, firstPest } = await accept(TERMS);
+      expect(result.results.tmBait).toMatchObject({ annualFee: 240, setupFee: 0 });
+      expect(invoices).toHaveLength(1);
+      expect(Number(invoices[0].total)).toBeCloseTo(240 + firstPest, 2);
+      for (const line of lines) {
+        expect(Number(line.amount)).toBeGreaterThan(0);
+        expect(line.description).not.toMatch(/setup|install/i);
+      }
+      const layer = require('../routes/admin-estimates').stack.find((l) => l.route?.path === '/termite-terms-accepted-count');
+      const count = () => new Promise((resolve, reject) => {
+        layer.route.stack[layer.route.stack.length - 1].handle({}, { json: resolve }, reject);
+      });
+      expect(await count()).toEqual({ homes: 1 });
+      await accept(undefined);
+      expect(await count()).toEqual({ homes: 1 });
+    });
+
+    test('terms posted with the accept of a regular quote change nothing', async () => {
+      const { result, invoices, firstPest } = await accept(undefined, { operatorTermiteTerms: TERMS });
+      expect(result.results.tmBait.annualFee).toBeGreaterThan(240);
+      expect(Number(invoices[0].total)).toBeCloseTo(result.results.tmBait.annualFee + firstPest, 2);
+    });
+  });
 });

@@ -193,7 +193,14 @@ const RETIRED_PEST_FEATURE_KEYS = [
 const TERMITE_ANNUAL_PLAN_ROW_KEYS = {
   setupPerStation: 'setup_per_station', setupFirstStations: 'setup_first_stations', setupPerStationAfter: 'setup_per_station_after',
   annualBase: 'annual_base', annualStep: 'annual_step', bracketStations: 'bracket_stations', bracketFloor: 'bracket_floor',
+  matchMinWithPest: 'match_min_with_pest', matchMinAlone: 'match_min_alone',
 };
+
+// The two lowest matched termite prices go together, and the one with pest is never the higher: a customer who drops
+// pest must not pay less for termite.
+function termiteMatchMinimumsOk({ match_min_with_pest: withPest, match_min_alone: alone }) {
+  return (withPest === undefined && alone === undefined) || Number(withPest) <= Number(alone);
+}
 
 function normalizeIncomingConfigData(configKey, data) {
   if (configKey === 'pest_features' && data && typeof data === 'object' && !Array.isArray(data)) {
@@ -505,6 +512,7 @@ function validatePricingConfigData(configKey, data, oldConfig) {
     const badKnob = Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS)
       .find(([knob, key]) => Object.hasOwn(data, key) && !withinBand(bounds[knob])(data[key]));
     if (badKnob) return fail(`termite_annual_plan.${badKnob[1]} must be ${bounds[badKnob[0]].label}`);
+    if (!termiteMatchMinimumsOk(data)) return fail('termite_annual_plan needs both lowest matched prices, and the one with pest no higher than the other');
   } else if (configKey === 'termite_bond') {
     // Warranty-bond quarterly rates by term (owner 2026-07-20). Strictly
     // positive dollars — the db-bridge sync coerces and overwrites runtime

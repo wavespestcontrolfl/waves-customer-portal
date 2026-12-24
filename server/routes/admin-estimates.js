@@ -2065,6 +2065,19 @@ function operatorFirstVisitDiscountForEditSource(estData, techRole) {
   return { amount: fvd.amount, label: fvd.label, internalReason: fvd.internalReason || '' };
 }
 
+const { operatorTermiteTermsReplay } = require('../services/pricing-engine/termite-operator-terms');
+// Homes that took a free termite station setup, one per property, for the count staff see beside the choice
+// (owner 2026-12-24: he reviews after the first five).
+router.get('/termite-terms-accepted-count', async (req, res, next) => {
+  try {
+    const row = await db('estimates')
+      .where({ status: 'accepted' })
+      .whereRaw("estimate_data #> '{result,results,tmBait,termiteTermsApplied}' IS NOT NULL")
+      .first(db.raw('COUNT(DISTINCT COALESCE(property_id::text, LOWER(TRIM(address)), id::text))::int AS homes'));
+    res.json({ homes: Number(row?.homes) || 0 });
+  } catch (err) { next(err); }
+});
+
 function operatorSetupFeeWaiverForEditSource(estData, techRole) {
   if (techRole !== 'admin') return null;
   if (estData?.move && typeof estData.move === 'object') return null;
@@ -2176,7 +2189,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
       moveEstimate: estData.move && typeof estData.move === 'object'
         ? { moveId: estData.move.moveId || null, moveOutDate: estData.move.moveOutDate || null, moveInDate: estData.move.moveInDate || null }
         : null,
-      operatorFirstVisitDiscount: operatorFirstVisitDiscountForEditSource(estData, req.techRole),
+      operatorFirstVisitDiscount: operatorFirstVisitDiscountForEditSource(estData, req.techRole), ...operatorTermiteTermsReplay(estData),
       // Admin manual $99 setup-fee waiver (distinct from move & returning-customer
       // automatic waivers), so the builder reopens with its checkbox and reason seeded.
       operatorSetupFeeWaiver: operatorSetupFeeWaiverForEditSource(estData, req.techRole),

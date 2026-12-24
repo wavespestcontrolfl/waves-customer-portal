@@ -201,6 +201,8 @@ function savedServiceKnobReplayOverrides(estData, addedKey) {
     ...require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estData),
     ...(mistingKnobs ? { mistingPricingKnobs: mistingKnobs } : {}),
     ...(termiteKnobs ? { termitePricingKnobs: termiteKnobs } : {}),
+    ...require('./pricing-engine/termite-operator-terms')
+      .operatorTermiteTermsReplay(addedKey === 'termite_bait' ? null : estData),
     ...knobReplay.termiticideReplayOverrides(estData),
     ...knobReplay.pluggingReplayOverrides(estData),
     ...require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estData),

@@ -1,0 +1,127 @@
+'use strict';
+
+/**
+ * Staff-entered terms on a residential Trelona yearly termite quote (owner 2026-12-24 "ok good"): no station setup,
+ * and optionally a yearly price the customer already pays elsewhere, which we meet down to a floor.
+ *
+ * estimate_data.operatorTermiteTerms on the saved row is the only home. The staff save writes it, every replay reads
+ * it from the row, and `operatorTermiteTerms` in a posted engine input is dropped (CLIENT_IDENTITY_FIELDS).
+ * Neither the terms nor the floors reach a customer, and the browser price copy does not carry them.
+ */
+const { TERMITE } = require('./constants');
+
+const OPERATOR_TERMITE_TERMS_KEY = 'operatorTermiteTerms';
+const MAX_OTHER_YEARLY_PRICE = 5000;
+
+function otherYearlyPriceOf(value) {
+  const text = typeof value === 'string' ? value.trim() : value;
+  // Number(null), Number('') and Number(false) are 0; "$240" and "abc" are NaN. All mean no price was given.
+  const n = typeof text === 'number' || (typeof text === 'string' && text !== '') ? Number(text) : NaN;
+  return Number.isFinite(n) && n > 0 && n <= MAX_OTHER_YEARLY_PRICE ? Math.round(n * 100) / 100 : null;
+}
+
+// Our lowest yearly price when meeting another price, with and without a pest plan: Settings only, no number in code.
+// The save keeps both on the row, so a later settings edit cannot move a sent quote. An amount outside its band is none.
+function yearlyFloorsOf(source) {
+  const usable = (v, { min, max }) => (Number.isInteger(v) && v >= min && v <= max ? v : null);
+  const { matchMinWithPest, matchMinAlone } = TERMITE.annualPlanBounds;
+  return { withPest: usable(source.withPest, matchMinWithPest), alone: usable(source.alone, matchMinAlone) };
+}
+const liveYearlyFloors = () => yearlyFloorsOf({
+  withPest: TERMITE.annualPlan.matchMinWithPest, alone: TERMITE.annualPlan.matchMinAlone,
+});
+
+function normalizeOperatorTermiteTerms(raw) {
+  if (!raw || typeof raw !== 'object' || raw.waiveSetup !== true) return null;
+  return {
+    waiveSetup: true,
+    otherYearlyPrice: otherYearlyPriceOf(raw.otherYearlyPrice),
+    ...(raw.quarterlyPestAtHome === true ? { quarterlyPestAtHome: true } : {}),
+    ...(raw.yearlyFloors && typeof raw.yearlyFloors === 'object' ? { yearlyFloors: yearlyFloorsOf(raw.yearlyFloors) } : {}),
+  };
+}
+
+// The terms as the pricer takes them, or null when this quote cannot carry them. The lower floor needs QUARTERLY pest
+// (owner 2026-12-24), on this quote or already active at this home: the server's own read is on the terms, and the
+// account's live services must still hold pest. Monthly, every-other-month and one-time pest do not count.
+function termiteTermsForPricing(input, plan, quarterlyPestQuoted) {
+  const terms = plan === 'annual_monitoring' ? normalizeOperatorTermiteTerms(input?.[OPERATOR_TERMITE_TERMS_KEY]) : null;
+  if (!terms) return null;
+  const priors = Array.isArray(input.priorQualifyingServices) ? input.priorQualifyingServices : [];
+  const hasPestPlan = quarterlyPestQuoted || (terms.quarterlyPestAtHome === true && priors.includes('pest_control'));
+  // Worked out on every pricing, never replayed: a customer who drops pest leaves the withPest floor.
+  const floors = terms.yearlyFloors || liveYearlyFloors();
+  return { ...terms, yearlyFloor: hasPestPlan ? floors.withPest : floors.alone };
+}
+
+// Never above our price; with no floor set, ours stands. Their cents drop, so the whole-dollar fee is never above what they pay.
+function matchedYearlyFee(ourFee, terms) {
+  if (!terms || terms.otherYearlyPrice === null || terms.yearlyFloor === null) return ourFee;
+  return Math.min(ourFee, Math.max(Math.floor(terms.otherYearlyPrice), terms.yearlyFloor));
+}
+
+// A saved quote's customer page swaps pest schedules without repricing termite. When the met price depends on the
+// schedule, only the quoted one is offered: another schedule is a new quote from the office.
+function pestTiersOffered(tiers, estimateData, quotedPestVisits) {
+  const terms = normalizeOperatorTermiteTerms(estimateData?.[OPERATOR_TERMITE_TERMS_KEY]);
+  const ours = estimateData?.result?.results?.tmBait?.termiteTermsApplied?.ourAnnualFee;
+  if (!terms?.yearlyFloors || !ours) return tiers;
+  const { withPest, alone } = terms.yearlyFloors;
+  if (matchedYearlyFee(ours, { ...terms, yearlyFloor: withPest }) === matchedYearlyFee(ours, { ...terms, yearlyFloor: alone })) return tiers;
+  return tiers.filter((tier) => Number(tier?.apps || tier?.v) === Number(quotedPestVisits));
+}
+
+// The row's own terms for an engine replay. Always set, undefined when the row has none, so a copy inside the
+// stored inputs never prices.
+function operatorTermiteTermsReplay(estimateData) {
+  return { [OPERATOR_TERMITE_TERMS_KEY]: normalizeOperatorTermiteTerms(estimateData?.[OPERATOR_TERMITE_TERMS_KEY]) || undefined };
+}
+
+// A staff request's own terms: posted floors and a posted pest answer are dropped, so the server supplies both.
+function postedOperatorTermiteTerms(body) {
+  const { yearlyFloors, quarterlyPestAtHome, ...posted } = body?.[OPERATOR_TERMITE_TERMS_KEY] || {};
+  return operatorTermiteTermsReplay({ [OPERATOR_TERMITE_TERMS_KEY]: posted });
+}
+
+// Before every preview and save: does this customer already have quarterly pest at the quoted home? An unreadable
+// address is no; a failed read throws, so the caller refuses instead of guessing a price.
+async function stampQuarterlyPestAtHome(carrier, database, { customerId, streetScope }) {
+  const terms = carrier?.[OPERATOR_TERMITE_TERMS_KEY];
+  if (!terms) return;
+  const { quarterlyPestAtHome, ...rest } = terms;
+  const known = Boolean(customerId && streetScope && rest.otherYearlyPrice !== null);
+  const found = known && await require('../waveguard-existing-services').hasQuarterlyPestAtStreet(database, customerId, streetScope);
+  carrier[OPERATOR_TERMITE_TERMS_KEY] = found ? { ...rest, quarterlyPestAtHome: true } : rest;
+}
+
+// Save time: only an admin sets or clears the terms; any other save keeps the row's. Runs after the save has read
+// Settings: the floors kept on the row must be today's, so a met price is not saved when they could not be read.
+function sanitizeClientOperatorTermiteTerms(trustedEstimateData, { storedEstimateData, allowed, liveConfigVerified } = {}) {
+  if (!trustedEstimateData || typeof trustedEstimateData !== 'object') return;
+  const kept = allowed === true ? postedOperatorTermiteTerms(trustedEstimateData) : operatorTermiteTermsReplay(storedEstimateData);
+  const terms = kept[OPERATOR_TERMITE_TERMS_KEY];
+  delete trustedEstimateData[OPERATOR_TERMITE_TERMS_KEY];
+  if (!terms) return;
+  if (allowed === true && terms.otherYearlyPrice !== null && !liveConfigVerified) {
+    throw Object.assign(new Error('Live pricing settings are unavailable. Retry the save; no estimate was saved.'), { statusCode: 503 });
+  }
+  trustedEstimateData[OPERATOR_TERMITE_TERMS_KEY] = allowed === true ? { ...terms, yearlyFloors: liveYearlyFloors() } : terms;
+}
+
+// How a one-time row we charge nothing for reads to the customer on the fallback page and the PDF.
+const isNoChargeStationSetup = (row) => row.waived === true && row.service === 'termite_bait_installation';
+const includedRowLabel = (row) => (isNoChargeStationSetup(row) ? 'No charge' : 'Included');
+
+module.exports = {
+  includedRowLabel,
+  isNoChargeStationSetup,
+  OPERATOR_TERMITE_TERMS_KEY,
+  normalizeOperatorTermiteTerms,
+  termiteTermsForPricing,
+  matchedYearlyFee,
+  pestTiersOffered,
+  operatorTermiteTermsReplay,
+  postedOperatorTermiteTerms,
+  stampQuarterlyPestAtHome,
+  sanitizeClientOperatorTermiteTerms,
+};

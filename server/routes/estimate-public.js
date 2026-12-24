@@ -7009,7 +7009,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     const detail = copyAllowedInScope(rawDetail, rowScope)
       ? rawDetail
       : withoutClaimsOutsideScope(rawDetail, rowScope, preSlabSelectedWarrantyPart(it));
-    const priceCell = includedByServiceCredit ? 'Included' : `${fmtMoney(price)}${oneTimePriceUnitSuffix(it)}`;
+    const priceCell = includedByServiceCredit ? includedRowLabel(it) : `${fmtMoney(price)}${oneTimePriceUnitSuffix(it)}`;
     // What the visit involves — same outcome + bullet + terms shape the
     // React OneTimeBreakdownCard renders from item.copy (one pack, both paths).
     const rowCopy = oneTimeRowCopies[rowIndex] || null;
@@ -21196,6 +21196,8 @@ function savedFloorReplayOverrides(estData, estimate = null, now) {
   const termiteKnobs = require('../services/estimate-tree-shrub-knob-replay')
     .termiteKnobSignalForReplay(estData);
   if (termiteKnobs) overrides.termitePricingKnobs = termiteKnobs;
+  // Staff-entered termite terms: this row's own, set even when empty, never a copy inside the stored inputs.
+  Object.assign(overrides, operatorTermiteTermsReplay(estData));
   // Mosquito misting quote-time snapshot (GATE_MOSQUITO_MISTING): a sent misting quote keeps the prices it was sent at.
   const mistingKnobs = require('../services/estimate-tree-shrub-knob-replay').mistingKnobSignalForReplay(estData);
   if (mistingKnobs) overrides.mistingPricingKnobs = mistingKnobs;
@@ -24573,8 +24575,10 @@ function readV1Shape(estData) {
   const recurring = result.recurring || {};
   const services = recurringServicesWithSupplements(result, estData);
   if (pestTiers.length === 0 && services.length === 0) return null;
+  const offeredTiers = pestTiersOffered(pestTiers, estData, services.find((svc) => isPestServiceName(svc?.name))?.visitsPerYear);
   return {
-    pestTiers,
+    pestTiers: offeredTiers,
+    pestScheduleHeld: offeredTiers.length < pestTiers.length,
     services,
     tmBait: innerResults?.tmBait || result.tmBait || null,
     discount: Number(recurring.discount) || 0,
@@ -31017,7 +31021,8 @@ function sanitizePublicOneTimeBreakdown(breakdown) {
 // a payload carries it, in a list or as a scalar (normalizeOneTimeBreakdown copies the first warning into the row's `reason`).
 const WDO_STAFF_NOTE_MARKER = require('../services/pricing-engine/constants').SPECIALTY.wdo.sizeTable.staffNoteMarker;
 const { INTERNAL_PRICE_OVERRIDE_KEYS } = require('../services/pricing-engine/line-price-raises');
-const STRIPPED_INTERNAL_KEYS = new Set(['marginFloorMonthly', ...INTERNAL_PRICE_OVERRIDE_KEYS]);
+const { OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, operatorTermiteTermsReplay, pestTiersOffered } = require('../services/pricing-engine/termite-operator-terms');
+const STRIPPED_INTERNAL_KEYS = new Set(['marginFloorMonthly', 'termiteTermsApplied', OPERATOR_TERMITE_TERMS_KEY, ...INTERNAL_PRICE_OVERRIDE_KEYS]);
 const isWdoStaffNote = (value) => typeof value === 'string' && value.startsWith(WDO_STAFF_NOTE_MARKER);
 function stripInternalMarginFieldsDeep(value, depth = 0) {
   if (depth > 6 || !value || typeof value !== 'object') return value;
@@ -31591,6 +31596,8 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
     const frequencies = [];
     for (const [v1Label, ladder] of Object.entries(V1_LABEL_TO_LADDER)) {
       const pestTier = v1.pestTiers.find((t) => t?.label === v1Label) || null;
+      // A quote held to its pest schedule (pestTiersOffered) offers no other one.
+      if (!pestTier && v1.pestScheduleHeld) continue;
       frequencies.push(shapeFromV1(v1, ladder, pestTier, prefs, {
         pestOnly: pestOnlyChoice,
         ...v1FloorOptions,

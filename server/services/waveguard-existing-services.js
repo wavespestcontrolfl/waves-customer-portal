@@ -206,6 +206,7 @@ async function loadActiveRecurringServiceRows(database, customerId) {
   // customer_properties link (codex #3367 PR r8).
   if (cols.source_estimate_id) selectCols.push('source_estimate_id');
   if (cols.property_id) selectCols.push('property_id');
+  if (cols.recurring_pattern) selectCols.push('recurring_pattern');
   const hasStampedAddress = !!cols.service_address_line1;
   if (hasStampedAddress) {
     selectCols.push('service_address_line1');
@@ -415,6 +416,21 @@ async function loadExistingQualifyingServiceKeys(database, customerId, { streetS
   return qualifyingKeysFromRows(await filterRowsToStreet(database, rows, streetScope));
 }
 
+// Quarterly recurring pest at ONE street: the termite price match's lower floor (termite-operator-terms.js). It moves a
+// price, so the street must be proven: a visit no one can place is a no, and a failed read throws.
+async function hasQuarterlyPestAtStreet(database, customerId, streetScope) {
+  const rows = await loadExistingRecurringQualifyingRows(database, customerId, { strict: true });
+  const { normalizeRecurringPattern } = require('./recurring-appointment-seeder');
+  const quarterlyPest = rows.filter((row) => qualifyingKeysForRow(row).includes('pest_control')
+    && normalizeRecurringPattern(row.recurring_pattern) === 'quarterly');
+  try {
+    return (await filterRowsToStreet(database, quarterlyPest, { ...streetScope, requireSharedLocality: true })).length > 0;
+  } catch (err) {
+    if (err.code === 'STREET_UNPROVABLE') return false;
+    throw err;
+  }
+}
+
 // Existing-customer qualifying evidence for an estimate, split by PURPOSE
 // (codex #3591 r34 P1) — one resolver for the save
 // (admin-estimate-persistence) and the estimator preview
@@ -485,6 +501,8 @@ async function resolveCustomerQualifyingEvidence(database, {
 // carries main's #3248 locality-qualified scope-key semantics (city/zip
 // segments, sameScopeKey wildcard-on-empty, locality-less stamped keys
 // re-resolved via the creating estimate).
+// The rows were read, but one cannot be placed at a street: a caller may tell this from a failed read.
+const unprovableStreet = (message) => Object.assign(new Error(message), { code: 'STREET_UNPROVABLE' });
 async function filterRowsToStreet(database, rows, streetScope) {
   if (!streetScope || !streetScope.estimateStreet) return rows;
   const { normalizedEstimateStreet, normalizedStampedStreet, sameScopeKey, scopeKeyLacksLocality, scopeKeysShareLocality } = require('./estimate-property-linkage');
@@ -521,7 +539,7 @@ async function filterRowsToStreet(database, rows, streetScope) {
       } else if (streetScope.requireSharedLocality && propKeyCache.has(row.property_id)) {
         // Linked to a property row that is missing or cannot be keyed —
         // unprovable premises for a strict scope.
-        throw new Error('property-linked row unresolvable for strict street scope');
+        throw unprovableStreet('property-linked row unresolvable for strict street scope');
       }
     }
     if ((!street || scopeKeyLacksLocality(street)) && row.source_estimate_id) {
@@ -535,7 +553,7 @@ async function filterRowsToStreet(database, rows, streetScope) {
         if (streetScope.requireSharedLocality) throw estErr;
       }
       if (streetScope.requireSharedLocality && (!street || scopeKeyLacksLocality(street))) {
-        throw new Error('estimate-linked row unresolvable for strict street scope');
+        throw unprovableStreet('estimate-linked row unresolvable for strict street scope');
       }
     }
     street = street || String(streetScope.customerPrimaryStreet || '');
@@ -552,7 +570,7 @@ async function filterRowsToStreet(database, rows, streetScope) {
       // where over-recognition is the documented safe direction) are
       // unchanged.
       if (streetScope.requireSharedLocality && !scopeKeysShareLocality(street, streetScope.estimateStreet)) {
-        throw new Error('recurring row locality unprovable for street scope');
+        throw unprovableStreet('recurring row locality unprovable for street scope');
       }
       kept.push(row);
     }
@@ -785,6 +803,7 @@ module.exports = {
   qualifyingKeysForRow,
   qualifyingKeysFromRows,
   loadExistingQualifyingServiceKeys,
+  hasQuarterlyPestAtStreet,
   resolveCustomerQualifyingEvidence,
   loadOwnedRecurringServiceKeys,
   ownershipKeysForRow,
