@@ -120,8 +120,9 @@ it("a list that is not EPA's whole list is not filled in", async () => {
   answer = { candidates: [record({ partial: true })] };
   await look();
   expect(await screen.findByText(/ingredient list incomplete/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Active ingredient'), { target: { value: 'Typed by hand 5%' } });
   fireEvent.click(screen.getByRole('button', { name: 'This is it' }));
-  expect(form).toMatchObject({ epaRegNumber: '53883-279', activeIngredient: '' });
+  expect(form).toMatchObject({ epaRegNumber: '53883-279', activeIngredient: 'Typed by hand 5%' });
 });
 
 it('after an error, another name starts without the old bottle number', async () => {

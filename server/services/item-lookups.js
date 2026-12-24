@@ -9,7 +9,7 @@ const db = require('../models/db');
 const { epaFacts, findEpaRegistrationByName } = require('./epa-product-label');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NAME_MAX = 200;
+const NAME_MAX = 150; // products_catalog.name
 const MAX_CANDIDATES = 5;
 
 const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
@@ -53,7 +53,7 @@ async function onFileByRegistration(candidates) {
 async function startLookup({ body, adminId }) {
   const name = oneLine(body?.name);
   const registration = oneLine(body?.registration);
-  if (!name || name.length > NAME_MAX) throw refuse(400, 'Type the product name first.');
+  if (!name || name.length > NAME_MAX) throw refuse(400, `Type the product name first, at most ${NAME_MAX} characters.`);
   if (registration && !/^[1-9]\d{0,5}-[1-9]\d{0,5}$/.test(registration)) throw refuse(400, 'Type the EPA number as two parts, like 53883-279.');
   const findings = await searchEpa(name, registration);
   const [row] = await db('item_lookups')

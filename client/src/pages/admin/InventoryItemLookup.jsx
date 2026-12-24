@@ -17,7 +17,7 @@ const NOT_FOUND = {
 const strength = ({ name, percent }) => (percent ? `${name} ${percent}%` : name);
 const ingredientText = (record) => record.ingredients.map(strength).join(", ");
 // A list too long for the field, or not EPA's whole list, is never filled in: the person types it.
-const fits = (record) => !record.partial && ingredientText(record).length <= INGREDIENT_MAX;
+const fits = (record) => !record.partial && record.ingredients.length > 0 && ingredientText(record).length <= INGREDIENT_MAX;
 // The form without a lookup, and without the ingredient its picked record filled in. A retyped ingredient stays.
 const without = ({ lookupId, epaRegNumber, lookingUp, epaUnknown, ...form }, candidates = []) => {
   const picked = candidates.find((record) => record.registration === epaRegNumber);
@@ -99,9 +99,11 @@ export default function ItemLookup({ form, setForm }) {
       setForm((f) => ({ ...without(f), ...(same && { epaUnknown: true }) })); // no answer is not "it has no EPA number"
     }
   };
-  const pick = (record) => setForm((f) => (f.epaRegNumber === record.registration
-    ? { ...without(f, found.candidates), lookupId: f.lookupId }
-    : { ...f, epaRegNumber: record.registration, activeIngredient: fits(record) ? ingredientText(record) : "" }));
+  const pick = (record) => setForm((f) => {
+    const unpickedForm = { ...without(f, found.candidates), lookupId: f.lookupId };
+    if (f.epaRegNumber === record.registration) return unpickedForm;
+    return { ...unpickedForm, epaRegNumber: record.registration, ...(fits(record) && { activeIngredient: ingredientText(record) }) };
+  });
 
   const unpicked = !form.epaRegNumber;
   const typed = number.trim();
