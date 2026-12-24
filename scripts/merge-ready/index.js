@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const config = require('./config');
+const { testedCommit } = require('./carry-over');
 const { decide } = require('./decide');
 const { byCodex, latest } = require('./review');
 
@@ -24,7 +25,7 @@ const QUERY = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){re
     comments(first:1){nodes{createdAt body ${AUTHOR} originalCommit{oid}}}}}}}}`;
 const OPEN_QUERY = `query($owner:String!,$name:String!,$main:String!,$stamp:String!){repository(owner:$owner,name:$name){
   pullRequests(states:OPEN,baseRefName:$main,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-    headRefOid commits(last:1){nodes{commit{status{context(name:$stamp){state}}}}}}}}}`;
+    headRefOid commits(last:1){nodes{commit{parents(first:2){nodes{oid}} status{context(name:$stamp){state}}}}}}}}}`;
 
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 const api = (...args) => JSON.parse(run('gh', ['api', ...args]));
@@ -65,8 +66,9 @@ function lastEvent(pr, runs) {
 
 function check(number, finished) {
   const pr = fetchPr(number);
-  const runs = fetchRuns(pr.headRefOid, finished);
-  return { pr, answer: { ...decide({ pr, runs, git: openGit(pr) }), lastEvent: lastEvent(pr, runs) } };
+  const git = openGit(pr);
+  const { runs, carried } = testedCommit({ git, head: pr.headRefOid, base: git.base, runsOf: (sha) => fetchRuns(sha, finished) });
+  return { pr, answer: { ...decide({ pr, runs, git, carried }), lastEvent: lastEvent(pr, runs) } };
 }
 
 function post(sha, { state, description }) {
@@ -102,14 +104,15 @@ function answerOn({ sha, numbers }, eventRun) {
   return answers.find((a) => a.state !== 'success') || answers[0];
 }
 
-/** Final commits of open PRs into main that have green tests and no green stamp yet. */
+/** Final commits of open PRs into main that have green tests, or merge main into a commit that has, and no green stamp yet. */
 function unstamped(main) {
   const [owner, name] = REPO.split('/');
   const runs = api(`repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&status=success&per_page=100`).workflow_runs;
   const green = new Set(runs.map((r) => r.head_sha));
   const pulls = api('graphql', '-f', `query=${OPEN_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `main=${main}`, '-f', `stamp=${config.statusContext}`)
     .data.repository.pullRequests.nodes;
-  const waiting = pulls.filter((p) => green.has(p.headRefOid) && p.commits.nodes[0].commit.status?.context?.state !== 'SUCCESS');
+  const mergedFrom = (p) => { const { nodes } = p.commits.nodes[0].commit.parents; return nodes.length === 2 && nodes[0].oid; };
+  const waiting = pulls.filter((p) => (green.has(p.headRefOid) || green.has(mergedFrom(p))) && p.commits.nodes[0].commit.status?.context?.state !== 'SUCCESS');
   return new Set(waiting.map((p) => p.headRefOid));
 }
 
