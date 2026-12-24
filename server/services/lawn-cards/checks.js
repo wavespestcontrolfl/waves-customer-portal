@@ -22,8 +22,8 @@ const RULES = Object.freeze([
   ['treatment', /\b(?:herbicide|fungicide|insecticide|pesticide|pre-?emergent|post-?emergent|fertili[sz]\w*|weed[- ]and[- ]feed|treatments?|re-?sod(?:ding)?|aerat\w+|nitrogen|dethatch\w*)\b/i],
   // Said in any voice: "the weeds will be treated" promises as much as "we will treat them".
   ['promise', /\bwill\b|\bgoing to\b|\btreat(?:s|ed|ing)?\b/i],
-  // Advice about watering can conflict with new sod or a county rule, so water is only ever named as something seen or a cause.
-  ['watering_advice', /\b(?:over|under)?-?watering\b|\birrigat\w*|(?<!\b(?:too little|too much|standing|pooled|pooling)\s)\bwater\b(?!\s+(?:stress|damage|spots?|may|can|could|might)\b)|\b(?:increase|reduce|cut back|adjust|stop)\b[^.!?]{0,20}\bsprinkler\w*/i],
+  // Advice about watering can conflict with new sod or a county rule, so water and sprinklers are only ever named as something seen or a cause.
+  ['watering_advice', /\b(?:over|under)?-?watering\b|\birrigat\w*|(?<!\b(?:too little|too much|standing|pooled|pooling)\s)\bwater\b(?!\s+(?:stress|damage|spots?|may|can|could|might)\b)|\bsprinklers?\b(?!\s+(?:coverage|heads?|gaps?|may|can|could|might)\b)/i],
   // Advice comes from the tip list, never from a sentence.
   ['advice', /\byou\s+(?:can|could|should|may|might|must|need|want|have to)\b|\bshould\b|\b(?:is|are|works?)\s+best\b|\bbest\s+(?:to|way|time)\b|\b(?:make sure|be sure to|recommend\w*)\b|(?:^|[.!?;:]\s*|\b(?:and|then|please|must|need to|try to)\s+|(?:^|[.!?;:]\s*)(?:for now|until then|meanwhile|in the meantime|today|first|next|also|if|when|to|at|each|every)\b[^,.!?]{0,60},\s*)(?:soak|sprinkle|turn|run|set|spray|apply|use|put|mow|pull|remove|rake|keep|avoid|stop|start|try|add|feed|call|buy|skip)\b(?!\s+(?:is|was|may|can|could|might|does|from)\b)/i],
   ['treatment_words', /\bweed[- ]?killers?\b|\bspray(?:s|ed|ing)?\b/i],
@@ -36,6 +36,8 @@ const NAMED_PLANTS = /\b(?:bermuda(?:grass)?|zoysia|bahia(?:grass)?|centipede(?:
 const HEDGE = /\b(?:could|may|might|can|possibl\w*|perhaps|sometimes|often|not sure|hard to tell)\b/i;
 const MENTIONS_SOD = /\b(?:re)?sod(?:ded)?\b(?!\s*webworm)/i;
 
+// "We found large patch that may spread", "This large patch may spread": the hedge is about something else than the name.
+const POINTS = /\b(?:we|you|they|it|this|that|these|those|there|here|which)\b/i;
 // Words that state something. "Chinch bugs are present and may spread" and "it could be dry soil, and chinch bugs are present" both state a cause.
 const STATES = /\b(?:is|are|was|were|has|have|had|attack(?:s|ed)?|(?<!\bthe\s)caus(?:e|es|ed)|kill(?:s|ed)?|eats?|lives?|feeds?|spreads?|damages?\s+(?:the|your|this|it))\b|['’](?:s|re|ve)\b/i;
 const JOINS_HEDGE = /\b(?:and|or|but|also|then)\s*$/i;
@@ -68,7 +70,7 @@ function statesIt(clause, names) {
   if (!hedge) return true;
   const before = clause.slice(0, hedge.index);
   const after = clause.slice(hedge.index + hedge[0].length).replace(/^\s+\w+/, '');
-  return (names(before) && (STATES.test(before) || JOINS_HEDGE.test(before))) || (names(after) && STATES.test(after))
+  return (names(before) && (STATES.test(before) || POINTS.test(before) || JOINS_HEDGE.test(before))) || (names(after) && STATES.test(after))
     || after.split(/\band\b/i).slice(1).some(names);
 }
 

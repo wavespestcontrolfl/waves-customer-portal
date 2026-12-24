@@ -10,12 +10,12 @@
  * a page is served, so a copy frozen on an estimate never carries a dead link.
  */
 
-const { ACTIONS, TIPS, holdsFor, heldOnPage, TRACKS } = require('./facts');
+const { ACTIONS, TIPS, holdsFor, heldBySod, TRACKS } = require('./facts');
 const { lineViolations, findingViolations } = require('./checks');
 const { formatETDate, formatETDay, parseETDateTime } = require('../../utils/datetime-et');
+const { validDateOnly } = require('../../utils/date-only');
 
 const noon = (ymd) => parseETDateTime(`${ymd}T12:00`);
-const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 // "November 11", with the year only when it is not the assessment's own.
 const dayOf = (ymd, assessedOn) => `${formatETDate(noon(ymd))}${ymd.slice(0, 4) === assessedOn.slice(0, 4) ? '' : `, ${ymd.slice(0, 4)}`}`;
 const monthOf = (ymd) => `${formatETDate(noon(ymd)).split(' ')[0]} ${ymd.slice(0, 4)}`;
@@ -41,11 +41,12 @@ function weedKillerTile(hold, assessedOn) {
   return { when: 'Once it has rooted', what: 'Weed control can start', note: `After we confirm the roots are holding and it has been mowed twice.${soonest}` };
 }
 
-/** The first-visit line of each finding as the page prints it: what the grass or new sod holds is left out. */
+/** The first-visit line of each finding as the page prints it: only what allowedFor() offered this lawn (allowed_action_ids, stored with the cards; none stored, nothing printed) and new sod does not hold. */
 function visitLines(contract) {
   const { cards } = contract;
-  const held = heldOnPage(cards.grass, holdsFor(contract.new_sod, cards.assessed_on, cards.grass));
-  return (finding) => visitLine(ownIds(finding.action_ids, ACTIONS).filter((id) => !held.has(id)));
+  const held = heldBySod(holdsFor(contract.new_sod, cards.assessed_on, cards.grass));
+  const allowed = ownIds(cards.allowed_action_ids, ACTIONS).filter((id) => !held.includes(id));
+  return (finding) => visitLine(ownIds(finding.action_ids, ACTIONS).filter((id) => allowed.includes(id)));
 }
 
 /** "What happens when, on new sod", from the program's own holds. Null with no sod date, or nothing left to wait for. */
@@ -76,7 +77,7 @@ function tipLines(ids, sod, cards) {
 /** The cards payload for a contract, or null when the report has none (every report saved before cards). */
 function publicCards(contract) {
   const cards = contract?.cards;
-  if (!cards || cards.version !== 1 || !YMD_RE.test(cards.assessed_on) || !Array.isArray(cards.findings)) return null;
+  if (!cards || cards.version !== 1 || !validDateOnly(cards.assessed_on) || !Array.isArray(cards.findings)) return null;
   const sod = contract.new_sod || null;
   const ctx = { grass: cards.grass, hasSod: Boolean(sod) };
   const lineOr = (field) => (cards[field] && !lineViolations(field, cards[field], ctx).length ? cards[field] : null);

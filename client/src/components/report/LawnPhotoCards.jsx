@@ -1,4 +1,5 @@
 import { COLORS, FONTS } from '../../theme-brand';
+import Icon from '../Icon';
 import { estimateInnerBox } from '../estimate/cardStyles';
 import { SectionCard, SectionTitle, TEXT, BODY } from './photoReportCard';
 
@@ -106,7 +107,7 @@ export default function LawnPhotoCards({ cards }) {
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
             {cards.tips.map((tip) => (
               <li key={tip} style={{ ...LINE, display: 'flex', gap: 10 }}>
-                <span aria-hidden="true" style={{ color: COLORS.green, fontWeight: 700 }}>✓</span><span>{tip}</span>
+                <Icon name="check" size={18} aria-hidden="true" style={{ color: COLORS.green, marginTop: 3 }} /><span>{tip}</span>
               </li>
             ))}
           </ul>

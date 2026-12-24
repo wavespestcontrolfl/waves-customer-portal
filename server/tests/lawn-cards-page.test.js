@@ -15,6 +15,7 @@ const FINDINGS = [
   { id: 'f1', title: 'Tan patches in the sunny part', see: 'Tan patches show in the open middle.', could_be: 'New sod can brown in spots while it roots.', action_ids: ['check_roots', 'check_moisture', 'check_insects'], photos: [2, 0] },
   { id: 'f2', title: 'Small dark spots on one blade', see: 'One yellowing blade has small dark spots.', could_be: 'It could be a leaf fungus.', action_ids: ['check_blades', 'treat_disease'], photos: [1] },
 ];
+const ALLOWED = ['check_roots', 'check_moisture', 'check_insects', 'check_blades', 'treat_weeds', 'treat_disease', 'feed'];
 const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
   id: 'diag-1',
   source: 'admin',
@@ -25,7 +26,7 @@ const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
   report_contract: {
     customer_summary: 'Your sod is mostly green.',
     ...(sod ? { new_sod: sod } : {}),
-    cards: { version: 1, assessed_on: '2026-12-24', grass: 'st_augustine', headline: 'your new sod is mostly green', intro: 'A few tan spots are worth a closer look.', findings: FINDINGS, tip_ids: ['sod_date', 'skip_weed_killer', 'made_up'], ...cards },
+    cards: { version: 1, assessed_on: '2026-12-24', grass: 'st_augustine', headline: 'your new sod is mostly green', intro: 'A few tan spots are worth a closer look.', findings: FINDINGS, allowed_action_ids: ALLOWED, tip_ids: ['sod_date', 'skip_weed_killer', 'made_up'], ...cards },
   },
 });
 const pageOf = (input) => buildPublicLawnReport(row(input)).cards;
@@ -63,9 +64,10 @@ test('a stored action the sod holds stop is not printed, whatever the report say
   expect(pageOf({ sod: null, cards: { findings } }).findings[0].visit).toContain('We spot treat the weeds.');
 });
 
-test('a grass our program does not treat gets no weed date and no treatment', () => {
-  const findings = [{ ...FINDINGS[1], action_ids: ['check_blades', 'treat_weeds', 'treat_disease'] }];
-  const page = pageOf({ cards: { grass: 'bahia', findings } });
+test('a grass our program does not treat gets no weed date, and only what this lawn was offered is promised', () => {
+  const findings = [{ ...FINDINGS[1], action_ids: ['check_blades', 'treat_weeds', 'treat_disease', 'feed'] }];
+  const page = pageOf({ cards: { grass: 'bahia', findings, allowed_action_ids: ['check_blades', 'check_roots'] } });
+  expect(pageOf({ cards: { findings, allowed_action_ids: undefined } }).findings[0].visit).toBeNull();
   expect(page.sod.steps.map(({ what }) => what)).toEqual(['First visit']);
   expect(page.findings[0].visit).toBe('We check fresh blades up close.');
   expect(pageOf({ cards: { grass: null } }).sod.steps).toHaveLength(1);
