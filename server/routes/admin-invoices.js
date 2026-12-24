@@ -3309,8 +3309,9 @@ function cardCloseoutPins(approved) {
   return approved ? { approvedTarget: approved.closeout?.visitId || 'none', approvedVisit: approved.closeout } : {};
 }
 
-// Kept with the settlement, as recordManualPayment does, so the retry sweep honors the same visit. No card writes nothing.
+// Kept with the settlement, as recordManualPayment does, so the retry sweep honors the same visit. Only for the bar's card.
 async function recordCardCloseoutPin(trx, invoiceId, req) {
+  if (!req.ibApprovedCredit) return;
   const { approvedTarget, approvedVisit } = cardCloseoutPins(req.ibApprovedCredit);
   await require('../services/invoice-issued-closeout')
     .recordApprovedPaidCloseoutTarget(invoiceId, approvedTarget, { conn: trx, actorTechnicianId: req.technicianId, approvedVisit });
