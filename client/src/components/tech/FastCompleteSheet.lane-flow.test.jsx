@@ -593,12 +593,18 @@ describe('an area add-on visit', () => {
     fireEvent.change(screen.getByLabelText('Treated sq ft'), { target: { value: '2000' } });
     expect(screen.getByText('Total: 6.9 lb')).toBeTruthy();
     await generate('Did the front beds.');
+    await screen.findByRole('button', { name: 'Send and finish' });
+    // The report was written from the area: a corrected one is written again before the send.
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.change(screen.getByLabelText('Treated sq ft'), { target: { value: '3000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [sent] = request.bodies('/complete');
     expect(sent.areasServiced).toEqual(['Front landscape']);
     expect(sent.products).toEqual([expect.objectContaining({
-      productId: 'snap', applicationMethod: 'granular_broadcast', rate: 3.45, rateUnit: 'lb', areaValue: 2000, areaUnit: 'sqft', totalAmount: 6.9, amountUnit: 'lb',
+      productId: 'snap', applicationMethod: 'granular_broadcast', rate: 3.45, rateUnit: 'lb', areaValue: 3000, areaUnit: 'sqft', totalAmount: 10.35, amountUnit: 'lb',
     })]);
   });
 

@@ -1246,7 +1246,7 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
     ...(recordPart || {}),
     note: form.note.trim(),
     products: rows.filter((row) => row.active)
-      .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null])
+      .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null, row.areaSqFt || null])
       .sort(([a], [b]) => a.localeCompare(b)),
     customerHome: form.customerHome,
     promiseMarks,

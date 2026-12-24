@@ -27,6 +27,17 @@ test('the visit opens with its governed product, found by id, at the governed ra
   })]);
 });
 
+test.each([
+  ['area_addon_fire_ant_yard', 'granular_broadcast'],
+  // The whole lawn, never the sheet's own spot treatment.
+  ['area_addon_lawn_insect_preventive', 'broadcast_spray'],
+  // Spot work follows the sheet.
+  ['area_addon_hardscape_weed', undefined],
+  ['area_addon_lawn_insect_spot', undefined],
+])('%s is recorded as %s', (key, method) => {
+  expect(seedAddOnRows({ ...own, key }, products, () => ({}))[0].methodInput).toBe(method);
+});
+
 test('a rate the server holds back starts blank; no product, no row; a web sweep and an ordinary visit seed nothing', () => {
   const [held] = seedAddOnRows({ ...own, governed: { ...governed, withheld: 'The label rate is not verified yet.' } }, products, build);
   expect(held).toMatchObject({ rateInput: '' });

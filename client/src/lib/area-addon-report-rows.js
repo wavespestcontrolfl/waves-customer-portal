@@ -4,8 +4,13 @@
 import { isChemicalAreaAddOnKey, isGovernedProduct, missingAddOnActuals } from './areaAddOns';
 
 const SQFT_PER_ACRE = 43560;
-// These two go down as granules whatever the catalog row says of the product's form.
-const GRANULAR_ADD_ONS = new Set(['area_addon_bed_pre_emergent', 'area_addon_fire_ant_yard']);
+// The add-ons that cover the whole area, and how: granules whatever the catalog row says of the product's form, or a spray
+// over the whole lawn. The other two are spot treatments, the sheet's own default.
+const BROADCAST_ADD_ONS = {
+  area_addon_bed_pre_emergent: 'granular_broadcast',
+  area_addon_fire_ant_yard: 'granular_broadcast',
+  area_addon_lawn_insect_preventive: 'broadcast_spray',
+};
 
 const positive = (value) => value !== '' && value != null && Number(value) > 0;
 
@@ -40,7 +45,7 @@ export function seedAddOnRows(own, products, buildRow) {
   if (!isChemicalAreaAddOnKey(own?.key) || !product) return [];
   return [{
     ...buildRow(product),
-    ...(GRANULAR_ADD_ONS.has(own.key) ? { methodInput: 'granular_broadcast' } : {}),
+    ...(BROADCAST_ADD_ONS[own.key] && { methodInput: BROADCAST_ADD_ONS[own.key] }),
     rateInput: governed.withheld ? '' : String(governed.ratePer1000),
     rateMethod: null,
     rateUnitOverride: governed.rateUnit,
