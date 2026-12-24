@@ -18,6 +18,10 @@ const values = {
     against: { series: days("11", [50, 50, 50, 50, 50, 50, 50, 10, 0]), totals: { revenue: 360 } },
   },
   revenueByMonth: { months: [{ month: "2026-09-01", total: 0 }, { month: "2026-10-01", total: 5000 }, { month: "2026-11-01", total: 9000 }, { month: "2026-12-01", total: 775 }] },
+  revenueByService: { months: [
+    { month: "2026-10-01", services: {}, unpriced: 0 }, { month: "2026-11-01", services: { "Pest Control": 600, "Lawn Care": 900, Rodent: 50, "One-Time": 25 }, unpriced: 3 },
+    { month: "2026-12-01", services: { "Pest Control": 750, "Lawn Care": 250, Mosquito: 0 }, unpriced: 1 },
+  ] },
   // November to December moved by less than December's own adds and losses, as the real feed can.
   recurringPlansBridge: { months: [plan("11", 12126, 250, 124), plan("12", 11979, 200, 347, true)] },
   cashForecast: {
@@ -39,6 +43,27 @@ describe("buildMoneyCards", () => {
     const { Year } = slides(values).revenue;
     expect(Year).toMatchObject({ value: "$14,775", sub: "in the last 3 months. Best month: November 2026" });
     expect(Year.columns.map((c) => c.name)).toEqual(["October 2026", "November 2026", "December 2026 so far"]);
+  });
+
+  it("ranks this month's work by service, and says how many visits have no price", () => {
+    const { Month } = slides(values).services;
+    expect(Month).toMatchObject({ value: "$1,000", sub: "of completed work this month. Pest Control is 75%", note: "1 visit has no price yet" });
+    expect(Month.rows.map((r) => [r.label, r.value])).toEqual([["Pest Control", "$750"], ["Lawn Care", "$250"]]);
+  });
+
+  it("splits each month into the year's largest service and the rest, from the first month with work", () => {
+    const { Trend, Year } = slides(values).services;
+    expect(Trend).toMatchObject({ value: "$750", sub: "of Pest Control work so far this month" });
+    expect(Trend.columns.map((c) => [c.name, c.value, c.sub])).toEqual([
+      ["November 2026", "$1,575", "Lawn Care $900, Pest Control $600, Rodent $50"], ["December 2026 so far", "$1,000", "Pest Control $750, Lawn Care $250"],
+    ]);
+    expect(Trend.columns[0].bars.map((b) => [b.from, b.to])).toEqual([[0, 600], [600, 1575]]);
+    expect(Year).toMatchObject({ value: "$2,575", sub: "of completed work in the last 2 months. Pest Control is 52%" });
+    expect(Year.rows.map((r) => r.label)).toEqual(["Pest Control", "Lawn Care", "Rodent", "One-time"]);
+  });
+
+  it("shows one empty slide while no service has revenue", () => {
+    expect(slides({ ...values, revenueByService: { months: [{ month: "2026-12-01", services: {}, unpriced: 0 }] } }).services).toEqual({ Month: expect.objectContaining({ value: "—" }) });
   });
 
   it("makes the recurring revenue steps meet: start, plus added, less lost, is now", () => {

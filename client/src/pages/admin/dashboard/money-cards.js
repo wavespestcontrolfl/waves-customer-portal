@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// The Overview's three slider cards (owner 2026-12-24): revenue, recurring revenue and cash, built from the dashboard's
+// The Overview's four slider cards (owner 2026-12-24): revenue, services, recurring revenue and cash, built from the dashboard's
 // feeds. Pure: no React, no fetches. A card is { id, title, slides }; SliderCard.jsx and RoundedColumns.jsx draw them.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
 import { AGING_LABELS } from "../../../lib/aging-buckets";
@@ -60,6 +60,53 @@ function revenueYear({ revenueByMonth: feed }, errors) {
     }),
     legend: [["This month so far", CHART_BAR]],
   };
+}
+
+// Work done in each service, from completed visits. The Revenue card is money collected, so the two differ.
+const inOrder = (services) => Object.entries(services).filter(([, amount]) => amount > 0).sort((a, b) => b[1] - a[1]);
+const totalOf = (services) => sum(Object.values(services), Number);
+const serviceName = (service) => (service === "One-Time" ? "One-time" : service);
+const share = (part, whole) => `${Math.round((part / whole) * 100)}%`;
+
+function serviceRows(name, services, when, chart, note) {
+  const ranked = inOrder(services);
+  if (!ranked.length) return { name, value: money(0), sub: `of completed work ${when}`, note };
+  const total = sum(ranked, ([, amount]) => amount);
+  return {
+    name, chart, note, value: money(total), sub: `of completed work ${when}. ${serviceName(ranked[0][0])} is ${share(ranked[0][1], total)}`,
+    rows: ranked.map(([service, amount], i) => ({ key: service, label: serviceName(service), amount, value: money(amount), color: i === 0 ? CHART_BAR : CHART_BAR_SOFT })),
+  };
+}
+
+function serviceMonths(months, top) {
+  const now = months[months.length - 1];
+  return {
+    name: "Trend", value: money(now.services[top] || 0), sub: `of ${serviceName(top)} work so far this month`, chart: `${serviceName(top)} and all other work by month`,
+    legend: [[serviceName(top), CHART_BAR], ["Other services", CHART_BAR_SOFT]],
+    columns: months.map((m) => {
+      const [first, total] = [m.services[top] || 0, totalOf(m.services)];
+      const parts = inOrder(m.services).slice(0, 3).map(([service, amount]) => `${serviceName(service)} ${compact(amount)}`);
+      return {
+        ...monthColumn(m.month, m === now), value: money(total), sub: parts.join(", ") || "no completed work", text: compact(total),
+        bars: [{ from: 0, to: first, color: CHART_BAR }, { from: first, to: total, color: CHART_BAR_SOFT }],
+      };
+    }),
+  };
+}
+
+function serviceSlides({ revenueByService: feed }, errors) {
+  const first = feed?.months.findIndex((m) => totalOf(m.services) > 0) ?? -1;
+  if (first < 0) return [blank("Month", feed, errors.revenueByService)];
+  const months = feed.months.slice(first);
+  const now = months[months.length - 1];
+  const year = {};
+  for (const { services } of months) for (const [service, amount] of Object.entries(services)) year[service] = (year[service] || 0) + amount;
+  const missing = now.unpriced > 0 && `${now.unpriced} ${now.unpriced === 1 ? "visit has" : "visits have"} no price yet`;
+  return [
+    serviceRows("Month", now.services, "this month", "Completed work this month by service", missing),
+    serviceMonths(months, inOrder(year)[0][0]),
+    serviceRows("Year", year, `in the last ${months.length} months`, "Completed work in the last 12 months by service"),
+  ];
 }
 
 const moved = (m) => `${m.added.count} added, ${m.lost.count} lost`;
@@ -150,6 +197,7 @@ export function buildMoneyCards(feeds, errors = {}) {
   const ownerOnly = errors.cashForecast?.status === 403;
   return [
     { id: "revenue", title: "Revenue", slides: [revenueMonth(feeds, errors), revenueYear(feeds, errors)] },
+    { id: "services", title: "Services", slides: serviceSlides(feeds, errors) },
     { id: "recurring", title: "Recurring revenue", slides: recurringSlides(feeds, errors) },
     { id: "cash", title: "Cash", slides: [...(ownerOnly ? [] : [cashWeeks(feeds, errors)]), cashOwed(feeds, errors)] },
   ];
