@@ -36,8 +36,10 @@ describe("grouped workspaces (5 flat groups)", () => {
       expect(searchAdminWorkspacePages(admin, query).map((item) => item.id), query).toContain(id);
     }
     expect(searchAdminWorkspacePages(admin, 'accounting').map((item) => item.id)).toEqual(['banking', 'taxes']);
-    // Only a technician's menu lists the field workspace (owner 2026-12-23).
-    expect(searchAdminWorkspacePages(admin, 'time clock').map((item) => item.id)).not.toContain('today');
+    // No menu lists the field workspace: the time clock is on Schedule (owner 2026-12-24).
+    for (const role of ['admin', 'technician']) {
+      expect(searchAdminWorkspacePages(getAdminWorkspaceGroups(role, {}), 'today').map((item) => item.id)).not.toContain('today');
+    }
     // Hidden from every menu (owner 2026-12-23); its address still opens.
     expect(searchAdminWorkspacePages(admin, 'Ledger')).toEqual([]);
     const tech = getAdminWorkspaceGroups('technician', { agent_estimate: true });
@@ -53,7 +55,7 @@ describe("grouped workspaces (5 flat groups)", () => {
     expect(groups).toHaveLength(5);
     expect(ids).toHaveLength(new Set(ids).size);
     const expectedVisible = Object.values(ADMIN_NAV_ITEMS)
-      .filter(({ id, hiddenFromMenu, technicianMenu }) => id !== 'more' && !hiddenFromMenu && !technicianMenu)
+      .filter(({ id, hiddenFromMenu }) => id !== 'more' && !hiddenFromMenu)
       .map(({ id }) => id);
     expect(new Set(ids)).toEqual(new Set(expectedVisible));
     expect(ids).not.toContain('agentEstimate');
@@ -135,7 +137,7 @@ describe("getAdminMobileMenu", () => {
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["fieldOps", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "today", "jobs", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["settings"]);
@@ -143,13 +145,12 @@ describe("getAdminMobileMenu", () => {
 
   it("lists the Schedule sections for a technician, with Scoreboard only while it is on", () => {
     const field = (role, options) => getAdminMobileMenu(role, options).businessGroups.find(({ id }) => id === "fieldOps").items;
-    expect(field("technician", { scoreboard: true }).slice(0, 6).map(({ label, path }) => [label, path])).toEqual([
+    expect(field("technician", { scoreboard: true }).slice(0, 5).map(({ label, path }) => [label, path])).toEqual([
       ["Truck", "/admin/dispatch?tab=truck"],
       ["Scoreboard", "/admin/dispatch?tab=scoreboard"],
       ["Protocols", "/admin/dispatch?tab=protocols"],
       ["Reports", "/admin/dispatch?tab=reports"],
       ["Resources", "/admin/dispatch?tab=resources"],
-      ["Time clock and truck check", "/admin/today"],
     ]);
     expect(field("admin", { scoreboard: true }).some(({ id }) => id.startsWith("schedule"))).toBe(false);
   });
@@ -207,11 +208,10 @@ describe("admin navigation registry", () => {
   it("gives a technician login only technician pages inside the 5-group menu", () => {
     const tech = getAdminWorkspaceGroups("technician", { agent_estimate: true });
     expect(tech.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
-      { id: "daily", itemIds: ["schedule", "communications", "customers", "today"] },
+      { id: "daily", itemIds: ["schedule", "communications", "customers"] },
       { id: "fieldOps", itemIds: ["jobs", "equipment", "inventory", "knowledge"] },
       { id: "teamSystem", itemIds: ["staff", "settings"] },
     ]);
-    expect(tech[0].items.at(-1)).toMatchObject({ label: "Time clock", path: "/admin/today" });
   });
 
   it("keeps the five task-focused mobile tabs per role", () => {
@@ -373,7 +373,7 @@ describe("shared Field item list", () => {
     expect(moreFieldOps).toEqual(expected);
     expect(phoneDefaultFieldOps).toEqual(expected);
     expect(techPhoneFieldOps).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "today", "jobs", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
     ]);
   });
 });

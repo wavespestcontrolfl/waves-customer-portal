@@ -98,7 +98,7 @@ const PLAIN_PANELS = {
   [TABS.RESOURCES]: FieldResourcesPanel,
 };
 
-function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
+function DispatchTabContent({ calendarRef, onToday, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
   // Gate codes draws the Schedule header itself, with its own views as the second row.
   if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
   // So does Truck, with Ready and Stops as its second row on a phone.
@@ -121,6 +121,7 @@ function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOp
       activeTab="board"
       calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
+      onToday={onToday}
     />
   );
 }
@@ -138,12 +139,12 @@ function adminDestination(params) {
   return null;
 }
 
-// Above Schedule: an admin fills open hours, and a technician sees their score and what waits on them, one line each.
-function AboveTab({ role, tab, hasScoreboard, onVisitMoved }) {
+// Above Schedule: an admin fills open hours, and a technician sees their time clock, their score and what waits on them, one line each.
+function AboveTab({ role, tab, ...field }) {
   if (tab !== TABS.SCHEDULE) return null;
   if (role === "admin") return <FillOpenHoursPanel />;
   if (role !== "technician") return null;
-  return <Suspense fallback={null}><FieldNotices hasScoreboard={hasScoreboard} onVisitMoved={onVisitMoved} /></Suspense>;
+  return <Suspense fallback={null}><FieldNotices {...field} /></Suspense>;
 }
 
 // The tabs this login sees and the one that is open.
@@ -158,6 +159,19 @@ function useScheduleTabs(isAdmin, searchParams) {
   return { tabList, tab, hasScoreboard, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
 }
 
+// Today's visits, for the time clock above the route. A failed read keeps what is known, and so
+// does one that began (`readAt`) before the newest update: it would undo a stop just started or finished.
+function useTodaysVisits() {
+  const [today, setToday] = useState(undefined);
+  const newest = useRef(0);
+  const onToday = useCallback((services, readAt = Date.now()) => {
+    if (readAt < newest.current) return;
+    if (services) newest.current = Date.now();
+    setToday((known) => services || known || []);
+  }, []);
+  return [today, onToday];
+}
+
 export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
@@ -166,6 +180,7 @@ export default function AdminDispatchPage() {
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
+  const [today, onToday] = useTodaysVisits();
   const setTab = (nextTab) => {
     // A reply being sent from FieldNotices holds the section, as the shell holds its own links.
     if (nextTab === tab || fieldBusy) return;
@@ -230,7 +245,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
-      <AboveTab hasScoreboard={hasScoreboard} role={verifiedRole} tab={tab} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
+      <AboveTab hasScoreboard={hasScoreboard} role={verifiedRole} tab={tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
@@ -245,7 +260,7 @@ export default function AdminDispatchPage() {
         >
           <DispatchTabContent
             key={visitMoves}
-            calendarRef={calendarRef}
+            calendarRef={calendarRef} onToday={onToday}
             tab={tab}
             checking={checking}
             searchParams={searchParams}

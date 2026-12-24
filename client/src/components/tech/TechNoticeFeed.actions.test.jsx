@@ -94,7 +94,7 @@ it.each([
   ['visit_cancelled', { date: '2026-12-29' }, 'Schedule', '/admin/dispatch?tab=schedule&date=2026-12-29'],
   ['series_handover', {}, 'Schedule', url('')],
   ['tech_win', { headline: 'Win', scoreboard: true }, 'Scoreboard', '/admin/dispatch?tab=scoreboard'],
-  ['tech_clock_notice', { kind: 'truck_start' }, 'Clock', '/admin/today'],
+  ['tech_clock_notice', { kind: 'truck_start' }, 'Clock', '/admin/dispatch?tab=schedule'],
 ])('%s: %s %s goes to its screen, and the alert stays', async (type, payload, name, target) => {
   show(card(type, payload));
   await tap(name);
