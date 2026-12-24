@@ -5,7 +5,7 @@ jest.mock('../models/db', () => {
   return Object.assign(jest.fn(() => query), { raw: jest.fn((sql) => sql) });
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/product-photos', () => ({ setEquipmentPhoto: jest.fn(), photoFor: jest.fn(async ({ name, photo_s3_key: key }) => (key ? `https://signed.example/${key}` : `starter:${name}`)) }));
+jest.mock('../services/product-photos', () => ({ setEquipmentPhoto: jest.fn(), equipmentPhotoFor: jest.fn(async ({ name, photo_s3_key: key }) => (key ? `https://signed.example/${key}` : `starter:${name}`)) }));
 let mockRole = 'admin';
 jest.mock('../middleware/admin-auth', () => {
   const actual = jest.requireActual('../middleware/admin-auth');

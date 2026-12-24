@@ -12,7 +12,7 @@ const logger = require('./logger');
 const protocols = require('../config/protocols.json');
 const truckKit = require('./truck-kit');
 const { matchServiceProtocol } = require('./protocol-matcher');
-const { photoFor } = require('./product-photos');
+const { equipmentPhotoFor } = require('./product-photos');
 
 // Gear key -> its short name and, where there is one, the name in Equipment or the picture file (product-thumbs.js) it is shown with.
 const GEAR = {
@@ -161,7 +161,7 @@ async function gearPhotos(conn = db) {
   const rows = await conn('equipment').whereNotNull('photo_s3_key').whereNotIn('status', ['retired', 'sold', 'lost']).orderBy('name').select('name', 'kit_key', 'photo_s3_key');
   const pairs = await Promise.all(Object.entries(GEAR).map(async ([key, { machine }]) => {
     const own = rows.find((row) => row.name === machine) || rows.find((row) => row.kit_key === key);
-    return [key, await photoFor({ name: machine, photo_s3_key: own?.photo_s3_key || null })];
+    return [key, await equipmentPhotoFor({ name: machine, photo_s3_key: own?.photo_s3_key || null })];
   }));
   return Object.fromEntries(pairs.filter(([, url]) => url));
 }
