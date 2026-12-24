@@ -26,8 +26,8 @@ function validTimeMs(raw) {
 
 // A visit that names the estimate is its visit. Another visit of the customer counts only when it was booked since the
 // quote was made: a visit already on the calendar then, or a later one of that series, is for something else (owner
-// 2026-12-23). loadCandidateVisits dates a later series visit, or a package's
-// included follow-up, by the visit it came from.
+// 2026-12-23). loadCandidateVisits dates a later series visit by when
+// its series was booked, and leaves out follow-ups and free re-services.
 function singleVisitMatches(v, { estId, linkedSvcId, custId, quotedMs, acceptMs, acceptDateEt }) {
   if (v.source_estimate_id && String(v.source_estimate_id) === estId) return true;
   if (linkedSvcId && String(v.id) === linkedSvcId) return true;
@@ -62,7 +62,7 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
   const q = excludeAssessmentBookings(
     conn('scheduled_services as ss')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id, ss.followup_source_service_id)'))
+      .leftJoin('scheduled_services as origin', 'origin.id', 'ss.recurring_parent_id')
       .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
       .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
     'ss',
@@ -76,6 +76,8 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
     'ss.customer_id',
     'ss.source_estimate_id',
     'ss.is_callback',
+    'ss.parent_service_id',
+    'ss.followup_source_service_id',
     'ss.service_type',
     'sv.service_key',
     'sv.name as service_name',
@@ -83,9 +85,10 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
     conn.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as scheduled_date_et"),
   );
 
-  // A free re-service sells nothing, so only a quote it names can count it: it goes by no customer.
-  const freeReturn = (v) => v.is_callback || isReService({ serviceKey: v.service_key, serviceName: v.service_name, serviceType: v.service_type });
-  return ((await q) || []).map((v) => (freeReturn(v) ? { ...v, customer_id: null } : v));
+  // A follow-up of another visit or a free re-service sells nothing, so only a quote it names can count it: it goes by
+  // no customer. (The visit a follow-up belongs to counts by itself.)
+  const soldNothing = (v) => v.parent_service_id || v.followup_source_service_id || v.is_callback || isReService({ serviceKey: v.service_key, serviceName: v.service_name, serviceType: v.service_type });
+  return ((await q) || []).map((v) => (soldNothing(v) ? { ...v, customer_id: null } : v));
 }
 
 /**
