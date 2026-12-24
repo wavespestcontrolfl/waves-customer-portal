@@ -19,7 +19,7 @@ const { quantityToOz } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
-const { addETDays, etDateString, etParts } = require('../../utils/datetime-et');
+const { addETDays, etCalendarDaysUntil, etDateString, etParts } = require('../../utils/datetime-et');
 
 // A pack size is only usable if it normalizes to oz — that's exactly what verifyMatch's
 // size gate and the per-unit ($/oz) comparison need. In practice vendor_pricing.quantity
@@ -38,6 +38,7 @@ function realPackSize(v) {
 // across every scrapable vendor, so this bounds total live page loads.
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
 const WEEKLY_LIMIT = 10;
+const FIRST_MONDAY = new Date('2026-01-05T17:00:00Z'); // weeks are counted from here
 
 // The Monday this run belongs to, also for its rerun on Tuesday, else undefined: the catch-up also reruns a check that was
 // started by hand on another day, and that one carries no note.
@@ -51,7 +52,7 @@ function mondayRun(now = new Date()) {
 function mondayShare(ranked, now = new Date()) {
   const others = ranked.slice(WEEKLY_LIMIT);
   const turns = Math.max(4, Math.ceil(others.length / Math.max(1, DEFAULT_LIMIT - WEEKLY_LIMIT)));
-  const turn = Math.floor(Date.parse(etDateString(now)) / (7 * 86400000)) % turns;
+  const turn = Math.floor(etCalendarDaysUntil(etDateString(now), FIRST_MONDAY) / 7) % turns;
   return [...ranked.slice(0, WEEKLY_LIMIT), ...others.filter((_, i) => i % turns === turn)].slice(0, DEFAULT_LIMIT);
 }
 
