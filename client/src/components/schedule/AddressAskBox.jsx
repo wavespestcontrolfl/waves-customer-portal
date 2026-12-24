@@ -33,6 +33,7 @@ function WhatMoves({ onEstimate, preview, failed, title }) {
   return (
     <>
       <VisitList title={title} visits={preview.visits} />
+      <VisitList title="Already under way, so this does not move it. Call the technician:" visits={preview.under_way || []} />
       {!preview.visits.length && <div className="text-14 text-zinc-900">No booked visits to move.</div>}
       <div className="text-14 text-zinc-600">Finished visits keep the old address. The customer is not texted.</div>
     </>
@@ -195,8 +196,8 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
   );
 }
 
-/** On a visit already booked: only a real mismatch, only while the visit is still ahead, only for the office. */
-export function VisitAddressAsk({ visitId, customerId, status }) {
+/** On a visit already booked: only a real mismatch, only while the visit is still ahead, only for the office. onChanged: the visit's own address on the screen is old now. */
+export function VisitAddressAsk({ visitId, customerId, status, onChanged, className }) {
   const office = !useIsTechnicianLogin();
   const [round, setRound] = useState(0);
   const [found, setFound] = useState(null);
@@ -213,5 +214,5 @@ export function VisitAddressAsk({ visitId, customerId, status }) {
   }, [asks, visitId, customerId, key]);
   const notice = asks && found?.key === key ? found.notice : null;
   if (notice?.kind !== 'differs') return null;
-  return <AddressAskBox notice={notice} customerId={customerId} where={{ service_id: visitId }} onSettled={() => setRound((n) => n + 1)} />;
+  return <AddressAskBox className={className} notice={notice} customerId={customerId} where={{ service_id: visitId }} onChanged={onChanged} onSettled={() => setRound((n) => n + 1)} />;
 }

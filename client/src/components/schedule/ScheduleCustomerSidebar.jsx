@@ -22,7 +22,6 @@ import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './Schedu
 import { CardLabel } from '../admin/brandMarks';
 import { cardBrandLabel } from '../../lib/cardBrand';
 import EmailBouncedNote from './EmailBouncedNote';
-import { VisitAddressAsk } from './AddressAskBox';
 
 function SidebarContactActions({ phone, customerId, officeActions, onOpenCustomer360 }) {
   const inRouter = useInRouterContext();
@@ -432,7 +431,7 @@ export default function ScheduleCustomerSidebar({
 
           <Section title="Appointment">
             <div className="text-14 text-zinc-900">{timeWindow}{duration ? ` (${duration})` : ''}</div>
-            <div className="text-14 text-ink-secondary mt-1">{fmtDateLong(service.scheduledDate)}</div><VisitAddressAsk visitId={service.id} customerId={service.customerId} status={service.status} />
+            <div className="text-14 text-ink-secondary mt-1">{fmtDateLong(service.scheduledDate)}</div>
             {address && (
               <div className="mt-4">
                 <div className="u-label text-ink-tertiary mb-1">Location</div>

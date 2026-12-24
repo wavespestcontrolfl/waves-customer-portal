@@ -129,3 +129,33 @@ it('the technician reports a wrong house and can undo it', async () => {
   render(<FirstVisitCheck service={{ id: 'v1' }} />);
   expect(screen.queryByTestId('first-visit-check')).toBeNull();
 });
+
+it('names a stop already under way, and tells the visit screen its address changed', async () => {
+  const underWay = [{ id: 'v1', date: '2026-12-24', service: 'Lawn Care' }];
+  const changed = vi.fn();
+  adminFetch.mockImplementation(async (url) => {
+    if (url.endsWith('/address-change')) return { from: HOME, visits: [], under_way: underWay };
+    return url.endsWith('/address-pick') ? { ok: true, moved: [], left: underWay } : { address_notice: differs() };
+  });
+  render(<VisitAddressAsk visitId="v1" customerId="c1" status="on_site" onChanged={changed} />);
+  await screen.findByText('Two different addresses');
+  tap('Change to 412 Oak St');
+  await screen.findByText('Already under way, so this does not move it. Call the technician:');
+  tap('Save address');
+  await screen.findByText('These visits did not move. Open each one and check its address:');
+  expect(changed).not.toHaveBeenCalled();
+  tap('Done');
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it('Wrong house tells the route, and the route row is what a reopened stop shows', async () => {
+  adminFetch.mockResolvedValue({ ok: true });
+  const onWrong = vi.fn();
+  const row = { id: 'v1', firstVisit: true, wrongHouse: false, address: '418 Oak St' };
+  const { rerender } = render(<FirstVisitCheck service={row} onChanged={onWrong} />);
+  tap('Wrong house');
+  await waitFor(() => expect(onWrong).toHaveBeenCalledWith('v1', true));
+  rerender(<FirstVisitCheck service={{ ...row, wrongHouse: true }} onChanged={onWrong} />);
+  rerender(<FirstVisitCheck service={row} onChanged={onWrong} />);
+  expect(screen.getByText('First visit: check the house number')).toBeTruthy();
+});

@@ -1,18 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 
 // First stop ever at this home (server: first-visit-check.js). A misheard house
 // number can be a real house, so the person at the door is the last check.
 // Wrong house rings the office bell; it texts nobody and moves nothing.
-export default function FirstVisitCheck({ service }) {
+export default function FirstVisitCheck({ service, onChanged }) {
   const [wrong, setWrong] = useState(service.wrongHouse === true);
   const [state, setState] = useState({ busy: false, error: '' });
+  useEffect(() => { setWrong(service.wrongHouse === true); }, [service.wrongHouse]);
   if (!service.firstVisit) return null;
   const send = async (next) => {
     setState({ busy: true, error: '' });
     try {
       await adminFetch('/tech/sos/wrong-house', { method: 'POST', body: JSON.stringify({ serviceId: service.id, wrong: next }) });
       setWrong(next);
+      // The route row says so too, so leaving the stop and coming back shows the same.
+      onChanged?.(service.id, next);
       setState({ busy: false, error: '' });
     } catch (err) {
       setState({ busy: false, error: err.message });

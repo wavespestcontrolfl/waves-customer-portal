@@ -536,7 +536,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 className="text-waves-blue hover:underline"
               >
                 {job.address}
-              </a><VisitAddressAsk visitId={job.id} customerId={job.customer_id} status={job.status} />
+              </a><VisitAddressAsk visitId={job.id} customerId={job.customer_id} status={job.status} onChanged={() => fetchJob(job.id)} />
             </Field>
             <Field label="Window">
               {formatWindow(job.window_start, job.window_end) || 'Anytime'}
