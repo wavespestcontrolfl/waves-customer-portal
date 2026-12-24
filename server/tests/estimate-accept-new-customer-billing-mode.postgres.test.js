@@ -491,7 +491,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     });
 
     // Lawn as sold on one card, pest free to change on its own.
-    test.each(['quarterly', 'monthly'])('lawn with quarterly pest, accepted with pest on %s: lawn stays as sold and the total is the two cards', async (choice) => {
+    test.each([['quarterly', 158.4], ['monthly', 136.22]])('lawn with quarterly pest, accepted with pest on %s: lawn stays as sold, and the first bill is $%d as on an office-made quote', async (choice, bill) => {
       const draft = await leadDraft('Lawn Care + Pest Control');
       const { estimateId, token } = await estimateFixture(mockTransaction, {
         monthly: draft.monthly, annual: draft.annual, onetime: draft.oneTimeTotal, estimateData: draft.estimateData,
@@ -510,6 +510,16 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
       expect(Number(saved.annual_total)).toBeCloseTo(lawn.annual + pest.annual, 1);
       if (choice === 'quarterly') expect(Number(saved.annual_total)).toBe(draft.annual);
+      expect(await firstBill(estimateId)).toBe(bill);
+
+      const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+      const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+      const engineInputs = draft.estimateData.automation.draftEstimateAutomation.engineInput;
+      const office = await estimateFixture(mockTransaction, {
+        monthly: draft.monthly, annual: draft.annual, estimateData: { engineInputs, result: mapV1ToLegacyShape(generateEstimate(engineInputs)) },
+      });
+      expect((await putAccept(office.token, { selectedFrequency: choice })).status).toBe(200);
+      expect(await firstBill(office.estimateId)).toBe(bill);
     });
 
     test('one already sent, with the refused page frozen on it, can be accepted too', async () => {
