@@ -212,6 +212,7 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       const older = await visit(id, { created_at: hours(-50), is_recurring: true });
       await visit(id, { created_at: hours(1), recurring_parent_id: older, is_recurring: true });
       await visit(id, { created_at: hours(1), parent_service_id: older, followup_included: true });
+      await visit(id, { created_at: hours(1), followup_source_service_id: older });
       await visit(id, { created_at: hours(1), status: 'cancelled' });
       expect(await list()).toHaveLength(1);
       await visit(id, { created_at: hours(1), scheduled_date: etDateString(hours(120)) });

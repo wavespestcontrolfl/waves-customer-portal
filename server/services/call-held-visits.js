@@ -275,7 +275,7 @@ function clearedByBooking({ call, kind, slot, moved, movedFrom, dateET, overdue 
   const ownOnDay = (row) => !!call.customer_id && row.customer_id === call.customer_id && isLive(row.status) && row.sched_date === dateET;
   // A promise with no day, or a day now past, is answered by any new booking for the customer after the call.
   const ownSinceCall = (row) => (kind === 'needs_time' || overdue) && !!call.customer_id && row.customer_id === call.customer_id
-    && isLive(row.status) && !row.recurring_parent_id && !row.parent_service_id && new Date(row.created_at) > new Date(call.created_at);
+    && isLive(row.status) && !(row.recurring_parent_id || row.parent_service_id || row.followup_source_service_id) && new Date(row.created_at) > new Date(call.created_at);
   return bookedRows.some((row) => rowCarriesCall(row, call) || (kind !== 'confirmed' && (ownSinceCall(row) || (kind !== 'needs_time' && ownOnDay(row)))));
 }
 
@@ -494,7 +494,7 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       }
     })
     .select(
-      'id', 'customer_id', 'status', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes', 'recurring_parent_id', 'parent_service_id', 'service_type',
+      'id', 'customer_id', 'status', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes', 'recurring_parent_id', 'parent_service_id', 'followup_source_service_id', 'service_type',
       db.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
     );
   const triageRows = await db('triage_items').whereIn('call_log_id', callIds).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');
