@@ -11,7 +11,8 @@
 
 import { flOzAmount } from '@taurus-concentration';
 import { TSP_PER_FL_OZ } from './measure-units';
-import { DEFAULT_HOME_FEET, PER_GALLON, gallonsText, isTested, pestHomeSize, pestTanks, pickerFeet } from './pest-tanks';
+import { gallonsOf } from './lawn-weed-gallons';
+import { DEFAULT_HOME_FEET, PER_GALLON, amountFor, gallonsText, isTested, pestHomeSize, pestTanks, pickerFeet } from './pest-tanks';
 import palmFeedSizes from '../../../shared/palm-feed-sizes.json';
 
 const round1 = (value) => Math.round(value * 10) / 10;
@@ -250,9 +251,36 @@ export function pestTankPatches(rows, feet, band = null) {
     patches[row.productId] = {
       totalAmount: formatMixAmountForUnit(tanks[spec.key], amountUnit),
       amountUnit,
-      sprayedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
+      // The plan for this home. What was sprayed is only ever the technician's tap (owner 2026-12-24).
+      plannedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
+      sprayedGallons: '',
       gallonsOther: false,
       ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(perGallon[spec.key]), rateInput: String(perGallon[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
+    };
+  }
+  return patches;
+}
+
+/** The house-mix rows in one outside tank: Taurus alone, or Crosscheck with its surfactant. */
+export function pestTankRows(rows, tank) {
+  return HOUSE_MIX_SPECS.filter((spec) => (spec.key === 'taurus') === (tank === 'taurus'))
+    .map((spec) => ({ spec, row: houseMixRow(rows, spec) }))
+    .filter(({ row }) => row?.active && row.plannedGallons);
+}
+
+/** One tap for a whole tank: each product in it gets the amount those gallons took. With none picked the planned amounts stand. */
+export function pestGallonsPatches(rows, tank, change) {
+  const patches = {};
+  for (const { spec, row } of pestTankRows(rows, tank)) {
+    const typedRate = spec.key !== 'surfactant' && !row.rateAutoSized && Number(row.rateInput) > 0;
+    const perGallon = Number(typedRate ? row.rateInput : row.mixRate) || PER_GALLON[spec.key];
+    const gallons = gallonsOf({ ...row, ...change }) || row.plannedGallons;
+    const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+    patches[row.productId] = {
+      ...change,
+      totalAmount: formatMixAmountForUnit(amountFor(perGallon, gallons), amountUnit),
+      amountUnit,
+      ...(!typedRate && spec.key !== 'surfactant' && { rateInput: String(perGallon), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
   return patches;
@@ -275,11 +303,11 @@ export function applyPropertySizedPestRows(rows, { shownFeet = null, propertySiz
   const feet = shownFeet || (propertySizedAutofill && pestHomeSize(dosageHints).feet) || (isTested(band) && DEFAULT_HOME_FEET);
   if (!Array.isArray(rows)) return rows;
   if (!feet) {
-    // The mix opens on a typical home's amounts (pest-default-mix.js): these are the gallons they go in, and their strength.
+    // The mix opens on a typical home's amounts (pest-default-mix.js): these are the gallons planned for them, and their strength.
     const typical = pestTankPatches(rows, DEFAULT_HOME_FEET);
     return rows.map((row) => {
-      const { sprayedGallons, mixRate = row.mixRate } = typical[row.productId] || {};
-      return sprayedGallons ? { ...row, sprayedGallons, mixRate } : row;
+      const { plannedGallons, mixRate = row.mixRate } = typical[row.productId] || {};
+      return plannedGallons ? { ...row, plannedGallons, mixRate } : row;
     });
   }
   const patches = pestTankPatches(rows, feet, band);

@@ -215,7 +215,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     say('Taurus six grams');
     const check = await screen.findByRole('region', { name: 'Check' });
     expect(within(check).getByText('Heard “Taurus six grams” — enter the amount for Taurus SC.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
   });
 

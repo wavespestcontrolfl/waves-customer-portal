@@ -146,6 +146,8 @@ function productRecords({ rows, gallons, dunks, yardSqft, places, sourceArea }) 
       applicationMethod: METHOD[work],
       ...rowAmount(row, { gallons, dunks }),
       ...(row.kind === 'tank' ? { rate: row.ozPerGal, rateUnit: 'fl_oz/gal' } : {}),
+      // Gallons worked out from the yard are a plan; only the ones the technician typed were measured.
+      ...(row.kind === 'tank' && !yardSqft ? { sprayedGallons: Number(gallons) } : {}),
       applicationArea: work === 'water' ? sourceArea : joined(places),
       targets: TARGETS,
       // The yard's size only while the tank is the one worked out from it.
