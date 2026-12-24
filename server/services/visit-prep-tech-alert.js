@@ -152,6 +152,7 @@ async function sendPhotoAlert(scheduledServiceId) {
         body: '',
         url: require('./field-links').NOTICES_URL,
         tag: `visit-prep-${scheduledServiceId}`,
+        techAlert: 'tech_photos',
         alertRef: require('./shown-alerts').alertRef('card', cardId),
         priority: 'high',
       }, {
