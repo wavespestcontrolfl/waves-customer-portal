@@ -11726,3 +11726,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar saved-card charge (`GATE_IB_CHARGE_SAVED_CARD`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/charge-card` keeps its guards, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar apply account credit (`GATE_IB_APPLY_CREDIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/apply-credit` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar payouts (`GATE_IB_PAYOUTS`, owner 2026-12-24): no public route changes.** `POST /api/admin/banking/payouts/standard` and `/instant` keep their guards, bodies, responses and status codes; the Intelligence Bar runs the same registered handlers in process for the owner login. The new gate is read only by the Intelligence Bar.
