@@ -1312,6 +1312,7 @@ jobs:
   # open: later merges stay pending and only the newest one runs next.
   # A red run skips the wait, so the commit that fixes main is tested at once.
   # Every other job must be listed in `needs`. Undo: delete this job.
+  # scripts/release-live.js reads this job by name: once it is waiting, every job above has passed.
   space-main-runs:
     needs: [scope, server, server-pg, server-db, server-unit, client, client-unit, client-parity, browser-previews, application-qa, native-android, native-ios, gates]
     if: ${{ !cancelled() && github.event_name == 'push' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
