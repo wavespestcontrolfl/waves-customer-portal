@@ -25,7 +25,8 @@ function validTimeMs(raw) {
 
 // A visit that names the estimate is its visit. Another visit of the customer counts only when it was booked since the
 // quote was made: a visit already on the calendar then, or a later one of that series, is for something else (owner
-// 2026-12-23). loadCandidateVisits dates a series visit by when its series was booked.
+// 2026-12-23). loadCandidateVisits dates a later series visit, or a package's
+// included follow-up, by the visit it came from.
 function singleVisitMatches(v, { estId, linkedSvcId, custId, quotedMs, acceptMs, acceptDateEt }) {
   if (v.source_estimate_id && String(v.source_estimate_id) === estId) return true;
   if (linkedSvcId && String(v.id) === linkedSvcId) return true;
@@ -60,7 +61,7 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
   const q = excludeAssessmentBookings(
     conn('scheduled_services as ss')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .leftJoin('scheduled_services as series', 'series.id', 'ss.recurring_parent_id')
+      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id)'))
       .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
       .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
     'ss',
@@ -73,7 +74,7 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
     'ss.id',
     'ss.customer_id',
     'ss.source_estimate_id',
-    conn.raw('COALESCE(series.created_at, ss.created_at) as created_at'),
+    conn.raw('COALESCE(origin.created_at, ss.created_at) as created_at'),
     conn.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as scheduled_date_et"),
   );
 

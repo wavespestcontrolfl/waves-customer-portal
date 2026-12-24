@@ -130,11 +130,12 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
 
   describe('a customer with other visits', () => {
     const rows = () => mockTrx('estimates').select('*');
-    // The customer's plan from before the quote, with an occurrence added to the calendar after it.
+    // The customer's plan from before the quote, with an occurrence and an included follow-up added to the calendar after it.
     async function olderSeries(id) {
       const parent = await visit(id, { created_at: hours(-2000), is_recurring: true, scheduled_date: etDateString(hours(-1900)), status: 'completed' });
       await visit(id, { created_at: hours(-2000), recurring_parent_id: parent, is_recurring: true, scheduled_date: etDateString(hours(100)) });
       await visit(id, { created_at: hours(1), recurring_parent_id: parent, is_recurring: true, scheduled_date: etDateString(hours(2000)) });
+      await visit(id, { created_at: hours(-1), parent_service_id: parent, followup_included: true, scheduled_date: etDateString(hours(90)) });
     }
 
     test('an accepted quote still needs its visit while only their older plan is on the calendar', async () => {
