@@ -47,6 +47,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { rowsShowSpray } from '../../lib/spray-evidence';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
@@ -677,7 +678,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   // (owner 2026-10-10); this sheet posted no `reviewTiming` before, and its pay link follows the usual
   // will-invoice rule (a free callback does not invoice, so it shows none).
   const wrapUp = useWrapUp({
-    gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), omitAutoTiming: true, reviewMarker: true, spotFlagEnabled: false, onChecking: onWrapChecking,
+    gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), omitAutoTiming: true, reviewMarker: true, spotFlagEnabled: false, onChecking: onWrapChecking,
   });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;

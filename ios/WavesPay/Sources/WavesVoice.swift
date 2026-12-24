@@ -18,6 +18,8 @@ protocol WavesSpeaker: AnyObject {
 // The short lines Waves says by itself. A voice may keep them ready made, so their words live here only.
 enum WavesLine {
     static let photoSaved = "Photo saved."
+    static let goAhead = "Go ahead."
+    static let noteKept = "Note kept."
     static let nothingToRead = "Nothing to read out."
 }
 

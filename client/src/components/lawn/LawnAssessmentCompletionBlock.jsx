@@ -18,14 +18,13 @@ import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, descri
 import { extractPhotoExif } from "../../lib/photo-exif";
 import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
 import LawnSideBySideSlots from "./LawnSideBySideSlots";
-import { LAWN_QUICK_SLOTS, assignMissingRequiredZones, lawnPhotoReadiness } from "./lawnPhotoRequirement";
+import { assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness } from "./lawnPhotoRequirement";
 import useAutoLawnComparison from "./useAutoLawnComparison";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // Lawn closeout requires the Front photo; Close-up and Problem spot are optional
 // (owner 2026-12-24; 3-photo cap).
 const QUICK_PHOTO_CAP = 3;
-const QUICK_SLOTS = LAWN_QUICK_SLOTS;
 
 function mergeConfirmedResult(base, savedAssessment, visitAssessment) {
   return {
@@ -299,7 +298,7 @@ function LawnAssessmentCompletionBlock({
   // ({ analyze, confirm, openPhotoPicker }) lets the sheet's bottom button run
   // the same step as the in-flow button, with the same disabled rules. The full
   // completion form passes neither and is unchanged.
-  compact = false,
+  compact = false, photosOptional, // photosOptional: a one-time lawn service (owner 2026-12-24)
   onProgress,
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.
@@ -565,9 +564,10 @@ function LawnAssessmentCompletionBlock({
 
   const hasResult = !!result?.assessment?.id;
   const confirmed = !!confirmedId;
-  const { photosReady, missingPhotoLabel } = lawnPhotoReadiness(photos, { compact, hasResult });
+  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional });
   const autoCompare = useAutoLawnComparison({
-    active: { compact, hasResult, confirmed, photosReady, confirming, disabled },
+    // It starts by itself only once Front and Close-up are both in, so one optional photo never cuts the second short.
+    active: { compact, hasResult, confirmed, photosReady: hasRequiredLawnPhotos(photos), confirming, disabled },
     service, photos,
     postAssess: (captured) => ensureTechAssessment(captured, true),
     onResolved: (response, captured) => applyAssessmentResponse(response, captured),
@@ -582,8 +582,8 @@ function LawnAssessmentCompletionBlock({
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
   }));
   useEffect(() => {
-    onProgress?.({ photos: photos.length, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
-  }, [photos.length, hasResult, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
+    onProgress?.({ photos: photos.length + readsInFlight, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
+  }, [photos.length, readsInFlight, hasResult, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
   // The lawn sheet (compact, with the shot list) shows lawn length as one more
   // row under the photo slots; everywhere else it stays beside the photo button.
   const showQuickSlots = compact || shotList;
@@ -649,7 +649,7 @@ function LawnAssessmentCompletionBlock({
           {/* Side-by-side slots: Front required, Close-up and Problem spot optional (owner 2026-12-24). */}
           {showQuickSlots && (
             <LawnSideBySideSlots
-              slots={QUICK_SLOTS} photos={photos} photoCap={photoCap}
+              slots={slots} photos={photos} photoCap={photoCap}
               lastVisitPhotos={lastVisitPhotos} baselineFrontPhoto={baselineFrontPhoto}
               troubleAnchor={troubleAnchor} readingShots={readingShots}
               disabled={disabled} confirming={confirming}

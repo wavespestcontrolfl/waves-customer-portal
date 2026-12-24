@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-// The owner's open decisions on the phone's Schedule (owner 2026-12-23): one line under Mine, and a short list behind it.
+// The owner's open decisions on the phone's Schedule (owner 2026-12-23): one line inside the current stop's
+// Show more (owner 2026-12-24), and a short list behind it.
 // Each card uses the route its own screen uses. Anything that reaches a customer asks once first.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
@@ -11,7 +12,7 @@ import { etDateString } from '../../lib/timezone';
 import { formatWindow } from './MobileDispatchList';
 import { formatPhone } from '../../lib/formatPhone';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
-import './RouteFocus.css';
+import './StopBrief.css';
 
 const REFRESH_MS = 120_000;
 const LATER_KEY = 'waves_between_stops_later';
@@ -195,12 +196,10 @@ function BetweenStopsRow({ nextStop }) {
   if (!waiting.length && !failed.length && !open) return null;
   return (
     <>
-      <div className="route-shortcuts">
-        <button type="button" aria-haspopup="dialog" onClick={() => { setNote(''); setOpen(true); }}>
-          <span>{rowWords(waiting.length)}</span>
-          <ChevronRight aria-hidden="true" size={18} />
-        </button>
-      </div>
+      <button type="button" className="stop-brief-list-row u-focus-ring" aria-haspopup="dialog" onClick={() => { setNote(''); setOpen(true); }}>
+        <span>{rowWords(waiting.length)}</span>
+        <ChevronRight aria-hidden="true" size={18} />
+      </button>
       <Sheet open={open} onClose={() => setOpen(false)} ariaLabel="Between stops">
         <EstimateSendProvider>
           <DecisionList items={waiting} failed={failed} nextStop={nextStop} note={note} onClose={() => setOpen(false)}

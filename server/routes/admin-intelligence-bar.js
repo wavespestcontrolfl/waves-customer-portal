@@ -1034,6 +1034,10 @@ const PINNED_DISPLAY_BUILDERS = {
   split_visit: (params, preview) => (preview?.preview === true && preview.tool === 'split_visit'
     ? { customer: preview.customer_name, service: preview.service, stays: preview.stays_at_stop.join(', ') }
     : null),
+  // complete_visit: the card names the customer, the service and each product with its amount.
+  complete_visit: (params, preview) => (preview?.preview === true && preview.tool === 'complete_visit'
+    ? { customer: preview.customer_name, service: preview.service, products: preview.products.map((p) => `${p.name} ${p.amount}`).join(', ') }
+    : null),
   // mark_en_route: the card names the customer, the visit and the technician; who is told rides the contract.
   mark_en_route: (params, preview) => (preview?.preview === true && preview.tool === 'mark_en_route'
     ? { customer: preview.customer_name, visit: preview.service, technician: preview.technician }
@@ -1201,6 +1205,8 @@ const VERIFIED_VERSION_PARAMS = {
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
   split_visit: '_verified_split_visit_version',
+  // complete_visit binds the visit, everything sent to the completion, and the bill.
+  complete_visit: '_verified_complete_visit_version',
   // mark_en_route binds the visit, its technician, the customer's message setting and the other visits at the stop.
   mark_en_route: '_verified_en_route_version',
   // The invoice edit cards bind the invoice version (and, per card, the body, credit balance or visit) they showed.
@@ -3408,6 +3414,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Social: get_social_channel_status (per-channel flags + credential presence + dry-run/pause switches + recent posts). Token VALIDITY is token health; posting happens in the social studio.
 - Managed agents: get_managed_agent_runs (recent autonomous agent sessions — BI briefing, blog engine, backlink, lead response — with status and token usage). The "did last night's runs succeed?" check.
 - Open work: needs_me (everything open: unresolved admin alerts + the dashboard's standing counts, each with area, link, done-when and who may act; older unlabeled alerts come back separately as "unsorted" and are not counted as work). Read-only; never resolve a "person" item.
+- One alert: explain_alert (what a bell means, who it is about, whether it is still true, the next step). Use it for "what is this alert?"; pass alert_id when the page state has one.
 - Internal crons: get_scheduled_job_health (the portal's OWN scheduled jobs — pricing sweeps, syncs, reminder crons — last run/success, failure streaks, stuck-mid-run). The internal counterpart to the external checks above.
 - Switches: explain_switch (is a portal feature on or off, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
 - SendGrid: get_email_suppressions (recent bounces/blocks/spam reports), check_email_suppression (is ONE address suppressed). A suppressed address silently swallows every send.
@@ -3817,6 +3824,7 @@ RULES:
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
+- Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services, behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
 - Lead with the actual outcome or pending approval and a record link. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
@@ -4179,7 +4187,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // Select tools based on context and role (email tools are admin-only).
     // Red-tier tools additionally require full access (owner ruling
     // 2026-09-28) — never a card either way; see getToolsForContext.
-    let tools = (platformEnabled ? ActionRegistry.initialTools(context, actionScope)
+    let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, pageData })
       : getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req))).map(apiToolDefinition);
 
     // For tech context, default to WORKHORSE (Sonnet) instead of FLAGSHIP (Opus) to keep field coach low-cost (owner 2026-11-28)

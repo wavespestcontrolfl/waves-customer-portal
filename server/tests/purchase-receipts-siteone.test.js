@@ -5,7 +5,7 @@
  * The numbers are a real invoice's; its identifiers are synthetic.
  */
 const {
-  isSiteOneInvoiceEmail, emailInvoiceNumber, verificationProblem, readSiteOneInvoice,
+  isSiteOneInvoiceEmail, isCombinedInvoiceEmail, emailInvoices, verificationProblem, readSiteOneInvoice,
 } = require('../services/purchase-receipts/siteone-invoices');
 
 const INVOICE = '900000001-001';
@@ -25,10 +25,22 @@ const billingEmail = {
   received_at: new Date('2026-09-28T04:39:00Z'),
 };
 
+// Two invoices in one day: one billing email, one PDF.
+const SECOND = '900000002-001';
+const combinedEmail = {
+  ...billingEmail, id: 'e-combined', subject: 'Acct No. 0000000: Your Invoices From SiteOne Landscape Supply, LLC are Attached',
+  body_html: `<tr><td align=center>${INVOICE}</td><td align=center></td><td align=center>$212.22</td></tr>\r\n<tr><td align=center>${SECOND}</td><td align=center>PO 7</td><td align=center>$1,070.00</td></tr>`,
+};
+const second = () => ({
+  invoice_number: SECOND, subtotal: 1000, tax: 70, total: 1070,
+  line_items: [{ item_number: 'ZX900', description: 'Example Trap Each', quantity: 10, unit_price: 100, total: 1000, uom: 'EA' }],
+});
+
 describe('isSiteOneInvoiceEmail', () => {
   test.each([
     ['the store invoice email', storeEmail, true],
     ['the billing copy', billingEmail, true],
+    ['the billing copy of a day with several invoices', combinedEmail, true],
     ['a store order summary (not an invoice)', { ...storeEmail, subject: 'SiteOne Confirmation : Order Summary - Master Order #M000000000' }, false],
     ['marketing from a SiteOne subdomain', { ...storeEmail, from_address: 'marketing@grow.siteone.com' }, false],
     ['another billtrust client', { ...billingEmail, subject: 'Your Invoice From Another Supplier is Attached' }, false],
@@ -37,11 +49,35 @@ describe('isSiteOneInvoiceEmail', () => {
   });
 });
 
-describe('emailInvoiceNumber', () => {
-  test('the store email names it in the subject; the billing email in its HTML body', () => {
-    expect(emailInvoiceNumber(storeEmail)).toBe(INVOICE);
-    expect(emailInvoiceNumber(billingEmail)).toBe(INVOICE);
-    expect(emailInvoiceNumber({ subject: 'Invoice', body_html: 'no number here' })).toBeNull();
+describe('emailInvoices', () => {
+  test('the store email names it in the subject; the billing email in its HTML body, beside its amount', () => {
+    expect(emailInvoices(storeEmail)).toEqual([{ number: INVOICE, amount: null }]);
+    expect(emailInvoices(billingEmail)).toEqual([{ number: INVOICE, amount: 212.22 }]);
+    expect(emailInvoices({ subject: 'Invoice', body_html: 'no number here' })).toEqual([]);
+  });
+
+  test('a combined email names every invoice once, each with its own row\'s amount', () => {
+    const both = [{ number: INVOICE, amount: 212.22 }, { number: SECOND, amount: 1070 }];
+    expect(emailInvoices(combinedEmail)).toEqual(both);
+    expect(emailInvoices({ ...combinedEmail, body_text: `${INVOICE}\n${SECOND}` })).toEqual(both);
+    expect(emailInvoices({ ...combinedEmail, body_html: combinedEmail.body_html.replace('$212.22', '') })[0]).toEqual({ number: INVOICE, amount: null });
+    expect([storeEmail, billingEmail, combinedEmail].map(isCombinedInvoiceEmail)).toEqual([false, false, true]);
+  });
+
+  test('the subject alone makes it combined, so a body cut short is never read as one invoice', () => {
+    const cut = { ...combinedEmail, body_html: combinedEmail.body_html.split('\r\n')[0] };
+    expect([cut, { ...combinedEmail, body_html: null }].map(isCombinedInvoiceEmail)).toEqual([true, true]);
+  });
+
+  test('an amount is read only from the invoice\'s own row, never from a footer or a row holding two', () => {
+    const body = (last) => ({ ...billingEmail, body_html: `<table><tr><td>${INVOICE}</td>${last}</tr><tr><td>Total due</td><td>$999.00</td></tr></table><p>$999.00</p>` });
+    expect(emailInvoices(body('<td>$5.00</td>'))).toEqual([{ number: INVOICE, amount: 5 }]);
+    expect(emailInvoices(body('<td></td>'))).toEqual([{ number: INVOICE, amount: null }]);
+    expect(emailInvoices(body('<td>$5.00</td><td>$6.00</td>'))).toEqual([{ number: INVOICE, amount: null }]);
+  });
+
+  test.each(['$-5.00', '-$5.00', '($5.00)'])('a credit row printed as %s is negative', (printed) => {
+    expect(emailInvoices({ ...billingEmail, body_html: `<td>${INVOICE}</td><td>${printed}</td>` })).toEqual([{ number: INVOICE, amount: -5 }]);
   });
 });
 
@@ -141,6 +177,64 @@ describe('readSiteOneInvoice', () => {
   ])('read, but its lines are %s: one unreadable placeholder, never a crash or a silent 0', async (_label, lineItems) => {
     expect(await readSiteOneInvoice(storeEmail, now, conn({ ...extracted(), line_items: lineItems })))
       .toEqual({ number: INVOICE, problem: 'unreadable', lines: [] });
+  });
+
+  describe('a combined email', () => {
+    const read = (stored, number) => readSiteOneInvoice(combinedEmail, combinedEmail.received_at.getTime(), conn(stored), number);
+    const both = () => ({ invoices: [extracted(), second()] });
+
+    test('each invoice is read on its own, whatever order the PDF holds them in', async () => {
+      const stored = { invoices: [second(), extracted()] };
+      const [one, two] = [await read(stored, INVOICE), await read(stored, SECOND)];
+      expect([one.number, one.problem, one.lines.length]).toEqual([INVOICE, null, 4]);
+      expect([two.number, two.problem]).toEqual([SECOND, null]);
+      expect(two.lines).toEqual([{ title: 'Example Trap Each', quantity: 10, lineNo: 1, uom: 'EA', itemNumber: 'ZX900', unitPrice: 100, amount: 1000 }]);
+      expect(await read(stored, '900000003-001')).toBeNull();
+    });
+
+    test.each([
+      ['one invoice missing', (d) => { d.invoices.pop(); }],
+      ['one invoice twice, the other missing', (d) => { d.invoices[1].invoice_number = INVOICE; }],
+      ['an invoice the email does not list', (d) => { d.invoices.push({ ...second(), invoice_number: '900000003-001' }); }],
+      ['a number misread', (d) => { d.invoices[1].invoice_number = '900000020-001'; }],
+      ['one merged invoice, not a list', (d) => { delete d.invoices; Object.assign(d, extracted()); }],
+      ['an empty list', (d) => { d.invoices = []; }],
+    ])('a PDF that cannot be told apart (%s) is unreadable for every invoice in it', async (_label, mutate) => {
+      const stored = both();
+      mutate(stored);
+      for (const number of [INVOICE, SECOND]) {
+        expect(await read(stored, number)).toEqual({ number, problem: 'unreadable', lines: [] });
+      }
+    });
+
+    test('a body cut short after the first invoice is unreadable, never one invoice', async () => {
+      const cut = { ...combinedEmail, body_html: combinedEmail.body_html.split('\r\n')[0] };
+      for (const stored of [both(), extracted(), { invoices: [extracted()] }]) {
+        expect((await readSiteOneInvoice(cut, cut.received_at.getTime(), conn(stored))).problem).toBe('unreadable');
+      }
+    });
+
+    test('an invoice that adds up but is not the amount the email prints is held; the other is not', async () => {
+      const stored = both();
+      Object.assign(stored.invoices[1], { subtotal: 500, tax: 35, total: 535 });
+      Object.assign(stored.invoices[1].line_items[0], { quantity: 5, total: 500 });
+      expect((await read(stored, SECOND)).problem).toBe('email_amount');
+      expect((await read(stored, INVOICE)).problem).toBeNull();
+      Object.assign(stored.invoices[1], second(), { tax: 70.01, total: 1070.01 }); // one cent off is still not the emailed amount
+      expect((await read(stored, SECOND)).problem).toBe('email_amount');
+    });
+  });
+
+  test.each([
+    ['as printed', 'M900', 'M900'],
+    ['a number', 82100000, '82100000'],
+    ['blank', ' ', null],
+    ['a word, not an item number', 'null', null],
+    ['absent', undefined, null],
+  ])('each line\'s item number: %s', async (_label, printed, expected) => {
+    const data = extracted();
+    data.line_items[0].item_number = printed;
+    expect((await readSiteOneInvoice(storeEmail, now, conn(data))).lines[0].itemNumber).toBe(expected);
   });
 
   test('an email that names no invoice number is not keyed at all', async () => {

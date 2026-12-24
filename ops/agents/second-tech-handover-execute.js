@@ -14,7 +14,8 @@
 //     technician change makes (admin-schedule assignScheduleJobs, scope following), so new
 //     children seed to the hire. Dates, weekday, windows and service never change.
 //   - VISITS: each open visit in the plan (dated >= --start, on a --to work day, held by
-//     --from, not grouped, not kept as a bait customer) gets technician_id = --to and route_order = NULL, the
+//     --from, not grouped, not kept as a bait or weekend customer, not past the day target; one-time
+//     visits too) gets technician_id = --to and route_order = NULL, the
 //     exact write of dispatch-assignment applyAssignment (the old technician's running
 //     number must not ride onto the new route). Compare-and-set per row: a row that changed
 //     since the plan was read aborts the whole run.
@@ -342,8 +343,8 @@ async function executeHandover(db, opts) {
   const { from, to, start, planId } = opts;
   const zips = opts.zips || null;
   const weekendMove = opts.weekendMove === true;
-  // Every run moves termite / WDO unless --lines leaves it out (owner 2026-11-21); the planner's CLI passes the same default.
-  const lines = opts.lines || planner.MOVABLE_LINES;
+  // The planner's CLI passes the same default: every line, or the four the day-60 run can re-date.
+  const lines = opts.lines || planner.defaultLines(weekendMove);
   const now = opts.now || new Date();
   const today = opts.today || etDateString(now);
   const outDir = opts.outDir || path.join(os.homedir(), 'handover-runs');

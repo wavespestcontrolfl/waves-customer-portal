@@ -118,6 +118,20 @@ it("reports today's visits for the time clock, and never another day's", async (
   expect(onToday).not.toHaveBeenCalled();
 });
 
+it("keeps the owner's waiting decisions inside Show more, and reads them only once it is open", async () => {
+  const feed = adminFetch.getMockImplementation();
+  adminFetch.mockImplementation(async (url, ...rest) => (url === '/admin/needs-me/between-stops'
+    ? { items: [{ kind: 'text', id: 'd1', name: 'Robin T.', text: 'Friday at 1 works.' }], failed: [] } : feed(url, ...rest)));
+  const reads = () => adminFetch.mock.calls.filter(([url]) => url === '/admin/needs-me/between-stops');
+  renderPage({ role: 'admin' });
+  const hero = within(await screen.findByTestId('route-focus'));
+  expect(reads()).toHaveLength(0);
+  fireEvent.click(hero.getByRole('button', { name: 'Show more' }));
+  fireEvent.click(await hero.findByRole('button', { name: '1 thing needs you' }));
+  expect(within(await screen.findByRole('dialog', { name: 'Between stops' })).getByText('Robin T.')).toBeInTheDocument();
+  expect(reads()).toHaveLength(1);
+});
+
 describe('DispatchPageV2 RouteFocus integration', () => {
   it('renders RouteFocus on today board, wires mobile Close out, Message, and More without extra writes', async () => {
     renderPage({ role: 'technician', isMobile: true });
@@ -234,10 +248,10 @@ describe('Today on an office phone', () => {
       { ...ACTIVE_STOP, customerId: 'c2', customerName: 'Pat Open', address: '9 Elm St, Parrish', windowStart: '08:00', technicianId: null }];
     renderPage({ role: 'admin' });
     expect(fireEvent.click(await screen.findByRole('link', { name: 'Go' }))).toBe(false);
-    expect(await screen.findByText(/still marked On site/)).toBeVisible();
+    expect(await screen.findByText(/Leave Pat Open/)).toBeVisible();
     expect(statusWrites()).toEqual([]);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText(/still marked On site/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Leave Pat Open/)).toBeNull());
     expect([statusWrites(), opened]).toEqual([[], []]);
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     fireEvent.click(screen.getByRole('link', { name: 'Go' }));

@@ -30,7 +30,6 @@ import {
   fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
-import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
 import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
 
@@ -229,7 +228,6 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
         customerInteraction: form.customerHome,
         ...tipAndPost.fields(),
         ...wrapUp.fields(CUSTOMER_TEXT_FLAGS),
-        ...reviewFieldsFor(visitOutcome),
         ...addonCheck.notDoneField(),
       }),
       summary,

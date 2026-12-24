@@ -31,6 +31,7 @@ const CATALOG = [
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'temprid', name: 'Temprid FX', category: 'Insecticide' },
   { id: 'mist', name: 'Example Mosquito Concentrate', category: 'Insecticide' },
+  { id: 'snap', name: 'Snapshot 2.5TG', category: 'Herbicide', default_rate_per_1000: '2.3', rate_unit: 'lb', default_unit: 'lb' },
 ];
 const VISIT = {
   id: 'svc-bb', customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', catalogServiceId: 'cat-bb',
@@ -568,6 +569,67 @@ describe('a record the completion takes only beside the work (review of record o
     expect(within(work).queryByRole('button', { name: 'Inspection only' })).toBeNull();
     fireEvent.click(within(work).getByRole('button', { name: 'Single-pass dethatching completed' }));
     await waitFor(() => expect(screen.queryByText(/^Pick the work you did/)).toBeNull());
+  });
+});
+
+describe('an area add-on visit', () => {
+  const key = 'area_addon_bed_pre_emergent';
+  const visit = { ...VISIT, serviceType: 'Bed Pre-Emergent Weed Control', serviceKey: key };
+  const own = { key, governed: { ratePer1000: 3.45, rateUnit: 'lb', productId: 'snap', productName: 'Snapshot 2.5TG', withheld: null } };
+  const read = { available: true, status: 'read', lane: key, areas: [{ area: 'Front landscape', quote: 'front beds' }], findings: [], actions: [], unclearGroups: [] };
+  const open = (request, areaAddOnOwn = own) => openSheet(request, { ...SERVICE, serviceType: visit.serviceType, laneKey: key, areaAddOnOwn });
+
+  test('opens on its product at the label rate, asks for the treated area, and records product, rate, area and total', async () => {
+    const request = makeRequest({ visit, lane: key, laneFacts: read });
+    await open(request);
+    expect(await screen.findByText('Enter the treated square feet for Snapshot 2.5TG: see Area treated.')).toBeTruthy();
+    // Its line has no amount to type: the total follows the area and rate.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Snapshot 2.5TG' })).getByRole('button'));
+    expect(screen.queryByLabelText(/amount/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Didn’t use' })).toBeTruthy();
+    const rateBox = screen.getByLabelText('Rate, lb per 1,000 sq ft');
+    expect(rateBox.value).toBe('3.45');
+    fireEvent.change(rateBox, { target: { value: '5' } });
+    expect(screen.getByText('That is over the label rate. The office will review it.')).toBeTruthy();
+    fireEvent.change(rateBox, { target: { value: '3.45' } });
+    expect(screen.queryByText(/over the label rate/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('Treated sq ft'), { target: { value: '2000' } });
+    expect(screen.getByText('Total: 6.9 lb')).toBeTruthy();
+    await generate('Did the front beds.');
+    await screen.findByRole('button', { name: 'Send and finish' });
+    // The report was written from the area: a corrected one is written again before the send.
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.change(screen.getByLabelText('Treated sq ft'), { target: { value: '3000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
+    await screen.findByTestId('fast-complete-sent');
+    const [sent] = request.bodies('/complete');
+    expect(sent.areasServiced).toEqual(['Front landscape']);
+    expect(sent.products).toEqual([expect.objectContaining({
+      productId: 'snap', applicationMethod: 'granular_broadcast', rate: 3.45, rateUnit: 'lb', areaValue: 3000, areaUnit: 'sqft', totalAmount: 10.35, amountUnit: 'lb',
+    })]);
+  });
+
+  test('a rate the server holds back is asked for, with the reason, never filled from the catalog', async () => {
+    await open(makeRequest({ visit, lane: key, laneFacts: read }), { key, governed: { ...own.governed, withheld: 'The label rate is not verified yet.' } });
+    expect(await screen.findByText('The label rate is not verified yet. Enter the rate you used.')).toBeTruthy();
+    expect(screen.getByLabelText('Rate, lb per 1,000 sq ft').value).toBe('');
+    expect(screen.getByText('Enter the application rate and treated square feet for Snapshot 2.5TG: see Area treated.')).toBeTruthy();
+  });
+
+  test('a web sweep has no area and finishes on the work done', async () => {
+    const sweep = 'area_addon_web_sweep';
+    const request = makeRequest({
+      visit: { ...visit, serviceType: 'Web Sweep', serviceKey: sweep }, lane: sweep,
+      laneFacts: { ...read, lane: sweep, areas: [{ area: 'Eaves / soffits', quote: 'eaves' }], actions: [{ action: 'Webs swept from the eaves', quote: 'swept the eaves' }] },
+    });
+    await openSheet(request, { ...SERVICE, serviceType: 'Web Sweep', laneKey: sweep, areaAddOnOwn: null });
+    expect(screen.queryByText('Area treated')).toBeNull();
+    await generate('Swept the eaves.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
+    await screen.findByTestId('fast-complete-sent');
+    expect(request.bodies('/complete')[0]).toMatchObject({ products: [], areasServiced: ['Eaves / soffits'], protocolActionsCompleted: ['Webs swept from the eaves'] });
   });
 });
 

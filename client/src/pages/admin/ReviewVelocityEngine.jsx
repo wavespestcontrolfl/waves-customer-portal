@@ -29,6 +29,7 @@ import {
 import ReviewCatchUpList from "../../components/admin/ReviewCatchUpList";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import useOutreachPipeline from "./useOutreachPipeline";
+import { formatETDateOnly } from "../../lib/timezone";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -547,7 +548,8 @@ function apiToCustomer(row) {
     phone: row.phone || "",
     phoneF: fmtPh(row.phone || ""),
     email: "",
-    lastDate: svcDate ? fmtDate(svcDate) : "—",
+    // A visit day is a calendar day: read as a moment it shows the day before in Eastern time.
+    lastDate: formatETDateOnly(row.lastServiceDate) || "—",
     lastSvc: svc,
     // No technician in the candidates feed: the server resolves the tech
     // from the latest completed service when the drawer sends none.
@@ -689,8 +691,8 @@ function PipelineSearchNote({ search, empty }) {
 // ══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ══════════════════════════════════════════════════════════════
-export default function ReviewVelocityEngine() {
-  const [page, setPage] = useState("dashboard");
+// The Reviews page owns the view row: `view` is dashboard, pipeline, never-asked or log.
+export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenPipeline, onOwnerList }) {
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -710,7 +712,6 @@ export default function ReviewVelocityEngine() {
   // GATE_REVIEW_SEQUENCES && GATE_CRON_JOBS as the candidates response reports
   // them; null until known.
   const [sequencesEnabled, setSequencesEnabled] = useState(null);
-  const [catchUpList, setCatchUpList] = useState(false); // the owner's login only
   const [drawerCustId, setDrawerCustId] = useState(null);
   const [sendingRowIds, setSendingRowIds] = useState({});
   const sendingRowIdsRef = useRef(new Set());
@@ -776,7 +777,7 @@ export default function ReviewVelocityEngine() {
     const candidates = adminFetch("/admin/reviews/outreach-candidates")
       .then((d) => {
         setCustomers((d.customers || []).map(apiToCustomer));
-        setCatchUpList(d.catchUpList === true);
+        onOwnerList?.(d.catchUpList === true); // the owner's login only
         // The gate rides with the rows (codex #4140 r15 P2); an absent value
         // stays unknown, which decisionLine treats as paused.
         setSequencesEnabled(
@@ -960,16 +961,6 @@ export default function ReviewVelocityEngine() {
     [eligible],
   );
 
-  const tabs = [
-    { key: "dashboard", label: "Dashboard" },
-    { key: "pipeline", label: "Pipeline", count: pipelineList.length },
-    ...(catchUpList ? [{ key: "never-asked", label: "Never asked" }] : []),
-    {
-      key: "log",
-      label: "Activity",
-    },
-  ];
-
   // ── Actions ──
   const quickSend = async (id) => {
     if (sendingRowIdsRef.current.has(id)) return;
@@ -1039,25 +1030,6 @@ export default function ReviewVelocityEngine() {
   };
   return (
     <div className="text-zinc-900">
-      {/* Nav tabs */}
-      <div className="flex justify-center mb-[20px]">
-        {" "}
-        <Card className="u-mobile-slider inline-flex flex-wrap items-center gap-[4px] p-[4px]">
-          {tabs.map((t) => (
-            <Button
-              key={t.key}
-              onClick={() => setPage(t.key)} aria-pressed={page === t.key}
-            >
-              {t.label}
-              {t.count !== undefined && (
-                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-md text-ui-body font-medium ml-[6px]">
-                  {t.count}
-                </span>
-              )}
-            </Button>
-          ))}
-        </Card>{" "}
-      </div>
       {/* Load banner */}
       {loading && (
         <Card className="p-[14px] text-ui-body text-zinc-900 mb-[14px]">
@@ -1084,7 +1056,7 @@ export default function ReviewVelocityEngine() {
           onRetryAnalytics={loadAnalytics}
           onSelectLocation={(locId) => {
             setLocationFilter(locId);
-            setPage("pipeline");
+            onOpenPipeline?.();
           }}
         />
       )}
@@ -1666,14 +1638,6 @@ function Pipeline({
     {
       key: "reminded",
       label: "Reminded",
-    },
-    {
-      key: "reviewed",
-      label: "Reviewed",
-    },
-    {
-      key: "issue",
-      label: "Issues",
     },
     {
       key: "winback",

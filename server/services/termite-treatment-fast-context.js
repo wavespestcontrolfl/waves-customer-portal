@@ -24,6 +24,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { loadCloseoutDosageHints } = require('./closeout-dosage-hints');
+const { trapsLeftOut } = require('./rodent-trap-visits');
 const { getTreatmentZoneMapForScheduledService } = require('./treatment-zone-maps');
 const { serviceKeys: BOOKED_WORK } = require('../../shared/termite-short-form.json');
 const { serviceKeys: TRAPPING_KEYS } = require('../../shared/rodent-trapping-short-form.json');
@@ -88,7 +89,17 @@ function buildTermiteInspectionFastContext(serviceId, knex = db) {
 
 function buildRodentTrappingFastContext(serviceId, knex = db) {
   const isOwnType = (profile) => profile.findingsType === 'rodent_trapping' && TRAPPING_KEYS.includes(profile.serviceKey);
-  return buildFastContext(serviceId, knex, { isOwnType, otherType: 'not_rodent_trapping', load: async () => ({}) });
+  return buildFastContext(serviceId, knex, { isOwnType, otherType: 'not_rodent_trapping', load: async (_profile, svc) => ({ trapsOut: await loadTrapsOut(svc, knex) }) });
+}
+
+// Whether an earlier visit left traps out; a failed read says no, and the trap map still answers.
+async function loadTrapsOut(svc, knex) {
+  try {
+    return await trapsLeftOut(knex, svc);
+  } catch (err) {
+    logger.warn(`[rodent-trapping-fast-context] earlier visits unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
+    return false;
+  }
 }
 
 function buildMosquitoFastContext(serviceId, knex = db) {

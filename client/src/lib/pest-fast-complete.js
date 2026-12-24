@@ -175,6 +175,8 @@ export function reportFlowFields(service, { stationMapOff = false, stationSheetO
     boraCareFlow,
     laneFlow,
     laneKey: laneFlow ? laneKeyOf(service) : null,
+    // The add-on that is the visit, with its governed product and rate (lib/area-addon-report-rows.js).
+    areaAddOnOwn: service.areaAddOnOwn,
     typedFlow,
     typedType: typedFlow ? service.completionProfile.findingsType : null,
     // The sheet carries the station checks (GATE_STATION_FAST_COMPLETE): a

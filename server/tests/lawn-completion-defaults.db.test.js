@@ -147,12 +147,15 @@ describeDb('appointment completion defaults through PostgreSQL', () => {
     expect(plan.propertyGate.blocks.map(row => row.code)).toContain('lawn_protocol_unresolved');
   });
 
-  test('unknown grass cannot inherit St. Augustine defaults', async () => {
+  test('a lawn with no grass on file plans as St. Augustine; a recorded Bahia never does (owner 2026-12-24)', async () => {
     const { f, visit } = await plannedVisit();
     await knex('customer_turf_profiles').where({ customer_id: f.customerId }).update({ grass_type: null, track_key: null });
     const plan = await buildPlanForService(visit.id, { db: knex, completionDefaultsEnabled: true, includeCompletionDefaults: true });
-    expect(plan.propertyGate.trackKey).toBeNull();
-    expect(plan.completionDefaults.items).toEqual([]);
+    expect(plan.propertyGate.trackKey).toBe('st_augustine');
+    await knex('customer_turf_profiles').where({ customer_id: f.customerId }).update({ grass_type: 'bahia' });
+    const bahia = await buildPlanForService(visit.id, { db: knex, completionDefaultsEnabled: true, includeCompletionDefaults: true });
+    expect(bahia.propertyGate.trackKey).not.toBe('st_augustine');
+    expect(bahia.completionDefaults.items).toEqual([]);
   });
 
   test('assigned protocol lookup executes the exact version query without falling through', async () => {

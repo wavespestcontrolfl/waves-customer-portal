@@ -93,6 +93,7 @@ beforeAll(() => {
   process.env.GATE_IB_SCHEDULE_SMS = 'true';
   process.env.GATE_IB_EN_ROUTE = 'true';
   process.env.GATE_IB_SPLIT_VISIT = 'true';
+  process.env.GATE_IB_COMPLETE_VISIT = 'true';
   process.env.GATE_IB_INVOICE_EDITS = 'true';
   process.env.GATE_IB_INVOICE_REMINDERS = 'true';
   process.env.GATE_IB_PAYMENT_PLAN = 'true';
@@ -130,6 +131,7 @@ afterAll(() => {
   delete process.env.GATE_IB_SCHEDULE_SMS;
   delete process.env.GATE_IB_EN_ROUTE;
   delete process.env.GATE_IB_SPLIT_VISIT;
+  delete process.env.GATE_IB_COMPLETE_VISIT;
   delete process.env.GATE_IB_INVOICE_EDITS;
   delete process.env.GATE_IB_INVOICE_REMINDERS;
   delete process.env.GATE_IB_PAYMENT_PLAN;
@@ -238,6 +240,7 @@ const WRITE_TWO_STEP = [
   'schedule_sms',
   'mark_en_route',
   'split_visit',
+  'complete_visit',
   'edit_invoice',
   'archive_invoice',
   'unarchive_invoice',
@@ -427,7 +430,7 @@ const READ_ONLY = [
   // written server-side by agent-gap-reports.js, never by a model tool).
   'list_gap_reports',
   // needs-me-tools.js: read-only list over open admin alerts and standing conditions.
-  'needs_me',
+  'needs_me', 'explain_alert',
   // choice-tools.js: tap-to-answer buttons for a "which value?" question.
   // Display only: reads no rows, writes nothing, creates no pending action.
   'offer_choices',
@@ -948,6 +951,14 @@ const UNCONFIRMED_CALLS = [
       scheduled_services: [{ id: '00000000-0000-0000-0000-00000000f332', service_type: 'Lawn Care' }, { id: '00000000-0000-0000-0000-00000000f333', service_type: 'Pest Control' }],
       service_visits: [{ id: 'stop-1', status: 'open' }], visit_effects: [], visit_completion_packets: [], service_records: [], invoices: [],
     }],
+    // complete_visit reads the visit, the recap context and the bill preview (spied below); intelligence-bar-complete-visit.test.js
+    // covers the card.
+    ['complete-visit-tools', 'executeCompleteVisitTool', 'complete_visit', {
+      appointment_id: '00000000-0000-0000-0000-00000000f341', products: [{ name: 'Fixture Spray', amount: 4, unit: 'fl_oz', method: 'perimeter_spray' }], areas: ['Outside'], report: 'Treated the outside of the home.',
+    }, {
+      scheduled_services: [{ id: '00000000-0000-0000-0000-00000000f341', customer_id: 'cust-1', visit_id: null, status: 'confirmed', scheduled_date: require('../utils/datetime-et').etDateString(), service_type: 'Quarterly Pest Control' }],
+      estimate_card_holds: [], scheduled_service_addons: [], staged_service_completions: [], projects: [],
+    }],
     // mark_en_route reads the visit and the customer's message setting; intelligence-bar-en-route.test.js covers the card.
     ['en-route-tools', 'executeEnRouteTool', 'mark_en_route', { appointment_id: '00000000-0000-0000-0000-00000000f331' }, {
       'scheduled_services as s': [{ id: '00000000-0000-0000-0000-00000000f331', customer_id: 'cust-1', status: 'confirmed', track_state: 'scheduled', scheduled_date: require('../utils/datetime-et').etDateString(), service_type: 'Pest Control', first_name: 'Pat', last_name: 'Tester' }],
@@ -1282,6 +1293,16 @@ const UNCONFIRMED_CALLS = [
       ] : [];
     // switch_visit_to_annual_prepay prices through the Schedule switch's own preview (schedule-prepay-switch.test.js);
     // this recorder has no series, so the preview answers an eligible year.
+    const completeVisitSpies = toolName === 'complete_visit'
+      ? [
+        jest.spyOn(require('../services/pest-recap'), 'buildRecapContext').mockResolvedValue({
+          ok: true, eligible: true, products: [{ id: 'prod-1', name: 'Fixture Spray', formulation: 'SC' }], existingRecord: null,
+          service: { id: input.appointment_id, customerId: 'cust-1', customerName: 'Pat Tester', serviceType: 'Quarterly Pest Control', isRecurring: true, hasPhone: true },
+        }),
+        jest.spyOn(require('../services/pest-recap'), 'resolveEligibility').mockResolvedValue({ ok: true, profile: { category: 'pest_control', serviceKey: 'pest_general_quarterly', companions: [] } }),
+        jest.spyOn(require('../services/pest-recap'), 'serviceHasLinkedProject').mockResolvedValue(false),
+        jest.spyOn(require('../services/closeout-bill-preview'), 'previewCloseoutBill').mockResolvedValue({ found: true, prediction: 'confident', will_invoice: false, reason: 'covered by monthly dues' }),
+      ] : [];
     const prepaySwitchPreview = toolName === 'switch_visit_to_annual_prepay'
       ? jest.spyOn(require('../routes/admin-schedule'), 'computeAnnualPrepayPreview').mockResolvedValue({
         eligible: true, annualBase: 600, discountLabel: '10%', supersedes: [], setupFee: null,
@@ -1416,6 +1437,7 @@ const UNCONFIRMED_CALLS = [
       bookPlanSpies.forEach((spy) => spy.mockRestore());
       quickMoveSpies.forEach((spy) => spy.mockRestore());
       prepaySwitchPreview?.mockRestore();
+      completeVisitSpies.forEach((spy) => spy.mockRestore());
       acceptDryRun?.mockRestore();
       sendEstimatePreview?.mockRestore();
       expect(sendEstimateSend?.mock.calls || []).toEqual([]);
@@ -1564,6 +1586,7 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // send_payout and cancel_payout (_sideEffects): their confirmed runs move or stop real money (live smoke must not).
     // switch_visit_to_annual_prepay (_sideEffects): its confirmed run voids the per-application draft and mints a prepay invoice.
     // schedule_sms (_sideEffects): its confirmed run queues a customer text (live smoke must not).
+    // complete_visit (_sideEffects): its confirmed run completes a visit, texts the customer and can bill.
     // split_visit (_sideEffects): its confirmed run separates a real stop for good.
     // mark_en_route (_sideEffects): its confirmed run messages a customer (live smoke must not).
     // The invoice edit cards (_sideEffects): their confirmed runs edit (title, notes, due date), archive, unarchive or unvoid an invoice.
@@ -1576,6 +1599,6 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // resolve_dispatch_alert / unblock_sender (_sideEffects): their confirmed runs resolve an Action Queue card / remove a blocklist entry and its Gmail filter.
     // link_customer_family / unlink_customer_family (_sideEffects): their confirmed runs change a Same family link.
     // The invoice reminder and payment-plan tools (_sideEffects): their confirmed runs change reminders, send, schedule or create a plan.
-    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
+    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'complete_visit', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
   });
 });

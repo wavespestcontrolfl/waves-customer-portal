@@ -30,6 +30,7 @@ const { normalizeProspect } = require('./field-lead-gps');
 const { SQFT_SOURCES } = require('./estimator-engine/source-arbitration');
 const { roundMoney } = require('./billing-cadence');
 const Raises = require('./tech-estimate-price-raises');
+const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-offer');
 
 const ONE_TIME_HOLD_DOLLARS = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,7 +76,7 @@ const ENGINE_SERVICES = deepFreeze({
   TERMITE_BAIT: {
     form: 'svcTermiteBait',
     line: 'termite_bait',
-    services: { termite: { system: 'trelona', monitoringTier: 'basic', scope: 'bait_monitoring_no_warranty', measurements: {} } },
+    services: { termite: { ...NEW_TERMITE_BAIT_OFFER, scope: 'bait_monitoring_no_warranty', measurements: {} } },
   },
 });
 const PEST_FREQUENCY_FORM_VALUE = '4';
@@ -207,7 +208,7 @@ const officePrices = () => new PriceRefusal(422, OFFICE_PRICES.error, { code: OF
 // nothing and is never counted, so an honest day (a price, a re-price, the save) spends one unit per new address.
 const DAILY_PAID_LOOKUPS = 30;
 
-async function lookupFor(req, address) {
+async function lookupFor(req, address, termiteBaitWalls) {
   const { performPropertyLookup } = require('../routes/property-lookup-v2');
   const { lookupOptionsFor } = require('./property-lookup/lookup-callers');
   const unavailable = (err) => {
@@ -217,7 +218,7 @@ async function lookupFor(req, address) {
   // The free read first: only a cache miss spends money.
   let cached;
   try {
-    cached = await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { cacheOnly: true, persist: false }));
+    cached = await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { cacheOnly: true, persist: false, termiteBaitWalls }));
   } catch (err) {
     throw unavailable(err);
   }
@@ -232,7 +233,7 @@ async function lookupFor(req, address) {
     throw new PriceRefusal(429, 'You reached today\'s limit of new address lookups. Ask the office to price this one.', { code: 'daily_limit' });
   }
   try {
-    return await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { prioritizeAccuracy: true }));
+    return await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { prioritizeAccuracy: true, termiteBaitWalls }));
   } catch (err) {
     throw unavailable(err);
   }
@@ -294,6 +295,7 @@ function estimateBody({ subject, keys, facts: layered, engineInputs }) {
     stories: String(engineInputs.stories || 1),
     ...Object.fromEntries(keys.map((key) => [ENGINE_SERVICES[key].form, true])),
     ...(keys.includes('PEST') ? { pestFreq: PEST_FREQUENCY_FORM_VALUE } : {}),
+    ...(keys.includes('TERMITE_BAIT') ? { termitePlan: NEW_TERMITE_BAIT_OFFER.plan } : {}),
     ...(layered.perimeterLF !== undefined ? { termitePerimeterLF: String(layered.perimeterLF) } : {}),
     ...edited('homeSqFt'), ...edited('lotSqFt'), ...edited('stories'),
   };
@@ -410,7 +412,7 @@ async function prepareQuote(req, body) {
     ? await Raises.loadActiveCustomerServiceKeys(db, subject, { failClosed: needsStrictActiveCheck, PriceRefusal })
     : new Set();
   if (needsStrictActiveCheck) Raises.assertNoRaiseOnActiveServices(priceRaises, activeKeys, PriceRefusal);
-  const lookup = await lookupFor(req, subject.address);
+  const lookup = await lookupFor(req, subject.address, keys.includes('TERMITE_BAIT'));
   assertCountyConfirmedHome(lookup, subject.address);
   const layered = layerFacts(lookup, facts, keys);
   const { buildEngineInput } = require('./estimator-engine/draft-builder');

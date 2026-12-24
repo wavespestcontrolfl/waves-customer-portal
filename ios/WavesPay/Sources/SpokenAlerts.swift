@@ -272,7 +272,7 @@ final class SpokenAlerts {
                         guard Date() < deadline else { refused = .expired; return false }
                     }
                     guard asked == signOuts else { return false }
-                    refused = stopReason(engineOffAt: engineOffAt)
+                    refused = stopReason(engineOffAt: engineOffAt, isFirst: startedAt == nil)
                     if refused == nil, startedAt == nil { startedAt = Date() }
                     return refused == nil
                 }
@@ -284,10 +284,12 @@ final class SpokenAlerts {
         return (0, nil, reason)
     }
 
-    // Asked before every sentence. Here only a sign of driving stops it, not an unclear answer.
-    private func stopReason(engineOffAt: Date?) -> Outcome? {
+    // Asked before every sentence. The first one needs a clear "parked"; after it only a sign of driving stops the rest.
+    private func stopReason(engineOffAt: Date?, isFirst: Bool = false) -> Outcome? {
         if isBusy { return .busy }
-        if check(engineOffAt: engineOffAt) == .driving { return .driving }
+        let answer = check(engineOffAt: engineOffAt)
+        if answer == .driving { return .driving }
+        if isFirst, answer != .parked { return .no_motion }
         return bridge.glassesHaveSound() ? nil : .no_glasses
     }
 
@@ -308,8 +310,11 @@ final class SpokenAlerts {
         defer { motion.stop() }
         guard await mayReadLast(engineOffAt: engineOffAt), asked == signOuts else { return }
         let words = last?.words ?? WavesLine.nothingToRead
+        var isFirst = true
         _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
-            asked == signOuts && stopReason(engineOffAt: engineOffAt) == nil
+            guard asked == signOuts, stopReason(engineOffAt: engineOffAt, isFirst: isFirst) == nil else { return false }
+            isFirst = false
+            return true
         }
     }
 

@@ -6314,6 +6314,10 @@ parcel lookup for the estimator — no auth, no token, 5 req/hour rate limit.
 REQUIRES and stores customer PII — first name, last name, email, phone, and
 address — into `leads`, and returns county parcel facts. Treat as a
 PII-accepting public endpoint: scope any change to what it stores or logs.
+With `GATE_TERMITE_COUNTY_WALLS` on (dark, 2026-12-23) a lookup of a detached
+Manatee home also reads the county's building drawing and a free roof outline;
+the lengths (`termiteBaitWalls`) stay on the server's cached lookup and are
+never in this response or the lead. Gate off: no request.
 Also accepts an OPTIONAL `prefill_lead_id` + `prefill_token` pair — the
 lead-prefill HMAC below — which, when valid, makes the lead capture UPDATE
 that existing open call-pipeline lead instead of inserting a new row; the
@@ -6475,6 +6479,10 @@ the quote invitation and booking confirmations retain their existing paths.
 A refused website publication
 withholds the booking handoff. Legacy callers keep their current `/book`
 handoff. Ordinary website lead forms do not opt into this route.
+Home termite bait (owner 2026-12-23): a `termite` service is always priced as the yearly plan, whatever `ownership`,
+`bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
+`visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
+`termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
@@ -8667,13 +8675,7 @@ its gate before its local limits. Earlier shared controls keep precedence:
 CORS can finish OPTIONS requests, and signed Staff requests receive 503
 while Staff maintenance is enabled.
 GET returns the visit summary (service type, date + window_start, the
-server-derived arrival range, plan/one-time flag, confirmed flag, and
-`vanScene` — a boolean that is exactly `GATE_VAN_SCENE` in production
-(feature-gates `vanScene`: prod dark, unset = false; every other NODE_ENV
-— local, preview, test — returns true regardless of the variable, so the
-unset kill switch is a PRODUCTION statement) telling the page to render
-the "look for this van" scene under the header card; it carries no visit
-data and no other field changes with it) plus
+server-derived arrival range, plan/one-time flag, and confirmed flag) plus
 decorations that are each individually fail-open: assigned tech first name
 + TTL-presigned photo, a same-tech-as-last-visit flag (`tech.sameAsLastVisit`),
 a fail-closed first-time-with-this-tech flag (`tech.isNewTechForCustomer`,
@@ -8856,10 +8858,7 @@ logged, never a 500. The page's "Before your lawn visit" card reads this key. Wh
 shows an "Add your pets" link to `/?tab=property#pets` (the portal's Pets section; the customer signs in there). Once
 it is true the card shows no pets link (owner 2026-11-14: no pets link after the customer adds pets). `wateringLine` (owner 2026-11-14, decision 1A; updated 2026-12-20 & 2026-12-21) is a fixed, owner-approved 4–6 AM sentence from `wateringTimeLine` in `server/services/lawn-watering-time-line.js`: when `IRRIGATION_RESTRICTION_POLICY` is set to `'none'`/`'off'`/`'unrestricted'` (disregarding county watering restrictions, owner 2026-12-21), `MORNING_LINE_UNRESTRICTED` is emitted for every home lawn visit regardless of county; otherwise `MORNING_LINE_ONE_DAY` (`maxDaysPerWeek === 1`) or `MORNING_LINE` is emitted whenever the restriction policy in force on the visit's date for the customer's county (`currentRestrictionPolicy`) permits watering (`maxDaysPerWeek !== 0`) and configures either `allowedHours` or `noHourRestriction`. The key is absent only when no policy is on file, when `maxDaysPerWeek === 0`, or when neither `allowedHours` nor `noHourRestriction` is present. The payload carries the sentence only, never the county, the hours or the policy. The card shows it as a fourth bullet. A failed read of the watering inputs drops only `wateringLine`, never `petsOnFile` or the card.
 `GET /api/booking/config` (the /book page's public config payload, no token)
-gains `van_scene` — the same `GATE_VAN_SCENE` boolean, read by booking step 4
-to show the van scene above the secure-card block. Unset gate = `false`
-in production (non-production envs return true, as above); no other field
-changes. `day_end` carries the stored `booking_config.day_end` (18:00 since
+carries the stored `day_end`: `booking_config.day_end` (18:00 since
 the 2026-09-23 migration; the code fallback is 18:00 too), and the offered
 start grid is the shared 09:00–17:00 customer grid with 12:00 present.
 `GATE_CUSTOMER_LAST_START_16` (dark) removes the 17:00 start; `day_end` is
@@ -11760,3 +11759,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar En route (`GATE_IB_EN_ROUTE`, owner 2026-12-24): no public route changes.** `PUT /api/admin/schedule/:id/status` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for an admin. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar complete a visit (`GATE_IB_COMPLETE_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/dispatch/:serviceId/complete` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `completeScheduledService` for an admin. The new gate is read only by the Intelligence Bar.

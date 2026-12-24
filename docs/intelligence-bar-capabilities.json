@@ -5412,29 +5412,6 @@
       "status": "unmapped"
     },
     {
-      "id": "1fa3727afd75d0135141c2ca",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 226,
-        "handler": "saveSettings"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/ads/gap-rule/settings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "z4_VYmgkZbqyo4v7qNi-T4Z0hvEhMmE2RhBLkCIeRvs",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner edit of the six gap-rule day limits via PUT /admin/ads/gap-rule/settings (admin only, server validates and answers 400 with a message). Changes the rule inputs only; no customer send and no direct Google Ads call from the click. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "1fbf5c85b1958c833fd416e4",
       "module": "PendingDraftsTab.jsx",
       "ui": {
@@ -5804,7 +5781,30 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "OtrVR6g2vD4xySX5E2_4SKUdWZ-91ReS7jBtTFLrgZE",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "OtrVR6g2vD4xySX5E2_4SKUdWZ-91ReS7jBtTFLrgZE",
+      "tools": [
+        "complete_visit"
+      ],
+      "domainOperation": "services/complete-scheduled-service completeScheduledService, the function behind POST /admin/dispatch/:serviceId/complete",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_COMPLETE_VISIT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct; marked irreversible. The visit's identity, the exact completion body and the predicted bill are pinned and derived again at Confirm; the completion checks the identity once more on the locked row.",
+      "inputsAndEffects": "appointment_id, products (name, amount, unit, method), areas, pests, report, customer_answers. Records the visit and its products, moves stock, makes the invoice or Auto Pay charge, texts the report and asks for a review when due. Missing details come back as a question.",
+      "review": "Regular pest visits and pest re-services on the visit day only (owner 2026-12-24); every other visit is refused to its own sheet.",
+      "verifiedScopes": [
+        "administrator: complete one of today's recurring pest visits or pest re-services with products applied"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "every other kind of visit, grouped stops, other days, already invoiced visits, visits with no product, photos and the form's optional fields",
+          "reason": "Refused with the reason, or not offered; they are completed from the visit's own sheet. Other visit types are added one at a time."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-complete-visit.test.js",
+        "server/tests/intelligence-bar-complete-visit-postgres.test.js",
+        "server/services/complete-scheduled-service.js"
+      ]
     },
     {
       "id": "2176e7f2d88c47065ed0a465",
@@ -7550,31 +7550,6 @@
       "exception": {
         "review": "Communications Portal tab Mark handled on a Booking not finished item (markHandled): PUT /api/admin/notifications/:id/done with the bell's content version and a resolution note, the same call the notification bell makes. Done lands only while the bell still reads as listed; the tab keeps the row when the call updates nothing.",
         "reason": "Existing notification Done route, unchanged: it marks one admin bell done and sends nothing to a customer (no email, no text). Not an Intelligence Bar capability yet."
-      }
-    },
-    {
-      "id": "2a8542c877605e7f39703b49",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ads/KeywordPlannerCard.jsx",
-        "line": 24,
-        "handler": "defaultFetchIdeas"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/ads/keyword-ideas",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "1m8m1EgNZhpFHrxMhLOugFqkfQBTqniFz-qaeIrPgWY",
-      "evidence": [
-        "client/src/components/ads/KeywordPlannerCard.test.jsx",
-        "client/src/pages/admin/AdsPage.parity.test.jsx",
-        "server/tests/admin-ads-keyword-ideas-route.test.js"
-      ],
-      "exception": {
-        "review": "PR 3 SWFL Keyword Planner UI (Ads -> Advisor -> KeywordPlannerCard): read-only GET /api/admin/ads/keyword-ideas triggered only on explicit form submit or Load next page click (zero mount fetch, preserving AdsPage.parity.test.jsx 8-call contract). Owner-only (adminAuthenticate + requireAdmin on admin-ads router).",
-        "reason": "Read-only SWFL Google Ads search volume and bid lookup triggered manually from the Ads Advisor screen; mutates nothing, sends nothing to customers, and spends $0. Intelligence Bar parity remains unsupported and unverified."
       }
     },
     {
@@ -13630,30 +13605,6 @@
       "status": "unmapped"
     },
     {
-      "id": "514abffa13e01e80f469305f",
-      "module": "FillOpenHoursPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/FillOpenHoursPanel.jsx",
-        "line": 42,
-        "handler": "FillOpenHoursPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/open-hours-fill",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "3imHAh1bUvXBpBq8rM1sQS6le4tAcef2BKwTbDdxMqE",
-      "evidence": [
-        "server/tests/open-hours-board.test.js",
-        "client/src/components/admin/FillOpenHoursPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Fill Open Hours board lazy-load read on /admin/dashboard (GET /admin/schedule/open-hours-fill, admin-only, no writes, no customer comms). Verified by server/tests/open-hours-board.test.js and client/src/components/admin/FillOpenHoursPanel.test.jsx.",
-        "reason": "Read-only admin UI schedule gap panel; Intelligence Bar already has schedule-gap reading tools and no mutation or customer send occurs here."
-      }
-    },
-    {
       "id": "514cd0a0fba93788a94cfcb3",
       "module": "shared admin",
       "ui": {
@@ -14870,30 +14821,6 @@
       "exception": {
         "review": "docs/design/admin-wiki-reader-ui-acceptance-2026-09-10.md#intelligence-bar-census",
         "reason": "The existing bearer-authenticated article GET moved from the inline reader into KnowledgeReader with the same articleId interpolation and response projection. Error and retry state introduce no write; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "581c2083f39f5150232c3bd0",
-      "module": "FillOpenHoursPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/FillOpenHoursPanel.jsx",
-        "line": 41,
-        "handler": "FillOpenHoursPanel"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/schedule/open-hours-fill/refresh",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "BBGXRLlS5Nk7d1Yrb3GlwVHfs_XlRmw5p0iHaKE6zZE",
-      "evidence": [
-        "server/tests/open-hours-board.test.js",
-        "client/src/components/admin/FillOpenHoursPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Fill Open Hours manual same-day refresh button (POST /admin/schedule/open-hours-fill/refresh, admin-only, read-only DB re-scan with zero mutations and zero customer comms). Verified by server/tests/open-hours-board.test.js and client/src/components/admin/FillOpenHoursPanel.test.jsx.",
-        "reason": "Same-day UI re-read after cancellations; performs zero database writes and zero customer communications."
       }
     },
     {
@@ -18688,7 +18615,7 @@
       },
       "baselineFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
       "status": "partially_verified",
-      "reviewedFingerprint": "cJ6Pi05hXDc6b7k_ySaS1cFlguDL-Gdgl-tEv8AgIns",
+      "reviewedFingerprint": "_j1vBnEipdEh1dU0C4-9POuVqUl7aWHuYawN57TNVGI",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -18704,6 +18631,10 @@
         {
           "scope": "other estimate programs, lifecycle and roles",
           "reason": "Multi-service, commercial, technician, send/follow-up and conversion workflows need their own implementation and outcome verification."
+        },
+        {
+          "scope": "replacing a lead's sent, viewed, declined or expired estimate",
+          "reason": "Editor only (PR #10888): the save asks staff first and names the old estimate. No Intelligence Bar tool passes replaceEstimateId, so its saves keep the refusal."
         }
       ],
       "review": "docs/intelligence-bar-estimate-workflows.md",
@@ -32468,7 +32399,7 @@
       "module": "ReferralsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/ReferralsPageV2.jsx",
-        "line": 742,
+        "line": 492,
         "handler": "ReferralsPageV2"
       },
       "operation": {
@@ -32477,7 +32408,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iCUf_3f7ZqUbV1Tx0EBS_0n6Ms7-YUK_5Oyc0YNESXM",
+      "reviewedFingerprint": "RLv3ErksZyQ4bJwiOL_6yq627Hl_msqE-625ebYXHA8",
       "evidence": [
         "server/tests/admin-referrals-promoters-paging.test.js",
         "client/src/pages/admin/ReferralsPageV2.loading.test.jsx"
@@ -36881,29 +36812,6 @@
       },
       "baselineFingerprint": "Dlft_5Wbo5lyDZ0iKu5V3dFZxazqVrp1iGjyXwVR5ig",
       "status": "unmapped"
-    },
-    {
-      "id": "dba10612d8d3f00486b24867",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 76,
-        "handler": "confirmHold"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/ads/campaigns/:param/hold",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "l9nGKy6ERlE1ibTAVjEpOqFdZHwCGerKyYQdPtqvG7E",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner sets \"keep ads on/off until <date>\" on one campaign via POST /admin/ads/campaigns/:id/hold after an in-page confirm step that states the Google Ads daily budget the hold sets. Admin only; server validates mode and date. No customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "dba4f7fcce369bdb8e2a4cd0",

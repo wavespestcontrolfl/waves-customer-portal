@@ -600,6 +600,12 @@ const LANE_TITLES = {
   plugging: 'Plugging',
   top_dressing: 'Top dressing',
   lawn_soil_test: 'Soil test',
+  area_addon_bed_pre_emergent: 'Bed pre-emergent',
+  area_addon_fire_ant_yard: 'Fire ant yard',
+  area_addon_hardscape_weed: 'Hard-surface weed',
+  area_addon_lawn_insect_preventive: 'Lawn insect preventive',
+  area_addon_lawn_insect_spot: 'Lawn insect spot',
+  area_addon_web_sweep: 'Web sweep',
 };
 
 // The work the sheet offers: never the inspection-only or deferred choices,

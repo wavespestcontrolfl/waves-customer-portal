@@ -294,6 +294,7 @@ describe("AdsRouteFillTab", () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText(/Held off until Dec 28/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to automatic" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Release hold" }));
     await waitFor(() => expect(screen.queryByText(/Held off until Dec 28/)).not.toBeInTheDocument());
   });
 

@@ -2,7 +2,7 @@
 import { ActionFeedback, Button } from "../../../components/ui";
 import { Empty, ErrorRow, ROW, Section, StatusTag, fc, words } from "./parts";
 
-function PayoutRow({ payout: p, approving, error, onApprove }) {
+function PayoutRow({ payout: p, rows, onApprove }) {
   return <div className={ROW}>
     <div className="flex items-center justify-between gap-3">
       <div className="min-w-0">
@@ -11,19 +11,17 @@ function PayoutRow({ payout: p, approving, error, onApprove }) {
         <div className={p.requires_1099 ? "text-warn-fg" : "text-ink-secondary"}>1099: {p.requires_1099 ? "Yes" : "--"}</div>
       </div>
       {p.status === "pending" && (
-        <Button className="shrink-0" onClick={() => onApprove(p)} disabled={approving}>{approving ? "Approving..." : "Approve"}</Button>
+        <Button className="shrink-0" onClick={() => onApprove(p)} loading={rows.busy === `${p.id}:approve`} disabled={rows.locked}>Approve</Button>
       )}
     </div>
-    {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
+    {rows.error?.id === p.id && <ActionFeedback error className="mt-2">{rows.error.message}</ActionFeedback>}
   </div>;
 }
 
-export function PayoutsTab({ payouts, failed, onRetry, approvingId, error, onApprove }) {
+export function PayoutsTab({ payouts, failed, onRetry, rows, onApprove }) {
   if (failed) return <ErrorRow what="payouts" onRetry={onRetry} />;
   return <Section title="Payouts">
     {!payouts.length && <Empty>No payout requests</Empty>}
-    {payouts.map((p) => (
-      <PayoutRow key={p.id} payout={p} approving={approvingId === p.id} error={error?.id === p.id ? error.message : null} onApprove={onApprove} />
-    ))}
+    {payouts.map((p) => <PayoutRow key={p.id} payout={p} rows={rows} onApprove={onApprove} />)}
   </Section>;
 }
