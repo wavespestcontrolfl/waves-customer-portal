@@ -213,6 +213,22 @@ export function reserviceCardView(card) {
 
 const textOf = (value) => (typeof value === 'string' ? value.trim() : '');
 
+// The re-service lead's rows and dated lines, for the live page and the PDF. No rows: the payload has no lead.
+export function reserviceLeadRows(report) {
+  const items = (Array.isArray(report?.items) ? report.items : [])
+    .map((item) => ({
+      label: textOf(item?.label),
+      words: textOf(item?.words),
+      line: textOf(item?.line),
+      why: textOf(item?.why?.text) ? { title: textOf(item.why.title), lines: textOf(item.why.text).split('\n').filter(Boolean) } : null,
+    }))
+    .filter((item) => item.label && item.line);
+  const steps = (Array.isArray(report?.expectationSteps) ? report.expectationSteps : [])
+    .map((step) => ({ when: textOf(step?.when), text: textOf(step?.text) }))
+    .filter((step) => step.when && step.text);
+  return { items, steps };
+}
+
 export function reserviceAsksView(report) {
   if (!report || typeof report !== 'object' || Number(report.version) !== 1) return null;
   const told = (Array.isArray(report.told) ? report.told : [])

@@ -1,0 +1,23 @@
+/* Live pest re-service report (ReserviceLead.jsx). Glass materials stay in glass-theme.css. */
+.reservice-lead-card > .reservice-row-label { margin: 0 0 8px; }
+.reservice-lead-words { margin: 0 0 8px; overflow-wrap: anywhere; }
+.service-report-v1 .reservice-lead-line { margin: 0; color: var(--text); }
+.service-report-v1 .reservice-lead-words + .reservice-lead-line { font-weight: 600; }
+.reservice-lead-why p + p { margin-top: 8px !important; }
+.reservice-lead-steps { display: grid; gap: 12px; margin: 0; font-size: 16px; line-height: 1.5; color: var(--text); }
+.reservice-lead-steps dt { font-weight: 600; }
+.reservice-lead-steps dd { margin: 0; }
+.reservice-lead-why { margin-top: 16px; }
+.reservice-lead-why h3 { margin: 0 0 4px; }
+.service-report-v1 .reservice-lead-why p,
+.service-report-v1 .reservice-lead-details .reservice-row p { margin: 0; color: var(--text); }
+.customer-report-template .reservice-lead-cta { margin-top: 16px; }
+.reservice-lead-ready { display: grid; gap: 8px; justify-items: start; }
+.reservice-lead-ready p { margin: 0; }
+.service-report-v1 .reservice-lead-meta { display: grid; gap: 4px; margin: 16px 0 0; color: var(--muted); }
+.reservice-lead-details > summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; list-style: none; }
+.reservice-lead-details > summary::-webkit-details-marker { display: none; }
+.reservice-lead-details > summary h2 { margin: 0; }
+.reservice-lead-details > summary::after { content: ""; flex: none; width: 10px; height: 10px; margin: 0 4px 4px 0; border: solid var(--text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.reservice-lead-details[open] > summary::after { margin-bottom: -4px; transform: rotate(-135deg); }
+.reservice-lead-details[open] > summary { margin-bottom: 12px; }

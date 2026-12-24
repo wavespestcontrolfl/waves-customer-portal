@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { WAVES_FL_LICENSE_LINE, WAVES_PRODUCTS_SAFETY_URL, WAVES_SUPPORT_PHONE_DISPLAY } from '../constants/business';
-import { cleanVisitSummary, printedVisitSummary, hidesTreatedAreas, reserviceCardView, reserviceAsksView } from './ReportViewPage';
+import { cleanVisitSummary, withoutFormNote, printedVisitSummary, hidesTreatedAreas, reserviceCardView, reserviceAsksView } from './ReportViewPage';
+import { reserviceLeadRows } from '../components/report/panels/reportPanelUtils';
 import { epaReg, isProductApplication, reportHasRodenticide } from '../lib/product-application';
 import { TERMITE_V2_DASHBOARD_FIELD_KEYS } from '../components/report/termiteV2/fieldKeys';
 import { COCKROACH_V2_DASHBOARD_FIELD_KEYS } from '../components/report/cockroachV2/fieldKeys';
@@ -406,6 +407,101 @@ function ReportFooterInteractiveLink({ reportUrl }) {
   );
 }
 
+const PRINT_LINE = { margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK };
+
+// The re-service lead in print: the same rows as the live page, then the dated lines. No button.
+function ReserviceLeadPrint({ items, steps, expectation }) {
+  return (
+    <>
+      {items.map((item, index) => (
+        <div className="doc-keep" key={`lead-${index}`}>
+          <SectionHeader>{item.label}</SectionHeader>
+          {item.words && <p style={{ ...PRINT_LINE, fontWeight: 600 }}>{item.words}</p>}
+          <p style={PRINT_LINE}>{item.line}</p>
+          {item.why && <InfoRow label={item.why.title}>{item.why.lines.join(' ')}</InfoRow>}
+        </div>
+      ))}
+      {(steps.length > 0 || expectation) && (
+        <div className="doc-keep">
+          <SectionHeader>What to expect</SectionHeader>
+          {steps.map((step) => <InfoRow key={step.when} label={step.when}>{step.text}</InfoRow>)}
+          {!steps.length && <p style={PRINT_LINE}>{expectation}</p>}
+        </div>
+      )}
+    </>
+  );
+}
+
+// Your re-service: the lead when the payload carries it (pest), otherwise the four cards (lawn).
+function ReserviceAsksPrint({ report, view }) {
+  const { items, steps } = reserviceLeadRows(report);
+  if (items.length) return <ReserviceLeadPrint items={items} steps={steps} expectation={view.expectation} />;
+  return <ReserviceCardsPrint view={view} />;
+}
+
+// With the lead in print, the record says each thing once: no generic re-service sentences or expectation lines, and
+// no whole-visit "No activity" row (older reports stored one) beside a pest we treated.
+function reserviceLeadPrintRules(data, reservice) {
+  const { items, steps } = reserviceLeadRows(data.reserviceAsksReport);
+  const shown = items.length > 0;
+  return {
+    callbackLines: shown ? [] : [reservice?.result, reservice?.expectation].filter((line) => typeof line === 'string' && line.trim()),
+    expectationLines: (!shown && data.pestReportV2?.expectations?.whatToExpect?.lines) || [],
+    findings: (Array.isArray(data.findings) ? data.findings : []).filter((finding) => !(steps.length && finding?.category === 'no_activity')),
+  };
+}
+
+function ReserviceCardsPrint({ view }) {
+  return (
+    <>
+      <div className="doc-keep">
+        <SectionHeader>{view.title}</SectionHeader>
+        {view.summary && (
+          <p style={PRINT_LINE}>{view.summary}</p>
+        )}
+      </div>
+      <div className="doc-keep">
+        <SectionHeader>1. What you told us</SectionHeader>
+        {view.told.map((row, index) => (row.words ? (
+          <InfoRow key={`told-${index}`} label={row.label}>{row.words}</InfoRow>
+        ) : (
+          // A message shown by its label only: the same label style as every other row, never body text.
+          <div key={`told-${index}`} className="field-info-row" style={{ display: 'flex', gap: 8, minWidth: 0 }}><Label>{row.label}</Label></div>
+        )))}
+      </div>
+      {view.did.length > 0 && (
+        <div className="doc-keep">
+          <SectionHeader>2. What we did for each</SectionHeader>
+          {view.did.map((row, index) => (
+            <InfoRow key={`did-${index}`} label={row.chip}>
+              {[row.subject, row.line].filter(Boolean).join(': ')}
+            </InfoRow>
+          ))}
+        </div>
+      )}
+      {view.products.length > 0 && (
+        <div className="doc-keep">
+          <SectionHeader>{`${view.did.length > 0 ? 3 : 2}. Products and how they help`}</SectionHeader>
+          {view.products.map((row, index) => (
+            <div key={`product-${index}`} style={{ margin: '3px 0' }}>
+              <InfoRow label={row.name}>{[row.where && `Where: ${row.where}`, row.how && `How it helps: ${row.how}`].filter(Boolean).join(' ') || null}</InfoRow>
+              {!row.where && !row.how && (
+                <p style={PRINT_LINE}>{row.name}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {view.expectation && (
+        <div className="doc-keep">
+          <SectionHeader>{`${[true, view.did.length > 0, view.products.length > 0].filter(Boolean).length + 1}. What to expect`}</SectionHeader>
+          <p style={PRINT_LINE}>{view.expectation}</p>
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function ServiceReportDocument({ data, token }) {
   // Remote images (the traced S3 snapshot, photos) can fail during the
   // headless capture. A heading with no image under it is a broken-looking
@@ -681,6 +777,7 @@ export default function ServiceReportDocument({ data, token }) {
   const reserviceNoApplication = Boolean(reservice && ['inspection_only', 'customer_declined'].includes(reservice.outcome));
   const reserviceIncomplete = Boolean(reservice && reservice.outcome === 'incomplete');
   const reserviceNotPerformed = reserviceNoApplication || reserviceIncomplete;
+  const leadRules = reserviceLeadPrintRules(data, reservice);
   const summaryParagraphs = [];
   if (cockroachV2) {
     summaryParagraphs.push(String(cockroachV2.status.label).replace(/\.$/, '') + '.');
@@ -704,7 +801,8 @@ export default function ServiceReportDocument({ data, token }) {
   const frozenVisitSummary = data.summarySource === 'lawn_visit_summary' && typeof data.summary === 'string' ? data.summary.trim() : '';
   const summaryBody = (termiteV2Summary || cockroachV2 || reserviceNoApplication) ? '' : (frozenVisitSummary || technicianSummary
     || reconciledResult || result?.body || printedVisitSummary(data) || data.dynamicContext?.aiSummary?.body || '');
-  if (summaryBody && !summaryParagraphs.includes(summaryBody)) summaryParagraphs.push(summaryBody);
+  const printedBody = withoutFormNote(summaryBody);
+  if (printedBody && !summaryParagraphs.includes(printedBody)) summaryParagraphs.push(printedBody);
   // The four-section report carries its own "What to expect": the separate
   // block below would print the same thing twice (as the live pest
   // dashboard already suppresses it).
@@ -719,7 +817,7 @@ export default function ServiceReportDocument({ data, token }) {
     const pestAttention = String(pestStatus?.key || '') === 'action';
     const snapshot = data.reportV2?.snapshot;
     const snapshotAttention = Boolean(snapshot?.watching?.length);
-    const lines = [reservice.result, reservice.expectation].filter((line) => typeof line === 'string' && line.trim());
+    const lines = leadRules.callbackLines;
     const fresh = lines.filter((line) => !summaryParagraphs.includes(line));
     if (reserviceNoApplication) {
       // No application happened: every other summary source — the cockroach/
@@ -976,7 +1074,7 @@ export default function ServiceReportDocument({ data, token }) {
   const issueRecorded = wholeVisitLine && ((Array.isArray(data.findings) ? data.findings : []).some((f) => f && f.category !== 'no_activity' && String(f.title || '').trim())
     || (Array.isArray(v2?.insights) ? v2.insights : []).some((i) => i && v2IssueStatus(i.status))
     || v2IssueStatus(v2?.snapshot?.status));
-  const recordFindings = (Array.isArray(data.findings) ? data.findings : [])
+  const recordFindings = leadRules.findings
     .filter((finding) => finding && String(finding.title || '').trim())
     .filter((finding) => !(issueRecorded && finding.category === 'no_activity'))
     .filter((finding) => String(finding.detail || '').trim() || String(finding.recommendation || '').trim());
@@ -1130,57 +1228,7 @@ export default function ServiceReportDocument({ data, token }) {
             scrubbed server-side; quote marks only for verbatim words) and the
             performed-visit summary. The web page's "Still seeing…" button has
             no print equivalent. */}
-        {/* Your re-service: the same four cards as the web page, in the
-            document's own style. The "Still seeing…" button has no print
-            equivalent, so the last card prints the expectation line only. */}
-        {reserviceAsks && (
-          <>
-            <div className="doc-keep">
-              <SectionHeader>{reserviceAsks.title}</SectionHeader>
-              {reserviceAsks.summary && (
-                <p style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{reserviceAsks.summary}</p>
-              )}
-            </div>
-            <div className="doc-keep">
-              <SectionHeader>1. What you told us</SectionHeader>
-              {reserviceAsks.told.map((row, index) => (row.words ? (
-                <InfoRow key={`told-${index}`} label={row.label}>{row.words}</InfoRow>
-              ) : (
-                // A message shown by its label only: the same label style as every other row, never body text.
-                <div key={`told-${index}`} className="field-info-row" style={{ display: 'flex', gap: 8, minWidth: 0 }}><Label>{row.label}</Label></div>
-              )))}
-            </div>
-            {reserviceAsks.did.length > 0 && (
-              <div className="doc-keep">
-                <SectionHeader>2. What we did for each</SectionHeader>
-                {reserviceAsks.did.map((row, index) => (
-                  <InfoRow key={`did-${index}`} label={row.chip}>
-                    {[row.subject, row.line].filter(Boolean).join(': ')}
-                  </InfoRow>
-                ))}
-              </div>
-            )}
-            {reserviceAsks.products.length > 0 && (
-              <div className="doc-keep">
-                <SectionHeader>{`${reserviceAsks.did.length > 0 ? 3 : 2}. Products and how they help`}</SectionHeader>
-                {reserviceAsks.products.map((row, index) => (
-                  <div key={`product-${index}`} style={{ margin: '3px 0' }}>
-                    <InfoRow label={row.name}>{[row.where && `Where: ${row.where}`, row.how && `How it helps: ${row.how}`].filter(Boolean).join(' ') || null}</InfoRow>
-                    {!row.where && !row.how && (
-                      <p style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{row.name}</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-            {reserviceAsks.expectation && (
-              <div className="doc-keep">
-                <SectionHeader>{`${[true, reserviceAsks.did.length > 0, reserviceAsks.products.length > 0].filter(Boolean).length + 1}. What to expect`}</SectionHeader>
-                <p style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{reserviceAsks.expectation}</p>
-              </div>
-            )}
-          </>
-        )}
+        {reserviceAsks && <ReserviceAsksPrint report={data.reserviceAsksReport} view={reserviceAsks} />}
         {reserviceCard?.showTold && (
           <div className="doc-keep">
             <SectionHeader>You told us</SectionHeader>
@@ -1241,10 +1289,10 @@ export default function ServiceReportDocument({ data, token }) {
             )}
           </div>
         )}
-        {pestV2?.expectations?.whatToExpect?.lines?.length > 0 && !summarySectionsShown && (
+        {leadRules.expectationLines.length > 0 && !summarySectionsShown && (
           <div className="doc-keep">
             <SectionHeader>What to expect</SectionHeader>
-            {pestV2.expectations.whatToExpect.lines.map((line) => (
+            {leadRules.expectationLines.map((line) => (
               <Bullet key={line}>{line}</Bullet>
             ))}
           </div>
