@@ -34,6 +34,13 @@ describe("remapRestoredActionLabels", () => {
     expect(remapRestoredActionLabels([old], offered)).toEqual({ labels: [], renames: {}, dropped: [old] });
   });
 
+  it("drops an old rebait tick on the trap check, so the tech confirms the peanut allergy question (owner 2026-12-24)", () => {
+    const old = "Re-bait and reset each sprung trap";
+    const check = protocols.rodent.visits.find((visit) => visit.visit === 4);
+    const offered = [check.primary, check.secondary].flatMap((text) => text.split("\n"));
+    expect(remapRestoredActionLabels([old], offered)).toEqual({ labels: [], renames: {}, dropped: [old] });
+  });
+
   it("names a current card line for every former line", () => {
     const stale = Object.entries(FORMER).filter(([, to]) => ![...cardLines].some((line) => line === to || line.startsWith(`${to} (`)));
     expect(stale).toEqual([]);

@@ -71,6 +71,15 @@ const GERMAN_ONLY_PACKAGE_KEYS = new Set(['cockroach_control', 'vehicle_german_r
 // a replacement can actually be booked once a child enters these states.
 const FOLLOWUP_CHILD_INACTIVE_STATUSES = ['cancelled', 'skipped', 'no_show'];
 
+// Services whose profile owes no follow-up until the technician's report says one is needed.
+// Sealing with traps left in: the final check comes about a week later (owner 2026-12-24).
+const SEALED_WITH_TRAPS_KEYS = new Set(['rodent_exclusion_only', 'rodent_trapping_exclusion']);
+const TECH_MARKED_FOLLOWUPS = [
+  { days: 14, marked: ({ findingsType, values }) => findingsType === 'palmetto_roach_knockdown' && String(values.followup_needed) === 'Yes' },
+  { days: 7, marked: ({ serviceKey, values }) => SEALED_WITH_TRAPS_KEYS.has(serviceKey)
+    && String(values.remaining_concerns).split(',').some((part) => part.trim() === 'Trapping still active') },
+];
+
 function parseJsonObjectSafe(value) {
   if (value == null) return {};
   if (typeof value === 'object') return value;
@@ -96,6 +105,8 @@ function parseJsonObjectSafe(value) {
  *    standing ALERT policy; the selected window drives the suggested date.
  *  - palmetto_roach_knockdown: profile policy is 'none', but a checklist
  *    "Yes" earns the suggestion (same 14-day default interval as German).
+ *  - sealing visits (exclusion only, trapping + exclusion): "Trapping still
+ *    active" earns the final check, 7 days out.
  */
 function typedFollowupVerdict({ scheduledService = {}, profile = {}, findingsType = null, values = {} } = {}) {
   // Lazy require: project-completion requires job-status, and job-status
@@ -138,14 +149,13 @@ function typedFollowupVerdict({ scheduledService = {}, profile = {}, findingsTyp
       }
     }
   }
-  if (findingsType === 'palmetto_roach_knockdown'
-    && String(vals.followup_needed) === 'Yes'
-    && !suggestion?.required) {
+  const techMarked = TECH_MARKED_FOLLOWUPS.find((rule) => rule.marked({ findingsType, serviceKey: profile?.serviceKey, values: vals }));
+  if (techMarked && !suggestion?.required) {
     suggestion = {
       ...projectFollowupSuggestion({
         scheduledService,
         project: {},
-        profile: { ...profile, followupPolicy: 'alert', defaultFollowupDays: profile?.defaultFollowupDays ?? 14 },
+        profile: { ...profile, followupPolicy: 'alert', defaultFollowupDays: profile?.defaultFollowupDays ?? techMarked.days },
       }),
       reason: 'tech_marked_needed',
     };

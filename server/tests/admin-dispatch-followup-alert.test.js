@@ -135,6 +135,20 @@ describe('typedFollowupVerdict — the shared override chain', () => {
     expect(window.suggestedDate).toBe('2026-08-20');
   });
 
+  test('sealing visits: traps left in earn the final check a week out; no traps, no follow-up', () => {
+    const verdict = (serviceKey, remaining) => typedFollowupVerdict({
+      scheduledService: VISIT, profile: { serviceKey, followupPolicy: 'none', defaultFollowupDays: null }, findingsType: 'rodent_exclusion',
+      values: remaining ? { remaining_concerns: remaining } : {},
+    });
+    for (const key of ['rodent_exclusion_only', 'rodent_trapping_exclusion']) {
+      expect(verdict(key, 'Area inaccessible, Trapping still active')).toMatchObject({ required: true, days: 7, reason: 'tech_marked_needed' });
+      expect(verdict(key, 'Area inaccessible').required).toBe(false);
+      expect(verdict(key).required).toBe(false);
+    }
+    // A trap check booked on its own stays billed separately: no included follow-up.
+    expect(verdict('rodent_trapping_followup', 'Trapping still active').required).toBe(false);
+  });
+
   test("palmetto knockdown: a checklist Yes earns the follow-up the none-policy profile withholds", () => {
     const profile = { serviceKey: 'palmetto_roach_knockdown', findingsType: 'palmetto_roach_knockdown', followupPolicy: 'none', defaultFollowupDays: null };
     const noAnswer = typedFollowupVerdict({
