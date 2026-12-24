@@ -19857,12 +19857,11 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const taurusNoteText = taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled,
     service,
-  });
-  const mixNoteText = pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults });
+  }), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -21310,7 +21309,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {[taurusNoteText, mixNoteText].filter(Boolean).map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
+              {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -23717,7 +23716,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {[taurusNoteText, mixNoteText].filter(Boolean).map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
+          {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
           {quickComplete ? (
             <div
               style={{
