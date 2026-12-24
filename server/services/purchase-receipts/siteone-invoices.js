@@ -18,6 +18,13 @@
  * pipeline extracts it (`uom`), or the description carries it ("UOM:EA").
  * A quantity of cases would reconcile just as well and still read as one
  * container per case, so a missing or other unit is held 'unverified' too.
+ * A day with several invoices comes as ONE billing email ("Your Invoices
+ * From SiteOne"), one PDF holding them all. The pipeline stores each invoice
+ * apart ({ invoices: [...] }), and each is read on its own here: the PDF must
+ * hold exactly the invoices the email lists, and each one's total must be the
+ * amount the email prints beside its number. A PDF that can't be told apart is
+ * 'unreadable' for every invoice in it. Combined emails from before
+ * COMBINED_SINCE are never read: they were counted by hand.
  * An invoice never read into lines within EXTRACTION_GRACE_MS gets one
  * 'unreadable' placeholder line. PURCHASE_RECEIPT_SINCE applies to the
  * invoice, not to each copy: the billing copy lands hours after the store's,
@@ -34,7 +41,11 @@ const { addETDays, etDateString, validCalendarDate } = require('../../utils/date
 const VENDOR = 'siteone';
 const STORE_DOMAIN = '@siteone.com';
 const BILLING_FROM = 'siteoneus@billtrust.com';
-const INVOICE_NUMBER_RE = /\b(\d{9}-\d{3})\b/;
+const INVOICE_NUMBER_RE = /\b\d{9}-\d{3}\b/g;
+const EMAIL_AMOUNT_RE = /\$\s*(-?[\d,]+\.\d{2})\b/;
+// Combined billing emails count from here on; the earlier ones are in the physical counts.
+const COMBINED_SINCE = new Date('2026-12-24T12:00:00Z');
+const ITEM_NUMBER_MAX = 50;
 const MONEY_TOLERANCE = 0.02;
 const EXTRACTION_GRACE_MS = 2 * 60 * 60 * 1000;
 const EMAIL_COLUMNS = ['id', 'gmail_id', 'from_address', 'subject', 'body_text', 'body_html', 'received_at', 'authentication_results'];
@@ -43,7 +54,7 @@ function isSiteOneInvoiceEmail(email) {
   const from = String(email?.from_address || '').trim().toLowerCase();
   const subject = String(email?.subject || '');
   return (from.endsWith(STORE_DOMAIN) && /^siteone confirmation\s*:\s*invoice\s*#/i.test(subject))
-    || (from === BILLING_FROM && /your invoice from siteone/i.test(subject));
+    || (from === BILLING_FROM && /your invoices? from siteone/i.test(subject));
 }
 
 // Literal sender predicate matching emails_siteone_received_at_idx so Postgres
@@ -57,7 +68,9 @@ function findSiteOneInvoiceEmails(floor, conn = db) {
     .whereRaw(SITEONE_SENDER_SQL)
     .where((either) => either
       .where((store) => store.whereRaw("LOWER(from_address) LIKE '%@siteone.com'").whereRaw('subject ILIKE ?', ['SiteOne Confirmation%Invoice%']))
-      .orWhere((billing) => billing.whereRaw("LOWER(from_address) = 'siteoneus@billtrust.com'").whereRaw('subject ILIKE ?', ['%Your Invoice From SiteOne%'])))
+      .orWhere((billing) => billing.whereRaw("LOWER(from_address) = 'siteoneus@billtrust.com'").where((subject) => subject
+        .whereRaw('subject ILIKE ?', ['%Your Invoice From SiteOne%'])
+        .orWhere((combined) => combined.whereRaw('subject ILIKE ?', ['%Your Invoices From SiteOne%']).where('received_at', '>=', COMBINED_SINCE)))))
     .where('received_at', '>=', floor)
     .whereRaw("COALESCE(auto_action, '') NOT IN ('backfill_skipped', 'stale_email_skipped')")
     .orderBy('received_at', 'asc');
@@ -74,18 +87,31 @@ async function copyReceivedBefore(number, since, conn = db) {
       .where((store) => store.whereRaw("LOWER(from_address) LIKE '%@siteone.com'").whereRaw('subject LIKE ?', [`%${number}%`]))
       .orWhere((billing) => billing.whereRaw("LOWER(from_address) = 'siteoneus@billtrust.com'")
         .where((body) => body.whereRaw('body_html LIKE ?', [`%${number}%`]).orWhereRaw('body_text LIKE ?', [`%${number}%`]))));
-  return candidates.some((email) => isSiteOneInvoiceEmail(email) && emailInvoiceNumber(email) === number
+  return candidates.some((email) => isSiteOneInvoiceEmail(email) && emailInvoices(email).some((named) => named.number === number)
     && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
 }
 
-// The invoice number the email itself names: the store email's subject, or
-// the billing email's body (an HTML table cell).
-function emailInvoiceNumber(email) {
+// The invoices the email itself names, each once, in its order: the store
+// email's subject, or the billing email's body (a table of invoice number, PO
+// and amount). amount: the dollars printed in that invoice's row, or null.
+function emailInvoices(email) {
   const fromSubject = String(email.subject || '').match(/invoice\s*#\s*(\d{9}-\d{3})/i);
-  if (fromSubject) return fromSubject[1];
-  const body = `${email.body_text || ''} ${String(email.body_html || '').replace(/<[^>]+>/g, ' ')}`;
-  return (body.match(INVOICE_NUMBER_RE) || [])[1] || null;
+  if (fromSubject) return [{ number: fromSubject[1], amount: null }];
+  const amounts = new Map();
+  for (const source of [email.body_text, String(email.body_html || '').replace(/<[^>]+>/g, ' ')]) {
+    const body = String(source || '');
+    const found = [...body.matchAll(INVOICE_NUMBER_RE)];
+    found.forEach((match, index) => {
+      const row = body.slice(match.index + match[0].length, found[index + 1]?.index);
+      const printed = row.match(EMAIL_AMOUNT_RE);
+      amounts.set(match[0], amounts.get(match[0]) ?? (printed ? Number(printed[1].replace(/,/g, '')) : null));
+    });
+  }
+  return [...amounts].map(([number, amount]) => ({ number, amount }));
 }
+
+// One PDF holding several invoices.
+const isCombinedInvoiceEmail = (email) => isSiteOneInvoiceEmail(email) && emailInvoices(email).length > 1;
 
 const moneyClose = (a, b) => Math.abs(Number(a) - Number(b)) <= MONEY_TOLERANCE;
 
@@ -112,6 +138,20 @@ function verificationProblem(extracted, invoiceNumber) {
   return null;
 }
 
+// One invoice's own data in a stored extraction, or null when the PDF holds
+// several and this one isn't there exactly once.
+function invoiceData(stored, number) {
+  if (!Array.isArray(stored?.invoices)) return stored || null;
+  const own = stored.invoices.filter((invoice) => invoice?.invoice_number === number);
+  return own.length === 1 ? own[0] : null;
+}
+
+// A combined PDF was told apart: exactly the invoices the email lists.
+function splitMatchesEmail(stored, named) {
+  return Array.isArray(stored.invoices) && stored.invoices.length === named.length
+    && named.every(({ number }) => invoiceData(stored, number));
+}
+
 async function invoiceExtraction(emailId, conn) {
   const attachment = await conn('email_attachments').where({ email_id: emailId, is_invoice: true })
     .whereNotNull('extracted_data').first('extracted_data');
@@ -126,7 +166,8 @@ async function invoiceExtraction(emailId, conn) {
 
 /**
  * @returns {Promise<null | {pending: true} | {number, problem, lines, taxed?, purchaseOrder?, branchName?, branchNumber?, purchasedOn?}>}
- *   null: the email names no invoice number (nothing to key it by).
+ *   number (parameter): which of the email's invoices to read; the first when absent.
+ *   null: the email names no such invoice (nothing to key it by).
  *   pending: not read into lines yet, still inside the grace window.
  *   problem: null (use the lines), 'unreadable' (never read, or read with
  *   no usable lines or a quantity that isn't a number), or the failed check.
@@ -135,26 +176,30 @@ async function invoiceExtraction(emailId, conn) {
  *   branchNumber: the SiteOne branch/store number printed on the invoice, or null.
  *   purchasedOn: the day printed on the invoice (YYYY-MM-DD), or null.
  *   taxed: the invoice prints a sales tax. Without one, its unit prices may include it.
- *   lines: [{ title, quantity, lineNo, uom, unitPrice, amount }] — unitPrice and amount (the line's own total) are
+ *   lines: [{ title, quantity, lineNo, uom, itemNumber, unitPrice, amount }] — unitPrice and amount (the line's own total) are
  *   before tax, or null; lineNo is the invoice line's
  *   own position, so both copies of an invoice key the same line the same
- *   way; uom is the line's unit of measure, upper-cased, or null.
+ *   way; uom is the line's unit of measure, upper-cased, or null;
+ *   itemNumber is SiteOne's item number as printed, or null.
  */
-async function readSiteOneInvoice(email, now = Date.now(), conn = db) {
-  const number = emailInvoiceNumber(email);
-  if (!number) return null;
-  const extracted = await invoiceExtraction(email.id, conn);
-  if (!extracted) {
+async function readSiteOneInvoice(email, now = Date.now(), conn = db, wanted = null) {
+  const named = emailInvoices(email);
+  const own = wanted ? named.find((invoice) => invoice.number === wanted) : named[0];
+  if (!own) return null;
+  const { number } = own;
+  const stored = await invoiceExtraction(email.id, conn);
+  if (!stored) {
     return now - new Date(email.received_at).getTime() < EXTRACTION_GRACE_MS ? { pending: true } : { number, problem: 'unreadable', lines: [] };
   }
-  const items = extracted.line_items;
+  const extracted = named.length === 1 || splitMatchesEmail(stored, named) ? invoiceData(stored, number) : null;
+  const items = extracted?.line_items;
   // A blank or null quantity would read as 0 and look like a backordered line.
   if (!Array.isArray(items) || !items.length || !items.every((line) => realNumber(line?.quantity) != null)) {
     return { number, problem: 'unreadable', lines: [] };
   }
-  const problem = verificationProblem(extracted, number);
+  const problem = verificationProblem(extracted, number) || emailAmountProblem(named, own, extracted);
   const lines = items.map((line, index) => ({
-    title: String(line.description || ''), quantity: Number(line.quantity), lineNo: index + 1, uom: lineUom(line),
+    title: String(line.description || ''), quantity: Number(line.quantity), lineNo: index + 1, uom: lineUom(line), itemNumber: lineItemNumber(line),
     unitPrice: realNumber(line.unit_price), amount: realNumber(line.total),
   }));
   return {
@@ -176,7 +221,7 @@ async function readSiteOneInvoice(email, now = Date.now(), conn = db) {
 async function queuedLineAttribution(line, conn = db) {
   const empty = { purchaseOrder: null, branchName: null, branchNumber: null, purchasedOn: null };
   const email = line && line.email_id ? await conn('emails').where({ id: line.email_id }).first() : null;
-  const invoice = email ? await readSiteOneInvoice(email, Date.now(), conn) : null;
+  const invoice = email ? await readSiteOneInvoice(email, Date.now(), conn, line.order_number) : null;
   if (!invoice || invoice.pending || invoice.problem || invoice.number !== line.order_number) return empty;
   const same = invoice.lines.find((l) => l.lineNo === Number(line.line_no));
   if (!same || same.title !== String(line.raw_title || '') || same.quantity !== Number(line.quantity)) return empty;
@@ -226,6 +271,18 @@ function extractedBranchNumber(extracted) {
 }
 
 
+// When several invoices share the PDF, each total must also be the amount the email prints beside its number.
+function emailAmountProblem(named, own, extracted) {
+  if (named.length === 1) return null;
+  return own.amount != null && moneyClose(own.amount, extracted.total) ? null : 'email_amount';
+}
+
+// SiteOne's item number as printed ("M326", "82100005"), or null.
+function lineItemNumber(line) {
+  const printed = ['string', 'number'].includes(typeof line.item_number) ? String(line.item_number).trim() : '';
+  return /\d/.test(printed) && printed.length <= ITEM_NUMBER_MAX ? printed : null;
+}
+
 // The extracted unit of measure, else the "UOM:EA" a description carries.
 function lineUom(line) {
   const uom = line.uom || (String(line.description || '').match(/\buom:\s*([a-z]+)/i) || [])[1];
@@ -233,6 +290,7 @@ function lineUom(line) {
 }
 
 module.exports = {
-  VENDOR, isSiteOneInvoiceEmail, findSiteOneInvoiceEmails, copyReceivedBefore, readSiteOneInvoice, verificationProblem, emailInvoiceNumber,
+  VENDOR, isSiteOneInvoiceEmail, findSiteOneInvoiceEmails, copyReceivedBefore, readSiteOneInvoice, verificationProblem, emailInvoices,
+  isCombinedInvoiceEmail, invoiceData,
   queuedLineAttribution,
 };

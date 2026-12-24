@@ -247,8 +247,9 @@ async function siteOneLines(since) {
       failures.push({ emailId: email.id, subject: email.subject, message: err.message });
       continue;
     }
-    if (!found) continue;
-    for (const line of found.lines) lines.push({ vendor: 'siteone', email, orderNumber: found.invoice.number, shipmentKey: found.invoice.number, ...line });
+    for (const { invoice, lines: own } of found) {
+      lines.push(...own.map((line) => ({ vendor: 'siteone', email, orderNumber: invoice.number, shipmentKey: invoice.number, ...line })));
+    }
   }
   return { lines, failures };
 }

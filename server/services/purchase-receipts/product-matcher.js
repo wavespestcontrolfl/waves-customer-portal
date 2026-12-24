@@ -133,4 +133,27 @@ async function matchTitleToProduct(title, conn = db) {
   return matchTitleInCatalog(title, await loadMatchCatalog(conn));
 }
 
-module.exports = { matchTitleToProduct, matchTitleInCatalog, loadMatchCatalog, loadActiveAliasRows, activeProductsForAlias, normalizeForMatch, containsWholeWords, VARIANT_WORDS, variantWordsMissingFromName };
+// The product SiteOne's own item number names, for an invoice line whose title
+// names none ("Victor M9 Professional Rat Trap Each" is our "Victor Expanded
+// Trigger Rat Snap Trap", item M326): the one active product whose approved
+// SiteOne price row carries that number. A number saved under two products, or
+// under a product whose first name word the title lacks (a number saved on the
+// wrong row), names nothing.
+async function matchSiteOneItemNumber({ title, itemNumber }, conn = db) {
+  if (!itemNumber) return null;
+  const rows = await conn('vendor_pricing as vp')
+    .join('vendors as v', 'v.id', 'vp.vendor_id')
+    .join('products_catalog as pc', 'pc.id', 'vp.product_id')
+    .whereRaw("LOWER(TRIM(v.name)) = 'siteone'")
+    .whereRaw('UPPER(TRIM(vp.vendor_sku)) = ?', [String(itemNumber).trim().toUpperCase()])
+    .where({ 'vp.is_active': true, 'pc.active': true })
+    .whereIn('vp.approval_status', ['approved', 'auto_approved'])
+    .select('pc.*');
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  if (byId.size !== 1) return null;
+  const [product] = byId.values();
+  const [firstWord] = normalizeForMatch(product.name).split(' ');
+  return containsWholeWords(normalizeForMatch(title), firstWord) ? product : null;
+}
+
+module.exports = { matchSiteOneItemNumber, matchTitleToProduct, matchTitleInCatalog, loadMatchCatalog, loadActiveAliasRows, activeProductsForAlias, normalizeForMatch, containsWholeWords, VARIANT_WORDS, variantWordsMissingFromName };

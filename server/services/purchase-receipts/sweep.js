@@ -375,13 +375,23 @@ function amazonLine(item, orderNumber) {
   return { item, holdAs: orderNumber ? undefined : 'no_order_number' };
 }
 
-// The lines one SiteOne invoice email records, or null for none this pass:
-// not an invoice we can key, still being read, already in the physical count
-// (another copy came before the cutoff), or the other copy of an invoice
-// already recorded.
+// The invoices one SiteOne email records this pass, each with its lines: one,
+// or every invoice of a combined billing email.
 async function siteOneInvoiceLines(email, { now, since }) {
-  if (!siteOne.isSiteOneInvoiceEmail(email) || !authenticated(email)) return null;
-  const invoice = await siteOne.readSiteOneInvoice(email, now);
+  if (!siteOne.isSiteOneInvoiceEmail(email) || !authenticated(email)) return [];
+  const found = [];
+  for (const { number } of siteOne.emailInvoices(email)) {
+    const invoice = await oneInvoiceLines(email, number, { now, since });
+    if (invoice) found.push(invoice);
+  }
+  return found;
+}
+
+// One invoice's lines, or null for none this pass: still being read, already
+// in the physical count (another copy came before the cutoff), or the other
+// copy of an invoice already recorded.
+async function oneInvoiceLines(email, number, { now, since }) {
+  const invoice = await siteOne.readSiteOneInvoice(email, now, undefined, number);
   if (!invoice || invoice.pending) return null;
   if (await siteOne.copyReceivedBefore(invoice.number, since)) return null;
   // The store and billing emails carry the same invoice: the first handled
@@ -396,8 +406,8 @@ async function siteOneInvoiceLines(email, { now, since }) {
   // A zero line (backordered, nothing shipped) has nothing to record — on an
   // invoice that reconciles. On one that doesn't, a 0 may be the misread, so
   // every line is recorded and a stocked one still gets its bell.
-  const lines = invoice.lines.filter((line) => invoice.problem || line.quantity !== 0).map(({ title, quantity, lineNo, uom }) => ({
-    item: { title, quantity },
+  const lines = invoice.lines.filter((line) => invoice.problem || line.quantity !== 0).map(({ title, quantity, lineNo, uom, itemNumber }) => ({
+    item: { title, quantity, ...(itemNumber ? { itemNumber } : {}) },
     lineNo,
     holdAs: siteOneHold(invoice.problem, quantity, uom, title),
     purchaseOrder: invoice.purchaseOrder,
@@ -443,14 +453,17 @@ async function processSiteOneInvoices({ floor, since, now, notifyAdmin, totals }
     }
     // Read without throwing (even to "pending" or "another copy owns it"): an earlier failed read of this email is over.
     totals.settledLines.push({ key: emailKey(siteOne.VENDOR, email.id), emailId: email.id });
-    if (!found) continue;
-    const receipt = { vendor: siteOne.VENDOR, noun: 'SiteOne invoice', label: `SiteOne invoice ${found.invoice.number}` };
-    const summary = emptySummary();
-    for (const line of found.lines) {
-      await recordLineOutcome({ ...line, receipt, email, orderNumber: found.invoice.number, shipmentKey: found.invoice.number, notifyAdmin, summary });
-    }
-    for (const [bucket, rows] of Object.entries(summary)) totals[bucket].push(...rows.map((row) => ({ ...row, emailId: email.id })));
+    for (const invoice of found) await recordInvoice(email, invoice, { notifyAdmin, totals });
   }
+}
+
+async function recordInvoice(email, { invoice, lines }, { notifyAdmin, totals }) {
+  const receipt = { vendor: siteOne.VENDOR, noun: 'SiteOne invoice', label: `SiteOne invoice ${invoice.number}` };
+  const summary = emptySummary();
+  for (const line of lines) {
+    await recordLineOutcome({ ...line, receipt, email, orderNumber: invoice.number, shipmentKey: invoice.number, notifyAdmin, summary });
+  }
+  for (const [bucket, rows] of Object.entries(summary)) totals[bucket].push(...rows.map((row) => ({ ...row, emailId: email.id })));
 }
 
 // The emitter clears its own rows (docs/admin-notifications.md): the logged

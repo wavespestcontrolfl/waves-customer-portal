@@ -41,6 +41,13 @@
  * size that disagrees with the container is 'size_mismatch' — held for a
  * person (sweep.js rings a bell), never a guessed amount.
  *
+ * A SiteOne line whose title names no product is matched by the item number
+ * its invoice prints (product-matcher.js matchSiteOneItemNumber). Its size
+ * must still agree with the catalog; a product counted in pieces takes one
+ * piece per unit invoiced, only when the container is one piece or the title
+ * says "each" (countPerItem). A size that doesn't check out is held for a
+ * person, never handed to the inventory agent, which reads titles alone.
+ *
  * Idempotency: purchase_receipt_lines is UNIQUE (vendor, order_number,
  * shipment_key, line_no) — shipment_key because one order can arrive as
  * several Delivered emails with the same Order #. Every line runs in ONE
@@ -84,9 +91,9 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { gateEnvValue } = require('../../config/feature-gates');
-const { matchTitleToProduct, matchTitleInCatalog } = require('./product-matcher');
-const { parsePackSize } = require('../product-costing');
-const { convertInventoryQuantity } = require('../inventory-units');
+const { matchTitleToProduct, matchTitleInCatalog, matchSiteOneItemNumber } = require('./product-matcher');
+const { parsePackSize, parsePackCount } = require('../product-costing');
+const { convertInventoryQuantity, normalizeInventoryUnit } = require('../inventory-units');
 const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { adjustStock } = require('../inventory-operations');
 const { closeRequestCoveredByLine } = require('./siteone-request-close');
@@ -274,14 +281,40 @@ function amountPerItem(title, container, aliasMatch) {
   return multipack && sizesAgree(size * count, container.amount) ? container.amount : null;
 }
 
+// How many pieces one invoiced unit of a counted product is: 1, or null when
+// the title could mean a pack (any number of its own, or pack wording).
+function countPerItem(title, product) {
+  if (normalizeInventoryUnit(product.inventory_unit) !== 'each') return null;
+  if (PACK_CLAIM_RE.test(title) || PLURAL_CONTAINER_RE.test(title) || /(?<![a-z\d])\d/i.test(title)) return null;
+  const onePiece = parsePackCount(product.container_size)?.count === 1;
+  return onePiece || /\beach\b/i.test(title) ? 1 : null;
+}
+
+async function matchItem(item, conn, catalog) {
+  const byTitle = catalog ? matchTitleInCatalog(item.title, catalog) : await matchTitleToProduct(item.title, conn);
+  if (byTitle.matched || byTitle.reason !== 'unmatched' || !item.itemNumber) return byTitle;
+  const product = await matchSiteOneItemNumber(item, conn);
+  return product ? { matched: true, product, matchType: 'item_number' } : byTitle;
+}
+
+// A line only its item number could match (matchItem), sized.
+function classifyByItemNumber(item, product) {
+  const title = String(item.title);
+  const container = parsePackSize(product.container_size);
+  const perItem = container ? amountPerItem(title, container, false) : countPerItem(title, product);
+  if (perItem == null) return { status: 'size_mismatch', productId: product.id, product, byItemNumber: true };
+  return { status: 'logged', productId: product.id, product, receivedQty: round4(item.quantity * perItem), receivedUnit: container ? container.unit : 'each' };
+}
+
 // Pure classification (match + sizing, no writes). Exported for unit tests.
 // `catalog` (optional, a loadMatchCatalog snapshot): match against it
 // instead of reading the database — the read-only replay passes the catalog
 // plus the changes it has proposed so far.
 async function classifyItem(item, conn = db, catalog = null) {
-  const match = catalog ? matchTitleInCatalog(item.title, catalog) : await matchTitleToProduct(item.title, conn);
+  const match = await matchItem(item, conn, catalog);
   if (!match.matched) return { status: 'unmatched', productId: null };
   const { product } = match;
+  if (match.matchType === 'item_number') return classifyByItemNumber(item, product);
   const container = parsePackSize(product.container_size);
   if (!container) return { status: 'needs_size', productId: product.id, product };
   const perItem = amountPerItem(String(item.title), container, match.matchType === 'alias');
@@ -358,7 +391,7 @@ async function classifyUnderLock(item, trx) {
 //   - otherwise the classification itself.
 function lineDisposition(found, { forcedStatus, holdAs } = {}, { agentOn = false } = {}) {
   if (holdAs && found.productId) return { status: holdAs, productId: found.productId, product: found.product };
-  if (!forcedStatus && !holdAs && AGENT_HANDOFF_STATUSES.includes(found.status) && agentOn) {
+  if (!forcedStatus && !holdAs && !found.byItemNumber && AGENT_HANDOFF_STATUSES.includes(found.status) && agentOn) {
     return { status: 'agent_pending', productId: found.productId, product: found.product, handoffFrom: found.status };
   }
   if (holdAs && !forcedStatus && found.status === 'unmatched') return { ...found, unmatchedHold: holdAs };

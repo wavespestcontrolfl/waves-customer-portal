@@ -37,6 +37,7 @@ const { baseQuantityUnit, convertInventoryQuantity, isValidRateUnit, normalizeIn
 const inventoryOperations = require('../inventory-operations');
 const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { REQUEST_HELD } = require('./siteone-request-close');
+const { invoiceData } = require('./siteone-invoices');
 const {
   classifyItem, logQueuedLine, findPossibleDuplicateMovement, lockShipment, shipmentHandedOff, SOURCES,
   TITLE_SIZE_RE, sizeClaimMatches, sizeUnit, parseSizeNumber, sizesAgree, round4,
@@ -1036,7 +1037,8 @@ async function siteOneLineFields(conn, line) {
     .whereNotNull('extracted_data').first('extracted_data');
   const data = attachment?.extracted_data;
   const parsed = typeof data === 'string' ? safeParseJson(data) : data;
-  const item = Array.isArray(parsed?.line_items) ? parsed.line_items[line.line_no - 1] : null;
+  const items = invoiceData(parsed, line.order_number)?.line_items;
+  const item = Array.isArray(items) ? items[line.line_no - 1] : null;
   if (!item) return null;
   return { unitPrice: item.unit_price ?? null, total: item.total ?? null, uom: item.uom || null };
 }
