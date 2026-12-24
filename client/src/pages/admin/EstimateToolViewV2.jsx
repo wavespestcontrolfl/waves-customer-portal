@@ -1137,6 +1137,15 @@ const DEAD_ANIMAL_ACCESS_OPTIONS = [
   { value: "in_wall", label: "Inside a wall or ceiling (needs an opening) - custom quote" },
 ];
 const DEAD_ANIMAL_ACCESS_VALUES = DEAD_ANIMAL_ACCESS_OPTIONS.map((o) => o.value).filter(Boolean);
+const deadAnimalOptions = ({ deadAnimalAccess, deadAnimalSanitation }) => ({
+  deadAnimalAccess: DEAD_ANIMAL_ACCESS_VALUES.includes(deadAnimalAccess) ? deadAnimalAccess : "",
+  ...(deadAnimalSanitation ? { deadAnimalSanitation: "light" } : {}),
+});
+function deadAnimalNote({ deadAnimalAccess, deadAnimalSanitation }) {
+  if (!deadAnimalAccess) return "Pick the access. With no access chosen this line is a custom quote.";
+  if (deadAnimalAccess === "in_wall") return "Custom quote: the price is set after we look at the opening.";
+  return deadAnimalSanitation ? "One fixed price for both. For a larger area, untick this and use Rodent Sanitation." : "Fixed price.";
+}
 // The three rodent-guarantee eligibility confirmations (sanitation is not required, owner 2026-11-23). They are per-job
 // affirmations (work actually completed for THIS property), so they must reset
 // on a fresh estimate / customer-or-address change / when the guarantee toggle
@@ -2161,6 +2170,7 @@ const DRAFT_ENUM_ALLOWLIST = {
   germanRoachSeverity: new Set(["light", "moderate", "heavy"]),
   roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
   termitePlan: new Set(["quarterly", "annual_monitoring"]),
+  deadAnimalSanitation: new Set([true]),
 };
 
 function hydratedDraftServicePrefillFields(d) {
@@ -2734,8 +2744,7 @@ function EstimateToolViewV2({
     sanitationAccess: "normal",
     // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
-    deadAnimalAccess: "",
-    deadAnimalSanitation: false,
+    deadAnimalAccess: "", deadAnimalSanitation: false,
     bedbugRooms: "1",
     bedbugMethod: "CHEMICAL",
     bedbugSeverity: "light",
@@ -5623,8 +5632,7 @@ function EstimateToolViewV2({
         sanitationAccess: form.sanitationAccess || "normal",
         // Only when the service is ticked: with it off the request is byte-for-byte what it was before.
         ...(form.svcRodentDeadAnimal
-          ? { deadAnimalAccess: DEAD_ANIMAL_ACCESS_VALUES.includes(form.deadAnimalAccess) ? form.deadAnimalAccess : "",
-            ...(form.deadAnimalSanitation ? { deadAnimalSanitation: "light" } : {}) }
+          ? deadAnimalOptions(form)
           : {}),
         roachType: form.roachType || "REGULAR",
         standaloneRoachTreatment: !!form.svcRoach && form.roachType === "REGULAR",
@@ -9201,11 +9209,7 @@ function EstimateToolViewV2({
                       </Field>
                       <CheckboxV2 k="deadAnimalSanitation" label="Add light sanitation (up to 300 sq ft)" />
                       <div className="text-14 text-zinc-600" data-testid="dead-animal-note">
-                        {form.deadAnimalAccess === "in_wall"
-                          ? "Custom quote: the price is set after we look at the opening."
-                          : form.deadAnimalAccess
-                            ? form.deadAnimalSanitation ? "One fixed price for both. For a larger area, untick this and use Rodent Sanitation." : "Fixed price."
-                            : "Pick the access. With no access chosen this line is a custom quote."}
+                        {deadAnimalNote(form)}
                       </div>
                     </div>
                   )}

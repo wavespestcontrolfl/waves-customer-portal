@@ -94,6 +94,11 @@ function applyServiceSubtypes(key, val, flags) {
     flags.otLawnType = 'PEST';
     return;
   }
+  // The cleanup sold with a dead rodent removal: lose it and a regenerated draft drops the sanitation price.
+  if (key === 'rodentdeadanimalsanitation' || val?.sanitation === 'light') {
+    flags.deadAnimalSanitation = true;
+    return;
+  }
   if (!val || typeof val !== 'object') return;
   if (key === 'onetimelawn') {
     const mapped = ONE_TIME_LAWN_TYPE_MAP[canonicalKey(val.treatmentType || val.type)];

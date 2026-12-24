@@ -3603,14 +3603,9 @@ function generateEstimate(rawInput, opts) {
     if (deadAnimalInput !== true && Object.prototype.toString.call(deadAnimalInput) !== '[object Object]') {
       throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
     }
-    // One cleanup, one charge: the combined service already holds the light sanitation.
-    if (deadAnimalInput.sanitation && services.sanitation) {
-      throw buildPricingError('Dead Rodent Removal & Sanitation already includes light sanitation. For a larger area, take it off the removal and price Rodent Sanitation on its own.', { field: 'deadAnimalRemoval.sanitation' });
-    }
     if (!useCommercialManualQuote(deadAnimalInput, 'pest_control')) {
       const result = priceDeadAnimalRemoval({
-        tier: deadAnimalInput === true ? undefined : deadAnimalInput.tier,
-        sanitation: deadAnimalInput.sanitation,
+        tier: deadAnimalInput === true ? undefined : deadAnimalInput.tier, sanitation: deadAnimalInput.sanitation, separateSanitation: services.sanitation,
       });
       (result.manualReviewReasons || []).forEach(addManualReviewReason);
       lineItems.push(result);

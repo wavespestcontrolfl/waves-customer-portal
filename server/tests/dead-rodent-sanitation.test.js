@@ -7,7 +7,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { RODENT } = require('../services/pricing-engine/constants');
-const { generateEstimate, priceDeadAnimalRemoval } = require('../services/pricing-engine');
+const { generateEstimate, priceDeadAnimalRemoval, priceSanitation } = require('../services/pricing-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
 const estimatePublic = require('../routes/estimate-public');
@@ -50,6 +50,26 @@ describe('price', () => {
       RODENT.deadAnimalRemoval.reachable.alone = removal;
       Object.assign(RODENT.sanitation.light, light);
     }
+  });
+
+  test('the price covers the 300 sq ft the copy promises, even if the light tier is set to include less', () => {
+    const saved = RODENT.sanitation.light.includedSqFt;
+    try {
+      RODENT.sanitation.light.includedSqFt = 200;
+      expect(priceDeadAnimalRemoval({ tier: 'reachable', sanitation: 'light' }).price).toBe(199 + priceSanitation({ tier: 'light', affectedSqFt: 300 }).price);
+      expect(priceSanitation({ tier: 'light', affectedSqFt: 300 }).price).toBeGreaterThan(395);
+    } finally {
+      RODENT.sanitation.light.includedSqFt = saved;
+    }
+  });
+
+  test('a draft without saved form inputs reopens with the cleanup still ticked, and only then', () => {
+    const { draftRequestedServicesFromEstimate } = require('../services/estimate-draft-requested-services');
+    const reopened = (input) => draftRequestedServicesFromEstimate({}, input);
+    const both = { svcRodentDeadAnimal: true, deadAnimalSanitation: true };
+    expect(reopened({ engineInputs: { services: { deadAnimalRemoval: { tier: 'attic', sanitation: 'light' } } } })).toEqual(both);
+    expect(reopened({ engineResult: { lineItems: [{ service: KEY }] } })).toEqual(both);
+    expect(reopened({ engineInputs: { services: { deadAnimalRemoval: { tier: 'attic' } } } })).toEqual({ svcRodentDeadAnimal: true });
   });
 
   test.each(['in_wall', undefined])('access %p is a custom quote under the combined name', (tier) => {
@@ -122,6 +142,7 @@ describe('the sold line stays this service', () => {
         oneTimeBreakdown: items, quoteRequiredItems: items.quoteRequiredItems, services: [{ oneTimeContribution: { items: items.items } }],
       });
       expect(JSON.stringify(bundle)).not.toMatch(/deadAnimalTier|onSiteMinutes/);
+      if (service === 'sanitation' && tier === 'attic') expect(JSON.stringify(bundle)).not.toMatch(/attic search|min on site/i);
     }
   });
 
