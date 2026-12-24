@@ -1,6 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { discountLines, priceRows } from './estimatePriceRows';
-import { serviceByKey } from './estimateServiceCatalog';
+import { ESTIMATE_SERVICES, serviceAt, serviceByKey } from './estimateServiceCatalog';
 
 const estimate = {
   recurring: {
@@ -21,6 +23,12 @@ const estimate = {
 const pick = (...keys) => keys.map(serviceByKey);
 
 describe('the price rows', () => {
+  it('looks for each price under a name the pricing engine really uses', () => {
+    const engine = path.resolve(import.meta.dirname, '../../../server/services/pricing-engine');
+    const source = fs.readdirSync(engine).filter((file) => file.endsWith('.js')).map((file) => fs.readFileSync(path.join(engine, file), 'utf8')).join('\n');
+    const names = ESTIMATE_SERVICES.flatMap((service) => [...service.lines, ...serviceAt(service, true).lines]);
+    expect([...new Set(names)].filter((name) => !source.includes(`service: '${name}'`))).toEqual([]);
+  });
   it('shows a plan per application after WaveGuard, a job at its price, and never drops a line nobody picked', () => {
     const { rows, extras } = priceRows(estimate, pick('svcLawn', 'svcTermiteBait', 'svcWdo', 'svcTopdress', 'svcInjection'));
     expect(rows.map((row) => row.price)).toEqual([58.8, 72, 175, null, 220]);

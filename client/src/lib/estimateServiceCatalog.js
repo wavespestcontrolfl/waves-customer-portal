@@ -9,6 +9,7 @@
 // change   what a tap on the row offers
 // size     'home' or 'lawn': the measurement this price needs
 // details  true when the full form holds more than the row can show
+// plan     true for a plan with no one-time version
 // once     the one-time version of a plan ("just one time")
 // commercial  what differs on a commercial property (flat plans with their own line names and visit counts)
 // flag     the availability switch that must be on for this service to be offered
@@ -56,7 +57,7 @@ export const ESTIMATE_SERVICES = [
     ask: [{ field: 'bedbugRooms', label: 'How many rooms?', always: true, number: true }] },
   { key: 'svcWasp', label: 'Bee and wasp nest removal', group: 'Pest', lines: ['stinging_insect'], details: true,
     say: ['bee', 'bees', 'wasp', 'wasps', 'hornet', 'hornets', 'yellow jackets', 'nest removal', 'wasp nest', 'stinging insects', 'mud daubers'] },
-  { key: 'svcFireAnt', label: 'Fire ant yard treatment', group: 'Pest', lines: ['fire_ant_yard'], flag: 'newServices', details: true, size: 'lawn',
+  { key: 'svcFireAnt', label: 'Fire ant yard treatment', group: 'Pest', lines: ['area_addon_fire_ant_yard'], flag: 'newServices', details: true, size: 'lawn',
     say: ['fire ant', 'fire ants'] },
   { key: 'svcTickControl', label: 'Tick control', group: 'Pest', lines: ['tick_control'], flag: 'newServices', details: true, size: 'lawn',
     say: ['tick', 'ticks'] },
@@ -76,11 +77,11 @@ export const ESTIMATE_SERVICES = [
   { key: 'svcDethatch', label: 'Lawn dethatching', group: 'Lawn', lines: ['dethatching'], size: 'lawn', details: true,
     say: ['dethatching', 'dethatch', 'thatch'] },
 
-  { key: 'svcTs', label: 'Tree and shrub care', group: 'Trees and palms', lines: ['tree_shrub'], details: true,
+  { key: 'svcTs', plan: true, label: 'Tree and shrub care', group: 'Trees and palms', lines: ['tree_shrub'], details: true,
     say: ['tree and shrub', 'trees and shrubs', 'tree shrub', 'trees', 'shrubs', 'shrub', 'bushes', 'hedges', 'ornamentals', 'landscape beds'],
     change: { field: 'tsTier', label: 'How many a year?', options: [{ value: 'standard', label: '6', count: 6 }, { value: 'enhanced', label: '9', count: 9 }] },
     commercial: { lines: ['commercial_tree_shrub'], change: null } },
-  { key: 'svcInjection', label: 'Palm injection', group: 'Trees and palms', lines: ['palm_injection'], details: true,
+  { key: 'svcInjection', plan: true, label: 'Palm injection', group: 'Trees and palms', lines: ['palm_injection'], details: true,
     say: ['palm', 'palms', 'palm injections', 'palm tree', 'palm trees', 'inject the palms'], ask: [PALMS] },
 
   { key: 'svcMosquito', label: 'Mosquito control', group: 'Mosquito', lines: ['mosquito'], details: true,
@@ -89,10 +90,10 @@ export const ESTIMATE_SERVICES = [
     commercial: { lines: ['commercial_mosquito'], ask: [], change: null } },
   { key: 'svcOnetimeMosquito', label: 'One-time mosquito control', group: 'Mosquito', lines: ['one_time_mosquito'],
     say: ['one time mosquito', 'event mosquito', 'party spray', 'single mosquito treatment'] },
-  { key: 'svcMisting', label: 'Mosquito misting system', group: 'Mosquito', lines: ['mosquito_misting', 'mosquito_misting_installation'], flag: 'misting', details: true,
+  { key: 'svcMisting', plan: true, label: 'Mosquito misting system', group: 'Mosquito', lines: ['mosquito_misting', 'mosquito_misting_installation'], flag: 'misting', details: true,
     say: ['misting', 'misting system', 'mister'] },
 
-  { key: 'svcTermiteBait', label: 'Termite bait stations', group: 'Termite', lines: ['termite_bait', 'termite_station_rental'], size: 'home', details: true,
+  { key: 'svcTermiteBait', plan: true, label: 'Termite bait stations', group: 'Termite', lines: ['termite_bait', 'termite_station_rental'], size: 'home', details: true,
     say: ['termite', 'termites', 'termite bait', 'termite stations', 'termite control', 'trelona', 'advance stations'],
     commercial: { lines: ['commercial_termite_bait'] } },
   { key: 'svcWdo', label: 'WDO inspection', group: 'Termite', lines: ['wdo_inspection'], size: 'home',
@@ -109,16 +110,16 @@ export const ESTIMATE_SERVICES = [
   { key: 'svcFoam', label: 'Termite foam', group: 'Termite', lines: ['foam_drill'], details: true,
     say: ['foam', 'foam treatment', 'drill and foam', 'termite foam'],
     ask: [{ field: 'foamPoints', label: 'How many drill points?', always: true, options: DRILL_POINTS }] },
-  { key: 'svcFoamRecurring', label: 'Recurring termite foam', group: 'Termite', lines: ['foam_recurring'], details: true,
+  { key: 'svcFoamRecurring', plan: true, label: 'Recurring termite foam', group: 'Termite', lines: ['foam_recurring'], details: true,
     say: ['recurring foam', 'foam plan'],
     ask: [{ field: 'foamRecurringPoints', label: 'How many drill points?', always: true, options: DRILL_POINTS }] },
 
-  { key: 'svcRodentBait', label: 'Rodent bait stations', group: 'Rodent', lines: ['rodent_bait'], size: 'home',
+  { key: 'svcRodentBait', plan: true, label: 'Rodent bait stations', group: 'Rodent', lines: ['rodent_bait'], size: 'home',
     say: ['rodent', 'rodents', 'rodent bait', 'rat bait', 'mouse bait', 'bait boxes', 'rodent stations', 'rodent control'],
     commercial: { lines: ['commercial_rodent_bait'], ask: [BUSINESS] } },
   { key: 'svcRodentTrap', label: 'Rodent trapping', group: 'Rodent', lines: ['rodent_trapping', 'rodent_trapping_emergency_surcharge', 'rodent_trapping_followup'], size: 'home', details: true,
     say: ['trapping', 'traps', 'rat', 'rats', 'mouse', 'mice', 'rat traps', 'mouse traps'] },
-  { key: 'svcTrapOnlyRetainer', label: 'Trap-only monitoring', group: 'Rodent', lines: ['trap_only_retainer'], details: true,
+  { key: 'svcTrapOnlyRetainer', plan: true, label: 'Trap-only monitoring', group: 'Rodent', lines: ['trap_only_retainer'], details: true,
     say: ['trap only', 'trap monitoring', 'declined exclusion'] },
   { key: 'svcExclusion', label: 'Rodent exclusion', group: 'Rodent', lines: ['rodent_exclusion'], details: true,
     say: ['exclusion', 'seal up', 'seal the house', 'close the holes', 'rodent proofing', 'entry points'],
