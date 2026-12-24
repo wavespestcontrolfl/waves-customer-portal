@@ -285,6 +285,22 @@ customer's message by this rule.
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed
    as an `ops_digest` row, not the bell.
+   A lead is one subject (owner 2026-12-24, `server/services/lead-one-alert.js`): after each relevance sweep's closes,
+   the lead's newest alert stays and its older "reach this lead" alerts (`new_lead`, and the keys in `REACH_KEYS`) are
+   done as "Replaced by a newer alert about this lead" (`metadata.foldedInto`). Never folded: a call-back at a set time, a
+   quote promised on a call, an alert that carries a draft to review, one a person reopened. An alert somebody turned
+   off is never the one that stays. The one left gets louder: `new-lead-reminder.js` marks it unread and pushes it once
+   more at 15 business minutes. The 15-minute list (`lead-quote-sla-alarms.js`) takes only leads with no open alert,
+   except outside that reminder's hours (evenings, Sunday), when it takes every lead.
+   A promise made on a call is one subject too (`server/services/promise-own-alert.js`): while its own alert is open (the
+   call's quote bell, or "called back, we still owe"), the one-hour list and the overdue reminder add no row. They mark
+   that alert unread and push it again, once a day and never from 9 PM to 7 AM. When it is closed and the promise is still owed, they take it over.
+   A technician hears of a storm once (`storm-watch.js`): no second alert for 4 hours, whatever the stop, unless the
+   weather service names a severe warning they have not been told about. A customer's unanswered texts are one card on a
+   technician's list (`server/services/tech-text-card.js`), each with its own push. A visit with no departure or arrival
+   marked ("Leave now") is never folded, capped or counted as folded (`TechNoticeFeed.jsx`).
+   Tax deadlines, the Sunbiz report, the monthly close and the weekly tax report are the owner's alone
+   (`metadata.ownerOnly`).
 2. **Clear yourself.** An emitter that re-raises a stable key closes it when its
    done-when holds (`server/services/admin-alert-episodes.js`). The relevance sweep
    (`server/services/admin-alert-relevance.js`) is the backstop for one-shot classes, and

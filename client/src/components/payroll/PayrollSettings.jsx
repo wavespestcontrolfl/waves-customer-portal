@@ -61,7 +61,7 @@ export function W4Summary({ w4 }) {
 const blankForm = () => ({
   formYear: etDateString(new Date()).slice(0, 4),
   filingStatus: 'single', step2Checkbox: false, step3Amount: '', step4aOtherIncome: '',
-  step4bDeductions: '', step4cExtraWithholding: '', exempt: false, signedOn: '', effectiveOn: '', note: '',
+  step4bDeductions: '', step4cExtraWithholding: '', exempt: false, signedOn: etDateString(), effectiveOn: '', note: '',
 });
 
 export function W4Dialog({ technician, onClose, onSaved }) {

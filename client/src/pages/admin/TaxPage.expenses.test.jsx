@@ -57,3 +57,30 @@ it('keeps the loaded rows and the button when the next page fails', async () => 
   expect(screen.getByText('50 of 120 shown')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Show 50 more' })).toBeEnabled();
 });
+
+it('a new expense is dated today, even on a page left open overnight, and a picked day is kept', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T18:00:00Z') });
+  try {
+    mount();
+    const toggle = () => screen.getByRole('button', { name: '+ Add expense' });
+    await waitFor(toggle);
+    vi.setSystemTime(new Date('2026-12-24T18:00:00Z'));
+    fireEvent.click(toggle());
+    expect(screen.getByLabelText('Date *')).toHaveValue('2026-12-24');
+    fireEvent.change(screen.getByLabelText('Description *'), { target: { value: 'Sample hose' } });
+    fireEvent.change(screen.getByLabelText('Amount *'), { target: { value: '12.50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const sent = () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(init.body));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({ expenseDate: '2026-12-24', amount: 12.5 });
+    await waitFor(() => expect(toggle()).toBeEnabled());
+
+    fireEvent.click(toggle());
+    fireEvent.change(screen.getByLabelText('Date *'), { target: { value: '2025-12-30' } });
+    fireEvent.click(toggle());
+    fireEvent.click(toggle());
+    expect(screen.getByLabelText('Date *')).toHaveValue('2025-12-30');
+  } finally {
+    vi.useRealTimers();
+  }
+});

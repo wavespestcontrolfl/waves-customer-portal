@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PayrollSettings from './PayrollSettings';
 import { adminFetch } from '../../lib/adminFetch';
+import { etDateString } from '../../lib/timezone';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
 
@@ -128,10 +129,12 @@ describe('SIMPLE IRA', () => {
     expect(dialog.textContent).not.toMatch(/social security number|account number|routing/i);
   });
 
-  it('keeps Save off until it is signed, then posts a percent, and a dollar amount sends dollars', async () => {
+  it('starts signed today, keeps Save off without a date, then posts a percent, and a dollar amount sends dollars', async () => {
     const dialog = await open();
     const view = within(dialog);
     const save = view.getByRole('button', { name: 'Save SIMPLE IRA' });
+    expect(view.getByLabelText(/Date the employee signed/)).toHaveValue(etDateString());
+    fireEvent.change(view.getByLabelText(/Date the employee signed/), { target: { value: '' } });
     expect(save).toBeDisabled();
     fireEvent.change(view.getByLabelText(/Date the employee signed/), { target: { value: '2026-10-20' } });
     expect(save).toBeEnabled();
@@ -195,10 +198,12 @@ describe('Enter W-4 dialog', () => {
     expect(dialog.textContent).not.toMatch(/social security number|account number|routing/i);
   });
 
-  it('keeps Save off until the signed date is typed, then posts the elections', async () => {
+  it('starts signed today, keeps Save off without a date, then posts the elections', async () => {
     const dialog = await open();
     const view = within(dialog);
     const save = view.getByRole('button', { name: 'Save W-4' });
+    expect(view.getByLabelText(/Date the employee signed/)).toHaveValue(etDateString());
+    fireEvent.change(view.getByLabelText(/Date the employee signed/), { target: { value: '' } });
     expect(save).toBeDisabled();
     fireEvent.change(view.getByLabelText(/Step 1\(c\)/), { target: { value: 'married_jointly' } });
     fireEvent.click(view.getByLabelText('Step 2(c) box checked'));

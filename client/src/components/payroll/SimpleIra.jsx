@@ -40,7 +40,7 @@ export function SimpleStubRow({ stub }) {
 }
 
 export function SimpleIraDialog({ call, technician, onClose, onSaved }) {
-  const [form, setForm] = useState({ participant: true, saveBy: 'none', amount: '', signedOn: '', effectiveOn: '', note: '' });
+  const [form, setForm] = useState(() => ({ participant: true, saveBy: 'none', amount: '', signedOn: etDateString(), effectiveOn: '', note: '' }));
   const [history, setHistory] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

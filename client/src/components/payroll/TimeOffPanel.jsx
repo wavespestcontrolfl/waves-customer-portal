@@ -32,7 +32,7 @@ const UPCOMING_DAYS = 120;
 // '20.00' -> '20', '7.75' -> '7.75'
 const plainHours = value => String(Number(value));
 
-const blankForm = () => ({ technicianId: '', workDate: '', kind: 'pto', hours: '', note: '', illness: false });
+const blankForm = () => ({ technicianId: '', workDate: etDateString(), kind: 'pto', hours: '', note: '', illness: false });
 
 // The time-off bank of an employee who has one: what it holds today, what waits for a pay run, and the rules.
 function bankLine(bank, today) {
