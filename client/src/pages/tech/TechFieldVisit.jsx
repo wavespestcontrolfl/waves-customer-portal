@@ -1,6 +1,7 @@
 import { ArrowLeft, MapPin, Navigation } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
+import FirstVisitCheck from '../../components/tech/FirstVisitCheck';
 import { stopEmailBounced, stopPropertyAlerts, stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
@@ -94,7 +95,7 @@ function VisitActionButtons({ stop, service, requested, status, outOfSync, liveC
   );
 }
 
-export default function TechFieldVisit({ stop, targetService = null, loading, error, onBack, onRetry, busy, enRouteState, onSiteState, onEnRoute, onSite, onSync, onMove, onManage = null, onJobCard, onProtocols, arrivalBanner = null, backgroundHolds, children }) {
+export default function TechFieldVisit({ stop, targetService = null, loading, error, onBack, onRetry, busy, enRouteState, onSiteState, onEnRoute, onSite, onSync, onMove, onManage = null, onJobCard, onProtocols, arrivalBanner = null, backgroundHolds, onWrongHouse, children }) {
   const back = <button type="button" className="tf-button tf-back-btn" onClick={onBack} disabled={busy}><ArrowLeft aria-hidden="true" />Today</button>;
   const routeError = error && <RouteError error={error} busy={busy} onRetry={onRetry} />;
   if (loading) return <>{back}<p role="status">Loading visit…</p></>;
@@ -118,6 +119,7 @@ export default function TechFieldVisit({ stop, targetService = null, loading, er
     {arrivalBanner}
     <section className="tf-card tf-card-main">
       <VisitHeading stop={stop} service={service} />
+      <FirstVisitCheck key={service.id} service={service} onChanged={onWrongHouse} />
       <VisitAlerts stop={stop} />
       <EmailBouncedNote bounced={stopEmailBounced(stop)} className="tf-alert" />
       <VisitActionButtons
