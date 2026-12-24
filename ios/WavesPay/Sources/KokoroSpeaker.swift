@@ -78,7 +78,7 @@ final class KokoroSpeaker: WavesSpeaker {
         let task = Task { () -> Bool in
             do {
                 try Self.copyFiles(to: home)
-                fuse.begin(.loading)
+                try fuse.begin(.loading)
                 defer { fuse.end(.loading) }
                 ModelHub.offlineMode = true
                 let made = KokoroAneManager(
@@ -231,7 +231,7 @@ final class KokoroSpeaker: WavesSpeaker {
     }
 
     nonisolated static func samples(_ words: String, maker: KokoroAneManager, fuse: VoiceFuse?) async -> [Float]? {
-        fuse?.begin(.speaking)
+        do { try fuse?.begin(.speaking) } catch { return nil }
         defer { fuse?.end(.speaking) }
         var all: [Float] = []
         for piece in SpokenText.pieces(words) {
@@ -310,10 +310,11 @@ final class VoiceFuse: @unchecked Sendable {
         return app + "/" + ProcessInfo.processInfo.operatingSystemVersionString
     }
 
-    func begin(_ step: Step) {
+    /// Throws when the mark cannot be saved: without it a crash would leave no trace, so nothing starts.
+    func begin(_ step: Step) throws {
         lock.lock(); defer { lock.unlock() }
+        try "\(build)|\(step.rawValue)".write(to: folder.appendingPathComponent("busy.txt"), atomically: true, encoding: .utf8)
         depth += 1
-        try? "\(build)|\(step.rawValue)".write(to: folder.appendingPathComponent("busy.txt"), atomically: true, encoding: .utf8)
     }
 
     func end(_ step: Step) {
@@ -351,7 +352,7 @@ enum SpokenText {
         (#"\bThu(?:rs?)?\b\.?"#, "Thursday"), (#"\bFri\b\.?"#, "Friday"),
     ]).map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
     /// Key by key, with the keys around it: "#0412" is not number 412.
-    private static let code = try! NSRegularExpression(pattern: #"\b([Cc]ode(?: is| to [a-z ]+ is)?:? )([#*]?\d{3,8}[#*]?)(?!\w)"#)
+    private static let code = try! NSRegularExpression(pattern: #"\b((?:[Cc]ode|PIN|[Pp]in|[Cc]ombo|[Cc]ombination)(?: is| to [a-z ]+ is)?:? ?)([#*]?\d{3,8}[#*]?)(?!\w)"#)
     private static func key(_ c: Character) -> String { c == "#" ? "pound" : c == "*" ? "star" : String(c) }
 
     static func words(_ text: String) -> String {
@@ -359,7 +360,7 @@ enum SpokenText {
         var s = text
         for m in code.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
             guard let r = Range(m.range(at: 2), in: s) else { continue }
-            s.replaceSubrange(r, with: s[r].map(key).joined(separator: ", "))
+            s.replaceSubrange(r, with: (s[..<r.lowerBound].last == ":" ? " " : "") + s[r].map(key).joined(separator: ", "))
         }
         for (rule, by) in rules { s = rule.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: by) }
         return dotted && !s.hasSuffix(".") ? s + "." : s

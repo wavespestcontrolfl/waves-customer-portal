@@ -12,9 +12,9 @@ final class KokoroSpeakerTests: XCTestCase {
     override func tearDown() async throws { try? FileManager.default.removeItem(at: home) }
 
     // A crash in the model library closes the app that takes card payments, so it may happen once and not again.
-    func testACrashWhileSpeakingTurnsTheVoiceOffUntilTheNextAppVersion() {
+    func testACrashWhileSpeakingTurnsTheVoiceOffUntilTheNextAppVersion() throws {
         XCTAssertNil(VoiceFuse(folder: home, build: "16").blownReason)
-        VoiceFuse(folder: home, build: "16").begin(.speaking)
+        try VoiceFuse(folder: home, build: "16").begin(.speaking)
         XCTAssertNotNil(VoiceFuse(folder: home, build: "16").blownReason)
         XCTAssertNotNil(VoiceFuse(folder: home, build: "16").blownReason, "Still off at the start after that.")
         XCTAssertNil(VoiceFuse(folder: home, build: "17").blownReason)
@@ -29,25 +29,31 @@ final class KokoroSpeakerTests: XCTestCase {
         XCTAssertFalse(AppLogger.mirrorsToConsole)
     }
 
-    func testFinishedWorkLeavesNoMark() {
+    func testFinishedWorkLeavesNoMark() throws {
         let fuse = VoiceFuse(folder: home, build: "16")
-        fuse.begin(.loading); fuse.begin(.speaking); fuse.end(.speaking); fuse.end(.loading)
+        try fuse.begin(.loading); try fuse.begin(.speaking); fuse.end(.speaking); fuse.end(.loading)
         XCTAssertNil(VoiceFuse(folder: home, build: "16").blownReason)
     }
 
-    func testOneCutOffLoadIsForgivenAndTwoInARowAreNot() {
-        VoiceFuse(folder: home, build: "16").begin(.loading)
+    func testWithoutASavedMarkNothingStarts() throws {
+        let fuse = VoiceFuse(folder: home, build: "16")
+        try FileManager.default.removeItem(at: home)
+        XCTAssertThrowsError(try fuse.begin(.speaking))
+    }
+
+    func testOneCutOffLoadIsForgivenAndTwoInARowAreNot() throws {
+        try VoiceFuse(folder: home, build: "16").begin(.loading)
         let second = VoiceFuse(folder: home, build: "16")
         XCTAssertNil(second.blownReason)
-        second.begin(.loading)
+        try second.begin(.loading)
         XCTAssertNotNil(VoiceFuse(folder: home, build: "16").blownReason)
     }
 
-    func testAnOffOrUnpreparedVoiceLetsAppleSayTheWholeMessage() async {
+    func testAnOffOrUnpreparedVoiceLetsAppleSayTheWholeMessage() async throws {
         let unprepared = KokoroSpeaker(home: home)
         let answer = await unprepared.prepare([WavesLine.noteKept, "The dog is in the back yard."], within: 2)
         XCTAssertFalse(answer, "One ready-made line is not enough: never two voices in one message.")
-        VoiceFuse(folder: home).begin(.speaking)
+        try VoiceFuse(folder: home).begin(.speaking)
         let off = KokoroSpeaker(home: home)
         let loaded = await off.load(mayPrepare: true)
         XCTAssertFalse(loaded)
@@ -107,6 +113,9 @@ final class KokoroSpeakerTests: XCTestCase {
             ("Gate code is 0412.", "Gate code is 0, 4, 1, 2."),
             ("Gate code is #0412.", "Gate code is pound, 0, 4, 1, 2."),
             ("The code to the lock box is: 5521# and ring twice.", "The code to the lock box is: 5, 5, 2, 1, pound and ring twice."),
+            ("Garage PIN: #0412", "Garage PIN: pound, 0, 4, 1, 2"),
+            ("Gate code:#0412", "Gate code: pound, 0, 4, 1, 2"),
+            ("Lockbox combo 5521.", "Lockbox combo 5, 5, 2, 1."),
             ("Code *1234*", "Code star, 1, 2, 3, 4, star"),
         ] { XCTAssertEqual(SpokenText.words(text), words) }
     }
