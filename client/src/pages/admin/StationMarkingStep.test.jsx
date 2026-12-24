@@ -594,5 +594,17 @@ describe('StationMarkingStep', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
       expect(svg.getAttribute('viewBox')).toBe('0 0 640 340');
     });
+
+    it('opens afresh on the pins of another program, and stays put when a pin is edited', () => {
+      const left = [[0.1, 0.4], [0.25, 0.4], [0.25, 0.6], [0.1, 0.6]].map(([cx, cy], i) => station(`st-${i}`, i + 1, cx, cy));
+      const { container, rerender } = render(<StationMarkingStep {...baseProps} program="termite" stations={left} />);
+      const svg = container.querySelector('svg');
+      const opened = svg.getAttribute('viewBox');
+      expect(opened).not.toBe('0 0 640 340');
+      rerender(<StationMarkingStep {...baseProps} program="termite" stations={[...left, station('new-1', 5, 0.2, 0.7)]} />);
+      expect(svg.getAttribute('viewBox')).toBe(opened);
+      rerender(<StationMarkingStep {...baseProps} program="trapping" stations={[station('trap', 1, 0.9, 0.5)]} />);
+      expect(svg.getAttribute('viewBox')).toBe('0 0 640 340');
+    });
   });
 });

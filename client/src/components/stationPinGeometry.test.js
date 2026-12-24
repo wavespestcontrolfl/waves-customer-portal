@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STATION_FULL_VIEW, createStationPointerGesture, framedView, layoutPins, pictureSpots, tapHitsStation } from './stationPinGeometry';
+import { STATION_FULL_VIEW, createStationPointerGesture, findNearestPin, framedView, layoutPins, pictureSpots, tapHitsStation } from './stationPinGeometry';
 
 const HOUSE = [{ cx: 0.4, cy: 0.35 }, { cx: 0.6, cy: 0.35 }, { cx: 0.6, cy: 0.65 }, { cx: 0.4, cy: 0.65 }];
 const stations = (spots) => spots.map((shape, key) => ({ key, shape }));
@@ -28,6 +28,32 @@ it('keeps every picture whole inside the photo when a station is at its edge', (
       expect(spot.y - 33 / 2).toBeGreaterThanOrEqual(0);
     }
   }
+});
+
+it('keeps every number clear of the other pictures, at the edge and in a tight group', () => {
+  const groups = [
+    [{ cx: 0.01, cy: 0.5 }, { cx: 0.05, cy: 0.5 }],
+    [{ cx: 0.99, cy: 0.99 }, { cx: 0.98, cy: 0.99 }, { cx: 0.99, cy: 0.97 }, { cx: 0.4, cy: 0.4 }],
+    [{ cx: 0.5, cy: 0.5 }, { cx: 0.51, cy: 0.5 }, { cx: 0.52, cy: 0.5 }, { cx: 0.51, cy: 0.53 }],
+  ];
+  for (const [program, w, h] of [['rodent', 53, 33], ['termite', 28, 41]]) {
+    for (const group of groups) {
+      const pins = layoutPins(stations(group), program);
+      pins.forEach((a) => {
+        pins.filter((b) => b !== a).forEach((b) => {
+          expect(Math.abs(a.at.x - b.at.x) >= w / 2 + 12.9 || Math.abs(a.at.y - b.at.y) >= h / 2 + 8.9).toBe(true);
+        });
+        expect(findNearestPin(pins, { x: a.at.x / 640, y: a.at.y / 340 }, { byPicture: true }).key).toBe(a.key);
+      });
+    }
+  }
+});
+
+it('takes a tap anywhere on a picture, however small the photo is on screen', () => {
+  const pins = layoutPins(stations(HOUSE), 'rodent');
+  const { at } = pins.find((pin) => pin.key === 0);
+  const where = { byPicture: true, rect: { left: 0, top: 0, width: 1280, height: 680 }, view: STATION_FULL_VIEW };
+  expect(findNearestPin(pins, { x: (at.x + 25) / 640, y: (at.y + 15) / 340 }, where).key).toBe(0);
 });
 
 it('will not place a station on the saved spot or the picture of another', () => {

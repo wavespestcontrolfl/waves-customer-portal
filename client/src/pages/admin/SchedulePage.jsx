@@ -11612,7 +11612,7 @@ export function StationMarkingStep({
     setDragPreview(null);
     setLastMove(null);
     setMoveHint("");
-  }, [map?.image?.url]);
+  }, [map?.image?.url, program]);
 
   if (!map?.available || !map.image?.url) return null;
 
