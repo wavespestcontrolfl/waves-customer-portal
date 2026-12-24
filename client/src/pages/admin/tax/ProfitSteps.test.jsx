@@ -15,7 +15,7 @@ const pnl = (revenue, cogs, operating, depreciation = 0) => ({
 const steps = (report) => {
   render(<ProfitSteps pnl={report} formatMoney={(n) => (n == null ? "—" : `$${n}`)} />);
   return screen.getAllByRole("listitem").map((row) => {
-    const { marginLeft, width } = row.querySelector(".waves-progress-track").firstChild.style;
+    const { marginLeft, width } = row.querySelector(".waves-bar-track").firstChild.style;
     return [row.textContent, marginLeft, width];
   });
 };

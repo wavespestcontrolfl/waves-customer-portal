@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { Badge, UiSurface, buttonStyles } from "../../../components/ui";
-import { BarRow, CHART_SUCCESS, fmtInt } from "../../../components/dashboard/chartPrimitives";
+import { BarRow, fmtInt } from "../../../components/dashboard/chartPrimitives";
 import { RowLink } from "./RowLink";
 
 // What will not bill by itself, and how much of the book is on autopay (/admin/billing-health). Every recurring plan
@@ -17,7 +17,7 @@ const ATTENTION = [
 
 function Coverage({ label, chargeable, total }) {
   const pct = total > 0 ? Math.round((chargeable / total) * 100) : 0;
-  return <BarRow label={label} value={`${fmtInt(chargeable)} of ${fmtInt(total)} · ${pct}%`} share={pct} color={CHART_SUCCESS} />;
+  return <BarRow label={label} value={`${fmtInt(chargeable)} of ${fmtInt(total)} · ${pct}%`} share={pct} />;
 }
 
 export default function BillingHealthPanel({ summary }) {

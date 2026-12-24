@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import {
-  BarRow, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_SUCCESS, CHART_TICK_STYLE, EmptyState, fmtMoneyCompact,
+  BarRow, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_TICK_STYLE, EmptyState, fmtMoneyCompact,
 } from "../../../components/dashboard/chartPrimitives";
 import { money, percent } from "./key-numbers";
 
@@ -64,7 +64,7 @@ function RankedRows({ data }) {
   const top = Math.max(1, ...data.map((d) => d.value));
   return (
     <div className="space-y-4 py-1">
-      {data.map((d) => <BarRow key={d.label} label={d.label} value={d.text} share={Math.max(0, (d.value / top) * 100)} color={d.good ? CHART_SUCCESS : CHART_PRIMARY} />)}
+      {data.map((d) => <BarRow key={d.label} label={d.label} value={d.text} share={Math.max(0, (d.value / top) * 100)} />)}
     </div>
   );
 }

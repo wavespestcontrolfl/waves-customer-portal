@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { CompactStatSummary } from "../../../components/admin/CompactStatSummary";
 import {
-  BarList, CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WARN, ChartFigures, SplitBar,
+  BarList, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, CHART_PRIOR, ChartFigures, SplitBar,
 } from "../../../components/dashboard/chartPrimitives";
 import { CardBody, cn } from "../../../components/ui";
 import { Empty, ErrorRow, MilestoneTag, ROW, Section, StatusTag, fc, fd, friendName, promoterName } from "./parts";
@@ -18,15 +18,15 @@ function MonthSection({ month, failed, onRetry }) {
     <BarList label="Referrals this month" rows={[
       { label: "Clicks", amount: funnel.clicks, value: `${funnel.clicks} · ${funnel.uniqueClicks} unique` },
       { label: "Referrals", amount: funnel.referrals, value: `${funnel.referrals} · ${funnel.clickToReferralRate}% of unique clicks` },
-      { label: "Converted", amount: funnel.converted, value: `${funnel.converted} · ${funnel.conversionRate}% of referrals`, color: CHART_SUCCESS },
+      { label: "Converted", amount: funnel.converted, value: `${funnel.converted} · ${funnel.conversionRate}% of referrals` },
     ]} />
     {funnel.referrals > 0 && <div>
       <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Where they stand</h3>
       <SplitBar parts={[
-        { label: "Converted", amount: funnel.converted, color: CHART_SUCCESS },
-        { label: "Pending", amount: funnel.pending, color: CHART_PRIOR },
+        { label: "Converted", amount: funnel.converted, color: CHART_BAR },
+        { label: "Pending", amount: funnel.pending, color: CHART_BAR_SOFT },
         { label: "Lost", amount: funnel.lost, color: CHART_ALERT },
-        ...(other > 0 ? [{ label: "Other", amount: other, color: CHART_WARN }] : []),
+        ...(other > 0 ? [{ label: "Other", amount: other, color: CHART_PRIOR }] : []),
       ]} />
     </div>}
     <ChartFigures items={[

@@ -664,6 +664,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   html.admin-app:has(.admin-shell-v2) [data-chart-draw="go"] .waves-chart-col { animation: waves-chart-rise 450ms cubic-bezier(0.22, 1, 0.36, 1) var(--delay, 0ms) backwards; }
   html.admin-app:has(.admin-shell-v2) .waves-slides { scroll-behavior: smooth; }
 }
+html.admin-app:has(.admin-shell-v2) [data-chart-draw] li:nth-child(2) { --delay: 50ms; }
+html.admin-app:has(.admin-shell-v2) [data-chart-draw] li:nth-child(3) { --delay: 100ms; }
+html.admin-app:has(.admin-shell-v2) [data-chart-draw] li:nth-child(4) { --delay: 150ms; }
+html.admin-app:has(.admin-shell-v2) [data-chart-draw] li:nth-child(n + 5) { --delay: 200ms; }
 @keyframes waves-chart-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes waves-chart-rise { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0); } }
 html.admin-app:has(.admin-shell-v2) .waves-bar-track { background-color: var(--waves-bar-track); }

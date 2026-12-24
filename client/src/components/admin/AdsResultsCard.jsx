@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActionFeedback, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
-import { BarList, CHART_SUCCESS, CHART_WARN, ChartFigures } from "../dashboard/chartPrimitives";
+import { BarList, CHART_BAR_SOFT, ChartFigures } from "../dashboard/chartPrimitives";
 import { formatETDateOnly } from "../../lib/timezone";
 
 // Ads -> Dashboard: read-only "Ad results" card (owner 2026-11-23, plan v2). One line per campaign with its days
@@ -142,14 +142,14 @@ function ResultBars({ data }) {
             { label: "Clicks", amount: data.clicks, value: count(data.clicks) },
             { label: "Leads", amount: data.leads, value: shareOf(data.leads, data.clicks, "clicks") },
             { label: "Booked", amount: data.booked, value: shareOf(data.booked, data.leads, "leads") },
-            { label: "Paid", amount: data.paid_customers, value: shareOf(data.paid_customers, data.booked, "booked"), color: CHART_SUCCESS },
+            { label: "Paid", amount: data.paid_customers, value: shareOf(data.paid_customers, data.booked, "booked") },
           ]} />
         </div>
         <div>
           <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Money in and out</h3>
           <BarList rows={[
-            { label: "Spend", amount: data.spend, value: money(data.spend), color: CHART_WARN },
-            { label: "Collected 90 d", amount: data.paid90, value: money(data.paid90), color: CHART_SUCCESS },
+            { label: "Spend", amount: data.spend, value: money(data.spend), color: CHART_BAR_SOFT },
+            { label: "Collected 90 d", amount: data.paid90, value: money(data.paid90) },
           ]} />
         </div>
       </div>

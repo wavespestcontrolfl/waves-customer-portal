@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import { Button, Card } from "../../components/ui";
-import { BarList, CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WARN, SplitBar } from "../../components/dashboard/chartPrimitives";
+import { BarList, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, SplitBar } from "../../components/dashboard/chartPrimitives";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // Verify-flag win/loss card (estimator accuracy loop). Answers: do
@@ -216,7 +216,7 @@ export default function WinLossSlicesCard() {
                     label: "Accepted afterwards",
                     amount: stillDeciding.wonAfter,
                     value: stillDeciding.wonAfter,
-                    color: CHART_SUCCESS,
+                    color: CHART_BAR,
                     note: stillDeciding.wonBookedAfter > 0 && `+${stillDeciding.wonBookedAfter} booked another way`,
                   },
                   { label: "Lost afterwards", amount: stillDeciding.lostAfter, value: stillDeciding.lostAfter, color: CHART_ALERT },
@@ -224,7 +224,7 @@ export default function WinLossSlicesCard() {
                     label: "Expired after opening (vs. went silent)",
                     amount: stillDeciding.expiredViewedAfter,
                     value: stillDeciding.expiredViewedAfter,
-                    color: CHART_WARN,
+                    color: CHART_BAR_SOFT,
                   },
                 ]}
               />
@@ -272,9 +272,9 @@ export default function WinLossSlicesCard() {
                     <div className="mb-1 text-ui-body text-zinc-900">{c.maturityDays}d (n={c.sent})</div>
                     <SplitBar
                       parts={[
-                        { label: "Won", amount: c.winRatePct, value: `${c.winRatePct}%`, color: CHART_SUCCESS },
+                        { label: "Won", amount: c.winRatePct, value: `${c.winRatePct}%`, color: CHART_BAR },
                         { label: "Lost", amount: c.lossRatePct, value: `${c.lossRatePct}%`, color: CHART_ALERT },
-                        { label: "Open", amount: (c.open / c.sent) * 100, value: `${Math.round((c.open / c.sent) * 1000) / 10}%`, color: CHART_PRIOR },
+                        { label: "Open", amount: (c.open / c.sent) * 100, value: `${Math.round((c.open / c.sent) * 1000) / 10}%`, color: CHART_BAR_SOFT },
                       ]}
                     />
                   </div>

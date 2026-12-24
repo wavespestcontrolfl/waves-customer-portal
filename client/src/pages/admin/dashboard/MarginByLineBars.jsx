@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { UiSurface, cn } from "../../../components/ui";
 import {
-  BarRow, CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WARN, EmptyState, fmtMoney,
+  BarRow, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, EmptyState, fmtMoney,
 } from "../../../components/dashboard/chartPrimitives";
 import SampleBadge from "./SampleBadge";
 
@@ -10,9 +10,8 @@ import SampleBadge from "./SampleBadge";
 const FLOOR_PCT = 45;
 
 function marginColor(line, targetPct) {
-  if ((line.services || 0) < 5) return CHART_PRIOR;
-  if (line.margin >= targetPct) return CHART_SUCCESS;
-  return line.margin >= FLOOR_PCT ? CHART_WARN : CHART_ALERT;
+  if ((line.services || 0) < 5) return CHART_BAR_SOFT;
+  return line.margin >= Math.min(FLOOR_PCT, targetPct) ? CHART_BAR : CHART_ALERT;
 }
 
 export default function MarginByLineBars({ byServiceLine, targetPct = 55 }) {

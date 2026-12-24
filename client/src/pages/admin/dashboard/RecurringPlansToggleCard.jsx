@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
 import { useState } from "react";
 import { Tab, TabList, Tabs } from "../../../components/ui";
-import { CHART_ALERT, CHART_SUCCESS, EmptyState, fmtInt, fmtMoney, fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
+import {
+  CHART_ALERT, CHART_BAR, EmptyState, fmtInt, fmtMoney, fmtMoneyCompact,
+} from "../../../components/dashboard/chartPrimitives";
 import { TrendLine } from "../../../components/dashboard/charts";
 import DashboardFeed from "./DashboardFeed";
 import FoldCard from "./FoldCard";
@@ -18,7 +20,7 @@ const SCOPES = [
 ];
 
 const planRows = (month) => [
-  { label: "Added plans", count: month.added.count, amount: month.added.monthly, color: CHART_SUCCESS },
+  { label: "Added plans", count: month.added.count, amount: month.added.monthly, color: CHART_BAR },
   { label: "Lost plans", count: month.lost.count, amount: -month.lost.monthly, color: CHART_ALERT },
 ];
 

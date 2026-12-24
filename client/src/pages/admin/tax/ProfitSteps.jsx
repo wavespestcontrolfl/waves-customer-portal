@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { BarRow, CHART_ALERT, CHART_PRIMARY, CHART_SUCCESS, CHART_WARN } from "../../../components/dashboard/chartPrimitives";
+import { BarRow, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
 
 // Each step runs from one running total to the next, so a cost starts where the money left ends.
 function profitSteps(pnl) {
@@ -21,9 +21,9 @@ function profitSteps(pnl) {
 }
 
 function stepColor({ cost, total, to }) {
-  if (cost) return CHART_WARN;
+  if (cost) return CHART_BAR_SOFT;
   if (to < 0) return CHART_ALERT;
-  return total ? CHART_SUCCESS : CHART_PRIMARY;
+  return CHART_BAR;
 }
 
 function stepText({ cost, value }, formatMoney) {

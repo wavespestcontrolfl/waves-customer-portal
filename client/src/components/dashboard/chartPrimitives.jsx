@@ -3,7 +3,7 @@
 // KPI primitives. Re-exported from charts.jsx so TodaySection and its cards
 // paint immediately without blocking on the ~430 kB Recharts bundle.
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Card, CardBody, CardHeader, CardTitle, UiSurface } from '../ui';
 import { formatETDateOnly } from '../../lib/timezone';
 
@@ -61,11 +61,14 @@ export function fmtMonth(ym) {
 // Draws the marks inside when they come into view, and again each time a chart is swiped back to. Scrolling the page past
 // a chart does not redraw it. The numbers never wait for it. Reduced motion, print and old browsers get the finished chart.
 const SEEN = [0, 0.05, 0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.9, 1];
-export function DrawIn({ children }) {
+// A chart inside another DrawIn draws with it.
+const Drawing = createContext(false);
+export function DrawIn({ as: Component = 'div', children }) {
   const ref = useRef(null);
+  const inside = useContext(Drawing);
   const [draw, setDraw] = useState(undefined);
   useLayoutEffect(() => {
-    if (typeof IntersectionObserver === 'undefined') return undefined;
+    if (inside || typeof IntersectionObserver === 'undefined') return undefined;
     setDraw('wait');
     const observer = new IntersectionObserver((entries) => {
       const { boundingClientRect: box, intersectionRect, intersectionRatio } = entries.at(-1);
@@ -76,14 +79,14 @@ export function DrawIn({ children }) {
     }, { threshold: SEEN });
     observer.observe(ref.current);
     return () => observer.disconnect();
-  }, []);
-  return <div ref={ref} data-chart-draw={draw}>{children}</div>;
+  }, [inside]);
+  return <Drawing.Provider value><Component ref={ref} data-chart-draw={draw}>{children}</Component></Drawing.Provider>;
 }
 
 // Marks start one after another within 250ms and draw for 450ms, so a chart is finished within the 700ms the contract allows.
 export const stagger = (i, total) => ({ '--delay': `${Math.round((i / total) * 250)}ms` });
 
-export function ChartCard({ title, sub, action, children, className, animate = false }) {
+export function ChartCard({ title, sub, action, children, className }) {
   return (
     <UiSurface as={Card} density="comfortable" className={className}>
       <CardHeader className="flex items-start justify-between gap-3 flex-wrap">
@@ -93,53 +96,55 @@ export function ChartCard({ title, sub, action, children, className, animate = f
         </div>
         {action}
       </CardHeader>
-      <CardBody>{animate ? <DrawIn>{children}</DrawIn> : children}</CardBody>
+      <CardBody><DrawIn>{children}</DrawIn></CardBody>
     </UiSurface>
   );
 }
 
 // One labelled bar: name left, number right, bar under both. `tick` marks a point on the same scale;
 // `start` moves the bar right, for steps that begin where the last one ended.
-export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, children }) {
+export function BarRow({ as: Component = 'div', label, value, share, color = CHART_BAR, tick = null, start = 0, children }) {
   const width = (pct) => `${Math.max(0, Math.min(100, pct || 0))}%`;
   return (
-    <Component>
+    <DrawIn as={Component}>
       <div className="mb-1 flex items-baseline justify-between gap-3 text-14">
         <span className="min-w-0 break-words text-zinc-900">{label}</span>
         <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{value}</span>
       </div>
-      <div className="waves-progress-track relative h-2 overflow-hidden rounded-full bg-[var(--border-default)]">
+      <div className="waves-bar-track relative h-3.5 overflow-hidden rounded-full">
         <div className="waves-chart-mark h-full rounded-full" style={{ marginLeft: width(start), width: width(share), background: color }} />
         {tick != null && (
           <div className="absolute inset-y-0 w-0.5" style={{ left: `min(${width(tick)}, calc(100% - 2px))`, background: CHART_INK }} aria-hidden="true" />
         )}
       </div>
       {children}
-    </Component>
+    </DrawIn>
   );
 }
 
 // Bars on one shared scale: the longest `amount` fills the track unless `max` is given.
 export function BarList({ rows, max = Math.max(...rows.map((row) => Number(row.amount) || 0)), label }) {
   return (
-    <ul className="m-0 list-none space-y-3 p-0" aria-label={label}>
-      {rows.map((row) => (
-        <BarRow as="li" key={row.key || row.label} label={row.label} value={row.value} color={row.color}
-          share={max > 0 ? (row.amount / max) * 100 : 0}>
-          {row.note && <div className="mt-1 text-14 text-ink-secondary u-nums">{row.note}</div>}
-        </BarRow>
-      ))}
-    </ul>
+    <DrawIn>
+      <ul className="m-0 list-none space-y-3 p-0" aria-label={label}>
+        {rows.map((row) => (
+          <BarRow as="li" key={row.key || row.label} label={row.label} value={row.value} color={row.color}
+            share={max > 0 ? (row.amount / max) * 100 : 0}>
+            {row.note && <div className="mt-1 text-14 text-ink-secondary u-nums">{row.note}</div>}
+          </BarRow>
+        ))}
+      </ul>
+    </DrawIn>
   );
 }
 
 // One bar split into the parts of a whole, each named with its own figure below.
 export function SplitBar({ parts }) {
   return (
-    <div>
-      <div aria-hidden="true" className="waves-chart-mark flex h-3.5 gap-0.5">
+    <DrawIn>
+      <div aria-hidden="true" className="waves-chart-mark flex h-3.5 gap-0.5 overflow-hidden rounded-full">
         {parts.filter((part) => part.amount > 0).map((part) => (
-          <div key={part.label} className="min-w-[3px] rounded-xs" style={{ flex: part.amount, background: part.color }} />
+          <div key={part.label} className="min-w-[3px]" style={{ flex: part.amount, background: part.color }} />
         ))}
       </div>
       <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-14 text-ink-secondary">
@@ -150,7 +155,7 @@ export function SplitBar({ parts }) {
           </li>
         ))}
       </ul>
-    </div>
+    </DrawIn>
   );
 }
 

@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { Badge, UiSurface } from "../../../components/ui";
-import { BarRow, CHART_ALERT, CHART_PRIOR, EmptyState, fmtInt, fmtMoney } from "../../../components/dashboard/chartPrimitives";
+import {
+  BarRow, CHART_ALERT, CHART_BAR_SOFT, EmptyState, fmtInt, fmtMoney,
+} from "../../../components/dashboard/chartPrimitives";
 import { churnParetoVerdict } from "./scorecard-metrics";
 import Verdict from "./Verdict";
 
@@ -32,7 +34,7 @@ export default function ChurnParetoCard({ data }) {
             label={r.label}
             value={<span className="font-medium text-zinc-900">{fmtMoney(r.mrr)}</span>}
             share={(r.mrr / largest) * 100}
-            color={r.code === "unclassified" ? CHART_PRIOR : CHART_ALERT}
+            color={r.code === "unclassified" ? CHART_BAR_SOFT : CHART_ALERT}
           >
             <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-14 text-ink-secondary u-nums">
               <span>{customersText(r.customers)}</span>

@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { cn, UiSurface, buttonStyles } from "../../../components/ui";
 import {
-  BarRow, CHART_ALERT, CHART_INK, CHART_PRIOR, CHART_SUCCESS, EmptyState, fmtMoney,
+  BarRow, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, EmptyState, fmtMoney,
 } from "../../../components/dashboard/chartPrimitives";
 import { formatETDate } from "../../../lib/timezone";
 import { ebitdaVerdict } from "./scorecard-metrics";
@@ -14,9 +14,9 @@ import Verdict from "./Verdict";
 const minus = (amount) => `−${fmtMoney(Math.abs(amount))}`;
 
 function barColor(row) {
-  if (row.kind === "minus") return CHART_PRIOR;
-  if (row.kind !== "result") return CHART_INK; // start and running totals
-  return row.amount < 0 ? CHART_ALERT : CHART_SUCCESS;
+  if (row.kind === "minus") return CHART_BAR_SOFT;
+  if (row.kind !== "result") return CHART_BAR; // start and running totals
+  return row.amount < 0 ? CHART_ALERT : CHART_BAR;
 }
 
 function Amount({ row }) {

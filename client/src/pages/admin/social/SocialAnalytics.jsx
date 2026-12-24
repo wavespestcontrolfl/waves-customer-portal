@@ -102,7 +102,7 @@ function ChannelWeeks({ channel, weeks }) {
 
 function WeeklyPosts({ weeks }) {
   return (
-    <ChartCard animate title="Posts each week">
+    <ChartCard title="Posts each week">
       <WeeklyLine weeks={weeks} />
       <div className="mb-4 mt-2 flex justify-between text-14 text-ink-secondary">
         <span>{weekLabel(weeks[0].week)}</span>
@@ -128,7 +128,7 @@ function PostRanking({ posts, measured }) {
   const ranked = measured > 0;
   const best = Math.max(1, ...posts.map(({ engagement }) => engagement?.score || 0));
   return (
-    <ChartCard animate title={ranked ? "Top posts" : "Recent posts"}>
+    <ChartCard title={ranked ? "Top posts" : "Recent posts"}>
       <ul className={LIST}>
         {posts.map(({ id, title, publishedAt, engagement }) => {
           const label = title || "Untitled";

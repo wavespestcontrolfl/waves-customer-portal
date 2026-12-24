@@ -47,7 +47,7 @@ describe("KpiTile target-store integration", () => {
     expect(container.innerHTML).not.toContain(CHART_ALERT);
   });
 
-  it("matches MarginByLineBars at 45%, 48%, and 55% with default gross_margin thresholds", () => {
+  it("turns red below the same 45% margin as MarginByLineBars", () => {
     for (const [pct, color] of [[45, CHART_WARN], [48, CHART_WARN], [55, CHART_SUCCESS], [44.9, CHART_ALERT]]) {
       const tile = render(
         <KpiTile
@@ -67,7 +67,7 @@ describe("KpiTile target-store integration", () => {
           targetPct={55}
         />,
       );
-      expect(bars.container.innerHTML).toContain(color);
+      expect(bars.container.innerHTML.includes(CHART_ALERT)).toBe(color === CHART_ALERT);
       bars.unmount();
     }
   });

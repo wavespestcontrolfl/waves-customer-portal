@@ -7,12 +7,12 @@ import AgingBars from "./AgingBars";
 
 afterEach(cleanup);
 
-it("sizes each age against the largest, and turns orange after 30 days and red after 90", () => {
+it("sizes each age against the largest, and turns red after 30 days", () => {
   const amounts = { current: 400, days_30: 200, days_60: 100, days_90: 0, over_90: 40 };
   const texts = { current: "$400", days_30: "$200", days_60: "$100", days_90: "$0", over_90: "$40" };
   render(<AgingBars amounts={amounts} texts={texts} />);
   const bars = screen.getAllByRole("listitem").map((row) => {
-    const { width, backgroundColor, background } = row.querySelector(".waves-progress-track").firstChild.style;
+    const { width, backgroundColor, background } = row.querySelector(".waves-bar-track").firstChild.style;
     return [row.textContent, width, backgroundColor || background];
   });
   expect(bars.map(([text, width]) => [text, width])).toEqual([
@@ -20,6 +20,6 @@ it("sizes each age against the largest, and turns orange after 30 days and red a
   ]);
   const [current, late30, late60, late90, over90] = bars.map(([, , color]) => color);
   expect(late30).toBe(current);
-  expect(late90).toBe(late60);
-  expect(new Set([current, late60, over90]).size).toBe(3);
+  expect(late60).not.toBe(current);
+  expect([late90, over90]).toEqual([late60, late60]);
 });

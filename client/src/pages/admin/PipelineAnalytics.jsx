@@ -16,7 +16,7 @@ import {
   isWonEstimate,
 } from "./EstimatePage";
 import { Button, Card, cn } from "../../components/ui";
-import { BarRow, CHART_ALERT, CHART_PRIMARY, CHART_PRIOR, CHART_SUCCESS } from "../../components/dashboard/chartPrimitives";
+import { BarRow, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../components/dashboard/chartPrimitives";
 import { etParts } from "../../lib/timezone";
 // The "Call today" rule lives in shared/estimate-call-today.cjs so the 9 AM push counts the same list.
 import {
@@ -749,9 +749,9 @@ export default function PipelineAnalytics({
         <SectionHeader title="Where quotes stand" sub="All-time queue" />
         <div className="p-1 grid grid-cols-1 md:grid-cols-2">
           {[
-            ["Drafts", funnel.drafts, CHART_PRIOR, "drafts", `${funnel.readyToSend} ready to send · ${funnel.needsEstimate} need pricing`],
-            ["Sent", funnel.sent, CHART_PRIMARY, "sent_group", `${funnel.awaiting} awaiting · ${funnel.viewed} viewed · ${funnel.scheduled} scheduled`],
-            ["Won", funnel.won, CHART_SUCCESS, "won", `${money(funnel.wonMrr)} MRR added`],
+            ["Drafts", funnel.drafts, CHART_BAR_SOFT, "drafts", `${funnel.readyToSend} ready to send · ${funnel.needsEstimate} need pricing`],
+            ["Sent", funnel.sent, CHART_BAR, "sent_group", `${funnel.awaiting} awaiting · ${funnel.viewed} viewed · ${funnel.scheduled} scheduled`],
+            ["Won", funnel.won, CHART_BAR, "won", `${money(funnel.wonMrr)} MRR added`],
             ["Lost", funnel.lost, CHART_ALERT, "lost", `${funnel.declined} declined · ${funnel.expired} expired`],
           ].map(([label, value, color, filterKey, sub]) => (
             <StatusBar key={filterKey} {...{ label, value, color, filterKey, sub, activeFilter, onFilterChange }}

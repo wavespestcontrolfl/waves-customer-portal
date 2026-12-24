@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { CHART_ALERT, CHART_INK, CHART_SUCCESS, CHART_WARN } from "../../../components/dashboard/chartPrimitives";
+import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
 import { mrrBridgeVerdict } from "./scorecard-metrics";
 import PlanMovement from "./PlanMovement";
 import Verdict from "./Verdict";
@@ -7,9 +7,9 @@ import Verdict from "./Verdict";
 // Why monthly dues moved (/admin/dashboard/mrr-bridge, services/mrr-bridge.js): start, plus new, reactivated and
 // expansion, minus contraction and churned, equals end to the cent. A month without customer snapshots on both
 // sides can only show what was added and lost.
-const gain = (label, part) => ({ label, count: part.count, amount: part.mrr, color: CHART_SUCCESS });
+const gain = (label, part) => ({ label, count: part.count, amount: part.mrr, color: CHART_BAR });
 const loss = (label, part, color = CHART_ALERT) => ({ label, count: part.count, amount: -part.mrr, color });
-const total = (label, amount, color = CHART_INK) => ({ label, amount, color, total: true });
+const total = (label, amount, color = CHART_BAR) => ({ label, amount, color, total: true });
 
 function bridgeRows(month) {
   if (month.degraded) return [gain("Added (approx.)", month.new), loss("Lost (approx.)", month.churned)];
@@ -18,9 +18,9 @@ function bridgeRows(month) {
     gain("New customers", month.new),
     gain("Reactivated", month.reactivated),
     gain("Expansion", month.expansion),
-    loss("Contraction", month.contraction, CHART_WARN),
+    loss("Contraction", month.contraction, CHART_BAR_SOFT),
     loss("Churned", month.churned),
-    total("End", month.endMrr, month.net < 0 ? CHART_ALERT : CHART_INK),
+    total("End", month.endMrr, month.net < 0 ? CHART_ALERT : CHART_BAR),
   ];
 }
 

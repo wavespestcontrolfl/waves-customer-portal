@@ -9,7 +9,7 @@ import AdsFunnelAttributionCard from "../../components/admin/AdsFunnelAttributio
 import AdsNegativeKeywordsCard from "../../components/admin/AdsNegativeKeywordsCard";
 import AdsRouteFillTab from "../../components/admin/AdsRouteFillTab";
 import { SourceLabel } from "../../components/admin/brandMarks";
-import { BarList, CHART_SUCCESS, CHART_WARN, ChartFigures } from "../../components/dashboard/chartPrimitives";
+import { BarList, CHART_BAR_SOFT, ChartFigures } from "../../components/dashboard/chartPrimitives";
 import { ActionFeedback, Button, Card as UiCard, cn, UiSurface } from "../../components/ui";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -407,14 +407,14 @@ function ServiceBucketCard({ bucket }) {
           <BarList rows={[
             { label: "Leads", amount: b.leads, value: fmtInt(b.leads) },
             { label: "Booked", amount: b.booked, value: `${fmtInt(b.booked)} · ${pct(b.leadToBookRate)} of leads` },
-            { label: "Completed", amount: b.completed, value: `${fmtInt(b.completed)} · ${pct(b.bookToCompleteRate)} of booked`, color: CHART_SUCCESS },
+            { label: "Completed", amount: b.completed, value: `${fmtInt(b.completed)} · ${pct(b.bookToCompleteRate)} of booked` },
           ]} />
         </div>
         <div>
           <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Money in and out</h3>
           <BarList rows={[
-            { label: "Ad spend", amount: b.adSpend, value: fmt(b.adSpend), color: CHART_WARN },
-            { label: "Completed revenue", amount: b.completedRevenue, value: `${fmt(b.completedRevenue)} · ${b.roas}x ROAS`, color: CHART_SUCCESS },
+            { label: "Ad spend", amount: b.adSpend, value: fmt(b.adSpend), color: CHART_BAR_SOFT },
+            { label: "Completed revenue", amount: b.completedRevenue, value: `${fmt(b.completedRevenue)} · ${b.roas}x ROAS` },
           ]} />
         </div>
       </div>

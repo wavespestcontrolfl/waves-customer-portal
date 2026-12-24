@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import {
-  BarRow, CHART_ALERT, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_PRIOR, CHART_SUCCESS, CHART_TICK, CHART_WARN, ChartCard, EmptyState,
+  BarRow, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_PRIOR, CHART_SUCCESS, CHART_TICK, CHART_WARN, ChartCard, EmptyState,
 } from "./chartPrimitives";
 import DictationButton from "../tech/DictationButton";
 import useDictationPending from "../../hooks/dictationPending";
@@ -208,7 +208,7 @@ function AiChart({ chartType, title, spec, rows, fields }) {
               label={String(r[xKey] ?? "—")}
               value={missing ? "—" : fmtVal(value, fmt)}
               share={missing ? 0 : (Math.abs(value) / absMax) * 100}
-              color={value < 0 ? CHART_PRIOR : CHART_PRIMARY}
+              color={value < 0 ? CHART_BAR_SOFT : CHART_BAR}
             />
           );
         })}

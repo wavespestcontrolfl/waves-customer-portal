@@ -16,24 +16,7 @@ import {
 } from 'recharts';
 import { Badge, Button, Card, CardBody, Field, Select, Table, TBody, TD, TH, THead, TR, Tab, TabList, Tabs, UiSurface, cn } from '../ui';
 import {
-  CHART_INK,
-  CHART_GRID,
-  CHART_TICK,
-  CHART_PRIOR,
-  CHART_ALERT,
-  CHART_PRIMARY,
-  CHART_SUCCESS,
-  CHART_WARN,
-  CHART_TICK_STYLE,
-  CHART_TOOLTIP_STYLE,
-  fmtMoney,
-  fmtMoneyCompact,
-  fmtInt,
-  fmtMonth,
-  BarRow,
-  ChartCard,
-  EmptyState,
-  Sparkline,
+  BarRow, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_PRIOR, CHART_SUCCESS, CHART_TICK, CHART_TICK_STYLE, CHART_TOOLTIP_STYLE, CHART_WARN, ChartCard, EmptyState, Sparkline, fmtInt, fmtMoney, fmtMoneyCompact, fmtMonth,
 } from './chartPrimitives';
 import useIsMobile from '../../hooks/useIsMobile';
 import { AGING_LABELS } from '../../lib/aging-buckets';
@@ -333,7 +316,7 @@ export function EstimateFunnel({ funnel = {}, cohort = null, byService }) {
             </>
           )}
           share={s.pct}
-          color={s.dim ? CHART_PRIOR : CHART_PRIMARY}
+          color={s.dim ? CHART_BAR_SOFT : CHART_BAR}
         />
       ))}
 
@@ -625,7 +608,7 @@ export function TechLeaderboardBars({ leaderboard = [] }) {
           label={<span className={cn(t.unassigned && 'text-alert-fg')}>{i + 1}. {t.name} · {t.jobs} jobs</span>}
           value={fmtMoney(t.revenue)}
           share={(t.revenue / top) * 100}
-          color={t.unassigned ? CHART_ALERT : CHART_SUCCESS}
+          color={t.unassigned ? CHART_ALERT : CHART_BAR}
         >
           <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-14 text-ink-secondary u-nums">
             <span>{fmtMoney(t.rpmh)} per man-hour</span>
