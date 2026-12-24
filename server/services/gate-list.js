@@ -308,6 +308,7 @@ function listGates() {
         summary: summarizeGateDescription(description),
         inverted: catalog.get(name)?.inverted === true,
         readsOn: readsOnFor(name, catalog.get(name)),
+        takesMode: catalog.get(name)?.kind === 'mode',
         ...flipStatus(name, catalog.get(name)),
       };
     })

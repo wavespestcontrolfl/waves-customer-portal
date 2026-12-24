@@ -1197,7 +1197,7 @@
     "kind": "read",
     "role": "admin",
     "approval": null,
-    "scope": "none"
+    "scope": "broad"
   },
   "get_scheduled_job_health": {
     "module": "job-health-tools.js",

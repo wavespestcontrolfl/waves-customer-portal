@@ -9,6 +9,7 @@ const mockGates = [
   gate('GATE_PARTNER_LIST', { value: null, readsOn: false, summary: 'Partner logins.', description: 'Partner logins.' }),
   gate('GATE_SOLVER', { value: 'shadow', readsOn: false, summary: 'Plans several days.', description: 'Plans several days.' }),
   gate('GATE_SALES_LADDER', { summary: 'Commission is 9 percent.', description: 'owner 2026-12-01: commission is 9 percent' }),
+  gate('GATE_QUOTES_SINCE', { value: 'true', readsOn: true, takesMode: true }),
   gate('GATE_MYSTERY_BADGE', { set: false, value: null }),
 ];
 jest.mock('../services/gate-list', () => ({ listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
@@ -81,4 +82,8 @@ test('decisions that cannot be read are not called missing', async () => {
   const answer = await ask('GATE_MYSTERY_BADGE');
   expect(answer.switches[0].why).toBeUndefined();
   expect(answer.decisions_unavailable).toMatch(/a reason may exist/);
+});
+
+test('a switch that takes a date is not called on for the word true', async () => {
+  expect((await ask('GATE_QUOTES_SINCE')).switches[0].is_on).toBeNull();
 });

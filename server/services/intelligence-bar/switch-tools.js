@@ -49,9 +49,16 @@ function best(rows, asked, nameOf, textOf) {
   return scored.filter(({ hits }) => hits >= most - 1).sort((a, b) => b.score - a.score).slice(0, MAX_FOUND).map(({ row }) => row);
 }
 
-/** On or off only for a plain on/off word or no setting; null for a mode, date or list ("shadow" runs, but it is not "on"). */
+/**
+ * On or off only for a plain on/off word or no setting; null for a mode, date or list ("shadow" runs, but it is not "on").
+ * A switch that takes a mode or a date is never called on for the word "true": its reader may not take that word.
+ */
 const PLAIN_WORD = /^(true|false|on|off|1|0|yes|no)?$/i;
-const isOn = (gate) => (gate.set && (gate.value === null || !PLAIN_WORD.test(gate.value.trim())) ? null : gate.readsOn);
+function isOn(gate) {
+  if (!gate.set) return gate.readsOn;
+  if (gate.value === null || !PLAIN_WORD.test(gate.value.trim())) return null;
+  return gate.takesMode && gate.readsOn ? null : gate.readsOn;
+}
 
 // The decisions list is hand-picked without these subjects, so a switch's own note about one stays out of the answer too.
 const PRIVATE = /\b(commissions?|bonus(es)?|rewards?|wages?|salary|payroll|pay ?(rate|sheet|stub|day)|(staff|tech|technician)('s)? pay|offer letters?|tax(es)?|legal|lawsuits?|attorneys?|passwords?)\b/i;
