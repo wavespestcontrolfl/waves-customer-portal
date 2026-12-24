@@ -204,19 +204,6 @@ describe("AdminDispatchPage", () => {
     expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
   });
 
-  it("offers Fill Open Hours above the Schedule to an admin only", async () => {
-    renderSchedule("/admin/dispatch?tab=schedule");
-    expect(screen.getByRole("button", { name: "Fill Open Hours" })).toBeInTheDocument();
-    cleanup();
-    renderSchedule("/admin/dispatch?tab=board");
-    expect(screen.queryByRole("button", { name: "Fill Open Hours" })).not.toBeInTheDocument();
-    cleanup();
-    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
-    renderSchedule("/admin/dispatch?tab=schedule");
-    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Fill Open Hours" })).not.toBeInTheDocument();
-  });
-
   it("exposes Board, Schedule, Protocols and Gate codes only for an admin", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
 

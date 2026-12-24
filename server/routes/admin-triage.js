@@ -13,6 +13,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { lockTriageCall } = require('../utils/triage-locks');
+const { addressNoticeAnswer } = require('../services/address-ask-notice');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -621,7 +622,7 @@ router.get('/', async (req, res) => {
     await stampCallPrepayActions(items, req.techRole === 'admin');
     stampCallPhoneYesActions(items, req.techRole === 'admin');
 
-    res.json({ items, counts });
+    res.json({ items, counts, ...await addressNoticeAnswer(db, req.query, items) });
   } catch (err) {
     logger.error(`[admin-triage] list failed: ${err.message}`);
     res.status(500).json({ error: 'Failed to load triage items' });

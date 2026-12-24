@@ -212,6 +212,6 @@ describe('the list carries the hold visit\'s LIVE address for the read-back dial
     expect(block).toContain('service_address_line1');
     expect(block).toContain('item.visit_address = line;');
     expect(block).toContain("i.reason_code === 'outbound_booking_review'");
-    expect(at).toBeLessThan(src.indexOf('res.json({ items, counts });', at));
+    expect(at).toBeLessThan(src.indexOf('res.json({ items, counts,', at));
   });
 });
