@@ -60,6 +60,11 @@ module.exports = {
     gates: EDITS, input: (s) => ({ invoice_id: s.invoice.id, title: 'Quarterly pest visit' }),
     read: theInvoice('title'), expect: () => ({ title: 'Quarterly pest visit' }),
   }),
+  change_invoice_amounts: onInvoice('make the pest line $130', {
+    gates: ['GATE_IB_INVOICE_AMOUNTS'], input: (s) => ({ invoice_id: s.invoice.id, change_lines: [{ line: 1, amount: 130 }] }),
+    read: async (h, s) => { const r = await h.db('invoices').where({ id: s.invoice.id }).first('total', 'status'); return { total: Number(r.total), status: r.status }; },
+    expect: () => ({ total: 130, status: 'sent' }),
+  }),
   archive_invoice: onInvoice('archive the voided one', {
     gates: EDITS, seed: (cast) => billed(cast, { status: 'void' }), read: theInvoice('archived_at'), expect: () => ({ archived_at: true }),
   }),
