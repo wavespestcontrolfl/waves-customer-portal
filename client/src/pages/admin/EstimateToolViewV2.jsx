@@ -2040,11 +2040,18 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
-// The two tree & shrub programs sold today. Anything else a reopened
-// estimate carries (light — 4x retired 2026-09-24) is shown as 6x in the
-// Program picker and submitted as 6x, never as a tier the builder rejects.
+// The tree & shrub programs a staff quote can price: 6x, 9x, and the
+// office-only 4x (four_x, owner 2026-12-22). Anything else a reopened estimate
+// carries (light, retired 2026-09-24) is shown as 6x in the Program picker and
+// submitted as 6x, never as a tier the builder rejects.
+export const treeShrubProgramOptions = ({ walkup }) => [
+  { value: "standard", label: "6x applications/yr" },
+  { value: "enhanced", label: "9x applications/yr" },
+  { value: "four_x", label: "4x applications/yr" },
+].filter((option) => !(walkup && option.value === "four_x"));
+
 export function sellableTreeShrubTier(tier) {
-  return tier === "enhanced" ? "enhanced" : "standard";
+  return ["enhanced", "four_x"].includes(tier) ? tier : "standard";
 }
 
 export function hasAnyRecurringServiceSelected(form = {}) {
@@ -7508,17 +7515,16 @@ function EstimateToolViewV2({
                           light/standard/enhanced (light retained server-side
                           for the one grandfathered quarterly customer), but
                           4x — Light/Quarterly is dropped from this picker
-                          (owner directive 2026-09-24: stop offering
-                          quarterly tree & shrub care). A reopened estimate
+                          (owner directive 2026-09-24). A reopened estimate
                           that still carries tsTier=light displays 6x here
-                          and the payload builder submits 6x to match. */}
+                          and the payload builder submits 6x to match. The
+                          office-only 4x (four_x, owner 2026-12-22) is a
+                          different, full-product program: listed last, and
+                          only for the office. */}
                       <Field label="Program" id="estimate-tsTier" className="mb-4">
                         <SelectV2
                           k="tsTier"
-                          options={[
-                            { value: "standard", label: "6x applications/yr" },
-                            { value: "enhanced", label: "9x applications/yr" },
-                          ]}
+                          options={treeShrubProgramOptions({ walkup: isWalkupScope })}
                         />
                       </Field>
                       <Field label="Access" id="estimate-tsAccess" className="mb-4">

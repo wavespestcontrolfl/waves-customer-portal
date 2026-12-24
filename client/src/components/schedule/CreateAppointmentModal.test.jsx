@@ -963,6 +963,10 @@ describe('lineIsRetiredSale (codex r35 on #4786)', () => {
     expect(lineIsRetiredSale({ retiredForSale: true, name: 'Anything' })).toBe(true);
   });
 
+  it('keeps the office 4x shrub line, which is sold today on the same quarterly row', () => {
+    expect(lineIsRetiredSale({ officeFourVisit: true, serviceKey: 'tree_shrub_quarterly', name: 'Quarterly Tree & Shrub Care Service', cadence: 'quarterly' })).toBe(false);
+  });
+
   it('leaves current plans and other quarterly services alone', () => {
     expect(lineIsRetiredSale({ serviceKey: 'tree_shrub_program', name: 'Bi-Monthly Tree & Shrub Care', cadence: 'bimonthly' })).toBe(false);
     expect(lineIsRetiredSale({ serviceKey: null, name: 'Tree & Shrub Care', cadence: 'custom', intervalDays: 42 })).toBe(false);
