@@ -1690,7 +1690,8 @@ function typedRecordHolds({ active, draft, record, typedSchema, stationSendHold 
     [scoreMissing, `Pick the ${String(typedSchema.activity?.label || 'activity').toLowerCase()} score, 0 to 5.`],
     [scoreConflict, scoreConflict],
     // Only a report written for this record: a bait station visit on a pest sheet has none of its own.
-    [draft && standardWording, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
+    // An install's report is its own: its stations are new, so there is nothing to find (station-plan.js installCopy).
+    [draft && standardWording && !record.installs, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
     [baitMonitoringHold, baitMonitoringHold],
   ];
 }
@@ -2064,6 +2065,14 @@ function useLaneRecord(service) {
   };
 }
 
+// An install's stations are new: what the form asks about their condition starts at none, under every value the note or the
+// tech gave (`installs`). Any other record as it is.
+function asInstall(record, { plan }) {
+  if (!record || !plan?.values) return record;
+  const given = Object.entries(record.values).filter(([, value]) => String(value ?? '').trim());
+  return { ...record, installs: true, values: { ...plan.values, ...Object.fromEntries(given) } };
+}
+
 // Typed voice fill (GATE_TYPED_VOICE_FILL, Fast Complete step 3): a typed
 // visit's own record (its typed form's values and, when the tech sets it,
 // the activity score) in place of the pest facts. With no typed form every
@@ -2104,7 +2113,7 @@ function useTypedRecord(service, request, note = '') {
     const merged = facts?.type === schema.type ? mergeTypedRecord(ref.current, facts) : ref.current;
     if (!stations.active) return merged;
     const heardMarks = stations.heardMarks(facts?.stationExceptions);
-    return withCounts(merged, stations.countsFor(heardMarks), stations.checkedStatuses(heardMarks));
+    return asInstall(withCounts(merged, stations.countsFor(heardMarks), stations.checkedStatuses(heardMarks)), stations);
   };
   const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.checkedStatuses(stations.marks));
   const priorTrapsSet = usePriorTrapsSet({
@@ -2121,7 +2130,7 @@ function useTypedRecord(service, request, note = '') {
     lane: null,
     mode: schema ? 'typed' : null,
     schema,
-    record: shown,
+    record: asInstall(shown, stations),
     // What the read is judged beside (the server never fills over it), and
     // whether the tech's rating is already set.
     current: shown ? shown.values : typedRecord.values,
@@ -2134,7 +2143,7 @@ function useTypedRecord(service, request, note = '') {
     // How the report write reads the stations from the note (a no-op when not to).
     stationRead: stations.stationRead,
     // The server refused the completion: the stations changed since they were read.
-    stationTotal: stations.pinned.length, stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
+    stationTotal: stations.pinned.length, stationsNew: stations.planned, stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
     // What the stations allow now: Generate waits on the registry (a registry the
     // sheet cannot judge goes to the full form); Complete on the stations being
     // known (the note's read, or the tech's hand check), then on a consumption
@@ -2155,7 +2164,7 @@ function useTypedRecord(service, request, note = '') {
             ...fields.completionExtras, ...stations.outcome.completion,
             ...(creditOffered ? { offerInspectionCredit: offerCredit } : {}),
             // The full form's own body field: a check for every pinned station.
-            ...(entries.length ? { termiteStations: entries, stationRosterSeen: entries.map((entry) => entry.id) } : {}),
+            ...(entries.length ? { termiteStations: entries, stationRosterSeen: entries.map((entry) => entry.id).filter(Boolean) } : {}),
           },
         }
         : fields;
@@ -2185,7 +2194,7 @@ function useTypedRecord(service, request, note = '') {
           {!forceShow && <StationCard checks={stations} locked={busy} shown={reportOn} />}
           {reportOn && (
             <TypedRecordCard
-              schema={cardSchema} record={typedRecord} unclear={draft?.facts?.unclearFields || []}
+              schema={cardSchema} record={asInstall(typedRecord, stations)} unclear={draft?.facts?.unclearFields || []}
               scoreUnclear={draft?.facts?.scoreUnclear === true} readFailed={draft?.facts?.status === 'failed'}
               preDraft={!draft} locked={busy} priorTrapsSet={priorTrapsSet}
               onChange={(key, value) => setTypedRecord((prev) => changeTypedRecord(prev, key, value))}
@@ -2637,7 +2646,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2795,7 +2804,7 @@ function VisitStep({
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded, outlineReuse,
-  diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
+  diagUi, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
@@ -2851,7 +2860,7 @@ function VisitStep({
         <OvernightTimerChips since={onSiteSince} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={keepsClassicCompleteSheet(service)} />
-          <FastCompleteReserviceAsks asks={asks} locked={locked} />
+          <FastCompleteReserviceAsks asks={asks} locked={locked} />{stationPlanCard}
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}

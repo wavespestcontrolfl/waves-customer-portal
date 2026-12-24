@@ -1403,7 +1403,9 @@ router.get('/:serviceId/property-map', async (req, res, next) => {
     }
     // Number(null) is 0 — a finite value that would sail past the payload's
     // missing_coordinates check and center the map at 0,0 (codex round-9 P2).
-    return res.json(await buildPropertyMapPayload(svc.customer_id, coordOrNaN(svc.latitude), coordOrNaN(svc.longitude)));
+    const payload = await buildPropertyMapPayload(svc.customer_id, coordOrNaN(svc.latitude), coordOrNaN(svc.longitude));
+    // An install visit's planned stations, and the photo they stand on (services/station-plan.js).
+    return res.json(await require('../services/station-plan').planForMap(db, { visitId: svc.id, payload }));
   } catch (err) { next(err); }
 });
 
@@ -1418,7 +1420,8 @@ router.get('/customers/:customerId/property-map', requireAdmin, async (req, res,
       .first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
-    return res.json(await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude)));
+    const payload = await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude));
+    return res.json(await require('../services/station-plan').withStationPhotos(payload));
   } catch (err) { next(err); }
 });
 
@@ -1543,6 +1546,28 @@ router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, 
     if (sendStationMapRefusal(res, err)) return undefined;
     return next(err);
   }
+});
+
+// PUT /api/admin/dispatch/:serviceId/station-plan — the technician's own arrangement of an install visit's PLANNED
+// stations (body: { stations: [{ shape }], seen: [shape] }, `seen` the pins the map showed), a visit of their own only. Nothing is installed by it: finishing the visit does.
+router.put('/:serviceId/station-plan', async (req, res, next) => {
+  try {
+    const visit = await db('scheduled_services')
+      .where('scheduled_services.id', req.params.serviceId)
+      .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
+      .first('id');
+    if (!visit) return res.status(404).json({ error: 'Service not found' });
+    const entries = req.body?.stations;
+    const invalid = TermiteStations.validateStationEntriesBody(entries, { allowStatus: false });
+    const { seen } = req.body || {};
+    if (invalid || !Array.isArray(seen) || !entries?.length || entries.some((entry) => entry.id != null || !entry.shape)) {
+      return res.status(400).json({ error: invalid || 'stations must be the planned stations, each with its shape', code: 'termite_stations_invalid' });
+    }
+    if (!(await require('../services/station-plan').savePlan(db, { visitId: visit.id, entries, seen }))) {
+      return res.status(409).json({ error: 'The stations on this property changed, so they are loaded again. Check the map.', code: 'station_roster_changed' });
+    }
+    return res.json({ ok: true });
+  } catch (err) { return next(err); }
 });
 
 // PUT /api/admin/dispatch/:serviceId/stations — the same save from a bait station

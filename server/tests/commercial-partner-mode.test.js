@@ -575,6 +575,11 @@ describe('Phase 3 Commercial Partner Mode', () => {
     });
     expect(setupOverview.initialSetup).toBe(true);
     expect(setupOverview.summaryLine).toBe('2 traps placed this visit');
+    const installOverview = buildFacilityStationOverview({
+      program: 'rodent', summary: { total: 1, checked: 1, installed: true }, stations: [{ id: 'a', number: 1, status: 'ok' }],
+    });
+    expect(installOverview.summaryLine).toBe('1 bait station placed this visit');
+    expect(installOverview.stations[0].statusLabel).toBe('Set This Visit');
     expect(setupOverview.stations.map((s) => s.statusLabel)).toEqual(['Set This Visit', 'Set This Visit']);
 
     const disputedSetupOverview = buildFacilityStationOverview({
