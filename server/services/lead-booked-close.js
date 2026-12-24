@@ -19,6 +19,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { excludeAssessmentBookings } = require('./assessment-booking');
+const { isReService } = require('./re-service');
 const { TERMINAL_UNBOOKED_STATUSES } = require('./accepted-unscheduled-estimates');
 const { linesOfServiceName, serviceLinesConflict } = require('./call-estimate-service-match');
 const { whereCustomerAskUnanswered } = require('./lead-staleness');
@@ -52,7 +53,7 @@ function bookedLeadRows(conn, now) {
       .modify((q) => whereCustomerAskUnanswered(q, { now })),
     'ss',
     'sv',
-  ).select('leads.id', 'leads.customer_id', 'leads.service_interest', 'ss.id as visit_id', 'ss.service_type');
+  ).select('leads.id', 'leads.customer_id', 'leads.service_interest', 'ss.id as visit_id', 'ss.service_type', 'sv.service_key', 'sv.name as service_name');
 }
 
 // Can nothing still win a lead of this customer? With several open leads the resolver only says "ambiguous"; a deal
@@ -87,6 +88,8 @@ async function closeBookedLeads({ now = new Date() } = {}) {
   let closed = 0;
   try {
     const rows = (await bookedLeadRows(db, now))
+      // Older free re-services were finished without the callback flag.
+      .filter((row) => !isReService({ serviceKey: row.service_key, serviceName: row.service_name, serviceType: row.service_type }))
       .filter((row) => !serviceLinesConflict(linesOfServiceName(row.service_interest), linesOfServiceName(row.service_type)));
     for (const row of new Map(rows.map((r) => [r.id, r])).values()) {
       if (await neverWon(row.customer_id)) closed += await closeLead(row, now);

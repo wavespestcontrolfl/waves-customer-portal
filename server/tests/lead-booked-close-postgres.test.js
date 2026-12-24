@@ -94,6 +94,7 @@ postgres('contacted leads whose customer booked (PostgreSQL)', () => {
     ['a visit booked before the lead', {}, { created_at: hours(-72) }],
     ['a cancelled visit', {}, { status: 'cancelled' }],
     ['a free callback', {}, { is_callback: true }],
+    ['a free re-service without the callback flag', {}, { service_type: 'Pest Control Re-Service', status: 'completed' }],
     ['a Waves Assessment', {}, { service_type: 'Waves Assessment' }],
     ['a placeholder with no time', {}, { status: 'pending', window_start: null }],
     ['a follow-up scheduled ahead', { next_follow_up_at: hours(24) }, {}],
