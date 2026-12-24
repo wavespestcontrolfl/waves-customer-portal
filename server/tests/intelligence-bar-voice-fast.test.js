@@ -247,11 +247,15 @@ describe('off the route is no move', () => {
   });
 
   test('also when the day is another one than the visit is on', async () => {
-    expect(await check('take John Carver in Venice off my pest control route for the 30th', { day: '2026-12-30' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
+    for (const words of ['take John Carver in Venice off my pest control route for the 30th', 'remove John Carver in Venice from my Venice pest control route on the 30th']) {
+      expect(await check(words, { day: '2026-12-30' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
+    }
   });
 
   test('a move to the day it is on already changes nothing, so it is no card', async () => {
-    expect(await check('pull John Carver in Venice for the 29th', { day: '2026-12-29' })).toMatchObject({ kind: 'full_bar', reason: 'already_that_day' });
+    expect(await check('pull John Carver in Venice for the 29th', { day: '2026-12-29' })).toMatchObject({ kind: 'full_bar', reason: 'already_then' });
+    expect(await check('move John Carver in Venice to the 29th at 3 PM', { day: '2026-12-29', time: '15:00' })).toMatchObject({ kind: 'full_bar', reason: 'already_then' });
+    expect((await check('move John Carver in Venice to the 29th at 4 PM', { day: '2026-12-29', time: '16:00' })).toolUse.input).toEqual({ appointment_id: 'john-pest', new_date: '2026-12-29', new_time_window: '4 PM' });
   });
 
   test('a real move still gets its card', async () => {
@@ -269,4 +273,6 @@ test('how to get in stays a note beside a code', async () => {
   const words = "Tom Nguyen's lockbox code is 4402, for entry it's the side gate";
   const heard = { action: 'save_access', person: 'Tom Nguyen', lockbox_code: '4402', access_note: "for entry it's the side gate" };
   expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', lockbox_code: '4402', access_notes: "for entry it's the side gate" });
+  const both = { ...heard, access_note: "lockbox code is new, for entry it's the side gate" };
+  expect((await check("Tom Nguyen's lockbox code is new, 4402, for entry it's the side gate", both)).toolUse.input.access_notes).toContain('the side gate');
 });

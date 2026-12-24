@@ -226,12 +226,8 @@ function readStock(fields, words, now) {
 
 const CODE_TALK = new RegExp(`\\b(?:the|a|an|is|to|his|her|their|new|now|changed|update|updated|set|save|front|back|side|main|driveway|property|house|gate|gates|garage|lockbox|keypad|door|code|codes|community|neighborhood|entry|for|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b`, 'g');
 
-// Nothing but words about the code itself: "driveway gate code", "Tom Nguyen's garage code changed". "It's the side gate" is a way in.
-function onlyTheCode(text, fields) {
-  const plain = norm(text);
-  const about = /\bcodes?\b/.test(plain) ? plain.replace(norm(fields.person), '').replace(/\bit\b/g, '') : plain;
-  return !about.replace(CODE_TALK, '').trim();
-}
+// Nothing but the name and words about the code itself: "Tom Nguyen's garage code changed". "It's the side gate" is a way in.
+const onlyTheCode = (text, fields) => !norm(text).replace(norm(fields.person), '').replace(CODE_TALK, '').trim();
 
 function readAccess(fields, words) {
   const folded = Words.fold(words);
@@ -277,13 +273,13 @@ function alreadyBooked(fields, words, visits) {
 }
 
 // "Pull John Carver off my route for the 29th" takes him off that day: no move to it.
-const OFF_THE_ROUTE = /\b(?:off(?: \w+){0,5}|from(?: \w+){0,3}) (?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
+const OFF_THE_ROUTE = /\b(?:off|from)\b.* (?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
 
 const BUILD = {
   async move_visit(fields, { said, visit, words }) {
     if (OFF_THE_ROUTE.test(norm(words))) return bar('off_the_route');
     if (!said.day && !said.time) return ask('no_day', 'What day and time should it move to?');
-    if (!said.time && said.day === visit.date) return bar('already_that_day');
+    if ((said.day || visit.date) === visit.date && (!said.time || fields.time === String(visit.time).slice(0, 5))) return bar('already_then');
     return call('reschedule_appointment', { appointment_id: visit.id, new_date: said.day || visit.date, new_time_window: said.time });
   },
   async book_visit(fields, { said, customer, words, now, find }) {
