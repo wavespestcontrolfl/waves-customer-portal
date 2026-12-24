@@ -145,6 +145,8 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'schedule_sms',
   // The customer is told their technician is on the way.
   'mark_en_route',
+  // The customer is texted their report (and may be asked for a review).
+  'complete_visit',
   // The customer is phoned once the operator answers and presses 1.
   'place_call',
   'reply_via_sms',
@@ -199,6 +201,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
 CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
+// complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
 // place_call: its card lines come from its own preview (place-call-tools.js cardLines).
 CURATED_PREVIEW_TOOL_NAMES.add('place_call');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
@@ -315,6 +319,7 @@ const ACTION_LABELS = {
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
   split_visit: 'Separate a service into its own visit',
+  complete_visit: 'Complete a pest visit',
   place_call: 'Call a customer or lead',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
@@ -408,6 +413,8 @@ const OWN_CARD_LINES = {
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
   // The service that comes off, what stays, and that it can't be put back.
   split_visit: (p) => require('./split-visit-tools').cardLines(p),
+  // Every product and amount, the report word for word, what the customer is sent, and the bill.
+  complete_visit: (p) => require('./complete-visit-tools').cardLines(p),
   // Who is called, at which number, and whose phone rings first.
   place_call: (p) => require('./place-call-tools').cardLines(p),
 };

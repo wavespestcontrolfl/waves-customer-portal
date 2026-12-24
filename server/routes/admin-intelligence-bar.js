@@ -1038,6 +1038,10 @@ const PINNED_DISPLAY_BUILDERS = {
   split_visit: (params, preview) => (preview?.preview === true && preview.tool === 'split_visit'
     ? { customer: preview.customer_name, service: preview.service, stays: preview.stays_at_stop.join(', ') }
     : null),
+  // complete_visit: the card names the customer, the service and each product with its amount.
+  complete_visit: (params, preview) => (preview?.preview === true && preview.tool === 'complete_visit'
+    ? { customer: preview.customer_name, service: preview.service, products: preview.products.map((p) => `${p.name} ${p.amount}`).join(', ') }
+    : null),
   // mark_en_route: the card names the customer, the visit and the technician; who is told rides the contract.
   mark_en_route: (params, preview) => (preview?.preview === true && preview.tool === 'mark_en_route'
     ? { customer: preview.customer_name, visit: preview.service, technician: preview.technician }
@@ -1207,6 +1211,8 @@ const VERIFIED_VERSION_PARAMS = {
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
   split_visit: '_verified_split_visit_version',
+  // complete_visit binds the visit, everything sent to the completion, and the bill.
+  complete_visit: '_verified_complete_visit_version',
   // mark_en_route binds the visit, its technician, the customer's message setting and the other visits at the stop.
   mark_en_route: '_verified_en_route_version',
   // The invoice edit cards bind the invoice version (and, per card, the body, credit balance or visit) they showed.
@@ -3824,6 +3830,7 @@ RULES:
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
+- Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services, behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
 - Lead with the actual outcome or pending approval and a record link. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.

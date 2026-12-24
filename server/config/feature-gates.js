@@ -174,6 +174,7 @@
  *   GATE_IB_PAYOUTS=true (the Intelligence Bar's send_payout and cancel_payout write tools, owner ruling 2026-12-24: the owner login can send Stripe money to the linked bank by running the Banking page's payout handlers (POST /admin/banking/payouts/standard and /instant) in process, or cancel a payout still pending, each on a confirm card (never owner-direct). Needs GATE_IB_PLATFORM. Read at call time via ibPayoutsLive(), strict 'true', dark by default; off = the tools are not offered and a forced call refuses, moving nothing.)
  *   GATE_IB_EN_ROUTE=true (the Intelligence Bar's mark_en_route write tool, owner ruling 2026-12-24: an admin can mark ONE of today's visits En route by running the Schedule page's status handler (PUT /admin/schedule/:id/status) in process, on a confirm card (never owner-direct). It MESSAGES THE CUSTOMER that their technician is on the way. Needs GATE_IB_PLATFORM. Read at call time via ibEnRouteLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_IB_SPLIT_VISIT=true (the Intelligence Bar's split_visit write tool, owner ruling 2026-12-24: an admin can separate ONE service from a shared stop by running the day board's split (visit-groups.js splitChild) on a confirm card (never owner-direct). It sends nothing and can't be put back. Needs GATE_IB_PLATFORM. Read at call time via ibSplitVisitLive(), strict 'true'; unset = kill)
+ *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
  *   GATE_IB_VOID_INVOICE=true (the Intelligence Bar's void_invoice write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can void ONE invoice that has collected nothing on a confirm card (never owner-direct), by running the Invoices page's own Void handler (POST /admin/invoices/:id/void) in process. Voids the invoice, stops its reminders, returns applied account credit, cancels an unconfirmed pay-page session; sends nothing. Refuses (by_owner_rule) any invoice with money received or in flight: refunds and card charges stay on the Invoices page. Needs GATE_IB_PLATFORM. Read at call time via ibVoidInvoiceLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_PREPAY_SWITCH=true (the Intelligence Bar's switch_visit_to_annual_prepay write tool, owner request 2026-11-05: an admin can switch ONE per-application customer to annual prepay from a live visit on a confirm card (never owner-direct), by running the Schedule on-site switch's own one-transaction switch (routes/admin-schedule.js runPrepaySwitch) in process: the unsent per-application draft for that series is voided and an UNPAID annual prepay invoice + payment_pending term are minted at the server-computed price. Sends nothing and charges nothing; the customer moves to annual prepay only when the invoice is paid (collect it from the invoice). Owner choice 2026-11-05: unlike the on-site sheet, the prepay can stay unpaid; voiding it from Invoices re-mints the per-application invoice. Needs GATE_IB_PLATFORM; independent of GATE_ONSITE_PREPAY_SWITCH. Read at call time via ibPrepaySwitchLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
@@ -5232,6 +5233,12 @@ function ibSplitVisitLive() {
   return process.env.GATE_IB_SPLIT_VISIT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_COMPLETE_VISIT read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
+// Bar's complete_visit tool (services/intelligence-bar/complete-visit-tools.js). It messages customers and can bill. Kill: unset.
+function ibCompleteVisitLive() {
+  return process.env.GATE_IB_COMPLETE_VISIT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
 // GATE_IB_PLACE_CALL read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's place_call tool (services/intelligence-bar/place-call-tools.js). It rings phones. Kill: unset.
 function ibPlaceCallLive() {
@@ -8129,6 +8136,7 @@ module.exports.ibInvoiceAmountsLive = ibInvoiceAmountsLive;
 module.exports.ibPayoutsLive = ibPayoutsLive;
 module.exports.ibEnRouteLive = ibEnRouteLive;
 module.exports.ibSplitVisitLive = ibSplitVisitLive;
+module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
 // GATE_IB_PREPAY_SWITCH reader, on its own line.
 module.exports.ibPrepaySwitchLive = ibPrepaySwitchLive;
