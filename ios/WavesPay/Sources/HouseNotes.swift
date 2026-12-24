@@ -59,7 +59,7 @@ final class MetaHearing: GlassesHearing {
 // The words of one note. The glasses send a sentence again and again while it grows, then once more when it is complete.
 struct NoteWords {
     private var complete: [String] = []
-    private var growing = ""
+    private(set) var growing = ""
     private var startedAt: Date?
     private(set) var changedAt: Date?
 
@@ -146,7 +146,8 @@ final class HouseNotes {
         await hearing.stop()
         guard stillCounts() else { return nil }
         // Half a sentence can say the opposite of the whole one.
-        guard !brokeOff else { return .failure(.brokeOff) }
+        // While the glasses stop, an error only counts when the last sentence never came to its end.
+        guard !brokeOff, !(hearing.failed && !words.growing.isEmpty) else { return .failure(.brokeOff) }
         let text = words.text(cueEndedAt: start)
         return text.isEmpty ? .failure(.nothingHeard) : .success(text)
     }

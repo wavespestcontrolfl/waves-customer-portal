@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 private final class FakeHearing: GlassesHearing {
     var isListening = false
-    var fails = false, failed = false
+    var fails = false, failed = false, failsAtStop = false
     var starts = 0, stops = 0
     // The words arrive after "Go ahead." was said, one line at a time.
     var lines: [(String, Bool)] = []
@@ -19,7 +19,7 @@ private final class FakeHearing: GlassesHearing {
         beforeCue.forEach { onWords($0, true) }
     }
     func talk() { lines.forEach { onWords?($0.0, $0.1) } }
-    func stop() async { stops += 1; isListening = false }
+    func stop() async { stops += 1; isListening = false; if failsAtStop { failed = true } }
 }
 
 @MainActor
@@ -105,6 +105,20 @@ final class HouseNotesTests: XCTestCase {
         await hold(rig)
         XCTAssertEqual(notes(rig), [])
         XCTAssertEqual(rig.log.failures, [HouseNotes.Failure.brokeOff.rawValue])
+    }
+
+    func testAnErrorWhileTheGlassesStopOnlyCountsInTheMiddleOfASentence() async {
+        let half = rig()
+        half.hearing.lines = [("Do not use the", false)]
+        half.hearing.failsAtStop = true
+        await hold(half)
+        XCTAssertEqual(notes(half), [])
+        XCTAssertEqual(half.log.failures, [HouseNotes.Failure.brokeOff.rawValue])
+        let whole = rig()
+        whole.hearing.lines = [("Do not use the side gate.", true)]
+        whole.hearing.failsAtStop = true
+        await hold(whole)
+        XCTAssertEqual(notes(whole), ["Do not use the side gate."])
     }
 
     func testAVisitThatEndedWhileThePressWaitedTakesNoNote() async {

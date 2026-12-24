@@ -8,12 +8,17 @@ import { deleteGlassesQueueItem, listGlassesQueue, markGlassesQueueItem, readGla
 const KIND = 'house_note';
 const TRIES = 3;
 
+const isMine = (item) => Boolean(item.takenBy) && item.takenBy === getAdminUser()?.id;
+// Somebody else can sign in while a save waits for the server, and every request goes out under the sign-in of that moment.
+function stillMine(item) {
+  if (!isMine(item)) throw Object.assign(new Error('signed out'), { signedOut: true });
+}
+
 async function queuedNotes() {
   const answer = await listGlassesQueue();
   const items = answer?.status === 'ok' && Array.isArray(answer.items) ? answer.items : [];
   // A note somebody else took on this phone waits, unseen, until they are signed in again.
-  const me = getAdminUser()?.id;
-  return items.filter((item) => item.kind === KIND && item.stopId && me && item.takenBy === me);
+  return items.filter((item) => item.kind === KIND && item.stopId && isMine(item));
 }
 
 async function readWords(item) {
@@ -31,7 +36,8 @@ const put = (stopId, body, note, customerId) => adminFetch(visitNotePath(stopId)
 const changedMeanwhile = (err) => err?.status === 409 && (err.details || {}).code === 'note_changed';
 
 // Resolves to what Undo needs: the note as it is now, and the text before these words.
-async function addToHomeNote({ stopId, customerId: takenFor }, words) {
+async function addToHomeNote(item, words) {
+  const { stopId, customerId: takenFor } = item;
   for (let attempt = 1; ; attempt += 1) {
     const { note, customerId, editable } = await adminFetch(visitNotePath(stopId));
     if (customerId !== takenFor) throw Object.assign(new Error('other home'), { otherHome: true });
@@ -41,6 +47,7 @@ async function addToHomeNote({ stopId, customerId: takenFor }, words) {
     if (before.split('\n').includes(words)) return null;
     const body = underNote(before, words);
     if (body.length > HOME_NOTE_MAX) throw Object.assign(new Error('full'), { full: true });
+    stillMine(item);
     try {
       const saved = await put(stopId, body, note, customerId);
       if (!saved?.note) throw new Error('Could not confirm the save.');
@@ -62,15 +69,17 @@ function whyNot(err) {
 const announce = (stopId) => window.dispatchEvent(new CustomEvent(HOME_NOTE_SAVED_EVENT, { detail: { serviceId: stopId } }));
 
 async function saveOne(item) {
-  const shown = { id: item.id, stopId: item.stopId, home: item.note || '', words: '' };
+  const shown = { id: item.id, stopId: item.stopId, home: item.note || '', takenBy: item.takenBy, words: '' };
   try {
     shown.words = await readWords(item);
+    stillMine(item);
     const undo = await addToHomeNote(item, shown.words);
     await markGlassesQueueItem(item.id, 'verified');
     await deleteGlassesQueueItem(item.id);
     announce(item.stopId);
     return { ...shown, saved: true, undo };
   } catch (err) {
+    if (err.signedOut) return null;
     await markGlassesQueueItem(item.id, 'failed', 'Not saved');
     return { ...shown, saved: false, reason: whyNot(err) };
   }
@@ -84,7 +93,8 @@ async function saveAll() {
     if (item.status === 'verified') await deleteGlassesQueueItem(item.id);
     else results.push(await saveOne(item));
   }
-  return results;
+  // Nothing of theirs goes on the screen of the next person.
+  return results.filter((result) => result && isMine(result));
 }
 
 // One at a time: a note that is being saved is never discarded in the middle.

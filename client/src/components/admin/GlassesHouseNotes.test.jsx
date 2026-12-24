@@ -8,9 +8,10 @@ import GlassesStatusPill from './GlassesStatusPill';
 import { deleteHouseNote, saveHouseNotes } from '../../lib/glasses-house-notes';
 import { HOME_NOTE_SAVED_EVENT } from '../../lib/home-note';
 
-vi.mock('../../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token', getAdminUser: () => ({ id: 'staff-1' }) }));
+vi.mock('../../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token', getAdminUser: () => ({ id: signedIn }) }));
 
 // A small server: one home note per visit, with the real stale check.
+let signedIn = 'staff-1';
 let queue, homes, saves, posted, beforeSave, words;
 const send = (detail, name = 'wavesadmin:glasses') => window.dispatchEvent(new CustomEvent(name, { detail }));
 const item = (id, stopId = 'visit-a') => ({ id, kind: 'house_note', stopId, note: 'Test Home', status: 'saved_local', takenBy: 'staff-1', customerId: stopId.replace('visit', 'home') });
@@ -26,7 +27,7 @@ const answer = (status, body) => new Response(JSON.stringify(body), { status, he
 const homeNote = (body, revision = 1) => ({ id: 'note-1', body, revision });
 
 beforeEach(() => {
-  queue = []; saves = []; posted = []; beforeSave = null; words = {};
+  signedIn = 'staff-1'; queue = []; saves = []; posted = []; beforeSave = null; words = {};
   homes = { 'visit-a': { note: null, customerId: 'home-a', editable: true }, 'visit-b': { note: homeNote('Side gate sticks.'), customerId: 'home-b', editable: true } };
   window.webkit = { messageHandlers: { wavesAdmin: { postMessage: (msg) => {
     posted.push(msg);
@@ -57,6 +58,16 @@ describe('notes spoken into the glasses', () => {
     expect(queue).toHaveLength(2);
     expect(saves).toEqual([]);
     expect(posted.some((msg) => msg.type === 'glassesQueueRead')).toBe(false);
+  });
+
+  it('are not saved or shown when somebody else signs in while the server answers', async () => {
+    queue = [item('1')];
+    words = { 1: 'Gate 1234' };
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', vi.fn(async (...args) => { const got = await fetch(...args); signedIn = 'staff-2'; return got; }));
+    expect(await saveHouseNotes()).toEqual([]);
+    expect(saves).toEqual([]);
+    expect(queue).toMatchObject([{ id: '1', status: 'saved_local' }]);
   });
 
   it('never go to another customer when the visit has moved', async () => {
