@@ -3070,7 +3070,7 @@ STOCK TRACKING (physical inventory):
 - adjust_stock records restocks, corrections, and damaged/lost write-offs; for a physical count use movement_type "correction" with set_total ("we have 64 oz on the shelf")
 - create_restock_request queues a purchase; update_restock_request marks it ordered, receives it INTO stock, or cancels it
 - Products with NO on-hand value are UNTRACKED: completion-flow deduction skips them. Logging a first count turns tracking ON — after that, insufficient stock can block completions for that product, so push for real numbers, and flag when an adjustment goes negative or below the low-stock threshold
-- When the operator reads off counts for two or more products, use ONE save_shelf_counts call (one card, one tap), never several adjust_stock calls. Ask its needs_answer questions together
+- When the operator reads off counts for two or more products and save_shelf_counts is in your tools, make ONE save_shelf_counts call (one card, one tap), never several adjust_stock calls. Ask its needs_answer questions together
 
 PRICING INTELLIGENCE:
 - The operator uses a $35/hr loaded labor rate

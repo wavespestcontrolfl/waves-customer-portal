@@ -198,7 +198,7 @@ Use for: "what's on the restock list?", "anything ordered but not received?", "s
   {
     name: 'adjust_stock',
     description: `Record a physical stock change: a restock (adds), a correction (physical count — use set_total to log "we have X on the shelf"), or damaged/lost stock (removes). Your call returns a preview; the operator confirms in the UI before anything is written. Logging a first count for an untracked product turns stock tracking ON for it — completion flows then deduct and can block on insufficient stock, so counts must be real.
-Counts for two or more products at once: use save_shelf_counts instead (one card for all).
+Counts for two or more products at once: use save_shelf_counts instead when it is in your tools (one card for all).
 Use for: "we have 64 oz of Bifen on the shelf", "add the 2 gallons I bought today", "write off the spilled bag of Prodiamine"`,
     input_schema: {
       type: 'object',

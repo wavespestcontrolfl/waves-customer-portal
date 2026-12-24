@@ -1,28 +1,21 @@
 /**
- * Intelligence Bar: the amounts, units and strengths in an operator's spoken shelf count
+ * Intelligence Bar: the amount and the strengths in an operator's spoken shelf count
  * server/services/shelf-count-words.js
  *
- * Read only to CHECK what the model passed against the words it quoted ("a jug and a half" holds 1.5, not 15). Generous on
- * purpose: a number these words could mean is allowed, and the card shows the words beside it. Never used to fill one in.
+ * The one amount in his words, read here and never by the model: "a jug and a half" is 1.5 containers, "two 50 pound bags"
+ * is 2 containers of 50 lb. Two amounts, or a number with no unit, is a question for him and never a guess.
  */
 const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
   'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
 const TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
-const VALUES = new Map([...ONES.map((word, i) => [word, i]), ...TENS.map((word, i) => [word, (i + 2) * 10]),
-  ['a', 1], ['an', 1], ['none', 0], ['no', 0], ['empty', 0], ['out', 0], ['couple', 2], ['dozen', 12], ['hundred', 100],
-  ['half', 0.5], ['quarter', 0.25], ['quarters', 0.25], ['½', 0.5], ['¼', 0.25], ['¾', 0.75]]);
-const MULTIPLIERS = new Set([100, 12, 0.5, 0.25]);
+const VALUES = new Map([...ONES.map((word, i) => [word, i]), ...TENS.map((word, i) => [word, (i + 2) * 10])]);
+const NUMBER_WORDS_RE = new RegExp(`\\b(${TENS.join('|')})(?:[\\s-]+(${ONES.slice(1, 10).join('|')}))?\\b|\\b(${ONES.join('|')})\\b`, 'g');
 // A code on its own is only one that is not also a word ("get me"); after a number ("2F") any of them counts.
 const CODES = 'sc|ec|ew|cs|wdg|wsg|wsp|wg|wp|df|dg|sl|tl';
 const STRENGTH_RE = new RegExp(`(?<![\\d.-])(\\d+(?:\\.\\d+)?)\\s*(?:%|percent\\b|(${CODES}|se|me|sp|tg|fl|f|g|l)\\b)|(?<![\\d.-])(\\d+\\.\\d+)|(?<![a-z0-9'])(${CODES})\\b`, 'g');
 const ANALYSIS_RE = /\b\d{1,2}[\s-]+\d{1,2}[\s-]+\d{1,2}\b/g;
-const UNIT_WORDS_RE = /\b(?:fl\.?\s*oz|fluid\s+ounces?|ounces?|oz|gal(?:lon)?s?|quarts?|qts?|pints?|pts?|pounds?|lbs?|grams?|g|kg|ml|liters?|each)\b/g;
-// "oz" for fluid and dry ounces alike: spoken "ounces" may be either.
-const UNIT_STEMS = [[/^(?:fl|oz|ounce)/, 'oz'], [/^gal/, 'gal'], [/^q/, 'qt'], [/^p(?:t|int)/, 'pt'], [/^(?:lb|pound)/, 'lb'], [/^g/, 'g'], [/^kg/, 'kg'], [/^ml/, 'ml'], [/^l/, 'l'], [/^each/, 'each'], [/^container/, 'container']];
-const CONTAINERS_RE = /\b(?:bags?|jugs?|bottles?|tubes?|boxes|box|cans?|containers?|cases?|pails?|buckets?|packs?)\b/;
-
 // A number with its unit: "40 ounces", "2 jugs".
-const AMOUNT_RE = /\b\d+(?:\.\d+)?\s*(?:fl\.?\s*oz|ounces?|oz|gal(?:lon)?s?|quarts?|qts?|pints?|pts?|pounds?|lbs?|grams?|gm?|kg|ml|liters?|l|bags?|jugs?|bottles?|tubes?|boxes|box|cans?|containers?|each)\b/gi;
+const AMOUNT_RE = /(?:\b\d+(?:\.\d+)?|\.\d+)\s*(?:fl\.?\s*oz|ounces?|oz|gal(?:lon)?s?|quarts?|qts?|pints?|pts?|pounds?|lbs?|grams?|gm?|kg|ml|liters?|l|bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?|each)\b/gi;
 
 const lower = (text) => String(text || '').toLowerCase();
 
@@ -33,43 +26,53 @@ function strengthsIn(text) {
     .map((item) => (/^\d/.test(item) ? String(Number(item)) : item.replace(/^wdg$/, 'wg'))));
 }
 
-function valueOf(token) {
-  const fraction = /^(\d+)\/(\d+)$/.exec(token);
-  if (fraction) return Number(fraction[1]) / Number(fraction[2]);
-  return /^[\d.]/.test(token) ? Number(token.replace(/,/g, '')) : VALUES.get(token);
+const UNIT = 'fl_oz|oz|gal|qt|pt|lb|kg|ml|g|l|each|container';
+const N = '\\d+(?:\\.\\d+)?';
+const sum = (all, a, b) => String(Number(a) + Number(b));
+const parts = (all, n) => String(Number(n) * 0.25);
+// Spoken amounts to digits and stock units, one step at a time. A case, a box or a pack is not the container on file, so it has no unit here.
+const STEPS = [
+  [/(\d),(?=\d{3}\b)/g, '$1'], [/(?<!\d)\.(?=\d)/g, '0.'], [/½/g, ' 1/2'], [/¼/g, ' 1/4'], [/¾/g, ' 3/4'],
+  [NUMBER_WORDS_RE, (all, ten, one, small) => String(VALUES.get(ten || small) + (one ? VALUES.get(one) : 0))],
+  [/\b(\d+)[\s-]+(\d+)\/(\d+)\b/g, (all, whole, a, b) => String(Number(whole) + a / b)], [/\b(\d+)\/(\d+)\b/g, (all, a, b) => String(a / b)],
+  [/\b(\d+|a) hundred(?: and)?(?: (\d{1,2})\b)?/g, (all, n, rest) => String((n === 'a' ? 1 : Number(n)) * 100 + Number(rest || 0))],
+  [/\b(?:a )?couple(?: of)?\b/g, '2'], [/\b(\d+|a) dozen\b/g, (all, n) => String((n === 'a' ? 1 : Number(n)) * 12)],
+  [/\b(\d+) quarters\b(?: of)?(?: an?\b)?/g, parts], [/\b(?:an? |1 )?half\b(?: of)?(?: an?\b)?/g, '0.5'], [/\b(?:a |1 )?quarter\b(?: of)?(?: a\b)?/g, '0.25'],
+  [new RegExp(`\\b(${N}) and (0\\.\\d+)`, 'g'), sum],
+  [/\bfl(?:uid|\.)?\s*(?:oz|ounces?)\b/g, 'fl_oz'], [/\bounces?\b/g, 'oz'], [/\bgal(?:lon)?s?\b/g, 'gal'], [/\b(?:quarts?|qts)\b/g, 'qt'], [/\b(?:pints?|pts)\b/g, 'pt'],
+  [/\b(?:pounds?|lbs)\b/g, 'lb'], [/\b(?:grams?|gms?)\b/g, 'g'], [/\blit(?:er|re)s?\b/g, 'l'], [/\bpieces?\b/g, 'each'],
+  [/\b(?:bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?)\b/g, 'container'],
+  [new RegExp(`(\\d)(${UNIT})\\b`, 'g'), '$1 $2'], [new RegExp(`\\ban? (?=(?:${UNIT})\\b)`, 'g'), '1 '],
+  [new RegExp(`\\b(${N}) (${UNIT}) and (0\\.\\d+)(?! (?:${UNIT})\\b)`, 'g'), (all, a, unit, b) => `${sum(all, a, b)} ${unit}`],
+];
+// "two 50 lb containers": the first number counts the containers, the second is the size of one.
+const EXPRESSION_RE = new RegExp(`\\b(${N}) (?:(${N}) (${UNIT}) container|(${UNIT}))\\b`, 'g');
+const LEFT_OVER_RE = new RegExp(`\\d|\\b(?:${UNIT.replace('|g|l|', '|')})\\b`);
+const NONE_RE = /\b(?:none|empty|out of|(?:all|are|re|is) out|no (?:more|container|[a-z]+ left))\b/;
+
+/** The words without the numbers of the product's own name ("7.9 F", "90/10", "91-0-13"): those are never the amount. */
+function withoutNameNumbers(text, names) {
+  const own = lower(names.join(' ')).match(/\d[\w./-]*/g) || [];
+  const strengths = new RegExp(`\\b${N}\\s*(?:%|percent\\b|(?:${CODES}|se|me|sp|tg|f)\\b)`, 'g');
+  return own.reduce((words, number) => words.replace(new RegExp(`(?<![\\w.])${number.replace(/[.\\/-]/g, '\\$&')}(?![\\w]|\\.\\d|\\s*(?:fl|oz|ounce|gal|quart|qt|pint|pt|pound|lb|gram|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b)`, 'g'), ' '),
+    lower(text)).replace(ANALYSIS_RE, ' ').replace(strengths, ' ');
 }
 
-// "a jug and a half" 1 + 0.5, "forty two" 40 + 2, "two hundred" 2 x 100, "three quarters" 3 x 0.25.
-function together(first, second) {
-  const sums = second < 1 || first >= 100 || (first >= 20 && first % 10 === 0 && second < 10);
-  return [sums && first + second, MULTIPLIERS.has(second) && first * second].filter((value) => value !== false);
-}
-
-/** The words without the strengths in them ("7.9 F", "20%", and any bare number that is the product's own strength). An amount with its unit stays. */
-function withoutStrengths(text, own) {
-  const amountOrStrength = new RegExp(`(${AMOUNT_RE.source})|${STRENGTH_RE.source}`, 'g');
-  return lower(text).replace(amountOrStrength, (all, amount, number, code, decimal) => (amount || (decimal && !own.has(String(Number(decimal)))) ? all : ' '));
-}
-
-/** Every amount the words could mean. `own` = the strengths in the product's names, which are never amounts. */
-function amountsSaid(text, own = new Set()) {
-  const tokens = withoutStrengths(lower(text).replace(ANALYSIS_RE, ' '), own).replace(/\ba\s+(?=half|quarter)/g, '').match(/\d+\/\d+|\d[\d,]*(?:\.\d+)?|\.\d+|[½¼¾]|[a-z]+/g) || [];
-  const values = tokens.map(valueOf).filter((value) => Number.isFinite(value));
-  const all = new Set(values);
-  let ending = [];
-  for (const value of values) {
-    ending = [value, ...ending.flatMap((before) => together(before, value))];
-    ending.forEach((sum) => all.add(sum));
+/**
+ * The one amount in the words: { amount, unit, size }, where unit is a stock unit or 'container' and size is what he said one
+ * container holds. Otherwise { ask: 'none' | 'unit' | 'several', amount }.
+ */
+function readAmount(text, names) {
+  const words = STEPS.reduce((said, [pattern, to]) => said.replace(pattern, to), withoutNameNumbers(text, names)).replace(/\s+/g, ' ');
+  const found = [...words.matchAll(EXPRESSION_RE)];
+  if (found.length === 1 && !LEFT_OVER_RE.test(words.replace(EXPRESSION_RE, ' '))) {
+    const [, amount, sizeAmount, sizeUnit, unit] = found[0];
+    return { amount: Number(amount), unit: unit || 'container', size: sizeAmount ? { amount: Number(sizeAmount), unit: sizeUnit } : null };
   }
-  return all;
+  const numbers = words.match(new RegExp(N, 'g')) || [];
+  if (!numbers.length) return NONE_RE.test(words) ? { amount: 0, unit: null, size: null } : { ask: 'none' };
+  if (found.length || numbers.length > 1) return { ask: 'several' };
+  return Number(numbers[0]) === 0 ? { amount: 0, unit: null, size: null } : { ask: 'unit', amount: Number(numbers[0]) };
 }
 
-const unitStem = (word) => UNIT_STEMS.find(([stem]) => stem.test(lower(word)))?.[1] || lower(word);
-
-/** The units the words name, by stem. */
-function unitsSaid(text) {
-  const words = lower(text);
-  return new Set([...(words.match(UNIT_WORDS_RE) || []).map(unitStem), ...(CONTAINERS_RE.test(words) ? ['container'] : [])]);
-}
-
-module.exports = { AMOUNT_RE, ANALYSIS_RE, amountsSaid, strengthsIn, unitsSaid, unitStem };
+module.exports = { AMOUNT_RE, ANALYSIS_RE, readAmount, strengthsIn };
