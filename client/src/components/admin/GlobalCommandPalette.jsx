@@ -67,6 +67,7 @@ import { createRequestIdentity, definitiveFailure, ibSessionId } from "../../uti
 import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
 import ToolActivityList from "./ToolActivityList";
 import { renderAnswerInline } from "./answerInline";
+import { usesOfficeMessages } from "../../hooks/useStaffRole";
 import KnowledgeGapPrompt, { useKnowledgeGaps } from "./KnowledgeGapPrompt";
 import { formatETDateTime } from "../../lib/timezone";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -258,9 +259,9 @@ function lastTurnText(history, role) {
 // ─── Markdown renderer ──────────────────────────────────────────
 const ANSWER_STRONG = { style: { color: "#0F172A", fontWeight: 500 } };
 
-function renderMarkdown(text, onNavigate) {
+function renderMarkdown(text, onNavigate, canCall) {
   if (!text) return null;
-  const inline = { onNavigate, strong: ANSWER_STRONG };
+  const inline = { onNavigate, canCall, strong: ANSWER_STRONG };
   const lines = text.split("\n");
   const elements = [];
   let key = 0;
@@ -1069,7 +1070,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
               onRetry={loadThreads} onOpen={openThread} />
           </> : <>
             {taskCard}
-            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} onNavigate={followLink} />
+            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} onNavigate={followLink} canCall={usesOfficeMessages(user)} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
@@ -1126,9 +1127,9 @@ function AskBarLinks({ loading, hasAnswer, attached, panelShown, showThreads, ca
   );
 }
 
-function IntelligenceResponse({ response, activity, task, onNavigate }) {
+function IntelligenceResponse({ response, activity, task, onNavigate, canCall }) {
   const hasActions = task && (task.pendingActions?.length || task.receipts?.length);
-  const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{renderMarkdown(response, onNavigate)}</div>;
+  const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{renderMarkdown(response, onNavigate, canCall)}</div>;
   // A failure is never folded away under an earlier request's card.
   const plain = !hasActions || /^(Error|Status unavailable): /.test(response || "");
   return <>

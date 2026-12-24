@@ -88,6 +88,25 @@ module.exports = {
     }, { status: 'published', astro_status: 'merged', astro_pr_number: 71 }),
     ask: () => 'Make the fixture post live',
   },
+  post_to_social: {
+    gates: ['GATE_IB_SOCIAL_POST'], ask: (s) => `Post on Facebook: ${s.text}`, input: (s) => ({ text: s.text, places: ['facebook'] }),
+    // The page itself is a stand-in: what is posted, and what is kept, is publishToAll's own row.
+    seed: async (cast) => {
+      const s = { text: `Fixture words ${uuid().slice(0, 8)}` };
+      const social = require('../../../services/social-media');
+      const spies = [
+        jest.spyOn(social, 'assertSocialPublishingReady').mockResolvedValue({ ready: true }),
+        jest.spyOn(social, 'publishToAll').mockImplementation(async ({ title, customContent, channels }) => {
+          await cast.db('social_media_posts').insert({ title, source_type: 'manual', status: 'published', published_content: JSON.stringify(customContent) });
+          return { success: true, platforms: channels.map((platform) => ({ platform, success: true })) };
+        }),
+      ];
+      cast.onRetire(async (db) => { spies.forEach((spy) => spy.mockRestore()); await db('social_media_posts').where({ title: s.text }).del(); });
+      return s;
+    },
+    read: async (h, s) => ({ posts: await h.db('social_media_posts').where({ title: s.text }).select('status', 'published_content') }),
+    expect: (s) => ({ posts: [{ status: 'published', published_content: { facebook: s.text } }] }),
+  },
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
     params: () => ({ payout_id: 'po_test_new' }), stripe: () => ['payouts.cancel po_test_new'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),

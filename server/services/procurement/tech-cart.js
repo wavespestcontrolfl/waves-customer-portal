@@ -20,7 +20,7 @@ const { SOURCE_CART_ORDER, CART_APPROVAL_MS, canAutoOrder, cartAdapters, isMaybe
 const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./live-restock-request');
 const { readCartLines, siteLink, officeOpen } = require('./order-cart');
 const { siteoneBranches, branchName, usualBranch } = require('./siteone-branches');
-const { newOrder, shareOut } = require('./cart-order-dispatch');
+const { newOrder, shareOut, isTestRun } = require('./cart-order-dispatch');
 const { whyWords, closeStoppedAlerts } = require('./cart-stop');
 const { askedQuote, liveQuote, quoteView } = require('./cart-quote');
 const { MAX_LINES } = require('./adapters/siteone-cdp-args');
@@ -75,7 +75,7 @@ function decided(line, row, { cart, source, branchStoreId, order }) {
   if (source === SOURCE_CART_ORDER) metadata.vendorId = line.store.id;
   return { metadata: JSON.stringify(metadata), source, updated_at: new Date() };
 }
-const approvedCart = (by, maxCents) => ({ state: 'approved', at: new Date().toISOString(), by, maxCents });
+const approvedCart = (by, maxCents) => ({ state: 'approved', at: new Date().toISOString(), by, maxCents, testRun: isTestRun(process.env) });
 
 // Read before the transaction too: trying a store login's older key fails inside one and would end it. The dispatcher checks
 // the store again before it orders.
@@ -348,8 +348,10 @@ async function decideCart({ requestIds, approve, adminId, now = new Date() }) {
       return { state: 'declined' };
     }
     if (storeOrders && shown.lines.every(isBuyable) && !(await comingFrom(trx, shown.lines, { decidedOnly: true })).size) {
-      const branches = siteoneBranches().length ? [...new Set([...shown.rowOf.values()].map((row) => restockMeta(row.metadata).branchStoreId || null))] : [null];
+      const branches = [...new Set([...shown.rowOf.values()].map((row) => restockMeta(row.metadata).branchStoreId || null))];
       if (branches.length > 1) throw refuse('These are for two branches. Take them one at a time.', 'one_branch', 400);
+      // The branch the technician picked is never swapped for the usual one because the list of branches changed.
+      if (branches[0] && !branchName(branches[0])) throw refuse('The branch they picked is not set up now. Nothing was ordered.', 'branch_unknown');
       await askStore(trx, shown, branches[0]);
       return { state: 'checking' };
     }
@@ -364,7 +366,7 @@ const withState = (lines, rows) => {
   return lines.map((line) => {
     const row = byId.get(line.requestId);
     const state = (mayHaveIt(row) && 'check') || (row.status === 'ordered' && 'ordered') || restockMeta(row.metadata).cart?.state || null;
-    return { ...line, state, branch: branchOf(row), techId: String(row.created_by || ''), techName: row.created_by_name, askKey: restockMeta(row.metadata).quote?.id || null };
+    return { ...line, state, branch: branchOf(row), techId: String(row.created_by || ''), techName: row.created_by_name, askKey: restockMeta(row.metadata).quote?.id || null, askedAt: restockMeta(row.metadata).cart?.at || null };
   });
 };
 
@@ -403,8 +405,11 @@ async function readOfficeApprovals({ now = new Date() } = {}) {
   const known = new Set(rows.map((row) => row.id));
   const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
   const able = new Map(await Promise.all(storeIds.map(async (id) => [id, await canAutoOrder({ vendorId: id, adapters: cartAdapters() })])));
-  // Where the portal cannot order (any more), the price is no use: the office gets Approve and buys by hand.
-  const waits = withState(lines.filter((line) => known.has(line.requestId)), rows).map((line) => ({ ...line, coming: coming.has(line.productId), askKey: able.get(line.store?.id) ? line.askKey : null }));
+  const all = withState(lines.filter((line) => known.has(line.requestId)), rows).map((line) => ({ ...line, coming: coming.has(line.productId) }));
+  // Where the portal cannot order (any more), or one product of the ask is already being bought, Buy would be refused: the
+  // whole ask gets Approve instead, and the office buys by hand.
+  const refused = new Set(all.filter((line) => line.coming || !able.get(line.store?.id)).map((line) => line.askKey));
+  const waits = all.map((line) => ({ ...line, askKey: refused.has(line.askKey) ? null : line.askKey }));
   return {
     limitCents: WEEK_LIMIT_CENTS, asked: waits,
     // By `askKey`: each Ask is its own store order.

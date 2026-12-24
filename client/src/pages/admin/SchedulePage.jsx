@@ -208,6 +208,7 @@ import {
 import {
   protocolCompletionDefaultSelections,
   cardRateRow,
+  isReservicePestCard,
 } from "../../lib/protocol-completion-defaults";
 import {
   applyTaurusYearlyLimit,
@@ -14043,11 +14044,11 @@ export function CompletionPanel({
   const pestDefaultMixSnapshotRef = useRef(null);
   useEffect(() => {
     if (pestDefaultMixSeededRef.current) return;
-    if (isTypedFindings || isBedBugVisit || !isRegularPestVisit) return;
+    if (!isRegularPestVisit) return;
     if (visitOutcome !== "completed") return;
     if (!protocolCompletionDefaultsSettled) return;
     // The server's card answer first: a no-card visit (noCardConfirmed) seeds nothing. A failed actions read alone keeps the mix.
-    if (noCardConfirmed) return;
+    if (noCardConfirmed || isReservicePestCard(protocolCompletionDefaults)) return;
     if (service.serviceType && !protocolActionsLoaded && !protocolActionError) return;
     if (!Array.isArray(products) || products.length === 0) return;
     if (selectedProducts.length) {
@@ -14075,7 +14076,7 @@ export function CompletionPanel({
     if (!rows.length) return;
     pestDefaultMixSnapshotRef.current = JSON.stringify(rows);
     setSelectedProducts(rows);
-  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
+  }, [products, service, selectedProducts, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
   // Server-curated protocol/default-products prefill (owner ruling
   // 2026-09-26) for every non-lawn, non-pest program the server has a
   // curated product list for — cockroach today (Alpine WSG + Gentrol IGR +

@@ -1088,6 +1088,10 @@ const PINNED_DISPLAY_BUILDERS = {
   publish_blog_post: (params, preview) => (preview?.preview === true && preview.tool === 'publish_blog_post'
     ? { post: preview.title, goes_live: 'yes' }
     : null),
+  // post_to_social: the card names the pages; the exact words ride the contract.
+  post_to_social: (params, preview) => (preview?.preview === true && preview.tool === 'post_to_social'
+    ? { pages: preview.places }
+    : null),
   // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
   send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
     ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
@@ -1232,6 +1236,8 @@ const VERIFIED_VERSION_PARAMS = {
   // open_blog_preview / publish_blog_post bind the post, its text, its publishing state and the commit that goes live.
   open_blog_preview: '_verified_blog_publish_version',
   publish_blog_post: '_verified_blog_publish_version',
+  // post_to_social binds the text, the link, its title and every page.
+  post_to_social: '_verified_social_post_version',
   cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
@@ -3865,6 +3871,7 @@ RULES:
 - Staff logins: staff_login (when it is in your tools) adds a technician, changes the email someone signs in with, or turns a login off or back on, always on a confirmation card. An email address must be TYPED by the operator in the message that asks for it: if it was spoken, ask them to type the request. Never spell, guess or look one up. Pay, office access, PINs, Google sign-in and the owner's login are on the Staff page.
 - Ordering supplies: price_store_order then buy_store_order (when they are in your tools), each on its own confirmation card. The first asks the store for its total and buys nothing; the second buys at that total. Never say something was ordered when it was only priced or approved, and never pick a store or a branch. create_restock_request adds a product to the cart.
 - Blog posts: open_blog_preview then publish_blog_post (when they are in your tools), each on its own confirmation card. The first opens a preview and nothing goes live; the second puts that preview on the public website. Never say a post is live when only its preview was opened or it was just approved, and never pick a post. Writing, scheduling and taking a post down stay on the Blog page.
+- Social posts: post_to_social (when it is in your tools) posts publicly on the pages the operator named, on its own confirmation card. Pass their words exactly; if they asked you to write it, show them the text first. Never pick the pages. Pictures, videos and Instagram stay on the Social page.
 - New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
@@ -3872,7 +3879,7 @@ RULES:
 - Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services, behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
-- Lead with the actual outcome or pending approval and a record link. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
+- Lead with the actual outcome or pending approval and a record link. When you name a customer you looked up, make the first mention of the name that link: [Pat Morgan](/admin/customers?customerId=<their id>). Write phone numbers as (941) 555-0100 and addresses with the street and city, as plain text: the screen makes them tappable. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
 - Number read-back: when the operator gives a money amount, date, time, quantity or rate that differs from a value you stated or asked them to confirm in your previous turn, act on neither. Ask one short question naming both ("You said $60.33, but earlier it was $61.33. Which one?") and prepare no card until they answer. Voice dictation often mishears digits.
 - Answer buttons: when you must ask the operator to choose between two to four specific values (amounts, dates, times, quantities, products, or customers already named) and offer_choices is in your tools, call it with those exact values as the operator would say them ("$61.33", not a sentence), then ask the question in your reply text as usual. A button shows the value and a tap sends exactly that value as the operator's next message: treat it as their answer to the question you just asked. Never use it for a yes/no or to confirm a write: a write is confirmed only on its confirmation card, and a button never confirms, approves or commits anything.
 - Addresses: before you save or change any street address (add_customer_property, update_customer, update_lead_contact, create_customer, correct_invoice_address), run check_address on it and use Google's spelling, city and ZIP. Never guess a ZIP and never fix a street spelling from memory. If Google's result differs from what the operator said or from a call transcript, show both and ask which is right. If the operator says a spelling is wrong, run check_address again with their words instead of repeating the transcript. If check_address returns not_attempted or api_unavailable, say the address could not be verified and ask the operator for the ZIP. An address change always shows a confirmation card with the exact address, so put Google's version on it.
@@ -3991,7 +3998,8 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
 
 // A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
 // limit it ends here, with nothing proposed. True = answered.
-const spokenLimitReply = (activeTask, historyBase = []) => ({ response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+const LIMIT_REACHED = 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.';
+const spokenLimitReply = (activeTask, historyBase = [], response = LIMIT_REACHED) => ({ response, spokenLimit: true,
   toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
 async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
   if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
@@ -4006,7 +4014,8 @@ async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
 function stoppedTask(err, activeTask, proposals, failureTurn) {
   if (!err?.notSent) return { state: 'outcome_unknown' };
   const state = proposals.length ? 'awaiting_approval' : 'responded';
-  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase), taskState: state } };
+  const why = err.code === 'SPOKEN_LIMIT' ? LIMIT_REACHED : 'This one was not finished from the glasses. Ask it here.'; // our own error, or a call that is only for the phone
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase, why), taskState: state } };
 }
 
 const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);

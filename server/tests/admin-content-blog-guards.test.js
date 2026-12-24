@@ -15,7 +15,6 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/content/blog-writer', () => ({}));
-jest.mock('../services/content/blog-auditor', () => ({}));
 jest.mock('../config/models', () => ({}));
 jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: () => [] }));
 jest.mock('../services/content/autonomous-review-queue', () => ({}));
@@ -218,7 +217,8 @@ describe('GET /blog sort/limit hardening', () => {
     tableState.post = { count: '523' };
     const page = await invoke('get', '/blog', { query: { status: 'published', offset: '200' } });
     expect(page.statusCode).toBe(200);
-    expect(page.payload).toMatchObject({ posts: [{ id: 'a' }], total: 523, offset: 200 });
+    // Nothing else rides along: the per-status counts nobody read are gone.
+    expect(page.payload).toEqual({ posts: [{ id: 'a' }], total: 523, offset: 200 });
     const listQuery = db.mock.results.find((r) => r.value.offset.mock.calls.length)?.value;
     expect(listQuery.offset).toHaveBeenCalledWith(200);
 
@@ -227,14 +227,14 @@ describe('GET /blog sort/limit hardening', () => {
   });
 });
 
-// The tab counts and their endpoint are retired. The path now reaches the
-// single-post route, which must answer "not found" and never query with it.
-test('GET /blog/analytics is gone: a plain 404, no database read', async () => {
+// The tab counts and the Audit tab are retired with their endpoints. Each path now
+// reaches the single-post route, which must answer "not found" and never query with it.
+test.each(['analytics', 'audit'])('GET /blog/%s is gone: a plain 404, no database read', async (name) => {
   setupDb();
-  const res = await invoke('get', '/blog/:id', { params: { id: 'analytics' } });
+  const res = await invoke('get', '/blog/:id', { params: { id: name } });
   expect(res.nextErr?.statusCode).toBe(404);
   expect(db).not.toHaveBeenCalled();
-  expect(router.stack.some((layer) => layer.route?.path === '/blog/analytics')).toBe(false);
+  expect(router.stack.some((layer) => layer.route?.path === `/blog/${name}`)).toBe(false);
 });
 
 // codex r4 (P0): the manual publish lane must own the row while publishAstro

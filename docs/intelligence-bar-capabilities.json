@@ -1388,7 +1388,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "KyYqyS3Om1vU8qq-t4nME03fyjZ8QF4MWOP6ubfsUuA",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "KyYqyS3Om1vU8qq-t4nME03fyjZ8QF4MWOP6ubfsUuA",
+      "tools": [
+        "post_to_social"
+      ],
+      "domainOperation": "services/social-media.js publishToAll",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_SOCIAL_POST, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The exact words, the link and every page are pinned and derived again at Confirm.",
+      "inputsAndEffects": "One text and an optional link on the named Facebook, LinkedIn, Google and X pages. The same content checks, switches and pause as the button.",
+      "review": "Owner 2026-12-24. Request traced against the Social page handler.",
+      "verifiedScopes": [
+        "owner: post one text, with or without a link, on named pages"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "Instagram, pictures, videos and a different text per page",
+          "reason": "The picture is made after the tap, so a card cannot show it; these stay on the Social page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-social-post-postgres.test.js"
+      ]
     },
     {
       "id": "07325588b1347d2db7695e0f",
@@ -32492,9 +32513,9 @@
       },
       "baselineFingerprint": "PN2FwWFi2ujFrOT3A3WKRsYfFeIXHooA8K8Q32NJyhE",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "cOmqExaa6AmIIFQdcd_c7nBY0pAYmufUDNdUpdwSasc",
+      "reviewedFingerprint": "_ebPZuikYt6lrTudpxztrrEY0NTibz4_YV8ZC_JePro",
       "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js. Dec 20 admin dialogs: verified requireAdmin, onSiteCallMiddleware and callHandler in admin-communications.js. CallBridgeLink.dialogs.test.jsx covers explicit approval, cancellation, changed contacts and timeout without automatic retry. 2026-12-23 Messages opens on Needs you: NeedsYouTab.test.jsx and fixture browser checks.",
+        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js. Dec 20 admin dialogs: verified requireAdmin, onSiteCallMiddleware and callHandler in admin-communications.js. CallBridgeLink.dialogs.test.jsx covers explicit approval, cancellation, changed contacts and timeout without automatic retry. 2026-12-23 Messages opens on Needs you: NeedsYouTab.test.jsx and fixture browser checks. 2026-12-24 Ask answer links (PR #11060): optional ownCell on the body makes an office login with no saved cell get a refusal instead of ringing the owner phone. Covered by answerContacts.test.jsx and admin-communications-call.test.js.",
         "reason": "The existing staff call request now uses a 30-second abort signal. The method, endpoint, authentication and body are unchanged. A timeout leaves the outcome uncertain, so the dialog asks staff to check their phone before trying again."
       }
     },
@@ -39388,22 +39409,6 @@
         "review": "client/src/pages/admin/TimeTrackingPage.auto-close.test.jsx; docs/design/decisions/2026-12-22-staff-inventory-combined.md",
         "reason": "The same payroll-week CSV download the Approvals tab made, from the same read-only GET. Changes nothing."
       }
-    },
-    {
-      "id": "e932554cc6299019c501674a",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 2051,
-        "handler": "AuditTab"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/blog/audit",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "_o9mruSXIQgVvD3pWrz-2h_Jrwvn9itHmWXAHymqiUg",
-      "status": "unmapped"
     },
     {
       "id": "e9928b8aba962121eb11034e",

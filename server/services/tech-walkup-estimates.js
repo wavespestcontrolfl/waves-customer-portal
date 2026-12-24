@@ -22,7 +22,7 @@ const { cleanEmail, cleanText } = require('../utils/intake-normalize');
 const { properCase } = require('../utils/name-case');
 const { phoneIdentityKey } = require('../utils/phone');
 const { etDateString } = require('../utils/datetime-et');
-const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { applyOpenLeadPredicate } = require('./lead-statuses');
 const { findCustomersAtAddress } = require('./customer-address-match');
 const { creditCreator } = require('./estimate-sold-by');
 const { hasPrimaryStreetNumber } = require('./estimator-engine/unit-scope-model');
@@ -107,21 +107,32 @@ function walkupDraftEstimateId(intakeId) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+// The quote goes out by text or email, so a customer we cannot text needs an email.
+function intakeEmail(body, { typedByTech, canText }) {
+  const email = cleanEmail(body.email || '') || null;
+  if (email && !EMAIL_RE.test(email)) throw new WalkupError(400, 'Valid email address is required.', 'INVALID_EMAIL');
+  if (!email && typedByTech) {
+    throw new WalkupError(400, 'Email is required when the technician types on the customer\'s behalf.', 'EMAIL_REQUIRED_TYPED_BY_TECH');
+  }
+  if (!email && !canText) {
+    throw new WalkupError(400, 'We can only text US numbers. Add an email so we can send the quote.', 'EMAIL_REQUIRED_NO_TEXTS');
+  }
+  return email;
+}
+
 function validateIntakeContact(body) {
   const firstName = properCase(cleanText(body.firstName || '', 80));
   const lastName = properCase(cleanText(body.lastName || '', 80));
   if (!firstName || !lastName) throw new WalkupError(400, 'First and last name are required.', 'NAME_REQUIRED');
   const normalizedPhone = normalizeLeadWebhookPhone(body.phone || '');
-  if (!normalizedPhone) throw new WalkupError(400, 'Valid phone number is required.', 'INVALID_PHONE');
+  if (!normalizedPhone?.isSmsEligible && !normalizedPhone?.isInternational) {
+    throw new WalkupError(400, 'Valid phone number is required.', 'INVALID_PHONE');
+  }
   if (typeof body.typedByTech !== 'boolean') {
     throw new WalkupError(400, 'typedByTech must be an explicit boolean (true or false).', 'INVALID_TYPED_BY_TECH');
   }
   const typedByTech = body.typedByTech;
-  const email = cleanEmail(body.email || '') || null;
-  if (email && !EMAIL_RE.test(email)) throw new WalkupError(400, 'Valid email address is required.', 'INVALID_EMAIL');
-  if (typedByTech && !email) {
-    throw new WalkupError(400, 'Email is required when the technician types on the customer\'s behalf.', 'EMAIL_REQUIRED_TYPED_BY_TECH');
-  }
+  const email = intakeEmail(body, { typedByTech, canText: normalizedPhone.isSmsEligible });
   return { firstName, lastName, rawPhone: cleanText(body.phone || '', 40), normalizedPhone, email, typedByTech };
 }
 
@@ -179,7 +190,7 @@ function compareIntakeAndCandidateAddress(intakeAddrRaw, candidate) {
   const candAddr = formatCandidateAddress(candidate);
   const comparable = hasPrimaryStreetNumber(intakeAddr) && hasPrimaryStreetNumber(candAddr);
   if (!comparable) return { comparable: false, matches: false };
-  return { comparable: true, matches: sameStreetAddress(intakeAddr, candAddr) };
+  return { comparable: true, matches: sameStreetAddress(intakeAddr, candAddr, { requireExactUnit: true }) };
 }
 
 function hasContradictingToken(a, b) {
@@ -200,7 +211,8 @@ function isCustomerCorroboratedByContact(candidate, contact) {
   if (hasContradictingToken(candFirst, inFirst) || hasContradictingToken(candEmail, inEmail)) return false;
   const emailCorroborated = Boolean(candEmail && candEmail === inEmail);
   const addr = compareIntakeAndCandidateAddress(contact.address, candidate);
-  if (emailCorroborated || addr.matches) return true;
+  const lastNameConflicts = hasContradictingToken(firstTokenLower(candidate.last_name), firstTokenLower(contact.lastName));
+  if (emailCorroborated || (addr.matches && !lastNameConflicts)) return true;
   if (candEmail || addr.comparable) return false;
   return stubNameMatches(candidate, contact, inFirst, candFirst);
 }
@@ -254,9 +266,7 @@ async function findOpenLeadForWalkup(trx, phoneFormatted, corroboratedCustomerId
   if (phoneConflict) return null;
   const phone = normalizedPhoneWhereClause(phoneFormatted);
   if (!phone) return null;
-  return trx('leads')
-    .whereNull('deleted_at')
-    .whereIn('status', OPEN_LEAD_STATUSES)
+  return applyOpenLeadPredicate(trx('leads').whereNull('deleted_at'))
     .where(function matchContact() {
       this.whereRaw(phone.sql, phone.bindings);
       if (corroboratedCustomerId) this.orWhere('customer_id', corroboratedCustomerId);
@@ -1120,7 +1130,9 @@ function wrapCustomSenderForAttempt(dbConn, customSendFn) {
 
 function resolveWalkupAttemptKey(body) {
   const raw = body?.idempotencyKey || body?.idempotency_key || body?.sendAttemptId || '';
-  return typeof raw === 'string' && SEND_KEY_RE.test(raw) ? raw : crypto.randomUUID();
+  // The page keeps one key per send, so a retry after a lost answer never sends the quote twice.
+  if (typeof raw === 'string' && SEND_KEY_RE.test(raw)) return raw;
+  throw new WalkupError(400, 'Valid idempotency key is required.', 'INVALID_IDEMPOTENCY_KEY');
 }
 
 async function assertWalkupEstimateSendableForIntake(trx, intake, estimate, binding, channel) {
@@ -1235,7 +1247,7 @@ async function finalizeWalkupSendCounters({ database, reserved, technician, at, 
     estimate: reserved.estimate,
     technicianName: technician.name,
     reason: sendFailureReasonFromChannels(channels),
-    fallbackEmailed,
+    fallbackEmailed: fallbackEmailed || channels.email?.ok === true,
   });
 }
 

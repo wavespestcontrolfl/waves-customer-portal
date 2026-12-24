@@ -13,13 +13,14 @@ import WdoIntelligenceBar from './WdoIntelligenceBar';
 import ProjectSignStep, { heldInvoiceOffered, canEditSignStep, signStepActions } from './ProjectSignStep';
 import WdoSignaturePad from './WdoSignaturePad';
 import { OFFICIAL_FORMS, PRE_TREATMENT_CERTIFICATE_TYPE, WDO_PROJECT_TYPE } from '../../lib/officialForms';
+import useWdoLookup from '../../hooks/useWdoLookup';
 import useSavedReport from '../../hooks/useSavedReport';
 import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
 import { ReportBox, ReportBoxRow } from './ReportBox';
 import { wdoAnswersLine } from '../../lib/officialFormLabels';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { VisitDetailsContext } from './FastCompleteHeaderParts';
-import { applyProfileToWdoFindings, applyHistoryToWdoFindings, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
+import { applyProfileToWdoFindings, applyHistoryToWdoFindings, applyRecordedTreatment, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
@@ -425,6 +426,43 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
   return next;
 }
 
+// The customer of a report that was not opened from a visit.
+function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed, onPick, onChange }) {
+  if (customerId) {
+    return (
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
+          {typeLabel && <p className="m-0 text-ink-secondary">{typeLabel}</p>}
+        </div>
+        {onChange && <Button className="shrink-0" onClick={onChange}>Change</Button>}
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-2">
+      <Field id="create-project-customer" label="Customer" required>
+        <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
+      </Field>
+      {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
+      {customerResults.length > 0 && (
+        <div className={RESULTS}>
+          {renderWithDidYouMean(customerResults, (customer) => (
+            <ResultRow
+              title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
+              onPick={() => onPick(customer)}
+            >
+              {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
+            </ResultRow>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const fieldNote = (key, lookupNotes, chemistry) => lookupNotes[key] || chemistryNote(key, chemistry);
+
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
   defaultCustomerId, defaultScheduledServiceId,
@@ -457,6 +495,7 @@ export default function CreateProjectModal({
   const [confirm, confirmDialog] = useConfirmDialog();
   const isSheet = presentation === 'sheet';
   const [typesRegistry, setTypesRegistry] = useState(null);
+  const [wdoAutoLookup, setWdoAutoLookup] = useState(false);
   const [typesFailed, setTypesFailed] = useState(false);
   const [productCatalog, setProductCatalog] = useState([]);
   const [scheduledApplicationPrefill, setScheduledApplicationPrefill] = useState(null);
@@ -551,6 +590,7 @@ export default function CreateProjectModal({
   );
   const signaturePadRef = useRef(null);
   const sendNowRef = useRef(false);
+  const treatmentAnsweredRef = useRef(Boolean(resumeProjectId)); // a saved report's answers are the licensee's
   // Invoice-first official-document completion is two durable server actions:
   // deliver the invoice with the report, then close the service.
   // Keep its own lock so no sign-step exit can unmount either request.
@@ -767,13 +807,11 @@ export default function CreateProjectModal({
   }, []);
 
   function restoreDraft() {
-    const d = savedDraft;
-    if (!d) return;
-    // Restored content is user content — keep the draft armed so further
-    // edits stay protected.
+    const d = savedDraft; // the button shows only while there is one
+    // Restored content is user content: it stays armed as a draft, and the lookup never changes its answers.
     userDirtyRef.current = true;
-    // Only restore the type (and its findings) if it's permitted in this modal;
-    // findings are type-specific, so drop them when the type isn't restored.
+    treatmentAnsweredRef.current = true;
+    // The findings belong to the type: both come back, or neither when this modal does not allow the type.
     const typeAllowed = d.projectType && (!allowedProjectTypes || allowedProjectTypes.includes(d.projectType));
     if (typeAllowed) {
       setProjectType(d.projectType);
@@ -816,6 +854,7 @@ export default function CreateProjectModal({
       const d = await r.json();
       if (!r.ok || !d.types) throw new Error('no types');
       setTypesRegistry(d.types);
+      setWdoAutoLookup(Boolean(d.wdoAutoLookup));
     } catch {
       setTypesFailed(true);
     }
@@ -1267,11 +1306,30 @@ export default function CreateProjectModal({
     clearWdoFindingsFromCustomer();
   }
 
+  // Fills a blank construction and says if it did. Both fills clear a signature: it covers the answers it was given for.
+  function fillFromProperty({ propertyProfile, suggestedFindings }) {
+    if (propertyProfile) setWdoPropertyProfile(propertyProfile);
+    const found = !hasMeaningfulValue(findings.structure_type) && suggestedFindings?.structure_type;
+    if (!found) return false;
+    signaturePadRef.current?.clear();
+    applyWdoSuggestions({ structure_type: found });
+    return true;
+  }
+
+  // A past treatment on record turns "previous treatment" to Yes, unless the licensee already answered it.
+  function fillFromHistory(history) {
+    setWdoHistory(history);
+    if (treatmentAnsweredRef.current || applyRecordedTreatment(findings, history) === findings) return;
+    signaturePadRef.current?.clear();
+    setFindings((prev) => applyRecordedTreatment(prev, history));
+  }
+
   function handleFindingChange(key, value) {
     // Every field control routes here — including chips, steppers, and
     // selects, which don't bubble an input event to the container
     // listener (Codex r13 P2).
     userDirtyRef.current = true;
+    if (key === 'previous_treatment_evidence') treatmentAnsweredRef.current = true;
     setFindings(prev => ({ ...prev, [key]: value }));
   }
 
@@ -2023,6 +2081,12 @@ export default function CreateProjectModal({
   const Row = OFFICIAL_FORMS.includes(projectType) ? ReportBoxRow : ProjectFindingRow;
   // Opened from a visit, the customer is the visit's.
   const visitCustomer = isSheet && defaultCustomerId;
+  const looksUpItself = [wdoAutoLookup, visitCustomer, projectType === WDO_PROJECT_TYPE].every(Boolean);
+  const lookupNotes = useWdoLookup({
+    ready: [looksUpItself, savedReport.status === 'ready', !showDraftPrompt, !saving, !signStep].every(Boolean),
+    known: { profile: wdoPropertyProfile, history: wdoHistory }, onProperty: fillFromProperty, onHistory: fillFromHistory,
+    reportId: createdProject?.id, customerId, visitId: defaultScheduledServiceId, address: findings.property_address,
+  });
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
   const cannotSave = saving || savedReport.status !== 'ready' || dictationPending || readingPhoto || !projectType || !customerId;
@@ -2069,35 +2133,11 @@ export default function CreateProjectModal({
               <CompleteServiceContactBlock showNumber={false} service={headerVisit(customerId, customerLabel, selectedCustomer, typeCfg)} />
             </VisitDetailsContext.Provider>
           )}
-          {visitCustomer ? null : customerId ? (
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
-                {typeCfg && <p className="m-0 text-ink-secondary">{typeCfg.label}</p>}
-              </div>
-              {!saving && !createdProject && (
-                <Button className="shrink-0" onClick={changeCustomer}>Change</Button>
-              )}
-            </div>
-          ) : (
-            <div className="grid gap-2">
-              <Field id="create-project-customer" label="Customer" required>
-                <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
-              </Field>
-              {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
-              {customerResults.length > 0 && (
-                <div className={RESULTS}>
-                  {renderWithDidYouMean(customerResults, (customer) => (
-                    <ResultRow
-                      title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
-                      onPick={() => pickCustomer(customer)}
-                    >
-                      {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
-                    </ResultRow>
-                  ))}
-                </div>
-              )}
-            </div>
+          {!visitCustomer && (
+            <CustomerPicker
+              {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed }}
+              typeLabel={typeCfg?.label} onPick={pickCustomer} onChange={saving || createdProject ? null : changeCustomer}
+            />
           )}
 
           {typeCfg && (
@@ -2130,7 +2170,7 @@ export default function CreateProjectModal({
                   Confirm the product and actual coverage before saving the certificate.
                 </p>
               )}
-              {projectType === WDO_PROJECT_TYPE && (
+              {projectType === WDO_PROJECT_TYPE && !looksUpItself && (
                 // Keyed by customer: a lookup for the last customer's property can never land on this filing.
                 <WdoIntelligenceBar
                   key={customerId || 'none'}
@@ -2163,7 +2203,7 @@ export default function CreateProjectModal({
                       previous={visible[index - 1]}
                       id={`create-project-${projectType}-${field.key}`}
                       photos={fieldPhotos(field.key)}
-                      note={photoNote || chemistryNote(field.key, chemAuto)}
+                      note={photoNote || fieldNote(field.key, lookupNotes, chemAuto)}
                       noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
                       dictationContext={{ customerId }}
                       // A name and license that match no technician show as the typed name.
