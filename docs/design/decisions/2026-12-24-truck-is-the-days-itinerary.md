@@ -19,5 +19,11 @@ light-blue tile. This replaces the picture grid. Batteries come first, and read 
 "On the way" is the first block. It says Get gas at 25% or less, and names each walk-in store that sells a product today's
 visits are short of, with the first stop that needs it. A store that only ships is never a stop. No gas reading says nothing.
 
-Trapping gear is snap traps, peanut butter, Provoke as the option, a headlamp or Milwaukee light, and gloves. Fasteners, the
+Trapping gear is snap traps, peanut butter, a headlamp or Milwaukee light, and gloves. Fasteners, the
 marker and tag go with exclusion; bleach and bags with sanitation.
+
+## Same day: names only
+
+The owner found the page too wordy. Rows are a picture and a name; an amount or the gas left goes in parentheses. The stop counts,
+times and "for stop" lines are gone, as is the tool list on each stop (Bring has it). Provoke is off the trapping gear. A product
+a stop is short of carries its order button on that stop. This replaces the second lines described above.

@@ -38,8 +38,7 @@ const GEAR = {
   vacuum: { name: 'Vacuum' },
   glue_boards: { name: 'Glue boards (optional)' },
   rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
-  peanut_butter: { name: 'Peanut butter' },
-  rat_attractant: { name: 'Provoke (optional)', machine: 'Provoke Pro Professional Rat Attractant' },
+  peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
   driver: { name: 'Driver, screws and zip ties' },
   marker: { name: 'Marker and hatch tag' },
   exclusion: { name: 'Hardware cloth, copper mesh, sealant and snips' },
@@ -61,8 +60,8 @@ const GEAR = {
 
 const INSPECT = ['flashlight', 'probe', 'moisture_meter'];
 const CRAWL = ['headlamp', 'gloves'];
-// Owner 2026-12-24: trapping is snap traps with peanut butter, Provoke as the option. What fastens, marks and cleans goes with exclusion and sanitation.
-const TRAPS = ['rat_traps', 'peanut_butter', 'rat_attractant', ...CRAWL];
+// Owner 2026-12-24: trapping is snap traps with peanut butter, and no Provoke. What fastens, marks and cleans goes with exclusion and sanitation.
+const TRAPS = ['rat_traps', 'peanut_butter', ...CRAWL];
 const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...CRAWL];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...CRAWL];
 const INDOOR_ROACH = ['bg_sprayer', 'bait_gun', 'vacuum', 'glue_boards', 'flashlight'];

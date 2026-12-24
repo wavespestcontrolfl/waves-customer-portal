@@ -34,7 +34,7 @@ describe('visit gear', () => {
   });
 
   test('trapping has its gear, an add-on brings its own, a consultation brings nothing', () => {
-    expect(keys('Rodent Trapping Service')).toEqual(['rat_traps', 'peanut_butter', 'rat_attractant', 'headlamp', 'gloves']);
+    expect(keys('Rodent Trapping Service')).toEqual(['rat_traps', 'peanut_butter', 'headlamp', 'gloves']);
     // What fastens, marks and cleans belongs to exclusion and sanitation.
     expect(VISIT_GEAR['rodent/3'].keys).toEqual(expect.arrayContaining(['driver', 'marker']));
     expect(VISIT_GEAR['rodent/8'].keys).toContain('bleach');

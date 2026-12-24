@@ -9,7 +9,7 @@ import { StockOrdersProvider, useStockOrders } from '../../components/schedule/S
 import { ActionFeedback, Button, Card, CardBody, UiSurface, buttonStyles } from '../../components/ui';
 import useIsMobile from '../../hooks/useIsMobile';
 import { getAdminUser } from '../../lib/adminAuth';
-import { GasLevel, ReadyView, StopsView, TruckList, routeText, truckName } from './truck/TruckViews';
+import { GasLevel, ReadyView, StopsView, TruckList, truckName } from './truck/TruckViews';
 import useTruckDay from './truck/useTruckDay';
 
 const SECTIONS = [{ key: 'ready', label: 'Ready' }, { key: 'stops', label: 'Stops' }];
@@ -32,7 +32,7 @@ function OfficeLow({ row }) {
   return <Card><CardBody><LowGroup alone stockOrders={stockOrders} shown={row?.stock.map((item) => item.productId)} /></CardBody></Card>;
 }
 
-// Whose truck, the route and the gas. `brief`: the list beside it says the route and gas already.
+// Whose truck, the day when it is not today, and the gas. `brief`: the list beside it says the day and gas already.
 function TruckTitle({ row, dayName, brief, messageHref, onBack }) {
   return (
     <Card><CardBody className="space-y-2">
@@ -40,12 +40,11 @@ function TruckTitle({ row, dayName, brief, messageHref, onBack }) {
         {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
         <div className="min-w-0 flex-1">
           {truckName(row) && <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{truckName(row)}</h2>}
-          {!brief && row.stops.length > 0 && <div className="text-ink-secondary">{routeText(row, dayName)}</div>}
+          {!brief && dayName && row.stops.length > 0 && <div className="text-ink-secondary">{dayName}</div>}
         </div>
         {messageHref && <a href={messageHref} className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'no-underline' })} aria-label={`Message ${row.name}`}>Message</a>}
       </div>
       {!brief && row.gas && <GasLevel gas={row.gas} />}
-      {row.stops.length > 0 && !row.truck?.toolsListed && <div className="text-ink-secondary">{row.truck ? 'No tool list for this truck.' : 'No truck assigned.'}</div>}
     </CardBody></Card>
   );
 }

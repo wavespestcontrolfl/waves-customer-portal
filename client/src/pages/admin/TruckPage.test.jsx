@@ -46,13 +46,15 @@ describe('TruckPage', () => {
 
   it('the office lists every truck and opens one, with Message and Text only opening a conversation', async () => {
     mount('admin');
-    fireEvent.click(await screen.findByRole('button', { name: /Sam, Truck A.*first 8:00 AM.*Short 2 things.*22%/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Sam, Truck A.*Short 2 things.*22%/ }));
     expect(screen.queryByText(/Alex/)).toBeNull();
     expect(screen.getByRole('link', { name: 'Message Sam' }).getAttribute('href')).toBe('/admin/communications#tab=sms&staff=t1');
     expect(screen.getByRole('link', { name: 'Text Sample Customer' }).getAttribute('href')).toContain('action=sms');
     expect(screen.getByRole('button', { name: 'Add Product A' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stops' }));
-    expect(within(screen.getByTestId('truck-stop-1')).getByText('0.6 oz, short')).toBeTruthy();
+    const stop = within(screen.getByTestId('truck-stop-1'));
+    expect(stop.getByText('Product A (0.6 oz)')).toBeTruthy();
+    expect(stop.getByRole('button', { name: 'Add Product A' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('button', { name: /Alex, Truck B.*Ready/ })).toBeTruthy();
     expect(adminFetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
@@ -86,7 +88,7 @@ describe('TruckPage', () => {
     answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] } };
     answers['/admin/inventory/order-cart/low'].low = [{ productId: 'p9', name: 'Lawn bag', note: 'Out of stock', forVisits: false, count: 1, order }];
     mount('admin');
-    expect(await screen.findByText('Friday, Jan 2, 1 stop, first 8:00 AM')).toBeTruthy();
+    expect(await screen.findByText('Friday, Jan 2')).toBeTruthy();
     const load = await screen.findByRole('button', { name: 'Add Product A' });
     const low = await screen.findByRole('region', { name: 'Running low' });
     expect(load.compareDocumentPosition(low) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -110,7 +112,7 @@ describe('TruckPage', () => {
   it('leaves out what has no reading, and says so when nothing loads', async () => {
     answers['/tech/truck-day'] = { date: etDateString(), trucks: [], gas: {}, missingGateCodes: [] };
     const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');
-    expect(await screen.findByText('No truck assigned.')).toBeTruthy();
+    expect(await screen.findByText('Product A (0.6 oz)')).toBeTruthy();
     expect(screen.queryByText('Gas')).toBeNull();
     expect(screen.queryByText('Ready', { selector: 'span' })).toBeNull();
     page.unmount();
