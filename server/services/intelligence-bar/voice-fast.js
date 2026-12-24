@@ -226,6 +226,9 @@ function readStock(fields, words, now) {
 
 const CODE_TALK = new RegExp(`\\b(?:the|a|an|is|to|his|her|their|new|now|changed|update|updated|set|save|front|back|side|main|driveway|property|house|gate|gates|garage|lockbox|keypad|door|code|codes|community|neighborhood|entry|for|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b`, 'g');
 
+// Nothing but the name and words about the code itself.
+const onlyTheCode = (text, fields) => !norm(text).replace(norm(fields.person), '').replace(CODE_TALK, '').replace(/\bit\b/g, '').trim();
+
 function readAccess(fields, words) {
   const folded = Words.fold(words);
   // "Oh" beside a digit that fold() left alone: a zero of the code, or just "oh".
@@ -241,7 +244,7 @@ function readAccess(fields, words) {
   }
   // A note that only repeats the code ("driveway gate code") is no note, and a code never goes into the note's free text.
   const saved = Object.values(input);
-  const note = saved.length && !norm(fields.access_note).replace(CODE_TALK, '').trim() ? '' : fields.access_note;
+  const note = saved.length && onlyTheCode(fields.access_note, fields) ? '' : fields.access_note;
   if (Words.digitRuns(Words.fold(note)).some((run) => saved.includes(run))) return bar('code_in_note');
   if (fields.pets) input.pet_details = fields.pets;
   if (note) input.access_notes = note;
@@ -269,9 +272,14 @@ function alreadyBooked(fields, words, visits) {
   return same ? ask('already_booked', `There is already a visit: ${visitText(same)}. Move that one, or book another?`, ['Move that one', 'Book another']) : null;
 }
 
+// "Pull John Carver off my route for the 29th" takes him off that day: no move to it.
+const OFF_THE_ROUTE = /\b(?:off|from)(?: of)?(?: \w+){0,2} (?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
+
 const BUILD = {
-  async move_visit(fields, { said, visit }) {
+  async move_visit(fields, { said, visit, words }) {
+    if (OFF_THE_ROUTE.test(norm(words))) return bar('off_the_route');
     if (!said.day && !said.time) return ask('no_day', 'What day and time should it move to?');
+    if (!said.time && said.day === visit.date) return bar('already_that_day');
     return call('reschedule_appointment', { appointment_id: visit.id, new_date: said.day || visit.date, new_time_window: said.time });
   },
   async book_visit(fields, { said, customer, words, now, find }) {

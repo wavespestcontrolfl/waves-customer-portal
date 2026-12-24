@@ -231,3 +231,31 @@ describe('recorded commands', () => {
     expect(right).toBeGreaterThanOrEqual(Math.ceil(recorded[set].length * 0.9));
   });
 });
+
+describe('off the route is no move', () => {
+  const World = require('./fixtures/ib-voice/world');
+  const { ground } = require('../services/intelligence-bar/voice-fast');
+  const check = (words, fields) => ground({ action: 'move_visit', person: 'John Carver', ...fields }, { words, screen: World.screenOf(''), now: World.NOW, find: World.find, technicianId: World.TECHNICIAN });
+
+  test.each([
+    'pull John Carver in Venice off my route for the 29th',
+    'take John Carver in Venice off the schedule for the 29th',
+    'remove John Carver in Venice from my calendar on the 29th',
+  ])('%s', async (words) => {
+    expect(await check(words, { day: '2026-12-29' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
+  });
+
+  test('a move to the day it is on already changes nothing, so it is no card', async () => {
+    expect(await check('pull John Carver in Venice for the 29th', { day: '2026-12-29' })).toMatchObject({ kind: 'full_bar', reason: 'already_that_day' });
+  });
+
+  test('a real move still gets its card', async () => {
+    expect(await check('move John Carver in Venice to the 30th', { day: '2026-12-30' })).toMatchObject({ kind: 'action', toolUse: { name: 'reschedule_appointment', input: { appointment_id: 'john-pest', new_date: '2026-12-30' } } });
+  });
+});
+
+test('"her garage code changed" beside the new code is no note', async () => {
+  const words = "Tom Nguyen's garage code changed, it's 9035 now";
+  const heard = { action: 'save_access', person: 'Tom Nguyen', garage_code: '9035', access_note: "Tom Nguyen's garage code changed" };
+  expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', garage_code: '9035' });
+});
