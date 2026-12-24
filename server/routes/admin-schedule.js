@@ -140,8 +140,7 @@ const AREA_ADDON_LOOKUP_FAILED = Object.freeze({
 // companion sections are required at completion and the flow has none).
 function fastCompleteReportOffered(completionProfile) {
   return require('../config/feature-gates').fastCompleteReportLive()
-    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType
-    && !isAreaAddOnCatalogKey(completionProfile?.serviceKey);
+    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType;
 }
 const trackTransitions = require('../services/track-transitions');
 const {
@@ -7236,15 +7235,6 @@ router.get('/on-hold', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/schedule/open-hours-fill — interactive Fill Open Hours board (read-only, $0).
-router.get('/open-hours-fill', requireAdmin, async (req, res, next) => {
-  try {
-    res.set('Cache-Control', 'private, no-store');
-    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
-    return res.json(board);
-  } catch (err) { return next(err); }
-});
-
 // GET /api/admin/schedule/forgotten-money — daily forgotten-money net (stuck on_site visits,
 // dropped confirmed phone bookings, forgotten promised phone quotes >24h). Admin-only, read-only, $0.
 router.get('/forgotten-money', requireAdmin, async (req, res, next) => {
@@ -7254,15 +7244,6 @@ router.get('/forgotten-money', requireAdmin, async (req, res, next) => {
     const offset = req.query.offset !== undefined ? Number(req.query.offset) : undefined;
     const snapshot = await require('../services/forgotten-money-net').getForgottenMoneySnapshot({ conn: db, limit, offset });
     return res.json(snapshot);
-  } catch (err) { return next(err); }
-});
-
-// POST /api/admin/schedule/open-hours-fill/refresh — same-day re-read after cancellations ($0).
-router.post('/open-hours-fill/refresh', requireAdmin, async (req, res, next) => {
-  try {
-    res.set('Cache-Control', 'private, no-store');
-    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
-    return res.json(board);
   } catch (err) { return next(err); }
 });
 

@@ -11,7 +11,7 @@ import { composerMetaFrom } from '../lib/visit-followup-composer';
 const PREVIEW_POLL_MS = 60 * 1000;
 
 // What a hands-off completion would persist, per side. A failed read hides the steppers and posts nothing.
-export function useReentrySteppers({ enabled, serviceId, base, requestRef, applicationsRecorded, initialExt = null, initialInt = null }) {
+export function useReentrySteppers({ enabled, serviceId, base, requestRef, applicationsRecorded, products, initialExt = null, initialInt = null }) {
   const [seeds, setSeeds] = useState(null);
   const [ext, setExt] = useState(initialExt);
   const [int, setInt] = useState(initialInt);
@@ -33,12 +33,12 @@ export function useReentrySteppers({ enabled, serviceId, base, requestRef, appli
       setExt((cur) => (initialExt != null ? cur : null));
       setInt((cur) => (initialInt != null ? cur : null));
     };
-    requestRef.current(`${base}/reentry-defaults?applicationsRecorded=${applicationsRecorded ? 1 : 0}`)
+    requestRef.current(`${base}/reentry-defaults?applicationsRecorded=${applicationsRecorded ? 1 : 0}${products ? `&products=${encodeURIComponent(products)}` : ''}`)
       .then((data) => { if (live) adopt(data); })
       .catch(() => { if (live) clear(); });
     return () => { live = false; };
-  }, [enabled, serviceId, base, applicationsRecorded, requestRef, initialExt, initialInt]);
-  return { seeds, ext, int, stepExt: (delta) => setExt(stepReentry(delta)), stepInt: (delta) => setInt(stepReentry(delta)) };
+  }, [enabled, serviceId, base, applicationsRecorded, products, requestRef, initialExt, initialInt]);
+  return { seeds, ext, int, byLabel: products !== undefined, stepExt: (delta) => setExt(stepReentry(delta)), stepInt: (delta) => setInt(stepReentry(delta)) };
 }
 
 export function useNextVisit({ enabled, customerId, requestRef }) {

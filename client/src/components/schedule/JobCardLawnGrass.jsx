@@ -65,12 +65,10 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
   );
 }
 
-function boxText({ state, title, grassType, grassLabel, lawnSqft }, officeSize) {
+function boxText({ state, title, grassLabel, lawnSqft }, officeSize) {
   if (state === "no_program") return [title, "Celsius and Blindside aren't labeled for Bahia. Enter the actual work."];
-  if (state === "confirm") return [`Grass type: ${grassLabel}`, "From the estimate. Check it on site."];
   if (state === "saved") return [`${grassLabel} · ${lawnSqft.toLocaleString("en-US")} sq ft`, null];
-  const waitsFor = grassType ? "it for the mix amounts" : `${lawnSqft ? "it" : "both"} before it can list products`;
-  return [title, `The lawn plan needs ${waitsFor}.${officeSize && !lawnSqft ? " The office adds the lawn size." : ""}`];
+  return [title, `The lawn plan needs it for the mix amounts.${officeSize ? " The office adds the lawn size." : ""}`];
 }
 
 // The two facts a lawn plan runs on, shown and saved at the top of the stop's screen (owner 2026-12-21). `lawnGrass` is the
@@ -87,7 +85,7 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
   const officeSize = turf?.lawnSqftReadOnly === true;
   const [heading, detail] = boxText(lawnGrass, officeSize);
   const alarm = Boolean(lawnGrass.title);
-  const asking = changing || (lawnGrass.state === "missing" && !(officeSize && lawnGrass.grassType));
+  const asking = changing || (lawnGrass.state === "missing" && !officeSize);
   const action = { ...D.action, flex: 1, opacity: busy ? 0.6 : 1 };
   // Above the buttons, so it is on screen when one of them was just tapped.
   const problem = error && <div role="alert" style={{ color: D.red }}>{error}</div>;
@@ -131,7 +129,6 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
             <>
               {problem}
               <div style={{ display: "flex", gap: 8 }}>
-                {lawnGrass.state === "confirm" && <button type="button" disabled={busy} onClick={() => save({ grass: lawnGrass.grassType })} style={action}>{busy ? "Saving…" : "Confirm"}</button>}
                 <button type="button" disabled={busy} onClick={() => setChanging(true)} style={action}>Change</button>
               </div>
             </>

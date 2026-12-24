@@ -93,6 +93,11 @@ jest.mock('../services/estimate-card-holds', () => ({
 }));
 jest.mock('../services/estimate-membership-context', () => ({
   buildEstimateMembershipContext: jest.fn(async () => ({})),
+  publicMembershipView: jest.fn(() => null),
+}));
+// The state notice a termite quote needs before accept has its own suite; here it counts as signed.
+jest.mock('../services/estimate-consumer-notice', () => ({
+  ...jest.requireActual('../services/estimate-consumer-notice'), consumerNoticeBlocksAccept: jest.fn(async () => false),
 }));
 // NOT mocked: '../services/payer' — DB-only (no network side effects), and
 // several real callers (services/invoice.js's InvoiceService.create among
@@ -321,7 +326,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       // The job card reads the same row: nothing missing, a grass type to check on site.
       const { loadLawnGrass } = require('../services/job-card-lawn-grass');
       expect(await loadLawnGrass({ customerId: customer.id, serviceKey: 'lawn_care_one_time', lawnSqft: 4200 }, mockTransaction))
-        .toMatchObject({ state: 'confirm', grassLabel: 'Zoysia', lawnSqft: 4200 });
+        .toMatchObject({ state: 'saved', grassLabel: 'Zoysia', lawnSqft: 4200 });
     });
 
     test('an engine-shaped save (quote wizard, agent) counts too, and a satellite size fills an empty profile', async () => {
@@ -368,6 +373,70 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     test('a one-time estimate with no lawn on it leaves no profile, though the form always saves a grass type', async () => {
       const customer = await accepted({ estimateData: { ...ONE_TIME_DATA, inputs: { grassType: 'st_augustine' } }, onetime: 85 });
       expect(await profileOf(customer.id)).toBeUndefined();
+    });
+  });
+
+  // A website draft keeps only its priced lines, so the plan on the bait line decides what is billed. A draft made
+  // before the yearly plan (owner 2026-12-23) names none: it stays the quarterly program at its saved price.
+  describe('a website termite bait draft is accepted on the plan it was priced on', () => {
+    const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+    const { savedTermitePlanFields, NEW_TERMITE_BAIT_OFFER } = require('../services/pricing-engine/new-termite-bait-offer');
+    const websiteDraft = (termite, { priced = true } = {}) => {
+      const line = generateEstimate({ homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services: { termite } })
+        .lineItems.find((l) => l.service === 'termite_bait');
+      return {
+        monthly: line.monthly, annual: line.annual, onetime: line.installation.price,
+        estimateData: {
+          services: { termite: { enabled: true } },
+          ...(priced ? { engineInput: { homeSqFt: 2000, lotSqFt: 9000, services: { termite } } } : {}),
+          monthly: line.monthly, annual: line.annual, oneTimeTotal: line.installation.price,
+          engineResult: { lineItems: [{
+            service: line.service, name: line.name, annual: line.annual, monthly: line.monthly, perApp: line.perApp,
+            visitsPerYear: line.visitsPerYear, installation: line.installation, ...savedTermitePlanFields(line),
+          }] },
+        },
+      };
+    };
+    const OLD = { system: 'trelona', monitoringTier: 'basic' };
+
+    test.each([
+      ['an old draft', OLD, true, 72, 4, 653, 'Quarterly'],
+      ['an old draft that never saved its priced request', OLD, false, 72, 4, 653, 'Quarterly'],
+      ['a new draft', NEW_TERMITE_BAIT_OFFER, true, 299, 1, 450, 'Annual'],
+    ])('%s', async (_name, termite, priced, fee, visits, setup, cadence) => {
+      const { estimateId, token } = await estimateFixture(mockTransaction, websiteDraft(termite, { priced }));
+      const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+      expect(pricing.frequencies[0]).toMatchObject({ key: 'quarterly', label: cadence });
+      expect(pricing.services[0].frequencies[0]).toMatchObject({ perTreatment: fee, visitsPerYear: visits });
+      expect(pricing.oneTimeBreakdown.items.map((i) => i.amount)).toEqual([setup]);
+      expect((await putAccept(token)).status).toBe(200);
+      const customer = await customerForEstimate(estimateId);
+      expect(customer.billing_mode).toBe('per_application');
+      expect(Number(customer.per_application_fee)).toBe(fee);
+    });
+
+    // The page takes monthly x 3 when it has no per-application price, which read $74.76 for a $299 yearly fee.
+    test.each([
+      ['termite alone', {}, 299],
+      ['with quarterly pest', { pest: { frequency: 'quarterly' } }, 399.8],
+      ['with monthly mosquito', { mosquito: { tier: 'monthly12' } }, null],
+      ['with a one-time pest treatment', { oneTimePest: {} }, 299],
+      ['with a one-time mosquito treatment', { oneTimeMosquito: {} }, 299],
+    ])('a new lead draft shows the first application it bills: %s', async (_name, others, total) => {
+      const { compactLineItem } = require('../services/lead-estimate-automation');
+      const services = { termite: { ...NEW_TERMITE_BAIT_OFFER }, ...others };
+      const { lineItems, summary } = generateEstimate({ homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services });
+      const { estimateId, token } = await estimateFixture(mockTransaction, {
+        monthly: summary.recurringMonthlyAfterDiscount, annual: summary.recurringAnnualAfterDiscount, onetime: summary.installationTotal + summary.oneTimeTotal,
+        estimateData: { services, engineResult: { lineItems: lineItems.map(compactLineItem), summary } },
+      });
+      const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+      const shown = pricing.frequencies[0].sameDayTreatmentTotal;
+      if (total) expect(shown).toBe(total);
+      expect((await putAccept(token)).status).toBe(200);
+      const customer = await customerForEstimate(estimateId);
+      const invoices = await mockTransaction('invoices').where({ customer_id: customer.id });
+      expect(Number(invoices[0]?.total ?? customer.per_application_fee)).toBe(shown);
     });
   });
 

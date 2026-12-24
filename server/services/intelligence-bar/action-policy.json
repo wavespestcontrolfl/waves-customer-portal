@@ -1655,6 +1655,14 @@
     "approval": null,
     "scope": "broad"
   },
+  "explain_alert": {
+    "module": "needs-me-tools.js",
+    "domain": "ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "offer_choices": {
     "module": "choice-tools.js",
     "domain": "ops",
@@ -2353,6 +2361,14 @@
   },
   "split_visit": {
     "module": "split-visit-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "complete_visit": {
+    "module": "complete-visit-tools.js",
     "domain": "schedule",
     "kind": "external_action",
     "role": "admin",

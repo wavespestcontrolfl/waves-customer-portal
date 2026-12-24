@@ -309,6 +309,29 @@ function fallbackDataHasDiscountOrOptOut(estData) {
   return Array.isArray(optOut.events) ? optOut.events.length > 0 : Object.keys(optOut).length > 0;
 }
 
+// With no per-application price on the bundle the page takes the monthly average x 3, right only while every line is
+// quarterly. A quote with the yearly bait plan on it needs each line's own price: its yearly total over its visits.
+// A one-time treatment on the quote has no yearly total and is not part of this. Null unless the lines add up to the
+// quote's own totals.
+function yearlyBaitPlanRows(estData, estimate, serviceKeyOf, ctx) {
+  const lines = (Array.isArray(estData.engineResult?.lineItems) ? estData.engineResult.lineItems : [])
+    .filter((li) => Number(li?.annual) > 0);
+  if (!lines.some((li) => li.service === 'termite_bait' && li.plan === 'annual_monitoring')) return null;
+  // A revision can leave the old quote's lines behind: they must be the services this quote sells now.
+  if (ctx.acceptedRecurringKeys && [...ctx.acceptedRecurringKeys].sort().join() !== lines.map(serviceKeyOf).sort().join()) return null;
+  const rows = lines.map((line) => {
+    const visitsPerYear = firstFiniteNumber([line.visitsPerYear, line.visits, line.appsPerYear, line.frequency]);
+    if (fallbackLineNeedsReview(line) || !visitsPerYear) return null;
+    const perApp = Math.round(moneyCents(line.annual) / visitsPerYear) / 100;
+    const row = buildFallbackTreatmentRow({ line, serviceKey: serviceKeyOf(line) }, { perApp, monthly: line.monthly, visitsPerYear }, ctx);
+    // An older bait row can carry a per-visit price and still bill monthly, so a proposal needs this one to say it does not.
+    return line.service === 'termite_bait' ? { ...row, billedPerApplication: true } : row;
+  });
+  const sum = (key) => lines.reduce((total, line) => total + moneyCents(line[key]), 0);
+  if (!rows.every(Boolean) || Math.abs(sum('annual') - moneyCents(estimate.annual_total)) > 1) return null;
+  return Math.abs(sum('monthly') - moneyCents(estimate.monthly_total)) > lines.length ? null : rows;
+}
+
 // Reconcile per-application fields for a no_engine_inputs fallback bundle (and
 // read-time repair of already-sent snapshots with that shape) from a single
 // stored quarterly engineResult.lineItems row. Fails closed on any ambiguity,
@@ -319,6 +342,12 @@ function withReconciledFallbackPerApplication(bundle, estimate, estData, ctx = {
   const entry = fallbackEntryEligibleForRepair(bundle, estimate);
   if (!entry) return bundle;
   const serviceKeyOf = ctx.serviceKeyOf || ((li) => String((li && li.service) || '').toLowerCase());
+  const yearlyBaitRows = yearlyBaitPlanRows(estData, estimate, serviceKeyOf, ctx);
+  if (yearlyBaitRows) {
+    const sameDayTreatmentTotal = yearlyBaitRows.reduce((cents, row) => cents + moneyCents(row.displayPrice), 0) / 100;
+    return { ...bundle, frequencies: [{ ...entry, sameDayTreatmentTotal, perServiceTreatments: yearlyBaitRows }] };
+  }
+  if (ctx.lawn) return bundle;
   const match = singleEligibleFallbackLine(estData, serviceKeyOf, ctx.acceptedRecurringKeys);
   if (!match) return bundle;
   const money = reconciledFallbackMoney(match.line, estimate);

@@ -8,10 +8,10 @@ final class FakeSpeaker: WavesSpeaker {
     var ready = true
     var sentenceSeconds = 0.01
     var said: [String] = []
-    var duringSentence: ((Int) -> Void)?
+    var duringSentence: ((Int) -> Void)?, whilePreparing: (() -> Void)?
     private var queue: [String] = [], run = 0
     init(_ label: String = "Test voice") { self.label = label }
-    func prepare(_ sentences: [String], within seconds: TimeInterval) async -> Bool { run += 1; queue = sentences; return ready }
+    func prepare(_ sentences: [String], within seconds: TimeInterval) async -> Bool { run += 1; queue = sentences; whilePreparing?(); return ready }
     func play(mayContinue: @escaping @MainActor () -> Bool) async -> Bool {
         let mine = run
         for (i, sentence) in queue.enumerated() {

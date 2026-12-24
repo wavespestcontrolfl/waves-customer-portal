@@ -144,6 +144,8 @@ targets:
       - package: MetaWearablesDAT
         product: MWDATInputs
       - package: MetaWearablesDAT
+        product: MWDATSpeech
+      - package: MetaWearablesDAT
         product: MWDATMockDevice
       - package: FluidAudio
         product: FluidAudio
@@ -157,6 +159,7 @@ targets:
       - path: Tests/WavesVoiceTests.swift
       - path: Tests/KokoroSpeakerTests.swift
       - path: Tests/SpokenAlertsTests.swift
+      - path: Tests/HouseNotesTests.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
