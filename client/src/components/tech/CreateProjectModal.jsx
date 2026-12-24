@@ -590,7 +590,7 @@ export default function CreateProjectModal({
   );
   const signaturePadRef = useRef(null);
   const sendNowRef = useRef(false);
-  const treatmentAnsweredRef = useRef(false);
+  const treatmentAnsweredRef = useRef(Boolean(resumeProjectId)); // a saved report's answers are the licensee's
   // Invoice-first official-document completion is two durable server actions:
   // deliver the invoice with the report, then close the service.
   // Keep its own lock so no sign-step exit can unmount either request.
@@ -807,13 +807,11 @@ export default function CreateProjectModal({
   }, []);
 
   function restoreDraft() {
-    const d = savedDraft;
-    if (!d) return;
-    // Restored content is user content — keep the draft armed so further
-    // edits stay protected.
+    const d = savedDraft; // the button shows only while there is one
+    // Restored content is user content: it stays armed as a draft, and the lookup never changes its answers.
     userDirtyRef.current = true;
-    // Only restore the type (and its findings) if it's permitted in this modal;
-    // findings are type-specific, so drop them when the type isn't restored.
+    treatmentAnsweredRef.current = true;
+    // The findings belong to the type: both come back, or neither when this modal does not allow the type.
     const typeAllowed = d.projectType && (!allowedProjectTypes || allowedProjectTypes.includes(d.projectType));
     if (typeAllowed) {
       setProjectType(d.projectType);

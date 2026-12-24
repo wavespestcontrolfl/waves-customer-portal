@@ -399,6 +399,22 @@ describe('the WDO form looks up its property by itself', () => {
     expect(lookups()).toHaveLength(0);
   });
 
+  it.each(['a saved report', 'a draft on this phone'])('keeps the No in %s that has no lookup yet, and says what the records show', async (kind) => {
+    const findings = { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' };
+    if (kind === 'a saved report') {
+      await open({ saved: { id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', findings } });
+    } else {
+      const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (
+        key.startsWith('waves_project_draft_') ? JSON.stringify({ projectType: 'wdo_inspection', customerId: '9', findings }) : null));
+      await open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+      read.mockRestore();
+    }
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+  });
+
   it('does not pay again for a saved report, or run at all while switched off', async () => {
     const saved = {
       id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 }, wdo_history: TREATED,
