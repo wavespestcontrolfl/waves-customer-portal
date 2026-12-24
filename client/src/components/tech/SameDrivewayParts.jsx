@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import { serviceLabelOf } from '../../pages/tech/sameDrivewayFlow';
 import { cn } from '../ui';
+import FinishedVisitSheet from './FinishedVisitSheet';
 
 // `name`: the customer the finished stop was for, on the Schedule; Today names the service.
 function holdLabel({ hold, name, sec, failed, committing }) {
@@ -12,6 +13,17 @@ function holdLabel({ hold, name, sec, failed, committing }) {
   if (failed) return `${what} not sent — tap to fix`;
   if (committing) return `Sending ${what}…`;
   return name ? `${name} finished. Sending in ${sec}s` : `Sending ${what} in ${sec}s`;
+}
+
+// A visit that went out and still needs something: its row stays until it is opened and done.
+function NeedsRow({ hold, name, onOpen }) {
+  const who = name || hold.serviceRow?.customerName || hold.serviceName;
+  return (
+    <div className="tf-open-row tf-hold-pill" role="status">
+      <button type="button" className="tf-hold-pill-main" onClick={() => onOpen(hold.serviceId)}><strong>{`${who}: ${hold.needs}`}</strong></button>
+      <button type="button" className="tf-hold-pill-undo" onClick={() => onOpen(hold.serviceId)} aria-label={`Open ${who}`}>Open</button>
+    </div>
+  );
 }
 
 function HoldPill({ hold, name = '', onOpenService, onCancelHold, cancelling = false }) {
@@ -46,11 +58,13 @@ function HoldPill({ hold, name = '', onOpenService, onCancelHold, cancelling = f
   );
 }
 
-export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null, cancellingId = null, nameOf = null, canCancel = null }) {
+export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null, cancellingId = null, nameOf = null, canCancel = null, request = null, onDone = null }) {
+  const [openId, setOpenId] = useState(null);
   if (!Array.isArray(holds) || !holds.length) return null;
+  const opened = holds.find((h) => h.serviceId === openId && h.status === 'sent');
   return (
     <section className="tf-open" aria-label="Held closeouts">
-      {holds.map((h) => (
+      {holds.map((h) => (h.status === 'sent' ? <NeedsRow key={h.serviceId} hold={h} name={nameOf?.(h)} onOpen={setOpenId} /> : (
         <HoldPill
           key={h.serviceId}
           hold={h}
@@ -59,7 +73,8 @@ export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null,
           onCancelHold={!canCancel || canCancel(h) ? onCancelHold : null}
           cancelling={cancellingId === h.serviceId}
         />
-      ))}
+      )))}
+      {opened && <FinishedVisitSheet hold={opened} request={request} onClose={() => setOpenId(null)} onDone={() => { setOpenId(null); onDone?.(opened.serviceId); }} />}
     </section>
   );
 }

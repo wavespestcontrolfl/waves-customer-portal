@@ -9560,17 +9560,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
               blackoutStatus: p.blackoutStatus || null,
             });
 
-            const deduction = await deductProductInventory(trx, {
-              product,
-              productInput: p,
-              serviceProduct,
-              serviceRecord: record,
-              scheduledService: svc,
-              overCeiling,
-            });
-            inventoryDeductions.push(deduction);
+            inventoryDeductions.push(await deductProductInventory(trx, {
+              product, productInput: p, serviceProduct, serviceRecord: record, scheduledService: svc, overCeiling,
+            }));
           }
         }
+
+        // The traps a setup visit puts out have no product line (trap-stock-usage.js), so they come off stock here.
+        inventoryDeductions.push(...await require('./trap-stock-usage').takeSetupTraps(trx, {
+          isIncompleteVisit, visitPerformed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        }));
 
         // 2b. FDACS compliance ledger (property_application_history) — the
         // application-record rows the DACS inspector export

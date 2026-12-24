@@ -84,8 +84,14 @@ describe('the record', () => {
   });
 
   test('typed gallons record no yard size; a dunk is a larvicide in the water', () => {
-    const { products, protocolActionsCompleted } = mosquitoRecord({ ...base, typed: false, water: 'left', rows: [POLY, DUNK], gallons: '2', yardSqft: null });
+    const { products, protocolActionsCompleted } = mosquitoRecord({ ...base, typed: false, water: 'left', rows: [POLY, DUNK], gallons: '2', gallonsTyped: true, yardSqft: null });
     expect(products[0]).not.toHaveProperty('areaValue');
+    expect(products[0].sprayedGallons).toBe(2);
+    expect(products[1]).not.toHaveProperty('sprayedGallons');
+    // Typed, and the same as the yard's own number: still a measurement.
+    expect(mosquitoRecord({ ...base, typed: false, gallonsTyped: true }).products[0].sprayedGallons).toBe(4.3);
+    // Worked out from the yard: a plan, not a measurement.
+    expect(mosquitoRecord({ ...base, typed: false }).products[0]).not.toHaveProperty('sprayedGallons');
     expect(products[1]).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 1, amountUnit: 'each', applicationArea: 'Standing-water source' });
     expect(protocolActionsCompleted).toEqual(['Directed barrier treatment', 'Larvicide applied to labeled water source']);
   });
