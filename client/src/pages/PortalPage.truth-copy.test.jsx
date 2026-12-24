@@ -111,11 +111,15 @@ describe('My Plan termite card is true for a yearly and a quarterly plan', () =>
     expect(container.textContent).not.toMatch(/Sentricon/);
   });
 
-  it.each(['Termite Trenching Service', 'Termite Inspection Service'])('%s is not called a station check', async (serviceType) => {
+  it.each([
+    ['Termite Trenching Service', 'Scheduled termite visit'],
+    ['Termite Inspection Service', 'Scheduled termite visit'],
+    ['Termite Monitoring Service', 'Termite station check'],
+  ])('%s reads "%s", with no promise of bait or treatment', async (serviceType, line) => {
     api.getSchedule.mockResolvedValue({ upcoming: [{ ...visit, serviceType, visitNumber: 1 }] });
     const { container } = render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
-    expect((await screen.findAllByText(new RegExp(serviceType))).length).toBeGreaterThan(0);
-    expect(container.textContent).not.toMatch(/bait replaced/i);
+    expect((await screen.findAllByText(new RegExp(`${line}$`))).length).toBeGreaterThan(0);
+    expect(container.textContent).not.toMatch(/bait replaced|inspection \+ treatment/i);
   });
 });
 
