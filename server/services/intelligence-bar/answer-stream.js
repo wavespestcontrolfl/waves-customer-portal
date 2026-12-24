@@ -72,9 +72,10 @@ const failStream = (res, next) => err => (res.answer && res.headersSent && !res.
 
 // A reply that ran out of room can end inside a tool call, and the SDK then hands back the half it could read ("change the
 // name" without the phone that followed). That call is dropped, so nothing runs on half an instruction; whole calls stay.
+// The mark goes too (card-ending.js): with a call missing, the cards are not the whole answer.
 const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded']);
 const withoutHalfCall = message => (CUT_OFF.has(message.stop_reason) && message.content.at(-1)?.type === 'tool_use'
-  ? { ...message, content: message.content.slice(0, -1) } : message);
+  ? { ...message, content: message.content.slice(0, -1).filter(block => !block.text?.includes(MARK)) } : message);
 
 /** One model call, its words passed on as they come. Same message back as messages.create. */
 async function createStreamed(anthropic, params, options, answer) {

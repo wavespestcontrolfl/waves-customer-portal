@@ -75,7 +75,7 @@ test('a tool call cut off part way is dropped, a whole one before it stays, and 
     return (await createStreamed(anthropic, {}, {}, { onText: jest.fn(), turnEnded: jest.fn() })).content.map(block => block.id);
   };
   const content = [call('whole', { city: 'Venice' }), call('half', { first_name: 'Alex' })];
-  expect(await answerOf({ stop_reason: 'max_tokens', content })).toEqual(['whole']);
+  expect(await answerOf({ stop_reason: 'max_tokens', content: [{ type: 'text', id: 'mark', text: 'CARDS_FINISH_THIS' }, ...content] })).toEqual(['whole']);
   expect(await answerOf({ stop_reason: 'tool_use', content })).toEqual(['whole', 'half']);
 });
 

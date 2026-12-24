@@ -104,6 +104,7 @@ test('a name inside a message to send is not who it is about', async () => {
 
 test.each([
   ['Jon Sampel Jr called', false], ['What did we do for Mary Jon Sampel?', false], ['When is Jon Sampel Tester due?', false],
+  ['text mary jon sampel', false], ['Mary Jon Sampel needs a call', false], ['reschedule jon sampel', true], ['Jon Sampel needs a call', true],
   ['Text Jon Sampel', true], ['Thanks. Text Mr. Jon Sampel today', true], ["What did we do at Jon Sampel's last time?", true], ['what about jon sampel last week', true],
 ])('a longer name is somebody else: %s', async (prompt, shown) => {
   expect(Boolean((await customerCard({ req: office, prompt })).card)).toBe(shown);

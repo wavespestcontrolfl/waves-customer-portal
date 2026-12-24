@@ -35,8 +35,10 @@ function phrasesOf(clause) {
   return [2, 3, 4].flatMap(length => words.slice(length - 1).map((_, i) => words.slice(i, i + length).join(' ')));
 }
 
-const TITLES = /^(?:mr|mrs|ms|miss|dr)$/;
-const looksNamed = word => /^\p{Lu}\p{Ll}/u.test(word) && !TITLES.test(TaskContext.normalizeName(word));
+// A name follows one of these, or starts the sentence. After any other word it may be the end of a longer name: "John
+// Sample's number" is not Alice Sample, and "mary alex sample" is not Alex Sample. No card is the safe answer.
+const BEFORE_A_NAME = /^(?:at|for|to|from|with|of|about|is|was|are|were|did|does|has|had|and|or|text|sms|message|call|email|show|open|find|tell|ask|remind|see|reschedule|move|book|cancel|schedule|update|change|check|pull|up|give|get|bill|charge|invoice|pay|visit|finish|finished|treat|spray|can|should|will|would|could|if|that|because|mr|mrs|ms|miss|dr|customer|please)$/;
+const looksNamed = word => /^\p{Lu}\p{Ll}/u.test(word);
 
 /** "Alex Sample Jr" and "Mary Alex Sample" are not Alex Sample: a name word touching the name means somebody else is meant. */
 function insideLongerName(prompt, name) {
@@ -46,15 +48,12 @@ function insideLongerName(prompt, name) {
     const said = words.slice(i, i + size);
     if (TaskContext.normalizeName(said.join(' ')) !== name) return false;
     const [before = '', after = ''] = [words[i - 1], words[i + size]];
-    const startsSentence = i < 2 || /[.?!:]$/.test(words[i - 2]);
-    return /^(?:jr|sr|ii|iii|iv)$/.test(TaskContext.normalizeName(after)) || (looksNamed(before) && !startsSentence)
+    const startsSentence = /[.?!:,]$/.test(before);
+    return /^(?:jr|sr|ii|iii|iv)$/.test(TaskContext.normalizeName(after)) || !(!before || startsSentence || BEFORE_A_NAME.test(TaskContext.normalizeName(before)))
       || (looksNamed(after) && !/(?:[’']s|[^\p{L}])$/iu.test(said.at(-1)));
   });
 }
 
-// A first or last name on its own follows one of these. After any other word it is the end of a name nobody on file has:
-// "John Sample's number" is not Alice Sample.
-const BEFORE_A_NAME = /^(?:at|for|to|from|with|of|about|is|was|are|were|did|does|has|had|and|or|text|sms|message|call|email|show|open|find|tell|ask|remind|see|mr|mrs|ms|miss|dr|customer|please)$/;
 const saidAlone = (clause, name) => clause.split(' ').some((word, i, words) => word === name && (i === 0 || BEFORE_A_NAME.test(words[i - 1])));
 const saidOf = (clause, row) => ` ${clause} `.includes(` ${TaskContext.normalizeName(fullName(row))} `)
   || [row.first_name, row.last_name].some(name => name && saidAlone(clause, TaskContext.normalizeName(name)));
