@@ -223,7 +223,6 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
   it('P1-10: MobileDispatchList disables technician reassignment pill when canAssign is false', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-11-27"
         canAssign={false}
         services={[SAMPLE_SERVICE]}
@@ -295,7 +294,6 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
   it('P2: MobileDispatchList tolerates an omitted technicians roster when canAssign is true', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-11-27"
         canAssign
         services={[SAMPLE_SERVICE]}

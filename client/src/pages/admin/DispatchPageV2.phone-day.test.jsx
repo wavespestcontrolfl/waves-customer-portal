@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DispatchPageV2, { ScheduleFollowUps } from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString } from '../../lib/timezone';
-import ScheduleSaveNotice, { clearScheduleSaveNotices } from '../../components/schedule/ScheduleSaveNotice';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 let mobileViewport = true;
@@ -17,7 +16,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }),
 }));
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
-vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: ({ tools }) => <div><div>Day strip</div>{tools}</div> }));
+vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
 vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
@@ -88,7 +87,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ alerts: [] }) })));
   adminFetch.mockImplementation(async (url) => {
     if (String(url).startsWith('/admin/schedule?date=')) {
-      return { date: TODAY, services: appointments, technicians: [{ id: 'tech-1', name: 'Adam' }], techSummary: [] };
+      return { date: TODAY, services: appointments, technicians: [{ id: 'tech-1', name: 'Adam' }], techSummary: [], rainoutBatchMover: true };
     }
     if (String(url).startsWith('/admin/communications')) {
       return { messages: [], customer: { id: ACTIVE_STOP.customerId, phone: ACTIVE_STOP.customerPhone } };
@@ -130,10 +129,10 @@ describe('Today on a phone', () => {
     renderPage({ role });
     const now = await row('svc-active');
     const next = await row('visit-2');
-    const labels = (r) => r.getAllByText(/^(Map|En route|Brief|Protocol|Message|Move)$/).filter((el) => el.closest('.phone-stop-actions')).map((el) => el.textContent);
-    const move = role === 'admin' ? ['Move'] : [];
-    expect(labels(next)).toEqual(['Map', 'En route', 'Brief', 'Protocol', 'Message', ...move]);
-    expect(labels(now)).toEqual(['Map', 'Brief', 'Protocol', 'Message', ...move]);
+    const labels = (r) => [...r.getByRole('button', { name: /^More actions/ }).parentElement.children].map((el) => el.textContent);
+    const office = role === 'admin' ? ['Move', 'Block'] : [];
+    expect(labels(next)).toEqual(['Map', 'En route', ...office, 'Call', 'Text', 'Brief', 'Protocol', 'More']);
+    expect(labels(now)).toEqual(['Map', ...office, 'Call', 'Text', 'Brief', 'Protocol', 'More']);
     expect(now.getByText('On site')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Close out' })).toBeNull();
   });
@@ -156,33 +155,6 @@ describe('Today on a phone', () => {
     expect(await screen.findByTestId('detail-sheet')).toHaveTextContent('visit-3');
     expect(screen.queryByRole('dialog', { name: 'Brief for Pat Next' })).toBeNull();
     expect(statusWrites()).toEqual([]);
-  });
-
-  it('reads the whole visit before a brief opens from the week, so its warnings show', async () => {
-    render(<ScheduleSaveNotice />);
-    const day = '2030-01-09';
-    const full = { ...NEXT, scheduledDate: day };
-    const answer = adminFetch.getMockImplementation();
-    let failDay = true;
-    adminFetch.mockImplementation(async (url, init) => {
-      if (url !== `/admin/schedule?date=${day}`) return answer(url, init);
-      if (failDay) throw new Error('offline');
-      return { date: day, services: [full] };
-    });
-    fetch.mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).includes('/schedule/week')
-      ? { startDate: String(url).split('start=')[1], days: [{ date: day, services: [{ ...full, propertyAlerts: undefined }] }] } : { alerts: [] }) }));
-    renderPage({ role: 'admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Week' }));
-    const button = await screen.findByRole('button', { name: 'Brief for Jordan Brooks' });
-    fireEvent.click(button);
-    expect(await screen.findByText(/Couldn't open that visit/)).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Brief for Jordan Brooks' })).toBeNull();
-    failDay = false;
-    fireEvent.click(button);
-    const brief = within(await screen.findByRole('dialog', { name: 'Brief for Jordan Brooks' }));
-    expect(brief.getByText('No spray near the pond.')).toBeVisible();
-    expect(brief.getByText(/#4812/)).toBeVisible();
-    clearScheduleSaveNotices();
   });
 
   it('En route is one tap, and its button leaves the row', async () => {
@@ -251,24 +223,43 @@ describe('Today on a phone', () => {
     await waitFor(() => expect(screen.getAllByLabelText('1 on the order list')).toHaveLength(2));
   });
 
-  it('uses the day strip as the only date picker, with appointment search beside it', async () => {
+  it.each(['admin', 'technician'])('opens on the day alone for %s: search, then the strip, with no view, route or block buttons above the visits', async (role) => {
     appointments = [NEXT];
-    renderPage({ role: 'admin' });
+    renderPage({ role });
     expect(await screen.findByText('Day strip')).toBeVisible();
     expect(screen.queryByText(/(Money|Hold) queue/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /(Previous|Next) day/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
-    expect(screen.getByText('Day strip')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Search appointments' })).toBeEnabled();
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    expect(search.compareDocumentPosition(screen.getByText('Day strip')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const name of [/(Previous|Next) day/, 'Search appointments', 'Day', 'Week', 'Month', 'List', 'Block Time', 'Rain-Out Route', 'Today']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
   });
 
-  // Owner 2026-12-19: the technician's screens mirror the office's, minus office tools.
-  it('gives a technician the same phone day, without Block Time', async () => {
-    appointments = [NEXT];
-    renderPage({ role: 'technician' });
-    expect(await screen.findByRole('button', { name: 'Search appointments' })).toBeVisible();
-    await screen.findAllByText('Jordan Brooks');
-    expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
+  it('offers Today beside the days only when another day is open, and goes there', async () => {
+    renderPage({ role: 'admin', date: '2030-01-09' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Today' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(`/admin/schedule?date=${TODAY}`, expect.anything()));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Today' })).toBeNull());
+  });
+
+  it("Block on a stop opens the block form on that stop's day, technician and end time", async () => {
+    // A coming day: today, a stop that is over blocks from now on.
+    appointments = [{ ...NEXT, scheduledDate: '2030-01-09' }];
+    renderPage({ role: 'admin', date: '2030-01-09' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Block time near Jordan Brooks' }));
+    const form = within(await screen.findByRole('dialog', { name: 'Schedule Block & Reminder' }));
+    expect(['Who', 'Date', 'Start (ET)', 'End (ET)'].map((label) => form.getByLabelText(label).value)).toEqual(['tech-1', '2030-01-09', '11:00', '11:30']);
+    expect(statusWrites()).toEqual([]);
+  });
+
+  it('Block from an open hour opens the block form at that hour, with the technician who is free', async () => {
+    appointments = [];
+    renderPage({ role: 'admin', date: '2030-01-09' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Book open hour 10:00–11:00 AM' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Block' }));
+    const form = within(await screen.findByRole('dialog', { name: 'Schedule Block & Reminder' }));
+    expect(['Who', 'Date', 'Start (ET)', 'End (ET)'].map((label) => form.getByLabelText(label).value)).toEqual(['tech-1', '2030-01-09', '10:00', '10:30']);
+    expect(screen.queryByRole('tab', { name: 'Appointment' })).toBeNull();
   });
 
   it('keeps ScheduleFollowUps focused on money and held visits without a gate entrances banner', () => {

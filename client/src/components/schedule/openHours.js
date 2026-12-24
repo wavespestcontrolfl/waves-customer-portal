@@ -27,7 +27,7 @@ function parseHHMM(s) {
 
 // Minutes [start, end) a visit holds: its booked window; with no usable end,
 // its stored duration (as the server's occupancy reads it), else one hour.
-function occupiedRange(svc) {
+export function occupiedRange(svc) {
   const start = parseHHMM(svc?.windowStart);
   if (start == null) return null;
   const end = parseHHMM(svc?.windowEnd);

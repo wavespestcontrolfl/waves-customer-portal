@@ -24,7 +24,7 @@ export function reminderDurationMinutes(item) {
   return Number.isFinite(raw) && raw >= 15 && raw <= 480 ? Math.round(raw) : DEFAULT_REMINDER_DURATION_MIN;
 }
 
-function minsToHHMM(totalMin) {
+export function minsToHHMM(totalMin) {
   const clamped = Math.max(0, Math.min(24 * 60, Math.round(totalMin)));
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;

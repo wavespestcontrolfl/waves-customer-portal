@@ -159,7 +159,7 @@ describe('shouldOpenTreeShrubFastComplete', () => {
     expect(shouldOpenTreeShrubFastComplete(visit('a', { completionProfile: { category: 'pest_control', findingsType: null } }))).toBe(false);
     expect(shouldOpenTreeShrubFastComplete(visit('a', { status: 'cancelled' }))).toBe(false);
   });
-  it('keeps the full form for a row that carries no premise (the mobile week list)', () => {
+  it('keeps the full form for a row that carries no premise', () => {
     const { propertyId: _omit, ...weekRow } = visit('a');
     expect(shouldOpenTreeShrubFastComplete(weekRow)).toBe(false);
   });

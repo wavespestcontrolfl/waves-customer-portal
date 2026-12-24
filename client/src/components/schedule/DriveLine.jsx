@@ -8,7 +8,7 @@
 //
 // When the tech would land past the customer's 2-hour arrival window
 // (driveLateMin) it becomes a gauge (owner 2026-12-22, look "G"): the window
-// in blue, the time past it in Waves yellow, a car at the end, and Message.
+// in blue, the time past it in Waves yellow, a car at the end, and Text.
 import { useState } from 'react';
 import { Car } from 'lucide-react';
 import { Button } from '../ui';
@@ -62,8 +62,8 @@ function LateMessageButton({ onMessage }) {
   };
   return (
     <Button variant="primary" className="shrink-0" disabled={opening} aria-busy={opening}
-      aria-label="Message customer about running late" onClick={open}>
-      Message
+      aria-label="Text customer about running late" onClick={open}>
+      Text
     </Button>
   );
 }

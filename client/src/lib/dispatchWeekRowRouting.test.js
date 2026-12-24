@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fastCompleteSheetFor } from "./dispatchCompletionRouting";
 
-// The routing fields of rows from the mobile week list's own payload (GET
+// The routing fields of rows from the week feed's own payload (GET
 // /admin/schedule/week), taken from the real route over a migrated database
 // (server/tests/admin-schedule-week-routing-fields.test.js pins that these
 // fields equal the day feed's for the same visit), with the gates for the pest
@@ -513,7 +513,7 @@ const WEEK_ROWS = {
   },
 };
 
-describe("a visit opened from the mobile week list opens the sheet the day view gives it", () => {
+describe("a visit opened from a week feed row opens the sheet the day view gives it", () => {
   it.each([
     ["a regular pest visit", "pest", "pest"],
     ["a lawn visit", "lawn", "lawn"],

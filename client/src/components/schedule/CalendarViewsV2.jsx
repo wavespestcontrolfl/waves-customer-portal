@@ -127,7 +127,7 @@ function CalendarLoadError({ label, onRetry }) {
       <div className="text-14 text-[color:var(--text-secondary)] mb-3">
         Couldn&rsquo;t load the {label}. Check your connection and try again.
       </div>
-      <Button variant="primary" density="comfortable" className="min-h-11 w-full sm:w-auto" onClick={onRetry}>Retry</Button>
+      <Button variant="primary" density="comfortable" className="min-h-11" onClick={onRetry}>Retry</Button>
     </div>
   );
 }
@@ -330,7 +330,7 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDateClick(day.date); }
       }}
       className={cn(
-        'min-w-0 text-left min-h-[60px] md:min-h-[120px] p-1 md:p-1.5 transition-colors u-focus-ring cursor-pointer',
+        'min-w-0 text-left min-h-[120px] p-1.5 transition-colors u-focus-ring cursor-pointer',
         day.isToday ? 'bg-[var(--waves-ice)]' : 'bg-[var(--surface-primary)] hover:bg-[var(--surface-hover)]',
         !day.isCurrentMonth && 'opacity-40',
         isOver && 'ring-2 ring-[var(--waves-ocean)] ring-inset'
@@ -338,7 +338,7 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
       style={di < 6 ? { borderRight: '1px solid var(--border-default)' } : undefined}
     >
       {/* Day number */}
-      <div className="flex flex-col md:flex-row items-center justify-between gap-0.5 mb-1">
+      <div className="flex items-center justify-between gap-0.5 mb-1">
         <span
           className={cn(
             'u-nums text-14',
@@ -356,8 +356,7 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
         )}
       </div>
 
-      {/* Phones show totals. Wider cells also show individual visits. */}
-      <div className="hidden md:block space-y-1">
+      <div className="space-y-1">
         {day.services.slice(0, 6).map((s) => (
           <div key={s.id} className="flex items-center gap-1">
             <MonthServiceChip service={{ ...s, scheduledDate: day.date }} onViewCustomer={onViewCustomer} />
@@ -366,7 +365,7 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
         ))}
       </div>
       {day.count > 6 && (
-        <div className="hidden md:block text-14 text-[color:var(--text-secondary)] mt-1">
+        <div className="text-14 text-[color:var(--text-secondary)] mt-1">
           +{day.count - 6} more
         </div>
       )}
@@ -531,9 +530,8 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
   ];
 
   return (
-    // On a phone the calendar comes first and the summary follows it (order-1).
-    <div className="flex flex-col">
-      <div className="order-1 mt-4 grid grid-cols-2 gap-3 md:order-none md:mt-0 md:mb-4 md:grid-cols-4">
+    <div>
+      <div className="mb-4 grid grid-cols-4 gap-3">
         {SUMMARY_STATS.map((stat) => (
           <Card key={stat.label}>
             <CardBody className="p-4 text-center">
@@ -548,7 +546,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
 
       {/* Category breakdown */}
       {Object.keys(summary.byCategory || {}).length > 0 && (
-        <div className="order-1 mt-4 flex flex-wrap gap-2 md:order-none md:mt-0 md:mb-4">
+        <div className="mb-4 flex flex-wrap gap-2">
           {Object.entries(summary.byCategory)
             .sort(([, a], [, b]) => b - a)
             .map(([cat, count]) => (
@@ -567,8 +565,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
 
       {/* Calendar grid — drag blocks to reschedule across days */}
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
-        <div className="-mx-4 md:mx-0 md:overflow-visible overflow-x-auto">
-        <Card className="overflow-hidden md:min-w-0">
+        <Card className="overflow-hidden">
           {/* Day of week headers */}
           <div
             className="grid grid-cols-7 bg-[var(--surface-hover)]"
@@ -594,7 +591,6 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
             </div>
           ))}
         </Card>
-        </div>
         {busy && (
           <div className="mt-2 text-14 text-[color:var(--text-secondary)] text-center">Saving…</div>
         )}
@@ -620,12 +616,12 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
 
       {/* Tech workload for the month */}
       {Object.keys(summary.byTech || {}).length > 0 && (
-        <Card className="order-1 mt-4 md:order-none">
+        <Card className="mt-4">
           <CardBody className="p-4">
             <div className="text-14 font-medium text-[color:var(--text-secondary)] mb-3">
               Tech Workload — {viewData.monthName}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
               {Object.entries(summary.byTech)
                 .sort(([, a], [, b]) => b - a)
                 .map(([tech, count]) => {
