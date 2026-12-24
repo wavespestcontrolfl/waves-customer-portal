@@ -291,6 +291,8 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         case "clearAlerts":
             let keys = body["keys"] as? [String] ?? []
             Task { await StaffAlerts.takeDown(keys: keys) }
+        case "spokenReceipts": deliverSpokenReceipts(to: sender)
+        case "spokenReceiptsSaved": SpokenAlerts.shared.forgetReceipts(ids: body["ids"] as? [String] ?? [])
         case "signOut":
             StaffAlerts.shared.signOut()
             bridge.signOut()
@@ -432,13 +434,26 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         }
     }
 
+    // What this iPhone did with each spoken alert; the page saves it and answers with the saved ones ("spokenReceiptsSaved").
+    private func deliverSpokenReceipts(to page: WKWebView) {
+        let receipts = SpokenAlerts.shared.receiptDetails
+        guard let url = page.url, Portal.isPortal(url), !receipts.isEmpty else { return }
+        page.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent(name, { detail }));",
+            arguments: ["name": "wavesadmin:spokenreceipts", "detail": ["receipts": receipts]],
+            in: nil,
+            in: .page,
+            completionHandler: nil
+        )
+    }
+
     private func deliverPushToken(_ token: String) {
         guard let page = webView, let url = page.url, Portal.isPortal(url) else { return }
         page.callAsyncJavaScript(
             "window.dispatchEvent(new CustomEvent(name, { detail }));",
             arguments: [
                 "name": "wavesadmin:pushtoken",
-                "detail": ["token": token, "environment": StaffAlerts.environment, "clearsAlerts": true] as [String: Any],
+                "detail": ["token": token, "environment": StaffAlerts.environment, "clearsAlerts": true, "speaks": true] as [String: Any],
             ],
             in: nil,
             in: .page,

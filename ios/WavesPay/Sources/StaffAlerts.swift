@@ -70,6 +70,7 @@ final class StaffAlerts {
     // reload, or this task can still be waiting): the hand-back registers.
     func register() {
         signedIn = true
+        SpokenAlerts.shared.signIn()
         Task {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
             guard signedIn, !HandoffLock.persistedActive else { return }
@@ -118,6 +119,7 @@ final class StaffAlerts {
     // and the server deactivates the row); the next sign-in registers again.
     func signOut() {
         signedIn = false
+        SpokenAlerts.shared.signOut()
         HandoffLock.shared.clear()
         UIApplication.shared.unregisterForRemoteNotifications()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
@@ -190,11 +192,15 @@ extension HandoffLock {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var launchedAt = Date()
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        launchedAt = Date()
         UNUserNotificationCenter.current().delegate = self
+        GlassesBridge.shared.onDoublePress = { Task { await SpokenAlerts.shared.readLast() } }
         // Call shows when the alert is pressed or pulled down; .foreground opens the app (unlocked) to run it.
         let call = UNNotificationAction(identifier: alertCallAction, title: "Call", options: [.foreground])
         UNUserNotificationCenter.current().setNotificationCategories([
@@ -207,14 +213,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { @MainActor in StaffAlerts.shared.received(deviceToken: deviceToken) }
     }
 
-    // The server's background push: these alerts are handled. Nothing is shown.
+    // The server's background part of a push: alerts that are handled leave the screen, and `speak` is said in the glasses.
     func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any]
     ) async -> UIBackgroundFetchResult {
-        guard let keys = userInfo["clearAlerts"] as? [String] else { return .noData }
-        await StaffAlerts.takeDown(keys: keys)
-        return .newData
+        let arrived = Date()
+        let keys = userInfo["clearAlerts"] as? [String], speak = userInfo["speak"]
+        // This push started the app itself.
+        let appStarted = application.applicationState == .background && arrived.timeIntervalSince(launchedAt) < 10
+        if let keys { await StaffAlerts.takeDown(keys: keys) }
+        if let speak { await SpokenAlerts.shared.received(speak, appStarted: appStarted, arrived: arrived) }
+        return keys == nil && speak == nil ? .noData : .newData
     }
 
     // No token, no alerts on this device; nothing else depends on it.

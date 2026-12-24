@@ -31,8 +31,10 @@
 		ABACD8392484FDDF862BE0A6 /* PortalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F12848DEA3C5874AD613B3 /* PortalView.swift */; };
 		AC3A5837C1092E9D149FB407 /* TerminalManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F257791252A99A45F5501281 /* TerminalManager.swift */; };
 		B59F35B7EE138425CCBD6873 /* MWDATInputs in Frameworks */ = {isa = PBXBuildFile; productRef = C6D0291AE669D7B7648A6632 /* MWDATInputs */; };
+		BADCD796CB134C0497F06F2F /* SpokenAlertsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21840324CE28869E92BE944C /* SpokenAlertsTests.swift */; };
 		BAF15B842549E08278DD0E5B /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = 5A1B8D2699FE399D000D94E1 /* MWDATCamera */; };
 		BB946BE634915ACDEA59089B /* waves-reminder.caf in Resources */ = {isa = PBXBuildFile; fileRef = DA24BFF746349CCE14D56B23 /* waves-reminder.caf */; };
+		CA300CBAD7AD4B2C6306F4DA /* SpokenAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 538042A223543CF48F2574B7 /* SpokenAlerts.swift */; };
 		D309C1083AEC9EA81C1B28B4 /* HandoffLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426214503520A893CF644F6B /* HandoffLock.swift */; };
 		D99E615FC3F554C7F4A69C6B /* StaffAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B697676CF8667C3A3F9C626B /* StaffAlerts.swift */; };
 		D9FB03251C3C9A3B41F3A971 /* SaveCardFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 351DD25470E3B279414584FC /* SaveCardFlow.swift */; };
@@ -57,6 +59,7 @@
 /* Begin PBXFileReference section */
 		10A227DB7656BAB3B849367B /* GlassesHealthMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassesHealthMonitor.swift; sourceTree = "<group>"; };
 		133549DCC05FA73366E9B7DC /* WavesPayGlassesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavesPayGlassesTests.swift; sourceTree = "<group>"; };
+		21840324CE28869E92BE944C /* SpokenAlertsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenAlertsTests.swift; sourceTree = "<group>"; };
 		249565D6A7B77B6762F6352A /* waves-lead.caf */ = {isa = PBXFileReference; path = "waves-lead.caf"; sourceTree = "<group>"; };
 		30435D7421BD7C01DD3EF03A /* WavesVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavesVoice.swift; sourceTree = "<group>"; };
 		351DD25470E3B279414584FC /* SaveCardFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveCardFlow.swift; sourceTree = "<group>"; };
@@ -65,6 +68,7 @@
 		41D31E06469549347041ED35 /* waves-email.caf */ = {isa = PBXFileReference; path = "waves-email.caf"; sourceTree = "<group>"; };
 		426214503520A893CF644F6B /* HandoffLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandoffLock.swift; sourceTree = "<group>"; };
 		5017D1CBE70714BB97CF75C1 /* waves-text.caf */ = {isa = PBXFileReference; path = "waves-text.caf"; sourceTree = "<group>"; };
+		538042A223543CF48F2574B7 /* SpokenAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenAlerts.swift; sourceTree = "<group>"; };
 		5879EC992F1DFD981D2C3E75 /* Brand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Brand.swift; sourceTree = "<group>"; };
 		5B4218DFB0CB664FF7FF54B0 /* WavesVoiceIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavesVoiceIntents.swift; sourceTree = "<group>"; };
 		5B9CD87D59328DCBC2F6C369 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -131,6 +135,7 @@
 				C8F12848DEA3C5874AD613B3 /* PortalView.swift */,
 				F66184170B2FD174561E1F62 /* RootView.swift */,
 				351DD25470E3B279414584FC /* SaveCardFlow.swift */,
+				538042A223543CF48F2574B7 /* SpokenAlerts.swift */,
 				B697676CF8667C3A3F9C626B /* StaffAlerts.swift */,
 				F257791252A99A45F5501281 /* TerminalManager.swift */,
 				CAA9FEDF1B265FBD0000DBBE /* WavesPayApp.swift */,
@@ -167,6 +172,7 @@
 		84B3A4E078377758D4D8BC0D /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				21840324CE28869E92BE944C /* SpokenAlertsTests.swift */,
 				133549DCC05FA73366E9B7DC /* WavesPayGlassesTests.swift */,
 				3ED18ABA4F427B3C05C64A4C /* WavesVoiceTests.swift */,
 			);
@@ -333,6 +339,7 @@
 				ABACD8392484FDDF862BE0A6 /* PortalView.swift in Sources */,
 				5B4CE5DF257AE388559CE024 /* RootView.swift in Sources */,
 				D9FB03251C3C9A3B41F3A971 /* SaveCardFlow.swift in Sources */,
+				CA300CBAD7AD4B2C6306F4DA /* SpokenAlerts.swift in Sources */,
 				D99E615FC3F554C7F4A69C6B /* StaffAlerts.swift in Sources */,
 				AC3A5837C1092E9D149FB407 /* TerminalManager.swift in Sources */,
 				0F177742641723078AB6BCA4 /* WavesPayApp.swift in Sources */,
@@ -345,6 +352,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BADCD796CB134C0497F06F2F /* SpokenAlertsTests.swift in Sources */,
 				8D28C082C05BB1CA393DC28D /* WavesPayGlassesTests.swift in Sources */,
 				795E09322D4A5E340E709303 /* WavesVoiceTests.swift in Sources */,
 			);

@@ -61,6 +61,8 @@
 	<string>Waves Admin uses your location for Tap to Pay on iPhone, which needs it to approve card payments, and for field tools.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record sound with service report videos and hands-free Meta glasses field notes.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Waves Admin checks that you are parked before it reads an alert aloud in your glasses.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Attach photos and videos to service reports.</string>
 	<key>STRIPE_TERMINAL_LOCATION_ID</key>
