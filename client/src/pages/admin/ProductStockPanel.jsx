@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Field, Input, Select } from "../../components/ui";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import { formatETDate } from "../../lib/timezone";
+import { stockInOunces } from "../../lib/dry-ounces";
 import { DetailSection, LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 // One key per draft: the server applies a draft once, so a repeat send (a
@@ -111,6 +112,7 @@ function StockAdjustment({ product, showToast, onSaved }) {
         {after != null && (
           <div className="col-span-full text-ui-body u-nums">
             On hand {onHand ?? 0} → <strong>{after}</strong> {unitText(stockUnit || draft.unit)}
+            {stockInOunces(product, after) != null && ` (${stockInOunces(product, after)} oz)`}
           </div>
         )}
         <Field label="Lot number"><Input value={draft.lotNumber} onChange={set("lotNumber")} /></Field>
@@ -136,8 +138,14 @@ function movementAmount({ stockBefore, stockAfter: left, quantity, unit }) {
   return `${amount} ${unitText(unit)}`.trim();
 }
 
+// The stock before and after, in the unit the rest of the page shows it in.
+function stockChange(product, m) {
+  const [before, after] = [m.stockBefore, m.stockAfter].map((amount) => stockInOunces(product, amount) ?? amount ?? "—");
+  return `${before} → ${after}${stockInOunces(product, m.stockAfter) == null ? "" : " oz"}`;
+}
+
 const MOVEMENTS_SHOWN = 10;
-function MovementList({ movements }) {
+function MovementList({ movements, product }) {
   const [showAll, setShowAll] = useState(false);
   if (movements.length === 0) return <div className="text-ink-secondary text-ui-body">No inventory movements yet.</div>;
   const rows = showAll ? movements : movements.slice(0, MOVEMENTS_SHOWN);
@@ -151,7 +159,7 @@ function MovementList({ movements }) {
             <span className="inv-line-meta u-nums">
               {[
                 m.createdAt && formatETDate(m.createdAt),
-                `${m.stockBefore ?? "—"} → ${m.stockAfter ?? "—"}`,
+                stockChange(product, m),
                 m.customerName || m.metadata?.reason || m.metadata?.note,
               ].filter(Boolean).join(" · ")}
             </span>
@@ -204,7 +212,7 @@ export default function ProductStockPanel({ product, showToast, onInventoryChang
       <DetailSection title="Movement History">
         {loading && <div className="text-ink-secondary text-ui-body">Loading movements...</div>}
         {!loading && error && <LoadRetry what="movement history" error={error} onRetry={load} />}
-        {!loading && !error && <MovementList movements={movements} />}
+        {!loading && !error && <MovementList product={product} movements={movements} />}
       </DetailSection>
     </>
   );

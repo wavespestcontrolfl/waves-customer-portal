@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { ProductPhotoById } from './ProductPhoto';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import ProductPhoto, { ProductPhotoById } from './ProductPhoto';
 import { forgetProductPhotos } from '../lib/productPhotos';
 
 const reply = (photos) => ({ ok: true, json: async () => ({ photos }) });
@@ -22,4 +22,27 @@ test('a failed read shows nothing, and the next screen asks again', async () => 
   unmount();
   const next = render(<ProductPhotoById productId="a" size={44} />);
   await waitFor(() => expect(next.container.querySelector('img')).not.toBeNull());
+});
+
+test('a tap shows the picture large; a tap, Close or Escape goes back, and the row under it never hears it', () => {
+  const row = vi.fn();
+  render(<div onClick={row}><ProductPhoto url="https://signed.example/a" size={40} enlarge="Arena 50 WDG" /></div>);
+  const thumb = screen.getByRole('button', { name: 'Enlarge picture of Arena 50 WDG' });
+  const ways = [
+    () => fireEvent.click(screen.getByRole('dialog', { name: 'Arena 50 WDG' })),
+    () => fireEvent.click(screen.getByRole('button', { name: 'Close' })),
+    () => fireEvent.keyDown(document, { key: 'Escape' }),
+  ];
+  for (const goBack of ways) {
+    fireEvent.click(thumb);
+    expect(screen.getByRole('img', { name: 'Arena 50 WDG' }).getAttribute('src')).toBe('https://signed.example/a');
+    goBack();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }
+  expect(row).not.toHaveBeenCalled();
+});
+
+test('without a name to show it stays a plain picture, safe inside a button', () => {
+  render(<ProductPhoto url="https://signed.example/a" size={40} />);
+  expect(screen.queryByRole('button')).toBeNull();
 });

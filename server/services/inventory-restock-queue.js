@@ -204,7 +204,7 @@ function restockOrderView(row, showSpend, officeDetail = true) {
 function orderProducts(isAdmin) {
   const query = db('products_catalog as pc')
     .where(function activeProducts() { this.where('pc.active', true).orWhereNull('pc.active'); })
-    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size', 'pc.photo_s3_key');
+    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.rate_unit', 'pc.default_unit', 'pc.container_size', 'pc.photo_s3_key');
   return isAdmin ? query : query.where('pc.tech_selectable', true);
 }
 
@@ -269,6 +269,7 @@ async function decorateOrderProducts(products, viewer) {
       name: product.display_name || product.name,
       inventoryOnHand: onHand,
       inventoryUnit: product.inventory_unit || null,
+      rateUnit: product.rate_unit || product.default_unit || null,
       low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
       orderSize,
       onList: onListLabel(requests, viewer),

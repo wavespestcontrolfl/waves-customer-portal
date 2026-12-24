@@ -111,3 +111,26 @@ describe('a physical count', () => {
     expect(screen.getByLabelText(/^Amount/)).not.toHaveAttribute('inputmode');
   });
 });
+
+describe('a dry product rated in ounces', () => {
+  beforeEach(() => { Object.assign(product, { name: 'Arena 50 WDG', inventoryOnHand: 3.5709, lowStockThreshold: 0.5, inventoryUnit: 'lb', rateUnit: 'oz' }); });
+
+  it('reads in ounces, while a count is asked for, sent and saved in pounds', async () => {
+    const showToast = await openProduct();
+    expect(screen.getAllByText('57.1 oz').length).toBe(2);
+    expect(screen.getByText('8 oz')).toBeInTheDocument();
+    chooseCount();
+    fireEvent.change(screen.getByLabelText('Counted total (lb)'), { target: { value: '2.5' } });
+    expect(screen.getByText(/On hand 3.5709 →/)).toHaveTextContent('On hand 3.5709 → 2.5 lb (40 oz)');
+    fireEvent.click(screen.getByRole('button', { name: 'Save count' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Count saved'));
+    expect(bodies('/adjust')[0]).toMatchObject({ setTotal: 2.5, unit: 'lb' });
+  });
+
+  it('the edit form names the pounds its boxes hold', async () => {
+    await openProduct();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('On hand (lb)')).toHaveValue(3.5709);
+    expect(screen.getByLabelText('Low at (lb)')).toHaveValue(0.5);
+  });
+});

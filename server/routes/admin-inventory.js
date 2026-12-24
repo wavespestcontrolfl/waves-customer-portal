@@ -725,6 +725,8 @@ function mapProduct(product, vendorPricing = []) {
     costUnit: product.cost_unit || null,
     unitSizeOz: product.unit_size_oz || null,
     unitType: product.unit_type || null,
+    // The unit its rate is measured in: a dry product rated in ounces shows its stock in ounces.
+    rateUnit: product.rate_unit || product.default_unit || null,
     monthlyCost: product.monthly_cost_estimate || null,
     inventoryOnHand,
     inventoryUnit: product.inventory_unit || null,

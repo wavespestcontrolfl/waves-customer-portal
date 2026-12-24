@@ -50,6 +50,7 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
+import { stockInOunces } from "../../lib/dry-ounces";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import {
@@ -595,7 +596,7 @@ function LawnFactsTab({ showToast }) {
                   </TD>
                   <TD data-label="Product">
                     {row.product ? (
-                      <BesideProductPhoto productId={row.product.id}>
+                      <BesideProductPhoto productId={row.product.id} enlarge={row.product.name}>
                         <div className="font-medium text-zinc-900">
                           {row.product.name}
                         </div>
@@ -1033,7 +1034,7 @@ function WaveGuardForecastTab({
               {products.map((product) => (
                 <TR key={product.productId}>
                   <TD>
-                    <BesideProductPhoto productId={product.productId}>
+                    <BesideProductPhoto productId={product.productId} enlarge={product.productName}>
                       <strong>{product.productName}</strong>
                       <div className="text-ink-secondary text-ui-body">{product.category || "Product"}</div>
                     </BesideProductPhoto>
@@ -1193,7 +1194,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
   return (
     <TR>
       <TD>
-        <BesideProductPhoto productId={row.productId}>
+        <BesideProductPhoto productId={row.productId} enlarge={row.name}>
           <strong>{row.name}</strong>
           <div className="text-ink-secondary text-ui-body">
             {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
@@ -1438,7 +1439,7 @@ function UnitReviewTab({ showToast }) {
                   return (
                     <TR key={product.id}>
                       <TD>
-                        <BesideProductPhoto productId={product.id}>
+                        <BesideProductPhoto productId={product.id} enlarge={product.name}>
                           <strong>{product.name}</strong>
                           <div className="text-ink-secondary text-ui-body">{product.category || "Product"} · {product.formulation || "unspecified"}</div>
                         </BesideProductPhoto>
@@ -1499,7 +1500,7 @@ function UnitReviewTab({ showToast }) {
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
-                  <BesideProductPhoto productId={row.productId}>
+                  <BesideProductPhoto productId={row.productId} enlarge={row.productName}>
                     <strong className="text-zinc-900">{row.productName}</strong>:{" "}
                     {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
                     could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
@@ -2650,13 +2651,14 @@ function VendorPriceRow({ vp }) {
 
 function ProductFacts({ product }) {
   const unit = unitText(product.inventoryUnit);
+  const lowOunces = stockInOunces(product, product.lowStockThreshold);
   const facts = [
     ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],
     ["Stock", formatStockText(product)],
-    ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
+    ["Low at", product.lowStockThreshold != null && (lowOunces != null ? `${lowOunces} oz` : `${product.lowStockThreshold} ${unit}`)],
   ];
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 pb-3 text-ui-body">
@@ -2694,7 +2696,7 @@ function PhotoEditor({ product, showToast, onInventoryChanged }) {
   };
   return (
     <div className="flex items-center gap-3 pb-3">
-      <ProductPhoto url={product.photoUrl} size={72} />
+      <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
       <Button onClick={() => input.current?.click()} disabled={saving}>
         {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
@@ -2727,7 +2729,7 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
-      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
+      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
