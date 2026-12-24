@@ -118,10 +118,10 @@ it('never replaces another customer opened while the late text was still loading
   expect(screen.queryByRole('textbox', { name: 'Message to Avery Sample' })).toBeNull();
 });
 
-it('works the same from the current-stop card, which then has no second Message button', async () => {
+it('works the same on an assigned stop, whose row then has no second Message button', async () => {
   day = { ...LATE, technicianId: 'tech-1' };
   await tapLate();
-  const card = screen.getByTestId('route-focus');
+  const card = document.querySelector('[data-place-id]').closest('section');
   expect(within(card).getAllByRole('button', { name: /^Message/ })).toHaveLength(1);
   expect(within(card).getByRole('button', { name: 'Message customer about running late' })).toBeInTheDocument();
   expect((await screen.findByRole('textbox', { name: 'Message to Avery Sample' })).value).toContain('about 4 hours 10 minutes behind');

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { CalendarDays, ClipboardList, Link2, MessageSquare, Navigation, Phone, UserRound, XCircle } from 'lucide-react';
+import { CalendarDays, Link2, MessageSquare, Navigation, Phone, UserRound, XCircle } from 'lucide-react';
 import { Button, UiSurface } from '../ui';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -88,7 +88,8 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   const [panel, setPanel] = useState(null);
   const revealedAt = useRef(0);
   if (!actions) return null;
-  const { visit, technicians, onEnRoute, onProtocol, onRefresh, tools = [] } = actions;
+  const { visit, technicians, onEnRoute, onRefresh, tools = [] } = actions;
+  if (!tools.length && !technicians.length && !onEnRoute) return null;
   const toggle = (key) => (event) => {
     if (!settled(event)) return;
     revealedAt.current = Date.now();
@@ -102,9 +103,6 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   };
   return (
     <div role="group" aria-label="Visit tools" className="rounded-[14px] bg-[var(--surface-primary)] p-1" onClickCapture={panel ? guardChoice : undefined}>
-      <button type="button" className={rowClass} onClick={rowAction(() => onProtocol(visit))}>
-        <ClipboardList {...iconProps} /> Protocol
-      </button>
       {tools.map(({ label, Icon, onOpen }) => (
         <button key={label} type="button" className={rowClass} onClick={rowAction(onOpen)}>
           <Icon {...iconProps} /> {label}

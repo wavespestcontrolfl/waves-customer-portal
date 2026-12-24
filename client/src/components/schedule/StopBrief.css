@@ -1,4 +1,4 @@
-/* The white panel on the blue current-stop card; follows the admin light and dark tokens. */
+/* The stop's brief; follows the admin light and dark tokens. */
 .stop-brief {
   --tfx-text: var(--text-primary); --tfx-muted: var(--text-secondary); --tfx-border: var(--border-default); --tfx-card: var(--surface-primary);
   --tfx-amber: var(--waves-tint-warn-ink);
@@ -23,20 +23,6 @@
 .stop-brief-long[aria-expanded='true'] svg { transform: rotate(180deg); }
 .stop-brief-more { padding: 0 12px 12px; border-top: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
 .stop-brief-status { margin: 12px 0 0; font-size: 14px; color: var(--text-secondary); }
-.stop-brief-links { display: flex; gap: 8px; margin-top: 14px; }
-.stop-brief-list-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 48px; padding: 0 12px;
-  border: 0; border-top: 1px solid var(--border-subtle); background: transparent; color: var(--waves-ocean);
-  font: inherit; font-weight: 600; text-align: left; cursor: pointer;
-}
-.stop-brief-list-row:active { background: var(--surface-active); }
-.stop-brief-toggle {
-  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 48px;
-  border: 0; background: transparent; color: var(--waves-ocean);
-  font: inherit; font-weight: 600; cursor: pointer;
-}
-.stop-brief > * + .stop-brief-toggle { border-top: 1px solid var(--border-subtle); }
-.stop-brief-toggle:active { background: var(--surface-active); }
 .stop-brief-photos-title { margin: 14px 0 6px; font-size: 14px; font-weight: 500; }
 .stop-brief-sent + .stop-brief-sent { margin-top: 14px; }
 .stop-brief-photos { display: grid; margin-top: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
