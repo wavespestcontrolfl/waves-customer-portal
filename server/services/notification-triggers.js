@@ -1893,6 +1893,43 @@ async function phonesThatRing(triggerKey, everyone, customerId, techLine, payloa
   return users.filter((u, i) => rings[i]);
 }
 
+// ONE routing decision per event (owner ruling 2026-08-28 — "some are
+// banners, some are bells"): the bell policy is evaluated ONCE per event,
+// independent of any user's bell/push preference, and gates BOTH the
+// bell row and the phone push. Previously the policy ran only inside the
+// bell write, so silenced events (dashboard alerts, internal alerts,
+// silenced categories) still buzzed the phone — and a push-only admin
+// bypassed it entirely (hook P1). Category overrides re-enable both.
+async function routeOnce({ trigger, triggerKey, pushOnly, bellAuthorized, levels }) {
+  let policySilenced = false;
+  // A customer alert (the type's rule declares `contact`/`promise`, or it is
+  // bill_payment_error) passes the policy, and its bell write below carries `bell: true` so
+  // NotificationService.create's own policy check, which sees only the category and the trigger key, agrees.
+  let declaredCustomerAlert = false;
+  try {
+    const bellPolicy = require('./notification-bell-policy');
+    if (bellPolicy.isBellPolicyEnabled()) {
+      // bellAuthorized (pushOnly only): the banner for a bell row its writer already rang (bell-banners.js; each writer
+      // tags bell: true). The push keeps that answer instead of judging the event again without the tag, so the
+      // banner does not depend on the customer-alert ring.
+      const authorized = pushOnly && bellAuthorized ? { options: { bell: true } } : {};
+      policySilenced = !(await bellPolicy.bellAllowed({ category: trigger.category, triggerKey, declared: trigger.rule, ...authorized }));
+      // Guarded: a test that mocks the policy module without the helper keeps today's bell write.
+      declaredCustomerAlert = !policySilenced && typeof bellPolicy.ringsAsCustomerAlert === 'function'
+        && bellPolicy.ringsAsCustomerAlert({ triggerKey, declared: trigger.rule });
+    }
+  } catch (err) {
+    logger.warn(`[notification-triggers] bell policy check failed: ${err.message}; delivering`);
+  }
+  // Somebody picked Ring or List for this type (alert-choices.js): the policy's silence no longer holds, for them.
+  const { choosersOnly, picked, stamp } = turnedUp({ listed: LIST_TRIGGERS.has(triggerKey), policySilenced, levels });
+  if (policySilenced && picked) {
+    policySilenced = false;
+    declaredCustomerAlert = true; // the bell write carries bell: true past the policy's second look
+  }
+  return { policySilenced, declaredCustomerAlert, choosersOnly, stamp };
+}
+
 async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, techLine, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
   try {
     const trigger = TRIGGER_REGISTRY[triggerKey];
@@ -2018,39 +2055,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // hit there is the same text delivered again, which already pushed.
     let dedupedNoPush = false;
     let bellSuppressed = false;
-    // ONE routing decision per event (owner ruling 2026-08-28 — "some are
-    // banners, some are bells"): the bell policy is evaluated ONCE per event,
-    // independent of any user's bell/push preference, and gates BOTH the
-    // bell row and the phone push. Previously the policy ran only inside the
-    // bell write, so silenced events (dashboard alerts, internal alerts,
-    // silenced categories) still buzzed the phone — and a push-only admin
-    // bypassed it entirely (hook P1). Category overrides re-enable both.
-    let policySilenced = false;
-    // A customer alert (the type's rule declares `contact`/`promise`, or it is
-    // bill_payment_error) passes the policy, and its bell write below carries `bell: true` so
-    // NotificationService.create's own policy check, which sees only the category and the trigger key, agrees.
-    let declaredCustomerAlert = false;
-    try {
-      const bellPolicy = require('./notification-bell-policy');
-      if (bellPolicy.isBellPolicyEnabled()) {
-        // bellAuthorized (pushOnly only): the banner for a bell row its writer already rang (bell-banners.js; each writer
-        // tags bell: true). The push keeps that answer instead of judging the event again without the tag, so the
-        // banner does not depend on the customer-alert ring.
-        const authorized = pushOnly && bellAuthorized ? { options: { bell: true } } : {};
-        policySilenced = !(await bellPolicy.bellAllowed({ category: trigger.category, triggerKey, declared: trigger.rule, ...authorized }));
-        // Guarded: a test that mocks the policy module without the helper keeps today's bell write.
-        declaredCustomerAlert = !policySilenced && typeof bellPolicy.ringsAsCustomerAlert === 'function'
-          && bellPolicy.ringsAsCustomerAlert({ triggerKey, declared: trigger.rule });
-      }
-    } catch (err) {
-      logger.warn(`[notification-triggers] bell policy check failed: ${err.message}; delivering`);
-    }
-    // Somebody picked Ring or List for this type (alert-choices.js): the policy's silence no longer holds, for them.
-    const { choosersOnly, picked, stamp } = turnedUp({ listed: LIST_TRIGGERS.has(triggerKey), policySilenced, levels: activeAdmins.map((u) => prefsByUser.get(u.id)?.level) });
-    if (policySilenced && picked) {
-      policySilenced = false;
-      declaredCustomerAlert = true; // the bell write carries bell: true past the policy's second look
-    }
+    const { policySilenced, declaredCustomerAlert, choosersOnly, stamp } = await routeOnce({ trigger, triggerKey, pushOnly, bellAuthorized, levels: activeAdmins.map((u) => prefsByUser.get(u.id)?.level) });
     const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload, { choosersOnly, prefsByUser }))
       .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
       .map((u) => u.id);
