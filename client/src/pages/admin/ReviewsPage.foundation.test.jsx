@@ -811,6 +811,25 @@ describe("Reviews workspace foundation", () => {
     expect(waiting.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });
 
+  it("a removed review with no reply shows its badge and no empty reply block", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      reviews: [
+        { id: "rev-gone", reviewerName: "Quinn Removed", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          missingSince: "2026-12-01T15:00:00.000Z" },
+      ],
+      locations: [],
+      stats: { totalReviews: 1, avgRating: 5, unresponded: 0, responded: 0 },
+    })));
+    render(<ReviewsPage />);
+    const card = (await screen.findByText("Quinn Removed")).closest('[id="review-rev-gone"]');
+    expect(within(card).getByText("Removed from Google")).toBeInTheDocument();
+    for (const name of ["Reply", "AI Reply", "Dismiss"]) expect(within(card).queryByRole("button", { name })).toBeNull();
+    // Nothing is in the reply block, so its rule line and gap do not draw.
+    const replyBlock = card.querySelector(".border-t");
+    expect(replyBlock).toBeEmptyDOMElement();
+    expect(replyBlock).toHaveClass("empty:hidden");
+  });
+
   it("a dismissed review leaves the count of reviews still waiting on a reply", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => (options.method === "POST"
       ? response({ success: true })

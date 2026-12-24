@@ -743,7 +743,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       )}
 
       {/* Reply section */}
-      <div className="border-t border-hairline border-zinc-200 pt-[12px] mt-[8px]">
+      <div className="border-t border-hairline border-zinc-200 pt-[12px] mt-[8px] empty:hidden">
         {cardError && (
           <div
             role="alert"

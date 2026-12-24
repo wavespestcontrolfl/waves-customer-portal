@@ -89,7 +89,6 @@ const GBP_LOCATIONS = [
       "34212",
     ],
     reviewUrl: "https://g.page/r/CVRc_P5butTMEBM/review",
-    outboundNumber: "+19413187612",
   },
   {
     id: "parrish",
@@ -105,7 +104,6 @@ const GBP_LOCATIONS = [
     ],
     zips: ["34219", "34221", "34222"],
     reviewUrl: "https://g.page/r/Ca-4KKoWwFacEBM/review",
-    outboundNumber: "+19412972817",
   },
   {
     id: "sarasota",
@@ -134,7 +132,6 @@ const GBP_LOCATIONS = [
       "34243",
     ],
     reviewUrl: "https://g.page/r/CRkzS6M4EpncEBM/review",
-    outboundNumber: "+19412972606",
   },
   {
     id: "venice",
@@ -174,36 +171,8 @@ const GBP_LOCATIONS = [
       "33983",
     ],
     reviewUrl: "https://g.page/r/CURA5pQ1KatBEBM/review",
-    outboundNumber: "+19412973337",
   },
 ];
-const STAGES = {
-  not_contacted: {
-    label: "Not Contacted",
-    tag: "acc",
-  },
-  sms_sent: {
-    label: "SMS Sent",
-    tag: "org",
-  },
-  reminded: {
-    label: "Reminded",
-    tag: "blu",
-  },
-  reviewed: {
-    label: "Reviewed",
-    tag: "grn",
-  },
-  declined: {
-    label: "Declined",
-    tag: "pur",
-  },
-  issue: {
-    label: "Issue",
-    tag: "red",
-  },
-};
-
 // Mirror of server/services/review-outreach-templates.js (presentation-only —
 // the server registry is what actually sends). One-segment bodies, owner spec
 // 2026-08-06: keep in lockstep when either side changes.
@@ -328,7 +297,7 @@ function routeToGBP(addr) {
   }
   return GBP_LOCATIONS[0];
 }
-function calcScore(sentiment, daysAgo, revenue, stage, askCount, svcType) {
+function calcScore(sentiment, daysAgo, revenue, askCount, svcType) {
   let score = 0;
   if (sentiment === "happy") score += 35;
   else if (sentiment === "neutral") score += 15;
@@ -342,8 +311,6 @@ function calcScore(sentiment, daysAgo, revenue, stage, askCount, svcType) {
   else score += 5;
   if (askCount === 0) score += 15;
   else if (askCount === 1) score += 5;
-  if (stage === "reviewed") score -= 20;
-  if (stage === "issue") score -= 15;
   if (["Termite Protection", "Mosquito Control"].includes(svcType)) score += 5;
   return Math.max(0, Math.min(100, score));
 }
@@ -366,7 +333,7 @@ const DECISION_LABELS = {
   send_window: "Held for the 8 AM–8 PM send window",
   provider_retry: "Provider retry",
   customer_lock_held: "Waiting for another review send to finish",
-  send_error_retry: "Send error — retrying",
+  send_error_retry: "Send error: retrying",
   plan_reresolution_unavailable: "Re-checking the visit's cadence plan",
   cap_stats_unavailable: "Re-checking the ask cap",
   // Review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, owner rulings 2026-10-01).
@@ -535,7 +502,7 @@ function apiToCustomer(row) {
   const sentiment = row.sentiment || "unknown";
   const revenue = Number(row.lifetimeRevenue) || 0;
   const svc = row.lastService || "General Pest Control";
-  const score = calcScore(sentiment, daysAgo, revenue, stage, askCount, svc);
+  const score = calcScore(sentiment, daysAgo, revenue, askCount, svc);
   const first = row.firstName || (row.name || "").split(" ")[0] || row.name;
   const addr = [row.addressLine1, row.city, row.zip].filter(Boolean).join(", ");
   return {
@@ -564,9 +531,6 @@ function apiToCustomer(row) {
     reviewUrl: gbp.reviewUrl,
     revenue,
     daysAgo,
-    jobs: [],
-    sms: [],
-    calls: [],
     askCount,
     hasEmail: !!row.hasEmail,
     lastAsked: row.lastAsked ? fmtDate(new Date(row.lastAsked)) : null,
@@ -636,6 +600,8 @@ function Tag({ type, children }) {
           : "neutral";
   return <Badge tone={tone}>{children}</Badge>;
 }
+// A stored sentiment is the customer's last rating, in staff words.
+const RATING_WORDS = { happy: "High", neutral: "Middle", issue: "Low" };
 const SENTIMENT_TAGS = {
   happy: "grn",
   issue: "red",
@@ -737,7 +703,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
         setActivityLog(
           (d.items || []).map((it) => ({
             type: it.type,
-            msg: it.message,
+            msg: feedLine(it.message),
             channel: it.channel,
             time: it.at
               ? new Date(it.at).toLocaleString("en-US", {
@@ -944,18 +910,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
   // the candidate pool — converted customers leave the pool, so deriving them
   // here always produced zero. The pool still drives pipeline-shaped counts.
   const eligible = useMemo(
-    () => customers.filter((c) => !c.suppressed && c.stage !== "reviewed"),
-    [customers],
-  );
-  const winback = useMemo(
-    () =>
-      customers.filter(
-        (c) =>
-          c.daysAgo >= 60 &&
-          c.askCount === 0 &&
-          !c.suppressed &&
-          c.stage !== "issue",
-      ),
+    () => customers.filter((c) => !c.suppressed),
     [customers],
   );
   const queue = useMemo(
@@ -984,13 +939,13 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
           addLog("stage", `Queued for ${c.name} → ${c.gbpName}`);
           showToast(
             result.message ||
-              `Queued for ${c.name} — sends automatically on retry`,
+              `Queued for ${c.name}: sends automatically on retry`,
           );
         } else if (result.queued) {
           addLog("stage", `Queued for retry: ${c.name}`);
           showToast(result.message || `Queued for retry: ${c.name}`);
         } else {
-          addLog("sms", `Review request sent to ${c.name} → ${c.gbpName}`);
+          addLog("sms", `Review request sent to ${c.name} (${c.gbpName})`);
           showToast(`SMS sent to ${c.name}`);
         }
       } else {
@@ -1048,11 +1003,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
       {/* Pages */}
       {page === "dashboard" && (
         <Dashboard
-          customers={customers}
-          eligible={eligible}
-          winback={winback}
           queue={queue}
-          activityLog={activityLog}
           analytics={analytics}
           analyticsError={analyticsError}
           onRetryAnalytics={loadAnalytics}
@@ -1147,15 +1098,20 @@ const templateName = (key) => {
   return words[0].toUpperCase() + words.slice(1);
 };
 const CHANNEL_WORDS = { sms: "Text", email: "Email" };
+// The server writes the feed's lines with stored words in them ("(sms, manual)", "(promoter)").
+const FEED_WORDS = { sms: "text", email: "email", cadence: "cadence", auto: "automatic", manual: "by staff" };
+const feedLine = (msg) =>
+  String(msg || "").replace(" (promoter)", "").replace(/\((sms|email), (cadence|auto|manual)\)$/, (_, channel, via) => `(${FEED_WORDS[channel]}, ${FEED_WORDS[via]})`);
 
 function scanKpis(analytics) {
   const { cardScans, reviewCodeScans: codes } = analytics || {};
   const kpis = [];
-  if (cardScans?.cards > 0) {
+  // No customer card has ever been scanned (production, 2026-12-24): the figure shows from the first scan on.
+  if (cardScans?.scans > 0) {
     kpis.push({
-      label: "Card scans",
+      label: `Card scans, last ${cardScans.days ?? 90} days`,
       value: cardScans.windowScans ?? 0,
-      sub: `from ${cardScans.cards} digital cards (${cardScans.days ?? 90}d) · ${cardScans.scans} all-time`,
+      sub: `${cardScans.scans} all-time`,
     });
   }
   if (codes) {
@@ -1164,9 +1120,9 @@ function scanKpis(analytics) {
     // A badge scan is already in its office's count.
     const badges = list(codes.badges.map(({ tech, scans }) => [`${tech[0].toUpperCase()}${tech.slice(1)}`, scans]));
     kpis.push({
-      label: "Code scans",
+      label: `Code scans, last ${codes.days} days`,
       value: codes.scans,
-      sub: [`in last ${codes.days}d`, offices, badges && `from badges: ${badges}`].filter(Boolean).join(" · "),
+      sub: [offices, badges && `from badges: ${badges}`].filter(Boolean).join(" · "),
     });
   }
   return kpis;
@@ -1176,10 +1132,7 @@ function scanKpis(analytics) {
 // DASHBOARD
 // ══════════════════════════════════════════════════════════════
 function Dashboard({
-  customers,
-  winback,
   queue,
-  activityLog,
   analytics,
   analyticsError,
   onRetryAnalytics,
@@ -1196,7 +1149,7 @@ function Dashboard({
     0,
   );
   const kpis = [
-    { label: "Pipeline", value: customers.length },
+    { label: "To ask", value: queue.length },
     { label: "Reviews, last 90 days", value: shown(reviewsLanded) },
     ...scanKpis(analytics),
   ];
@@ -1241,12 +1194,9 @@ function Dashboard({
           <Card className="grid content-start gap-[14px] p-[16px]">
             <SectionLabel>Templates</SectionLabel>
             <BarList label="Templates" rows={byTemplate} />
-            <ChartFigures items={[
-              ...(analytics?.byChannel || []).map((ch) => [CHANNEL_WORDS[ch.channel] || ch.channel, sentRate(ch)]),
-              ["Cadences", shown(analytics?.activeSequences ?? 0)],
-              ["Queued", queue.length],
-              ["Win-back", winback.length],
-            ]} />
+            {analytics?.byChannel?.length > 1 && (
+              <ChartFigures items={analytics.byChannel.map((ch) => [CHANNEL_WORDS[ch.channel] || ch.channel, sentRate(ch)])} />
+            )}
           </Card>
         </div>
       </div>
@@ -1256,11 +1206,13 @@ function Dashboard({
           {GBP_LOCATIONS.map((loc) => {
             const reviews = reviewsAt(loc.id);
             const asked = (analytics?.byLocation || []).find((r) => r.locationId === loc.id)?.sent ?? 0;
-            const toAsk = customers.filter((c) => c.gbpId === loc.id && !c.suppressed && c.stage === "not_contacted").length;
+            const toAsk = queue.filter((c) => c.gbpId === loc.id).length;
             return (
               <Card key={loc.id} onClick={() => onSelectLocation(loc.id)} className="cursor-pointer p-[14px]">
                 <BarRow label={loc.name} value={shown(`${reviews} review${reviews === 1 ? "" : "s"}`)} share={(reviews / mostReviews) * 100}>
-                  <div className="mt-1 text-14 text-ink-secondary u-nums">{shown(`${asked} asked`)} · {toAsk} to ask</div>
+                  <div className="mt-1 text-14 text-ink-secondary u-nums">
+                    {[asked > 0 && `${asked} asked`, toAsk > 0 && `${toAsk} to ask`].filter(Boolean).join(" · ")}
+                  </div>
                 </BarRow>
               </Card>
             );
@@ -1270,73 +1222,77 @@ function Dashboard({
       {/* Review Velocity — actual Google reviews landed per week (90d) */}
       <div className="mb-[20px]">
         {" "}
-        <div className="text-ui-body font-medium mb-[10px]">Weekly</div>{" "}
+        <div className="text-ui-body font-medium mb-[10px]">Reviews</div>{" "}
         {analytics ? (
-          <VelocityChart velocity={analytics.velocity || []} />
+          <VelocityChart velocity={analytics.velocity || []} days={analytics.window} />
         ) : (
           <Card className="p-[20px] text-ui-body text-zinc-900 text-center">
             Unavailable
           </Card>
         )}
       </div>
-      {/* Recent Activity */}
-      <div>
-        {" "}
-        <div className="text-ui-body font-medium mb-[10px]">Recent</div>{" "}
-        <ActivityList log={activityLog} max={8} />{" "}
-      </div>{" "}
     </div>
   );
 }
 
+const DAY_MS = 86400000;
+const weekLabel = (day) => new Date(day * DAY_MS).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+// The server sends only the weeks that had a review, each as its Monday in UTC. A week without one is filled in
+// as a zero, from the start of the window through this week, so the bars are always a week apart. Days are
+// counted in UTC to match, and day 0 was a Thursday, which is how a day is taken back to its Monday.
+function weeklyReviews(velocity, days = 90) {
+  const counts = new Map(velocity.filter((v) => v.week).map((v) => [Math.floor(new Date(v.week).getTime() / DAY_MS), Number(v.reviews) || 0]));
+  if (!counts.size) return [];
+  const today = Math.floor(Date.now() / DAY_MS);
+  const monday = (day) => day - ((day + 3) % 7);
+  const last = Math.max(monday(today), ...counts.keys());
+  const weeks = [];
+  for (let day = Math.min(monday(today - days), ...counts.keys()); day <= last; day += 7) weeks.push({ day, reviews: counts.get(day) || 0 });
+  return weeks;
+}
+
 // Weekly Google-review velocity bars (real data from /outreach-analytics).
-function VelocityChart({ velocity }) {
-  if (!velocity.length) {
-    return (
-      <Card className="p-[20px] text-ui-body text-zinc-900 text-center">
-        No Google reviews in the last 90 days yet.
-      </Card>
-    );
-  }
-  const max = Math.max(...velocity.map((v) => v.reviews), 1);
+function VelocityChart({ velocity, days }) {
+  const weeks = weeklyReviews(velocity, days);
+  if (!weeks.length) return null;
+  const max = Math.max(...weeks.map((v) => v.reviews), 1);
   return (
-    <Card className="p-[16px] h-[150px] overflow-x-auto">
-      <div className="flex items-end gap-[6px]">
-        {velocity.map((v, i) => {
-          // Bars scale against 70% of the column so the value above and the
-          // date below (11px each plus margins) fit inside the 150px chart
-          // instead of pushing the tallest column into the heading.
-          const h = Math.round((v.reviews / max) * 70);
-          const wk = v.week ? new Date(v.week) : null;
+    <Card className="p-[16px]">
+      <div className="flex items-end gap-[3px]">
+        {weeks.map((v) => {
+          // A week with a review keeps a bar tall enough to see; a week without one draws none.
+          const h = v.reviews ? Math.max(Math.round((v.reviews / max) * 70), 3) : 0;
           return (
             <div
-              key={i}
-              className="flex-[1] min-w-[32px] flex flex-col items-center justify-end"
+              key={v.day}
+              className="flex-[1] min-w-0 flex flex-col items-center justify-end"
             >
               <div className="text-ui-body font-medium text-zinc-900 mb-[2px]">
                 {v.reviews}
               </div>
               <svg
                 viewBox="0 0 28 72"
-                className="h-[72px] w-7"
+                className="h-[72px] w-full max-w-7"
+                preserveAspectRatio="none"
                 role="img"
-                aria-label={`${v.reviews} reviews`}
+                aria-label={`Week of ${weekLabel(v.day)}: ${v.reviews} review${v.reviews === 1 ? "" : "s"}`}
               >
                 <rect
                   x="0"
-                  y={72 - Math.max(h, 3)}
+                  y={72 - h}
                   width="28"
-                  height={Math.max(h, 3)}
+                  height={h}
                   rx="3"
                   className="fill-[var(--waves-ocean)]"
                 />
               </svg>
-              <div className="text-ui-body text-zinc-900 mt-[4px]">
-                {wk ? `${wk.getMonth() + 1}/${wk.getDate()}` : ""}
-              </div>
             </div>
           );
         })}
+      </div>
+      <div className="mt-[4px] flex justify-between text-ui-body text-zinc-900">
+        <span>{weekLabel(weeks[0].day)}</span>
+        {weeks.length > 1 && <span>{weekLabel(weeks[weeks.length - 1].day)}</span>}
       </div>
     </Card>
   );
@@ -1354,11 +1310,11 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
       className="admin-shell-v2 font-sans"
     >
       <DialogHeader>
-        <DialogTitle>Send review request SMS?</DialogTitle>
+        <DialogTitle>Send review request?</DialogTitle>
       </DialogHeader>
       <DialogBody>
         <p className="text-ui-body text-zinc-900">
-          Send an immediate review-request SMS to{" "}
+          Text a review request now to{" "}
           <strong>{customer.name}</strong>
           {customer.phoneF ? ` at ${customer.phoneF}` : ""} for{" "}
           <strong>{customer.gbpName}</strong>?
@@ -1369,7 +1325,7 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
           Cancel
         </Button>
         <Button variant="primary" onClick={onConfirm} disabled={busy}>
-          {busy ? "Sending…" : "Send SMS"}
+          {busy ? "Sending…" : "Send Text"}
         </Button>
       </DialogFooter>
     </Dialog>
@@ -1560,7 +1516,7 @@ function Pipeline({
                       {c.lastDate} · {c.daysAgo}d ago
                     </div>
                   </TD>
-                  <TD data-label={c.sequence || c.seqStep > 0 ? "Asked" : undefined}>
+                  <TD>
                     {c.sequence ? (
                       <>
                         <Tag type="blu">
@@ -1570,8 +1526,8 @@ function Pipeline({
                           {decisionLine(c.sequence, sequencesEnabled)}
                         </div>
                       </>
-                    ) : c.seqStep > 0 && (
-                      <Tag type="acc">Asked {c.askCount}×</Tag>
+                    ) : (
+                      eligibilityLabel(c.eligibilityReasons) || (c.seqStep > 0 && <Tag type="acc">Asked {c.askCount}×</Tag>)
                     )}
                   </TD>
                   <TD className="whitespace-nowrap">
@@ -1582,7 +1538,7 @@ function Pipeline({
                           onClick={async (e) => {
                             e.stopPropagation();
                             if (!(await ask(
-                              `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                              `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first: press 1 to connect.`,
                               { confirmLabel: "Call via Waves" },
                             ))) return;
                             try {
@@ -1606,7 +1562,7 @@ function Pipeline({
                             }
                           }}
                           aria-label="Call via Waves"
-                          title="Call via Waves — rings your phone first, press 1 to connect"
+                          title="Call via Waves"
                           variant="primary"
                           className="h-11 w-11 px-0 sm:h-9 sm:w-9"
                         >
@@ -1706,44 +1662,20 @@ function ActivityLogPage({ activityLog, error, onRetry }) {
           <Button onClick={onRetry}>Retry</Button>
         </Card>
       )}
-      <ActivityList log={activityLog} max={100} />{" "}
+      <ActivityList log={activityLog} />{" "}
     </div>
   );
 }
-function ActivityList({ log, max }) {
+function ActivityList({ log }) {
   if (!log.length) return null;
-  const iconMap = {
-    sent: "→",
-    sms: "→",
-    reviewed: "★",
-    rated: "#",
-    call: "☎",
-    batch: "≡",
-    stage: "!",
-  };
   return (
-    <div className="max-h-[300px] overflow-y-auto">
-      {log.slice(0, max).map((l, i) => {
-        const glyph = iconMap[l.type] || iconMap.stage;
-        return (
-          <div
-            key={i}
-            className="flex gap-[10px] border-b border-hairline border-zinc-200 py-[10px]"
-          >
-            {" "}
-            <div className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-sm text-ui-body font-medium">
-              {glyph}
-            </div>{" "}
-            <div className="flex-[1] min-w-[0px]">
-              {" "}
-              <div className="text-ui-body">{l.msg}</div>{" "}
-              <div className="text-ui-body text-zinc-900 mt-[2px]">
-                {l.time}
-              </div>{" "}
-            </div>{" "}
-          </div>
-        );
-      })}
+    <div>
+      {log.slice(0, 100).map((l, i) => (
+        <div key={i} className="border-b border-hairline border-zinc-200 py-[10px]">
+          <div className="text-ui-body">{l.msg}</div>
+          <div className="text-ui-body text-zinc-900 mt-[2px]">{l.time}</div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1813,7 +1745,7 @@ function CustomerDrawer({
       if (result.deferred || result.queued) {
         showToast(result.message || `Queued for ${c.name}`);
       } else {
-        addLog("sms", `Review request sent to ${c.name} → ${c.gbpName}`);
+        addLog("sms", `Review request sent to ${c.name} (${c.gbpName})`);
         showToast(`Sent to ${c.name}`);
       }
       setMsg("");
@@ -1840,7 +1772,6 @@ function CustomerDrawer({
       showToast(`Couldn't start: ${result.error}`);
     }
   };
-  const gbp = GBP_LOCATIONS.find((l) => l.id === c.gbpId);
   // With a known sentiment, surface matching + neutral templates; when it's
   // unknown (no NPS rating yet), show the full set.
   const sentimentKnown = c.sentiment === "happy" || c.sentiment === "issue";
@@ -1868,10 +1799,10 @@ function CustomerDrawer({
             {c.name}
           </h2>{" "}
           <div className="text-ui-body text-zinc-900">
-            {c.addr} · {c.lastSvc} · {c.daysAgo} days ago
+            {c.addr} · {c.lastSvc} · {c.daysAgo}d ago
           </div>{" "}
           <div className="text-ui-body text-zinc-900 mt-[2px]">
-            {c.phoneF || "No phone"}
+            {c.phoneF || "No phone"} · {c.gbpName} office
           </div>{" "}
         </div>{" "}
         <Button
@@ -1884,124 +1815,32 @@ function CustomerDrawer({
         </Button>{" "}
       </SheetHeader>{" "}
       <SheetBody>
-        {/* Score */}
-        <DrawerSection title="Review score breakdown">
-          {" "}
-          <div className="flex items-center gap-[10px] mb-[8px]">
-            {" "}
-            <div className="text-[32px] font-medium">{c.score}</div>{" "}
-            <progress
-              className="h-2 flex-1 accent-[var(--waves-ocean)]"
-              value={c.score}
-              max="100"
-              aria-label="Review readiness score"
-            />{" "}
-          </div>{" "}
-          <div className="grid gap-x-6 gap-y-1 text-ui-body sm:grid-cols-2">
-            {[
-              {
-                l: "Sentiment",
-                v: (
-                  <Tag
-                    type={
-                      c.sentiment === "happy"
-                        ? "grn"
-                        : c.sentiment === "issue"
-                          ? "red"
-                          : "org"
-                    }
-                  >
-                    {c.sentiment}
-                  </Tag>
-                ),
-              },
-              {
-                l: "Recency",
-                v: `${c.daysAgo}d ago`,
-              },
-              {
-                l: "Revenue",
-                v: `$${c.revenue}`,
-              },
-              {
-                l: "Times Asked",
-                v: c.askCount,
-              },
-              {
-                l: "Stage",
-                v: STAGES[c.stage]?.label,
-              },
-              {
-                l: "Last Asked",
-                v: c.lastAsked || "Never",
-              },
-            ].map((r) => (
-              <div key={r.l} className="flex justify-between py-1">
-                {" "}
-                <span className="text-zinc-900">{r.l}</span>{" "}
-                <span className="font-medium">{r.v}</span>{" "}
-              </div>
-            ))}
-          </div>{" "}
-        </DrawerSection>
-        {/* GBP */}
-        <DrawerSection title="GBP Assignment">
-          {" "}
-          <Card className="flex items-center gap-[8px] p-[8px]">
-            {" "}
-            <Tag type="acc">{gbp?.name || c.gbpId}</Tag>{" "}
-            <span className="text-ui-body text-zinc-900 flex-[1] overflow-hidden">
-              {c.reviewUrl}
-            </span>{" "}
-          </Card>{" "}
-        </DrawerSection>
-        {/* Service History — only render when populated on the payload */}
-        {c.jobs.length > 0 && (
-          <DrawerSection title="Service history">
-            {c.jobs.map((j, i) => (
-              <div
-                key={i}
-                className="border-b border-hairline border-zinc-200 py-[6px] text-ui-body"
-              >
-                {" "}
-                <div className="flex justify-between">
-                  {" "}
-                  <span className="font-medium">{j.svcType}</span>{" "}
-                  <span className="text-ui-body text-zinc-900">
-                    {j.date}
-                  </span>{" "}
-                </div>
-                {j.notes && (
-                  <div className="text-zinc-900 mt-[2px]">{j.notes}</div>
-                )}
-                <div className="text-ui-body text-zinc-900 mt-[2px]">
-                  {j.tech} · ${j.revenue}
-                </div>{" "}
-              </div>
-            ))}
-          </DrawerSection>
-        )}
-        {/* Recent SMS — only render when populated on the payload */}
-        {c.sms.length > 0 && (
-          <DrawerSection title="Recent SMS">
-            {c.sms.slice(-5).map((m, i) => (
-              <Card key={i} className="mb-1 px-[10px] py-2 text-ui-body">
-                {" "}
-                <div className="text-ui-body text-zinc-900 mb-[2px]">
-                  {m.date} {m.dir === "out" ? "→ Sent" : "← Received"}
-                </div>
-                {m.text}
-              </Card>
-            ))}
-          </DrawerSection>
-        )}
+        {/* What to know before asking: the last rating and the asks so far. */}
+        <div className="mb-[16px] grid gap-x-6 gap-y-1 text-ui-body empty:hidden sm:grid-cols-2">
+          {[
+            RATING_WORDS[c.sentiment] && {
+              l: "Last rating",
+              v: <Tag type={SENTIMENT_TAGS[c.sentiment]}>{RATING_WORDS[c.sentiment]}</Tag>,
+            },
+            c.askCount > 0 && {
+              l: "Asked",
+              v: `${c.askCount}×${c.lastAsked ? `, last ${c.lastAsked}` : ""}`,
+            },
+          ].filter(Boolean).map((r) => (
+            <div key={r.l} className="flex justify-between py-1">
+              {" "}
+              <span className="text-zinc-900">{r.l}</span>{" "}
+              <span className="font-medium">{r.v}</span>{" "}
+            </div>
+          ))}
+        </div>
         {/* Send Review Request */}
-        <DrawerSection title="Send review request">
+        <DrawerSection title="Ask">
           {" "}
           <Card className="p-[12px]">
             {" "}
-            <SectionLabel>Select Template</SectionLabel>{" "}
             <Select
+              aria-label="Template"
               value={selectedTpl}
               onChange={(e) => applyTpl(e.target.value)}
               className="w-full mb-[8px]"
@@ -2020,19 +1859,12 @@ function CustomerDrawer({
               placeholder="Compose review request..."
               className="w-full resize-none min-h-[80px] box-border"
             />{" "}
-            <div className="text-ui-body text-zinc-900 mt-[6px]">
-              The selected template (with your edits) is what sends. The
-              {" {review_url}"} token resolves to a tracked link that opens the
-              customer&apos;s Google review page directly.
-            </div>{" "}
+            {c.sentiment === "issue" && c.sendable && !selectedIsNoLink && (
+              <div className="text-ui-body text-alert-fg mt-[6px]">Their last rating was low.</div>
+            )}
             {!c.sendable && !selectedIsNoLink && (
               <div className="text-ui-body text-zinc-900 mt-[6px] font-medium">
-                Not sendable: {eligibilityLabel(c.eligibilityReasons)}
-              </div>
-            )}
-            {!c.sendable && selectedIsNoLink && (
-              <div className="text-ui-body text-zinc-900 mt-[6px]">
-                Private check-in — bypasses the review ask cap/cooldown.
+                {eligibilityLabel(c.eligibilityReasons)}
               </div>
             )}
             <div className="flex gap-[6px] mt-[8px] u-mobile-slider">
@@ -2042,18 +1874,14 @@ function CustomerDrawer({
                 onClick={sendSms}
                 disabled={sending || !canSendSelected}
               >
-                {sending
-                  ? "Sending…"
-                  : selectedIsNoLink
-                    ? "Send Check-In"
-                    : "Send Review Request"}
+                {sending ? "Sending…" : "Send"}
               </Button>{" "}
               <Button
                 variant="primary"
                 disabled={!c.phone}
                 onClick={async () => {
                   if (!(await ask(
-                    `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                    `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first: press 1 to connect.`,
                     { confirmLabel: "Call via Waves" },
                   ))) return;
                   try {
@@ -2087,7 +1915,7 @@ function CustomerDrawer({
                   onClick={startSequence}
                   disabled={seqStarting || !c.cadenceable}
                 >
-                  {seqStarting ? "Starting…" : "Start Cadence"}
+                  {seqStarting ? "Starting…" : "Cadence"}
                 </Button>
               ) : null}{" "}
             </div>{" "}
@@ -2167,7 +1995,7 @@ function BatchModal({
       onBatchEnd?.();
       setSending(false);
     }
-    addLog("batch", `Batch review request — ${ok} sent, ${fail} failed`);
+    addLog("batch", `Batch review request: ${ok} sent, ${fail} failed`);
     showToast(
       fail === 0 ? `${ok} review requests sent` : `${ok} sent · ${fail} failed`,
     );
@@ -2188,14 +2016,12 @@ function BatchModal({
       </DialogHeader>
       <DialogBody>
         <p className="text-ui-body text-zinc-900 mb-[14px]">
-          You're about to send the canonical review-request SMS to{" "}
+          Text a review request to{" "}
           <strong>{eligibleTargets.length}</strong>{" "}
-          {eligibleTargets.length === 1 ? "customer" : "customers"}
+          {eligibleTargets.length === 1 ? "customer" : "customers"}?
           {skippedCount > 0
-            ? ` (${skippedCount} ineligible selected ${skippedCount === 1 ? "customer" : "customers"} will be skipped)`
+            ? ` ${skippedCount} selected ${skippedCount === 1 ? "customer cannot be asked and is" : "customers cannot be asked and are"} skipped.`
             : ""}
-          . The server enforces the already-reviewed flag, 30-day cooldown, and
-          3-request cap.
         </p>
         {sending && (
           <div className="mt-2 rounded-md bg-white px-3 py-[10px] text-ui-body text-zinc-900">
@@ -2212,7 +2038,7 @@ function BatchModal({
             onClick={confirm}
             disabled={sending || eligibleTargets.length === 0}
           >
-            {sending ? "Sending…" : "Confirm & Send"}
+            {sending ? "Sending…" : `Send to ${eligibleTargets.length}`}
           </Button>{" "}
         </DialogFooter>
       </DialogBody>
