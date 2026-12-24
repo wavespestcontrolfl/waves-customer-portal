@@ -2041,7 +2041,8 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       setNumber(plan, 'setupFirstStations', ap.setup_first_stations);
       Object.entries({ setupPerStationAfter: ap.setup_per_station_after, matchMinWithPest: ap.match_min_with_pest, matchMinAlone: ap.match_min_alone }).forEach(([knob, value]) => setNumber(plan, knob, value, money));
       setNumber(plan, 'annualBase', ap.annual_base ?? ap.annualBase, money);
-      // A ZERO step is valid (one annual fee at any station count); a negative or non-finite one takes the default.
+      // A ZERO step is valid (one annual fee at any station count); only a
+      // negative or non-finite step falls back to the default.
       const step = readFiniteNumber(ap.annual_step ?? ap.annualStep);
       if (step !== undefined && step >= 0) plan.annualStep = money(step);
       setNumber(plan, 'bracketStations', ap.bracket_stations ?? ap.bracketStations);

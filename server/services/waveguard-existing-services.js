@@ -421,10 +421,9 @@ function isQuarterlyRow(row) {
   return require('./annual-prepay-renewals')._private.cadenceFromIntervalDays(row.recurring_interval_days) === 'quarterly';
 }
 
-// Quarterly recurring pest at ONE address: the termite price match's lower floor (termite-operator-terms.js). It moves a
-// price, so only a live upcoming visit counts (planGate: false runs those checks whatever the tier rollout says) and its
-// street must be on the visit, its property or its estimate: the customer's main address is no proof, so a visit no one
-// can place is skipped. A failed read throws.
+// Quarterly recurring pest at ONE address (termite-operator-terms.js). It moves a price, so only a live upcoming visit
+// counts (planGate: false checks that whatever the tier rollout says), placed by its own address, property or estimate,
+// never the customer's main address. A visit no one can place is skipped; a failed read throws.
 async function hasQuarterlyPestAtAddress(database, customerId, address) {
   const estimateStreet = require('./estimate-property-linkage').normalizedEstimateStreet(address);
   if (!customerId || !estimateStreet) return false;

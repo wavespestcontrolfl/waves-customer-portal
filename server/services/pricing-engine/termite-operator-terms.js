@@ -4,9 +4,8 @@
  * Staff-entered terms on a residential Trelona yearly termite quote (owner 2026-12-24 "ok good"): no station setup,
  * and optionally a yearly price the customer already pays elsewhere, which we meet down to a floor.
  *
- * estimate_data.operatorTermiteTerms on the saved row is the only home. The staff save writes it, every replay reads
- * it from the row, and `operatorTermiteTerms` in a posted engine input is dropped (CLIENT_IDENTITY_FIELDS).
- * Neither the terms nor the floors reach a customer, and the browser price copy does not carry them.
+ * They live only on the saved row (estimate_data.operatorTermiteTerms): the staff save writes them, every replay reads
+ * them there, a posted copy is dropped (CLIENT_IDENTITY_FIELDS), and neither they nor the floors reach a customer.
  */
 const { TERMITE } = require('./constants');
 
@@ -27,23 +26,19 @@ function yearlyFloorsOf(source) {
   const { matchMinWithPest, matchMinAlone } = TERMITE.annualPlanBounds;
   return { withPest: usable(source.withPest, matchMinWithPest), alone: usable(source.alone, matchMinAlone) };
 }
-const liveYearlyFloors = () => yearlyFloorsOf({
-  withPest: TERMITE.annualPlan.matchMinWithPest, alone: TERMITE.annualPlan.matchMinAlone,
-});
+const liveYearlyFloors = () => yearlyFloorsOf({ withPest: TERMITE.annualPlan.matchMinWithPest, alone: TERMITE.annualPlan.matchMinAlone });
 
 function normalizeOperatorTermiteTerms(raw) {
   if (!raw || typeof raw !== 'object' || raw.waiveSetup !== true) return null;
   return {
-    waiveSetup: true,
-    otherYearlyPrice: otherYearlyPriceOf(raw.otherYearlyPrice),
+    waiveSetup: true, otherYearlyPrice: otherYearlyPriceOf(raw.otherYearlyPrice),
     ...(raw.quarterlyPestAtHome === true ? { quarterlyPestAtHome: true } : {}),
     ...(raw.yearlyFloors && typeof raw.yearlyFloors === 'object' ? { yearlyFloors: yearlyFloorsOf(raw.yearlyFloors) } : {}),
   };
 }
 
-// The terms as the pricer takes them, or null when this quote cannot carry them. The lower floor needs QUARTERLY pest
-// (owner 2026-12-24), on this quote or already active at this home (the server's own read, kept on the terms).
-// Monthly, every-other-month and one-time pest do not count.
+// The terms as the pricer takes them, or null when this quote cannot carry them. Only QUARTERLY pest earns the lower
+// floor (owner 2026-12-24), on this quote or already active at this home (the server's own read, kept on the terms).
 function termiteTermsForPricing(input, plan, quarterlyPestQuoted) {
   const terms = plan === 'annual_monitoring' ? normalizeOperatorTermiteTerms(input?.[OPERATOR_TERMITE_TERMS_KEY]) : null;
   if (!terms) return null;
@@ -87,9 +82,8 @@ function postedOperatorTermiteTerms(body) {
   return operatorTermiteTermsReplay({ [OPERATOR_TERMITE_TERMS_KEY]: posted });
 }
 
-// Before every preview and save: does this customer already have quarterly pest at the quoted home? A preview that holds
-// only a lead names it, and the save's own rule finds its customer. An unreadable address is no; a failed read throws,
-// so the caller refuses instead of guessing a price.
+// Before every preview and save: does this customer (or the lead's, by the save's own rule) already have quarterly pest
+// at the quoted home? An unreadable address is no; a failed read throws, so the caller refuses instead of guessing.
 async function stampQuarterlyPestAtHome(carrier, database, { customerId, lead, address }) {
   const terms = carrier?.[OPERATOR_TERMITE_TERMS_KEY];
   if (!terms) return;
@@ -101,9 +95,8 @@ async function stampQuarterlyPestAtHome(carrier, database, { customerId, lead, a
   if (found) carrier[OPERATOR_TERMITE_TERMS_KEY] = { ...rest, quarterlyPestAtHome: true };
 }
 
-// An open quote whose fee leaned on that pest plan alone (no quarterly pest on the quote itself), each time it is shown
-// or accepted: true once the plan is gone or changed. The caller then asks for a new quote; it never re-prices what was
-// sent. A failed read throws: the page keeps the sent quote, and an accept stops with nothing saved.
+// An open quote whose fee leans on that pest plan alone: true once the plan is gone or changed. The caller then asks for a
+// new quote, never re-pricing what was sent. A failed read throws: the page keeps the quote, and an accept stops.
 async function quarterlyPestAtHomeLapsed(estimateData, database, { customer_id: customerId, address }) {
   const { needsPestAtHome } = estimateData?.result?.results?.tmBait?.termiteTermsApplied || {};
   if (needsPestAtHome !== true || !savedFeeDependsOnPest(estimateData)) return false;
@@ -150,13 +143,8 @@ const isNoChargeStationSetup = (row) => row.waived === true && row.service === '
 const includedRowLabel = (row) => (isNoChargeStationSetup(row) ? 'No charge' : 'Included');
 
 module.exports = {
-  includedRowLabel,
-  isNoChargeStationSetup,
-  OPERATOR_TERMITE_TERMS_KEY,
-  normalizeOperatorTermiteTerms,
-  termiteTermsForPricing,
-  matchedYearlyFee,
-  pestTiersOffered,
+  OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, isNoChargeStationSetup,
+  normalizeOperatorTermiteTerms, termiteTermsForPricing, matchedYearlyFee, pestTiersOffered,
   operatorTermiteTermsReplay,
   postedOperatorTermiteTerms,
   stampQuarterlyPestAtHome,
