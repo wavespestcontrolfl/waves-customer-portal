@@ -41,6 +41,7 @@ jest.mock('../routes/inspection-public', () => ({
 const mockIsEstimateAcceptActive = jest.fn(() => true);
 jest.mock('../routes/estimate-public', () => ({
   isEstimateAcceptActive: (...args) => mockIsEstimateAcceptActive(...args),
+  isStructuralOneTimeOnlyEstimate: (...args) => jest.requireActual('../routes/estimate-public').isStructuralOneTimeOnlyEstimate(...args),
 }));
 
 // `pointing` = ids of live leads whose leads.estimate_id names the estimate.
@@ -212,6 +213,18 @@ describe('buildEstimateConsultationOffer — hidden cases', () => {
   test('a pointer and a stamp naming different leads → ambiguous, null', async () => {
     mockBuilders.leads = chainBuilder({ firstRow: OPEN_RECURRING_LEAD, pointing: ['other-lead'] });
     expect(await buildEstimateConsultationOffer(baseArgs())).toBeNull();
+  });
+
+  // Owner 2026-12-24: a one-time quote never falls through to the lead's offer because the lead asked about a plan.
+  // This reader is the gone-quiet email's too (estimateConsultationLead).
+  test('a one-time-only quote whose lead says recurring → null, no probe; also when it became one mid-probe', async () => {
+    const link = { lead_id: LEAD_ID, lead_linkage: 'sid' };
+    const oneTime = { ...link, result: { recurring: { services: [] }, oneTime: { items: [{ service: 'one_time_pest', name: 'One-Time Pest Treatment', price: 245 }] } } };
+    expect(await buildEstimateConsultationOffer({ ...baseArgs(), estimateData: oneTime })).toBeNull();
+    expect(mockComputeConsultationSlotsForLead).not.toHaveBeenCalled();
+    mockBuilders.estimates = chainBuilder({ firstRow: freshOpenEstimate({ estimate_data: JSON.stringify(oneTime) }) });
+    expect(await buildEstimateConsultationOffer(baseArgs())).toBeNull();
+    expect(mockComputeConsultationSlotsForLead).toHaveBeenCalledTimes(1);
   });
 
   test('"stamp" linkage is accepted (both strong values)', async () => {
