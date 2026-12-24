@@ -300,6 +300,21 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       expect(await check(brand)).toBeUndefined(); // the $80 is an old price of the $95 item
     });
 
+    test('one item number read as sold out is sold out under both products', async () => {
+      const brand = await product('Plumdrex Four', 80, { vendor_sku: 'PX-4' });
+      await product('Plumdrex Five', 80, { vendor_sku: 'PX-4', availability: 'Out of stock', last_checked_at: new Date('2026-12-21T12:00:00Z') });
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
+      expect(await check(brand)).toBeUndefined();
+    });
+
+    test('a name with two different sizes is not compared, and ".125 gal" is a pint', async () => {
+      const two = await product('Plumdrex Six', 80);
+      const pint = await product('Plumdrex Seven', 80);
+      await invoice(next(), '2026-12-10', [[`${two} 16 oz or 32 oz`, 1, 100], [`${pint} .125 gal`, 1, 100]]);
+      expect(await check(two)).toBeUndefined();
+      expect(await check(pint)).toMatchObject({ overpaidInWindow: 20 });
+    });
+
     test('a generic saved as its own product competes, and says buy only when it may', async () => {
       const brand = await product('Zorvex Uniform', 100);
       const generic = await product('Quillmark Uniform', 80);

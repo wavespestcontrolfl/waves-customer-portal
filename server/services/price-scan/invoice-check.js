@@ -16,8 +16,8 @@ const { eligibleVendorPricing } = require('../vendor-pricing-eligibility');
 const { loadMatchCatalog, matchTitleInCatalog } = require('../purchase-receipts/product-matcher');
 const siteOne = require('../purchase-receipts/siteone-invoices');
 const { countsContainers } = require('../purchase-receipts/sweep');
-const { sizeClaimMatches, sizeUnit, parseSizeNumber, parseMultipack, PACK_CLAIM_RE, PLURAL_CONTAINER_RE } = require('../purchase-receipts/receipt-processor');
-const { extractSizeToken, quantityToOz, mapAvailability } = require('./extract');
+const { sizeClaimMatches, sizeUnit, parseSizeNumber, sizesAgree, parseMultipack, PACK_CLAIM_RE, PLURAL_CONTAINER_RE } = require('../purchase-receipts/receipt-processor');
+const { mapAvailability } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { convertInventoryQuantity } = require('../inventory-units');
 const { addETDays, etDateString, startOfETDay } = require('../../utils/datetime-et');
@@ -121,20 +121,22 @@ const READ_AT_SQL = `COALESCE(CASE WHEN price_snapshots.price = vendor_pricing.p
 const amountOf = (row) => Number(row.price_amount ?? row.price);
 const itemOf = (row) => `${row.vendor_id}|${row.vendor_sku}`;
 
-// The newest approved price of each seller's item number. One number can be saved under two products (Certainty's row
-// holds Sertay's number), also on a row that is switched off: an older, different price for it is out of date.
+// The newest approved row of each seller's item number. One number can be saved under two products (Certainty's row
+// holds Sertay's number), also on a row that is switched off: an older, different price for it is out of date, and so is older stock.
 async function loadNewestByItem(conn) {
   const rows = await conn('vendor_pricing').leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
     .whereNotNull('vendor_pricing.vendor_sku').whereIn('vendor_pricing.approval_status', ['approved', 'auto_approved'])
-    .select('vendor_pricing.vendor_id', 'vendor_pricing.vendor_sku', 'vendor_pricing.price', 'vendor_pricing.price_amount')
+    .select('vendor_pricing.*')
     .orderByRaw(`${READ_AT_SQL} ASC NULLS FIRST`);
-  return new Map(rows.map((row) => [itemOf(row), amountOf(row)]));
+  return new Map(rows.map((row) => [itemOf(row), row]));
 }
 
 // Something we can order now. The seller's own words count too: a "by request" or removed listing is not stock.
 const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null || Number(row.available_quantity) > 0)
   && !isUnavailable({ availability: mapAvailability(row.availability) })
   && !/by[\s_-]*request|not[\s_-]*stocked|removed/i.test(row.availability || '');
+
+const isCurrent = (row, newest) => !row.vendor_sku || (amountOf(newest.get(itemOf(row))) === amountOf(row) && canOrder(newest.get(itemOf(row))));
 
 // Prices we could buy at today.
 async function loadPrices(conn, now) {
@@ -146,7 +148,7 @@ async function loadPrices(conn, now) {
     .whereRaw('vendors.active IS NOT FALSE')
     .select('vendor_pricing.*', 'vendors.name as vendor_name')
     .select(conn.raw(`${READ_AT_SQL} as price_read_at`)))
-    .filter((row) => canOrder(row) && (!row.vendor_sku || newest.get(itemOf(row)) === amountOf(row)));
+    .filter((row) => canOrder(row) && isCurrent(row, newest));
   const byProduct = new Map();
   for (const row of rows) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) || []), row]);
   return byProduct;
@@ -219,15 +221,16 @@ function bestFor(product, rows, generics, scoreVendorRows) {
   };
 }
 
-// Ounces in the one size an item's name states, or null. The price reader's own parser first; receipts also know
-// SiteOne's "500 GM." and "2.5-Gallon".
+// Ounces in the one size an item's name states ("1 Gallon (128 fl oz)" is one), or null when it states none or two.
 function ouncesIn(title) {
-  const known = quantityToOz(extractSizeToken(title));
-  if (known != null) return known;
-  const sizes = sizeClaimMatches(title).map(([, number, first, second]) => {
+  const sizes = [];
+  for (const [, number, first, second] of sizeClaimMatches(title)) {
     const unit = sizeUnit(`${first} ${second || ''}`.trim()) || sizeUnit(first);
-    return unit && ['oz', 'fl_oz'].map((to) => convertInventoryQuantity(parseSizeNumber(number), unit, to)).find((oz) => oz != null);
-  }).filter(Boolean);
+    if (!unit) continue;
+    const ounces = ['oz', 'fl_oz'].map((to) => convertInventoryQuantity(parseSizeNumber(number), unit, to)).find((oz) => oz != null);
+    if (!(ounces > 0)) return null;
+    if (!sizes.some((size) => sizesAgree(ounces, size))) sizes.push(cents(ounces));
+  }
   return sizes.length === 1 ? sizes[0] : null;
 }
 

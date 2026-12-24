@@ -2,9 +2,10 @@
 // Every price here is made up.
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
-const readings = require('../models/migrations/20261224100000_siteone_price_readings');
+const readings = require('../models/migrations/20261224101000_siteone_price_readings');
 const generics = require('../models/migrations/20261224070000_approved_product_generics');
 const buyOk = require('../models/migrations/20261224090000_approved_generics_buy_ok');
+const ownProduct = require('../models/migrations/20261224093000_approved_generics_own_product');
 const { runPriceWatch, itemsToRead, saveReadings, saveBid } = require('../services/price-scan/price-watch');
 
 jest.mock('../models/db', () => jest.fn());
@@ -47,6 +48,7 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
     for (const table of TABLES) await knex.raw('CREATE TABLE ??.?? (LIKE public.?? INCLUDING ALL)', [schema, table, table]);
     await generics.up(knex);
     await buyOk.up(knex);
+    await ownProduct.up(knex);
     await readings.up(knex);
     await knex('vendors').insert({ id: siteone, name: 'SiteOne' });
     const product = randomUUID();
