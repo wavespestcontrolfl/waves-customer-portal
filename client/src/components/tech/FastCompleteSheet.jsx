@@ -74,7 +74,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorT
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
+import { mixFor, mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -86,6 +86,7 @@ import {
 import {
   applyPropertySizedPestRows, applyPropertySizedSpecialtyRows,
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
+  sizedForMethod, withOutsideSpray,
 } from '../../lib/fast-complete-dosage';
 import {
   ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, tankOf, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
@@ -356,16 +357,16 @@ function rowMethod(row, sprayMethod) {
 
 // The row's rate at its submitted method, plus the label ceiling the recap
 // editor warns against: per-basis bands carry their upper bound; per-1,000
-// rates use the verified catalog max; the 4-oz house default has none. A
+// rates use the verified catalog max; the house mix's own amount has none. A
 // rate unit /complete would refuse, or one in mL, leaves the row without a
 // rate. An added product's rate is only what the tech types in Edit amounts:
 // its editor shows none, so a label band or the house default would go on
 // the record unseen (owner ruling: the application record holds only what
 // the tech confirmed). The house mix starts at the rate the full form seeds.
 function rowRate(row, sprayMethod) {
-  const resolved = resolveRatePrefill(row.product, { applicationMethod: rowMethod(row, sprayMethod), serviceLine: laneProductLine(row.lane).serviceLine });
+  const resolved = resolveRatePrefill(row.product, { applicationMethod: rowMethod(row, sprayMethod), serviceLine: laneProductLine(row.lane).serviceLine, band: row.sprayBand });
   // An added product has a rate only in its label's own unit: never the pest
-  // house default (4 oz, the house mix's rate), nor the resolver's bare "oz"
+  // house default (the house mix's amount), nor the resolver's bare "oz"
   // for a catalog row that names no unit at all.
   const labelRate = !(row.added && (resolved.usePestSprayDefault || !row.labelUnit));
   const rateUnit = labelRate && isSendableRateUnit(resolved.rateUnit) ? resolved.rateUnit : '';
@@ -747,7 +748,9 @@ function useFastCompleteContext({
     setCtx((prev) => ({ ...prev, products: prev.products.map((product) => withFreshStock(product, fresh)) }));
     return fresh;
   }, [base, request]);
-  return { ...ctx, refreshStock };
+  // The feet a technician tapped, kept for this home.
+  const saveHomeFeet = useCallback((feet) => request(`${base}/home-feet`, { method: 'POST', body: JSON.stringify({ feet }) }), [base, request]);
+  return { ...ctx, refreshStock, saveHomeFeet };
 }
 
 // The sheet's title before and after the save: the report flow names a
@@ -927,6 +930,15 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   );
 }
 
+// A row with a change made to it. A new way of putting it down also sizes it for the home, or takes that amount back.
+function patchedRow(row, patch, ctx, visitMethod = DEFAULT_METHOD) {
+  if (!('methodInput' in patch)) return mergeRowPatch(row, patch);
+  const method = rowMethod({ ...row, ...patch }, visitMethod);
+  // The amount for the feet is taken back first, while the row still says it was worked out and not entered.
+  const before = row.takesFeet ? sizedForMethod(row, ctx, method) : row;
+  return sizedForMethod(mergeRowPatch(before, patch), ctx, method);
+}
+
 // The products on the sheet: the house mix it opened with, plus what the tech
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
@@ -936,7 +948,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     [...ctx.rows, ...seedAddOnRows(areaAddOnOwn, ctx.products, (product) => productRow(product, { serviceType, lane }))],
     restoredFromUndo,
     ctx.products,
-    (product) => ({ ...productRow(product, { serviceType, added: true, lane }), mixRate: mixRateFor(product, ctx) }),
+    (product) => ({ ...productRow(product, { serviceType, added: true, lane }), ...mixFor(product, ctx) }),
   ));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
@@ -944,32 +956,28 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     () => new Map(ctx.commonProducts.map((common) => [String(common.productId), common])),
     [ctx.commonProducts],
   );
-  const updateRow = useCallback((productId, patch) => {
-    setRows((prev) => prev.map((row) => (row.productId === productId ? mergeRowPatch(row, patch) : row)));
-  }, []);
-  const addProduct = useCallback((product, visitMethod) => {
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
-      ...prev,
-      { ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) },
-    ]));
-    setEditingId(product.id);
+  // `visitMethod` is the How row's pick, which a row follows until it has its own.
+  const updateRow = useCallback((productId, patch, visitMethod) => {
+    setRows((prev) => prev.map((row) => (row.productId === productId ? patchedRow(row, patch, ctx, visitMethod) : row)));
+  }, [ctx]);
+  // A product the technician adds: its row, this visit's strength and sprayers for it, and its amount when it is an outside spray.
+  const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
+    const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
+    const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
+    return withOutsideSpray(own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
+  const addProduct = useCallback((product, visitMethod) => {
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
+    setEditingId(product.id);
+  }, [addedRow]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
     const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
     if (!product) return;
     const rate = pickerItem?.cardStartRate != null ? String(pickerItem.cardStartRate) : null;
-    const method = pickerItem.completionApplicationMethod || null;
-    setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [
-      ...prev,
-      {
-        ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
-        ...(method && { methodInput: method }),
-        ...(rate != null && { rateInput: rate, rateMethod: null }),
-        mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx),
-      },
-    ]));
+    const set = { method: pickerItem.completionApplicationMethod, ...(rate != null && { rateInput: rate, rateMethod: null }) };
+    setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [...prev, addedRow(product, visitMethod, set)]));
     setEditingId(product.id);
-  }, [ctx, serviceType, commonById, lane]);
+  }, [ctx, addedRow]);
   const autoAddBaitRow = useCallback((stationBait) => {
     if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
     const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
@@ -991,25 +999,29 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setEditingId(null);
   }, []);
   // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
-  const clearFollowingRates = useCallback(() => {
-    setRows((prev) => prev.map((row) => (followsVisitMethod(row) && !row.rateAutoSized ? { ...row, rateInput: null, rateUnitOverride: null } : row)));
-  }, []);
+  const followVisitMethod = useCallback((visitMethod) => {
+    setRows((prev) => prev.map((row) => {
+      if (!followsVisitMethod(row)) return row;
+      const kept = row.rateAutoSized ? row : { ...row, rateInput: null, rateUnitOverride: null };
+      return sizedForMethod(kept, ctx, rowMethod(kept, visitMethod));
+    }));
+  }, [ctx]);
   // A voice fill: rows it adds (without opening their editors) and the patches
   // it makes to rows already there; a product already on the sheet is not added twice.
   const applyFill = useCallback((added, patches) => {
     setRows((prev) => {
       const known = new Set(prev.map((row) => row.productId));
-      const kept = prev.map((row) => (patches[row.productId] ? mergeRowPatch(row, patches[row.productId]) : row));
-      return [...kept, ...added.filter((row) => !known.has(row.productId))];
+      const kept = prev.map((row) => (patches[row.productId] ? patchedRow(row, patches[row.productId], ctx) : row));
+      return [...kept, ...added.filter((row) => !known.has(row.productId)).map((row) => ({ ...row, ...mixFor(row.product, ctx) }))];
     });
-  }, []);
+  }, [ctx]);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => ({ ...row, product: withFreshStock(row.product, fresh) })));
   }, []);
   return {
     rows, editingId, setEditingId, updateRow, addProduct, addProtocolPickerProduct,
-    autoAddBaitRow, scaleRows, removeRow, clearFollowingRates, applyFill, applyStock,
+    autoAddBaitRow, scaleRows, removeRow, followVisitMethod, applyFill, applyStock,
   };
 }
 
@@ -1028,7 +1040,7 @@ const VOICE_SHEET_OPS = {
 
 function FastCompleteForm({ service, request, ctx, submission, locked, photos, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled, onVoiceBusy, onWrapChecking }) {
   const products = useProductRows(ctx, service?.serviceType);
-  const { rows, addProduct, clearFollowingRates } = products;
+  const { rows, addProduct, followVisitMethod } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
@@ -1050,8 +1062,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
 
   const chooseMethod = useCallback((next) => {
     setField('method', next);
-    clearFollowingRates();
-  }, [setField, clearFollowingRates]);
+    followVisitMethod(next);
+  }, [setField, followVisitMethod]);
   // The tech's own How tap: voice fill never replaces it, even the default way.
   const pickMethod = useCallback((next) => {
     chooseMethod(next);
@@ -2973,13 +2985,13 @@ function ProductsSection({
   const addedEditorFor = (row, id) => (
     <AddedProductEditor
       key={row.productId} id={id} row={row} method={method} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts}
-      suggestedDose={suggestedDoseForRow(row, dosageCtx)} onChange={(patch) => updateRow(row.productId, patch)} onRemove={removeEditing} onDone={classic ? closeEditor : null}
+      suggestedDose={suggestedDoseForRow(row, dosageCtx)} onChange={(patch) => updateRow(row.productId, patch, method)} onRemove={removeEditing} onDone={classic ? closeEditor : null}
     />
   );
   const amountRowFor = (row) => (
     <AmountRow
       key={row.productId} inLine={!classic} row={row} rate={rowRate(row, method)} quickAmounts={quickAmounts} suggestedDose={suggestedDoseForRow(row, dosageCtx)}
-      onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)))}
+      onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)), method)}
     />
   );
   return (
@@ -2994,7 +3006,7 @@ function ProductsSection({
         )}
       </ProductsHead>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
-      <ProductSizingControls rows={rows} dosageCtx={dosageCtx} />
+      <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
       {classic ? <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile

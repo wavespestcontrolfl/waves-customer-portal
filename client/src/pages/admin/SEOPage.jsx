@@ -1299,7 +1299,7 @@ function BacklinkGapsPanel({ data }) {
   );
 }
 
-function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSeoActions, onRetry }) {
+function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmScan, canRunSeoActions, onRetry }) {
   return (
     <UiCard className="p-6">
       <div className="flex justify-between [gap:16px] flex-wrap">
@@ -1331,6 +1331,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSe
         are excluded from rates. These API observations are directional;
         validate a sample in each consumer app.
       </p>
+      {scanError && <ActionFeedback error>{scanError}</ActionFeedback>}
       {llmError && (
         <Button
           onClick={onRetry}
@@ -1728,10 +1729,10 @@ function LlmRecentAnswersCard({ llmDash, data }) {
   );
 }
 
-function LlmMentionsPanel({ data, llmDash, llmError, llmScanning, handleLlmScan, canRunSeoActions, onRetry }) {
+function LlmMentionsPanel({ data, llmDash, ...header }) {
   return (
     <div className="flex flex-col [gap:12px] [min-width:0px]">
-      <LlmHeaderCard llmDash={llmDash} llmError={llmError} llmScanning={llmScanning} handleLlmScan={handleLlmScan} canRunSeoActions={canRunSeoActions} onRetry={onRetry} />
+      <LlmHeaderCard llmDash={llmDash} {...header} />
       <LlmBenchmarkCard llmDash={llmDash} />
       <LlmCitedUrlHealthCard llmDash={llmDash} />
       <LlmCitedPagesCard llmDash={llmDash} />
@@ -1898,7 +1899,7 @@ function useCitationEditor(reload) {
     try {
       await adminFetch(`/admin/seo/citations/${id}`, { method: "PUT", body });
       await reload();
-      setEdit(null);
+      setEdit((open) => (open?.id === id ? null : open));
     } catch (e) {
       setError(e.message || "Save failed");
     } finally {
@@ -1960,13 +1961,18 @@ function CitationsPanel({ data, canRunSeoActions, editor }) {
   );
 }
 
+// The link scan answers these statuses on purpose (admin-seo-v2.js, POST /backlinks/scan).
+const SCAN_WORDS = {
+  409: "A link scan is already running.",
+  502: "The scan came back incomplete, so lost links were not checked.",
+};
 function BacklinksTab({ subTab }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [scanning, setScanning] = useState(false);
+  const scan = useSeoAction(SCAN_WORDS);
   const [llmDash, setLlmDash] = useState(null);
   const [llmError, setLlmError] = useState(false);
-  const [llmScanning, setLlmScanning] = useState(false);
+  const llmScan = useSeoAction();
   const citationEditor = useCitationEditor(() => adminFetch("/admin/seo/backlinks").then(setData));
   const canRunSeoActions = isAdminUser();
   const [loadError, setLoadError] = useState(null);
@@ -1988,32 +1994,18 @@ function BacklinksTab({ subTab }) {
       .then(setLlmDash)
       .catch(() => setLlmError(true));
   }, [subTab, llmDash, llmError]);
-  const handleLlmScan = async () => {
-    if (!canRunSeoActions) return;
-    setLlmScanning(true);
-    try {
-      await adminPost("/admin/seo/llm-mentions/scan", {});
-      const [dash, backlinks] = await Promise.all([
-        adminFetch("/admin/seo/llm-mentions").catch(() => null),
-        adminFetch("/admin/seo/backlinks").catch(() => null),
-      ]);
-      if (dash) setLlmDash(dash);
-      if (backlinks) setData(backlinks);
-    } finally {
-      setLlmScanning(false);
-    }
-  };
-  const handleScan = async () => {
-    if (!canRunSeoActions) return;
-    setScanning(true);
-    try {
+  const handleLlmScan = () =>
+    llmScan.run(async () => {
+      const answer = await adminPost("/admin/seo/llm-mentions/scan", {});
+      if (answer?.result?.skipped) throw new Error("Nothing was scanned: AI scans are switched off.");
+      setLlmDash(await adminFetch("/admin/seo/llm-mentions"));
+      setData(await adminFetch("/admin/seo/backlinks"));
+    });
+  const handleScan = () =>
+    scan.run(async () => {
       await adminPost("/admin/seo/backlinks/scan", {});
-      const d = await adminFetch("/admin/seo/backlinks");
-      setData(d);
-    } finally {
-      setScanning(false);
-    }
-  };
+      setData(await adminFetch("/admin/seo/backlinks"));
+    });
   if (loading)
     return (
       <div className="text-ink-secondary [padding:40px] text-center">
@@ -2045,10 +2037,11 @@ function BacklinksTab({ subTab }) {
   return (
     <div className="flex flex-col [gap:16px]">
       {canRunSeoActions && (
-        <Button onClick={handleScan} disabled={scanning} className="self-end">
-          {scanning ? "Scanning..." : "Scan Backlinks"}
+        <Button onClick={handleScan} disabled={scan.busy} className="self-end">
+          {scan.busy ? "Scanning..." : "Scan Backlinks"}
         </Button>
       )}
+      {scan.error && <ActionFeedback error>{scan.error}</ActionFeedback>}
       <BacklinkStatsRow data={data} />
       {subTab === "overview" && (
         <BacklinkOverviewPanel data={data} sevColor={sevColor} />
@@ -2066,7 +2059,8 @@ function BacklinksTab({ subTab }) {
           data={data}
           llmDash={llmDash}
           llmError={llmError}
-          llmScanning={llmScanning}
+          llmScanning={llmScan.busy}
+          scanError={llmScan.error}
           handleLlmScan={handleLlmScan}
           canRunSeoActions={canRunSeoActions}
           onRetry={() => setLlmError(false)}
@@ -2275,10 +2269,22 @@ const PROSPECT_STATUS_COLOR = {
   watching: "var(--text-secondary)",
 };
 function LinkBuildingBoard({ canRun }) {
-  const [items, setItems] = useState(null);
-  const [stats, setStats] = useState(null);
   const [view, setView] = useState("all");
-  const [busy, setBusy] = useState(false);
+  // Rows and counts for the view on screen. A view over several stages reads each stage and
+  // drops repeats; the approvals view reads its own drafts (OutreachApprovals).
+  const load = async () => {
+    const statuses = PROSPECT_VIEWS.find((v) => v.key === view)?.statuses || [""];
+    const stages = view === "approvals" ? [] : statuses.map((status) => status && `?status=${status}`);
+    const [stats, ...answers] = await Promise.all([
+      adminFetch("/admin/backlink-agent/prospects/stats").catch(() => null),
+      ...stages.map((qs) => adminFetch(`/admin/backlink-agent/prospects${qs}`)),
+    ]);
+    const seen = new Set();
+    return { stats, items: answers.flatMap((d) => d.items || []).filter((row) => row?.id && !seen.has(row.id) && seen.add(row.id)) };
+  };
+  const board = useSeoRead(load, view);
+  const act = useSeoAction();
+  const busy = act.busy;
   const [adding, setAdding] = useState(false);
   const [drafting, setDrafting] = useState(null); // prospect being drafted for outreach (M3b)
   const [form, setForm] = useState({
@@ -2289,61 +2295,11 @@ function LinkBuildingBoard({ canRun }) {
     link_type: "editorial",
     priority: "medium",
   });
-  const load = () => {
-    adminFetch("/admin/backlink-agent/prospects/stats")
-      .then(setStats)
-      .catch(() => {});
-    // The approvals view is self-fetching (OutreachApprovals) — skip the board query.
-    if (view === "approvals") {
-      setItems([]);
-      return;
-    }
-    const cur = PROSPECT_VIEWS.find((v) => v.key === view);
-    const qs = cur?.statuses?.length === 1 ? `?status=${cur.statuses[0]}` : "";
-    const request =
-      cur?.statuses?.length > 1
-        ? Promise.all(
-            cur.statuses.map((status) =>
-              adminFetch(`/admin/backlink-agent/prospects?status=${status}`),
-            ),
-          ).then((results) => {
-            const seen = new Set();
-            return results
-              .flatMap((d) => d.items || [])
-              .filter((row) => {
-                if (!row?.id || seen.has(row.id)) return false;
-                seen.add(row.id);
-                return true;
-              });
-          })
-        : adminFetch(`/admin/backlink-agent/prospects${qs}`).then(
-            (d) => d.items || [],
-          );
-    request.then((rows) => setItems(rows)).catch(() => setItems([]));
-  };
-  useEffect(load, [view]);
-  const runVerify = async () => {
-    if (!canRun) return;
-    setBusy(true);
-    try {
-      await adminPost("/admin/backlink-agent/prospects/verify", {});
-    } finally {
-      setBusy(false);
-    }
-  };
-  const recheck = async (id) => {
-    setBusy(true);
-    try {
-      await adminPost(`/admin/backlink-agent/prospects/${id}/recheck`, {});
-      load();
-    } finally {
-      setBusy(false);
-    }
-  };
-  const addProspect = async () => {
+  const runVerify = () => act.run(() => adminPost("/admin/backlink-agent/prospects/verify", {}));
+  const recheck = (id) => act.run(() => adminPost(`/admin/backlink-agent/prospects/${id}/recheck`, {}).then(board.reload));
+  const addProspect = () => {
     if (!form.target_page || (!form.target_url && !form.live_url)) return;
-    setBusy(true);
-    try {
+    act.run(async () => {
       await adminPost("/admin/backlink-agent/prospects", form);
       setForm({
         target_url: "",
@@ -2354,17 +2310,12 @@ function LinkBuildingBoard({ canRun }) {
         priority: "medium",
       });
       setAdding(false);
-      load();
-    } finally {
-      setBusy(false);
-    }
+      board.reload();
+    });
   };
-  if (items === null)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading link prospects...
-      </div>
-    );
+  // The view buttons stay on screen in every state, so a view that fails to load can be left.
+  const { stats, items } = board.data || {};
+  const inStage = (status) => stats.byStatus?.[status] || 0;
   return (
     <div className="flex flex-col [gap:14px]">
       {/* KPIs */}
@@ -2372,10 +2323,10 @@ function LinkBuildingBoard({ canRun }) {
         <div className="flex [gap:10px] flex-wrap">
           {[
             ["Prospects", stats.total],
-            ["Placed", stats.byStatus?.placed || 0],
-            ["Live", stats.byStatus?.live || 0],
-            ["Indexed", stats.byStatus?.indexed || 0],
-            ["Lost", stats.byStatus?.lost || 0],
+            ["Placed", inStage("placed")],
+            ["Live", inStage("live")],
+            ["Indexed", inStage("indexed")],
+            ["Lost", inStage("lost")],
             ["Indexing rate", `${stats.indexingRate || 0}%`],
           ].map(([label, val]) => (
             <UiCard
@@ -2411,10 +2362,12 @@ function LinkBuildingBoard({ canRun }) {
           </div>
         )}
       </div>
+      {act.error && <ActionFeedback error>{act.error}</ActionFeedback>}
+      <SeoRefreshFailed read={board} what="Link prospects" />
 
       {/* Outreach approvals (M3b) — its own self-fetching panel */}
       {view === "approvals" && (
-        <OutreachApprovals canRun={canRun} onChange={load} />
+        <OutreachApprovals canRun={canRun} onChange={board.reload} />
       )}
 
       {/* Add form */}
@@ -2512,7 +2465,9 @@ function LinkBuildingBoard({ canRun }) {
 
       {/* Table */}
       {view !== "approvals" &&
-        (items.length === 0 ? (
+        (!items ? (
+          <SeoReadState read={board} what="Link prospects" />
+        ) : items.length === 0 ? (
           <UiCard className="[padding:30px] text-center">
             <div className="text-ink-secondary">No prospects in this view.</div>
           </UiCard>
@@ -2646,7 +2601,7 @@ function LinkBuildingBoard({ canRun }) {
           onClose={() => setDrafting(null)}
           onSaved={() => {
             setDrafting(null);
-            load();
+            board.reload();
           }}
         />
       )}
@@ -2799,27 +2754,16 @@ async function outreachPost(path, body) {
   };
 }
 function OutreachApprovals({ canRun, onChange }) {
-  const [data, setData] = useState(null);
+  const load = () => adminFetch("/admin/backlink-agent/prospects/outreach/pending");
+  const pending = useSeoRead(load);
+  const data = pending.data;
   const [busyId, setBusyId] = useState(null);
   const [msg, setMsg] = useState(null);
   const [editing, setEditing] = useState(null);
   const [acks, setAcks] = useState({}); // prospect id → the owner acknowledged the recipient match
 
-  const load = () => {
-    adminFetch("/admin/backlink-agent/prospects/outreach/pending")
-      .then(setData)
-      .catch(() =>
-        setData({
-          items: [],
-          needsReconcile: [],
-          gateOn: false,
-          rateLimit: {},
-        }),
-      );
-  };
-  useEffect(load, []);
   const refresh = () => {
-    load();
+    pending.reload();
     if (onChange) onChange();
   };
   const send = async (p) => {
@@ -2873,12 +2817,7 @@ function OutreachApprovals({ canRun, onChange }) {
     setBusyId(null);
     refresh();
   };
-  if (!data)
-    return (
-      <div className="text-ink-secondary [padding:30px] text-center">
-        Loading approvals…
-      </div>
-    );
+  if (!data) return <SeoReadState read={pending} what="Approvals" />;
   const drafts = data.items || [];
   const reconciles = data.needsReconcile || [];
   const cap = data.rateLimit?.cap;
@@ -2906,6 +2845,7 @@ function OutreachApprovals({ canRun, onChange }) {
         )}
       </div>
 
+      <SeoRefreshFailed read={pending} what="Approvals" />
       {msg && (
         <div
           style={{
@@ -4795,18 +4735,27 @@ function BacklinkAgentPanel() {
     },
     { intervalMs: 120_000 },
   );
-  const handleAddUrls = async () => {
+  // A press that fails says why on the line the load uses, and the lists are read again either way.
+  const change = async (work) => {
+    invalidateLoad();
+    const failed = await work().then(
+      () => null,
+      (e) => e?.message || "That did not work.",
+    );
+    await loadData();
+    if (failed) setLoadError(failed);
+  };
+  const handleAddUrls = () => {
     const urls = urlInput
       .split("\n")
       .map((u) => u.trim())
       .filter(Boolean)
       .map((u) => (u.startsWith("http") ? u : `https://${u}`));
     if (urls.length === 0) return;
-    invalidateLoad();
-    const result = await adminPost("/admin/backlink-agent/queue", { urls });
-    setAddResult(result);
-    setUrlInput("");
-    loadData();
+    change(async () => {
+      setAddResult(await adminPost("/admin/backlink-agent/queue", { urls }));
+      setUrlInput("");
+    });
   };
   const runIntake = async (dryRun) => {
     if (!intakeText.trim()) return;
@@ -4837,46 +4786,30 @@ function BacklinkAgentPanel() {
         setProcessing(false);
         loadData();
       }, 3000);
-    } catch {
+    } catch (e) {
       setProcessing(false);
+      loadData().then(() => setLoadError(e?.message || "That did not work."));
     }
   };
-  const handleRetry = async (id) => {
-    invalidateLoad();
-    await adminPost(`/admin/backlink-agent/queue/${id}/retry`, {});
-    loadData();
-  };
-  const handleSkip = async (id) => {
-    invalidateLoad();
-    await adminPost(`/admin/backlink-agent/queue/${id}/skip`, {});
-    loadData();
-  };
-  const handleAddTarget = async () => {
+  const handleRetry = (id) => change(() => adminPost(`/admin/backlink-agent/queue/${id}/retry`, {}));
+  const handleSkip = (id) => change(() => adminPost(`/admin/backlink-agent/queue/${id}/skip`, {}));
+  const handleAddTarget = () => {
     if (!newTarget.trim()) return;
-    invalidateLoad();
-    await adminPost("/admin/backlink-agent/targets", {
-      username: newTarget.trim(),
+    change(async () => {
+      await adminPost("/admin/backlink-agent/targets", {
+        username: newTarget.trim(),
+      });
+      setNewTarget("");
     });
-    setNewTarget("");
-    loadData();
   };
-  const handleDeleteTarget = async (id) => {
-    invalidateLoad();
-    await adminFetch(`/admin/backlink-agent/targets/${id}`, {
-      method: "DELETE",
-    });
-    loadData();
-  };
-  const handlePoll = async () => {
-    invalidateLoad();
-    await adminPost("/admin/backlink-agent/poll", {});
-    loadData();
-  };
-  const handleVerifyEmails = async () => {
-    invalidateLoad();
-    await adminPost("/admin/backlink-agent/verify-emails", {});
-    loadData();
-  };
+  const handleDeleteTarget = (id) =>
+    change(() =>
+      adminFetch(`/admin/backlink-agent/targets/${id}`, {
+        method: "DELETE",
+      }),
+    );
+  const handlePoll = () => change(() => adminPost("/admin/backlink-agent/poll", {}));
+  const handleVerifyEmails = () => change(() => adminPost("/admin/backlink-agent/verify-emails", {}));
   const statusColor = {
     pending: "var(--text-secondary)",
     processing: "var(--text-primary)",
@@ -5258,38 +5191,23 @@ function priorityColor(p) {
   if (p >= 20) return "var(--text-primary)";
   return "var(--text-secondary)";
 }
+const QUEUE_LABEL = { queued: "Queued ✓", queuing: "Queuing…", no_gsc: "No GSC data", blocked: "Can't queue", error: "Retry" };
+// A page that was not queued says why under its button: a phone has no hover for a tooltip.
+const QUEUE_REFUSED = ["no_gsc", "blocked", "error"];
 function RefreshAuditTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [batching, setBatching] = useState(false);
+  const load = () => adminFetch("/admin/seo/refresh-audit?limit=200");
+  const read = useSeoRead(load);
+  const data = read.data;
+  const qa = useSeoAction();
   const [enq, setEnq] = useState({}); // blogPostId -> 'queuing'|'queued'|'error'|'no_gsc'
-  const [enqErr, setEnqErr] = useState({}); // blogPostId -> error message (button title)
+  const [enqErr, setEnqErr] = useState({}); // blogPostId -> why the page was not queued (shown under its button)
   // Queue refresh + Run QA batch POST to requireAdmin routes — non-admins (tech/
   // CSR) can VIEW the ranking but would only get a 403, so hide the actions.
   const isAdmin = isAdminUser();
-  const load = () => {
-    setLoading(true);
-    adminFetch("/admin/seo/refresh-audit?limit=200")
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  };
-  useEffect(load, []);
-  const runQaBatch = async () => {
-    setBatching(true);
-    try {
-      // publishedOnly: the audit only ranks published pages — don't spend the
-      // batch on unscored drafts that never appear here.
-      await adminFetch("/admin/seo/qa/batch", { method: "POST", body: { limit: 100, publishedOnly: true } });
-      load(); // re-rank with fresh QA scores
-    } catch {
-      /* non-critical */
-    } finally {
-      setBatching(false);
-    }
-  };
+  // publishedOnly: the audit only ranks published pages — don't spend the
+  // batch on unscored drafts that never appear here. A finished batch re-ranks the list.
+  const runQaBatch = () =>
+    qa.run(() => adminFetch("/admin/seo/qa/batch", { method: "POST", body: { limit: 100, publishedOnly: true } }).then(read.reload));
   const queueRefresh = async (c) => {
     setEnq((s) => ({
       ...s,
@@ -5341,18 +5259,7 @@ function RefreshAuditTab() {
       }));
     }
   };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading refresh audit…
-      </div>
-    );
-  if (!data || !data.summary)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">Refresh audit unavailable.</div>
-      </UiCard>
-    );
+  if (!data?.summary) return <SeoReadState read={read} what="Refresh audit" />;
   const s = data.summary;
   const candidates = data.candidates || [];
   const gradeColor = {
@@ -5373,14 +5280,16 @@ function RefreshAuditTab() {
         {isAdmin && (
           <Button
             onClick={runQaBatch}
-            disabled={batching}
+            disabled={qa.busy}
             title="Score up to 100 unscored pages with the Content QA gate, then re-rank"
             className="whitespace-nowrap"
           >
-            {batching ? "Scoring…" : "Run QA batch"}
+            {qa.busy ? "Scoring…" : "Run QA batch"}
           </Button>
         )}
       </div>
+      {qa.error && <ActionFeedback error>{qa.error}</ActionFeedback>}
+      <SeoRefreshFailed read={read} what="Refresh audit" />
 
       <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
         <KpiCard label="Published" value={fmt(s.totalPublished)} />
@@ -5479,23 +5388,13 @@ function RefreshAuditTab() {
                               "blocked",
                               "already",
                             ].includes(st)}
-                            title={enqErr[c.blogPostId] || ""}
                             className="whitespace-nowrap"
                           >
-                            {st === "queued"
-                              ? "Queued ✓"
-                              : st === "queuing"
-                                ? "Queuing…"
-                                : st === "already"
-                                  ? enqErr[c.blogPostId] || "Already queued"
-                                  : st === "no_gsc"
-                                    ? "No GSC data"
-                                    : st === "blocked"
-                                      ? "Can't queue"
-                                      : st === "error"
-                                        ? "Retry"
-                                        : "Queue refresh"}
+                            {st === "already" ? enqErr[c.blogPostId] : QUEUE_LABEL[st] || "Queue refresh"}
                           </Button>
+                          {QUEUE_REFUSED.includes(st) && (
+                            <div className="text-ui-body text-ink-secondary [white-space:normal]">{enqErr[c.blogPostId]}</div>
+                          )}
                         </TD>
                       )}
                     </TR>

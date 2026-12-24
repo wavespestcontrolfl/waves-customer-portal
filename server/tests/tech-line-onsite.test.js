@@ -9,6 +9,11 @@
  *  - zero raw phone digits in /api/tech/notifications (non-admin), /api/tech/line/replies, /call, push title/tag
  *  - inbound tech-line matching + 12h outbound tie-breaking when phone matches both customer and on-site contact
  */
+// The one-card-per-customer write is covered on real Postgres (visit-tech-relay-postgres.test.js).
+jest.mock('../services/tech-text-card', () => ({
+  ...jest.requireActual('../services/tech-text-card'),
+  writeTextCard: async (conn, { technicianId, maxBody: _max, payload, ...row }) => conn('tech_notifications').insert({ ...row, technician_id: technicianId, type: 'tech_line_sms', payload: JSON.stringify(payload) }),
+}));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
@@ -423,6 +428,25 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     const adminRes = await invoke(techNotificationsRouter, 'get', '/', { techRole: 'admin' });
     expect(adminRes.statusCode).toBe(200);
     expect(adminRes.body.notifications[0].payload.from).toBe(ONSITE_PHONE);
+  });
+
+  test('a card that joined several texts hides only the one that is part of a card number, and never sends the parts', async () => {
+    const dbRow = { id: NOTICE, technician_id: 'tech-1', type: 'tech_line_sms', message: 'Text from Sample: 4242', created_at: new Date().toISOString(),
+      payload: { headline: 'Text on your line', from: ONSITE_PHONE, customer_name: 'Sample', body: 'Gate is open\n4242',
+        texts: [{ body: 'Gate is open', at: new Date().toISOString() }, { body: '4242', at: new Date().toISOString() }] } };
+    db.mockImplementation((table) => {
+      // The text log cannot be read: every text with a number in it counts as a part.
+      if (table === 'sms_log') throw new Error('db down');
+      const chain = {};
+      for (const m of ['where', 'whereIn', 'whereNotIn', 'whereNull', 'whereNot', 'whereRaw', 'leftJoin', 'orderByRaw', 'orderBy']) chain[m] = jest.fn(() => chain);
+      chain.limit = jest.fn(async () => [dbRow]);
+      chain.select = jest.fn(async () => []);
+      return chain;
+    });
+    const res = await invoke(techNotificationsRouter, 'get', '/', { techRole: 'technician' });
+    const { payload } = res.body.notifications[0];
+    expect(payload.body).toBe('Gate is open\nA message with card or account details. The office has it.');
+    expect(JSON.stringify(res.body)).not.toContain('4242');
   });
 
   test('send-customer-message invokes locked SMS handoff for standalone tech_line_text on-site sends and blocks dispatch on drift', async () => {

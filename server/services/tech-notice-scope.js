@@ -90,4 +90,4 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   q = q.whereRaw('NOT ' + LEFT_STOP_CLOSED_SQL).whereRaw(`NOT ${LEFT_STOP_WAITING_SQL}`).whereRaw(`NOT ${TEXT_ANSWERED_SQL}`);
   return unreadOnly ? q.where({ read: false }) : q;
 }
-module.exports = { scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };
+module.exports = { TEXT_ANSWERED_SQL, scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };

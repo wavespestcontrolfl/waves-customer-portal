@@ -2,7 +2,8 @@
 // The equipment a visit calls for: its checklist, its products and the protocol's own steps. Synthetic products.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const { gearFor, gearForVisit, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { gearFor, gearForVisit, gearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { withoutBaitGun } = require('../models/migrations/20261224200000_no_bait_gun');
 const protocols = require('../config/protocols.json');
 
 const use = (product, over = {}) => ({ product, selected: true, sprayers: [], tank: false, ...over });
@@ -24,7 +25,7 @@ describe('visit gear', () => {
 
   test('a roach treatment brings the B&G and its own tools, not the rest of the pest checklist', () => {
     expect(keys('Cockroach Control', { required: [tool('bg_sprayer'), tool('backpack_sprayer'), tool('cobweb_duster')], products: [use({ name: 'Sample' }, { sprayers: ['bg_1_gal', 'flowzone_4_gal'] })] }))
-      .toEqual(['bg_sprayer', 'bait_gun', 'vacuum', 'glue_boards', 'flashlight']);
+      .toEqual(['bg_sprayer', 'vacuum', 'glue_boards', 'flashlight']);
   });
 
   test('a sprayer the mix names is added only when none brought fits it', () => {
@@ -53,6 +54,22 @@ describe('visit gear', () => {
       expect(protocols[program].visits.some((v) => String(v.visit) === number)).toBe(true);
       expect(gear.filter((key) => !GEAR[key])).toEqual([]);
     }
+  });
+
+  test('the FlowZone battery and the glue boards show their own pictures, with none taken by the office', async () => {
+    const read = { whereNotNull: () => read, whereNotIn: () => read, orderBy: () => read, select: async () => [] };
+    const photos = await gearPhotos(() => read);
+    for (const key of ['flowzone_battery', 'glue_boards']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
+    expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
+  });
+
+  test('the bait gun leaves the pest checklist and nothing else does', () => {
+    const bait = { item: 'Sample gel', required: true };
+    const groups = [{ category: 'Baits', items: [bait, { item: 'Bait gun', required: true, kit_key: 'bait_gun' }] }, { category: 'Tools', items: [{ item: 'Flashlight', kit_key: 'flashlight' }] }];
+    const after = withoutBaitGun(groups);
+    expect(after).toEqual([{ category: 'Baits', items: [bait] }, groups[1]]);
+    expect(withoutBaitGun(after)).toBeNull();
+    expect(withoutBaitGun(null)).toBeNull();
   });
 
   test('a failed read leaves the gear out and never fails the check', async () => {

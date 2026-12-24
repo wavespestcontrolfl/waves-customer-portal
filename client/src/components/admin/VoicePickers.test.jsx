@@ -31,6 +31,8 @@ function Screen({ send }) {
         <option value="custom">Custom time…</option>
       </select>
       <input type="date" aria-label="Paid on" value={day} onChange={(e) => setDay(e.target.value)} />
+      <input type="time" aria-label="Arrival" />
+      <input type="datetime-local" aria-label="Send at" />
       <select aria-label="Plan" value={tier} onChange={(e) => setTier(e.target.value)}>
         {["", "Bronze", "Silver", "Gold", "Platinum", "One-Time"].map((name) => <option key={name} value={name}>{name || "Any"}</option>)}
       </select>
@@ -56,10 +58,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it("puts a mic on dates, long dropdowns and the marked one, not on a short dropdown", async () => {
+it("puts a mic on long dropdowns and the marked one, not on date and time boxes or a short dropdown", async () => {
   render(<Screen />);
   await screen.findByRole("button", { name: "Say Send timing" });
-  expect(screen.getAllByRole("button", { name: /^Say / }).map((mic) => mic.getAttribute("aria-label"))).toEqual(["Say Send timing", "Say Paid on", "Say Plan"]);
+  expect(screen.getAllByRole("button", { name: /^Say / }).map((mic) => mic.getAttribute("aria-label"))).toEqual(["Say Send timing", "Say Plan"]);
 });
 
 it("sets a spoken send time, never sends, and undoes it", async () => {
@@ -93,12 +95,12 @@ it("does not take a negated or vague send time", async () => {
 });
 
 it("offers two days as buttons and changes nothing until one is tapped", async () => {
-  readSpokenWhen.mockResolvedValue({ values: ["2026-12-20", "2027-01-20"], missing: null });
+  readSpokenWhen.mockResolvedValue({ values: ["2026-12-20T08:00", "2027-01-20T08:00"], missing: null });
   render(<Screen />);
-  await speak("Paid on", "the 20th");
+  await speak("Send timing", "the 20th at 8 AM");
   expect(state()).toBe("now|||");
-  fireEvent.click(screen.getByRole("button", { name: "Sun, Dec 20, 2026" }));
-  expect(state()).toBe("now||2026-12-20|");
+  fireEvent.click(screen.getByRole("button", { name: "Sun, Dec 20, 2026, 8:00 AM" }));
+  expect(state()).toBe("custom|2026-12-20T08:00||");
 });
 
 it("asks before it changes an ordinary dropdown, which may save by itself", async () => {

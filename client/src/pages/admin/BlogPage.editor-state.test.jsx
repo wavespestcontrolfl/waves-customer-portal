@@ -178,6 +178,134 @@ describe("Blog editor fields", () => {
   });
 });
 
+describe("Blog editor answers beside the button", () => {
+  it("shows a stored topic the fixed list never had, and saves it back", async () => {
+    let saved;
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => {
+      saved = JSON.parse(options.body);
+      return json({ post: { ...basePost, ...saved } });
+    };
+    const title = await openEditor({ ...basePost, tag: "Lawn Disease" });
+    expect(screen.getByLabelText("Tag")).toHaveValue("Lawn Disease");
+    fireEvent.change(screen.getByLabelText("Tag"), { target: { value: "Ants" } });
+    // Still a choice after another one was picked.
+    fireEvent.change(screen.getByLabelText("Tag"), { target: { value: "Lawn Disease" } });
+    fireEvent.change(title, { target: { value: "New title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved).toMatchObject({ tag: "Lawn Disease", title: "New title" }));
+  });
+
+  it("Save shows it is working, sends once and goes back to the list", async () => {
+    let finish;
+    const puts = [];
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => {
+      puts.push(JSON.parse(options.body));
+      return new Promise((resolve) => {
+        finish = () => resolve(json({ post: { ...basePost, ...puts.at(-1) } }));
+      });
+    };
+    const confirm = vi.spyOn(window, "confirm");
+    const title = await openEditor(basePost);
+    fireEvent.change(title, { target: { value: "New title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const busy = screen.getByRole("button", { name: "Save" });
+    await waitFor(() => expect(busy).toHaveAttribute("aria-busy", "true"));
+    expect(busy).toBeDisabled();
+    fireEvent.click(busy);
+    // Nothing in the Publishing card starts while the save is on its way.
+    expect(screen.getByRole("button", { name: "Publish to Astro (preview)" })).toBeDisabled();
+    await act(async () => finish());
+
+    // One tap saves and returns to the list, with no question about saved edits.
+    await waitFor(() => expect(screen.queryByDisplayValue("New title")).not.toBeInTheDocument());
+    expect(await screen.findByRole("searchbox", { name: "Search posts" })).toBeInTheDocument();
+    expect(puts).toHaveLength(1);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("typing done while a save is on its way stays in the post, unsaved", async () => {
+    let finish;
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) =>
+      new Promise((resolve) => {
+        finish = () => resolve(json({ post: { ...basePost, ...JSON.parse(options.body) } }));
+      });
+    const title = await openEditor(basePost);
+    fireEvent.change(title, { target: { value: "New title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+    fireEvent.change(screen.getByLabelText("Keyword"), { target: { value: "typed late" } });
+    await act(async () => finish());
+
+    expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.getByLabelText("Keyword")).toHaveValue("typed late");
+    expect(screen.getByDisplayValue("New title")).toBeInTheDocument();
+  });
+
+  it("a cleared body keeps its box, so new text can go in", async () => {
+    await openEditor(basePost);
+    const body = screen.getByLabelText("Post content");
+    fireEvent.change(body, { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Post content"), { target: { value: "Rewritten body" } });
+    expect(screen.getByLabelText("Post content")).toHaveValue("Rewritten body");
+  });
+
+  it("a failed save says so beside Save and keeps the edit", async () => {
+    routes["PUT /api/admin/content/blog/post-17"] = () => json({ error: "Synthetic save refusal" }, 500);
+    const title = await openEditor(basePost);
+    fireEvent.change(title, { target: { value: "New title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save: Synthetic save refusal");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("New title")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("a refused publish says so in the Publishing card, and a failed save stops it first", async () => {
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => json({ post: { ...basePost, ...JSON.parse(options.body) } });
+    routes["POST /api/admin/content/blog/post-17/publish-astro"] = () => json({ error: "Synthetic publish refusal" }, 409);
+    await openEditor(basePost);
+    fireEvent.click(screen.getByRole("button", { name: "Publish to Astro (preview)" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't publish: Synthetic publish refusal");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    routes["PUT /api/admin/content/blog/post-17"] = () => json({ error: "Synthetic save refusal" }, 500);
+    fetch.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Publish to Astro (preview)" }));
+    expect(await screen.findByText("Couldn't save: Synthetic save refusal")).toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/publish-astro"))).toBe(false);
+  });
+
+  it("a share answers beside the button, naming what failed", async () => {
+    routes["POST /api/admin/content/blog/post-17/share-social"] = () =>
+      json({ platforms: [{ platform: "facebook", success: true }, { platform: "instagram", error: "Synthetic refusal" }] });
+    await openEditor({ ...basePost, status: "published", astro_status: "live", astro_live_url: "https://live.invalid/p" });
+    fireEvent.click(screen.getByRole("button", { name: "Share to Social Media" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Shared to: facebook. Failed: instagram: Synthetic refusal");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("Back asks before dropping unsaved edits, and not when there are none", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const title = await openEditor(basePost);
+    fireEvent.change(title, { target: { value: "New title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByDisplayValue("New title")).toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(screen.queryByDisplayValue("New title")).not.toBeInTheDocument());
+
+    cleanup();
+    confirm.mockClear();
+    await openEditor(basePost);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(screen.queryByDisplayValue(basePost.title)).not.toBeInTheDocument());
+    expect(confirm).not.toHaveBeenCalled();
+  });
+});
+
 describe("Blog editor failures are visible (BLOG-11)", () => {
   it("a failed status refresh says so", async () => {
     routes["POST /api/admin/content/blog/post-17/refresh-astro"] = () =>
@@ -272,12 +400,14 @@ describe("Optimization suggestions", () => {
   };
 
   it("shows every suggestion and applies only the description and keyword", async () => {
-    const title = await openEditor({ ...basePost, optimization_suggestions: JSON.stringify(suggestions) });
+    const title = await openEditor({ ...basePost, optimization_suggestions: suggestions });
     for (const text of [/Better title/, /Better description/, /better keyword/, /Add a table/, /termite help/, /\/termite-control-venice-fl\//, /88/])
       expect(document.body).toHaveTextContent(text);
 
     fireEvent.click(screen.getByRole("button", { name: /^Apply/ }));
-    expect(screen.getByRole("dialog")).toHaveTextContent(/Applied suggested meta \+ keyword/);
+    // The answer sits beside the button, not in a popup.
+    expect(screen.getByRole("status")).toHaveTextContent("Applied");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Meta description")).toHaveValue("Better description");
     expect(screen.getByLabelText("Keyword")).toHaveValue("better keyword");
     expect(title).toHaveValue(basePost.title);

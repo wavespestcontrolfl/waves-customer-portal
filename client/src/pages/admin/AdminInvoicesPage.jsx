@@ -119,6 +119,7 @@ import {
   formatETDate,
   formatETDateTime,
   formatETTime,
+  startCustomTime,
 } from "../../lib/timezone";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import DictationButton from "../../components/tech/DictationButton";
@@ -7719,7 +7720,7 @@ function CreateInvoice({
                   <Field label={<>Send</>} className="min-w-0">
                     <Select
                       value={sendTiming}
-                      onChange={(e) => setSendTiming(e.target.value)}
+                      onChange={(e) => { setSendTiming(e.target.value); startCustomTime(e.target.value, sendCustomAt, setSendCustomAt); }}
                       disabled={builderBusy}
                     >
                       {" "}
@@ -7736,7 +7737,7 @@ function CreateInvoice({
                 <Field label={<>Due</>} className="min-w-0">
                   <Select
                     value={dueTiming}
-                    onChange={(e) => setDueTiming(e.target.value)}
+                    onChange={(e) => { if (e.target.value === "custom" && !dueCustomDate) setDueCustomDate(invoiceDueDate()); setDueTiming(e.target.value); }}
                     disabled={builderBusy}
                   >
                     {" "}
@@ -7824,7 +7825,7 @@ function CreateInvoice({
                   <Field className="min-w-0" label="Review timing">
                     <Select
                       value={reviewTiming}
-                      onChange={(e) => setReviewTiming(e.target.value)}
+                      onChange={(e) => { setReviewTiming(e.target.value); startCustomTime(e.target.value, reviewCustomAt, setReviewCustomAt); }}
                       disabled={builderBusy || sendTiming === "draft"}
                     >
                       {" "}

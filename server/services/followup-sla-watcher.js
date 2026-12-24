@@ -46,6 +46,7 @@ const { raiseAdminAlert, composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY
 const { fitAction, tidyName, shortDateET, redactedWords, listWords, nameOnFileForPhone } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { agreedTimes } = require('./schedule-visit-proof');
+const { withoutOwnAlerts } = require('./promise-own-alert');
 const {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, operatorReply, personCallBack, smsDelivered,
   operatorSentSql, smsContactSelects, callContactSelects, connectedOutboundCallSql,
@@ -998,7 +999,9 @@ async function runInner({ now = new Date() } = {}) {
   const heldOver = liveCandidates.filter((r) => unverified.has(r.call_log_id) && shown.includes(String(r.id)));
   const heldFollowed = await settledIds(db, heldOver).catch(() => new Set());
   const carried = heldOver.filter((r) => !heldFollowed.has(r.id));
-  const onList = [...missed, ...carried].sort((a, b) => a.sla_due_at - b.sla_due_at);
+  // A promise with its own open alert is pushed again there, not listed too; one already listed stays.
+  const isShown = (r) => shown.includes(String(r.id));
+  const onList = [...missed.filter(isShown), ...await withoutOwnAlerts(missed.filter((r) => !isShown(r)), { now }), ...carried].sort((a, b) => a.sla_due_at - b.sla_due_at);
   // An emptied list's close is worked out before the publishing transaction
   // (a failed read there would abort it); a failed lookup leaves the list
   // for the next tick and fails job health like any unverified call.

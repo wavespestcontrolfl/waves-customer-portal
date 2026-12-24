@@ -9,8 +9,9 @@ const logger = require('./logger');
  * automation record, not in engineInputs. With a recurring lawn line and no request, the page has no current lawn
  * schedule to offer and refuses the quote as an old one. So the request is read from there, but only when the page will
  * then open on the price that was sent:
- *  - lawn alone. Beside pest, the page lists the pest schedules on the lawn card too, and picking one moves pest while
- *    lawn stays as sold. So lawn with any other service stays with the office as before.
+ *  - lawn alone, or lawn with quarterly pest. Beside pest, lawn shows the one schedule it was sold on and pest can be
+ *    changed; the page opens on quarterly pest, so a quote sent on another pest schedule stays with the office. So does
+ *    lawn with any other service.
  *  - the request still gives every saved amount to the cent, on the saved schedule. A quote edited since, or priced
  *    under older rates, stays with the office too.
  */
@@ -21,7 +22,9 @@ function leadLawnDraftInput(estData = {}) {
   if (!input?.services || !Array.isArray(lines)) return null;
   // Held for the office to price, or rebuilt by the office since (`result`): the request no longer speaks for it.
   if (draft.status !== 'generated' || estData.quoteRequired || estData.result) return null;
-  return lines.map((line) => line.service).join() === 'lawn_care' ? input : null;
+  const sold = lines.map((line) => line.service).sort().join();
+  const quarterlyPest = sold === 'lawn_care,pest_control' && input.services.pest?.frequency === 'quarterly';
+  return sold === 'lawn_care' || quarterlyPest ? input : null;
 }
 
 // What a saved line and a fresh one both carry: every amount, then the schedule sold (compactLineItem in

@@ -227,6 +227,16 @@ describe('GET /blog sort/limit hardening', () => {
   });
 });
 
+// The tab counts and their endpoint are retired. The path now reaches the
+// single-post route, which must answer "not found" and never query with it.
+test('GET /blog/analytics is gone: a plain 404, no database read', async () => {
+  setupDb();
+  const res = await invoke('get', '/blog/:id', { params: { id: 'analytics' } });
+  expect(res.nextErr?.statusCode).toBe(404);
+  expect(db).not.toHaveBeenCalled();
+  expect(router.stack.some((layer) => layer.route?.path === '/blog/analytics')).toBe(false);
+});
+
 // codex r4 (P0): the manual publish lane must own the row while publishAstro
 // runs its long external workflow — DELETE/generate reject the claim, and
 // the route restores the prior publish_status afterwards.

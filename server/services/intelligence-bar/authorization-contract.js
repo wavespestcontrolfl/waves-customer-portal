@@ -199,6 +199,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('change_invoice_amounts');
 // send_payout / cancel_payout: their card lines come from their own preview (payout-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('send_payout');
 CURATED_PREVIEW_TOOL_NAMES.add('cancel_payout');
+// staff_login: its card lines come from its own preview (staff-login-tools.js cardLines). It sends nothing.
+CURATED_PREVIEW_TOOL_NAMES.add('staff_login');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -322,6 +324,7 @@ const ACTION_LABELS = {
   change_invoice_amounts: 'Change the amounts on an invoice (sends nothing)',
   send_payout: 'Send Stripe money to the bank',
   cancel_payout: 'Cancel a pending payout',
+  staff_login: 'Change a staff login',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
@@ -419,6 +422,8 @@ const OWN_CARD_LINES = {
   // The amount, speed, fee, what stays, and any payout already on its way.
   send_payout: (p) => require('./payout-tools').cardLines(p),
   cancel_payout: (p) => require('./payout-tools').cardLines(p),
+  // Who, the full address, and what else changes with it.
+  staff_login: (p) => require('./staff-login-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
   // The service that comes off, what stays, and that it can't be put back.

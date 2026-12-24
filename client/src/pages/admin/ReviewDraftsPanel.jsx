@@ -55,8 +55,10 @@ const PAYMENT_DROP = "payment_hold_dropped";
 const FRICTION_HOLD = "recent_friction";
 const holdText = (hold) => HOLD_TEXT[hold] || String(hold || "payment hold").replace(/_/g, " ");
 
+// A badge marks a text that did not go out as drafted. A draft has none: its
+// last line says when it was drafted and whether it was sent.
 function outcomeBadge(d) {
-  if (d.outcome === "drafted") return <Badge tone="strong">Drafted</Badge>;
+  if (d.outcome === "drafted") return null;
   if (d.reason === PAYMENT_DROP) return <Badge tone="warn">Dropped: payment hold</Badge>;
   if (d.reason === FRICTION_HOLD) return <Badge tone="warn">Held: recent complaint/billing</Badge>;
   if (d.outcome === "held") return <Badge tone="warn">Held: repeat</Badge>;

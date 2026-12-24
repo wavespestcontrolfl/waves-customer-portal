@@ -1172,6 +1172,17 @@ async function runRescheduleLeftTick() {
   }
 }
 
+// Bait stations planned by AI before an install visit (GATE_STATION_AI_PLACEMENT). Shares the 15-minute reminder tick
+// and runs last, so it can never delay a customer reminder.
+async function runStationPlacementTick() {
+  if (!require('../config/feature-gates').stationAiPlacementLive()) return;
+  try {
+    await runExclusive('station-placement', () => require('./station-placement').runStationPlacement());
+  } catch (err) {
+    logger.error(`Station placement failed: ${err.message}`);
+  }
+}
+
 async function runAppointmentRemindersAndCatcherTick() {
   try {
     await runExclusive('appointment-reminders', async () => {
@@ -1185,6 +1196,7 @@ async function runAppointmentRemindersAndCatcherTick() {
   }
   await runOutboundCommsCatcherCron();
   await runRescheduleLeftTick();
+  await runStationPlacementTick();
 }
 
 async function runThreeMinuteRescueTick() {
@@ -3970,38 +3982,6 @@ function initScheduledJobs() {
       }
     } catch (err) {
       logger.error(`Stripe webhook health check failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // Today's unworked callbacks / follow-ups / unanswered texts (kill:
-  // UNWORKED_COMMS_WATCHER_DISABLED=1) — daily 6:17pm ET, after the 6:00pm
-  // missed-appointment check and before the 6:40pm stale-visit sweep.
-  cron.schedule('30 17 18 * * *', async () => {
-    try {
-      const lockRes = await runExclusive('unworked-comms-eod', async () => {
-        const { runUnworkedCommsWatcher } = require('./unworked-comms-watcher');
-        const result = await runUnworkedCommsWatcher();
-        logger.info(`[unworked-comms] cron run: ${JSON.stringify({ sent: result.sent || false, skipped: result.skipped || null, total: result.total || 0 })}`);
-        if (result?.skipped === 'query_failed' || result?.error
-            || result?.skipped === 'unconfigured' || result?.skipped === 'recipient') {
-          throw new Error(`unworked-comms watcher did not complete (${result.skipped || 'send_failed'})`);
-        }
-      });
-      // A pool-exhausted tick returns {skipped} instead of throwing —
-      // surface it so job_health records the missed daily run (codex r16).
-      if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
-        // lease_held = another instance is running this watcher (deploy
-        // overlap) — that IS the daily run, not a miss (codex r18).
-        // job_health must record the missed daily run (codex r17) — the
-        // skip path returns before runExclusive's own bookkeeping.
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('unworked-comms-eod').catch(() => {});
-        await recordJobEnd('unworked-comms-eod', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
-        throw new Error(`unworked-comms watcher tick skipped: ${lockRes.reason || 'no_connection'}`);
-      }
-    } catch (err) {
-      logger.error(`Unworked-comms watcher failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

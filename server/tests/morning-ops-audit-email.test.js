@@ -503,30 +503,16 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(calls[0]).toMatch(/COALESCE\(metadata->>'dedupeKey', ''\) NOT LIKE 'termite-quote-hot-unfollowed:%'/);
   });
 
-  test('checkUnreadCriticalBells flags both >3d critical bells and 24h unread quiet-72h urgent expirations', async () => {
-    const raw = jest.fn()
-      .mockResolvedValueOnce({ rows: [{ cnt: 2 }] })
-      .mockResolvedValueOnce({ rows: [{ cnt: 1, categories: ['review_low_rating'] }] });
+  test('checkUnreadCriticalBells flags >3d critical bells; the ones that aged out are in ALERTS AND REPLIES', async () => {
+    const raw = jest.fn().mockResolvedValueOnce({ rows: [{ cnt: 2 }] });
     const res = await checkUnreadCriticalBells({ raw }, SAMPLE_DATE);
-    expect(res.items).toHaveLength(2);
-    expect(res.items[0]).toMatchObject({ key: 'unread-critical-bells:2', bucket: 'adam', urgent48h: true });
-    expect(res.items[1]).toMatchObject({
-      key: 'quiet-unread-critical:2026-12-19:1',
-      bucket: 'adam',
-      urgent48h: true,
-      title: '1 unread urgent bell auto-expired (24h)',
-      detail: 'Closed unread by quiet-72h: review_low_rating',
-    });
+    expect(res.items).toEqual([expect.objectContaining({ key: 'unread-critical-bells:2', bucket: 'adam', urgent48h: true })]);
+    expect(raw).toHaveBeenCalledTimes(1);
     expect(raw.mock.calls[0][0]).toContain('review_low_rating');
     expect(raw.mock.calls[0][0]).toContain('reservice-booked:%');
     expect(raw.mock.calls[0][0]).toContain('bid-desk:new:%');
-    expect(raw.mock.calls[1][0]).toContain("done_by = 'quiet-72h'");
-    expect(raw.mock.calls[1][0]).toContain('read_at IS NULL');
 
-    // Clean day: zero items when both counts are 0
-    const rawClean = jest.fn()
-      .mockResolvedValueOnce({ rows: [{ cnt: 0 }] })
-      .mockResolvedValueOnce({ rows: [{ cnt: 0, categories: null }] });
+    const rawClean = jest.fn().mockResolvedValueOnce({ rows: [{ cnt: 0 }] });
     expect((await checkUnreadCriticalBells({ raw: rawClean }, SAMPLE_DATE)).items).toEqual([]);
   });
 

@@ -88,7 +88,6 @@ async function main() {
           : { contentType: 'text/csv', body: 'Date,Product\n2035-01-01,Fixture' });
         if (url.pathname === '/api/admin/compliance-v2/applications') return route.fulfill({ json: { applications: [], total: 0 } });
         if (url.pathname === '/api/admin/dispatch/fixture-visit/reschedule-options') return route.fulfill({ json: { options: [{ date: '2035-01-03', displayDate: 'Thursday, January 3', suggestedWindow: { start: '10:00', display: '10:00–12:00' }, currentLoad: 2, sameAreaServices: 1 }] } });
-        if (url.pathname === '/api/admin/content/blog/analytics') return route.fulfill({ json: { byStatus: {} } });
         if (url.pathname === '/api/admin/content/blog') return route.fulfill(failPosts
           ? { status: 503, json: { error: 'Fixture post list unavailable' } }
           : { json: { posts: [], counts: {} } });
