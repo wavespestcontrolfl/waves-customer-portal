@@ -126,6 +126,7 @@ const VIEWS = {
   tech_clock_notice: (n) => plain(Clock, 'Time clock', n.payload.kind === 'not_clocked_in' ? 'warn' : undefined)(n),
   tech_auto_clock_out: plain(Clock, 'Your shift was closed automatically', 'warn'),
   truck_left_stop: (n) => ({ icon: ClipboardList, tone: 'warn', kind: 'Still on site', title: n.message, lines: [`On site ${n.payload.minutes} min`], testId: 'truck-left-stop' }),
+  onsite_assessment_visit1: (n) => ({ icon: CalendarPlus, kind: 'Treat today approved', title: visitName(n) || n.payload.customer_name, lines: [n.payload.service_type], testId: 'treat-today-notice' }),
   schedule_block_reminder: plain(CalendarDays, 'Block time'),
   series_handover: plain(CalendarDays, 'Visits moved to your schedule'),
 };

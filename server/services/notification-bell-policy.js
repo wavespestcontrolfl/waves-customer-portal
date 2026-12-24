@@ -76,6 +76,8 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   // the default-off 'billing' category (all swipes stay in Accounting; owner
   // can re-enable in Push Settings).
   'regulatory_email_alert',
+  // Owner 2026-12-24 (alert audit): a paid deposit that was not credited waits for a person to reconcile it.
+  'estimate_deposit_reconcile_needed',
 ]);
 
 // Owner 2026-10-29, "small" E1: a customer's invoice payment that failed at checkout,
@@ -165,7 +167,8 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 // via Push Settings (category:schedule_conflict).
 // email_digest, email_rescue_review (owner 2026-12-23): the only word on mail the spam agent held or blocked, and on a
 // known sender left in Gmail's Spam folder.
-const DEFAULT_ON_CATEGORIES = new Set(['email_digest', 'email_rescue_review', 'estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict', 'truck_photo_check']);
+// dispute (owner 2026-12-24): a chargeback carries an evidence deadline and rang nothing under the policy.
+const DEFAULT_ON_CATEGORIES = new Set(['email_digest', 'email_rescue_review', 'estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict', 'truck_photo_check', 'dispute']);
 
 const OVERRIDABLE_CATEGORIES = [
   // Owner ruling 2026-08-28: customer communication only. These no longer

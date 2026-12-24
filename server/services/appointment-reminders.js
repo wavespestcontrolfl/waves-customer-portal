@@ -225,6 +225,8 @@ async function alertNoReachableChannel({ customerId, kind, scheduledServiceId = 
       'Appointment notice undeliverable — no text or email',
       `${name}: the ${label} could not be delivered by text, and ${emailClause}. Call the customer.`,
       {
+        // Nobody was told, so it rings (owner 2026-12-24).
+        bell: true,
         link: customerId ? `/admin/customers?customerId=${customerId}` : '/admin/communications',
         metadata: { dedupeKey, customer_id: customerId, scheduled_service_id: scheduledServiceId, kind },
       },
