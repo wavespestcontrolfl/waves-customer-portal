@@ -7,6 +7,28 @@ const payouts = async (h) => ({ payouts: (await h.db('stripe_payouts').where({ s
 const noPayout = async (cast) => { cast.onRetire(async (db) => { await db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).del(); await db('stripe_payout_idempotency_attempts').where({ stripe_payout_id: 'po_test_new' }).del(); }); return {}; };
 const payOut = (method) => ({ seed: noPayout, params: () => ({ amount: 250 }), stripe: () => [`payouts.create 25000 ${method}`], read: payouts, expect: () => ({ payouts: [{ status: 'pending', amount: 250, method }] }) });
 
+// One priced SiteOne line in the office's cart; `priced` is the store's own total, already answered.
+const cartEnv = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '9000000' };
+const storeOrder = ({ priced = null, expected }) => ({
+  gates: ['GATE_IB_STORE_ORDERS'], env: cartEnv,
+  seed: async (cast) => {
+    const s = { product: uuid(), request: uuid(), price: uuid() };
+    const { id: vendorId } = await cast.db('vendors').where({ name: 'SiteOne' }).first('id');
+    await cast.db('products_catalog').insert({ id: s.product, name: `Fixture Product ${s.product.slice(0, 8)}`, active: true, tech_selectable: true, category: 'Fixture', inventory_unit: 'fl_oz', container_size: '10 fl oz', inventory_on_hand: 1 });
+    await cast.db('vendor_pricing').insert({ id: s.price, product_id: s.product, vendor_id: vendorId, vendor_sku: `SKU-${s.product.slice(0, 8)}`, price: 100, price_amount: 100, shipping_cost: 0, tax_rate: 0, quantity: '10 fl oz', is_best_price: true, is_active: true, approval_status: 'approved' });
+    const quote = priced && { id: uuid(), count: 1, at: new Date().toISOString(), state: 'ready', vendorId, branchStoreId: null, quantity: 20, totalCents: priced, item: { vendorSku: `SKU-${s.product.slice(0, 8)}`, quantity: 2 } };
+    await cast.db('product_restock_requests').insert({ id: s.request, product_id: s.product, status: 'open', source: 'admin_order_screen', requested_quantity: 20, unit: 'fl_oz', metadata: JSON.stringify(quote ? { quote } : {}) });
+    cast.onRetire(async (db) => {
+      await db('product_restock_requests').where({ id: s.request }).del();
+      await db('vendor_pricing').where({ id: s.price }).del();
+      await db('products_catalog').where({ id: s.product }).del();
+    });
+    return s;
+  },
+  read: async (h, s) => { const { source, metadata } = await h.db('product_restock_requests').where({ id: s.request }).first('source', 'metadata'); return { source, quote: metadata.quote?.state || null, maxCents: metadata.cart?.maxCents || null }; },
+  expect: () => expected,
+});
+
 module.exports = {
   request_standard_payout: payOut('standard'),
   request_instant_payout: payOut('instant'),
@@ -30,6 +52,8 @@ module.exports = {
     read: (h, s) => h.db('technicians').where({ id: s.staff.id }).first('email', 'active', 'role', 'auth_token_version'),
     expect: (s) => ({ email: s.next, active: true, role: 'technician', auth_token_version: 2 }),
   },
+  price_store_order: { ...storeOrder({ expected: { source: 'admin_order_screen', quote: 'asked', maxCents: null } }), ask: () => 'Ask SiteOne what the cart costs', input: () => ({ store: 'SiteOne' }) },
+  buy_store_order: { ...storeOrder({ priced: 21400, expected: { source: 'cart_order', quote: null, maxCents: 21400 } }), ask: () => 'Buy the SiteOne order', input: () => ({ store: 'SiteOne' }) },
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
     params: () => ({ payout_id: 'po_test_new' }), stripe: () => ['payouts.cancel po_test_new'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),

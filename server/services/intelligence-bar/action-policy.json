@@ -2474,6 +2474,22 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "price_store_order": {
+    "module": "store-order-tools.js",
+    "domain": "procurement",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "buy_store_order": {
+    "module": "store-order-tools.js",
+    "domain": "procurement",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",
