@@ -383,4 +383,5 @@ module.exports = {
   clearMatchingPins,
   pinAtScale,
   visitMatchesPrimary,
+  recurringRoots,
 };

@@ -18,7 +18,7 @@ const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const { lockTriageCall } = require('../utils/triage-locks');
 const {
-  loadAddressAskNotice, missingParts, ADDRESS_CONFIRMATION_REASONS,
+  loadAddressAskNotice, missingParts, addressesDiffer, streetParts, parseJson, ADDRESS_CONFIRMATION_REASONS,
 } = require('./address-ask-notice');
 const { openAddressCards, stampSettled } = require('./address-ask-confirm');
 
@@ -41,13 +41,20 @@ async function currentAsk(conn, { cardId, where, seen, choice }) {
   return { customerId: card.customer_id, notice, cards: cards.filter((c) => c.call_log_id === card.call_log_id) };
 }
 
+/** The unit is still owed, unless the address now has one or the building it was asked for is another one. */
+function unitAnswered(card, address) {
+  if (streetParts(address.line1, address.line2).unit) return true;
+  const building = parseJson(card.payload?.unit_ask_building);
+  if (!building.street_line_1) return false;
+  return addressesDiffer({ line1: building.street_line_1, city: building.city, zip: building.postal_code }, address);
+}
+
 /** Which of the call's address cards this choice answers. Never a staged visit change. */
-function answers(card, { choice, kind, address }) {
+function answers(card, { choice, address }) {
   if (card.payload?.reschedule_proposal || card.payload?.cancel_proposal) return false;
   // Resolving a house-number card means "the address on file is right"; after a change its own rule settles it.
   if (card.reason_code === HOUSE_CARD) return choice === 'keep';
-  // The unit is still owed, unless the building it was asked for is not this address or the unit is now saved.
-  if (card.reason_code === UNIT_CARD) return kind === 'differs' || Boolean(text(address.line2));
+  if (card.reason_code === UNIT_CARD) return unitAnswered(card, address);
   return true;
 }
 
@@ -61,7 +68,7 @@ async function settleCards(trx, { cards, notice, choice, address, actorId, trans
     choice, by: actorId || null, at: new Date().toISOString(), card_id: notice.cardId, address,
     heard: notice.choices?.heard || [],
   };
-  const closing = cards.filter((card) => answers(card, { choice, kind: notice.kind, address }));
+  const closing = cards.filter((card) => answers(card, { choice, address }));
   for (const card of closing) {
     const result = await transition({
       id: card.id, nextStatus: 'resolved', note: NOTES[choice], assignedTo: actorId, expectedUpdatedAt: card.updated_at,
@@ -76,11 +83,28 @@ async function settleCards(trx, { cards, notice, choice, address, actorId, trans
 
 const lockCall = async (trx, cardId) => lockTriageCall(trx, (await trx('triage_items').where({ id: cardId }).first('call_log_id'))?.call_log_id);
 
+/** No address the box shows can change while Keep closes it. Customer, homes, call: the order Confirm locks in. */
+async function lockAsk(trx, { cardId, where }) {
+  const card = await trx('triage_items as t').join('call_log as c', 'c.id', 't.call_log_id').where('t.id', cardId).first('c.customer_id', 't.call_log_id');
+  if (!card?.customer_id) throw changed();
+  await trx('customers').where({ id: card.customer_id }).forUpdate().select('id');
+  await trx('customer_properties').where({ customer_id: card.customer_id }).orderBy('id').forUpdate().select('id');
+  await lockTriageCall(trx, card.call_log_id);
+  await trx('call_log').where({ id: card.call_log_id }).forUpdate().select('id');
+  // Never wait on a visit while holding its customer: a busy visit is a changed one.
+  if (where.visitId) {
+    await trx('scheduled_services').where({ id: where.visitId }).forShare().noWait().select('id')
+      .catch((err) => { throw err.code === '55P03' ? changed() : err; });
+  }
+  return card.customer_id;
+}
+
 /** Keep: one tap, one transaction. */
 async function keepAddress({ cardId, where, seen, choice, actorId, transition }) {
   return db.transaction(async (trx) => {
-    await lockCall(trx, cardId);
-    const { notice, cards } = await currentAsk(trx, { cardId, where, seen, choice });
+    const lockedCustomer = await lockAsk(trx, { cardId, where });
+    const { customerId, notice, cards } = await currentAsk(trx, { cardId, where, seen, choice });
+    if (customerId !== lockedCustomer) throw changed();
     const { line1, line2, city, zip } = notice.selected;
     const closed = await settleCards(trx, { cards, notice, choice, actorId, transition, address: { line1, line2, city, zip } });
     return { ok: true, closed };
@@ -162,6 +186,22 @@ function withoutSavedHome(visits) {
   return { moved: visits.filter((row) => !own(row)).map(visitLine), left: visits.filter(own).map(visitLine) };
 }
 
+/** An ongoing plan copies its address into every visit it makes, with or without one booked today: it follows the customer too. */
+async function movePlans(trx, { customer, primary, address }) {
+  const { recurringRoots, visitMatchesPrimary } = require('./customer-geocode-review-visits');
+  const { recurringServiceAddress } = require('./booking/visit-financial-stamps');
+  const appointmentAddress = {
+    property_id: primary?.id || null, service_address_line1: address.line1, service_address_line2: address.line2,
+    service_address_city: address.city, service_address_state: customer.state || 'FL', service_address_zip: address.zip,
+    lat: null, lng: null, zone: null,
+  };
+  const plans = (await recurringRoots(trx, customer.id))
+    .filter((root) => visitMatchesPrimary({ ...root, ...recurringServiceAddress(root) }, customer, primary || { id: null }));
+  await trx('scheduled_services').whereIn('id', plans.map((root) => root.id)).update({
+    recurring_template_overrides: trx.raw("COALESCE(recurring_template_overrides, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ appointment_address: appointmentAddress })]),
+  });
+}
+
 /** The customer page's own save, with the confirmed "from" address re-checked on the locked row. */
 async function saveCustomerAddress({ customerId, from, address, actorId }) {
   const { setCustomerAddressFromPick } = require('../routes/admin-customers');
@@ -170,7 +210,9 @@ async function saveCustomerAddress({ customerId, from, address, actorId }) {
     verifyPlan: async (trx) => {
       const { customer, primary } = await visitsAtSavedAddress(trx, customerId);
       if (Object.entries(FILE_FIELDS).some(([key, column]) => text(customer[column]) !== text(from?.[key]))) throw changed();
-      await require('./customer-properties').preserveSettledVisitAddresses(trx, customerId, primary);
+      // No saved home: finished visits still showed the customer's own address, so that is what they keep.
+      await require('./customer-properties').preserveSettledVisitAddresses(trx, customerId, primary || { ...customer, id: null });
+      await movePlans(trx, { customer, primary, address });
     },
   });
   if (saved.status >= 400) throw refuse(saved.json?.message || saved.json?.error || 'The address was not saved.', saved.status, saved.json?.code || 'ADDRESS_NOT_SAVED');

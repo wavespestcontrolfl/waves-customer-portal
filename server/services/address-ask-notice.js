@@ -522,6 +522,6 @@ async function addressNoticeAnswer(conn, query, cards) {
 }
 
 module.exports = {
-  addressAskNotice, loadAddressAskNotice, addressNoticeAnswer, callMismatched, mismatchedCallIds, missingParts, sameDoor,
+  addressAskNotice, loadAddressAskNotice, addressNoticeAnswer, callMismatched, mismatchedCallIds, missingParts, sameDoor, addressesDiffer, streetParts, parseJson,
   ADDRESS_CONFIRMATION_REASONS, OPEN_CARD_STATES,
 };

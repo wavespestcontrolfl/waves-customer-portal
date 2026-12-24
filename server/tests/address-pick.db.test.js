@@ -155,6 +155,29 @@ postgres('address box buttons (real routes and queries)', () => {
       expect((await statuses(again.id)).address_unverified).not.toBe('open');
     });
 
+    test('a unit still owed for the kept building stays open; one asked for the other building closes', async () => {
+      const owed = await call({ address_unverified: heard('412 Oak St'), missing_unit_number: { unit_ask_building: { street_line_1: '418 Oak' } } });
+      expect(await pick(await ask(), 'keep')).toMatchObject({ ok: true, closed: 1 });
+      expect(await statuses(owed.id)).toEqual({ address_unverified: 'resolved', missing_unit_number: 'open' });
+      await db('triage_items').where({ call_log_id: owed.id }).del();
+      const other = await call({ address_unverified: heard('481 Oak St'), missing_unit_number: { unit_ask_building: { street_line_1: '481 Oak St' } } });
+      expect(await pick(await ask(), 'keep')).toMatchObject({ ok: true, closed: 2 });
+      expect(await statuses(other.id)).toEqual({ address_unverified: 'resolved', missing_unit_number: 'resolved' });
+    });
+
+    test('an address edit landing under the tap refuses it: nothing is kept that nobody saw', async () => {
+      const { id } = await call({ address_unverified: heard('412 Oak St') });
+      const notice = await ask({ property_id: homeId });
+      const edit = await db.transaction();
+      await edit('customers').where({ id: customerId }).update({ address_line1: '77 New Rd' });
+      await edit('customer_properties').where({ id: homeId }).update({ address_line1: '77 New Rd' });
+      const tap = pick(notice, 'keep', { property_id: homeId });
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      await edit.commit();
+      expect(await tap).toMatchObject({ status: 409, code: 'ADDRESS_ASK_CHANGED' });
+      expect(await statuses(id)).toEqual({ address_unverified: 'open' });
+    });
+
     test('it was kept for that home only', async () => {
       await call({ address_unverified: heard('412 Oak St') });
       await pick(await ask(), 'keep');
@@ -230,6 +253,25 @@ postgres('address box buttons (real routes and queries)', () => {
       expect([await streetOf(root), await streetOf(next)]).toEqual(['418 Oak St', '412 Oak St']);
       const { recurring_template_overrides: future } = await db('scheduled_services').where({ id: root }).first();
       expect(future.appointment_address.service_address_line1).toBe('412 Oak St');
+    });
+
+    test('a plan with nothing booked yet, and finished visits, with or without a saved home', async () => {
+      const past = new Date(Date.now() - 60 * DAY).toISOString().slice(0, 10);
+      const bare = { property_id: null, service_address_line1: null, service_address_line2: null, service_address_city: null, service_address_state: null, service_address_zip: null };
+      const nextAddress = async (id) => require('../services/booking/visit-financial-stamps').recurringServiceAddress(await db('scheduled_services').where({ id }).first()).service_address_line1;
+      const plan = await visit({ is_recurring: true, recurring_ongoing: true, status: 'completed', scheduled_date: past });
+      await call({ address_unverified: heard('412 Oak St') });
+      let notice = await ask();
+      expect(await pick(notice, 'change', { address: to, from: (await preview(notice)).from })).toMatchObject({ ok: true, left: [] });
+      expect([await streetOf(plan), await nextAddress(plan)]).toEqual(['418 Oak St', '412 Oak St']);
+
+      await db('scheduled_services').where({ customer_id: customerId }).del();
+      await db('customer_properties').where({ customer_id: customerId }).del();
+      const [finished, barePlan] = [await visit({ ...bare, status: 'completed', scheduled_date: past }), await visit({ ...bare, is_recurring: true, recurring_ongoing: true, status: 'completed', scheduled_date: past })];
+      await call({ address_unverified: heard('481 Oak St') });
+      notice = await ask();
+      expect(await pick(notice, 'change', { address: { ...to, line1: '481 Oak St' }, from: (await preview(notice)).from })).toMatchObject({ ok: true, left: [] });
+      expect([await streetOf(finished), await streetOf(barePlan), await nextAddress(barePlan)]).toEqual(['412 Oak St', '412 Oak St', '481 Oak St']);
     });
 
     test('saves nothing when incomplete, unchanged, or the address on file moved meanwhile', async () => {
