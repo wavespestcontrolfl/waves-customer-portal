@@ -41,6 +41,8 @@ export default function ContractsPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto min-w-0 max-w-[1500px] text-ui-body">
+      <AdminMobileActionSlot slotRef={setMobileActionSlot} />
+
       <DocumentsHeader
         section="contracts"
         secondarySections={TABS}
@@ -48,8 +50,6 @@ export default function ContractsPage() {
         onSecondaryChange={setTab}
         secondaryAriaLabel="Contracts section"
       />
-
-      <AdminMobileActionSlot slotRef={setMobileActionSlot} />
 
       <Suspense
         fallback={

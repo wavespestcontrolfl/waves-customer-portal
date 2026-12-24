@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { createPortal } from "react-dom";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -8,7 +9,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
 vi.mock("./DocumentTemplatesPage", () => ({
-  default: () => <div>Templates workspace</div>,
+  default: ({ mobileActionTarget }) => (
+    <div>
+      Templates workspace
+      {mobileActionTarget && createPortal(<button type="button">New Contract</button>, mobileActionTarget)}
+    </div>
+  ),
 }));
 vi.mock("./DocumentRequestsPage", () => ({
   default: () => <div>Requests workspace</div>,
@@ -42,6 +48,13 @@ describe("ContractsPage", () => {
     expect(requestsTab).not.toHaveAttribute("aria-current");
     expect(screen.queryByRole("navigation", { name: "Template category" })).not.toBeInTheDocument();
     expect(screen.getByText("Templates workspace")).toBeInTheDocument();
+  });
+
+  it("puts the phone create action above both section rows", async () => {
+    await renderHub();
+
+    const names = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(names).toEqual(["New Contract", "Forms", "Lawn", "Prospects", "Contracts", "Templates", "Requests"]);
   });
 
   it("switches tabs cleanly between Templates and Requests", async () => {
