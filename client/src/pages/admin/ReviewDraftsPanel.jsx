@@ -114,7 +114,7 @@ function DraftCard({ d }) {
         </p>
       )}
       {d.sentences.length > 0 && (
-        <ul className="space-y-1 text-ui-body text-zinc-700">
+        <ul className="list-none space-y-1 text-ui-body text-zinc-700">
           {d.sentences.map((s, i) => (
             <li key={i}>
               <span className="text-zinc-900">{withLink(s.sentence)}</span>
@@ -185,7 +185,7 @@ export default function ReviewDraftsPanel() {
       {holds.length > 0 && (
         <Card className="p-4 space-y-2">
           <h3 className="text-ui-label font-medium text-zinc-900">Held for payment</h3>
-          <ul className="space-y-1 text-ui-body text-zinc-700">
+          <ul className="list-none space-y-1 text-ui-body text-zinc-700">
             {holds.map((h) => (
               <li key={h.sequenceId}>
                 <span className="text-zinc-900">{h.customerName || "Customer"}</span>

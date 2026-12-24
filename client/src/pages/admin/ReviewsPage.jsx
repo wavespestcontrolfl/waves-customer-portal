@@ -232,7 +232,7 @@ function autoReplyLabel(a) {
     case "queued":
       return "Auto-reply queued";
     case "drafted":
-      return "Shadow draft";
+      return "Draft ready";
     case "posted":
       return "Auto-replied";
     case "parked":
@@ -1261,7 +1261,7 @@ function PayoutLedgerCard({
     <Card className="p-[16px]">
       <div className="flex justify-between items-center gap-[10px] mb-[12px] flex-wrap">
         <div className="text-ui-body font-medium text-zinc-900">
-          Payout Ledger
+          Payouts
         </div>
         <Button
           onClick={onRequestMarkPaid}
@@ -1294,7 +1294,7 @@ function PayoutLedgerCard({
           {visiblePayouts.map((p) => (
             <Card
               key={p.id}
-              className="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center px-3 py-2.5"
+              className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center px-3 py-2.5"
             >
               <div>
                 <div className="text-ui-body font-medium text-zinc-900">
@@ -1309,8 +1309,8 @@ function PayoutLedgerCard({
                     .join(" | ")}
                 </div>
               </div>
-              <div className="text-ui-body font-medium">
-                {/* The summary calls unpaid bonuses "Pending Payroll";
+              <div className="order-last col-span-2 text-ui-body font-medium md:order-none md:col-span-1">
+                {/* The summary calls unpaid bonuses "Pending";
                     keep the ledger vocab aligned (status is 'earned'). */}
                 {payoutStatusLabel(p)}
               </div>
