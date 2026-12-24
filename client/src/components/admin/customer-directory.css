@@ -49,6 +49,24 @@
   .c360-directory-page section[aria-label="Customers controls"] > .ui-field .ui-control { width: 100%; }
 }
 
+/* The next visit as a calendar page: a blue binding, the month, then the day. */
+.directory-date {
+  display: inline-flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: center;
+  min-width: 36px;
+  padding: 1px 4px 2px;
+  border: 1px solid var(--border-default);
+  border-top: 4px solid var(--waves-ocean);
+  border-radius: 6px;
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 14px;
+}
+.directory-date strong { font-weight: 700; }
+
 /* The office phone list shares the directory controls and table data. */
 .directory-phone-controls {
   display: flex;
@@ -102,11 +120,10 @@
     overflow-wrap: anywhere;
   }
   .customer-directory-table[data-compact] svg { flex-shrink: 0; }
-  /* The address and next visit sit right under the name; the link's 44px tap area runs on below them without taking space. */
+  /* The address sits right under the name; the link's 44px tap area runs on below them without taking space. */
   .customer-directory-table[data-compact] .ui-records-table .customer-directory-property { flex: 1 1 0; flex-wrap: wrap; min-width: 0; }
   .customer-directory-table[data-compact] .customer-directory-property a { min-width: 44px; min-height: 44px; align-items: flex-start; padding-block: 2px 22px; margin-bottom: -22px; font-weight: 500; }
   .customer-directory-table[data-compact] .directory-city { color: var(--text-secondary); font-weight: 400; }
   .customer-directory-table[data-compact] .directory-phone { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .customer-directory-table[data-compact] .ui-records-table td[data-label="Next service"] { align-self: flex-start; padding-top: 2px; color: var(--text-primary); font-weight: 500; white-space: nowrap; }
   .customer-directory-table[data-compact] .ui-records-table .customer-directory-attention { flex-basis: 100%; padding-top: 4px; }
 }
