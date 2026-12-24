@@ -98,9 +98,9 @@ describe("AssessmentsHubPage usage reporting", () => {
     );
     trackAdminPageView.mockClear();
 
-    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
     expect(await screen.findByText("Field workspace")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
 
     expect(trackAdminPageView).toHaveBeenCalledTimes(1);
     expect(trackAdminPageView).toHaveBeenCalledWith({
@@ -116,12 +116,12 @@ describe("AssessmentsHubPage usage reporting", () => {
     const add = screen.getByRole("button", { name: "Add Assessment" });
     // Header actions share the title row across command presentations.
     expect(add.closest(".ui-command-heading")).toContainElement(
-      screen.getByRole("heading", { level: 1, name: "Assessments" }),
+      screen.getByRole("heading", { level: 1, name: "Documents" }),
     );
     fireEvent.click(add);
     expect(mockAddAssessment).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /Field/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
     expect(await screen.findByText("Field workspace")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Add Assessment" }),
@@ -146,7 +146,7 @@ describe("AssessmentsHubPage tabs by staff role", () => {
         screen.queryByText("Lead magnets workspace"),
       ).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Leads" }),
+        screen.queryByRole("button", { name: "Prospects" }),
       ).not.toBeInTheDocument();
       expect(trackAdminPageView).toHaveBeenCalledWith({
         pathname: "/admin/lawn-assessments",
@@ -188,8 +188,8 @@ describe("AssessmentsHubPage tabs by staff role", () => {
     renderHub();
 
     expect(screen.getByText("Lead magnets workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Leads" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Field" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prospects" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lawn" })).toBeInTheDocument();
   });
 });
 
