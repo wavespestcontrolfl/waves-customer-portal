@@ -74,10 +74,14 @@ async function read(label, missing, query) {
   }
 }
 
+function carrierReason(row) {
+  const code = row.carrier_code || (String(row.provider_error || '').match(/Twilio (\d{5})/) || [])[1];
+  return CARRIER_CODES[code] || (code ? `The phone carrier refused it (code ${code}).` : null);
+}
+
 function textResult(row) {
   if (row.blocked_code) return { result: row.blocked_code === HELD ? 'held' : 'stopped', because: TEXT_STOPPED[row.blocked_code] || row.blocked_reason || null };
-  const code = row.carrier_code || (String(row.provider_error || '').match(/Twilio (\d{5})/) || [])[1];
-  if (['failed', 'undelivered'].includes(row.status) || row.provider_error) return { result: 'not delivered', because: CARRIER_CODES[code] || (code ? `The phone carrier refused it (code ${code}).` : null) };
+  if (['failed', 'undelivered'].includes(row.status) || row.provider_error) return { result: 'not delivered', because: carrierReason(row) };
   if (row.status === 'delivered') return { result: 'delivered' };
   if (['sent', 'queued', 'accepted'].includes(row.status) || row.sent_at) return { result: 'sent, delivery not confirmed' };
   return { result: row.status || 'unknown' };
