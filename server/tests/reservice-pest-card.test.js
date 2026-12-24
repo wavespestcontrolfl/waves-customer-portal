@@ -36,9 +36,25 @@ describe('a pest re-service gets the card of the pest it was booked for', () => 
     ['roaches with no species', { customer_request_pests: ['roaches'] }],
     ['a pest ruled out', { customer_request: 'She has not seen any German roaches' }],
     ['fire ants', { customer_request: 'Fire ants by the mailbox' }],
+    ['Pharaoh ants under a plain ants pick', { customer_request_pests: ['ants'], customer_request: "Pharaoh ants in the bathroom" }],
+    ["Pharaoh's ants, spelled another way", { customer_request_pests: ['ants'], notes: "Pharoah's ants" }],
+    ['fire ants under a plain ants pick', { customer_request_pests: ['ants'], customer_request: 'Fire ants by the mailbox' }],
+    ['ants and roaches picked', { customer_request_pests: ['ants', 'roaches'] }],
+    ['ants and something else picked', { customer_request_pests: ['ants', 'other'] }],
+    ['spiders and wasps', { customer_request: 'Spiders and wasps on the lanai' }],
+    ['German and American roaches', { notes: 'German roaches inside, palmetto bugs in the garage' }],
     ['a word that only contains a pest', { notes: 'Tenant wants plants left alone' }],
   ])('%s keeps the general card', (_name, extra) => {
     expect(cardOf(reservice(extra)).card).toBe('general_pest');
+  });
+
+  test.each([
+    ['roaches picked, German named', { customer_request_pests: ['roaches'], customer_request: 'German roaches in the kitchen' }, 'reservice_german_roach'],
+    ['something else picked, spiders named', { customer_request_pests: ['other'], customer_request: 'Spiders in the garage' }, 'reservice_spiders'],
+    ['another pest ruled out', { customer_request: 'Ants in the kitchen, no roaches' }, 'reservice_ants'],
+    ['an excluded ant ruled out', { customer_request: 'Not fire ants. Tiny ants on the counter' }, 'reservice_ants'],
+  ])('%s keeps the pest card', (_name, extra, card) => {
+    expect(cardOf(reservice(extra)).card).toBe(card);
   });
 
   test('a ruled-out pest does not hide the one that was reported', () => {

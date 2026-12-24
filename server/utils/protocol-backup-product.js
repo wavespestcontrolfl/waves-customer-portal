@@ -13,12 +13,23 @@ const cardBackups = (visit) => Object.values(visit?.lineMeta || {})
   .filter((meta) => meta?.backupFor)
   .map((meta) => ({ name: meta.catalogProductHints[0], backupFor: meta.backupFor }));
 
+// How much of the first choice's need the backup on hand stands in for, both mixed at their card's rate. Null when it cannot
+// be told (an uncounted backup, no rate, another unit).
+function backupCovers(first, backup) {
+  const rates = [first, backup].map((line) => Number(line.declaredRate?.lo));
+  if (onHand(backup.product) === null || !rates.every((rate) => rate > 0)) return null;
+  if (first.product.inventory_unit !== backup.product.inventory_unit) return null;
+  return onHand(backup.product) * (rates[0] / rates[1]);
+}
+
+// A visit short of its first choice is good to go when the backup covers the whole job: a reminder, never red.
+const coveredByBackup = (line, need) => line.backedUpTo != null && need <= line.backedUpTo;
+
 // The job card's lines ({ product, backupFor, selected, role }) with the product on hand planned and the other one "if needed".
 function planOnHand(lines) {
   for (const backup of lines.filter((line) => line.backupFor)) {
     const first = lines.find((line) => line.product.name === backup.backupFor);
-    // A backup on hand keeps the visit good to go: running short of the first choice is a reminder, never red.
-    if (first) first.backedUp = onHand(backup.product) > 0;
+    if (first) first.backedUpTo = backupCovers(first, backup);
     if (!backupTakesOver(first?.product, backup.product)) continue;
     if (first) Object.assign(first, { role: 'conditional', selected: false });
     Object.assign(backup, { role: 'base', selected: true });
@@ -26,4 +37,4 @@ function planOnHand(lines) {
   return lines;
 }
 
-module.exports = { backupTakesOver, cardBackups, planOnHand };
+module.exports = { backupTakesOver, cardBackups, coveredByBackup, planOnHand };

@@ -53,6 +53,13 @@ describe('the stock check', () => {
     expect(held(await readiness(4, 16))).toEqual([]);
   });
 
+  test('a Tekko count too small for the job does not hide a Gentrol shortage', async () => {
+    // 10.4 fl oz of Gentrol at 2.6 a gallon is a 4 gallon job: 8 fl oz of Tekko at 2 a gallon.
+    expect(held(await readiness(4, 0.01))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(4, 7.9))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(4, 8))).toEqual([]);
+  });
+
   test('with neither, or too little Gentrol and no Tekko, it does', async () => {
     expect(held(await readiness(0, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
     expect(held(await readiness(4, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);

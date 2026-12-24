@@ -67,7 +67,7 @@ const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
 const { fertilizerSafetyRules } = require('./lawn-fertilizer-safety');
 const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } = require('./area-addon-governed-rate');
-const { planOnHand } = require('../utils/protocol-backup-product');
+const { coveredByBackup, planOnHand } = require('../utils/protocol-backup-product');
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
 const { previewText } = require('../utils/visit-notes');
 const { isConsultation } = require('./truck-kit');
@@ -2117,7 +2117,7 @@ const stockItem = (line) => {
   const stock = stockForLine(line);
   const outlookLow = lowReason(line.outlook, stock.inventory?.onHand, stock.inventory?.unit);
   const lowAt = Number(outlookLow ? line.outlook.lowAt : line.product.low_stock_threshold);
-  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock, short: stock.short && !line.backedUp };
+  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock, short: stock.short && !coveredByBackup(line, stock.need) };
 };
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
