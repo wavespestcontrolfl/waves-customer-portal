@@ -125,6 +125,12 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect(await stations()).toEqual([]);
   });
 
+  test('a plan is refused when the home had a station since the sheet loaded, even a retired one', async () => {
+    await trx('termite_stations').insert({ customer_id: customerId, program: 'rodent', station_number: 1, geometry_image: JSON.stringify(spot(0.4)), is_active: false });
+    await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
+    expect(await stations()).toHaveLength(1);
+  });
+
   test('a plan is refused once the visit is changed to a service that never installs', async () => {
     const monitoring = await trx('services').where({ service_key: 'termite_monitoring' }).first('id', 'name');
     await trx('scheduled_services').where({ id: visitId }).update({ service_id: monitoring.id, service_type: monitoring.name });

@@ -39,7 +39,8 @@ const GIVE_UP_HOURS = 24;
 const OPEN_HOURS = [7, 20];
 
 const ONE_PER_VISIT = () => db.raw("(scheduled_service_id, program) WHERE status <> 'unused'");
-const settle = (id, patch) => db(TABLE).where({ id }).update({ ...patch, updated_at: db.fn.now() });
+// Judged as it writes: a plan a technician arranged or finished a moment ago is never written over.
+const settle = (id, patch) => db(TABLE).where({ id }).whereNot('status', 'recorded').whereRaw('reason IS DISTINCT FROM ?', [ARRANGED]).update({ ...patch, updated_at: db.fn.now() });
 
 // Rounded up to what the column holds, so many small calls never add up to more than the month shows.
 const centsOf = (usage, rates) => Math.ceil((llmCost.costUsd('gemini', usage, rates) || 0) * 100 * 1000 - 1e-6) / 1000;
@@ -164,7 +165,7 @@ async function raiseNotice(visit, program, { action, why, doneWhen }) {
 async function sendNotices() {
   await each(await db(TABLE).whereNotNull('notice').select('*'), async (row) => {
     const visit = await openVisits().where('ss.id', row.scheduled_service_id).first();
-    if (!visit || await raiseNotice(visit, row.program, row.notice)) await settle(row.id, { notice: null });
+    if (!visit || await raiseNotice(visit, row.program, row.notice)) await db(TABLE).where({ id: row.id }).update({ notice: null });
   });
 }
 
@@ -227,13 +228,15 @@ async function askAbout(visit, program, now) {
   if (stop) { await leftBlank(row, stop, { cost_cents: 0 }); return false; }
   const county = resolveRestrictionCounty({ zip: visit.zip, city: visit.service_address_city });
   let read;
+  let stands;
   try {
     read = !row.home ? null : await buildRead({ lat: Number(visit.home_lat), lng: Number(visit.home_lng), county });
     if (read) await saveStationPhoto(read.frame.photo, read.mapPhoto);
+    // The photo can take a while: nothing is paid for a visit that was called off, moved or fitted meanwhile.
+    stands = await installOf(row, now);
   } catch (err) { await tryLater(row, visit, now, err); return false; }
   if (!read) { await leftBlank(row, 'no_photo', { cost_cents: 0 }); return false; }
-  // The photo can take a while: nothing is paid for a visit that was called off, moved or fitted meanwhile.
-  if (!(await installOf(row, now))) { await settle(row.id, { status: 'unused', cost_cents: 0 }); return false; }
+  if (!stands) { await settle(row.id, { status: 'unused', cost_cents: 0 }); return false; }
   try {
     const batchName = await submitGeminiBatch(rates.model, read.request, { name: 'station-placement', key: row.id });
     await settle(row.id, { status: 'submitted', batch_name: batchName, photo: JSON.stringify(read.frame) });

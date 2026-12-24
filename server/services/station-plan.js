@@ -76,6 +76,8 @@ const samePins = (a, b) => a.map(placeOf).join('|') === b.map(placeOf).join('|')
  */
 async function planShown(trx, { visitId, program, shapes }) {
   if (!program || !(await canInstall(trx, visitId))) return null;
+  // Any station the home ever had, one retired since the sheet loaded too: this is not its install.
+  if (await trx('termite_stations as t').join('scheduled_services as ss', 'ss.customer_id', 't.customer_id').where({ 'ss.id': visitId, 't.program': program }).first('t.id')) return null;
   const plan = await planned(trx, visitId, program).forUpdate().first('id', 'spots', 'home');
   return plan && samePins(plan.spots, shapes) && plan.home === await bookedHome(trx, visitId) ? plan : null;
 }
