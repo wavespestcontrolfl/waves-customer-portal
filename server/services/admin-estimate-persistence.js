@@ -3344,9 +3344,17 @@ function leadEstimateReplaceable(row) {
     && !parseStoredEstimateData(row.estimate_data)?.move;
 }
 
+// Staff agreed to replace one named estimate. If the locked lead has another by now (a
+// colleague replaced it first), nothing is written: the linked-draft path below would
+// otherwise overwrite the colleague's new draft.
+function assertReplacingCurrentEstimate(lead, replaceEstimateId) {
+  if (!replaceEstimateId || String(lead.estimate_id) === String(replaceEstimateId)) return;
+  throw errorWithStatus("This lead's estimate changed since you were asked. Nothing was saved. Open the lead's current estimate before saving again.", 409);
+}
+
 async function replaceLeadEstimate(trx, existing, replaceEstimateId) {
   const replaceable = leadEstimateReplaceable(existing);
-  if (replaceable && replaceEstimateId && String(existing.id) === String(replaceEstimateId)) {
+  if (replaceable && replaceEstimateId) {
     await require('./estimate-archive').archiveEstimate(existing, { conn: trx });
     return;
   }
@@ -3503,6 +3511,7 @@ async function createOrReuseAdminEstimate({
         const customerStillLive = String(lead.customer_id || '') === leadCustomerId && await trx('customers').where({ id: leadCustomerId }).whereNull('deleted_at').first('id');
         if (!customerStillLive) throw errorWithStatus('This lead changed while saving; refresh and try again.', 409);
       }
+      assertReplacingCurrentEstimate(lead, replaceEstimateId);
       if (lead.estimate_id) {
         assertLeadDraftReuseAllowed({ savePolicy }, lead, clientDraftId);
         const existingEstimate = await firstForUpdate(trx('estimates').where({ id: lead.estimate_id }));

@@ -48,14 +48,14 @@ postgres('replacing a lead\'s estimate (live Postgres)', () => {
 
   afterEach(async () => { await trx?.rollback(); });
 
-  const save = (replaceEstimateId) => Persistence.createOrReuseAdminEstimate({
+  const save = (replaceEstimateId, fields = {}) => Persistence.createOrReuseAdminEstimate({
     database: trx,
     technicianId: techId,
     technician: { id: techId, name: 'Sample Admin' },
     replaceEstimateId,
     body: {
       leadId, address: '1 Sample Street, Bradenton, FL 34205', customerName: 'Pat Sample', customerPhone: '+19415550188',
-      estimateData: { inputs: {}, result: {} }, monthlyTotal: 60, annualTotal: 720, onetimeTotal: 0, waveguardTier: 'Bronze',
+      estimateData: { inputs: {}, result: {} }, monthlyTotal: 60, annualTotal: 720, onetimeTotal: 0, waveguardTier: 'Bronze', ...fields,
     },
   });
   const old = () => trx('estimates').where({ id: oldId }).first();
@@ -79,8 +79,16 @@ postgres('replacing a lead\'s estimate (live Postgres)', () => {
   test('changes nothing until staff name the estimate the lead has now', async () => {
     await expect(save(null)).rejects.toMatchObject({ code: 'LEAD_ESTIMATE_REPLACEABLE', metadata: { estimateId: oldId, status: 'viewed' } });
     await expectUntouched();
-    await expect(save(crypto.randomUUID())).rejects.toMatchObject({ code: 'LEAD_ESTIMATE_REPLACEABLE' });
+    await expect(save(crypto.randomUUID())).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('Nothing was saved') });
     await expectUntouched();
+  });
+
+  test('a second yes for the same old estimate never overwrites the first person\'s new draft', async () => {
+    const { estimate: first } = await save(oldId);
+    const before = await trx('estimates').where({ id: first.id }).first();
+    await expect(save(oldId, { monthlyTotal: 99, annualTotal: 1188 })).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('Nothing was saved') });
+    expect(await trx('estimates').where({ id: first.id }).first()).toEqual(before);
+    expect(await linked()).toBe(first.id);
   });
 
   test('never archives an estimate that holds the customer\'s deposit', async () => {
