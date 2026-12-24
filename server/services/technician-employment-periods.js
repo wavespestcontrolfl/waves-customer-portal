@@ -12,6 +12,8 @@
  */
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
+const { lockStaffIdentityWrites } = require('../utils/staff-identity');
+const { lockPayrollMutations } = require('./payroll-lock');
 
 class EmploymentPeriodError extends Error {
   constructor(message) {
@@ -276,9 +278,12 @@ async function syncEmploymentPeriods(trx, rawOpts) {
  * Loads employment periods and technician separation metadata for a batch of technician IDs.
  */
 // What syncEmploymentPeriods would record, from the function itself: it runs in a transaction that is always rolled back.
+// It takes the staff writers' locks in their order (payroll, then staff), so it cannot deadlock with a real save.
 async function previewEmploymentPeriods(conn, opts) {
   const trx = await conn.transaction();
   try {
+    await lockPayrollMutations(trx);
+    await lockStaffIdentityWrites(trx);
     const result = await syncEmploymentPeriods(trx, opts);
     return { ...result, latest: await latestPeriodOf(trx, opts.technicianId) };
   } finally {

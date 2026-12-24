@@ -44,6 +44,15 @@ suite('staff_login on real Postgres', () => {
   const today = () => require('../utils/datetime-et').etDateString(new Date());
   const periods = async (id) => (await db('technician_employment_periods').where({ technician_id: id }).orderBy('started_on')
     .select(db.raw("to_char(started_on, 'YYYY-MM-DD') as s"), db.raw("to_char(ended_on, 'YYYY-MM-DD') as e"))).map((r) => [r.s, r.e]);
+  // Until some request on this database is held up behind an open change.
+  const untilBlocked = async () => {
+    for (let i = 0; i < 100; i++) {
+      const { rows } = await db.raw("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+      if (rows.length) return;
+      await new Promise((done) => { setTimeout(done, 50); });
+    }
+    throw new Error('Nothing waited');
+  };
   const words = (card) => card.contract.effects.map((effect) => effect.label).join('\n');
 
   beforeAll(async () => {
@@ -164,15 +173,25 @@ suite('staff_login on real Postgres', () => {
     const other = await db.transaction();
     await other('technicians').where({ id: vi.id }).update({ role: 'admin' });
     const pressed = confirm(card);
-    // Wait until Confirm is held up behind that change.
-    for (let i = 0; i < 100; i++) {
-      const { rows } = await db.raw("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
-      if (rows.length) break;
-      await new Promise((done) => { setTimeout(done, 50); });
-    }
+    await untilBlocked();
     await other.commit();
     expect((await pressed).body.success).not.toBe(true);
     expect(await row(vi.id)).toMatchObject({ active: false, role: 'admin' });
+  });
+
+  test('preparing a card waits for a Staff page save instead of deadlocking with it', async () => {
+    const al = await person('Al', { hire_date: '2026-01-05' });
+    await db('technician_employment_periods').insert({ technician_id: al.id, started_on: '2026-01-05' });
+    const save = await db.transaction();
+    await require('../services/payroll-lock').lockPayrollMutations(save);
+    await require('../utils/staff-identity').lockStaffIdentityWrites(save);
+    const asked = ask({ action: 'turn_off', staff_id: al.id }, 'Turn off Al');
+    await untilBlocked();
+    // The card holds nothing the save needs, so the save goes through.
+    await save('technician_employment_periods').where({ technician_id: al.id }).update({ started_on: '2026-01-06' });
+    await save.commit();
+    expect(words((await asked).card)).toContain(`Records ${today()} as their last day of employment`);
+    expect(await periods(al.id)).toEqual([['2026-01-06', null]]);
   });
 
   test('the owner login, an owner address, your own login, a clocked-in person and a future hire are refused', async () => {
