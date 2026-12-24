@@ -48,7 +48,7 @@ const TIMELINE_LABELS = {
 // Catalog rate prefill for a selected product — the SHARED resolver
 // CompletionPanel uses (lib/product-rate-prefill.js), so the same visit and
 // product prefill the same rate on either completion path: verified per-1k
-// rate first, then the pest 4-oz perimeter house default, then a per-basis
+// rate first, then the pest house mix's amount or the label's rule for the band, then a per-basis
 // display default's LOW bound in its label-native unit ("0.1 g/spot"). The
 // recap path is server-gated to pest control, so the service line is fixed.
 // The value is only a STARTING point: the tech edits/confirms it before
@@ -60,7 +60,7 @@ function catalogRatePrefill(p, serviceType) {
   const rate = Number(resolved.rate);
   if (!Number.isFinite(rate) || rate <= 0 || !resolved.rateUnit) return null;
   // The label ceiling for the inline high-rate warning (codex P1 r18); none
-  // for the 4-oz house default (prefillRateCeiling).
+  // for the house mix's own amount (prefillRateCeiling).
   const max = prefillRateCeiling(resolved, p);
   return { rate: String(rate), unit: resolved.rateUnit, ...(max != null ? { max } : {}) };
 }
