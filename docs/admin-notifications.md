@@ -493,6 +493,13 @@ customer's message by this rule.
 - A read that fails raises nothing and closes nothing for its kind. The 3-day fall-off still applies, except to the billing
   bells, which stay until settled. Kill switch: `ATTENTION_BELLS=off`.
 
+### Technician cards: now, later, Undo (owner 2026-12-24)
+
+What needs the technician now always shows: Leave now, a customer's text, treat today approved, a stop still open, weather
+(`TechNoticeFeed.jsx` `NOW_TYPES`). The rest wait behind one "Later" line on Schedule. A card they close, or a text somebody
+answered, shows "Cleared" with Undo for 15 seconds (`useNoticeUndo.jsx`, `POST /api/tech/notifications/:id/restore`, own cards only).
+Undo stamps `payload.kept_at`: only an answer after that takes the text's card away again.
+
 ## 5. Who may act
 
 - **`claude`**: a Claude session may resolve it without asking. Owner-approved classes:
