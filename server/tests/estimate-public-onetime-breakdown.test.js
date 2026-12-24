@@ -4496,9 +4496,12 @@ describe('public estimate one-time breakdown', () => {
 
   test('invoice-mode accept keeps the same-day fee on its own line, with or without a discount on the work', () => {
     const items = [{ service: 'dead_rodent_removal', label: 'Dead Rodent Removal', price: 594 }, { service: 'dead_rodent_same_day_fee', label: 'Same-Day Service Fee', price: 75, sameDayDate: '2026-12-24' }];
-    const lines = (total) => buildEstimateInvoiceModeDraft({
+    const draft = (total) => buildEstimateInvoiceModeDraft({
       estimate: { id: 4, estimate_data: { result: { oneTime: { items } } } }, estData: {}, treatAsOneTime: true, effectiveOneTimeTotal: total, oneTimeList: items,
-    }).lineItems.map((li) => [li.description, li.unit_price]);
+    });
+    const lines = (total) => draft(total).lineItems.map((li) => [li.description, li.unit_price]);
+    // The title keys the tax rule: the fee follows the work.
+    expect([draft(669).title, draft(609.6).title]).toEqual(['Dead Rodent Removal — one-time service', 'Dead Rodent Removal — one-time service']);
     expect(lines(669)).toEqual([['Dead Rodent Removal', 594], ['Same-Day Service Fee', 75]]);
     expect(lines(609.6)).toEqual([['Dead Rodent Removal', 534.6], ['Same-Day Service Fee', 75]]);
   });
