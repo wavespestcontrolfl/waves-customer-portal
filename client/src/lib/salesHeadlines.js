@@ -1,14 +1,5 @@
-// Headlines for the consultation, newsletter and discount charts. How they work: chartHeadlines.js.
-import { MIN_BASE, dollars, soleLeader } from "./chartHeadlines";
-
-export function consultationHeadline({ booked, won, open, noShow, topReason }) {
-  const about = "Consultations, last 90 days";
-  if (booked >= MIN_BASE && noShow / booked >= 0.25) return { say: `${Math.round((noShow / booked) * 100)}% did not show up`, sub: `${about}, ${noShow} of ${booked} booked`, bad: true };
-  if (topReason && topReason.count >= 5 && topReason.count * 2 > topReason.total) {
-    return { say: `Most lost sales: ${topReason.label}`, sub: `${about}, ${topReason.count} of ${topReason.total} lost`, bad: true };
-  }
-  return { say: `${won} of ${booked} booked became customers`, sub: `${about}${open > 0 ? `, ${open} still open` : ""}` };
-}
+// Headlines for the newsletter and discount charts. How they work: chartHeadlines.js.
+import { dollars, soleLeader } from "./chartHeadlines";
 
 // Two that share the top are both named. More than two is no story.
 function tied(rows) {

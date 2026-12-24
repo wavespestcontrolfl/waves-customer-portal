@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { closeRateHeadline, consultationHeadline, discountsHeadline, leaderHeadline, newsletterHeadline } from "./salesHeadlines";
+import { closeRateHeadline, discountsHeadline, leaderHeadline, newsletterHeadline } from "./salesHeadlines";
 
 describe("sales headlines follow the numbers", () => {
-  it("puts a consultation problem before the result", () => {
-    const base = { booked: 42, won: 19, open: 8, noShow: 7, topReason: { label: "Price", count: 4, total: 8 } };
-    expect(consultationHeadline(base)).toEqual({ say: "19 of 42 booked became customers", sub: "Consultations, last 90 days, 8 still open" });
-    expect(consultationHeadline({ ...base, noShow: 14 })).toEqual({ say: "33% did not show up", sub: "Consultations, last 90 days, 14 of 42 booked", bad: true });
-    expect(consultationHeadline({ ...base, topReason: { label: "Price", count: 6, total: 8 } })).toEqual({ say: "Most lost sales: Price", sub: "Consultations, last 90 days, 6 of 8 lost", bad: true });
-    expect(consultationHeadline({ ...base, booked: 8, noShow: 4, won: 2, open: 0 })).toEqual({ say: "2 of 8 booked became customers", sub: "Consultations, last 90 days" });
-  });
-
   it("names a leader only when one is clear, and a close rate only from enough visits", () => {
     const rate = (label, amount, showed) => ({ label, amount, showed });
     expect(leaderHeadline([{ label: "Price", amount: 5 }, { label: "DIY", amount: 1 }], "Lost by reason").say).toBe("Price leads");

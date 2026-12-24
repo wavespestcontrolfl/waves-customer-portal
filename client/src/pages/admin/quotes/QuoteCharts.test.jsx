@@ -81,6 +81,7 @@ describe("leadSlides", () => {
     expect(slides.Lost).toMatchObject({ say: "Top reason: No response", sub: "10 lost leads by reason, this year" });
     expect(slides.Lost.rows.map((r) => [r.label, r.value])).toEqual([["No response", "6 (60%)"], ["Price too high", "3 (30%)"], ["No reason given", "1 (10%)"]]);
     expect(byName(leadSlides({ lost: { value: { reasons: [{ reason: null, count: 4 }] } } })).Lost.say).toBe("Most have no reason given");
+    expect(byName(leadSlides({ lost: { value: { reasons: [{ reason: "moved_away", count: 1 }] } } })).Lost.rows[0].label).toBe("moved away");
   });
 
   it("sets the wizard beside the request form, and never lets a few people win", () => {
