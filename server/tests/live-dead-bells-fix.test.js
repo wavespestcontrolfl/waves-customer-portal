@@ -140,11 +140,11 @@ describe('live $0 dead bells fixed (Rule 19 audit)', () => {
       const isolatedPolicy = require('../services/notification-bell-policy');
       isolatedVerdicts.push(await verifyOwnerBellDelivery(isolatedPolicy, 'lead', {
         bell: true,
-        dedupeKey: 'ads-route-fill:cpa-guard:c-1:2026-12',
+        dedupeKey: 'ads-spend:2026-12',
       }));
       isolatedVerdicts.push(await verifyOwnerBellDelivery(isolatedPolicy, 'lead', {
         bell: true,
-        dedupeKey: 'ads-route-fill:monthly-cap:2026-12',
+        dedupeKey: 'ads-portfolio:spend-80:2026-12',
       }));
     });
     expect(isolatedVerdicts).toEqual([

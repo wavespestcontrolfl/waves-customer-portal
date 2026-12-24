@@ -11748,6 +11748,7 @@ Spoken alerts in the glasses (owner 2026-12-21, `server/services/spoken-alert-pu
 Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown-alerts.js`): not a public route, listed because its router also serves the public VAPID key.
 - Staff-only `POST /api/admin/push/handled-alerts` (staff sign-in, technician or admin). Body `{ keys }`: the `alertKey` ids a Waves Admin iPhone still shows, 500 at most. Answers `{ handled }`: those of the signed-in person's own phones whose alert is read, done, dismissed or out of the feed. Unknown keys and another person's keys are left out, with no error.
 - `POST /api/admin/push/native-subscribe` also takes the optional `clearsAlerts: true` (Waves Admin 1.13 and later).
+- Staff-only `GET` and `PUT /api/admin/push/alert-settings` (staff sign-in, technician or admin) replace `GET` and `PUT /api/admin/push/preferences`; only the alert settings page called those. GET answers `{ lanes }` for the signed-in person. PUT takes `{ id, level }`, one pick, and refuses an alert or level this login may not set. A page left open across the deploy shows its load error until it is refreshed.
 
 **Intelligence Bar refund card (`GATE_IB_REFUND_PAYMENT`, owner 2026-12-24): no public route changes.** `POST /api/admin/customers/:id/refund` keeps its guard, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
 
