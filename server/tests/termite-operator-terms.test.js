@@ -261,6 +261,11 @@ describe('finding quarterly pest at the quoted home', () => {
   });
 });
 
+test('the count of homes takes one home once, however its address was typed', () => {
+  const homes = ['12 Example Way, Bradenton, FL 34211', '12 example way,  Bradenton, FL', '12 Example Way, Bradenton, FL 34211, USA', '12 Example Way, Venice, FL 34285', '', null];
+  expect(Terms.distinctHomes(homes.map((address) => ({ address })))).toBe(4);
+});
+
 describe('the pest schedule on the customer page', () => {
   const offered = async (frequency, terms) => {
     const saved = savedQuote(20, terms, { pest: { ...PEST.pest, frequency } });

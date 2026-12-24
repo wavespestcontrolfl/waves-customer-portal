@@ -2076,16 +2076,16 @@ function operatorFirstVisitDiscountForEditSource(estData, techRole) {
   return { amount: fvd.amount, label: fvd.label, internalReason: fvd.internalReason || '' };
 }
 
-const { operatorTermiteTermsReplay } = require('../services/pricing-engine/termite-operator-terms');
+const { operatorTermiteTermsReplay, distinctHomes } = require('../services/pricing-engine/termite-operator-terms');
 // Homes that took a free termite station setup, one per property, for the count staff see beside the choice
 // (owner 2026-12-24: he reviews after the first five).
 router.get('/termite-terms-accepted-count', async (req, res, next) => {
   try {
-    const row = await db('estimates')
+    const rows = await db('estimates')
       .where({ status: 'accepted' })
       .whereRaw("estimate_data #> '{result,results,tmBait,termiteTermsApplied}' IS NOT NULL")
-      .first(db.raw('COUNT(DISTINCT COALESCE(property_id::text, LOWER(TRIM(address)), id::text))::int AS homes'));
-    res.json({ homes: Number(row?.homes) || 0 });
+      .select('address');
+    res.json({ homes: distinctHomes(rows) });
   } catch (err) { next(err); }
 });
 

@@ -118,6 +118,17 @@ async function assertQuarterlyPestAtHome(trx, estimate, estimateData, message) {
   }
 }
 
+// One home per address however it was typed; an address that cannot be read counts as its own home.
+function distinctHomes(rows) {
+  const { normalizedEstimateStreet, sameScopeKey } = require('../estimate-property-linkage');
+  const homes = [];
+  for (const { address } of rows) {
+    const key = normalizedEstimateStreet(address);
+    if (!key || !homes.some((home) => sameScopeKey(home, key))) homes.push(key);
+  }
+  return homes.length;
+}
+
 // Save time: only an admin sets or clears the terms; any other save keeps the row's. Runs after the save has read
 // Settings: the floors kept on the row must be today's, so a met price is not saved when they could not be read.
 function sanitizeClientOperatorTermiteTerms(trustedEstimateData, { storedEstimateData, allowed, liveConfigVerified } = {}) {
@@ -149,5 +160,6 @@ module.exports = {
   stampQuarterlyPestAtHome,
   quarterlyPestAtHomeLapsed,
   assertQuarterlyPestAtHome,
+  distinctHomes,
   sanitizeClientOperatorTermiteTerms,
 };
