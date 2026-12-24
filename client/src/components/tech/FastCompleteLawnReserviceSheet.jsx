@@ -48,6 +48,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { rowsShowSpray } from '../../lib/spray-evidence';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
@@ -588,7 +589,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
 
 function SheetBody({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, voiceFillEnabled, onWrapChecking }) {
   const noteOutcome = useDictationOutcome('visit_note', { key: service?.id, submitted: submission.done, staged: submission.staged });
-  if (submission.done) return <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)} />;
+  if (submission.done) return <SavedView collects={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)} />;
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
   if (submission.restored) return <RecoveredCompletion submission={submission} />;
   const refusal = refusalWithoutContext(submission, ctx);
@@ -676,7 +677,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   // (owner 2026-10-10); this sheet posted no `reviewTiming` before, and its pay link follows the usual
   // will-invoice rule (a free callback does not invoice, so it shows none).
   const wrapUp = useWrapUp({
-    gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), omitAutoTiming: true, reviewMarker: true, spotFlagEnabled: false, onChecking: onWrapChecking,
+    gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), omitAutoTiming: true, reviewMarker: true, spotFlagEnabled: false, onChecking: onWrapChecking,
   });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;

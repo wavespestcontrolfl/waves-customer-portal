@@ -1206,10 +1206,20 @@ function applyUnrestrictedWateringDetails(content) {
   return { ...content, sections };
 }
 
+// The quick check rides a recurring pest visit, so a quote with no pest plan on it drops those words.
+const PEST_VISIT_CHECK_RE = / \((?:\+|plus) quick visual checks during bundled pest visits\)/g;
+function estimateHasPestPlan({ estimate_data: raw } = {}) {
+  const quoted = require('./estimate-result-container').storedEstimateContainer(raw) || (typeof raw === 'string' ? JSON.parse(raw) : raw);
+  return [quoted.recurring?.services, quoted.lineItems]
+    .some((rows) => Array.isArray(rows) && rows.some((row) => row?.service === 'pest_control'));
+}
+
 function resolveTermiteAnnualMonitoringCopy(serviceKey, copy, estimate) {
   const { annualMonitoring, ...standardCopy } = copy;
   if (serviceKey === 'termite_bait' && annualMonitoring && estimateTermitePlan(estimate) === 'annual_monitoring') {
-    return { ...standardCopy, ...annualMonitoring };
+    const planCopy = estimateHasPestPlan(estimate) ? annualMonitoring
+      : JSON.parse(JSON.stringify(annualMonitoring).replace(PEST_VISIT_CHECK_RE, ''));
+    return { ...standardCopy, ...planCopy };
   }
   return standardCopy;
 }

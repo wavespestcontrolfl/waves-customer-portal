@@ -2,10 +2,11 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import ActionSlider from './ActionSlider';
+import GlassesHouseNotes from './GlassesHouseNotes';
 import { lazyPanel } from '../LazyPanel';
 import { Glasses, MapPin, ShieldAlert, Video, Camera, Volume2, Briefcase } from 'lucide-react';
 import {
-  checkGlassesCapability, clearGlassesLastSeen, getGlassesStatus,
+  allowGlassesNotes, checkGlassesCapability, clearGlassesLastSeen, getGlassesStatus,
   pairGlasses, pressSavesPhotoSync, setGlassesInCase, speakOnGlasses, startGlassesClip, stopGlassesClip, subscribeGlassesEvents,
 } from '../../native/wavesAdminGlasses';
 import { useCurrentGlassesVisit, useStopPhotoUploads } from '../../hooks/useGlassesStopPhotos';
@@ -32,6 +33,12 @@ function applyActionResultToStatus(prev, label, res) {
   if (res.connected !== undefined || res.inTruckCase !== undefined) Object.assign(next, res);
   return next;
 }
+
+// What a press of the glasses' button came to. A note that was taken shows on its own card.
+const PRESS_NOTICES = {
+  stopPhoto: (ev) => (ev.status === 'ok' ? { severity: 'info', text: 'Photo saved.' } : { severity: 'warn', text: ev.message || 'No photo was saved.' }),
+  houseNote: (ev) => (ev.status === 'ok' ? null : { severity: 'warn', text: ev.message || 'No note was taken.' }),
+};
 
 function useGlassesController({ forceVisible, initialStatus, onCaptureReady }) {
   const [available, setAvailable] = useState(Boolean(forceVisible));
@@ -69,7 +76,7 @@ function useGlassesController({ forceVisible, initialStatus, onCaptureReady }) {
       if (!alive) return;
       if (ev.event === 'deviceState') setStatus((prev) => ({ ...(prev || {}), ...ev }));
       if (ev.event === 'healthAlert') setNotice({ severity: ev.severity || 'warn', text: ev.body || ev.title });
-      if (ev.event === 'stopPhoto') setNotice(ev.status === 'ok' ? { severity: 'info', text: 'Photo saved.' } : { severity: 'warn', text: ev.message || 'No photo was saved.' });
+      if (PRESS_NOTICES[ev.event]) setNotice(PRESS_NOTICES[ev.event](ev));
       if (ev.event === 'clipFinished') {
         setBusy('');
         setStatus((prev) => ({ ...(prev || {}), recordingClip: false }));
@@ -163,6 +170,23 @@ function TruckCaseRow({ status, busy, onToggle }) {
   );
 }
 
+// App 1.14 and later. Meta asks for the glasses' microphone once, in its own app.
+function VoiceRows({ status, busy, onAllowNotes }) {
+  return (
+    <>
+      {status?.voiceName && (
+        <p className="mt-2 text-12 text-zinc-600">To hear the last alert in full: press the glasses’ button twice. Voice: {status.voiceName}.</p>
+      )}
+      {status?.noteMicrophone && status.noteMicrophone !== 'granted' && (
+        <Button density="comfortable" variant="primary" disabled={Boolean(busy)} onClick={onAllowNotes} className="mt-2 w-full">Allow notes by voice</Button>
+      )}
+      {status?.noteMicrophone === 'granted' && (
+        <p className="mt-2 text-12 text-zinc-600">To add to the home’s note during a visit: hold the glasses’ button, let go, wait for “Go ahead”, then say: “Note, the dog is in the back yard.”</p>
+      )}
+    </>
+  );
+}
+
 function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOpenPhotos, canCapture, waitingPhotos, runAction }) {
   const isRecording = Boolean(status?.recordingClip);
   const noticeClass = notice && (notice.severity === 'critical' || notice.severity === 'warn')
@@ -213,6 +237,7 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOp
       <p className="mt-2 text-12 text-zinc-600">{pressSavesPhotoSync()
         ? 'To save a photo: start the visit, lock the phone, then press the glasses’ button once. The photo goes to that visit.'
         : 'To save a photo: open the visit, tap Photos, then Glasses.'}</p>
+      <VoiceRows status={status} busy={busy} onAllowNotes={() => runAction('Allow notes', allowGlassesNotes)} />
       {waitingPhotos > 0 && (
         <p role="status" className="mt-2 text-12 text-zinc-900">
           Glasses photos still on this phone: {waitingPhotos}. To see them, open the visit and tap Photos.
@@ -272,6 +297,7 @@ export default function GlassesStatusPill({
         />
       )}
     </div>
+    <GlassesHouseNotes available={available && !forceVisible} />
     {photoWindow && <Suspense fallback={null}><GlassesPurposePhotos {...photoWindow} onClose={() => setPhotoWindow(null)} /></Suspense>}
   </>;
 }

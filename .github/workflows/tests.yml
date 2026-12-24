@@ -647,12 +647,15 @@ jobs:
             tests/intelligence-bar-multi-card-db.test.js \
             tests/intelligence-bar-payouts-postgres.test.js \
             tests/intelligence-bar-en-route-postgres.test.js \
+            tests/intelligence-bar-split-visit-postgres.test.js \
+            tests/intelligence-bar-complete-visit-postgres.test.js \
             tests/intelligence-bar-property-access-postgres.test.js \
             tests/invoice-settlement-lock-order-postgres.test.js \
             tests/lawn-copy-v6.db.test.js \
             tests/lawn-notification-deferred.db.test.js \
             tests/lawn-report-write-gate-watering-postgres.test.js \
             tests/lawn-visit-memory-postgres.test.js \
+            tests/message-trail-postgres.test.js \
             tests/newsletter-bounce-mailbox-postgres.test.js \
             tests/newsletter-merge-deliveries-postgres.test.js \
             tests/pest-recap-common-products-postgres.test.js \

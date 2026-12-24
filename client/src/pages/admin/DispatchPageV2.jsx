@@ -55,6 +55,7 @@ import { Link, useNavigate, useOutletContext, useSearchParams } from "react-rout
 import {
   DispatchOfflineBanner,
   blockOfflineEnRoute,
+  sendEnRoute,
   fetchScheduleWithOfflineFallback,
   resolveDispatchStaff,
   stopStepsOf,
@@ -65,6 +66,7 @@ import { ScheduleStatusBar } from "../../components/schedule/ScheduleStatusTicke
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
+import useVisitLink from "../../components/schedule/useVisitLink";
 import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
@@ -100,7 +102,7 @@ import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBa
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
 import DispatchStagedHoldStrip, {
-  confirmEnRouteWithOpenOnSiteStop,
+  confirmEnRoute,
   shouldMarkCompletionStatusDone,
   useCompleteServiceDeepLink,
   useScheduleHolds,
@@ -159,7 +161,7 @@ const ProtocolPanel = lazyPanel(
 );
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
 const BaseMobileAppointmentDetailSheet = lazyPanel(
-  () => import("../../components/schedule/MobileAppointmentDetailSheet"),
+  () => import("../../components/schedule/ScheduleVisitSheet"),
   { dialog: "Appointment details" },
 );
 const MobileCheckoutSheet = lazyPanel(
@@ -1234,29 +1236,14 @@ export default function DispatchPageV2({
   const hasScheduleError = Boolean(error);
   // Auto-Dispatch audit links open the existing appointment detail sheet.
   // Inspecting a move must never enter the completion or new-booking flows.
-  useEffect(() => {
-    const id = scheduleParams.get("appointment");
-    if (!id) return;
-    const rawDate = scheduleParams.get("date");
-    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : null;
-    if (targetDate && (date !== targetDate || viewMode !== "day")) {
-      setViewMode("day");
-      setDate(targetDate);
-      return;
-    }
-    if (loading || !data || (targetDate && data.date && data.date !== targetDate)) return;
-    const next = new URLSearchParams(scheduleParams);
-    next.delete("appointment");
-    next.delete("moveVisit");
-    setSearchParams(next, { replace: true });
-    const visit = (data.services || []).find((service) => String(service.id) === id);
-    if (canOpenMoveLink(visit, {
-      moveId: scheduleParams.get("moveVisit"), targetDate, dataDate: data.date, isAdminRole,
+  const { arrival, closeArrival, missingVisit } = useVisitLink({
+    params: scheduleParams, setParams: setSearchParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay: fetchSchedule, selected: ibSelectedService,
+    onOpen: (visit, link) => (canOpenMoveLink(visit, {
+      moveId: link.get("moveVisit"), targetDate: link.get("date"), dataDate: data.date, isAdminRole,
       offlineSnapshotAt, hasScheduleError, online: navigator.onLine,
-    })) setRescheduleService(visit);
-    else if (visit) setDetailService(visit);
-    else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
-  }, [scheduleParams, setSearchParams, loading, data, date, viewMode, isAdminRole, hasScheduleError, offlineSnapshotAt]);
+    }) ? setRescheduleService : setDetailService)(visit),
+    onGone: () => setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule.")),
+  });
 
   useEffect(() => {
     const link = parseBookingLinkQuery(scheduleParams);
@@ -1530,12 +1517,9 @@ export default function DispatchPageV2({
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return false;
-      if (!(await confirmEnRouteWithOpenOnSiteStop(holds.day, service, confirm))) return false;
+      if (!(await confirmEnRoute(holds.day, service, confirm))) return false;
       try {
-        await adminFetch(`/admin/schedule/${service.id}/status`, {
-          method: "PUT",
-          body: JSON.stringify({ status: "en_route" }), keepalive: true, // Go leaves for Maps while this saves.
-        });
+        await sendEnRoute(service, String(dispatchStaffRef.current.staffId || ""), refreshScheduleSilently);
         handleStatusChange(service.id, "en_route");
         return true;
       } catch (e) {
@@ -1543,7 +1527,7 @@ export default function DispatchPageV2({
         return false;
       }
     },
-    [holds.day, handleStatusChange, confirm],
+    [holds.day, handleStatusChange, confirm, refreshScheduleSilently],
   );
 
   // Post-response completion bookkeeping across POST and staged/fast sheets.
@@ -1850,9 +1834,9 @@ export default function DispatchPageV2({
 
       {!isMobile && totals}
       <DispatchStagedHoldStrip {...holds.strip} />
-      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} /><BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />
+      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
-        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
+        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop} showMoreExtra={<BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />}
         {...stopStepsOf({ data: holds.day, markEnRoute: handleEnRoute })}
         onProtocol={setProtocolService} onOpenDetails={setDetailService} owesCompletion={completionResumeMarked}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService}>
@@ -2571,9 +2555,10 @@ export default function DispatchPageV2({
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
         />
       )}
+      {missingVisit}
       {detailService && (
         <MobileAppointmentDetailSheet
-          service={detailService}
+          service={detailService} arrival={arrival} onArrivalClosed={closeArrival} dayServices={safeData.services} offlineSnapshotAt={offlineSnapshotAt} onEnRoute={handleEnRoute}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}

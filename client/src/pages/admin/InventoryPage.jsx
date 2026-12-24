@@ -29,6 +29,7 @@ import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
+import MissedStockTab from "./InventoryMissedStock";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
@@ -50,7 +51,7 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
-import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
+import PhotoEditor from "../../components/admin/PhotoEditor";
 import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
@@ -137,7 +138,7 @@ const TAB_GROUPS = [
     key: "planning",
     label: "Planning",
     Icon: ShoppingCart,
-    tabs: ["forecast", "limits", "unit-review"],
+    tabs: ["forecast", "missed-stock", "limits", "unit-review"],
   },
   {
     key: "content",
@@ -181,6 +182,10 @@ const LEAF_META = {
     label: "Limits",
     heading: "Reorder Limits",
     Icon: ShoppingCart,
+  },
+  "missed-stock": {
+    label: "Missed",
+    Icon: ClipboardList,
   },
   "unit-review": {
     label: "Units",
@@ -235,6 +240,8 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   // Unit review exists to fix inventory units (POST .../unit-review/:id/fix is
   // admin-only): a technician tab that could only ever 403 on its one action.
   "unit-review",
+  // Names customers (GET /missed-stock is requireAdmin).
+  "missed-stock",
   // Suggested reorder limits: the read and the save (PUT /:id) are owner-only.
   "limits",
 ]);
@@ -273,6 +280,7 @@ const PLAIN_TABS = {
   "price-match": PriceMatchPage,
   approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
+  "missed-stock": MissedStockTab,
   "unit-review": UnitReviewTab,
 };
 // The tab this role may open; anything else opens Products.
@@ -2424,153 +2432,112 @@ function ServiceLineChoices({ name, wholeLabel, lines, onChange }) {
   );
 }
 
-// Auto-reorder + per-visit consumable authoring for one product: its own
-// form state and save path (PUT /admin/inventory/:id).
-function AutoReorderEditor({
-  product,
-  vendors,
-  showToast,
-  onInventoryChanged,
-}) {
-  const navigate = useNavigate();
-  const [autoForm, setAutoForm] = useState({
+const amountOrNull = (value) => (value === "" ? null : Number(value));
+// The product's settings as PUT /admin/inventory/:id takes them. A null line list
+// is the whole-list choice: "All" for Used on, "Not tagged" for the tech lists.
+function settingsPayload(form) {
+  return {
+    autoReorderEnabled: form.autoReorderEnabled,
+    autoReorderVendorId: form.autoReorderVendorId || null,
+    reorderQuantity: amountOrNull(form.reorderQuantity),
+    perCompletionUsage: amountOrNull(form.perCompletionUsage),
+    perCompletionServiceLines: form.perCompletionServiceLines,
+    serviceLines: form.serviceLines,
+    bidList: form.bidList,
+  };
+}
+function productSettings(product) {
+  const linesOf = (lines) => (Array.isArray(lines) ? lines : null);
+  return {
     autoReorderEnabled: !!product.autoReorderEnabled,
     autoReorderVendorId: product.autoReorderVendorId || "",
     reorderQuantity: product.reorderQuantity ?? "",
     perCompletionUsage: product.perCompletionUsage ?? "",
-    // null = every service line; array = only those lines consume this item
-    perCompletionServiceLines: Array.isArray(product.perCompletionServiceLines)
-      ? product.perCompletionServiceLines
-      : null,
-  });
-  const [autoSaving, setAutoSaving] = useState(false);
-  const saveAutoReorder = async () => {
-    setAutoSaving(true);
+    perCompletionServiceLines: linesOf(product.perCompletionServiceLines),
+    serviceLines: linesOf(product.serviceLines),
+    bidList: product.bidList === true,
+  };
+}
+function changedSettings(form, saved) {
+  const before = settingsPayload(saved);
+  return Object.fromEntries(Object.entries(settingsPayload(form))
+    .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
+}
+
+// Reordering, per-visit supplies, the tech lists and the bid kit list share one
+// Save, which sends only what was changed here.
+function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged }) {
+  const [form, setForm] = useState(() => productSettings(product));
+  const [saved, setSaved] = useState(form);
+  const [saving, setSaving] = useState(false);
+  const changes = changedSettings(form, saved);
+  const change = (fields) => setForm((f) => ({ ...f, ...fields }));
+  const saveProductSettings = async () => {
+    setSaving(true);
     try {
-      await adminFetch(`/admin/inventory/${product.id}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          autoReorderEnabled: !!autoForm.autoReorderEnabled,
-          autoReorderVendorId: autoForm.autoReorderVendorId || null,
-          reorderQuantity:
-            autoForm.reorderQuantity === ""
-              ? null
-              : Number(autoForm.reorderQuantity),
-          perCompletionUsage:
-            autoForm.perCompletionUsage === ""
-              ? null
-              : Number(autoForm.perCompletionUsage),
-          perCompletionServiceLines: autoForm.perCompletionServiceLines,
-        }),
-      });
-      showToast?.("Auto-reorder settings saved");
+      await adminFetch(`/admin/inventory/${product.id}`, { method: "PUT", body: JSON.stringify(changes) });
+      setSaved(form);
+      // The daily rebuild leaves a changed bid kit list unsigned, so the owner signs it off again.
+      showToast?.("bidList" in changes ? "Saved. Sign off the bid kit product list again." : "Saved");
       onInventoryChanged?.();
     } catch (e) {
       showToast?.(`Failed: ${e.message}`);
     } finally {
-      setAutoSaving(false);
+      setSaving(false);
     }
   };
   const unit = product.inventoryUnit ? ` (${unitText(product.inventoryUnit)})` : "";
-  const picked = vendors.find((v) => String(v.id) === String(autoForm.autoReorderVendorId));
+  return (
+    <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+      <AutoReorderFields product={product} vendors={vendors} unit={unit} form={form} change={change} />
+      <DetailSection title="Left at every visit">
+        <Field label={`Used per visit${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.perCompletionUsage} onChange={(e) => change({ perCompletionUsage: e.target.value })} />
+        </Field>
+        {Number(form.perCompletionUsage) > 0 && (
+          <>
+            <div className="ui-label">Used on</div>
+            <ServiceLineChoices name="Used on" wholeLabel="All" lines={form.perCompletionServiceLines} onChange={(lines) => change({ perCompletionServiceLines: lines })} />
+          </>
+        )}
+      </DetailSection>
+      {/* products_catalog.service_lines: the tech lawn sheet lists lawn-tagged products; "Not tagged" goes by the category. */}
+      <DetailSection title="Show techs this product for">
+        <ServiceLineChoices name="Show techs this product for" wholeLabel="Not tagged" lines={form.serviceLines} onChange={(lines) => change({ serviceLines: lines })} />
+      </DetailSection>
+      {/* products_catalog.bid_list: a product proposed in bids but not applied on a customer visit in the last 12 months. */}
+      <DetailSection title="Bid kit product list">
+        <Checkbox label="Show on the Bid kit product list (bid work)" checked={form.bidList} onChange={(e) => change({ bidList: e.target.checked })} />
+      </DetailSection>
+      <Button onClick={saveProductSettings} disabled={saving || Object.keys(changes).length === 0} variant="primary" className="mb-4 w-full">{saving ? "Saving…" : "Save"}</Button>
+    </fieldset>
+  );
+}
+function AutoReorderFields({ product, vendors, unit, form, change }) {
+  const navigate = useNavigate();
+  const picked = vendors.find((v) => String(v.id) === String(form.autoReorderVendorId));
   const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
-  const set = (field) => (e) => setAutoForm((f) => ({ ...f, [field]: e.target.value }));
+  // Turning reorder on with no vendor picked starts on the best-price vendor still in use.
+  const toggle = (e) => {
+    const best = product.vendorPricing.find((vp) => vp.isBest && vendors.some((v) => v.active && v.id === vp.vendorId));
+    change(e.target.checked
+      ? { autoReorderEnabled: true, autoReorderVendorId: form.autoReorderVendorId || best?.vendorId || "" }
+      : { autoReorderEnabled: false, autoReorderVendorId: product.autoReorderVendorId || "", reorderQuantity: product.reorderQuantity ?? "" });
+  };
   return (
     <DetailSection title="Auto-reorder">
-      <Checkbox
-        label="Reorder when low"
-        checked={!!autoForm.autoReorderEnabled}
-        onChange={(e) => setAutoForm((f) => ({ ...f, autoReorderEnabled: e.target.checked }))}
-      />
-      <div className="grid grid-cols-2 gap-2">
-        <VendorSelect label="Reorder from" vendors={vendors} value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
-          <option value="">No vendor</option>
-        </VendorSelect>
-        <Field label={`Reorder amount${unit}`}>
-          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.reorderQuantity} onChange={set("reorderQuantity")} />
-        </Field>
-        <Field label={`Used per visit${unit}`}>
-          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.perCompletionUsage} onChange={set("perCompletionUsage")} />
-        </Field>
-      </div>
-      <div className="ui-label">Used on</div>
-      <ServiceLineChoices
-        name="Used on"
-        wholeLabel="All"
-        lines={autoForm.perCompletionServiceLines}
-        onChange={(lines) => setAutoForm((f) => ({ ...f, perCompletionServiceLines: lines }))}
-      />
-      {/* Two buttons split the width (owner 2026-12-20); a lone Save fills it. */}
-      <div className={isStickerMule ? "grid grid-cols-2 gap-2 md:flex" : undefined}>
-        {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
-        <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">{autoSaving ? "Saving…" : "Save auto-reorder"}</Button>
-      </div>
-    </DetailSection>
-  );
-}
-// Which service lines apply this product (products_catalog.service_lines).
-// The tech lawn sheet lists lawn-tagged products only; "Not tagged" leaves
-// the sheets to go by the category. Saved on its own, like Auto-reorder.
-function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
-  const [lines, setLines] = useState(
-    Array.isArray(product.serviceLines) ? product.serviceLines : null,
-  );
-  const [saving, setSaving] = useState(false);
-  const saveServiceLines = async () => {
-    setSaving(true);
-    try {
-      await adminFetch(`/admin/inventory/${product.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ serviceLines: lines }),
-      });
-      showToast?.("Service lines saved");
-      onInventoryChanged?.();
-    } catch (e) {
-      showToast?.(`Failed: ${e.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <DetailSection title="Service lines">
-      <ServiceLineChoices name="Service lines" wholeLabel="Not tagged" lines={lines} onChange={setLines} />
-      <Button onClick={saveServiceLines} disabled={saving} variant="primary" className="w-full md:w-auto">
-        {saving ? "Saving…" : "Save service lines"}
-      </Button>
-    </DetailSection>
-  );
-}
-// Whether the Bid kit product list prints this product under "Products proposed for bid work" (products_catalog.bid_list), for a
-// product the company proposes in bids but has not applied on a customer visit in the last 12 months. Saved on its own PUT,
-// like Service lines. The daily rebuild leaves the new list unsigned, so the owner signs it off again after a change.
-function BidListEditor({ product, showToast, onInventoryChanged }) {
-  const [onList, setOnList] = useState(product.bidList === true);
-  const [saving, setSaving] = useState(false);
-  const saveBidList = async () => {
-    setSaving(true);
-    try {
-      await adminFetch(`/admin/inventory/${product.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ bidList: onList }),
-      });
-      showToast?.("Saved. Sign off the bid kit product list again.");
-      onInventoryChanged?.();
-    } catch (e) {
-      showToast?.(`Failed: ${e.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <DetailSection title="Bid kit product list">
-      <Checkbox
-        label="Show on the Bid kit product list (bid work)"
-        checked={onList}
-        onChange={(e) => setOnList(e.target.checked)}
-      />
-      <Button onClick={saveBidList} disabled={saving} variant="primary" className="w-full md:w-auto">
-        {saving ? "Saving…" : "Save bid list"}
-      </Button>
+      <Checkbox label="Reorder when low" checked={form.autoReorderEnabled} onChange={toggle} />
+      {form.autoReorderEnabled && (
+        <>
+          <VendorSelect label="Reorder from" vendors={vendors} value={form.autoReorderVendorId} onChange={(e) => change({ autoReorderVendorId: e.target.value })}>
+            <option value="">No vendor</option>
+          </VendorSelect>
+          <Field label={`Reorder amount${unit}`}>
+            <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.reorderQuantity} onChange={(e) => change({ reorderQuantity: e.target.value })} />
+          </Field>
+          {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
+        </>
+      )}
     </DetailSection>
   );
 }
@@ -2598,7 +2565,7 @@ function AddPriceForm({ vendors, onSave }) {
   const save = async () => {
     setSaving(true);
     // A refused price stays in the form, to be fixed and sent again.
-    if (await onSave(vendorId || choices[0]?.id, price, qty)) {
+    if (await onSave(vendorId, price, qty)) {
       setPrice("");
       setQty("");
     }
@@ -2606,14 +2573,16 @@ function AddPriceForm({ vendors, onSave }) {
   };
   return (
     <div className="grid grid-cols-2 gap-2">
-      <VendorSelect label="Vendor" vendors={choices} value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving} />
+      <VendorSelect label="Vendor" vendors={choices} value={vendorId} onChange={(e) => setVendorId(e.target.value)} disabled={saving}>
+        <option value="">Choose vendor</option>
+      </VendorSelect>
       <Field label="Price">
         <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" disabled={saving} />
       </Field>
       <Field label="Quantity">
         <Input value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g. 32 oz" disabled={saving} />
       </Field>
-      <Button onClick={save} disabled={saving || !(Number(price) > 0)} variant="primary" className="col-span-full">
+      <Button onClick={save} disabled={saving || !vendorId || !(Number(price) > 0)} variant="primary" className="col-span-full">
         Add Price
       </Button>
     </div>
@@ -2669,40 +2638,6 @@ function ProductFacts({ product }) {
   );
 }
 
-// The office's photo of the product: the schedule's low-stock tiles show it. Staff only.
-function PhotoEditor({ product, showToast, onInventoryChanged }) {
-  const input = useRef(null);
-  const [saving, setSaving] = useState(false);
-  const savePhoto = async (event) => {
-    const [file] = event.target.files;
-    event.target.value = "";
-    if (!file) return;
-    const form = new FormData();
-    form.append("photo", file);
-    setSaving(true);
-    try {
-      // Inventory's own helper always says JSON; a file needs its own content type.
-      await adminFetchFile(`/admin/inventory/${product.id}/photo`, { method: "POST", body: form });
-      forgetProductPhotos();
-      showToast?.("Photo saved");
-      onInventoryChanged?.();
-    } catch (e) {
-      showToast?.(`Failed: ${e.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <div className="flex items-center gap-3 pb-3">
-      <ProductPhoto url={product.photoUrl} size={72} />
-      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
-      <Button onClick={() => input.current?.click()} disabled={saving}>
-        {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
-      </Button>
-    </div>
-  );
-}
-
 // Everything below the facts is authored by the owner only: the server refuses a
 // technician's write and sends them no prices (owner 2026-10-03, "narrow").
 function ExpandedProduct({
@@ -2727,7 +2662,11 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
-      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
+      {canAuthor
+        // The schedule's low-stock tiles show this photo too.
+        ? <PhotoEditor url={product.photoUrl} name={product.name} path={`/admin/inventory/${product.id}/photo`} showToast={showToast}
+          onSaved={() => { forgetProductPhotos(); onInventoryChanged?.(); }} />
+        : <ProductPhoto url={product.photoUrl} size={72} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
@@ -2739,9 +2678,7 @@ function ExpandedProduct({
             )}
             <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />
           </DetailSection>
-          <AutoReorderEditor {...shared} vendors={vendors} />
-          <ServiceLinesEditor {...shared} />
-          <BidListEditor key={`bid-${product.id}-${product.bidList === true}`} {...shared} />
+          <ProductSettingsEditor {...shared} vendors={vendors} />
           {labelPipelineEnabled && <ProductLabelReview product={product} />}
           {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>

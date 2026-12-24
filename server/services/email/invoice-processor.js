@@ -602,114 +602,171 @@ const INVOICE_PDF_PROMPT = `Extract invoice details from this PDF. Respond ONLY 
   "branch_name": "SiteOne or vendor branch/store name printed on the invoice, or null (never guess)",
   "branch_number": "branch/store number printed on the invoice, or null",
   "line_items": [
-    { "description": "string", "quantity": number, "unit_price": number, "total": number, "uom": "the line's unit of measure exactly as printed (EA, CS, ...) or null", "product_name": "if identifiable" }
+    { "item_number": "the vendor's item number / SKU for the line, exactly as printed, or null (never guess)", "description": "string", "quantity": number, "unit_price": number, "total": number, "uom": "the line's unit of measure exactly as printed (EA, CS, ...) or null", "product_name": "if identifiable" }
   ]
 }`;
 
-async function processVendorInvoice(email, classification) {
+// A SiteOne billing email for a day with several invoices: one PDF holding
+// them all, one shape per invoice.
+const COMBINED_INVOICE_PDF_PROMPT = `This PDF holds SEVERAL separate invoices, one after another. Extract every one on its own: never merge two, never skip one, and never move a line from one to another. Respond ONLY in JSON:
+{ "invoices": [ one object per invoice ] }
+Each object is what this describes for a single invoice:
+${INVOICE_PDF_PROMPT}`;
+const INVOICE_MAX_TOKENS = 2048;
+const COMBINED_INVOICE_MAX_TOKENS = 8192;
+
+const isPdfAttachment = (a) => a.mime_type === 'application/pdf' || a.filename?.toLowerCase().endsWith('.pdf');
+
+// Downloads the attachment, marks it an invoice and asks the model `prompt`.
+// { parseResponse, raw }: raw is the reply's JSON, or null (already ledgered
+// as rejected). Throws when the file isn't a real PDF or a call fails.
+async function readInvoicePdf(email, pdfAttachment, prompt, maxTokens) {
+  const attachmentData = await gmailClient.getAttachment(email.gmail_id, pdfAttachment.gmail_attachment_id);
+
+  // Verify real PDF by magic bytes (%PDF) — filename/MIME can be spoofed
+  if (
+    !Buffer.isBuffer(attachmentData) ||
+    attachmentData.length < 4 ||
+    attachmentData.slice(0, 4).toString('ascii') !== '%PDF'
+  ) {
+    logger.warn(`[invoice-processor] Attachment ${pdfAttachment.id} claimed PDF but magic bytes mismatched — skipping parse`);
+    throw new Error('Attachment is not a valid PDF');
+  }
+
+  await db('email_attachments').where({ id: pdfAttachment.id }).update({
+    is_invoice: true,
+  });
+
+  const parseResponse = await ledgerCall('anthropic', MODELS.ROUTINE, () => anthropic.messages.create({
+    model: MODELS.ROUTINE,
+    ...anthropicEffortConfig(MODELS.ROUTINE, MODELS.ROUTINE_EFFORT),
+    max_tokens: anthropicMaxTokens(MODELS.ROUTINE, maxTokens),
+    messages: [{
+      role: 'user',
+      content: [
+        {
+          type: 'document',
+          source: { type: 'base64', media_type: 'application/pdf', data: attachmentData.toString('base64') },
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+    }],
+  }), { laneId: 'invoice_pdf' });
+
+  // A refusal's text is the model's explanation, never invoice data.
+  const refused = parseResponse?.stop_reason === 'refusal';
+  const raw = refused ? null : parseClaudeJson(anthropicText(parseResponse));
+  if (!raw) ledgerCallRejected(parseResponse, refused ? 'refusal' : 'invalid_json');
+  return { parseResponse, raw };
+}
+
+// A combined PDF is stored as { invoices: [...] } for the stock sweep
+// (purchase-receipts/siteone-invoices.js), which checks each invoice and
+// alerts on one it can't use. No expense is ever booked from it: the card
+// import already carries these amounts.
+async function processCombinedInvoices(email, pdfAttachment) {
+  try {
+    if (pdfAttachment) {
+      const { parseResponse, raw } = await readInvoicePdf(email, pdfAttachment, COMBINED_INVOICE_PDF_PROMPT, COMBINED_INVOICE_MAX_TOKENS);
+      const invoices = Array.isArray(raw?.invoices) ? raw.invoices.map((one) => readParsedInvoice(one).invoice) : [];
+      if (invoices.length && invoices.every(Boolean)) {
+        await db('email_attachments').where({ id: pdfAttachment.id }).update({ extracted_data: JSON.stringify({ invoices }) });
+      } else if (raw) ledgerCallRejected(parseResponse, 'schema_invalid');
+    }
+  } catch (err) {
+    logger.warn(`[invoice-processor] Combined PDF parsing failed for ${email.id}: ${err.message}`);
+  }
+  await db('emails').where({ id: email.id }).whereNull('expense_id').whereRaw(REVIEW_HOLD_LIST_SQL).update({
+    auto_action: 'invoice_detected:several_invoices',
+    updated_at: new Date(),
+  });
+}
+
+// True when the sender did not authenticate, so nothing may be booked.
+async function heldAsUnauthenticated(email) {
   // GATE_EMAIL_AUTH_STRICT: a From header is typed by the sender, and the
   // vendor mapping below (vendor name, tax category, deduction policy) trusts
   // it. Book automatically only when Gmail's own Authentication-Results shows
   // the mail authenticated as the From domain; otherwise leave it for a human
   // (auto_action marks the email, nothing is written to expenses). Checked
   // before the PDF is sent to the model so a forged mail costs nothing.
-  if (emailAuthStrictLive()) {
-    const { hasAlignedAuth } = require('./inbox-hygiene');
-    const { domainFromAddress } = require('./spam-blocker');
-    if (!hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address))) {
-      // A reclassified email that already booked an expense keeps its booking
-      // outcome: do not overwrite it. The expense row must still exist; an admin-
-      // deleted one leaves a stale id and the email is unbooked.
-      if (email.expense_id && await db('expenses').where({ id: email.expense_id }).first('id')) {
-        logger.warn(`[invoice-processor] Email ${email.id} already booked expense ${email.expense_id} but its sender did not authenticate as the From domain — booking left as is`);
-        return;
-      }
-      // A confirmed-stale link (its expense is gone) is cleared with the marker,
-      // guarded on the id read above so a link made meanwhile is not overwritten.
-      const where = email.expense_id ? { id: email.id, expense_id: email.expense_id } : { id: email.id };
-      await db('emails').where(where).whereRaw(REVIEW_HOLD_LIST_SQL).update({
-        auto_action: 'invoice_detected:unauthenticated',
-        ...(email.expense_id ? { expense_id: null } : {}),
-        updated_at: new Date(),
-      });
-      logger.warn(`[invoice-processor] Email ${email.id} classified vendor_invoice but its sender did not authenticate as the From domain — not booked, left for review`);
-      return;
-    }
+  if (!emailAuthStrictLive()) return false;
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  const { domainFromAddress } = require('./spam-blocker');
+  if (hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address))) return false;
+  // A reclassified email that already booked an expense keeps its booking
+  // outcome: do not overwrite it. The expense row must still exist; an admin-
+  // deleted one leaves a stale id and the email is unbooked.
+  if (email.expense_id && await db('expenses').where({ id: email.expense_id }).first('id')) {
+    logger.warn(`[invoice-processor] Email ${email.id} already booked expense ${email.expense_id} but its sender did not authenticate as the From domain — booking left as is`);
+    return true;
   }
-  const vendor = await vendorForSender(email.from_address);
-  const expenseCategory = realCategoryName(vendor?.expense_category) || 'Uncategorized';
-  const attachments = await db('email_attachments').where({ email_id: email.id });
-  const pdfAttachment = attachments.find((a) => a.mime_type === 'application/pdf' || a.filename?.toLowerCase().endsWith('.pdf'));
+  // A confirmed-stale link (its expense is gone) is cleared with the marker,
+  // guarded on the id read above so a link made meanwhile is not overwritten.
+  const where = email.expense_id ? { id: email.id, expense_id: email.expense_id } : { id: email.id };
+  await db('emails').where(where).whereRaw(REVIEW_HOLD_LIST_SQL).update({
+    auto_action: 'invoice_detected:unauthenticated',
+    ...(email.expense_id ? { expense_id: null } : {}),
+    updated_at: new Date(),
+  });
+  logger.warn(`[invoice-processor] Email ${email.id} classified vendor_invoice but its sender did not authenticate as the From domain — not booked, left for review`);
+  return true;
+}
 
+// The invoice the PDF holds: a fresh read when it works, else the stored one.
+async function readSingleInvoice(email, pdfAttachment) {
   let parsedInvoice = readStoredAttachmentInvoice(pdfAttachment);
 
   // If PDF exists, download and parse with Claude Vision
-  if (pdfAttachment) {
-    try {
-      const attachmentData = await gmailClient.getAttachment(email.gmail_id, pdfAttachment.gmail_attachment_id);
-
-      // Verify real PDF by magic bytes (%PDF) — filename/MIME can be spoofed
-      if (
-        !Buffer.isBuffer(attachmentData) ||
-        attachmentData.length < 4 ||
-        attachmentData.slice(0, 4).toString('ascii') !== '%PDF'
-      ) {
-        logger.warn(`[invoice-processor] Attachment ${pdfAttachment.id} claimed PDF but magic bytes mismatched — skipping parse`);
-        throw new Error('Attachment is not a valid PDF');
-      }
-
+  if (!pdfAttachment) return parsedInvoice;
+  try {
+    const { parseResponse, raw } = await readInvoicePdf(email, pdfAttachment, INVOICE_PDF_PROMPT, INVOICE_MAX_TOKENS);
+    const read = raw ? readParsedInvoice(raw) : { invoice: null, degraded: false };
+    if (read.degraded) ledgerCallRejected(parseResponse, 'schema_invalid');
+    if (read.invoice) {
+      parsedInvoice = preservePriorMismatchFields(parsedInvoice, read.invoice);
       await db('email_attachments').where({ id: pdfAttachment.id }).update({
-        is_invoice: true,
+        extracted_data: JSON.stringify(parsedInvoice),
       });
-
-      const parseResponse = await ledgerCall('anthropic', MODELS.ROUTINE, () => anthropic.messages.create({
-        model: MODELS.ROUTINE,
-        ...anthropicEffortConfig(MODELS.ROUTINE, MODELS.ROUTINE_EFFORT),
-        max_tokens: anthropicMaxTokens(MODELS.ROUTINE, 1024),
-        messages: [{
-          role: 'user',
-          content: [
-            {
-              type: 'document',
-              source: { type: 'base64', media_type: 'application/pdf', data: attachmentData.toString('base64') },
-            },
-            {
-              type: 'text',
-              text: INVOICE_PDF_PROMPT,
-            },
-          ],
-        }],
-      }), { laneId: 'invoice_pdf' });
-
-      // A refusal's text is the model's explanation, never invoice data.
-      const refused = parseResponse?.stop_reason === 'refusal';
-      const rawInvoice = refused ? null : parseClaudeJson(anthropicText(parseResponse));
-      if (!rawInvoice) ledgerCallRejected(parseResponse, refused ? 'refusal' : 'invalid_json');
-      else {
-        const read = readParsedInvoice(rawInvoice);
-        if (read.degraded) ledgerCallRejected(parseResponse, 'schema_invalid');
-        if (read.invoice) {
-          parsedInvoice = preservePriorMismatchFields(parsedInvoice, read.invoice);
-          await db('email_attachments').where({ id: pdfAttachment.id }).update({
-            extracted_data: JSON.stringify(parsedInvoice),
-          });
-        }
-      }
-    } catch (err) {
-      logger.warn(`[invoice-processor] PDF parsing failed for ${email.id}: ${err.message}`);
     }
+  } catch (err) {
+    logger.warn(`[invoice-processor] PDF parsing failed for ${email.id}: ${err.message}`);
   }
+  return parsedInvoice;
+}
 
-  // Vendor name: the domain mapping (deterministic), else the name printed on
-  // the invoice, else the classifier's, else the sender's display name (an
-  // HTML-only receipt has no parsed invoice), else "Unknown Vendor". Only a label:
-  // the tax category below still comes from the domain mapping alone.
-  const [vendorName, vendorSource] = [
+// Vendor name: the domain mapping (deterministic), else the name printed on
+// the invoice, else the classifier's, else the sender's display name (an
+// HTML-only receipt has no parsed invoice), else "Unknown Vendor". Only a label:
+// the tax category below still comes from the domain mapping alone.
+function vendorLabel(vendor, parsedInvoice, extracted, email) {
+  return [
     [vendor?.vendor_name, 'mapping'],
     [nameOrNull(parsedInvoice?.vendor_name), 'invoice'],
-    [nameOrNull(classification.extracted?.vendor_name), 'classifier'],
+    [nameOrNull(extracted?.vendor_name), 'classifier'],
     [nameOrNull(email.from_name), 'sender'],
   ].find(([name]) => name) || ['Unknown Vendor', 'unknown'];
+}
+
+async function processVendorInvoice(email, classification) {
+  if (await heldAsUnauthenticated(email)) return;
+  const attachments = await db('email_attachments').where({ email_id: email.id });
+  const pdfAttachment = attachments.find(isPdfAttachment);
+  // Required here, like inbox-hygiene above, which it loads.
+  const { isCombinedInvoiceEmail } = require('../purchase-receipts/siteone-invoices');
+  if (isCombinedInvoiceEmail(email)) {
+    await processCombinedInvoices(email, pdfAttachment);
+    return;
+  }
+  const vendor = await vendorForSender(email.from_address);
+  const expenseCategory = realCategoryName(vendor?.expense_category) || 'Uncategorized';
+
+  const parsedInvoice = await readSingleInvoice(email, pdfAttachment);
+
+  const [vendorName, vendorSource] = vendorLabel(vendor, parsedInvoice, classification.extracted, email);
 
   // Create expense record
   // `??`, not `||`: a parsed total of 0 (a zero-total invoice or credit memo)

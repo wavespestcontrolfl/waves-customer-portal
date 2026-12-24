@@ -58,6 +58,19 @@ function baseProperty(overrides = {}) {
 }
 
 describe('calibrated estimator job durations (service-duration.js & pricers)', () => {
+  test('landscaping complexity never adds lawn minutes (owner 2026-12-24); pest pressure still does', () => {
+    const minutes = (features, extra = {}) => priceLawnCare(
+      baseProperty({ turfSf: 18500, ...extra, features: { trees: 'light', shrubs: 'light', ...features } }),
+      { tier: 'enhanced' },
+    ).estimatedOnSiteMinutes;
+    // 12 + 18.5*2.5 = 58.25 -> 58
+    for (const complexity of ['simple', 'moderate', 'complex']) {
+      expect(minutes({ complexity, pestPressure: 'NORMAL' })).toBe(58);
+    }
+    expect(minutes({}, { landscapeComplexity: 'COMPLEX' })).toBe(58);
+    expect(minutes({ complexity: 'moderate', pestPressure: 'HIGH' })).toBe(63);
+  });
+
   test('lawn care tapers above 20k turf sf without inflating mega-estates or mutating cost floors', () => {
     const routine = priceLawnCare(baseProperty({ turfSf: 5000 }), { tier: 'enhanced' });
     expect(routine.estimatedOnSiteMinutes).toBeLessThanOrEqual(60);

@@ -487,7 +487,7 @@ final class WavesPayGlassesTests: XCTestCase {
         let log = PressLog(), bridge = pressBridge(log)
         bridge.setActiveStop(id: "svc-1", label: "412 Oak St")
         bridge.handleCapturePress("shortPress"); bridge.handleCapturePress("shortPress")
-        bridge.handleCapturePress("doublePress"); bridge.handleCapturePress("hold")
+        bridge.handleCapturePress("doublePress")
         await settle(bridge)
         XCTAssertEqual(log.shots, 2)
         XCTAssertEqual(log.maxRunning, 1, "Quick presses run one after the other.")
@@ -627,6 +627,7 @@ final class WavesPayGlassesTests: XCTestCase {
         let modes = info["UIBackgroundModes"] as? [String] ?? []
         XCTAssertTrue(modes.contains("external-accessory") && modes.contains("location") && modes.contains("audio"))
         XCTAssertTrue(modes.contains("remote-notification"), "Handled alerts leave the screen in the background.")
+        XCTAssertNotNil(info["NSMotionUsageDescription"], "Without it the motion question closes the app.")
         for key in ["WiFiAwareServices", "NSAccessorySetupKitSupports", "NSBonjourServices", "NSLocalNetworkUsageDescription"] {
             XCTAssertNil(info[key], key)
         }

@@ -98,8 +98,10 @@ describe('the order cart', () => {
   it('opens from the alert link, adds everything low, and one product opens on its own page', async () => {
     low = [lowItem('a', 'Synthetic spray', 2), lowItem('b', 'Synthetic dust')];
     mount({ at: '/admin/schedule?cart=1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add all' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Also low' })).toBeNull());
+    const names = within(await screen.findByRole('region', { name: 'Low' })).getAllByRole('button').map((button) => button.getAttribute('aria-label') || button.textContent);
+    expect(names).toEqual(['Add Synthetic spray', 'Add Synthetic dust', 'Add all']);
+    fireEvent.click(screen.getByRole('button', { name: 'Add all' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Low' })).toBeNull());
     expect(posts()).toEqual([
       ['', { productId: 'a', count: 2, sizeKey: size.key }],
       ['', { productId: 'b', count: 1, sizeKey: size.key }],
@@ -193,6 +195,14 @@ describe('the order cart', () => {
     fireEvent.click(buy);
     fireEvent.click(buy);
     await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('/buy'))).toEqual([['/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: 'q1', totalCents: 10058 }) }]]));
+  });
+
+  it('names what the branch does not have, above Buy', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    orders = { orderStores: ['s1'], sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 0, short: ['Synthetic spray'], totalCents: 10058 } } };
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByText('Not in stock at this branch: Synthetic spray. The store usually brings it from another branch, which takes a couple of days and may add a charge.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Buy from North Supply for $100.58' })).toBeTruthy();
   });
 
   it.each([

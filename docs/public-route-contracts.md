@@ -312,7 +312,17 @@ key are byte-identical to before.
 `server/services/service-report/reservice-asks-report.js` is the pure builder.
 Shape: `{ version: 1, title: 'Your re-service', lane, summary, told: [{ label,
 words, quoted }], did: [{ chip, subject, line }], products: [{ name, where, how
-}], expectation, stillSeeing }`.
+}], expectation, stillSeeing }`, plus, on a pest re-service only (owner
+2026-12-24), `headline`, `items: [{ label, words, line, why: { title, text } |
+null }]` and `expectationSteps: [{ when, text }]`
+(`reservice-lead-items.js`). `items` holds the same shown items with the same
+screened words; when present, the live page and the PDF draw it in place of the
+four cards. `line` names a pest, and `why` cites the EPA label, only when the
+reviewed label facts (`config/report-product-copy.js`) cover the pest the
+customer named; `why` is reviewed text (`config/reservice-why-copy.js`), and is
+`null` while `GATE_REPORT_PRODUCT_COPY` is off or no reviewed text fits.
+`expectationSteps` is dated from the service date and is empty when no shown
+item was treated.
 - Which items: an item shows only with a technician answer that is not
   `hidden`, and only when `officeOnlyReason`
   (`server/services/reservice-office-only.js`: a health complaint after a
@@ -357,7 +367,7 @@ words, quoted }], did: [{ chip, subject, line }], products: [{ name, where, how
 - `expectation`: the copy block's expectation line, or `null`. `stillSeeing`:
   the card's topic rule and the same `/?tab=schedule` button rule (live view
   only, `reserviceEligible === true`; no token or new route).
-The PDF prints the four cards (no button). Its cache key part `-ras1` (`-ras1p`
+The PDF prints the four cards (no button). Its cache key part `-ras2` (`-ras2p`
 with `GATE_REPORT_PRODUCT_COPY` on) takes the card's `-rcd1` place, and stands
 alone when the copy block is `null`; the render fence
 (`reserviceCardRenderFence`) appends `|asks:0` / `|asks:1` only while the gate
@@ -5384,9 +5394,10 @@ guarded promote fences (state + case_version), or letting the sweep make
 its own eligibility judgments is a P0),
 `/api/bouncie` + `/api/webhooks/bouncie` (a `trip-end` also makes
 `server/services/spoken-alerts.js` write one `spoken_alerts` row: what Waves
-would say in the technician's glasses, nothing spoken or sent; the row holds
-ids, short codes and the count `dropped` only, and a failure there is logged
-by code or class and never changes the response), `/api/webhooks/sendgrid`,
+says in the technician's glasses; the row holds ids, short codes and the count
+`dropped` only; a technician who turned speech on gets it as one quiet push to
+their own Waves Admin iPhone, nobody else and never a customer; a failure there
+is logged by code or class and never changes the response), `/api/webhooks/sendgrid`,
 `/api/webhooks/resend` (Svix-signed), `/api/webhooks/lead`
 (+ `POST /api/leads`, an alias accepting the same pair with identical
 semantics; both also accept an OPTIONAL `timeline` — the visitor's own
@@ -6303,6 +6314,10 @@ parcel lookup for the estimator — no auth, no token, 5 req/hour rate limit.
 REQUIRES and stores customer PII — first name, last name, email, phone, and
 address — into `leads`, and returns county parcel facts. Treat as a
 PII-accepting public endpoint: scope any change to what it stores or logs.
+With `GATE_TERMITE_COUNTY_WALLS` on (dark, 2026-12-23) a lookup of a detached
+Manatee home also reads the county's building drawing and a free roof outline;
+the lengths (`termiteBaitWalls`) stay on the server's cached lookup and are
+never in this response or the lead. Gate off: no request.
 Also accepts an OPTIONAL `prefill_lead_id` + `prefill_token` pair — the
 lead-prefill HMAC below — which, when valid, makes the lead capture UPDATE
 that existing open call-pipeline lead instead of inserting a new row; the
@@ -6464,6 +6479,10 @@ the quote invitation and booking confirmations retain their existing paths.
 A refused website publication
 withholds the booking handoff. Legacy callers keep their current `/book`
 handoff. Ordinary website lead forms do not opt into this route.
+Home termite bait (owner 2026-12-23): a `termite` service is always priced as the yearly plan, whatever `ownership`,
+`bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
+`visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
+`termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
@@ -8656,13 +8675,7 @@ its gate before its local limits. Earlier shared controls keep precedence:
 CORS can finish OPTIONS requests, and signed Staff requests receive 503
 while Staff maintenance is enabled.
 GET returns the visit summary (service type, date + window_start, the
-server-derived arrival range, plan/one-time flag, confirmed flag, and
-`vanScene` — a boolean that is exactly `GATE_VAN_SCENE` in production
-(feature-gates `vanScene`: prod dark, unset = false; every other NODE_ENV
-— local, preview, test — returns true regardless of the variable, so the
-unset kill switch is a PRODUCTION statement) telling the page to render
-the "look for this van" scene under the header card; it carries no visit
-data and no other field changes with it) plus
+server-derived arrival range, plan/one-time flag, and confirmed flag) plus
 decorations that are each individually fail-open: assigned tech first name
 + TTL-presigned photo, a same-tech-as-last-visit flag (`tech.sameAsLastVisit`),
 a fail-closed first-time-with-this-tech flag (`tech.isNewTechForCustomer`,
@@ -8845,10 +8858,7 @@ logged, never a 500. The page's "Before your lawn visit" card reads this key. Wh
 shows an "Add your pets" link to `/?tab=property#pets` (the portal's Pets section; the customer signs in there). Once
 it is true the card shows no pets link (owner 2026-11-14: no pets link after the customer adds pets). `wateringLine` (owner 2026-11-14, decision 1A; updated 2026-12-20 & 2026-12-21) is a fixed, owner-approved 4–6 AM sentence from `wateringTimeLine` in `server/services/lawn-watering-time-line.js`: when `IRRIGATION_RESTRICTION_POLICY` is set to `'none'`/`'off'`/`'unrestricted'` (disregarding county watering restrictions, owner 2026-12-21), `MORNING_LINE_UNRESTRICTED` is emitted for every home lawn visit regardless of county; otherwise `MORNING_LINE_ONE_DAY` (`maxDaysPerWeek === 1`) or `MORNING_LINE` is emitted whenever the restriction policy in force on the visit's date for the customer's county (`currentRestrictionPolicy`) permits watering (`maxDaysPerWeek !== 0`) and configures either `allowedHours` or `noHourRestriction`. The key is absent only when no policy is on file, when `maxDaysPerWeek === 0`, or when neither `allowedHours` nor `noHourRestriction` is present. The payload carries the sentence only, never the county, the hours or the policy. The card shows it as a fourth bullet. A failed read of the watering inputs drops only `wateringLine`, never `petsOnFile` or the card.
 `GET /api/booking/config` (the /book page's public config payload, no token)
-gains `van_scene` — the same `GATE_VAN_SCENE` boolean, read by booking step 4
-to show the van scene above the secure-card block. Unset gate = `false`
-in production (non-production envs return true, as above); no other field
-changes. `day_end` carries the stored `booking_config.day_end` (18:00 since
+carries the stored `day_end`: `booking_config.day_end` (18:00 since
 the 2026-09-23 migration; the code fallback is 18:00 too), and the offered
 start grid is the shared 09:00–17:00 customer grid with 12:00 present.
 `GATE_CUSTOMER_LAST_START_16` (dark) removes the 17:00 start; `day_end` is
@@ -11694,7 +11704,7 @@ Message office, technician questions to the owner (`GATE_OFFICE_CHAT`, owner 202
 - `GATE_OFFICE_CHAT` (`officeChatLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip only): staff-only changes. No public or token route is added or changed, and nothing is sent to a customer. `/api/tech/office-chat` answers technician logins only, for their own questions; `/api/admin/staff-chat/*` answers owner logins only. While the gate is off, reads answer `enabled: false` and writes are refused. An owner reply names the question it is for (`replyToId`, column `reply_to_id`, migrations `20261222163000_staff_chat_reply_to.js` and `20261222164000_staff_chat_reply_to_backfill.js`). Read takes the ids on screen (`messageIds`) and Got it covers one answer, so a message that lands meanwhile is never marked by either. The office can also write first (`POST /api/admin/staff-chat/threads/:technicianId/message`, owner logins only, to an active technician): that message names no question, so an open question stays open, and `/reply` still refuses an answer without one. `GET /threads` lists the active `technicians`, and `GET /threads/:technicianId` opens an active technician's empty thread with `technician.canMessage`.
 
 Photo assessment report text from Send report (`GATE_ASSESSMENT_ESTIMATE_PAGE`, owner 2026-12-20 `"go ahead and build"`, ships DARK by default, about `$0.0083` a text segment at 1 or 2 segments, under `$0.10/mo` at about four sends a month, data-only migration `20261220100000_assessment_report_link_sms_template.js`; `server/config/feature-gates.js`, `server/routes/admin-photo-assessments.js`, `server/services/assessment-report-text.js`, `server/services/messaging/validators/send-window.js`, `server/routes/admin-sms-templates.js`):
-- `GATE_ASSESSMENT_ESTIMATE_PAGE` (`assessmentEstimatePageLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip customer-comms gate): admin-only changes. `POST /api/admin/photo-assessments/:type/:id/send-report` (guarded by `requireAdmin`) accepts `method` (`email` by default, `sms`, or `both`; anything else is `400`) and `phone`; a request that includes a text is refused `403 GATE_DARK` while off, before the report link is minted. Its response adds `channels: { email?, sms? }`, each `{ sent, blocked, uncertain, error }`; `success`, `sent`, `blocked`, `error`, `reportUrl` and `expiresAt` keep their meaning. `GET /api/admin/photo-assessments/:type/:id` adds `assessment.can_text_report`. The text is `sms_templates` row `assessment_report_link`, sent through `send-customer-message.js` (purpose `estimate_followup`, entry point `admin_assessment_report_send`, an operator send). Only an absent `email` or `phone` means the stored contact: one posted blank, null or not as text is `400`, and so is a posted `method` that is not one of the three strings. A saved number is texted as the linked customer only while it is the number on that customer's record; any other number is sent without that link, and is refused (`blocked`, opted out) when any customer who holds it, in any stored phone format, has texts turned off; the shared sender's stop list and its own checks still apply. A number typed at the send carries consent source `admin_assessment_report_send_staff_entered`. One assessment is texted to one number at most once a minute (`sms_send_claims`); a second request inside the minute reads `uncertain` (the first may have sent, be sending, or be unsure), with wording that says to check the conversation. The template must keep `Reply STOP to opt out.` (keep-list, `docs/sms-stop-line-policy.md`): the template editor refuses an edit that drops it, and a body without it is not sent. Off = the email-only send it was. No public routes added or modified: `GET /api/public/lawn-diagnostic/:token` and `GET /api/public/pest-identifier/:token` are unchanged.
+- `GATE_ASSESSMENT_ESTIMATE_PAGE` (`assessmentEstimatePageLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip customer-comms gate): admin-only changes. `POST /api/admin/photo-assessments/:type/:id/send-report` (admin, or a technician for a customer on their own route, who may send only to the contact on file: any other `email` or `phone` is `400`, another customer's assessment is `404`; owner 2026-12-24) accepts `method` (`email` by default, `sms`, or `both`; anything else is `400`) and `phone`; a request that includes a text is refused `403 GATE_DARK` while off, before the report link is minted. Its response adds `channels: { email?, sms? }`, each `{ sent, blocked, uncertain, error }`; `success`, `sent`, `blocked`, `error`, `reportUrl` and `expiresAt` keep their meaning. `GET /api/admin/photo-assessments/:type/:id` adds `assessment.can_text_report`. The text is `sms_templates` row `assessment_report_link`, sent through `send-customer-message.js` (purpose `estimate_followup`, entry point `admin_assessment_report_send`, an operator send). Only an absent `email` or `phone` means the stored contact: one posted blank, null or not as text is `400`, and so is a posted `method` that is not one of the three strings. A saved number is texted as the linked customer only while it is the number on that customer's record; any other number is sent without that link, and is refused (`blocked`, opted out) when any customer who holds it, in any stored phone format, has texts turned off; the shared sender's stop list and its own checks still apply. A number typed at the send carries consent source `admin_assessment_report_send_staff_entered`. One assessment is texted to one number at most once a minute (`sms_send_claims`); a second request inside the minute reads `uncertain` (the first may have sent, be sending, or be unsure), with wording that says to check the conversation. The template must keep `Reply STOP to opt out.` (keep-list, `docs/sms-stop-line-policy.md`): the template editor refuses an edit that drops it, and a body without it is not sent. Off = the email-only send it was. No public routes added or modified: `GET /api/public/lawn-diagnostic/:token` and `GET /api/public/pest-identifier/:token` are unchanged.
 - Mode gate catalogue (`NON_TRUE_MODE_GATES` in `server/config/feature-gates.js`, read by staff Settings > Features and the Intelligence Bar gate tools): lists `GATE_CANCEL_AUTOFILL_SMS`, `GATE_CARD_ASK_RETURNING_ONETIME`, `GATE_FIELD_FINDING_ESTIMATE_PHOTOS` and `GATE_ONE_BREATH_CLOSEOUT` as mode gates, so staff screens no longer offer a plain on/off switch for them. How each gate is read, and every response that depends on it, is unchanged. No public routes added or modified.
 - `GATE_STAFF_REVIEW_TEXT` (`staffReviewTextLive()` in `server/config/feature-gates.js`, strict `'true'`, dark by default, owner-flip customer-comms gate): staff-only `/api/tech/review-text/*`; no public route or token changes. The texted link is the ordinary tokenized review link.
 - `GATE_WALKUP_LINK_TEXT` (`walkupLinkTextLive()` in `server/config/feature-gates.js`, strict `'true'`, dark by default, owner-flip customer-comms gate): staff-only `/api/tech/walkup-link-text`; no public route or token changes. The texted link is the public `/walkup/` website page with no technician id.
@@ -11726,6 +11736,10 @@ Office-only 4x tree & shrub program (`four_x`, owner 2026-12-22; `server/service
 - `/api/estimates/:token/data` on an office 4x quote returns one `tree_shrub` frequency, key `four_x`, label "Quarterly (4 visits)", at the billed amount a visit (after the bundle or member discount). The accept path takes that key and books 4 quarterly visits, except when the customer reserves another service's slot first: as for a 6x bundle whose visit counts differ, the shrub visits are then left for the office to schedule. A 6x or 9x quote never lists `four_x`.
 - Staff only: `POST /api/admin/estimator/calculate-estimate` answers a technician who asks for `four_x` with 403 `{ error, code: 'TECH_OFFICE_ONLY_PROGRAM' }`, as the technician walk-up routes do.
 
+Spoken alerts in the glasses (owner 2026-12-21, `server/services/spoken-alert-push.js`): not public routes, listed because their router also serves the public VAPID key.
+- All staff-only (staff sign-in, technician or admin), and each reads and writes only the signed-in person's own setting and alerts: `GET /api/admin/push/spoken` (`{ available, on, today }`; `today` names customers, never a word of a text or a note), `PUT /api/admin/push/spoken` (`{ on }`, off until turned on), `POST /api/admin/push/spoken/receipts` (`{ receipts: [{ id, outcome, heard, seconds, appStarted }] }`, 50 at most, an unknown id, answer or item id is dropped) and `PUT /api/admin/push/spoken/:id/not-useful` (`{ notUseful }`, 404 for another person's alert).
+- `POST /api/admin/push/native-subscribe` also takes `speaks: true` from an app that can speak.
+
 Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown-alerts.js`): not a public route, listed because its router also serves the public VAPID key.
 - Staff-only `POST /api/admin/push/handled-alerts` (staff sign-in, technician or admin). Body `{ keys }`: the `alertKey` ids a Waves Admin iPhone still shows, 500 at most. Answers `{ handled }`: those of the signed-in person's own phones whose alert is read, done, dismissed or out of the feed. Unknown keys and another person's keys are left out, with no error.
 - `POST /api/admin/push/native-subscribe` also takes the optional `clearsAlerts: true` (Waves Admin 1.13 and later).
@@ -11743,3 +11757,7 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar payouts (`GATE_IB_PAYOUTS`, owner 2026-12-24): no public route changes.** `POST /api/admin/banking/payouts/standard` and `/instant` keep their guards, bodies, responses and status codes; the Intelligence Bar runs the same registered handlers in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar En route (`GATE_IB_EN_ROUTE`, owner 2026-12-24): no public route changes.** `PUT /api/admin/schedule/:id/status` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar complete a visit (`GATE_IB_COMPLETE_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/dispatch/:serviceId/complete` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `completeScheduledService` for an admin. The new gate is read only by the Intelligence Bar.

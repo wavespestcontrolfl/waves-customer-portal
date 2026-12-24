@@ -1,6 +1,5 @@
-import { MakerName } from "../../components/admin/BrandLogo";
-import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
-import { Fragment, useState, useEffect, useCallback, useRef } from "react";
+import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
+import { useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
@@ -8,7 +7,10 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
-import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
+import EquipmentList from "./EquipmentList";
+import { vehicleLabel } from "./EquipmentListFilters";
+import { showForm } from "./inventoryCompactHelpers";
+import "./inventoryCompact.css";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
@@ -200,13 +202,6 @@ const STATUSES = ["active", "maintenance", "retired", "sold", "lost"];
 const withCurrent = (options, current) => current && !options.includes(current) ? [...options, current] : options;
 // Only a live truck can carry a kit: a retired, sold or lost vehicle is never offered.
 const isLiveTruck = e => e.category === "vehicle" && !["retired", "sold", "lost"].includes(e.status);
-const ASSET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "category", "status", "location", "assigned_vehicle_name", "assigned_tech_name"];
-// "" = every row, a vehicle id = that truck's roster, "none" = on no truck.
-function onTruck(e, truck) {
-  if (truck === "") return true;
-  if (truck === "none") return !e.assigned_vehicle_id && e.category !== "vehicle";
-  return e.assigned_vehicle_id === truck;
-}
 // Where an item is kept when it is not in use; the values the seeds use.
 const LOCATIONS = ["van", "storage", "field"];
 const EMPTY_EQUIP = {
@@ -223,6 +218,7 @@ const EMPTY_EQUIP = {
   purchase_date: "",
   purchase_price: "",
   current_hours: "",
+  current_miles: "",
   next_service_hours: "",
   next_service_type: "",
   assigned_to: "",
@@ -230,132 +226,17 @@ const EMPTY_EQUIP = {
   book_value: "",
   notes: ""
 };
-const vehicleLabel = v => [v.asset_tag, v.name].filter(Boolean).join(" · ");
-// Details of an opened row. Each shows only when the row carries its value.
-const ASSET_DETAIL_CELLS = [{
-  label: "Hours",
-  show: e => e.current_hours > 0,
-  value: e => e.current_hours
-}, {
-  label: "Cost",
-  money: true,
-  show: e => e.purchase_price > 0,
-  value: e => fmt(e.purchase_price)
-}, {
-  label: "Book",
-  money: true,
-  show: e => e.book_value > 0,
-  value: e => fmt(e.book_value)
-}, {
-  label: "Condition",
-  show: e => e.condition_rating != null,
-  value: e => `${e.condition_rating}/10`
-}, {
-  label: "Kept",
-  show: e => Boolean(e.location),
-  value: e => e.location
-}];
-// The row as the edit dialog holds it (blanks for nulls, the loaded truck,
+// The row as the edit form holds it (blanks for nulls, the loaded truck,
 // status and version for the stale-form checks).
+const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "location", "assigned_vehicle_id", "assigned_to", "kit_key", "condition_rating"];
 const editableRow = e => ({
-    ...e,
-    purchase_date: e.purchase_date ? String(e.purchase_date).split("T")[0] : "",
-    purchase_price: e.purchase_price ?? "",
-    current_hours: e.current_hours ?? "",
-    next_service_hours: e.next_service_hours ?? "",
-    book_value: e.book_value ?? "",
-    asset_tag: e.asset_tag ?? "",
-    location: e.location ?? "",
-    assigned_vehicle_id: e.assigned_vehicle_id ?? "",
-    assigned_to: e.assigned_to ?? "",
-    kit_key: e.kit_key ?? "",
-    expected_status: e.status ?? null,
-    expected_assigned_vehicle_id: e.assigned_vehicle_id ?? null,
-    expected_updated_at: e.updated_at ?? null,
-    condition_rating: e.condition_rating ?? ""
-                });
-function formatSpecValue(value) {
-  if (value == null) return "";
-  if (Array.isArray(value)) {
-    return value.map(formatSpecValue).filter(Boolean).join(", ");
-  }
-  if (typeof value === "object") {
-    return Object.entries(value)
-      .map(([k, v]) => {
-        const text = formatSpecValue(v);
-        return text ? `${k.replace(/_/g, " ")}: ${text}` : "";
-      })
-      .filter(Boolean)
-      .join(", ");
-  }
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  return String(value).trim();
-}
-// "current_price_url" reads "Current price link".
-const specLabel = key => { const words = key.replace(/_/g, " ").replace(/\burl\b/i, "link").replace(/\bpsi\b/i, "PSI"); return words.charAt(0).toUpperCase() + words.slice(1); };
-function parseSpecEntries(specs) {
-  if (!specs) return [];
-  let parsed = specs;
-  if (typeof specs === "string") {
-    try {
-      parsed = JSON.parse(specs);
-    } catch {
-      return [];
-    }
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
-  return Object.entries(parsed)
-    .map(([k, v]) => [k, specLabel(k), formatSpecValue(v)])
-    .filter(([, , text]) => text !== "");
-}
-// What needs someone's attention on a row, or "" (owner 2026-12-22: a status shows only then).
-function attentionText(e) {
-  if (["retired", "sold"].includes(e.status)) return "";
-  if (e.status === "lost") return "Lost";
-  if (e.status === "maintenance") return "In repair";
-  const hoursLeft = e.next_service_hours ? e.next_service_hours - (e.current_hours || 0) : null;
-  if (hoursLeft === null || hoursLeft > 10) return "";
-  return hoursLeft > 0 ? `Service due in ${Math.round(hoursLeft)} hours` : "Service overdue";
-}
-const PLACES = ["Needs attention", "Trucks", "On the van", "In storage", "In the field", "No place set", "Retired or sold"];
-function placeOf(e) {
-  if (["retired", "sold"].includes(e.status)) return "Retired or sold";
-  if (attentionText(e)) return "Needs attention";
-  if (e.category === "vehicle") return "Trucks";
-  if (e.assigned_vehicle_id || e.location === "van") return "On the van";
-  return { storage: "In storage", field: "In the field" }[e.location] || "No place set";
-}
-const groupByPlace = items => PLACES.map(place => [place, items.filter(e => placeOf(e) === place)]).filter(([, rows]) => rows.length > 0);
-
-// One line per item; a tap opens the rest of what is stored, and Edit for the office.
-function EquipmentRow({ item: e, canEdit, saving, onEdit }) {
-  const [open, setOpen] = useState(false);
-  const attention = attentionText(e);
-  const maker = [e.make, e.model].filter(Boolean).join(" ");
-  const facts = [
-    ["Status", e.status], ["Tag", e.asset_tag], ["Truck", e.assigned_vehicle_name], ["Holder", e.assigned_to && e.assigned_tech_name],
-    ...ASSET_DETAIL_CELLS.filter(cell => (canEdit || !cell.money) && cell.show(e)).map(cell => [cell.label, cell.value(e)]),
-    ["Next service", e.next_service_type], ...parseSpecEntries(e.specs).map(([, label, value]) => [label, value]),
-  ].filter(([, value]) => value != null && value !== "");
-  return <li className="border-t border-zinc-200 first:border-t-0">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="u-focus-ring flex min-h-[48px] w-full items-center justify-between gap-3 border-0 bg-transparent px-3 py-2 text-left md:px-4">
-        <span className="min-w-0 [overflow-wrap:anywhere]">
-          <span className="block text-16 font-medium text-ink-primary">{e.name}</span>
-          {maker && <span className="block text-14 text-ink-secondary"><MakerName of={e.make}>{maker}</MakerName></span>}
-        </span>
-        {attention && <span className="shrink-0 text-14 font-medium text-alert-fg">{attention}</span>}
-      </button>
-      {open && <div className="px-3 pb-3 md:px-4">
-          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
-            {facts.map(([label, value], index) => <Fragment key={index}><dt className="text-ink-secondary">{label}</dt><dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
-          </dl>
-          {canEdit && <Button className="mt-3 w-full md:w-auto" disabled={saving} onClick={event => {
-          event.currentTarget.focus({ preventScroll: true });
-          onEdit();
-        }}>Edit</Button>}
-        </div>}
-    </li>;
-}
+  ...e,
+  ...Object.fromEntries(BLANK_FOR_NULL.map(key => [key, e[key] ?? ""])),
+  purchase_date: e.purchase_date ? String(e.purchase_date).split("T")[0] : "",
+  expected_status: e.status ?? null,
+  expected_assigned_vehicle_id: e.assigned_vehicle_id ?? null,
+  expected_updated_at: e.updated_at ?? null
+});
 // The save field and id of what this page was opened for: a receipt line, or a technician's ask. Neither: an empty id.
 const linkedField = (params) => (params.get("receipt_line") ? ["receipt_line_id", params.get("receipt_line")] : ["item_ask_id", params.get("item_ask") || ""]);
 
@@ -371,16 +252,14 @@ function EquipmentTab({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
-  // Holder picker options (admin only: the dialog is admin only). A failed
+  // Holder picker options (admin only: the form is admin only). A failed
   // read leaves the picker with the current holder alone.
   const [technicians, setTechnicians] = useState([]);
   // Kit key suggestions: the keyed checklist items and the keys already in use
-  // (admin only, with the dialog). A failed read leaves plain typing.
+  // (admin only, with the form). A failed read leaves plain typing.
   // The Kit key field shows once the vocabulary read answers; a failed read
   // leaves the field away (fail closed).
   const [kitKeys, setKitKeys] = useState({ enabled: false, keys: [] });
-  const [vehicleFilter, setVehicleFilter] = useState("");
-  const [search, setSearch] = useState("");
   const loadSeq = useRef(0);
   const reload = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -390,8 +269,6 @@ function EquipmentTab({
       const d = await adminFetch("/admin/equipment/equipment");
       if (seq !== loadSeq.current) return;
       setItems(d.equipment || []);
-      // A truck that left the list (retired, sold) no longer filters it.
-      setVehicleFilter(f => f === "none" || (d.equipment || []).some(e => e.id === f && isLiveTruck(e)) ? f : "");
     } catch (error) {
       if (seq === loadSeq.current) setLoadError(error.message);
     } finally {
@@ -423,11 +300,11 @@ function EquipmentTab({
   }, [canEdit]);
   useEffect(() => setActionError(""), [editing?.id, !!editing]);
   // Receipt link (inventory agent bell): ?receipt_line=<id>
-  // with new=1&name=… opens a new-row dialog with the name filled in, or
+  // with new=1&name=… opens a new-row form with the name filled in, or
   // with edit=<row id> opens that row; the save carries receipt_line_id so
   // the purchase is filed under the row. Opened once per link, admin only.
   const [searchParams, setSearchParams] = useSearchParams();
-  // An ask from the Order list ("Add to Equipment") opens the same new-row dialog with item_ask=<id>.
+  // An ask from the Order list ("Add to Equipment") opens the same new-row form with item_ask=<id>.
   const [linkField, linkId] = linkedField(searchParams);
   const openedLink = useRef("");
   useEffect(() => {
@@ -452,7 +329,6 @@ function EquipmentTab({
   };
   const vehicles = items.filter(isLiveTruck);
   const categories = [...new Set([...CATEGORIES, ...items.map(e => e.category).filter(Boolean)])];
-  const visibleItems = items.filter(e => onTruck(e, vehicleFilter) && matchesEquipmentSearch(e, search, ASSET_SEARCH_FIELDS));
   const save = async () => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -462,7 +338,7 @@ function EquipmentTab({
       setSaving(true);
       try {
         const payload = { ...editing };
-        ["purchase_price", "current_hours", "next_service_hours", "book_value", "condition_rating"].forEach(k => {
+        ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "condition_rating"].forEach(k => {
           payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
         });
         ["assigned_to", "assigned_vehicle_id", "asset_tag", "location", "kit_key"].forEach(k => {
@@ -490,39 +366,22 @@ function EquipmentTab({
       actionRef.current = false;
     }
   };
+  const form = editing && <EquipmentForm key={editing.id || "new"} equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} saving={saving} error={actionError} />;
   if (loading && !items.length) return <div className="p-10 text-center text-ink-tertiary">Loading equipment...</div>;
-  return <>
+  return <div className="inv-compact">
       {loadError && <ActionFeedback error onRetry={reload} className="mb-4">
           Could not load equipment: {loadError}
           {items.length > 0 && " Showing previously loaded equipment."}
         </ActionFeedback>}
-      {!loading && !loadError && items.length === 0 && <Card className="p-6 text-zinc-500">
+      {editing && !editing.id && <Card className="mb-3">{form}</Card>}
+      {!loading && !loadError && items.length === 0 && <Card className="mb-3 p-6 text-zinc-500">
           No equipment recorded.{canEdit && " Use Add to record one."}
         </Card>}
-      <EquipmentListFilters search={search} onSearch={setSearch} activeCount={Number(Boolean(vehicleFilter))} onClear={() => setVehicleFilter("")}>
-        {vehicles.length > 0 && <Field label="Truck" className="max-w-xs">
-            <Select value={vehicleFilter} onChange={ev => setVehicleFilter(ev.target.value)}>
-              <option value="">All equipment</option>
-              {vehicles.map(v => <option key={v.id} value={v.id}>{vehicleLabel(v)}</option>)}
-              <option value="none">Not on a truck</option>
-            </Select>
-          </Field>}
-      </EquipmentListFilters>
-      {!loading && !loadError && items.length > 0 && visibleItems.length === 0 && <Card className="p-6 text-zinc-500">
-          Nothing matches.
-        </Card>}
-      <div className="space-y-3">
-        {groupByPlace(visibleItems).map(([title, rows]) => <Card key={title} className="overflow-hidden">
-            <h3 className="m-0 bg-[var(--waves-ice)] px-3 py-2 text-16 font-semibold text-[var(--waves-navy)] md:px-4">{title}</h3>
-            <ul className="m-0 list-none p-0">
-              {rows.map(e => <EquipmentRow key={e.id} item={e} canEdit={canEdit} saving={saving} onEdit={() => setEditing(editableRow(e))} />)}
-            </ul>
-          </Card>)}
-      </div>
-      {editing && <EquipmentEditModal equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} saving={saving} error={actionError} />}
-    </>;
+      <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} onPhoto={reload} showToast={showToast} />
+    </div>;
 }
-function EquipmentEditModal({
+// Add and Edit, open in the list where Inventory opens its product form.
+function EquipmentForm({
   equipment: e,
   categories = CATEGORIES,
   vehicles = [],
@@ -534,26 +393,6 @@ function EquipmentEditModal({
   saving,
   error
 }) {
-  // A select over { value, label } options; the current value is kept as an
-  // option when it is not in the list (an inactive holder, a seeded location).
-  const choice = (key, label, options) => {
-    const current = e[key] ?? "";
-    const known = options.some(o => o.value === current);
-    return <Field label={label} className="min-w-0">
-        <Select value={current} onChange={ev => onChange({
-        ...e,
-        [key]: ev.target.value
-      })} disabled={saving}>
-          {options.map(o => <option key={o.value} value={o.value}>
-              {o.label}
-            </option>)}
-          {!known && current !== "" && <option value={current}>{key === "assigned_to" ? e.assigned_tech_name || "Current holder" : current}</option>}
-        </Select>
-      </Field>;
-  };
-  const truckOptions = [{ value: "", label: "Not on a truck" }, ...vehicles.filter(v => v.id !== e.id).map(v => ({ value: v.id, label: vehicleLabel(v) }))];
-  const holderOptions = [{ value: "", label: "Unassigned" }, ...technicians.map(t => ({ value: t.id, label: t.name }))];
-  const locationOptions = [{ value: "", label: "Not set" }, ...LOCATIONS.map(l => ({ value: l, label: l }))];
   // A row that becomes a vehicle stops riding on a truck: the Truck picker
   // hides, so its stale value must not ride along on save.
   const setField = (key, value) => onChange({
@@ -561,26 +400,29 @@ function EquipmentEditModal({
     [key]: value,
     ...(key === "category" && value === "vehicle" ? { assigned_vehicle_id: null } : {})
   });
+  const input = key => ({ value: e[key] ?? "", onChange: ev => setField(key, ev.target.value), disabled: saving });
+  // A select over { value, label } options; the current value is kept as an
+  // option when it is not in the list (an inactive holder, a seeded location).
+  const choice = (key, label, options) => {
+    const current = e[key] ?? "";
+    const known = options.some(o => o.value === current);
+    return <Field label={label} className="min-w-0">
+        <Select {...input(key)}>
+          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          {!known && current !== "" && <option value={current}>{key === "assigned_to" ? e.assigned_tech_name || "Current holder" : current}</option>}
+        </Select>
+      </Field>;
+  };
+  const truckOptions = [{ value: "", label: "Not on a truck" }, ...vehicles.filter(v => v.id !== e.id).map(v => ({ value: v.id, label: vehicleLabel(v) }))];
+  const holderOptions = [{ value: "", label: "Unassigned" }, ...technicians.map(t => ({ value: t.id, label: t.name }))];
+  const locationOptions = [{ value: "", label: "Not set" }, ...LOCATIONS.map(l => ({ value: l, label: l }))];
   const field = (key, label, type = "text", opts = null) => <Field label={label} className="min-w-0">
-      {opts ? <Select value={e[key] ?? ""} onChange={ev => setField(key, ev.target.value)} disabled={saving}>
-          {opts.map(o => <option key={o} value={o}>
-              {o}
-            </option>)}
-        </Select> : type === "textarea" ? <Textarea value={e[key] ?? ""} onChange={ev => onChange({
-      ...e,
-      [key]: ev.target.value
-    })} rows={3} disabled={saving} /> : <Input type={type} value={e[key] ?? ""} onChange={ev => onChange({
-      ...e,
-      [key]: ev.target.value
-    })} disabled={saving} />}
+      {opts ? <Select {...input(key)}>{opts.map(o => <option key={o} value={o}>{o}</option>)}</Select>
+        : type === "textarea" ? <Textarea {...input(key)} rows={3} /> : <Input type={type} {...input(key)} />}
     </Field>;
-  return <Dialog open onClose={() => {
-    if (!saving) onClose();
-  }} size="lg">
-      <DialogHeader>
-        <DialogTitle>{e.id ? "Edit Equipment" : "Add Equipment"}</DialogTitle>
-      </DialogHeader>
-      <DialogBody>
+  const [title] = useState(e.id ? e.name : "New equipment");
+  return <div ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
+        <h2 className="inv-detail-title">{title}</h2>
         {error && <ActionFeedback error className="mb-4">
             {error}
           </ActionFeedback>}
@@ -595,15 +437,13 @@ function EquipmentEditModal({
           {field("status", "Status", "text", withCurrent(STATUSES, e.status))}
           {e.category !== "vehicle" && choice("assigned_vehicle_id", "Truck", truckOptions)}
           {kitKeys.enabled && e.category !== "vehicle" && <Field label="Kit key" help="What this tool is, matching the checklist item it satisfies" className="min-w-0">
-              <Input list="equipment-kit-keys" value={e.kit_key ?? ""} onChange={ev => onChange({
-          ...e,
-          kit_key: ev.target.value
-        })} disabled={saving} />
+              <Input list="equipment-kit-keys" {...input("kit_key")} />
             </Field>}
           {choice("location", "Kept", locationOptions)}
           {field("condition_rating", "Condition (1 to 10)", "number")}
           {field("purchase_date", "Purchase Date", "date")}
           {field("purchase_price", "Purchase Price ($)", "number")}
+          {e.category === "vehicle" && field("current_miles", "Miles", "number")}
           {field("current_hours", "Current Hours", "number")}
           {field("book_value", "Book Value ($)", "number")}
           {field("next_service_hours", "Next Service @ Hours", "number")}
@@ -616,16 +456,11 @@ function EquipmentEditModal({
               {k.label}
             </option>)}
         </datalist>
-      </DialogBody>
-      <DialogFooter className="grid grid-cols-2">
-        <Button variant="ghost" disabled={saving} onClick={onClose}>
-          Cancel
-        </Button>
-        <Button loading={saving} disabled={saving} onClick={onSave}>
-          Save
-        </Button>
-      </DialogFooter>
-    </Dialog>;
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
+          <Button loading={saving} disabled={saving} onClick={onSave}>Save</Button>
+        </div>
+    </div>;
 }
 
 // ── Tank Mix Tab ──

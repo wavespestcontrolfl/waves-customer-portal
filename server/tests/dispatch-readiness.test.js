@@ -100,11 +100,11 @@ test('another day says nothing about weather (owner 2026-12-21)', () => {
 describe('a lawn plan says why it lists nothing (owner 2026-12-21)', () => {
   const enough = { ...line, planMix: { amount: 64, amountUnit: 'fl_oz' } };
   const issues = (change) => dispatchReadiness({ ...base, lines: [], ...change }).issues;
-  const blocks = [{ code: 'missing_turf_profile' }, { code: 'missing_protocol_visit' }];
+  const blocks = [{ code: 'missing_lawn_area' }];
 
   test('the reason stands alone, in place of "No products resolved" and "Plan blocked"', () => {
-    expect(issues({ blocks, lawnGrass: { state: 'missing', title: 'No grass type or lawn size on file' } }))
-      .toEqual([{ kind: 'plan', status: 'hold', label: 'No grass type or lawn size on file' }]);
+    expect(issues({ blocks, lawnGrass: { state: 'missing', title: 'No lawn size on file' } }))
+      .toEqual([{ kind: 'plan', status: 'hold', label: 'No lawn size on file' }]);
     expect(issues({ blocks: [{ code: 'alternate_address' }] })).toEqual([{ kind: 'plan', status: 'hold', label: 'Visit is at another address' }]);
   });
 
@@ -120,11 +120,6 @@ describe('a lawn plan says why it lists nothing (owner 2026-12-21)', () => {
     expect(issues({ lines: [empty], blocks: [{ code: 'inventory_depleted' }, { code: 'nitrogen_blackout' }] }).map((issue) => issue.label)).toEqual(['Out of stock: Synthetic liquid', 'Plan blocked']);
     // A stock block for a product the card does not carry still shows.
     expect(issues({ lines: [enough], blocks: [{ code: 'inventory_depleted' }] })).toEqual([{ kind: 'plan', status: 'hold', label: 'Plan blocked' }]);
-  });
-
-  test('a grass type from the estimate asks for a check, in grey', () => {
-    expect(issues({ lines: [enough], lawnGrass: { state: 'confirm', title: null, grassLabel: 'St. Augustine' } }))
-      .toEqual([{ kind: 'grass', status: 'unknown', label: 'Confirm grass type: St. Augustine' }]);
   });
 });
 
