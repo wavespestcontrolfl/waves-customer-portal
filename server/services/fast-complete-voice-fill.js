@@ -578,9 +578,8 @@ const UNIT_WORDS = {
   gram: 'g', grams: 'g', g: 'g', gm: 'g',
   pound: 'lb', pounds: 'lb', lb: 'lb', lbs: 'lb',
   teaspoon: 'tsp', teaspoons: 'tsp', tsp: 'tsp', tsps: 'tsp',
-  each: 'each', bait: 'each', baits: 'each', block: 'each', blocks: 'each', tube: 'each', tubes: 'each', can: 'each', cans: 'each',
-  // where bait goes: counts a product placed one by one, never the blocks inside (heardUnit)
-  station: 'place', stations: 'place', placement: 'place', placements: 'place',
+  each: 'each', bait: 'each', baits: 'each', station: 'each', stations: 'each', tube: 'each', tubes: 'each', placement: 'each', placements: 'each', can: 'each', cans: 'each',
+  block: 'block', blocks: 'block',
   // a distance (linear feet of perimeter), never a product amount
   foot: 'ft', feet: 'ft', ft: 'ft', lf: 'ft',
   // spoken, but not units the sheet offers
@@ -785,10 +784,9 @@ const RATE_BASES = new Set(['gallon', 'gallons', 'gal', 'thousand', 'k', 'square
 const perRate = (tokens, end) => tokens[end] === 'per';
 const isRate = (tokens, end) => perRate(tokens, end)
   || (isArticle(tokens[end]) && RATE_BASES.has(tokens[end + 1]))
-  // "two blocks each in four stations" is what one station got
-  || (['every', 'each'].includes(tokens[end]) && (tokens[end + 1] === 'in' || RATE_BASES.has(tokens[end + 1])))
+  || ((tokens[end] === 'every' || tokens[end] === 'each') && RATE_BASES.has(tokens[end + 1]))
   // "in each / in every gallon", "for one gallon", "for 1 gallon"
-  || (tokens[end] === 'in' && ['every', 'each'].includes(tokens[end + 1]) && RATE_BASES.has(tokens[end + 2]))
+  || (tokens[end] === 'in' && (tokens[end + 1] === 'each' || tokens[end + 1] === 'every') && RATE_BASES.has(tokens[end + 2]))
   || (tokens[end] === 'for' && readSpokenNumber(tokens, end + 1) && RATE_BASES.has(tokens[readSpokenNumber(tokens, end + 1).next]))
   || (['for', 'to'].includes(tokens[end]) && ['every', 'each', 'the', 'a', 'an'].includes(tokens[end + 1]) && RATE_BASES.has(tokens[end + 2]));
 
@@ -1230,11 +1228,21 @@ function productRefusal(raw, product, heard, normTranscript, seen, evidence, wor
 }
 
 // A spoken unit as the sheet reads it for this product: a bare ounce on a liquid is a fluid
-// ounce; "four stations" is four of a product placed one by one, but no amount of bait blocks.
+// ounce, and "blocks" counts a bait block and nothing else.
 function heardUnit(spoken, product) {
-  if (spoken === 'oz' && product.measure === 'liquid') return 'fl_oz';
-  if (spoken === 'place') return product.measure === 'block' ? 'unsupported' : 'each';
-  return spoken;
+  const isBlock = product.measure === 'block';
+  if (isBlock !== (spoken === 'block')) return 'unsupported';
+  if (isBlock) return 'each';
+  return spoken === 'oz' && product.measure === 'liquid' ? 'fl_oz' : spoken;
+}
+
+// Bait goes out so many blocks to a station, and one sentence can hold both numbers. A number is
+// the visit's blocks only when it is said of blocks ("eight blocks", "eight Contrac") and the
+// sentence does not also say each, every, apiece or per; the tech enters any other.
+function countsBlocks(q, product, world) {
+  const { from, to } = sentenceSpan(q, world);
+  if (/\b(each|every|apiece|per)\b/.test(world.tokens.slice(from, to).join(' '))) return false;
+  return q.unit === 'block' || (q.unit === null && world.mentions.some((m) => m.id === product.id && m.start === q.end));
 }
 
 // Why a spoken unit word does not back the model's unit (null when it does).
@@ -1286,7 +1294,8 @@ function productAmount(raw, product, heard, unclear, world) {
     pushUnclear(unclear, heard, 'carrier_volume');
     return none;
   }
-  const verdicts = matches.filter((q) => !q.carrier).map((q) => unitVerdict(q.unit, unit, product));
+  const verdicts = matches.filter((q) => !q.carrier).map((q) => (
+    product.measure === 'block' && !countsBlocks(q, product, world) ? 'unclear_unit' : unitVerdict(q.unit, unit, product)));
   if (verdicts.includes(null)) return { amount: parsed.value, unit };
   pushUnclear(unclear, heard, verdicts[0]);
   return none;

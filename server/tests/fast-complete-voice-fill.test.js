@@ -448,6 +448,7 @@ describe('quantity and unit are checked together against what was said', () => {
     test.each([
       ['Placed four blocks of Tomcat', 4],
       ['Placed Tomcat, eight blocks in four stations', 8],
+      ['Placed eight Tomcat Bait Chunx along the back wall', 8],
     ])('%s: %p blocks', (transcript, amount) => {
       expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBe(amount);
     });
@@ -458,12 +459,16 @@ describe('quantity and unit are checked together against what was said', () => {
       ['Placed Tomcat, two blocks a station', 2],
       ['Placed Tomcat, two blocks in each station', 2],
       ['Placed Tomcat, two blocks each in four stations', 2],
+      ['Placed Tomcat in four stations, two blocks each', 2],
+      ['Each station got two blocks of Tomcat', 2],
+      ['Placed Tomcat in four EVO stations', 4],
     ])('%s: never %p blocks in all', (transcript, amount) => {
       expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBeNull();
     });
 
-    test('a station placed one by one is still counted', () => {
+    test('a station placed one by one is still counted, and never by the blocks in it', () => {
       expect(amountOf('Protecta Station', 'Placed four Protecta stations', 4)).toBe(4);
+      expect(amountOf('Protecta Station', 'Placed Protecta stations with eight blocks', 8)).toBeNull();
     });
   });
 

@@ -184,6 +184,8 @@ function extractLeadingQuantityPhrase(raw, unitIndex) {
 
 function parseAmountGapAnswer(promptItem, raw) {
   if (GAP_NEGATION_RE.test(raw)) return { matched: false };
+  // "four stations" says where the bait blocks went, not how many; "blocks" counts nothing else
+  if (/\bblocks?\b/i.test(raw) !== (promptItem.dimension === 'block')) return { matched: false };
   const unitHit = findUnitMatch(raw);
   if (!unitHit || hasAmbiguousTrailingUnit(raw, unitHit.end)) return { matched: false };
   const unit = resolveUnitForSlot(unitHit.code, promptItem);

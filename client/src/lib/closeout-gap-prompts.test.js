@@ -14,6 +14,15 @@ describe('closeout-gap-prompts (Phase 2 deterministic gap prompts & slot answers
     expect(prompts[0]).toEqual(expect.objectContaining({ slot: 'product', prompt: 'Which product did you use?' }));
   });
 
+  test('an answer about bait counts blocks, never the stations they went into', () => {
+    const answer = (dimension, said) => parseDeterministicGapAnswer({ slot: 'amount', productId: 'p1', dimension, units: ['each'] }, said);
+    expect(answer('block', 'eight blocks')).toMatchObject({ matched: true, patch: { totalAmount: '8', amountUnit: 'each' } });
+    expect(answer('block', 'four stations')).toEqual({ matched: false });
+    expect(answer('block', 'two blocks each')).toEqual({ matched: false });
+    expect(answer('count', 'four stations')).toMatchObject({ matched: true, patch: { totalAmount: '4', amountUnit: 'each' } });
+    expect(answer('count', 'eight blocks')).toEqual({ matched: false });
+  });
+
   test('asks for missing amount and parses spoken numbers + units deterministically at $0', () => {
     const prompts = buildCloseoutGapPrompts({
       activeRows: [{ productId: 'p1', name: 'Taurus SC', measure: 'liquid', units: ['fl_oz', 'gal'], totalAmount: '' }],
