@@ -420,12 +420,14 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       ['termite alone', {}, 299],
       ['with quarterly pest', { pest: { frequency: 'quarterly' } }, 399.8],
       ['with monthly mosquito', { mosquito: { tier: 'monthly12' } }, null],
+      ['with a one-time pest treatment', { oneTimePest: {} }, 299],
+      ['with a one-time mosquito treatment', { oneTimeMosquito: {} }, 299],
     ])('a new lead draft shows the first application it bills: %s', async (_name, others, total) => {
       const { compactLineItem } = require('../services/lead-estimate-automation');
       const services = { termite: { ...NEW_TERMITE_BAIT_OFFER }, ...others };
       const { lineItems, summary } = generateEstimate({ homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services });
       const { estimateId, token } = await estimateFixture(mockTransaction, {
-        monthly: summary.recurringMonthlyAfterDiscount, annual: summary.recurringAnnualAfterDiscount, onetime: summary.installationTotal,
+        monthly: summary.recurringMonthlyAfterDiscount, annual: summary.recurringAnnualAfterDiscount, onetime: summary.installationTotal + summary.oneTimeTotal,
         estimateData: { services, engineResult: { lineItems: lineItems.map(compactLineItem), summary } },
       });
       const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
@@ -434,7 +436,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       expect((await putAccept(token)).status).toBe(200);
       const customer = await customerForEstimate(estimateId);
       const invoices = await mockTransaction('invoices').where({ customer_id: customer.id });
-      expect(Number(Object.keys(others).length ? invoices[0].total : customer.per_application_fee)).toBe(shown);
+      expect(Number(invoices[0]?.total ?? customer.per_application_fee)).toBe(shown);
     });
   });
 

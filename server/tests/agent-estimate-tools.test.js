@@ -783,6 +783,8 @@ describe('Agent Estimate draft tool', () => {
     const yearly = { system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' };
     expect(await priced({ termite: { system: 'trelona' } }, yearly)).toBe('quarterly');
     expect(await priced({ termite: { system: 'trelona' } }, { system: 'trelona' })).toBe('quarterly');
+    // The first revision saved the plan by name; the second still keeps it.
+    expect(await priced({ termite: { system: 'trelona', plan: 'quarterly' } }, yearly)).toBe('quarterly');
     expect(await priced({ termite: yearly }, { system: 'trelona' })).toBe('annual_monitoring');
     expect(await priced({ pest: { frequency: 'quarterly' } }, { system: 'trelona' })).toBe('annual_monitoring');
   });

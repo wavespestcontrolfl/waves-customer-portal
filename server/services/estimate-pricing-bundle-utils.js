@@ -311,15 +311,16 @@ function fallbackDataHasDiscountOrOptOut(estData) {
 
 // With no per-application price on the bundle the page takes the monthly average x 3, right only while every line is
 // quarterly. A quote with the yearly bait plan on it needs each line's own price: its yearly total over its visits.
-// Null unless every line is priced and they add up to the quote's own totals.
+// A one-time treatment on the quote has no yearly total and is not part of this. Null unless the lines add up to the
+// quote's own totals.
 function yearlyBaitPlanRows(estData, estimate, serviceKeyOf, ctx) {
   const lines = (Array.isArray(estData.engineResult?.lineItems) ? estData.engineResult.lineItems : [])
-    .filter((li) => isRecurringEngineLine(li, serviceKeyOf));
+    .filter((li) => Number(li?.annual) > 0);
   if (!lines.some((li) => li.service === 'termite_bait' && li.plan === 'annual_monitoring')) return null;
   if (ctx.acceptedRecurringKeys && ctx.acceptedRecurringKeys.length !== lines.length) return null;
   const rows = lines.map((line) => {
     const visitsPerYear = firstFiniteNumber([line.visitsPerYear, line.visits, line.appsPerYear, line.frequency]);
-    if (fallbackLineNeedsReview(line) || !visitsPerYear || !(Number(line.annual) > 0)) return null;
+    if (fallbackLineNeedsReview(line) || !visitsPerYear) return null;
     const perApp = Math.round(moneyCents(line.annual) / visitsPerYear) / 100;
     return buildFallbackTreatmentRow({ line, serviceKey: serviceKeyOf(line) }, { perApp, monthly: line.monthly, visitsPerYear }, ctx);
   });

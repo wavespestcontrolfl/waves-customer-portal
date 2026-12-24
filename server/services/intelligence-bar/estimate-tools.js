@@ -40,7 +40,7 @@ const {
   normalizeProtocolKey,
 } = require('../protocol-reader');
 const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-catalog');
-const { withNewTermiteBaitOffer, soldBaitWithNoPlan } = require('../pricing-engine/new-termite-bait-offer');
+const { withNewTermiteBaitOffer, soldQuarterlyBait } = require('../pricing-engine/new-termite-bait-offer');
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
@@ -1456,12 +1456,12 @@ function normalizeAgentEngineInputs(engineInputs, termitePlan = null) {
   return { ...rest, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
 }
 
-// A draft saved before the yearly plan names no plan and was sold as quarterly. compute_estimate may already have put
-// today's plan on the inputs, so the saved draft decides, not the request.
+// A draft sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
+// compute_estimate may already have put today's plan on the inputs, so the saved draft decides, not the request.
 async function termitePlanSoldOnDraft(input, lead) {
   const estimateId = input.estimateId || lead.estimate_id;
   const draft = estimateId ? await db('estimates').where({ id: estimateId }).first() : null;
-  return draft?.status === 'draft' && soldBaitWithNoPlan(parseStoredJson(draft.estimate_data)) ? 'quarterly' : null;
+  return draft?.status === 'draft' && soldQuarterlyBait(parseStoredJson(draft.estimate_data)) ? 'quarterly' : null;
 }
 
 async function resolveAgentActivePlanMembership(accountPricing) {

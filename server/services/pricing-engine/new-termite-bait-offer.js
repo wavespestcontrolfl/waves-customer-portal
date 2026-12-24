@@ -34,10 +34,10 @@ function withNewTermiteBaitOffer(services, { keepPlan = false, isCommercial = fa
   return out;
 }
 
-// True when a saved quote sold home bait with no plan on the request: the quarterly program.
-function soldBaitWithNoPlan(estData) {
+// True when a saved quote sold home bait on the quarterly program: named, or no plan on the request at all.
+function soldQuarterlyBait(estData) {
   const services = estData?.engineInputs?.services;
-  return REQUEST_KEYS.some((key) => services?.[key] && !services[key].plan);
+  return REQUEST_KEYS.some((key) => services?.[key] && (services[key].plan || 'quarterly') === 'quarterly');
 }
 
 // What a saved price line must keep so the quote still reads, replays and books as
@@ -48,4 +48,4 @@ function savedTermitePlanFields(line) {
   return { plan, stationsOwnedBy, stations, setup, annualFee, pricingKnobs };
 }
 
-module.exports = { NEW_TERMITE_BAIT_OFFER, NEW_TERMITE_BAIT_CADENCE, withNewTermiteBaitOffer, soldBaitWithNoPlan, savedTermitePlanFields };
+module.exports = { NEW_TERMITE_BAIT_OFFER, NEW_TERMITE_BAIT_CADENCE, withNewTermiteBaitOffer, soldQuarterlyBait, savedTermitePlanFields };
