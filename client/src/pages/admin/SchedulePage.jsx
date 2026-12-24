@@ -106,8 +106,9 @@ import VisitProtocol from "../../components/admin/VisitProtocol";
 import StopLookFor from "../../components/admin/StopLookFor";
 import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
-import { shownTanks } from "../../lib/pest-tanks";
-import { pestBandNote } from "../../lib/spray-gallons";
+import { outsideRowFields, tracedSprayFill } from "../../lib/outside-spray-rules";
+import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
+import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -17441,20 +17442,13 @@ export function CompletionPanel({
       applicationMethod,
       rowType, false, !!currentPropertyAreas && productUsesServiceArea, product, hasTreeShrubWork,
     );
+    const ratedProduct = { ...product, epa_reg_number: productEpaRegNumber(product, products) };
+    const band = bandOf({ cardDefaults: protocolCompletionDefaults });
     // Shared rate-prefill decision (lib/product-rate-prefill.js) — the same
     // resolver ServiceRecapModal uses, so both completion paths prefill
     // identically (codex P1 r6).
-    const {
-      rate: catalogPrefillRate,
-      rateUnit: prefillRateUnit,
-      amountUnit: prefillAmountUnit,
-      perBasisUnit,
-      defaultUnit,
-      labelMaxRate,
-    } = resolveRatePrefill(product, {
-      applicationMethod,
-      serviceLine: serviceLineFromType(rowType),
-    });
+    const prefill = resolveRatePrefill(ratedProduct, { applicationMethod, serviceLine: serviceLineFromType(rowType), band });
+    const { rate: catalogPrefillRate, rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit, labelMaxRate } = prefill;
     // The visit card's own tank rate (Antapex at 20 g per gallon on the bed bug card) starts a per-gallon row, never above
     // the label band's top. A rate two booked cards disagree on starts blank. Any other row starts from the catalog as before.
     const prefillRate = startRate === undefined || !isPerGallonUnit(prefillRateUnit) ? catalogPrefillRate
@@ -17541,6 +17535,7 @@ export function CompletionPanel({
         // other unit and never submitted (a derivation input, like the
         // treated area is for a per-1,000 rate).
         carrierGallons: sharedGallons,
+        ...outsideRowFields(prefill, ratedProduct, { startRate: prefillRate, traced: prefillArea, picked: pickedFeetByStop.get(service.id), band }),
         totalAmountManual: false,
         applicationMethod,
         applicationArea: "",
@@ -17601,7 +17596,7 @@ export function CompletionPanel({
         );
         if (areaRequirement?.unit !== "linear_ft") return p;
         if (Number(p.areaValue) > 0) return p;
-        return { ...p, areaValue: rounded, areaUnit: "linear_ft" };
+        return { ...p, areaValue: rounded, areaUnit: "linear_ft", ...tracedSprayFill(p, rounded, bandOf({ cardDefaults: protocolCompletionDefaults })) };
       }),
     );
   }
@@ -21400,7 +21395,7 @@ export function CompletionPanel({
                       </span>{" "}
                       <input
                         type="number"
-                        placeholder="Rate"
+                        placeholder={sp.checkLabel ? "Check label" : "Rate"}
                         value={sp.rate}
                         onChange={(e) =>
                           updateProduct(productRowId(sp), "rate", e.target.value)
@@ -23819,7 +23814,7 @@ export function CompletionPanel({
                   </span>{" "}
                   <input
                     type="number"
-                    placeholder="Rate"
+                    placeholder={sp.checkLabel ? "Check label" : "Rate"}
                     value={sp.rate}
                     onChange={(e) =>
                       updateProduct(productRowId(sp), "rate", e.target.value)

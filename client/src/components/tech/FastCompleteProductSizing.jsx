@@ -1,17 +1,19 @@
-// Property-sized product auto-fill badge, 1-tap home size switcher, and
+// Property-sized product auto-fill badge, the feet choice for a home with no size on file, and
 // TopChoice 1x/12-mo EPA limit warning for FastCompleteSheet (PR 3,
 // GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL). Extracted out of FastCompleteSheet.jsx
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
-import React from 'react';
-import { pestGallonsPatches, pestTankRows, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
-import { gallonsText, pestHomeSize } from '../../lib/pest-tanks';
+import React, { useRef, useState } from 'react';
+import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote,
+} from '../../lib/fast-complete-dosage';
+import { gallonsText, pestHomeSize, pickedFeetByStop, pickerFeet } from '../../lib/pest-tanks';
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
+import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
 import { rowAmount } from '../../lib/fast-complete-products';
 import GallonsPicker from './GallonsPicker';
-import { isSendableRateUnit } from './FastCompleteParts';
+import SlideRow from './SlideRow';
+import { Chip, isSendableRateUnit } from './FastCompleteParts';
 
 /** What a product's line says: "1½ gal · 0.6 fl oz", or just the amount. */
 export function rowAmountText(row) {
@@ -32,7 +34,7 @@ function mixText(amount, unit) {
 /** The gallons question for a sprayed product; its answer fills "How much?" below. Nothing for a product not mixed by the gallon. */
 export function SprayGallons({ row, method, locked, onChange }) {
   const each = perGallonOf(row, method);
-  if (!each) return null;
+  if (!each) return needsLabel(row, method) ? <p className="tech-visit-muted">Check the label for the amount.</p> : null;
   const gallons = gallonsOf(row);
   // What a full tank takes. The 1 gal sprayer's own line is the amount per gallon, so it is not said twice.
   const tanks = (row.sprayers || []).filter((sprayer) => sprayer.gallons > 1);
@@ -41,7 +43,7 @@ export function SprayGallons({ row, method, locked, onChange }) {
     ...tanks.map(({ label, gallons: size }) => `Full ${label}: ${mixText(round3(each.amount * size), each.unit)}`),
   ].map((line) => <span key={line} className="tech-mix-line">{line}</span>);
   return (
-    <GallonsPicker row={row} hint={hint} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
+    <GallonsPicker row={row} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
       {gallons && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${mixText(round3(each.amount * gallons), each.unit)}`}</p>}
     </GallonsPicker>
   );
@@ -85,17 +87,46 @@ export function TopchoiceLimitNotice({ note }) {
   );
 }
 
-// The amounts come from the home's size, so nothing is said when it is known. With none on file they are a typical home's.
-function HomeSizeMissing({ dosageHints }) {
-  if (pestHomeSize(dosageHints).known) return null;
-  return <p className="tech-visit-muted" role="status">No home size on file. These amounts are for a typical home.</p>;
+/**
+ * The amounts come from the home's size, so nothing is asked when it is known. With none on file (a condo or townhome shares its
+ * walls) one line says so and offers the feet: a tap sizes this visit's sprays and is kept for the home (owner 2026-12-24).
+ */
+function HomeFeetChoice({ rows, dosageCtx, locked, onScale }) {
+  const { dosageHints, visitId, saveHomeFeet, houseMix } = dosageCtx;
+  const [kept, setKept] = useState(null); // null, or the line about the last tap's save
+  const lastSave = useRef(null);
+  const { feet: typical } = pestHomeSize(dosageHints);
+  const band = dosageHints?.pestBand;
+  const inUse = pestFeetInUse(rows, typical, band);
+  const pick = (feet) => {
+    onScale(pestTankPatches(rows, feet, band));
+    // The next spray added on this visit is sized for the same home.
+    if (visitId) pickedFeetByStop.set(visitId, feet);
+    if (!saveHomeFeet) return;
+    // One at a time, in the order tapped, so the last tap is the one that stays.
+    const save = Promise.resolve(lastSave.current).then(() => saveHomeFeet(feet))
+      .then(() => 'Size saved for this home.', () => 'Size used for this visit. It was not saved for next time.');
+    lastSave.current = save;
+    save.then((line) => { if (lastSave.current === save) setKept(line); });
+  };
+  const forTypical = houseMix && !pickedFeetByStop.has(visitId);
+  return (
+    <>
+      <p className="tech-visit-muted" role="status">{kept || `No home size on file. ${forTypical ? 'These amounts are for a typical home until you pick' : 'Pick'} the feet around it.`}</p>
+      <SlideRow role="group" aria-label="Feet around the home">
+        {pickerFeet(typical).map((feet) => <Chip key={feet} disabled={locked} label={`${feet} ft`} pressed={inUse === feet} onClick={() => pick(feet)} />)}
+      </SlideRow>
+    </>
+  );
 }
+
+const takesFeet = (rows) => (rows || []).some((row) => row?.takesFeet && row.active);
 
 export function sizingUiFor(ctx, rows) {
   if (!ctx?.propertySizedAutofill) return { badge: null, topchoiceNote: null };
   return {
     badge: productSizingBadge({
-      houseMix: ctx.houseMix === true,
+      houseMix: ctx.houseMix === true || takesFeet(rows),
       rows,
       dosageHints: ctx.dosageHints,
       programKey: ctx.programKey,
@@ -109,11 +140,13 @@ export function sizingUiFor(ctx, rows) {
   };
 }
 
-export function ProductSizingControls({ rows, dosageCtx }) {
+export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
+  const askFeet = (dosageCtx?.houseMix || takesFeet(rows)) && !pestHomeSize(dosageCtx.dosageHints).known;
   return (
     <>
-      {dosageCtx?.houseMix ? <HomeSizeMissing dosageHints={dosageCtx.dosageHints} /> : <ProductSizingBadge badge={badge} />}
+      {askFeet && <HomeFeetChoice rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={onScale} />}
+      {!askFeet && !dosageCtx?.houseMix && <ProductSizingBadge badge={badge} />}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
   );
@@ -137,6 +170,8 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
     houseMix: ctx.houseMix === true,
     propertySizedAutofill: ctx.propertySizedAutofill === true,
     topchoiceYearly: ctx.topchoiceYearly,
+    saveHomeFeet: ctx.saveHomeFeet || null,
+    visitId: ctx.visit?.id || null,
   };
 }
 
