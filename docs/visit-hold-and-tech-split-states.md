@@ -60,8 +60,8 @@ Only three production files under `server/` may write `held_at` or
 ## Part 2 — Tech #2 Service-Line Split (Base Service-Line Map)
 
 > **Not in use.** On 2026-12-04 the owner replaced this split: Tech #2 covers every service.
-> `GATE_SERVICE_LINE_MAP` was removed from production on 2026-12-14. The split below is what the
-> code and handover script were built for. From Jan 18 the map is planned to name Tech #2 on every line. For the plan, read `docs/tech2-jan1-switchboard.md`.
+> `GATE_SERVICE_LINE_MAP` was removed from production on 2026-12-14. The split below is still
+> what the booking code was built for; the handover script now moves every line. From Jan 18 the map is planned to name Tech #2 on every line. For the plan, read `docs/tech2-jan1-switchboard.md`.
 
 The table below is the **base service-line map** across served ZIPs.
 Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.
