@@ -135,6 +135,13 @@ test('the plain card shows every product, the exact report, the messages, the bi
   expect(plain.warnings).toContain("This can't be undone.");
 });
 
+test('the card says so when the online report may reword the text', async () => {
+  const lines = async () => { const card = await preview(); return plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) }).lines.join('\n'); };
+  expect(await lines()).not.toMatch(/reword/);
+  process.env.PEST_VISIT_SUMMARY_NARRATIVE = 'true';
+  try { expect(await lines()).toMatch(/The online report may reword that text/); } finally { delete process.env.PEST_VISIT_SUMMARY_NARRATIVE; }
+});
+
 test('the areas and methods offered are the pest sheet’s own', () => {
   const { COMPLETE_VISIT_TOOLS } = require('../services/intelligence-bar/complete-visit-tools');
   const Voice = require('../services/fast-complete-voice-fill');
@@ -179,6 +186,7 @@ test.each([
   ['with a record', () => { ctx.existingRecord = { id: 'r1' }; }, 'has_record'],
   ['that shares its stop', () => { row.visit_id = 'v1'; }, 'grouped'],
   ['being completed', () => require('../services/staged-service-completion').findActiveHoldForService.mockResolvedValue({ id: 'h' }), 'completing'],
+  ['with a retention offer the bill preview leaves out', () => { tables.retention_offers = { id: 'o' }; }, 'bill_uncertain'],
   ['with a card hold', () => { tables.estimate_card_holds = { id: 'h' }; }, 'card_hold'],
   ['with extra treatments', () => { tables.scheduled_service_addons = [{ id: 'a1', service_name: 'Mosquito Treatment' }]; }, 'extra_treatments'],
   ['on a project', () => PestRecap.serviceHasLinkedProject.mockResolvedValue(true), 'project'],
@@ -221,6 +229,7 @@ test('confirm completes once, with the sheet’s body, the visit pinned and one 
     products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', targets: ['Ants'], totalAmount: 0.5, amountUnit: 'fl_oz', applicationArea: 'Outside' }],
     areasServiced: ['Outside'],
     technicianNotes: INPUT.report,
+    customerRecap: INPUT.report,
     sendCompletionSms: true,
     includePayLink: true,
     requestReview: true,
@@ -255,6 +264,8 @@ describe('a re-service', () => {
     const card = await preview({ customer_answers: ANSWERS });
     asks = { ok: true, items: [...ITEMS, { id: 'sms:3', source: 'text', text: 'And roaches' }] };
     expect(await confirm(card, OFFICE, { customer_answers: ANSWERS })).toMatchObject({ code: 'missing_answers', preview_changed: true });
+    asks = { ok: true, items: [{ ...ITEMS[0], text: 'Wasps in the attic' }, ITEMS[1]] };
+    expect(await confirm(card, OFFICE, { customer_answers: ANSWERS })).toMatchObject({ code: 'preview_changed', preview_changed: true });
     asks = { ok: false, reason: 'not_found' };
     expect(await preview({ customer_answers: ANSWERS })).toMatchObject({ code: 'unreadable' });
     expect(complete).not.toHaveBeenCalled();

@@ -239,9 +239,12 @@ async function readAnswers(input, service, products) {
 // ── What it bills ────────────────────────────────────────────────────────
 
 // The bill the completion itself would make (closeout-bill-preview.js). Only a sure answer reaches a card.
-async function readBill(id) {
+async function readBill(id, customerId) {
   const bill = await require('../closeout-bill-preview').previewCloseoutBill(id);
   if (bill.existing_invoice) return ownSheet('That visit is already invoiced.', 'already_invoiced');
+  // The preview leaves out a granted retention offer, which the invoice takes off (invoice.js applyRetentionOfferUnderSavepoint).
+  const offer = bill.will_invoice && await db('retention_offers').where({ customer_id: customerId, status: 'granted' }).first('id');
+  if (offer) return ownSheet('This customer has a retention offer that changes the bill.', 'bill_uncertain');
   const unsure = !bill.found || bill.prediction !== 'confident' || bill.collection === 'uncertain'
     || (bill.will_invoice && (!bill.tax || bill.notes.some((note) => note.startsWith('Invoice lines could not be built'))));
   if (unsure) return ownSheet('What that visit will bill can’t be told beforehand.', 'bill_uncertain');
@@ -271,7 +274,7 @@ async function buildPlan(input) {
   if (work.error) return work;
   const answers = await readAnswers(input, ctx.service, work.products);
   if (answers.error) return answers;
-  const bill = await readBill(id);
+  const bill = await readBill(id, row.customer_id);
   if (bill.error) return bill;
   return planOf({ ctx, row, work, answers, bill });
 }
@@ -284,6 +287,8 @@ function planOf({ ctx, row, work, answers, bill }) {
     products: work.products.map((product) => productLine(product, work)),
     areasServiced: work.areas,
     technicianNotes: work.report,
+    // The report's own summary. Without it the completion writes one of its own from the notes.
+    customerRecap: work.report,
     sendCompletionSms: true,
     includePayLink: !isReservice(service),
     requestReview: true,
@@ -310,7 +315,9 @@ function planOf({ ctx, row, work, answers, bill }) {
     has_phone: service.hasPhone,
     pay_link: body.includePayLink && bill.invoice > 0 && bill.collection === 'invoice',
     bill,
-    _version: { body, bill },
+    may_reword: process.env.PEST_VISIT_SUMMARY_NARRATIVE === 'true' && !isReservice(service),
+    // What the customer reported is pinned too: its id stays the same when its words change.
+    _version: { body, bill, reported: answers.items.map((item) => item.said) },
     note: 'PREVIEW ONLY: nothing was changed.',
   };
 }
@@ -341,6 +348,7 @@ function cardLines(preview) {
     line('operational')(`Treated: ${preview.areas.join(', ')}${preview.pests.length ? ` for ${preview.pests.join(', ')}` : ''}`),
     ...preview.answers.map(answerLine).map(line('operational')),
     line('comms')(`Report the customer reads: “${preview.report}”`),
+    ...(preview.may_reword ? [line('comms')('The online report may reword that text')] : []),
     line('comms')(preview.has_phone
       ? `Texts the customer their report${preview.pay_link ? ' with a pay link' : ''}, with any photos or map already saved on the visit. It may also be emailed`
       : 'No phone number on file, so no text goes out. The report may still be emailed'),

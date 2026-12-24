@@ -106,6 +106,12 @@ postgres('complete_visit on real Postgres', () => {
     return f;
   }
   const input = (f, extra) => ({ appointment_id: f.id, products: [{ name: product.name, amount: 4, unit: 'oz', method: 'perimeter_spray' }], areas: ['Outside'], report: 'Treated the outside of the home for ants.', ...extra });
+  // The summary the customer's own report page prints.
+  const printed = async (recordId) => {
+    const { loadServiceRecordForPdf } = require('../services/service-report/pdf-queue');
+    const { buildReportV1Data } = require('../services/service-report/report-data');
+    return (await buildReportV1Data(await loadServiceRecordForPdf(recordId, mockPg), 'fixture', mockPg, { skipNarrativeGeneration: true })).summary;
+  };
   const run = (f, card, extra) => tool('complete_visit', { ...input(f, extra), ...(card ? { confirmed: true, _verified_complete_visit_version: JSON.parse(JSON.stringify(card._version)) } : {}) }, { isAdmin: true, fullAccess: false, technicianId: null });
   const statusOf = async (f) => (await mockPg('scheduled_services').where({ id: f.id }).first('status')).status;
   const stock = async () => Number((await mockPg('products_catalog').where({ id: product.id }).first('inventory_on_hand')).inventory_on_hand);
@@ -124,6 +130,7 @@ postgres('complete_visit on real Postgres', () => {
     expect(await statusOf(f)).toBe('completed');
     const [record] = await mockPg('service_records').where({ customer_id: f.customerId });
     expect(record.technician_notes).toBe('Treated the outside of the home for ants.');
+    expect(await printed(record.id)).toBe('Treated the outside of the home for ants.');
     const [line] = await mockPg('service_products').where({ service_record_id: record.id });
     expect(line).toMatchObject({ product_name: product.name, amount_unit: 'fl_oz', application_method: 'perimeter_spray' });
     expect(Number(line.total_amount)).toBe(4);
@@ -148,6 +155,7 @@ postgres('complete_visit on real Postgres', () => {
     expect(await statusOf(f)).toBe('completed');
     expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(0);
     const record = await mockPg('service_records').where({ customer_id: f.customerId }).first();
+    expect(await printed(record.id)).toBe('Treated the outside of the home for ants.');
     const frozen = (typeof record.service_data === 'string' ? JSON.parse(record.service_data) : record.service_data).reserviceAsks;
     expect(frozen.answers).toEqual({ [asked.customer_reported[0].item_id]: { answer: 'treated', productIds: [product.id] } });
   });
