@@ -222,6 +222,9 @@
 .ui-action.tech-visit-tip { justify-content: flex-start; height: auto; min-height: 56px; padding: 8px 12px; text-align: left; white-space: normal; }
 .tech-visit-tip-copy { display: block; color: var(--tech-muted); font-size: 14px; font-weight: 400; }
 .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: var(--tech-selected-subfg); }
+.tech-picked { position: relative; }
+.tech-picked > .ui-action.tech-visit-tip { padding-right: 48px; }
+.tech-picked > .ui-action.tech-visit-action.tech-picked-remove { position: absolute; top: 0; right: 0; background: transparent; border-color: transparent; color: var(--tech-selected-fg); }
 .tech-visit-timeline-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; }
 .tech-visit-choice { display: flex; gap: 12px; color: var(--tech-text); margin-top: 8px; font-size: 14px; }
 .tech-visit-checkbox { flex-shrink: 0; background: var(--tech-card); border-color: var(--tech-faint); }
@@ -650,6 +653,7 @@
 .tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-lawn-selected-bg); border: 1px solid var(--tech-lawn-selected-border); color: var(--tech-lawn-selected-fg); }
 .tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true']::before { content: "\2713"; flex-shrink: 0; }
 .tech-lawn-sheet .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: var(--tech-lawn-selected-subfg); }
+.tech-lawn-sheet .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--tech-lawn-selected-fg); }
 /* The bottom bar and its full-width primary CTA. */
 .tech-lawn-sheet .tech-visit-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--tech-border); background: var(--tech-card); }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete { height: 48px; border: 1px solid var(--tech-cta-border); background: var(--tech-cta-bg); color: var(--tech-cta-fg); }
@@ -1078,3 +1082,12 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The small way to the full form at the bottom of a bait station visit. */
 .tech-station-actions { margin-bottom: 8px; }
 .tech-station-map-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* The WDO and slab certificate boxes: the box holds its name and its answer, so the control inside draws no edge. */
+.report-box { position: relative; display: grid; gap: 0; padding: 8px 12px 6px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-primary); }
+.report-box:focus-within { border-color: var(--waves-ocean); box-shadow: 0 0 0 1px var(--waves-ocean); }
+.report-box :is(input, select, textarea).ui-control.ui-control-touch,
+.report-box button[id] { min-height: 48px; padding: 2px 0; border: 0; background-color: transparent; box-shadow: none; outline: none; }
+.report-box select.ui-control.ui-control-touch { padding-right: 28px; background-position: right 4px center; }
+.report-box textarea.ui-control { resize: none; field-sizing: content; }
+.report-box .ui-action.report-answer { border: 1px solid var(--border-strong); background: var(--surface-primary); color: var(--text-primary); font-weight: 500; }
+.report-box .ui-action.report-answer[aria-pressed='true'] { border-color: var(--waves-ocean); background: var(--surface-active); font-weight: 700; }

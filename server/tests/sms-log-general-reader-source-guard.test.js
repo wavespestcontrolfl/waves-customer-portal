@@ -62,6 +62,11 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/review-praise-card.js',
+    snippet: "const inbound = await db('sms_log').where({ id: smsLogId }).first('from_phone');",
+    reason: 'praiseWriterContact: single-row lookup by id of the praise text, for its number only; no message is shown.',
+  },
+  {
     file: 'services/admin-alert-sms-consent-relevance.js',
     snippet: "const texts = await conn('sms_log').where({ direction: 'inbound' }).whereIn('twilio_sid', sids).select('twilio_sid', 'from_phone');",
     reason: "suppressedSids: inbound rows named by their MessageSid, read only for the sender's number; a send reservation is always an outbound row. No message is shown.",
@@ -630,11 +635,6 @@ const ALLOWLIST = [
     file: 'services/workflows/payment-expiry.js',
     snippet: 'const recentNotice = await db(\'sms_log\')',
     reason: 'message_type restricted to \'payment_expiry\', disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
-  },
-  {
-    file: 'services/workflows/renewal-reminder.js',
-    snippet: 'const recent = await db(\'sms_log\')',
-    reason: 'message_type restricted to \'renewal\', disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
   },
   {
     file: 'services/reschedule-link-promises.js',

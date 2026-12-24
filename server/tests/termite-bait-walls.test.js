@@ -3,7 +3,7 @@ jest.mock('../services/property-lookup/lookup-cache', () => ({ attachCountyWalls
 jest.mock('../services/exclusion-starter-footprint', () => ({ fetchStarterFootprint: jest.fn() }));
 const { attachCountyWallsToCachedLookup: save } = require('../services/property-lookup/lookup-cache');
 const { fetchStarterFootprint } = require('../services/exclusion-starter-footprint');
-const { withTermiteBaitWalls } = require('../services/property-lookup/termite-bait-walls');
+const { withTermiteBaitWalls, countyWallsForVisit } = require('../services/property-lookup/termite-bait-walls');
 const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
 
 const ADDRESS = '1 Test St, Bradenton, FL 34205';
@@ -255,4 +255,59 @@ test('a cache-only read measures only for the technician tool, which stops at th
 test('only callers that price a new bait quote declare it, and a call site cannot turn it on', () => {
   expect(lookupOptionsFor('admin_estimate_tool').termiteBaitWalls).toBe(true);
   expect(lookupOptionsFor('report_cross_sell', { termiteBaitWalls: true }).termiteBaitWalls).toBeUndefined();
+});
+
+describe('a pest visit reads the same drawing (owner 2026-12-24)', () => {
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+  // Its own parcel each time: a parcel is asked about once per process.
+  const cachedRow = (parcelId, record = {}, enriched = {}) => ({
+    property_record: { propertyType: 'Single Family', _parcel: { ...PARCEL, paoParcelId: parcelId }, ...record },
+    enriched_snapshot: { propertyType: 'Single Family', aiConfidence: 90, ...enriched }, ai_analysis: {}, lat: '27.4', lng: '-82.5', payload_attempt_id: 'A1', data_saved_at: null,
+  });
+  const KEPT = { parcelId: 'V0', ok: true, wallsFt: 180, aroundCageFt: 230, photoFt: 190 };
+  // The gate is for termite prices only.
+  beforeEach(() => { delete process.env.GATE_TERMITE_COUNTY_WALLS; });
+
+  test('a kept drawing answers at once, with no request', () => {
+    expect(countyWallsForVisit(ADDRESS, cachedRow('V0', { _countyWalls: KEPT }))).toEqual(KEPT);
+    expect(countyWallsForVisit(ADDRESS, cachedRow('V0', { _countyWalls: { parcelId: 'V0', ok: false, reason: 'several_buildings' } }))).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('with none kept the card does not wait: the county is asked once, and the answer is kept for the next card', async () => {
+    let arrive;
+    global.fetch = jest.fn(() => new Promise((resolve) => { arrive = () => resolve(answer([{ ...ROW, PARID: 'V1' }])); }));
+    expect(countyWallsForVisit(ADDRESS, cachedRow('V1'))).toBeNull(); // an answer, not a promise
+    expect(countyWallsForVisit(ADDRESS, cachedRow('V1'))).toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    arrive();
+    await settle();
+    expect(save.mock.calls[0]).toEqual([ADDRESS, expect.objectContaining({ parcelId: 'V1', ok: true, wallsFt: 180 }), over(null)]);
+  });
+
+  test('a county that is down, or has no drawing, breaks nothing and is not asked again by the next card', async () => {
+    global.fetch = jest.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(answer([]));
+    for (const parcelId of ['V2', 'V2', 'V3', 'V3']) {
+      expect(countyWallsForVisit(ADDRESS, cachedRow(parcelId))).toBeNull();
+      await settle();
+    }
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['no cached lookup', null],
+    ['no Manatee parcel', cachedRow('V4', { _parcel: { ...PARCEL, paoParcelId: 'V4', county: 'Sarasota' } })],
+    ['two units', cachedRow('V4', { _parcel: { ...PARCEL, paoParcelId: 'V4', residentialUnits: 2 } })],
+    ['a townhome', cachedRow('V4', {}, { propertyType: 'Townhome' })],
+    ['a malformed row', { property_record: 'nope' }],
+  ])('%s asks for nothing', (_name, row) => {
+    expect(countyWallsForVisit(ADDRESS, row)).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('a drawing kept by a visit moves no termite quote while its gate is off', async () => {
+    const result = home({ _countyWalls: { ...KEPT, parcelId: 'P1' } });
+    expect(await run(result)).toBe(result);
+  });
 });

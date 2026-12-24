@@ -16,7 +16,6 @@ const FILES = [
   'pages/admin/AdminInvoicesPage.jsx',
   'pages/admin/AdsPage.jsx',
   'pages/admin/PPCDashboardPage.jsx',
-  'pages/admin/GBPManagement.jsx',
   'pages/admin/SocialMediaPage.jsx',
   'components/admin/GlobalCommandPalette.jsx',
   'pages/admin/ReviewVelocityEngine.jsx',

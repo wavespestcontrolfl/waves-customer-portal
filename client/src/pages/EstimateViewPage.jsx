@@ -5349,6 +5349,8 @@ const SERVICE_CARD_HEADLINES = {
   rodent_bait: 'Rodent Defense by Waves — exterior stations monitored on schedule',
   palm_injection: 'Palm Care by Waves — injection care timed to your palms',
 };
+// A card with one choice does not ask the customer to pick a program.
+const HEADLINES_BY_CHOICES = { 1: { lawn_care: 'Lawn Care by Waves' } };
 
 // One-time work that belongs to a service renders INSIDE that service's box
 // (owner directive 2026-07-10: the Advance Installation lives with Termite
@@ -6103,7 +6105,7 @@ export function ServiceSection({
           // flow on phones.
           paddingRight: showTierBadge && !compactTierBadge ? 170 : 0,
         }}>
-          {SERVICE_CARD_HEADLINES[sectionSlug]
+          {{ ...SERVICE_CARD_HEADLINES, ...HEADLINES_BY_CHOICES[frequencies.length] }[sectionSlug]
             || (frozen ? 'Same protection — at today\'s price' : 'Same protection — pick the rhythm that fits your home')}
         </h2>
         {showSlider ? (
@@ -6618,12 +6620,13 @@ function recurringCardIntentBody(serviceMode, paymentMethodPreference, firstVisi
   });
 }
 
-function resolveEffectiveRecurringCardPolicy(basePolicy, multiHourManualScheduleAccept) {
-  if (!basePolicy || !multiHourManualScheduleAccept || !basePolicy.required) return basePolicy;
+export function resolveEffectiveRecurringCardPolicy(basePolicy, multiHourManualScheduleAccept) {
+  if (!multiHourManualScheduleAccept || !(basePolicy?.required || basePolicy?.afterVisitExisting)) return basePolicy;
   return {
     ...basePolicy,
     required: false,
     exemptReason: 'multi_hour_office_schedule',
+    afterVisitExisting: false,
     afterVisitConsent: false,
     afterVisitPaused: false,
     afterVisitAutopayOff: false,
@@ -7902,11 +7905,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setReservation((prev) => (prev?.adoptedHold ? null : prev));
       return;
     }
+    // The one picked before a reload: accept is judged on it. A newer reservation keeps its own.
+    setFirstVisitService((picked) => ((reservation?.scheduledServiceId || held.id) === held.id && held.firstVisitService) || picked);
     setReservation((prev) => {
-      // Never clobber a live reservation the customer just created, and never
-      // re-seed the same hold+expiry (that would re-run the countdown).
-      if (prev && prev.scheduledServiceId === held.id && prev.expiresAt === held.reservationExpiresAt) return prev;
-      if (prev && prev.scheduledServiceId && prev.scheduledServiceId !== held.id) return prev;
+      // Never clobber a live reservation the customer just created, nor re-seed the same hold+expiry (re-runs the countdown).
+      if (prev?.scheduledServiceId && (prev.scheduledServiceId !== held.id || prev.expiresAt === held.reservationExpiresAt)) return prev;
       return {
         existingAppointmentId: held.id,
         scheduledServiceId: held.id,

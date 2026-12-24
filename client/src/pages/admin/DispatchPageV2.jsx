@@ -66,6 +66,7 @@ import { Plus } from "lucide-react";
 import { ScheduleStatusBar } from "../../components/schedule/ScheduleStatusTicker";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
+import { editorReportId, resumableReportId } from "../../lib/officialForms";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
 import useVisitLink from "../../components/schedule/useVisitLink";
 import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
@@ -104,6 +105,7 @@ import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
+import { OverdueVisits } from "./dashboard/StaleVisitsCard";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
   shouldMarkCompletionStatusDone,
@@ -498,6 +500,7 @@ export function ScheduleFollowUps() {
         <Link className="text-14 u-focus-ring" to="/admin/dispatch?tab=schedule">Back to Schedule</Link>
       </div>
       <ForgottenMoneyStrip enabled refreshKey={refreshKey} />
+      <OverdueVisits refreshKey={refreshKey} />
       <OnHoldStrip enabled refreshKey={refreshKey} onReschedule={(row) => setMoving(holdRowToReschedule(row))} />
       {moving && (
         <Suspense fallback={<div role="status">Opening visit…</div>}>
@@ -1486,9 +1489,10 @@ export default function DispatchPageV2({
     }
     if (isProjectBackedCompletion(service)) {
       if (projectCompletionIsClosed(service)) return;
-      if (service?.linkedProject?.id) {
-        // Open the existing report in place — no Jobs-page bounce.
-        setContinueProjectId(service.linkedProject.id);
+      // Open the existing report in place — no Jobs-page bounce.
+      const reportId = editorReportId(service);
+      if (reportId) {
+        setContinueProjectId(reportId);
         setContinueProjectService(service);
         return;
       }
@@ -2314,9 +2318,8 @@ export default function DispatchPageV2({
           defaultCustomerId={projectService.customerId}
           defaultCustomerLabel={projectService.customerName}
           defaultScheduledServiceId={projectService.id}
-          defaultProjectDate={
-            String(projectService.scheduledDate || date || "").split("T")[0]
-          }
+          resumeProjectId={resumableReportId(projectService)}
+          defaultProjectDate={String(projectService.scheduledDate || date || "").split("T")[0]}
           defaultInspectionFee={
             /* The WDO line's own net price (never the pre-discount base,
                never a multi-service group total) — see wdoFeeSeedFromVisit. */
@@ -2363,8 +2366,8 @@ export default function DispatchPageV2({
             setScheduleRefreshKey((k) => k + 1);
             // A completed WDO already sent its invoice, armed the customer-side
             // report hold, and closed the linked visit inside the same sheet.
-            // Do not detour into the legacy Project editor afterward.
-            if (p?.id && !outcome.completed) {
+            // Do not detour into the legacy Project editor afterward, nor for a form saved for later.
+            if (p?.id && !outcome.completed && !outcome.savedForLater) {
               setContinueProjectId(p.id);
               // Seed the snapshot with the created project (Codex r5 P2):
               // week rows (and day rows before the refetch lands) carry no

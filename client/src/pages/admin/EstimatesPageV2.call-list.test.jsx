@@ -37,8 +37,6 @@ vi.mock("../../hooks/useFeatureFlag", () => ({
 vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
   default: () => null,
 }));
-vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
-vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -103,6 +101,9 @@ const ROWS = [
     serviceLines: [],
   },
 ];
+
+const none = { count: 0, value: 0 };
+const NO_RESULTS = { months: [{ month: "2026-09-01", accepted: none, expired: none, declined: none }], recentDays: 30, steps: { sent: 0, viewed: 0, accepted: 0 } };
 
 function response(body) {
   return { ok: true, status: 200, json: async () => body, clone() { return this; } };
@@ -183,7 +184,8 @@ beforeEach(() => {
           : listRows.map((r) => (savedOutcomes.has(r.id) ? { ...r, lastCallOutcome: savedOutcomes.get(r.id) } : r));
         return response({ estimates: rows, truncated: false });
       }
-      return response({ resolved: 0, drafted: 0, sources: [] });
+      if (parsed.pathname === "/api/admin/estimates/results") return response(NO_RESULTS);
+      return response({});
     }),
   );
 });
@@ -204,22 +206,19 @@ const settle = () => act(async () => { await new Promise((resolve) => setTimeout
 const rowIds = (container) =>
   Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id"));
 
-const openTotals = async () => {
-  fireEvent.click(await screen.findByRole("button", { name: "Quote totals" }));
-  await screen.findByText("Pipeline value");
-};
-
-it("(desktop) the Call today card counts only the 2h-48h, uncalled viewed offers and filters oldest first", async () => {
+it("(desktop) the Call today row of the Open chart counts only the 2h-48h, uncalled viewed offers and filters oldest first", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
-  await openTotals();
-  const card = screen.getByText("Call today").closest("button");
+  const card = (await screen.findByText("Call today")).closest("button");
   expect(within(card).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
   fireEvent.click(card);
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   // The Call action is on those rows.
   expect(screen.getAllByRole("button", { name: /^Call .* via Waves$/ })).toHaveLength(2);
 });
+
+const searchBox = () => screen.getByRole("searchbox", { name: "Search estimates" });
+const type = (value) => fireEvent.change(searchBox(), { target: { value } });
 
 // The 9 AM push links to /admin/estimates?view=call_today, which redirects to /admin/pipeline?tab=estimates&view=call_today.
 it.each([
@@ -241,18 +240,18 @@ it("(desktop) the link also works on a list that is already open", async () => {
   await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
 });
 
-// A search left on an open list would hide rows the push counted: the link clears it (and the date filter and page).
+// A search left on an open list would hide rows the push counted: the link types its own list over it.
 it.each([
   ["desktop", 1440],
   ["mobile", 390],
-])("(%s) the link on an open list clears a search that hid the Call today rows", async (_label, width) => {
+])("(%s) the link on an open list replaces a search that hid the Call today rows", async (_label, width) => {
   const { container } = renderPage(width, "?tab=estimates");
   await screen.findByText("Fresh View");
   fireEvent.change(screen.getByRole("searchbox", { name: "Search estimates" }), { target: { value: "Fresh View" } });
   await waitFor(() => expect(rowIds(container)).toEqual(["v-1h"]));
   act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  expect(screen.getByRole("searchbox", { name: "Search estimates" })).toHaveValue("");
+  expect(searchBox()).toHaveValue("Call today");
   await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
 });
 
@@ -332,8 +331,7 @@ it.each([
 it("(desktop) Pick reason lists recently expired opened offers and saves a reason without a status", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
-  await openTotals();
-  const card = screen.getByText("Pick reason", { selector: "div" }).closest("button");
+  const card = (await screen.findByText("Needs reason")).closest("button");
   expect(within(card).getByText("1")).toBeInTheDocument(); // not the 60-day-old one
   fireEvent.click(card);
   await waitFor(() => expect(rowIds(container)).toEqual(["x-1"]));
@@ -347,11 +345,12 @@ it("(desktop) Pick reason lists recently expired opened offers and saves a reaso
   expect(patches[0].body).not.toHaveProperty("status");
 });
 
-it.each([1440, 390])("both call lists are in the row at %ipx and Call today runs oldest first", async (width) => {
+it.each([1440, 390])("both call lists are found by typing at %ipx and Call today runs oldest first", async (width) => {
   const { container } = renderPage(width);
   await screen.findByText("Fresh View");
-  expect(await screen.findByText(/^Reason \(1\)$/)).toBeInTheDocument();
-  fireEvent.click(screen.getByText(/^Call today \(2\)$/));
+  type("needs reason");
+  await waitFor(() => expect(rowIds(container)).toHaveLength(1));
+  type("call today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
 });
 
@@ -374,18 +373,18 @@ it.each([
 
   const phone = renderPage(390);
   await screen.findByText("Portal Quote");
-  fireEvent.click(screen.getByText(/^Awaiting \(/));
+  type("awaiting");
   await waitFor(() => expect(rowIds(phone.container)).toContain("v-5h"));
   expect(rowIds(phone.container).includes("ss-1")).toBe(!flagged);
 });
 
-// The Sent tile counts the rows its drilldown lists (codex pre-push P1): a self-serve quote nobody
+// The Open chart counts the rows typing "sent" lists (codex pre-push P1): a self-serve quote nobody
 // delivered is no send, so both leave it out; the same row unflagged is the control. One staff
 // scheduled to send (ss-2) counts either way, as scheduled.
 it.each([
   ["a staff quote (control)", false],
   ["a self-serve quote nobody delivered", true],
-])("%s viewed 3 days ago: the Sent tile counts the rows its drilldown lists", async (_label, flagged) => {
+])("%s viewed 3 days ago: the Open chart counts the rows typing sent lists", async (_label, flagged) => {
   const scheduled = {
     ...viewed("ss-2", "Portal Scheduled", 4 * DAY, { source: "plan_start", undeliveredSelfServe: true }),
     status: "scheduled",
@@ -393,11 +392,9 @@ it.each([
   listRows = [...ROWS, viewed("ss-1", "Portal Quote", 3 * DAY, { source: "plan_start", undeliveredSelfServe: flagged }), scheduled];
   const { container } = renderPage();
   await screen.findByText("Portal Quote");
-  await openTotals();
   const sentRows = ["v-1h", "v-5h", "v-30h", "v-called", "v-cold", "ss-2", ...(flagged ? [] : ["ss-1"])];
-  const tile = screen.getByRole("button", { name: /^Sent/ });
-  expect(tile.querySelector(".font-medium").textContent).toBe(String(sentRows.length));
-  fireEvent.click(tile);
+  expect(await screen.findByText(new RegExp(`^${sentRows.length} open, `))).toBeInTheDocument();
+  type("sent");
   await waitFor(() => expect([...rowIds(container)].sort()).toEqual([...sentRows].sort()));
 });
 
@@ -768,18 +765,13 @@ it("(desktop) Awaiting lists only valid open sent offers and excludes terminal/i
   const { container } = renderPage(1440);
   await screen.findByText("Viewed Pending");
 
-  const btn = screen.getByRole("button", { name: "Awaiting (2)" });
-  expect(btn).toHaveAttribute("aria-pressed", "false");
-  fireEvent.click(btn);
+  type("awaiting");
 
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
-  const activeBtn = screen.getByRole("button", { name: "Awaiting (2)" });
-  expect(activeBtn).toHaveAttribute("aria-pressed", "true");
 
-  // All goes back to every non-archived row.
-  fireEvent.click(screen.getByRole("button", { name: /^All \(/ }));
+  // An empty box goes back to every non-archived row.
+  type("");
   await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
-  expect(screen.getByRole("button", { name: "Awaiting (2)" })).toHaveAttribute("aria-pressed", "false");
 });
 
 it("(mobile) Awaiting filters exclusions, preserves sort, and shows text-14 Sent age only in this filter", async () => {
@@ -791,7 +783,7 @@ it("(mobile) Awaiting filters exclusions, preserves sort, and shows text-14 Sent
   // Outside Awaiting approval, mobile rows do not show the dedicated Sent age line.
   expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
 
-  fireEvent.click(await screen.findByText("Awaiting (2)"));
+  type("awaiting");
 
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
   const viewedSentAge = within(rowOf(container, "aw-viewed")).getByText("Sent 4h ago");
@@ -799,8 +791,8 @@ it("(mobile) Awaiting filters exclusions, preserves sort, and shows text-14 Sent
   const sentSentAge = within(rowOf(container, "aw-sent")).getByText("Sent 2d ago");
   expect(sentSentAge).toHaveClass("text-14");
 
-  // Switching back to All hides the mobile Sent age line again.
-  fireEvent.click(await screen.findByText(/^All \(\d+\)$/));
+  // Emptying the box hides the mobile Sent age line again.
+  type("");
   await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
   expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
 });
@@ -818,10 +810,11 @@ it.each([
   }
 });
 
-it("(desktop) empty Awaiting approval state labels the filter clearly", async () => {
+it("(desktop) an empty Awaiting list says so, with its word still in the box", async () => {
   listRows = buildAwaitingApprovalFixture().filter((r) => !r.id.startsWith("aw-"));
   renderPage(1440, "?tab=estimates&filter=awaiting_approval");
-  expect(await screen.findByText(/No estimates in "Awaiting"/)).toBeInTheDocument();
+  expect(await screen.findByText("No estimates found")).toBeInTheDocument();
+  expect(searchBox()).toHaveValue("Awaiting");
 });
 
 it.each(['all', 'awaiting_approval', 'viewed'])('opens a draft for the chosen awaiting quote on mobile without sending (%s)', async (filter) => {

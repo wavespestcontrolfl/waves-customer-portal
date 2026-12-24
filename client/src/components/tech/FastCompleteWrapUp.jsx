@@ -42,7 +42,7 @@ import {
   wrapUpShowPayLink,
 } from '../../lib/fast-complete-wrap-up';
 import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
-import { etDateString, formatETDateOnly } from '../../lib/timezone';
+import { etDateString, formatETDateOnly, startCustomTime } from '../../lib/timezone';
 import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
 import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer';
 import { isDictationPending } from '../../hooks/dictationPending';
@@ -386,7 +386,7 @@ function ReviewTiming({ choice, set, hint, preview }) {
   const routine = choice.reviewTiming === 'auto' && preview?.schedulerEnabled === true;
   return (
     <div className="tech-wrapup-timing tech-wrapup-indent">
-      <Select className="tech-visit-control" aria-label="Review request timing" value={choice.reviewTiming} onChange={(e) => set('reviewTiming')(e.target.value)}>
+      <Select className="tech-visit-control" aria-label="Review request timing" value={choice.reviewTiming} onChange={(e) => { set('reviewTiming')(e.target.value); startCustomTime(e.target.value, choice.reviewCustomAt, set('reviewCustomAt')); }}>
         {REVIEW_TIMING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </Select>
       {choice.reviewTiming === 'custom' && (

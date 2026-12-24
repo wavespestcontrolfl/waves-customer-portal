@@ -6,8 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import PushSettingsV2 from './PushSettingsV2';
 import { ensurePushSubscription } from '../../lib/push-subscribe.js';
 
-// Its own request and its own tests (SpokenAlertsCard.test.jsx).
+// Their own requests and their own tests.
 vi.mock('./SpokenAlertsCard', () => ({ default: () => null }));
+vi.mock('./GlassesCommandsCard', () => ({ default: () => null }));
 vi.mock('../../lib/push-subscribe.js', () => ({
   ensurePushSubscription: vi.fn(async () => ({})),
 }));

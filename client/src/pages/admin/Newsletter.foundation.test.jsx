@@ -60,9 +60,9 @@ it('renders no Compose, Calendar, New Campaign, Draft, Edit or Correct copy cont
  expect(view.container).not.toHaveTextContent(/Open composer|Compose manually/i);
  expect(removedRequests()).toEqual([]);
 });
-it('tells the operator the weekly issue comes from the autopilot when no campaign exists',async()=>{
+it('says there are no campaigns yet, without naming the retired Wednesday autopilot',async()=>{
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage/></MemoryRouter>);
- expect(await screen.findByText('No campaigns yet. The weekly issue appears here after the Wednesday autopilot drafts it.')).toBeInTheDocument();
+ expect(await screen.findByText('No campaigns yet.')).toBeInTheDocument();
 });
 it('clears stale summary badges when an automatic summary refresh fails',async()=>{
  render(<MemoryRouter><NewsletterPage/></MemoryRouter>);
@@ -126,7 +126,9 @@ it('ignores the first StrictMode events response after the second setup has load
 });
 
 
-it.each(['bulk', 'merge'])('recovers inbox polling after a failed %s action cancels a foreground read', async (action) => {
+// A queue or search change clears the ticks at once, so an action can only
+// overtake a re-read of the rows already shown.
+it.each(['bulk', 'merge'])('recovers inbox polling after a failed %s action cancels a read in flight', async (action) => {
  const events=[{id:'event-a',title:'First event',adminStatus:'pending'}, {id:'event-b',title:'Second event',adminStatus:'pending'}];
  let reads=0;
  let cancelledSignal;
@@ -146,9 +148,9 @@ it.each(['bulk', 'merge'])('recovers inbox polling after a failed %s action canc
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter>);
  fireEvent.click(within((await screen.findByText('First event')).closest('tr')).getByRole('checkbox'));
  fireEvent.click(within(screen.getByText('Second event').closest('tr')).getByRole('checkbox'));
- fireEvent.change(screen.getByRole('combobox',{name:'Freshness'}),{target:{value:'fresh'}});
- await screen.findByText('Loading events...');
- fireEvent.click(action==='merge'?screen.getByRole('button',{name:'Merge 2'}):screen.getByRole('button',{name:'Approve',exact:true}));
+ fireEvent(window,new Event('online'));
+ await waitFor(()=>expect(cancelledSignal).toBeDefined());
+ fireEvent.click(action==='merge'?screen.getByRole('button',{name:'Merge 2'}):within(screen.getByText('2 selected').parentElement).getByRole('button',{name:'Approve',exact:true}));
  if(action==='bulk')await screen.findByText('0 of 2 events updated. Bulk approve failed: Synthetic action failure. 2 still selected.');
  else {
   fireEvent.click(screen.getByRole('button',{name:'Merge events'}));

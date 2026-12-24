@@ -97,6 +97,21 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it('a re-service booked for a named pest opens on that card, never the house mix', async () => {
+  const service = cockroachService({ serviceType: 'Pest Control Re-Service', isCallback: true, completionProfile: { serviceKey: 'pest_re_service' }, findingsSchema: null });
+  const catalog = [{ id: 'on', name: 'Onslaught Fastcap', category: 'Insecticide' }, { id: 'tau', name: 'Taurus SC', category: 'Insecticide' }, { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'Insecticide' }];
+  const card = { serviceId: service.id, unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } };
+  stubFetchWithImmediateDefaults({ ...card, programKey: 'pest', matchedVisit: { visit: 7, reason: 'reservice_spiders', matched: true }, source: 'protocol_visit', products: [{ id: 'on', name: 'Onslaught Fastcap', completionApplicationMethod: 'spot_treatment' }] });
+  render(<CompletionPanel service={service} products={catalog} onClose={() => {}} onSubmit={vi.fn()} />);
+  await screen.findByText('Onslaught Fastcap');
+  expect(screen.queryByText('LESCO Crosscheck Plus')).toBeNull();
+  cleanup();
+  stubFetchWithImmediateDefaults({ ...card, programKey: 'pest', matchedVisit: { visit: 1, reason: 'general_pest', matched: true }, source: 'none', products: [] });
+  render(<CompletionPanel service={service} products={catalog} onClose={() => {}} onSubmit={vi.fn()} />);
+  await screen.findByText('LESCO Crosscheck Plus');
+  expect(screen.queryByText('Onslaught Fastcap')).toBeNull();
+});
+
 it('an untouched Tree & Shrub suggestion requires an actual quantity before closeout', async () => {
   const service = cockroachService({ serviceType: 'Tree & Shrub Care',
     completionProfile: { serviceKey: 'tree_shrub', findingsType: 'tree_shrub', requiresProducts: false },

@@ -25,7 +25,7 @@ import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
-import { LeadSpeedChart } from "./quotes/QuoteCharts";
+import { LeadCharts } from "./quotes/QuoteCharts";
 import {
   ActionFeedback,
   Badge,
@@ -1536,7 +1536,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             onShowAllLeads={showAllLeads}
             onClearFilters={clearFilters}
           />
-          <LeadSpeedChart />
+          <LeadCharts hidden={Boolean(filters.search.trim())} />
           <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
             {{
               loading: "Loading leads…",

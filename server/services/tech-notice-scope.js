@@ -61,12 +61,14 @@ const { callEndedAtSql } = require('./sms-pending-conversations');
 const { phoneIdentitySql } = require('./sms-response-policy');
 const sameSender = (alias, column) => `${phoneIdentitySql(`${alias}.${column}`)} = ${phoneIdentitySql("(tech_notifications.payload->>'from')")}`
   + ` AND (${alias}.customer_id IS NULL OR tech_notifications.payload->>'customer_id' IS NULL OR ${alias}.customer_id::text = tech_notifications.payload->>'customer_id')`;
-const callAfterText = (endedAt) => `cl.status = 'completed' AND cl.created_at > tech_notifications.created_at - interval '1 day' AND ${endedAt} > tech_notifications.created_at`;
+// Put back with Undo (`kept_at`): only an answer after that counts.
+const ASKED_AT_SQL = "GREATEST(tech_notifications.created_at, (tech_notifications.payload->>'kept_at')::timestamptz)";
+const callAfterText = (endedAt) => `cl.status = 'completed' AND cl.created_at > tech_notifications.created_at - interval '1 day' AND ${endedAt} > ${ASKED_AT_SQL}`;
 // A held call sent to voicemail had a person on it only up to then, not until the recording ended.
 const personLeftAt = `COALESCE(${HOLD_VOICEMAIL_AT_SQL}, ${callEndedAtSql('cl')})`;
 const TEXT_ANSWERED_SQL = "(tech_notifications.type = 'tech_line_sms' AND ("
   + "EXISTS (SELECT 1 FROM sms_log os WHERE os.direction = 'outbound' AND os.status IN ('sent', 'delivered')"
-  + ` AND os.created_at > tech_notifications.created_at AND ${operatorReplySql('os')} AND ${withoutProactiveDraftSql('os')} AND ${sameSender('os', 'to_phone')})`
+  + ` AND os.created_at > ${ASKED_AT_SQL} AND ${operatorReplySql('os')} AND ${withoutProactiveDraftSql('os')} AND ${sameSender('os', 'to_phone')})`
   + ` OR EXISTS (SELECT 1 FROM call_log cl WHERE cl.direction = 'outbound' AND ${callAfterText(callEndedAtSql('cl'))} AND ${personCallBackSql('cl')} AND ${sameSender('cl', 'to_phone')})`
   + ` OR EXISTS (SELECT 1 FROM call_log cl WHERE cl.direction = 'inbound' AND cl.answered_by = 'human' AND ${callAfterText(personLeftAt)} AND ${sameSender('cl', 'from_phone')})))`;
 
@@ -90,4 +92,4 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   q = q.whereRaw('NOT ' + LEFT_STOP_CLOSED_SQL).whereRaw(`NOT ${LEFT_STOP_WAITING_SQL}`).whereRaw(`NOT ${TEXT_ANSWERED_SQL}`);
   return unreadOnly ? q.where({ read: false }) : q;
 }
-module.exports = { scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };
+module.exports = { TEXT_ANSWERED_SQL, scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };

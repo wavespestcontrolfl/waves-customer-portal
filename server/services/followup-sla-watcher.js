@@ -46,6 +46,7 @@ const { raiseAdminAlert, composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY
 const { fitAction, tidyName, shortDateET, redactedWords, listWords, nameOnFileForPhone } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { agreedTimes } = require('./schedule-visit-proof');
+const { withoutOwnAlerts } = require('./promise-own-alert');
 const {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, operatorReply, personCallBack, smsDelivered,
   operatorSentSql, smsContactSelects, callContactSelects, connectedOutboundCallSql,
@@ -859,13 +860,13 @@ async function runFollowUpSlaWatcher({ now = new Date() } = {}) {
   });
 }
 
-function standingUpdatePatch(meta, list, link, ids) {
+function standingUpdatePatch(trx, meta, list, link, ids) {
   return {
     title: list.stored.title,
     body: list.stored.body,
     detail: list.stored.detail,
     link,
-    metadata: JSON.stringify({ ...meta, ...list.metadata, missed_commitment_ids: ids }),
+    metadata: NotificationService._private.quietMetadata(trx, { ...meta, ...list.metadata, missed_commitment_ids: ids }),
   };
 }
 
@@ -894,7 +895,7 @@ async function applyFreshDailyAlert({ trx, latest, meta, ids, freshCount, list, 
   const staffClosedToday = Boolean(latest?.done_at) && isPersonDoneBy(latest?.done_by);
   if (meta?.dedupeKey === key && (!meta.emptied || staffClosedToday)) {
     if (!latest?.done_at) {
-      await trx('notifications').where({ id: latest.id }).whereNull('done_at').update(standingUpdatePatch(meta, list, link, ids));
+      await trx('notifications').where({ id: latest.id }).whereNull('done_at').update(standingUpdatePatch(trx, meta, list, link, ids));
     }
     return 0;
   }
@@ -930,7 +931,7 @@ async function applyRollingAlert({ trx, latest, meta, shown, ids, fresh, list, l
   }
   if (!shown.length) return 0;
   if (list && latest?.done_at) return 0;
-  const patch = list ? standingUpdatePatch(meta, list, link, ids) : emptiedStandingPatch(meta, latest, emptiedText, now, trx);
+  const patch = list ? standingUpdatePatch(trx, meta, list, link, ids) : emptiedStandingPatch(meta, latest, emptiedText, now, trx);
   if (sameStandingContent(patch, latest, ids.length, shown.length)) return 0;
   const q = trx('notifications').where({ id: latest.id });
   await (list ? q.whereNull('done_at') : q).update(patch);
@@ -998,7 +999,9 @@ async function runInner({ now = new Date() } = {}) {
   const heldOver = liveCandidates.filter((r) => unverified.has(r.call_log_id) && shown.includes(String(r.id)));
   const heldFollowed = await settledIds(db, heldOver).catch(() => new Set());
   const carried = heldOver.filter((r) => !heldFollowed.has(r.id));
-  const onList = [...missed, ...carried].sort((a, b) => a.sla_due_at - b.sla_due_at);
+  // A promise with its own open alert is pushed again there, not listed too; one already listed stays.
+  const isShown = (r) => shown.includes(String(r.id));
+  const onList = [...missed.filter(isShown), ...await withoutOwnAlerts(missed.filter((r) => !isShown(r)), { now }), ...carried].sort((a, b) => a.sla_due_at - b.sla_due_at);
   // An emptied list's close is worked out before the publishing transaction
   // (a failed read there would abort it); a failed lookup leaves the list
   // for the next tick and fails job health like any unverified call.

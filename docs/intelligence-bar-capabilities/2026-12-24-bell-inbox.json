@@ -1,0 +1,26 @@
+[
+  {
+    "id": "d0378f8dc6c1ca7b3cd06ea5",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/hooks/useBellInbox.js",
+      "line": 12,
+      "handler": "send"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ILLHjXkD227MlkG7OP0Jf4NCWAOYYTMxfU9xVYCe3Zc",
+    "evidence": [
+      "client/src/components/admin/AdminBellInbox.test.jsx",
+      "server/tests/bell-inbox-postgres.test.js"
+    ],
+    "exception": {
+      "review": "The bell inbox: source review plus AdminBellInbox.test.jsx and bell-inbox-postgres.test.js (filters and counts, Later and its Undo, the Cleared line and its Undo).",
+      "reason": "Admin-only calls under /admin/notifications: GET ?group= and /inbox read; PUT and DELETE /:id/later hide a bell row until later or bring it back; PUT /:id/reopen is the Recently done reopen. They change a staff notification's own state only: nothing goes to a customer and no money moves. Parity remains unsupported and unverified."
+    }
+  }
+]

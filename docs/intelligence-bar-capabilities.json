@@ -92,16 +92,6 @@
     {"id":"93ab052428799d80f494340b","module":"AdsLsaSimulationPanel.jsx","ui":{"file":"client/src/components/admin/AdsLsaSimulationPanel.jsx","line":137,"handler":"AdsLsaSimulationPanel"},"operation":{"method":"GET","endpoint":"/admin/ads/lsa-simulation","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RaPwwcxE8OkMCU7PYoj6UXfzdNNFbiQyw9h44R65-OQ","tools":[],"evidence":["client/src/components/admin/AdsLsaSimulationPanel.test.jsx","server/tests/ads-lsa-simulation.test.js","server/tests/ads-lsa-simulation-postgres.test.js"],"exception":{"review":"Read-only LSA simulation panel (owner 2026-12-21, approved the finished panel): source review, server Jest and PostgreSQL tests, client Vitest tests, and 360px/390px/1300px light and dark visual check.","reason":"Read-only GET /admin/ads/lsa-simulation (requireAdmin); no mutation, no Google call, sends null after Jan 31, 2027, and no Intelligence Bar chat parity claim."}},
     {"id":"03db26d59bec7a43b378a402","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":108,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/funnel","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BWZUEPRf42Nz1iINhxHjzjuH5NB_BLq712SXs3VcVY0","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
     {"id":"97240b797e6181b09b609b8a","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":111,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/revenue-attribution","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RjTc1qFNtmvJhRwGiS5hmaIIbWOc9jOwODB7wsdogj8","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
-    {"id":"172edae55e60253dbf63806d","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":169,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dYsDo9pPyRYvtNKG14Stvb31mq4Vgw5D62CbK6OeAr0","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
-    {"id":"291af4647d4bcf1177dc507c","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":171,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/today-completion","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WcX15RRicIRfKD_6YgDhFrIOQ7rTSIyhx5Y_xuD4rLQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
-    {"id":"2dae32e41c0b090c622a54d0","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":251,"handler":"AdminAlertsPage"},"operation":{"method":"GET","endpoint":"/admin/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RngWN_U8UEMqzBhSSFYOxnM5WdyslzoLN_XxeS6uGjQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
-    {"id":"a12330e793184341c89ee576","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":170,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/command-center/stale-visits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ZrhNVzgInEqNrx-NhXpty2dnmsFgXjRUR5I_vFM7NGI","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
-    {"id":"1c3a6b1fa4bfca2b4e2d675b","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":278,"handler":"runAction"},"operation":{"method":"POST","endpoint":"/admin/notifications/:param/actions/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"z5mWKJXqpcvWqylhmMv45Fu9NqyAHJhqnz8xJg6nD7k","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Alerts Feed quick actions PR #10327 (2026-12-22): the Feed offers the same row steps as the header bell, through the endpoints the bell already uses. Endpoints, methods and auth guards unchanged.","reason":"Runs one server-set alert button, fenced on its version; same call as the bell. Call starts a real phone call. The server owns the button list and each step's checks; no Intelligence Bar capability is claimed."}},
-    {"id":"737144422f21b7524d3ebb58","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":211,"handler":"AlertsFeedTab"},"operation":{"method":"PUT","endpoint":"/admin/notifications/read-all","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Dbrz2cr_wFPc-OufeD64yBDm5b256B3UXJGIgy6Fc6I","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
-    {"id":"8f5aec4df6c88c294356f806","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":262,"handler":"done"},"operation":{"method":"PUT","endpoint":"/admin/notifications/:param/done","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nkpmoYEjqzJFPjX6045Cb0CY1cyw2bcnry6feYO08NQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Alerts Feed quick actions PR #10327 (2026-12-22): the Feed offers the same row steps as the header bell, through the endpoints the bell already uses. Endpoints, methods and auth guards unchanged.","reason":"Closes one alert, fenced on its version; same call as the bell."}},
-    {"id":"a98e60f992b279a2a37a1f78","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":240,"handler":"logTap"},"operation":{"method":"POST","endpoint":"/admin/notifications/:param/button-tap","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"zvR2Ax_iafHohUc40-qGJEy3ixJQlHAgSW4DlB_Jj-Q","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Alerts Feed quick actions PR #10327 (2026-12-22): the Feed offers the same row steps as the header bell, through the endpoints the bell already uses. Endpoints, methods and auth guards unchanged.","reason":"Records which alert button was tapped; changes no business record."}},
-    {"id":"c509c790c1e97e77a28b7fa1","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":246,"handler":"open"},"operation":{"method":"PUT","endpoint":"/admin/notifications/:param/read","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CQMoZDqPsrqEEwA7rVtRTmdz8K5Vs9uxC3cOktuRKwY","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Alerts Feed quick actions PR #10327 (2026-12-22): the Feed offers the same row steps as the header bell, through the endpoints the bell already uses. Endpoints, methods and auth guards unchanged.","reason":"Marks one alert read; same call as the bell."}},
-    {"id":"c83abf2f55655547de047175","module":"alerts","ui":{"file":"client/src/pages/admin/alerts/AlertsFeedTab.jsx","line":87,"handler":"fetchFeedPage"},"operation":{"method":"GET","endpoint":"/admin/notifications","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UgNQKa8-LQ5Dz9N7L4pw4JkzYDuSNwx5KzMlB_SSnjY","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
     {"id":"ee393b8ccb6821940a7b514d","module":"accounting","ui":{"file":"client/src/pages/admin/accounting/api.js","line":39,"handler":"downloadCsv"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"ZOCZovRtgfoiKrPOCNqYym9N2S_MQMup0R5S3yW5GLQ","evidence":["server/tests/accounting-csv-export.test.js","client/src/pages/admin/accounting/ReportsTab.test.jsx"],"exception":{"review":"General Ledger CSV report exports PR 2A (owner 2026-12-19 accounting audit fixes, $0/mo): source review, server Jest route/CSV-escaping/TIN-masking tests, client Vitest RTL tests, and Playwright desktop/mobile visual verification.","reason":"Authenticated read-only CSV download helper (GET /api/admin/accounting/reports/:reportType/export.csv, requireAdmin) streaming binary text/csv files for CPA/tax exports; binary file download is outside Intelligence Bar text tool scope."}},
     {"id":"60f402970a994e43609ca95f","module":"accounting","ui":{"file":"client/src/pages/admin/accounting/api.js","line":64,"handler":"downloadCsv"},"operation":{"method":"LOCAL_EXPORT","endpoint":null,"resolution":"local_export"},"status":"reviewed_unmapped","reviewedFingerprint":"SBMez_bNgaPgcTlUQWo4ounE4KQHdOHvoPee8nefTL4","evidence":["server/tests/accounting-csv-export.test.js","client/src/pages/admin/accounting/ReportsTab.test.jsx"],"exception":{"review":"General Ledger CSV report exports PR 2A (owner 2026-12-19 accounting audit fixes, $0/mo): source review, server Jest route/CSV-escaping/TIN-masking tests, client Vitest RTL tests, and Playwright desktop/mobile visual verification.","reason":"Browser Blob URL creation (URL.createObjectURL) to save the downloaded read-only General Ledger CSV report locally; client-side file save is outside Intelligence Bar text tool scope."}},
     {"id":"bf905e927ce2ab9822b63b66","module":"ContractSendPanel.jsx","ui":{"file":"client/src/pages/admin/ContractSendPanel.jsx","line":488,"handler":"createContractDraft"},"operation":{"method":"POST","endpoint":"/admin/document-templates/:param/contracts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dCrNq6LyFrolx3jqE5pfxtp9UqjuCrviw3hewxoZZ7U","evidence":["client/src/pages/admin/DocumentTemplatesPage.link-freshness.test.jsx","client/src/pages/admin/DocumentTemplatesPage.issue-bulk.test.jsx","server/tests/admin-contracts-direct-send.test.js","server/tests/contract-third-party-email.test.js","client/src/pages/admin/ContractThirdPartySend.test.jsx"],"exception":{"review":"Contracts mobile send-first overhaul PR 1 + Email-first third-party sending PR 2 (GATE_CONTRACT_THIRD_PARTY_SEND, owner 2026-12-19, $0/mo): source review, fail-first server guard proofs, Vitest RTL tests, and Playwright 390px/1440px visual check.","reason":"Direct admin contract send workflow (customer lookup, draft-only contract create, and single-token Email/SMS/Both send); outbound customer messaging deliberately excluded from Intelligence Bar chat actions."}},
@@ -1398,7 +1388,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "KyYqyS3Om1vU8qq-t4nME03fyjZ8QF4MWOP6ubfsUuA",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "KyYqyS3Om1vU8qq-t4nME03fyjZ8QF4MWOP6ubfsUuA",
+      "tools": [
+        "post_to_social"
+      ],
+      "domainOperation": "services/social-media.js publishToAll",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_SOCIAL_POST, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The exact words, the link and every page are pinned and derived again at Confirm.",
+      "inputsAndEffects": "One text and an optional link on the named Facebook, LinkedIn, Google and X pages. The same content checks, switches and pause as the button.",
+      "review": "Owner 2026-12-24. Request traced against the Social page handler.",
+      "verifiedScopes": [
+        "owner: post one text, with or without a link, on named pages"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "Instagram, pictures, videos and a different text per page",
+          "reason": "The picture is made after the tap, so a card cannot show it; these stay on the Social page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-social-post-postgres.test.js"
+      ]
     },
     {
       "id": "07325588b1347d2db7695e0f",
@@ -6362,24 +6373,6 @@
       },
       "baselineFingerprint": "wkyb84jV1uMXTAyzPOA9M1YxxgGjGytWQOj0ePulG8w",
       "status": "unmapped"
-    },
-    {
-      "id": "25418f0adc1315db20746c13",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 136,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped",
-      "relocatedFrom": "5efa211c5f084b71a03d8a11",
-      "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions. The unchanged internal-link list GET moved into the request-sequenced loadLinks callback, which is reused for visible-page refresh without changing its route or query."
     },
     {
       "id": "258309358bc3e322acce6532",
@@ -11458,7 +11451,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "w_mhUFKe4nGjo1m7BcAudgeBYJEy6_1GomtXLJAxRnE",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "w_mhUFKe4nGjo1m7BcAudgeBYJEy6_1GomtXLJAxRnE",
+      "tools": [
+        "open_blog_preview"
+      ],
+      "domainOperation": "routes/admin-content-v2.js openBlogPreview",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_BLOG_PUBLISH, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The post, its text and its publishing state are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The post by title. The same lease, content checks and preview as the button. Nothing goes live.",
+      "review": "Owner 2026-12-24. Request traced against the Blog page handler.",
+      "verifiedScopes": [
+        "owner: open the preview of a post, an update or a retry"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "edits not saved yet",
+          "reason": "The button saves the editor first; the bar uses the text as saved."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-blog-publish-postgres.test.js"
+      ]
     },
     {
       "id": "44605d8ddc598c617072e0f0",
@@ -15768,10 +15782,10 @@
       },
       "baselineFingerprint": "6uU-vawYCk2S_J-EhhdS_yRkGPw4SzUZIpiFSLWwMIU",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "dGJCULT0hoySoYrn7QfbgV03MSo0njlRsTZilgAIegQ",
+      "reviewedFingerprint": "AX56Pq4LeuQFa1x5AXMNwJBhRPCpqkmn9n3UcTLUsho",
       "exception": {
-        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and email-only payload semantics retained.",
-        "reason": "The existing add-subscriber mutation remains unsupported by Intelligence Bar; this change only replaces its native prompt with a reviewed dialog."
+        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and email-only payload semantics retained. 2026-12-24: the same request adds confirmResubscribe: true only on the second press, after the server answered that the address unsubscribed; endpoint and method unchanged.",
+        "reason": "The existing add-subscriber mutation remains unsupported by Intelligence Bar; the 2026-12-24 change only adds the operator's second yes for an address that unsubscribed."
       }
     },
     {
@@ -16074,22 +16088,6 @@
         "server/tests/admin-invoices-create-handler-replay.test.js",
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
-    },
-    {
-      "id": "5efa211c5f084b71a03d8a11",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 131,
-        "handler": "loadLinks"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped"
     },
     {
       "id": "5f09d481def70366f1f6b475",
@@ -21175,7 +21173,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "sZupUXmetllyk96tqgDoFLVhrWTZ0F6kM-eLCeju_HM",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "sZupUXmetllyk96tqgDoFLVhrWTZ0F6kM-eLCeju_HM",
+      "tools": [
+        "publish_blog_post"
+      ],
+      "domainOperation": "services/content-astro/astro-publisher.js mergeAstro",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_BLOG_PUBLISH, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The post, its text and its publishing state are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The post by title. The same checks and go-live step as the button, pinned to the commit the card was made for.",
+      "review": "Owner 2026-12-24. Request traced against the Blog page handler.",
+      "verifiedScopes": [
+        "owner: put an open preview live"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "approving a removal",
+          "reason": "Refused; taking a post off the website stays on the Blog page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-blog-publish-postgres.test.js"
+      ]
     },
     {
       "id": "7e8075dc6265360624d2f14e",
@@ -23982,7 +24001,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "19QznvdeJgIwsLfwWToPoSgOr-sRPL6eLM8YYVptK4g",
+      "reviewedFingerprint": "2f9Zzv6WpDi6jDtBgonYZfngcVi_hAOb_CvQZV7A9vs",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB client transport is not an application domain capability. Exposing query/approval/receipt/session credentials as model tools would cross the confirmation boundary. Concrete domain actions remain separate census rows."
@@ -27044,12 +27063,30 @@
         "endpoint": "/admin/timetracking/technicians/:param",
         "resolution": "literal_or_template"
       },
-      "status": "reviewed_unmapped",
+      "baselineFingerprint": "zwCjyYzUYooKzpRmhkvIAp11AsQWBr8on52c_6r2PeY",
+      "status": "partially_verified",
       "reviewedFingerprint": "zwCjyYzUYooKzpRmhkvIAp11AsQWBr8on52c_6r2PeY",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (480c9452f15b9c4dfe47c7cb) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+      "tools": [
+        "staff_login"
+      ],
+      "domainOperation": "routes/admin-timetracking.js deactivateTechnician",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_STAFF_LOGINS, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The person, their login as it was and the change are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The person and the change. The handler's own sign-outs, employment dates and refusals apply.",
+      "review": "Owner 2026-12-24. Request traced against the Staff page handler.",
+      "verifiedScopes": [
+        "owner: turn one staff login off or back on"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "the owner's own login and people not hired yet",
+          "reason": "Refused; those are handled on the Staff page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-staff-login-postgres.test.js",
+        "server/tests/intelligence-bar-staff-login.test.js"
+      ]
     },
     {
       "id": "a1d3c80b71a25406b3da1982",
@@ -28589,30 +28626,6 @@
       "status": "unmapped"
     },
     {
-      "id": "abc9c0c64f787162272d89d2",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 285,
-        "handler": "submitLinkDecision"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/internal-links/:param/decision",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Nwxb_F3v0DCj2xMZzVYiCEqpyBYhnH7fSoXNdezNeC8",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "cCFCevtNqm3PGdA3be09awxabOrNtAc1kEiUQSUUZH4",
-      "evidence": [
-        "client/src/pages/admin/AutonomousContentReviewPage.test.jsx"
-      ],
-      "exception": {
-        "review": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions.",
-        "reason": "Existing authenticated POST /admin/content/internal-links/:id/decision now captures the selected link ID before submitting and applies the response only while that selection still owns it. Decision, note payload, authorization, and server effects are unchanged; the surrounding guards prevent stale reads and responses from overwriting a newer selection or dirty note. Intelligence Bar parity remains unsupported/unverified."
-      }
-    },
-    {
       "id": "abd0d3d1b98cd3832c351c41",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -29764,22 +29777,6 @@
       "status": "unmapped"
     },
     {
-      "id": "b21d17a94257af40f0298de4",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 214,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "uRdlN4zHDyUJWdcxP23txvNMdTb29pvMJbR_vjd39NE",
-      "status": "unmapped"
-    },
-    {
       "id": "b2568de1c459939b9a11ef4a",
       "module": "EstimatePage.jsx",
       "ui": {
@@ -30113,12 +30110,30 @@
         "endpoint": "/admin/timetracking/technicians/:param",
         "resolution": "literal_or_template"
       },
-      "status": "reviewed_unmapped",
+      "baselineFingerprint": "FEhcpC7se_wPIRIxbafJkz2UlrLWITVN_-bG6yL6Wcc",
+      "status": "partially_verified",
       "reviewedFingerprint": "FEhcpC7se_wPIRIxbafJkz2UlrLWITVN_-bG6yL6Wcc",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (98c408dc0749f1fa0279f9a8) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+      "tools": [
+        "staff_login"
+      ],
+      "domainOperation": "routes/admin-timetracking.js updateTechnician { active: true }",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_STAFF_LOGINS, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The person, their login as it was and the change are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The person and the change. The handler's own sign-outs, employment dates and refusals apply.",
+      "review": "Owner 2026-12-24. Request traced against the Staff page handler.",
+      "verifiedScopes": [
+        "owner: turn one staff login off or back on"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "the owner's own login and people not hired yet",
+          "reason": "Refused; those are handled on the Staff page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-staff-login-postgres.test.js",
+        "server/tests/intelligence-bar-staff-login.test.js"
+      ]
     },
     {
       "id": "b4441be0fe2d73cff64029a4",
@@ -32090,7 +32105,7 @@
       "baselineFingerprint": "HYaRS64ollTHjB5BCWBVTkgOVmh0A2Ln55hUDXIaBiQ",
       "status": "unmapped"
     },
-    {"id":"37a2b6cb62a13b1f88289ed6","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":203,"handler":"sendTechnician"},"operation":{"method":"POST","endpoint":"/admin/timetracking/technicians","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"iS_8m6tIzm5O7GhyEvZ9oyteDF8IBxHxnnam2YKV6aw","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (beb28e0bf3872067f1d60f16) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) and GATE_TECH_SHIFT_HOURS (owner 2026-11-19): route validation tests and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Add now strips the start-point and shift-hours form fields before the same POST, adds workDays (null = every day) only while GATE_TECH_WORK_DAYS is on and adds shiftHours ({ start, end } HH:MM, null = no set hours) only while GATE_TECH_SHIFT_HOURS is on; otherwise the request body is unchanged in content. Staff-only HR record creation; the Intelligence Bar does not create technicians."}},
+    {"id":"37a2b6cb62a13b1f88289ed6","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":203,"handler":"sendTechnician"},"operation":{"method":"POST","endpoint":"/admin/timetracking/technicians","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"iS_8m6tIzm5O7GhyEvZ9oyteDF8IBxHxnnam2YKV6aw","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (beb28e0bf3872067f1d60f16) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) and GATE_TECH_SHIFT_HOURS (owner 2026-11-19): route validation tests and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Add now strips the start-point and shift-hours form fields before the same POST, adds workDays (null = every day) only while GATE_TECH_WORK_DAYS is on and adds shiftHours ({ start, end } HH:MM, null = no set hours) only while GATE_TECH_SHIFT_HOURS is on; otherwise the request body is unchanged in content. Staff-only HR record creation; since 2026-12-24 staff_login (owner login, GATE_IB_STAFF_LOGINS) adds a technician with a name and email through the same handler, and none of these other fields."}},
     {
       "id": "becd52cfa36878f285f8bef2",
       "module": "TaxPage.jsx",
@@ -32424,9 +32439,9 @@
       },
       "baselineFingerprint": "PN2FwWFi2ujFrOT3A3WKRsYfFeIXHooA8K8Q32NJyhE",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "cOmqExaa6AmIIFQdcd_c7nBY0pAYmufUDNdUpdwSasc",
+      "reviewedFingerprint": "_ebPZuikYt6lrTudpxztrrEY0NTibz4_YV8ZC_JePro",
       "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js. Dec 20 admin dialogs: verified requireAdmin, onSiteCallMiddleware and callHandler in admin-communications.js. CallBridgeLink.dialogs.test.jsx covers explicit approval, cancellation, changed contacts and timeout without automatic retry. 2026-12-23 Messages opens on Needs you: NeedsYouTab.test.jsx and fixture browser checks.",
+        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js. Dec 20 admin dialogs: verified requireAdmin, onSiteCallMiddleware and callHandler in admin-communications.js. CallBridgeLink.dialogs.test.jsx covers explicit approval, cancellation, changed contacts and timeout without automatic retry. 2026-12-23 Messages opens on Needs you: NeedsYouTab.test.jsx and fixture browser checks. 2026-12-24 Ask answer links (PR #11060): optional ownCell on the body makes an office login with no saved cell get a refusal instead of ringing the owner phone. Covered by answerContacts.test.jsx and admin-communications-call.test.js.",
         "reason": "The existing staff call request now uses a 30-second abort signal. The method, endpoint, authentication and body are unchanged. A timeout leaves the outcome uncertain, so the dialog asks staff to check their phone before trying again."
       }
     },
@@ -34103,7 +34118,7 @@
         "reason": "The initial authenticated source-list GET moved from the inline Sources view into KnowledgeSources with the same response projection. Loading, error, and retry UI add no server effect; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":211,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"IPx-Xu58Jq7VMwdGRt353AzbcIgwkeYAsX6WLSySSPY","exception":{"review":"Re-reviewed 2026-12-22 for billing by a technician (#10403, GATE_TECH_BILLING, owner 2026-12-22): the PUT also carries canManageBilling, only when the admin changed the switch; covered by TimeTrackingTeam.create-estimates.test.jsx. Earlier review: Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition. 2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only) and canManageBilling (whether the technician may handle billing, sent only when the switch changed). Staff-only HR record edit on the same PUT; the Intelligence Bar does not edit technician records, and the start address is staff PII kept admin-only."}},
+    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":211,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"IPx-Xu58Jq7VMwdGRt353AzbcIgwkeYAsX6WLSySSPY","exception":{"review":"Re-reviewed 2026-12-22 for billing by a technician (#10403, GATE_TECH_BILLING, owner 2026-12-22): the PUT also carries canManageBilling, only when the admin changed the switch; covered by TimeTrackingTeam.create-estimates.test.jsx. Earlier review: Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition. 2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only) and canManageBilling (whether the technician may handle billing, sent only when the switch changed). Staff-only HR record edit on the same PUT; since 2026-12-24 staff_login (owner login, GATE_IB_STAFF_LOGINS) changes the sign-in email through the same handler and none of these other fields, and the start address is staff PII kept admin-only."}},
     {
       "id": "cada7ff47949e760e729cf98",
       "module": "SEOPage.jsx",
@@ -37728,7 +37743,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "19QznvdeJgIwsLfwWToPoSgOr-sRPL6eLM8YYVptK4g",
+      "reviewedFingerprint": "2f9Zzv6WpDi6jDtBgonYZfngcVi_hAOb_CvQZV7A9vs",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB client transport is not an application domain capability. Exposing query/approval/receipt/session credentials as model tools would cross the confirmation boundary. Concrete domain actions remain separate census rows."
@@ -38861,26 +38876,6 @@
       ]
     },
     {
-      "id": "e723e0294af461dd349f937b",
-      "module": "SchedulePage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 14694,
-        "handler": "CompletionPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/:param/promises:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6QcjhJ9e5GjD2w4SwB8wndaPXe0F_zkyfI_8QiVnrRc",
-      "exception": {
-        "review": "The completion form loads the open promises Waves made the visit's customer (technician follow-ups from calls, texts and emails) so the tech can mark each Done, Partly or Not yet (owner-approved promise check, 2026-10-01). An optional include query names older open promises a restored draft had marked, listed after the newest ten. The read gives up after 15 seconds so a stalled one never holds the form. Read-only; answers {available:false} with no database read while GATE_REPORT_WRITER_RULES is off, and only on visits the report writer covers. Tests: server/tests/admin-dispatch-promises.test.js, client SchedulePage.promise-check.test.jsx.",
-        "reason": "A read-only feed for one completion-form card: the marks it collects are the technician's own judgement at the visit and ride the existing completion request, so there is no Intelligence Bar action to map."
-      }
-    },
-    {
       "id": "e72ffb3ed23ab824aab982aa",
       "module": "EstimateToolViewV2.jsx",
       "ui": {
@@ -39320,22 +39315,6 @@
         "review": "client/src/pages/admin/TimeTrackingPage.auto-close.test.jsx; docs/design/decisions/2026-12-22-staff-inventory-combined.md",
         "reason": "The same payroll-week CSV download the Approvals tab made, from the same read-only GET. Changes nothing."
       }
-    },
-    {
-      "id": "e932554cc6299019c501674a",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 2051,
-        "handler": "AuditTab"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/blog/audit",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "_o9mruSXIQgVvD3pWrz-2h_Jrwvn9itHmWXAHymqiUg",
-      "status": "unmapped"
     },
     {
       "id": "e9928b8aba962121eb11034e",
@@ -41859,7 +41838,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "2poGBs8iKelTEha8jLzuDppECNx1dyLYfM0Q-SaltxM",
+      "reviewedFingerprint": "E4bPvvx3oDqg448DBiVNXcfHegNDBIO8QtXTRyCqle4",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB client transport is not an application domain capability. Exposing query/approval/receipt/session credentials as model tools would cross the confirmation boundary. Concrete domain actions remain separate census rows."

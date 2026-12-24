@@ -2025,6 +2025,7 @@ describe('admin projects routes', () => {
         { id: 'tech-5', name: 'Dana Ortiz', legacyName: 'Dana Ortiz', fdacsId: 'JF555555' },
       ]);
       expect(body.defaultTechnicianId).toBe('tech-1');
+      expect(body.sessionTechnicianId).toBe('tech-1');
 
       const adminRes = await fetch(`${baseUrl}/admin/projects/applicators`, {
         headers: { Authorization: 'Bearer admin' },
@@ -2032,7 +2033,25 @@ describe('admin projects routes', () => {
       const adminBody = await adminRes.json();
       expect(adminRes.status).toBe(200);
       expect(adminBody.defaultTechnicianId).toBe(null);
+      // The certificate has no default for an admin; the WDO signature box still knows who is signing.
+      expect(adminBody.sessionTechnicianId).toBeTruthy();
     });
+  });
+
+  test('GET /types tells the WDO form to look its property up by itself only while the switch is on', async () => {
+    const before = process.env.GATE_WDO_AUTO_LOOKUP;
+    try {
+      await withServer(async (baseUrl) => {
+        for (const [value, expected] of [[undefined, false], ['1', false], ['true', true]]) {
+          if (value === undefined) delete process.env.GATE_WDO_AUTO_LOOKUP; else process.env.GATE_WDO_AUTO_LOOKUP = value;
+          const res = await fetch(`${baseUrl}/admin/projects/types`, { headers: { Authorization: 'Bearer tech-1' } });
+          expect(res.status).toBe(200);
+          expect((await res.json()).wdoAutoLookup).toBe(expected);
+        }
+      });
+    } finally {
+      if (before === undefined) delete process.env.GATE_WDO_AUTO_LOOKUP; else process.env.GATE_WDO_AUTO_LOOKUP = before;
+    }
   });
 
   // Applicator identity + Poison Control preview fields (Codex P1,

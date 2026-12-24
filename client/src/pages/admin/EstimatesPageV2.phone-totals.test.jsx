@@ -1,14 +1,23 @@
 // @vitest-environment jsdom
-// Quote totals and the one row of lists, the same on a computer and a phone. Totals load only when opened.
+// The lists typed in the search box and the rows the Open chart is given, the same on a computer and a phone.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import EstimatesPageV2 from "./EstimatesPageV2";
 
 // Its own feed, errors and Retry are tested in quotes/QuoteCharts.test.jsx.
-vi.mock("./quotes/QuoteCharts", () => ({ EstimateResultsChart: () => null, LeadSpeedChart: () => null }));
+vi.mock("./quotes/QuoteCharts", () => ({ 
+  LeadCharts: () => null,
+  EstimateCharts: ({ hidden, estimates, error, truncated, onList }) => (
+    <div hidden={hidden}>
+      Results chart
+      <output>{error ? "failed" : JSON.stringify({ rows: estimates?.map((e) => e.id).sort(), truncated })}</output>
+      <button type="button" onClick={() => onList("won")}>Open won</button>
+    </div>
+  ),
+ }));
 
 vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
   useCustomerSms: () => vi.fn(),
@@ -17,8 +26,6 @@ vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
 }));
 vi.mock("../../hooks/useFeatureFlag", () => ({ useFeatureFlag: () => false }));
 vi.mock("../../components/schedule/CreateAppointmentModal", () => ({ default: () => null }));
-vi.mock("./WinLossSlicesCard", () => ({ default: () => <div>Win/loss card</div> }));
-vi.mock("./SourcePerformanceCard", () => ({ default: () => <div>Source card</div> }));
 
 const DAY = 86400000;
 const ago = (days) => new Date(Date.now() - days * DAY).toISOString();
@@ -84,108 +91,48 @@ async function renderList(width) {
   await screen.findByText("Fixture sent-1");
   return view;
 }
-const totals = () => within(screen.getByRole("region", { name: "Quote totals" }));
-const openTotals = () => fireEvent.click(totals().getByRole("button", { name: "Quote totals" }));
+const box = () => screen.getByRole("searchbox", { name: "Search estimates" });
+const type = (value) => fireEvent.change(box(), { target: { value } });
 const rowIds = (container) =>
   Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id")).sort();
-const funnel = (root) => ["Drafts", "Sent", "Won", "Lost"].map((label) => root.getByRole("button", { name: new RegExp(`^${label} `) }).textContent);
-const cards = (root) => ["Pipeline value", "Avg ticket", "Offer acceptance", "MRR won"].map((label) => root.getAllByText(label)[0].parentElement.textContent);
+const chartRows = () => document.querySelector("output").textContent;
 
-it("shows the desktop's numbers on a phone, archived wins included", async () => {
-  await renderList(1440);
-  openTotals();
-  await totals().findByText("Pipeline value");
-  const desktop = [...cards(totals()), ...funnel(totals())];
-  expect(desktop.join(" ")).toContain("$100 MRR added"); // 70 open + 30 archived
-  cleanup();
-  await renderList(390);
-  openTotals();
-  await totals().findByText("Pipeline value");
-  expect([...cards(totals()), ...funnel(totals())]).toEqual(desktop);
-  expect(totals().getByText("Win/loss card")).toBeInTheDocument();
-  expect(totals().getByText("Source card")).toBeInTheDocument();
+it.each([1440, 390])("finds a list, a period and an order by typing at %ipx, with no row of buttons", async (width) => {
+  const { container } = await renderList(width);
+  expect(screen.queryByRole("group", { name: "Estimate list" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(All|Drafts|Awaiting|Won|Lost|Archived|Date|Sort)\b/ })).toBeNull();
+  const inOrder = () => Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id"));
+  expect(screen.getByText("Results chart")).toBeVisible();
+  type("lost");
+  expect(screen.getByText("Results chart")).not.toBeVisible();
+  expect(rowIds(container)).toEqual(["lost-1"]);
+  type("awaiting");
+  expect(rowIds(container)).toEqual(["sent-1", "sent-2"]);
+  type("sent today");
+  expect(rowIds(container)).toEqual(["sent-1"]);
+  type("oldest");
+  expect(inOrder()).toEqual(["lost-1", "sent-2", "won-1", "sent-1"]);
+  type("highest");
+  expect(inOrder()[0]).toBe("won-1");
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(inOrder()).toEqual(["sent-1", "won-1", "sent-2", "lost-1"]);
+  expect(box()).toHaveValue("");
+  expect(screen.getByText("Results chart")).toBeVisible();
 });
 
-it.each([1440, 390])("shows the same eight lists at %ipx, which stay on screen while a list loads", async (width) => {
-  await renderList(width);
-  const row = () => within(screen.getByRole("group", { name: "Estimate list" })).getAllByRole("button");
-  expect(row().map((b) => b.textContent)).toEqual([
-    "All (4)", "Drafts (0)", "Call today (0)", "Awaiting (2)", "Reason (0)", "Won (2)", "Lost (1)", "Archived",
-  ]);
-  fireEvent.click(row()[6]);
-  expect(screen.getByText("Loading estimates…")).toBeInTheDocument();
-  expect(row()[6]).toHaveAttribute("aria-pressed", "true");
-  await screen.findByText("Fixture lost-1");
-  expect(screen.queryByText("Fixture sent-1")).toBeNull();
-});
-
-it.each([1440, 390])("loads the totals only when they are opened at %ipx", async (width) => {
-  await renderList(width);
-  expect(totals().getByRole("button", { name: "Quote totals" })).toHaveAttribute("aria-expanded", "false");
-  expect(archivedWinReads).toBe(1); // the list's own load
-  openTotals();
-  await totals().findByText("Pipeline value");
-  expect(archivedWinReads).toBe(2);
-});
-
-it("the Won tile, the Won chip and the Won list agree, archived wins included; All leaves them out", async () => {
-  const { container } = await renderList(390);
-  expect(rowIds(container)).toEqual(["lost-1", "sent-1", "sent-2", "won-1"]);
-  expect(screen.getByRole("button", { name: "All (4)" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Won (2)" })).toBeInTheDocument();
-  openTotals();
-  await totals().findByText("Pipeline value");
-  const wonTile = totals().getByRole("button", { name: /^Won / });
-  expect(within(wonTile).getByText("2")).toBeInTheDocument();
-  fireEvent.click(wonTile);
+it.each([1440, 390])("gives the chart the list's rows, archived wins included, and a row types its list at %ipx", async (width) => {
+  const { container } = await renderList(width);
+  expect(JSON.parse(chartRows())).toEqual({ rows: ["lost-1", "sent-1", "sent-2", "won-1", "won-old"], truncated: false });
+  expect(archivedWinReads).toBe(1); // the chart reads nothing of its own
+  fireEvent.click(screen.getByRole("button", { name: "Open won" }));
   await waitFor(() => expect(rowIds(container)).toEqual(["won-1", "won-old"]));
+  expect(box()).toHaveValue("Won");
+  expect(screen.getByText("Results chart")).not.toBeVisible();
 });
 
-it("keeps the same totals while the phone list shows Archived", async () => {
-  const { container } = await renderList(390);
-  fireEvent.click(screen.getByRole("button", { name: /^Archived/ }));
-  await waitFor(() => expect(rowIds(container)).toEqual(["won-old"]));
-  openTotals();
-  await totals().findByText("Pipeline value");
-  expect(cards(totals())[0]).toContain("2 open");
-});
-
-it("(desktop) a tile outside the row is named, with a way back", async () => {
-  const { container } = await renderList(1440);
-  openTotals();
-  await totals().findByText("Pipeline value");
-  fireEvent.click(totals().getByRole("button", { name: /^Sent / }));
-  await waitFor(() => expect(rowIds(container)).toEqual(["sent-1", "sent-2"]));
-  expect(totals().getByText("Showing: Sent")).toBeInTheDocument();
-  fireEvent.click(totals().getByRole("button", { name: "Show all" }));
-  await waitFor(() => expect(rowIds(container)).toHaveLength(4));
-});
-
-it("a tile closes the totals, clears the date filter and lists exactly its quotes, named with a way back", async () => {
-  const { container } = await renderList(390);
-  fireEvent.click(screen.getAllByRole("button", { name: /^Date/ })[0]);
-  fireEvent.click(await screen.findByRole("button", { name: "Today" }));
-  await waitFor(() => expect(rowIds(container)).toEqual(["sent-1"]));
-  openTotals();
-  await totals().findByText("Pipeline value");
-  fireEvent.click(totals().getByRole("button", { name: /^Sent / }));
-  await waitFor(() => expect(rowIds(container)).toEqual(["sent-1", "sent-2"]));
-  expect(totals().queryByText("Pipeline value")).toBeNull();
-  expect(totals().getByText("Showing: Sent")).toBeInTheDocument();
-  fireEvent.click(totals().getByRole("button", { name: "Show all" }));
-  await waitFor(() => expect(rowIds(container)).toHaveLength(4));
-  expect(totals().queryByText(/^Showing:/)).toBeNull();
-});
-
-it("a failed load says so and retries; a capped load says the totals may be low", async () => {
-  await renderList(390);
+it.each([1440, 390])("says so when the list could not be read, never zero, at %ipx", async (width) => {
   failTotals = true;
-  openTotals();
-  await totals().findByText("Could not load the quote totals.");
-  expect(totals().queryByText("Pipeline value")).toBeNull();
-  failTotals = false;
-  truncated = true;
-  fireEvent.click(totals().getByRole("button", { name: "Retry" }));
-  await totals().findByText("Pipeline value");
-  expect(totals().getByText(/these KPIs may undercount/)).toBeInTheDocument();
+  window.innerWidth = width;
+  render(<MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}><EstimatesPageV2 /></MemoryRouter>);
+  await waitFor(() => expect(chartRows()).toBe("failed"));
 });

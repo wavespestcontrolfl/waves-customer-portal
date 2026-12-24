@@ -9,6 +9,8 @@ jest.mock('../services/sms-template-renderer', () => ({ renderSmsTemplate: jest.
 jest.mock('../services/account-membership-email', () => ({ sendMembershipRenewalReminder: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({ gates: { completionAutopayCharge: true }, isEnabled: jest.fn(() => false), stampedZeroFreeLive: jest.fn(() => false) }));
 jest.mock('../services/setup-fee-obligation', () => ({ findUnmintedSetupFeeObligation: jest.fn(async () => ({ owed: false })) }));
+// No other job shares these invoices.
+jest.mock('../services/linked-day-jobs', () => ({ ridersTotal: jest.fn(async () => 0) }));
 jest.mock('../services/estimate-card-holds', () => ({ isCardHoldEnabled: jest.fn(() => true) }));
 
 const db = require('../models/db');

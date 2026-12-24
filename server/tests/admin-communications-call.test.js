@@ -173,6 +173,19 @@ describe('admin communications voice route', () => {
     });
   });
 
+  test('ownCell: an office login with no cell saved is refused, never rung on the owner phone', async () => {
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/communications/call`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: '+15551234567', ownCell: true }),
+      });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/needs a cell number/);
+      expect(mockCallCreate).not.toHaveBeenCalled();
+    });
+  });
+
   test('rejects callback attempts that target the admin bridge phone', async () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/communications/call`, {

@@ -1094,6 +1094,7 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
     global.fetch = vi.fn(async (url, options = {}) => {
       if (options.method === 'PUT') return { ok: false, status: 409, json: async () => ({ error: 'changed' }) };
       if (String(url).includes('/unread-count')) return jsonResponse({ count: 2 });
+      if (String(url).endsWith('/inbox')) return jsonResponse({});
       listCalls += 1;
       return jsonResponse({ notifications: listCalls === 1 ? rows() : [{ ...rows()[0], title: 'Schedule: price two series', version: 'f'.repeat(32) }] });
     });
@@ -1169,7 +1170,7 @@ describe('NotificationBell admin "Recently done" (reopen an accidental Done)', (
       await screen.findByText('Open alert');
       fireEvent.click(screen.getByRole('button', { name: 'Recently done' }));
       expect(await screen.findByText('Closed by mistake')).toBeInTheDocument();
-      expect(screen.getByText(/Marked done · 5m ago/)).toBeInTheDocument();
+      expect(screen.getByText(/Marked done · (\d{1,2}:\d{2} [AP]M|[A-Z][a-z]{2} \d{1,2})$/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
       await waitFor(() => expect(global.fetch.mock.calls.some(([url, o]) => String(url).endsWith('/admin/notifications/d9/reopen') && o?.method === 'PUT')).toBe(true));
       // The reopen is fenced on the full-precision done_at token the list served.
@@ -1879,6 +1880,16 @@ describe('NotificationBell 8 AM banner link (?bell=open)', () => {
     expect(await screen.findByText('Alert settings fixture')).toBeInTheDocument();
   });
 
+  it('opens when a redirect from another page lands on ?bell=open after the bell has mounted', async () => {
+    window.history.replaceState(null, '', '/admin/alerts');
+    const { rerender } = render(<NotificationBell type="admin" pathname="/admin/alerts" />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    window.history.replaceState(null, '', '/admin/dashboard?bell=open');
+    rerender(<NotificationBell type="admin" pathname="/admin/dashboard" />);
+    expect(await screen.findByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
+    expect(window.location.search).toBe('');
+  });
+
   it('a tapped link without bell=open, or with another value, leaves the panel shut', async () => {
     window.history.replaceState(null, '', '/admin/today?bell=closed');
     render(<NotificationBell type="admin" />);
@@ -2084,7 +2095,7 @@ describe('NotificationBell admin SMS Reply button and tap logging (fast path)', 
 // Needs-you-first order (owner 2026-11-05, admin-bell plan D1): the server ranks the list (order: 'needs-you-first')
 // and names each row's Area (areaChip). The bell draws one Area chip per row that has one, and keeps the server's
 // order everywhere: first page, load more, Done, a refresh.
-describe('NotificationBell admin — ranked list with an Area chip', () => {
+describe('NotificationBell admin — ranked list', () => {
   const DAY = 86400000;
   const row = (id, title, ageDays, over = {}) => ({
     id, category: 'alert', title, body: null, metadata: {}, read_at: null, link: null,
@@ -2133,34 +2144,31 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     expect(_test.areaChipLabel(null)).toBeNull();
   });
 
-  it('desktop: shows the Area chip on a row that has one, none on a row without, and keeps the server order with no day bands', async () => {
+  it('desktop: leaves the area out of the row, and keeps the server order with no day bands', async () => {
     serve({ pages: [RANKED_PAGE_1] });
     await open();
-    const chips = screen.getAllByTestId('area-chip');
-    expect(chips.map((c) => c.textContent)).toEqual(['Billing', 'Comms']);
-    // the plain row has no chip: its row holds none
-    const plainRow = screen.getByText('Plain alert today').closest('.admin-bell-card');
-    expect(plainRow.querySelector('[data-testid="area-chip"]')).toBeNull();
+    expect(screen.queryByText('Billing')).toBeNull();
     expect(titlesOnScreen()).toEqual(['Old needs-you alert', 'Newer needs-you alert', 'Plain alert today']);
     for (const band of ['Today', 'Yesterday', 'This Week', 'Older']) expect(screen.queryByText(band)).toBeNull();
   });
 
-  it('desktop: the Area sits on the meta line and admin rows omit raw emojis', async () => {
-    serve({ pages: [[{ ...RANKED_PAGE_1[0], icon: '\ud83d\udd14' }, RANKED_PAGE_1[1], RANKED_PAGE_1[2]]] });
+  it('the corner shows the time today, the day before that, and the due date when there is one', async () => {
+    const bill = { ...RANKED_PAGE_1[1], metadata: { dueDate: '2026-11-09' } };
+    serve({ pages: [[{ ...RANKED_PAGE_1[0], icon: '\ud83d\udd14' }, bill, RANKED_PAGE_1[2]]] });
     await open();
-    const chip = screen.getAllByTestId('area-chip')[0];
-    expect(chip).toHaveClass('admin-bell-area');
-    expect(chip.closest('.admin-bell-meta-row')).not.toBeNull();
+    const corners = Array.from(document.querySelectorAll('.admin-bell-card-head .admin-bell-corner')).map((el) => el.textContent);
+    expect(corners[0]).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
+    expect(corners[1]).toBe('Due Nov 9');
+    expect(corners[2]).toMatch(/^\d{1,2}:\d{2} [AP]M$/);
     expect(screen.queryByText('\ud83d\udd14')).toBeNull();
   });
 
-  it('phone: shows the Area chip too', async () => {
+  it('phone: the same rows in the same order', async () => {
     const previousWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
     try {
       serve({ pages: [RANKED_PAGE_1] });
       await open();
-      expect(screen.getAllByTestId('area-chip').map((c) => c.textContent)).toEqual(['Billing', 'Comms']);
       expect(titlesOnScreen()).toEqual(['Old needs-you alert', 'Newer needs-you alert', 'Plain alert today']);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
@@ -2174,7 +2182,6 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     await screen.findByText('FYI today');
     expect(titlesOnScreen()).toEqual(['Old needs-you alert', 'Newer needs-you alert', 'Plain alert today', 'FYI today', 'FYI last week']);
     expect(calls.some((u) => u.includes('before=0~'))).toBe(true);
-    expect(screen.getAllByTestId('area-chip').map((c) => c.textContent)).toEqual(['Billing', 'Comms', 'System']);
     for (const band of ['Today', 'Yesterday', 'This Week', 'Older']) expect(screen.queryByText(band)).toBeNull();
   });
 
@@ -2198,7 +2205,6 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     await screen.findByText('Fresh needs-you alert');
     expect(titlesOnScreen()).toEqual(['Fresh needs-you alert', 'Plain alert today', 'Old needs-you alert']);
-    expect(screen.getAllByTestId('area-chip').map((c) => c.textContent)).toEqual(['Leads', 'Billing']);
   });
 
   it.each([
@@ -2235,14 +2241,13 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
   });
 
-  it('gate off (no order field): day bands as before, and no chip when the server sends none', async () => {
+  it('gate off (no order field): day bands as before', async () => {
     const plain = [row('p1', 'Plain alert today', 0), row('p2', 'Last month alert', 40)];
     serve({ ranked: false, pages: [plain] });
     render(<NotificationBell type="admin" />);
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     await screen.findByText('Today');
     expect(screen.getByText('Older')).toBeInTheDocument();
-    expect(screen.queryAllByTestId('area-chip')).toHaveLength(0);
   });
 });
 
@@ -2507,7 +2512,7 @@ describe('NotificationBell admin card layout (owner 2026-12-21)', () => {
     serve([row()]);
     const seen = renderInRouter();
     expect(await screen.findByText('Review 56 open follow-ups')).toHaveClass('admin-bell-card-title');
-    expect(screen.getByTestId('area-chip')).toHaveTextContent('Schedule');
+    expect(screen.queryByText('Schedule')).toBeNull();
     const review = screen.getByRole('button', { name: 'Review' });
     expect(review).toHaveClass('admin-bell-btn--primary');
     await act(async () => { fireEvent.click(review); });

@@ -30,16 +30,13 @@ import {
   Checkbox,
   UiSurface,
 } from "../../components/ui";
-import { BarColumns, Exhibit } from "../../components/dashboard/exhibits";
+import SmoothLine from "../../components/dashboard/SmoothLine";
+import { Exhibit } from "../../components/dashboard/exhibits";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { newsletterHeadline } from "../../lib/salesHeadlines";
 import { formatETDate } from "../../lib/timezone";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Mirrors the server QUIZ_TOKEN_PATTERN (newsletter-quiz.js) — matches
-// {{quiz}}, {{quiz:id}}, {{quiz-text}}, {{quiz-text:id}}. Used to detect
-// whether the body already carries a quiz (one quiz per email).
-const QUIZ_TOKEN_RE = /\{\{quiz(?:-text)?(?::[a-z0-9-]+)?\}\}/i;
 function formatEtDateTime(value) {
   if (!value) return "";
   return new Date(value).toLocaleString("en-US", {
@@ -111,10 +108,17 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(data?.error || `HTTP ${r.status}`), { status: r.status, code: data?.code, detail: data });
     return data;
   });
 }
+
+// What POST /subscribers did, by its `action`. Anything else was a plain add.
+const ADD_ANSWERS = {
+  already_active: "{email} is already subscribed.",
+  confirmed: "{email} was pending and is now subscribed.",
+  already_pending: "{email} is still pending.",
+};
 
 // ── History ────────────────────────────────────────────────────────
 
@@ -129,8 +133,8 @@ function OpenRates({ sends }) {
     .map((s) => ({ key: s.id, value: s.rates.openRate, label: formatETDate(s.sent_at, { month: "short", day: "numeric" }) }));
   if (rows.length < 3) return null;
   return (
-    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" label="Open rate" headline={newsletterHeadline(rows.map((row) => row.value))}>
-      <BarColumns rows={rows} format={(rate) => `${Math.round(rate * 100)}%`} />
+    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" headline={newsletterHeadline(rows.map((row) => row.value))}>
+      <SmoothLine points={rows.map((row) => ({ ...row, name: row.label, text: `${Math.round(row.value * 100)}%` }))} />
     </Exhibit>
   );
 }
@@ -141,8 +145,71 @@ function OpenRates({ sends }) {
 // open. Until a read that finished after History opened lands, it shows
 // Loading, never an older list. A failed refresh keeps the last loaded rows
 // on screen, marked as not refreshed, with a retry.
+// The rows History offers an action on.
+const hasSendAction = (s) => ["draft", "scheduled", "failed"].includes(s.status) || s.sending_stale || (s.status === "sent" && s.correctable);
+// Refusals the resume route names, in staff words. Any other refusal gets the action's own line.
+const SEND_REFUSALS = {
+  STILL_SENDING: "This campaign is still sending.",
+  ALREADY_CLAIMED: "This campaign is already being sent.",
+  NOTHING_TO_RESUME: "Nobody is left to send to.",
+  VALIDATION_FAILED: "This campaign did not pass its content checks. Nothing was sent.",
+};
+const quoted = (send, otherwise) => (send?.subject ? `"${send.subject}"` : otherwise);
+// A failed campaign that never went out has no list to finish: Resume mails
+// everyone on its list (prepareResumeCampaign), and the question says so.
+function resumeQuestion(send) {
+  const recovery = send.status === "sending";
+  const lead = `${recovery ? "Recover" : "Resume"} ${quoted(send, "this campaign")}?`;
+  if (send.resume_sends_to_all) return [`${lead} It never went out, so it is sent to everyone on its list.`, "Send to everyone"];
+  return [`${lead} It is sent only to the people it has not reached yet.`, recovery ? "Recover send" : "Resume send"];
+}
+
+// The three campaign actions. Each asks first and names the campaign, and a yes
+// counts only while the rows that carry an action are as they were when asked.
+function useSendActions(sends, load) {
+  const { ask, dialog, inform } = useAdminDialogs(JSON.stringify(sends.filter(hasSendAction)
+    .map((s) => [s.id, s.status, s.subject, s.scheduled_for, s.sending_stale, s.correctable, s.resume_sends_to_all])));
+  const inFlight = useRef(false);
+  // `refused` is the answer for a route that said no (the row is not what it showed), `failed` the answer for a fault.
+  const confirmed = async (question, options, run, refused, failed) => {
+    if (inFlight.current) return;
+    const yes = await ask(question, options);
+    if (yes === null) inform("The campaigns changed while you were asked. Nothing was done.");
+    if (!yes) return;
+    inFlight.current = true;
+    try {
+      await run();
+    } catch (e) {
+      inform(SEND_REFUSALS[e.code] || ([400, 404, 409].includes(e.status) ? refused : failed));
+    } finally {
+      inFlight.current = false;
+    }
+    // Reload either way: a refused resume can still change the row (a campaign
+    // that never went out returns to draft, a stale claim is released).
+    load();
+  };
+  const find = (id) => sends.find((s) => s.id === id);
+  const cancelSchedule = (id) => confirmed(
+    `Cancel the scheduled send of ${quoted(find(id), "this campaign")} and return it to draft?`,
+    { confirmLabel: "Cancel send", cancelLabel: "Keep scheduled" },
+    () => adminFetch(`/admin/newsletter/sends/${id}/cancel-schedule`, {
+        method: "POST",
+      }),
+    "This send is no longer scheduled. Nothing was cancelled.", "Could not cancel this send. Try again.",
+  );
+  const deleteDraft = (id) => confirmed(`Delete ${quoted(find(id), "this draft")}?`, { confirmLabel: "Delete draft" },
+    () => adminFetch(`/admin/newsletter/sends/${id}`, { method: "DELETE" }),
+    "This is no longer a draft. Nothing was deleted.", "Could not delete this draft. Try again.");
+  const resumeSend = (send) => {
+    const [question, confirmLabel] = resumeQuestion(send);
+    return confirmed(question, { confirmLabel },
+      () => adminFetch(`/admin/newsletter/sends/${send.id}/resume`, { method: "POST" }),
+      "This campaign cannot be resumed as it stands. Nothing was sent.", "Could not resume this campaign. Try again.");
+  };
+  return { cancelSchedule, deleteDraft, resumeSend, dialog };
+}
+
 export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) {
-  const { ask, dialog, inform } = useAdminDialogs(sendsData);
   const [openedAtRead] = useState(sendsReads);
   const fresh = sendsReads > openedAtRead;
   const [lastLoaded, setLastLoaded] = useState(null);
@@ -164,49 +231,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
   const [quizOpenId, setQuizOpenId] = useState(null);
   const [feedbackResults, setFeedbackResults] = useState({});
   const [feedbackOpenId, setFeedbackOpenId] = useState(null);
-  const load = onRefresh;
-  const cancelSchedule = async (id) => {
-    if (!(await ask("Cancel this scheduled send and return it to draft?", { confirmLabel: "Cancel send", cancelLabel: "Keep scheduled" }))) return;
-    try {
-      await adminFetch(`/admin/newsletter/sends/${id}/cancel-schedule`, {
-        method: "POST",
-      });
-      load();
-    } catch (e) {
-      inform("Cancel failed: " + e.message);
-    }
-  };
-  const deleteDraft = async (id) => {
-    if (!(await ask(
-      "Delete this draft? A linked weekly calendar entry will be marked skipped so autopilot cannot recreate it.",
-      { confirmLabel: "Delete draft" },
-    ))) return;
-    try {
-      await adminFetch(`/admin/newsletter/sends/${id}`, { method: "DELETE" });
-      load();
-    } catch (e) {
-      inform("Delete failed: " + e.message);
-    }
-  };
-  const resumeSend = async (send) => {
-    const recovery = send.status === "sending";
-    if (!(await ask(
-      recovery
-        ? "Recover this stalled campaign? Only recipients without a success signal will be retried."
-        : "Resume this campaign? Only failed or unfinished recipients will be retried.",
-      { confirmLabel: recovery ? "Recover send" : "Resume send" },
-    ))) return;
-    try {
-      await adminFetch(`/admin/newsletter/sends/${send.id}/resume`, { method: "POST" });
-      load();
-    } catch (e) {
-      inform(`${recovery ? "Recovery" : "Resume"} failed: ${e.message}`);
-      // A refused resume can still change the row (a zero-ledger campaign
-      // returns to draft, a stale claim is released): reload so the row
-      // shows its real state and next action.
-      load();
-    }
-  };
+  const { cancelSchedule, deleteDraft, resumeSend, dialog } = useSendActions(sends, onRefresh);
 
   // Toggle the A/B breakdown panel. First open lazy-loads /sends/:id (the
   // detail endpoint includes variantStats); subsequent toggles read from
@@ -361,7 +386,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
           </ActionFeedback>
         ) : sends.length === 0 ? (
           <div className="text-ui-body text-ink-secondary p-8 text-center">
-            No campaigns yet. The weekly issue appears here after the Wednesday autopilot drafts it.
+            No campaigns yet.
           </div>
         ) : (
           <div className="space-y-0">
@@ -371,9 +396,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                 : 0;
               const isAb = !!s.subject_b;
               const isOpen = expandedId === s.id;
-              const hasQuiz =
-                QUIZ_TOKEN_RE.test(s.html_body || "") ||
-                QUIZ_TOKEN_RE.test(s.text_body || "");
+              const hasQuiz = s.has_quiz === true;
               const quizIsOpen = quizOpenId === s.id;
               return (
                 <div
@@ -907,6 +930,79 @@ function subscriberQuery(filter, q, offset) {
   qs.set("offset", String(offset));
   return qs;
 }
+// The Add subscriber box. `onAdded` gets the line that says what the add did.
+function AddSubscriberDialog({ open, onClose, onAdded }) {
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
+  // The address the server said unsubscribed, and when: the next press of the
+  // button, for that same address, is the second yes that re-adds it.
+  const [optedOut, setOptedOut] = useState(null);
+  const inFlightRef = useRef(false);
+  const again = optedOut?.email === email;
+  const close = () => {
+    if (inFlightRef.current) return;
+    setEmail("");
+    setError("");
+    setOptedOut(null);
+    onClose();
+  };
+  const addSubscriber = async () => {
+    if (!email || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setAdding(true);
+    setError("");
+    try {
+      const { action } = await adminFetch("/admin/newsletter/subscribers", {
+        method: "POST",
+        body: JSON.stringify(again ? { email, confirmResubscribe: true } : { email }),
+      });
+      inFlightRef.current = false;
+      if (action === "skipped_inactive") {
+        setError(`Not added: ${email} was paused for not opening.`);
+      } else {
+        onAdded(again ? `${email} is subscribed again.` : (ADD_ANSWERS[action] || "Added {email}.").replace("{email}", email));
+        close();
+      }
+    } catch (e) {
+      if (e.code === "UNSUBSCRIBED") setOptedOut({ email, at: e.detail?.unsubscribedAt });
+      // A refused address comes back as a sentence; anything else is a fault to try again.
+      else setError(e.status === 400 ? e.message : "Could not add this address. Try again.");
+    } finally {
+      inFlightRef.current = false;
+      setAdding(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={close} size="sm">
+      <DialogHeader>
+        <DialogTitle>Add subscriber</DialogTitle>
+      </DialogHeader>
+      <form onSubmit={(event) => { event.preventDefault(); addSubscriber(); }}>
+        <DialogBody className="space-y-3">
+          <Field label="Email address" required>
+            <Input autoFocus type="text" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+          </Field>
+          {error && <ActionFeedback error>{error}</ActionFeedback>}
+          {again && (
+            <ActionFeedback error>
+              {email} unsubscribed{optedOut.at ? ` on ${formatETDate(optedOut.at, { month: "short", day: "numeric", year: "numeric" })}` : ""}. Add them again only if they asked.
+            </ActionFeedback>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={close} disabled={adding}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={adding} disabled={!email}>
+            {again ? "Resubscribe" : "Add subscriber"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
+
 export function SubscribersView({ mobileActionTarget }) {
   const [subs, setSubs] = useState([]);
   const [counts, setCounts] = useState({});
@@ -921,9 +1017,6 @@ export function SubscribersView({ mobileActionTarget }) {
   const [statusError, setStatusError] = useState(false);
   const [importPreConsented, setImportPreConsented] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-  const [addEmail, setAddEmail] = useState("");
-  const [addError, setAddError] = useState("");
-  const [adding, setAdding] = useState(false);
   const [importConfirmation, setImportConfirmation] = useState(null);
   const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
@@ -932,19 +1025,12 @@ export function SubscribersView({ mobileActionTarget }) {
   const [unsubscribing, setUnsubscribing] = useState(false);
   const importInputRef = useRef(null);
   const subscribersAbortRef = useRef(null);
-  const addInFlightRef = useRef(false);
   const importInFlightRef = useRef(false);
   const unsubscribeInFlightRef = useRef(false);
 
   const showStatus = (message, error = false) => {
     setStatus(message);
     setStatusError(error);
-  };
-  const closeAddDialog = () => {
-    if (addInFlightRef.current) return;
-    setAddOpen(false);
-    setAddEmail("");
-    setAddError("");
   };
   const closeImportDialog = () => {
     if (importInFlightRef.current) return;
@@ -1047,27 +1133,6 @@ export function SubscribersView({ mobileActionTarget }) {
       showStatus("CSV downloaded.");
     } catch (e) {
       showStatus("Export failed: " + e.message, true);
-    }
-  };
-  const addSubscriber = async () => {
-    if (!addEmail || addInFlightRef.current) return;
-    addInFlightRef.current = true;
-    setAdding(true);
-    setAddError("");
-    try {
-      await adminFetch("/admin/newsletter/subscribers", {
-        method: "POST",
-        body: JSON.stringify({ email: addEmail }),
-      });
-      showStatus(`Added ${addEmail}.`);
-      setAddOpen(false);
-      setAddEmail("");
-      load();
-    } catch (e) {
-      setAddError("Failed: " + e.message);
-    } finally {
-      addInFlightRef.current = false;
-      setAdding(false);
     }
   };
   const importCsv = async (event) => {
@@ -1186,7 +1251,6 @@ export function SubscribersView({ mobileActionTarget }) {
             <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
-                setAddError("");
                 setAddOpen(true);
               }}
             >
@@ -1320,37 +1384,11 @@ export function SubscribersView({ mobileActionTarget }) {
           </div>
         )}
       </Card>
-      <Dialog
+      <AddSubscriberDialog
         open={addOpen}
-        onClose={closeAddDialog}
-        size="sm"
-      >
-        <DialogHeader>
-          <DialogTitle>Add subscriber</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={(event) => { event.preventDefault(); addSubscriber(); }}>
-          <DialogBody className="space-y-3">
-            <Field label="Email address" required>
-              <Input
-                autoFocus
-                type="text"
-                inputMode="email"
-                value={addEmail}
-                onChange={(event) => setAddEmail(event.target.value)}
-              />
-            </Field>
-            {addError && <ActionFeedback error>{addError}</ActionFeedback>}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" onClick={closeAddDialog} disabled={adding}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={adding} disabled={!addEmail}>
-              Add subscriber
-            </Button>
-          </DialogFooter>
-        </form>
-      </Dialog>
+        onClose={() => setAddOpen(false)}
+        onAdded={(message) => { showStatus(message); load(); }}
+      />
       <Dialog
         open={Boolean(importConfirmation)}
         onClose={closeImportDialog}

@@ -147,6 +147,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { contactSinceReopen } = require('./bell-inbox');
 const { adminAlertRelevanceLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
@@ -339,7 +340,7 @@ function askedAtOf(row, meta = parseMeta(row.metadata)) {
 }
 
 const TEXT_NOTE_CLASS = 'text_note_checked';
-const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form']);
+const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form', 'attention_contacted']);
 // (portal_add_service_request has no contact witness; its estimate boundary is bellEventAt, in loadQuoteHandoffs.)
 
 // The classes that judge a text from a sender with no customer on file, and what each names (needs the text's sid).
@@ -390,8 +391,10 @@ function contactRefs(kind, row, data, cls) {
   if (kind === 'customer') {
     const customerId = uuidOrNull(refs.meta.customerId);
     if (customerId) return { customerId };
-    // An unfinished-booking bell for a visitor with no customer on file: matched by the phone the bell carries.
-    const phone = String(refs.meta.dedupeKey || '').startsWith(UNFINISHED_BOOKING_PREFIX) ? String(refs.meta.contactPhone || '').trim() : '';
+    // An unfinished-booking bell or an estimate bell (attention-bell-kinds.js) for someone with no customer on file:
+    // matched by the phone the bell carries.
+    const byPhone = cls?.key === 'attention_contacted' || String(refs.meta.dedupeKey || '').startsWith(UNFINISHED_BOOKING_PREFIX);
+    const phone = byPhone ? String(refs.meta.contactPhone || '').trim() : '';
     return phone ? { customerId: null, phone } : null;
   }
   return leadContactRefs(refs, data, cls);
@@ -410,7 +413,7 @@ async function loadContact(rows, data, conn) {
     // unfinished-booking bell's is the drop-off (bookingBoundaryAt).
     const bellAt = BELL_EVENT_CLASSES.has(cls.key) ? bellEventAt(row)
       : (cls.key === 'portal_unfinished_booking' ? bookingBoundaryAt(row) : (row.created_at ? new Date(row.created_at) : null));
-    items.push({ id: row.id, kind: cls.contact, bellAt: bellAt && !Number.isNaN(bellAt.getTime()) ? bellAt : null, refs });
+    items.push({ id: row.id, kind: cls.contact, bellAt: bellAt && !Number.isNaN(bellAt.getTime()) ? bellAt : null, keptAt: parseMeta(row.metadata).keptOpenAt, refs });
   }
   if (!items.length) return;
   try {
@@ -1156,7 +1159,7 @@ function subjectFor(row, data, todayET) {
     // This row's contact witnesses (absent = the subject could not be identified, or the
     // load failed — contactUnknown — and either way nothing is judged).
     contactUnknown: data.contactFailed,
-    contact: data.contact.get(String(row.id)) || null,
+    contact: contactSinceReopen(data.contact.get(String(row.id)) || null, resolved.refs.meta),
     // When a visit for the bell's customer was completed after the bell (text-note bells only).
     noteVisitDoneAt: data.noteVisits.get(String(row.id)) || null,
     // A bounced-email alert's address and its owner's live record (those alerts only).
@@ -1989,6 +1992,11 @@ const CLASSES = [
     key: 'lead_contacted', categories: ['lead'], doneWhen: LEAD_CONTACTED, contact: 'lead', rule: leadContactedMovedOn,
     match: (meta, row) => meta.doneWhen === LEAD_CONTACTED && !!refsFromRow(row).leadId,
   },
+  // attention-bells.js: an estimate viewed, declined or expiring, or a customer who may cancel. A person's call, text or
+  // email after the bell closes it here; the estimate's own outcome closes it there. Final (rearm: false).
+  ...require('./attention-bell-kinds').CONTACT_CLOSES.map(([prefix, category]) => ({
+    key: 'attention_contacted', categories: [category], prefix, contact: 'customer', contactRule: customerQuoteFormAnswered, rearm: false,
+  })),
 ];
 
 // One row's verdict: `reason` closes it now (null = nothing to close). A contact rule is silent when its witnesses
@@ -1999,7 +2007,8 @@ function judge(cls, s) {
   if (base) return { reason: base };
   if (!cls.contactRule) return NONE;
   const reason = cls.contactRule(s);
-  return reason ? { reason } : NONE;
+  // `undo`: a person may put this one back (bell-inbox.js). Not where the close settles a request too.
+  return reason ? { reason, undo: !cls.onRetired } : NONE;
 }
 
 // The class a row belongs to, or null. Category first, then the emitter's
@@ -2082,14 +2091,14 @@ async function retireIfStillMovedOn(row, cls, todayET, now) {
   const current = await db('notifications').where({ id: row.id, recipient_type: 'admin' }).whereNull('done_at')
     .first('id', 'category', 'link', 'metadata', 'created_at');
   if (!current || !sameRow(current, row)) return null;
-  const reason = judge(cls, subjectFor(current, await loadSubjects([current]), todayET)).reason;
+  const { reason, undo } = judge(cls, subjectFor(current, await loadSubjects([current]), todayET));
   if (!reason) return null;
   // The stamp's `at` IS the done_at this write stores — an explicit
   // millisecond instant, not NOW() (Postgres keeps microseconds, which a JS
   // Date read back would truncate) — so every put-back, now or on a later
   // run, can require that this module's done is still the one on the row.
   const doneAt = new Date(now.getTime());
-  const stamp = { by: RETIRED_BY, reason, at: doneAt.toISOString() };
+  const stamp = { by: RETIRED_BY, reason, at: doneAt.toISOString(), ...(undo && { undo }) };
   const [retired] = await sameVersion(db('notifications').where({ id: row.id, recipient_type: 'admin' }).whereNull('done_at'), current)
     .update({
       ...doneState().doneColumns({ by: 'relevance', resolution: reason, at: doneAt, keepExisting: true }),
@@ -2369,16 +2378,29 @@ async function draftReviewReminderPass(now, clock) {
 
 // The reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
 async function reminderPasses(now, clock) {
+  const leadAlertsFolded = await leadFoldPass(now);
   const leadCallReminders = await leadCallReminderPass(now, clock);
   const newLeadRealerts = await newLeadRealertPass(now, clock);
   const voicemailCallbackReminders = await voicemailCallbackReminderPass(now, clock);
   const draftReviewReminders = await draftReviewReminderPass(now, clock);
   return {
+    ...(leadAlertsFolded ? { leadAlertsFolded } : {}),
     ...(leadCallReminders ? { leadCallReminders } : {}),
     ...(newLeadRealerts ? { newLeadRealerts } : {}),
     ...(voicemailCallbackReminders ? { voicemailCallbackReminders } : {}),
     ...(draftReviewReminders ? { draftReviewReminders } : {}),
   };
+}
+
+// One open alert per lead (lead-one-alert.js; owner 2026-12-24). After the closes, before the re-alert that makes the one
+// left louder. A failure is logged and never fails the sweep.
+async function leadFoldPass(now) {
+  try {
+    return await require('./lead-one-alert').foldLeadAlerts({ now });
+  } catch (err) {
+    logger.warn(`[alert-relevance] the lead fold pass failed: ${errSummary(err)}`);
+    return null;
+  }
 }
 
 // New-lead re-alert (new-lead-reminder.js; owner 2026-11-19): an open new-lead or repeat-form bell nobody has reached gets

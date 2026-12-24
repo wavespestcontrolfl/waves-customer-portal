@@ -4,7 +4,11 @@ import { ChevronLeft, Settings, X } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
 import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
-import { titleWithoutArea } from '../../lib/adminAlertRow';
+import useBellInbox from '../../hooks/useBellInbox';
+import { Tab, TabList, Tabs } from '../ui';
+import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
+import { isBellTextOpen } from '../../lib/adminBellText';
+import { bellTime, cornerDateFor, openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
 
 const PushSettingsV2 = lazyPanel(() => import('./PushSettingsV2'));
@@ -22,26 +26,18 @@ function AdminPushStrip({ enabling, error, onClick }) {
   );
 }
 
-function AdminBellMetaRow({ n, area, customerName, timeAgo }) {
+function AdminBellCustomer({ n, customerName }) {
+  if (!customerName) return null;
   const stop = (e) => e.stopPropagation();
   const customer = n.customer?.id ? (
     <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
       {customerName}
     </AdminLink>
   ) : customerName;
-  const parts = [
-    area && <span key="area" data-testid="area-chip" className="admin-bell-area">{area}</span>,
-    customerName && <span key="customer" className="admin-bell-customer">{customer}</span>,
-    <span key="time">{timeAgo(n.created_at)}</span>,
-  ].filter(Boolean);
-  return (
-    <div className="admin-bell-meta-row">
-      {parts.flatMap((part, i) => (i ? [<span key={`sep-${i}`} className="admin-bell-sep" aria-hidden="true">{'\u00b7'}</span>, part] : [part]))}
-    </div>
-  );
+  return <div className="admin-bell-meta-row"><span className="admin-bell-customer">{customer}</span></div>;
 }
 
-function AdminBellRowHeader({ unread, title, chip, more }) {
+function AdminBellRowHeader({ unread, title, chip, corner, more }) {
   return (
     <div className="admin-bell-card-head">
       {unread && <span className="admin-bell-unread-dot" aria-hidden="true" />}
@@ -51,6 +47,7 @@ function AdminBellRowHeader({ unread, title, chip, more }) {
           {chip.label}
         </span>
       )}
+      <span className="admin-bell-corner">{corner}</span>
       {more}
     </div>
   );
@@ -81,8 +78,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
   const [expanded, setExpanded] = useState(false);
   const href = helpers.linkFor(n);
   const unread = !n.read_at;
-  const area = helpers.areaChipLabel(n);
-  const title = titleWithoutArea(helpers.displayTitle(n), area);
+  const title = titleWithoutArea(helpers.displayTitle(n), helpers.areaChipLabel(n));
 
   const activateRow = async () => {
     if (unread) await handlers.markRead(n.id);
@@ -95,6 +91,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
     void activateRow();
   };
 
+  const openLabel = openLabelFor(n);
   const cardClass = `admin-bell-card${unread ? ' admin-bell-card--unread' : ''}${expanded ? ' admin-bell-card--expanded' : ''}${href ? ' admin-bell-card--clickable waves-focus-ring' : ''}`;
 
   return (
@@ -109,9 +106,10 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         unread={unread}
         title={title}
         chip={helpers.digestKindChip(n)}
+        corner={cornerDateFor(n)}
         more={<MoreToggleButton moreOpen={moreOpen} setMoreOpen={setMoreOpen} />}
       />
-      <AdminBellMetaRow n={n} area={area} customerName={helpers.customerNameFor(n, 'admin')} timeAgo={helpers.timeAgo} />
+      <AdminBellCustomer n={n} customerName={helpers.customerNameFor(n, 'admin')} />
       <AdminBellRowContent n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
       <AdminBellActions
         n={n}
@@ -119,7 +117,8 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         replyHref={helpers.replyLinkFor(n, 'admin')}
         draftQuoteUrl={helpers.draftQuoteLinkFor(n, 'admin')}
         openHref={href}
-        openLabel={/^review\b/i.test(title) ? 'Review' : 'Open'}
+        openLabel={openLabel || (/^review\b/i.test(title) ? 'Review' : 'Open')}
+        keepOpen={Boolean(openLabel)}
         fullText={helpers.fullTextFor(n, 'admin')}
         detailOpen={expanded}
         setDetailOpen={setExpanded}
@@ -131,6 +130,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         onReply={(e, target) => handlers.openReply(e, n, target)}
         onRunAction={(e, a) => handlers.runAction(e, n, a)}
         onDone={handlers.markDone}
+        onLater={handlers.putLater}
         onOpenReport={handlers.openReport}
         onAsked={onClose}
       />
@@ -140,7 +140,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
 
 export function RecentlyDoneSection({
   isAdminRole, doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext,
-  loadDone, reopenDone, displayTitle, timeAgo,
+  loadDone, reopenDone, displayTitle,
 }) {
   if (!isAdminRole) return null;
   const retry = doneError === 'load';
@@ -165,7 +165,7 @@ export function RecentlyDoneSection({
             <div key={n.id} className="admin-bell-done-row">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="admin-bell-done-title">{displayTitle(n)}</div>
-                <div className="admin-bell-done-sub">{n.resolution || 'Marked done'} {'\u00b7'} {timeAgo(n.done_at)}</div>
+                <div className="admin-bell-done-sub">{n.resolution || 'Marked done'} {'\u00b7'} {bellTime(n.done_at)}</div>
               </div>
               {n.reopenable && (
                 <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={() => reopenDone(n)}>
@@ -229,9 +229,6 @@ function AdminBellBody({
             onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>
             Schedule follow-ups
           </button>
-          <AdminLink href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
-            See all alerts {'\u2192'}
-          </AdminLink>
         </div>
       )}
     </>
@@ -277,6 +274,38 @@ function AdminBellHeader({ isMobile, unreadCount, reading, onMarkAllRead, alertS
   );
 }
 
+const FILTERS = [['all', 'All'], ['people', 'People'], ['money', 'Money'], ['visits', 'Visits']];
+
+function BellFilters({ inbox }) {
+  if (!inbox.counts?.all) return null;
+  return (
+    <Tabs value={inbox.group} onValueChange={inbox.pick}>
+      <TabList className="admin-bell-filters" aria-label="Notifications">
+        {FILTERS.map(([key, label]) => (
+          <Tab key={key} value={key} className="admin-bell-filter">{label}{inbox.counts[key] > 0 && <span className="u-nums">{inbox.counts[key]}</span>}</Tab>
+        ))}
+      </TabList>
+    </Tabs>
+  );
+}
+
+// What the last tap did, and the alert that cleared last, with its Undo.
+function BellNotes({ actionNote, inbox }) {
+  // A text sent from a row says so in the Cleared line.
+  const note = inbox.note || (inbox.bar && actionNote === inbox.clearedBy ? null : actionNote);
+  return (
+    <>
+      {note && <div role="status" className="admin-bell-status"><span>{note}</span></div>}
+      {inbox.bar && (
+        <div role="status" className="admin-bell-status admin-bell-cleared">
+          <span>{inbox.bar}</span>
+          <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={inbox.undo}>Undo</button>
+        </div>
+      )}
+    </>
+  );
+}
+
 // admin-shell-v2: the panel sits outside the admin frame, and the settings use the frame's colors.
 function AdminBellSettings() {
   return (
@@ -294,6 +323,20 @@ export default function AdminBellPanel({
   loadNotifications, loadMore, helpers, handlers, doneProps, alertSettings,
 }) {
   const [readState, setReadState] = useState('idle');
+  // The open list keeps itself current. Not over a read already running, a text being written, or more rows than one read holds.
+  useVisiblePageRefresh(() => {
+    if (loading || loadingMore || loadFailed || isBellTextOpen() || notifications.length > 100) return undefined;
+    return loadNotifications({ silent: true });
+  });
+  const inbox = useBellInbox({
+    enabled: doneProps?.isAdminRole === true,
+    list: { notifications, loading, loadFailed, hasMore, loadingMore, moreFailed, loadNotifications, loadMore },
+  });
+  const rowHandlers = {
+    ...handlers,
+    ...(doneProps?.isAdminRole && { putLater: inbox.putLater }),
+    markDone: (...args) => { inbox.forgetLater(); return handlers.markDone(...args); },
+  };
   const handleMarkAllRead = async () => {
     setReadState('saving');
     setReadState(await markAllRead() ? 'idle' : 'failed');
@@ -315,26 +358,16 @@ export default function AdminBellPanel({
         </div>
       )}
 
-      {actionNote && (
-        <div role="status" className="admin-bell-status">
-          <span>{actionNote}</span>
-        </div>
-      )}
+      <BellFilters inbox={inbox} />
+      <BellNotes actionNote={actionNote} inbox={inbox} />
       <div className="admin-bell-scroll">
         {showPushStrip && <AdminPushStrip enabling={pushEnabling} error={pushError} onClick={handleEnablePush} />}
         <AdminBellBody
           isMobile={isMobile}
-          loading={loading}
-          loadFailed={loadFailed}
-          notifications={notifications}
-          groups={groups}
-          hasMore={hasMore}
-          loadingMore={loadingMore}
-          moreFailed={moreFailed}
-          loadNotifications={loadNotifications}
-          loadMore={loadMore}
+          {...inbox.view}
+          groups={inbox.group === 'all' ? groups : [[null, inbox.view.notifications]]}
           helpers={helpers}
-          handlers={handlers}
+          handlers={rowHandlers}
           doneProps={doneProps}
           onClose={onClose}
         />

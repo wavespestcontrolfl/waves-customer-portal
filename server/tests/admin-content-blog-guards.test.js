@@ -15,11 +15,9 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/content/blog-writer', () => ({}));
-jest.mock('../services/content/blog-auditor', () => ({}));
 jest.mock('../config/models', () => ({}));
 jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: () => [] }));
 jest.mock('../services/content/autonomous-review-queue', () => ({}));
-jest.mock('../services/content/internal-link-review-queue', () => ({}));
 jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));
 jest.mock('../services/content-astro/astro-publisher', () => ({ publishAstro: jest.fn(), generatePlannedImage: jest.fn(), mergeAstro: jest.fn(), unpublishAstro: jest.fn() }));
 
@@ -218,13 +216,31 @@ describe('GET /blog sort/limit hardening', () => {
     tableState.post = { count: '523' };
     const page = await invoke('get', '/blog', { query: { status: 'published', offset: '200' } });
     expect(page.statusCode).toBe(200);
-    expect(page.payload).toMatchObject({ posts: [{ id: 'a' }], total: 523, offset: 200 });
+    // Nothing else rides along: the per-status counts nobody read are gone.
+    expect(page.payload).toEqual({ posts: [{ id: 'a' }], total: 523, offset: 200 });
     const listQuery = db.mock.results.find((r) => r.value.offset.mock.calls.length)?.value;
     expect(listQuery.offset).toHaveBeenCalledWith(200);
 
     const bad = await invoke('get', '/blog', { query: { offset: '-1' } });
     expect(bad.nextErr?.statusCode).toBe(400);
   });
+});
+
+// The tab counts and the Audit tab are retired with their endpoints. Each path now
+// reaches the single-post route, which must answer "not found" and never query with it.
+test.each(['analytics', 'audit'])('GET /blog/%s is gone: a plain 404, no database read', async (name) => {
+  setupDb();
+  const res = await invoke('get', '/blog/:id', { params: { id: name } });
+  expect(res.nextErr?.statusCode).toBe(404);
+  expect(db).not.toHaveBeenCalled();
+  expect(router.stack.some((layer) => layer.route?.path === `/blog/${name}`)).toBe(false);
+});
+
+// The Links review queue is retired with its screen (#11057): the content router
+// mounts nothing under /internal-links, so those paths answer the API's 404.
+test('the Links review queue is gone: no /internal-links route is mounted', () => {
+  const paths = router.stack.map((layer) => String(layer.route?.path || ''));
+  expect(paths.filter((path) => path.includes('internal-links'))).toEqual([]);
 });
 
 // codex r4 (P0): the manual publish lane must own the row while publishAstro

@@ -155,10 +155,12 @@ export function etWallClockExists(value, iso) {
   const et = etParts(new Date(iso));
   return et.hour === h && et.minute === mi;
 }
+const REVIEW_TEXT_LAST_HOUR = 17;
 export function customReviewTimingHint(reviewCustomAt, preview) {
   // The datetime-local value is an ET wall clock (the server parses it with
   // parseETDateTime) — never `new Date(value)`, which reads it in the
   // browser's zone (codex #4140 r1).
+  const { smsSendWindowEnabled: windowOn, reviewSequencesEnabled: cadence } = preview || {};
   const iso = etDatetimeLocalToISO(reviewCustomAt);
   if (!iso) return "Choose a time for the review text.";
   if (!etWallClockExists(reviewCustomAt, iso)) return ET_GAP_TIME_MESSAGE;
@@ -171,8 +173,6 @@ export function customReviewTimingHint(reviewCustomAt, preview) {
   // while GATE_SMS_SEND_WINDOW is on. With the gate dark the server's
   // checkSendWindow passes everything, so the copy must not promise a
   // hold it will not get (codex #4140 r4 P2). The preview says which.
-  const windowOn = preview?.smsSendWindowEnabled === true;
-  const { hour } = etParts(new Date(iso));
   // In cadence mode the custom time is when the row becomes ELIGIBLE; the
   // worker runs on fixed ticks (:14/:44, sent by the preview), so 4:45 PM
   // cannot text before 5:14 PM. Say the tick, not the wish (codex #4140 r5).
@@ -181,24 +181,26 @@ export function customReviewTimingHint(reviewCustomAt, preview) {
   // becomes eligible just AFTER the chosen minute — a time typed exactly on
   // :14 goes out at :44 (codex #4140 r6).
   // The legacy */15 scheduler has the same shape (r18 P2).
-  const tick = nextCadenceTickISO(iso, workerTickMinutes(preview), { after: true });
+  const tick = nextCadenceTickISO(iso, workerTickMinutes(preview), { after: true }) || iso; // iso: no tick is known
   // The window is checked on the TICK when there is one: 7:50 PM is inside
   // the window but its 8:14 PM tick is not, and the validator holds that
   // send to the next morning (codex #4140 r8). 8:00 PM is exclusive.
-  const sendHour = tick ? etParts(new Date(tick)).hour : hour;
+  const { hour: sendHour } = etParts(new Date(tick));
+  // Cadence review texts stop at 5 PM ET (review-request.js eveningCutoffRetryAt): a later one goes at 10 the next morning.
+  if (cadence && sendHour >= REVIEW_TEXT_LAST_HOUR) return "Review texts stop at 5 PM, so this one goes out the next morning, a little after 10 AM.";
   if (windowOn && (sendHour < 8 || sendHour >= 20)) {
     // The window opens at 8:00; in cadence mode the worker's first tick
     // after that is 8:14 (codex #4140 r7).
-    const openTick = heldToWindowOpenISO(tick || iso, preview);
+    const openTick = heldToWindowOpenISO(tick, preview);
     const textHint = openTick
       ? `Review text is held for the 8 AM–8 PM window — it goes out at the first ${tickNoun(preview)} after 8 AM following ${fmtReviewTime(iso)}, about ${fmtReviewTime(openTick)}.`
       : `Review text is held for the 8 AM–8 PM window — it goes out at the next 8 AM after ${fmtReviewTime(iso)}.`;
-    if (preview?.reviewSequencesEnabled) {
-      return `${textHint} If the cadence uses email instead, it can send at the next cadence tick${tick ? `, about ${fmtReviewTime(tick)}` : ""}, without waiting for the SMS window.`;
+    if (cadence) {
+      return `${textHint} If the cadence uses email instead, it can send at the next cadence tick${tick !== iso ? `, about ${fmtReviewTime(tick)}` : ""}, without waiting for the SMS window.`;
     }
     return textHint;
   }
-  if (tick && tick !== iso) return `Review text goes out separately at the next ${tickNoun(preview)} after ${fmtReviewTime(iso)} — about ${fmtReviewTime(tick)}.`;
+  if (tick !== iso) return `Review text goes out separately at the next ${tickNoun(preview)} after ${fmtReviewTime(iso)} — about ${fmtReviewTime(tick)}.`;
   return `Review text goes out separately ${fmtReviewTime(iso)}.`;
 }
 

@@ -1,6 +1,5 @@
 // admin-ui-standard: v1
 import React from "react";
-import { CompactStatItem, CompactStatSummary } from "../../../components/admin/CompactStatSummary";
 import { Badge, Button, Card, CardHeader, CardTitle, Field, Textarea, cn } from "../../../components/ui";
 
 export const ACTIVITY_STATUSES = {
@@ -21,6 +20,21 @@ export function formatDate(value) {
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+// The day alone: a run's hour changes nothing a person does.
+export function formatDay(value) {
+  if (!value) return "";
+  try {
+    return new Date(value).toLocaleDateString(undefined, {
+      timeZone: "America/New_York",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
     });
   } catch {
     return "";
@@ -48,34 +62,12 @@ export function gateTag(summary, qualityGate) {
   return { tone: "neutral", label: "In review" };
 }
 
-export function linkTagTone(status) {
-  if (status === "failed" || status === "dismissed") return "alert";
-  if (["patch_candidate", "pr_open", "merged", "deployed"].includes(status)) return "forest";
-  if (status === "verified" || status === "applied") return "green";
-  return "neutral";
-}
-
 export function isNamedCompetitor(item) {
   return item?.skip_reason === "named_competitor_review";
 }
 
-export function KpiRow({ children }) {
-  return <CompactStatSummary columns={4} className="mb-4">{children}</CompactStatSummary>;
-}
-
-export function Kpi({ label, value }) {
-  return <CompactStatItem label={label} value={value} />;
-}
-
-export function ListHeader({ title, count }) {
-  return (
-    <h2 className="m-0 mb-2 flex items-center justify-between gap-2 text-16 font-medium text-ink-primary">
-      {title}
-      {typeof count === "number" && <span className="u-nums text-14 text-ink-secondary">{count}</span>}
-    </h2>
-  );
-}
-
+// A row of the one list card. The open run is marked only where the list and
+// the run share the screen: on a phone the mark would point at nothing.
 export function RowCard({ active, onClick, children }) {
   return (
     <button
@@ -83,10 +75,8 @@ export function RowCard({ active, onClick, children }) {
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "ui-card w-full rounded-md border-hairline p-4 text-left u-focus-ring",
-        active
-          ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]"
-          : "border-zinc-200 bg-white hover:bg-[var(--surface-hover)]",
+        "block min-h-14 w-full px-4 py-3 text-left u-focus-ring hover:bg-[var(--surface-hover)]",
+        active && "lg:bg-[var(--waves-ice)] lg:hover:bg-[var(--waves-ice)]",
       )}
     >
       {children}
@@ -138,7 +128,7 @@ export function Facts({ rows }) {
 
 export function ReviewNote({ value, onChange }) {
   return (
-    <Field label="Reviewer note (optional)">
+    <Field label="Note">
       <Textarea value={value} onChange={(event) => onChange(event.target.value)} rows={3} />
     </Field>
   );
@@ -178,35 +168,11 @@ export function ExternalAnchor({ href, label }) {
   );
 }
 
-export function LinkContext({ title, value }) {
-  if (!value) return null;
-  return (
-    <Section title={title}>
-      <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-ink-secondary">
-        {value}
-      </div>
-    </Section>
-  );
-}
-
-export function scorePercent(value) {
-  if (value == null) return "";
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "";
-  return `${Math.round(n * 100)}% relevance`;
-}
-
 // "patch_candidate" reads "patch candidate".
 export const codeWords = (value) => String(value || "").replace(/_/g, " ");
 
 // A reason is a code or free text. Only a code is reworded; text may name a file.
 export const reasonText = (value) => (/^\w+$/.test(value || "") ? codeWords(value) : value);
-
-export function yesNo(value) {
-  if (value === true) return "yes";
-  if (value === false) return "no";
-  return "";
-}
 
 // A set of answers, one of which can publish, so all of them stay in view:
 // a swipe row would hide Dismiss past the edge of a phone.

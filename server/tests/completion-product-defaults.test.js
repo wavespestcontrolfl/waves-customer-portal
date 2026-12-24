@@ -368,10 +368,11 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
 
   test('cockroach visit 1 carries the roach defaults with their interior protocol methods', () => {
     const cockroachVisit1 = realProtocols.cockroach.visits.find((v) => v.visit === 1);
-    expect(cockroachVisit1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+    expect(cockroachVisit1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
     expect(resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Cockroach Control Service' }).methodsByName)
       .toEqual({
         'atticus antapex wsg': 'spot_treatment',
+        'gentrol complete ec3': 'spot_treatment',
         'tekko pro igr': 'spot_treatment',
       });
   });
@@ -386,7 +387,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
       const result = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType });
       expect(result.programKey).toBe('cockroach');
       expect(result.matchedVisit.visit).toBe(1);
-      expect(result.names).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+      expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
     }
   });
 
@@ -444,7 +445,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(result.programKey).toBe('cockroach');
     expect(result.matchedVisit.visit).toBe(1);
     expect(result.source).toBe('protocol_visit');
-    expect(result.names).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+    expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
   });
 
   test('mosquito: the barrier visits prefill PolyZone + Tekko Pro; source reduction and callbacks prefill nothing (owner 2026-11-25, D7)', () => {
@@ -493,6 +494,12 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(realProtocols.termite.visits.find((v) => v.visit === 4).completionDefaultProducts).toEqual(['Termidor Foam']);
     expect(realProtocols.termite.visits.find((v) => v.visit === 5).completionDefaultProducts).toEqual(['Bora-Care']);
     expect(realProtocols.pest.visits.find((v) => v.visit === 1).completionDefaultProducts).toBeUndefined();
+  });
+
+  test('an ant re-service pre-records nothing and offers both its products to tap', () => {
+    const result = resolveCompletionDefaultProductNames({ protocols: require('../config/protocols.json'), serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service_ants' });
+    expect(result).toMatchObject({ matchedVisit: { reason: 'reservice_ants' }, source: 'none', names: [], pickerNames: ['Atticus Antapex WSG', 'Taurus SC'] });
+    expect(result.methodsByName['atticus antapex wsg']).toBe('spot_treatment');
   });
 
   test('bee_wasp keeps products empty and resolves mixRates into pickerProducts in orchestrator', async () => {

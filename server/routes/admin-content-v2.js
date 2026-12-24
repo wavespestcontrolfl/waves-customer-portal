@@ -4,13 +4,10 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const BlogWriter = require('../services/content/blog-writer');
-const BlogAuditor = require('../services/content/blog-auditor');
 const logger = require('../services/logger');
-const { etDateString, addETDays } = require('../utils/datetime-et');
 const { invalidSpokeSites } = require('../services/content-astro/spoke-sites');
 const { isIdentificationPost } = require('../services/content/licensed-photo-library');
 const autonomousReviewQueue = require('../services/content/autonomous-review-queue');
-const internalLinkReviewQueue = require('../services/content/internal-link-review-queue');
 const { isEnabled } = require('../config/feature-gates');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -135,6 +132,22 @@ function normalizeBlogUpdates(body) {
       throw operationalBadRequest(`target_sites contains unsupported domains: ${invalid.join(', ')}`);
     }
     updates.target_sites = [...HUB_BLOG_TARGET_SITES];
+  }
+  return updates;
+}
+
+// jsonb columns. The driver sends a bare JS array as a Postgres array literal,
+// which is not JSON: a list with an item failed the whole save, and an empty
+// one was stored as {}. An empty list over a field that was never set changes
+// nothing, so the publisher still reads that field as absent.
+const BLOG_LIST_FIELDS = ['service_areas_tag', 'related_services', 'target_sites'];
+function serializeBlogLists(updates, existing) {
+  for (const field of BLOG_LIST_FIELDS) {
+    const value = updates[field];
+    if (value == null) continue;
+    if (!Array.isArray(value)) throw operationalBadRequest(`${field} must be a list`);
+    if (value.length === 0 && existing[field] == null) delete updates[field];
+    else updates[field] = JSON.stringify(value);
   }
   return updates;
 }
@@ -459,48 +472,14 @@ router.post('/autonomous/run-now', aiContentLimiter, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/content/internal-links?status=patch_candidate&limit=100
-router.get('/internal-links', async (req, res, next) => {
-  try {
-    const review = await internalLinkReviewQueue.listTasks({
-      status: req.query.status,
-      limit: req.query.limit,
-    });
-    res.json(review);
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/content/internal-links/:id
-router.get('/internal-links/:id', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.getTask(req.params.id);
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ item });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/internal-links/:id/decision
-// Body: { decision: "requeue" | "dismiss" | "verify_now", note?: string }
-router.post('/internal-links/:id/decision', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.decideTask(req.params.id, {
-      decision: req.body?.decision,
-      note: req.body?.note,
-      reviewer: req.technicianId || 'admin',
-    });
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ success: true, item });
-  } catch (err) { next(err); }
-});
-
 // =========================================================================
 // BLOG POSTS — CRUD + FILTERING
 // =========================================================================
 
-// GET /api/admin/content/blog?status=queued&tag=Pest+Control&city=Bradenton&sort=publish_date
+// GET /api/admin/content/blog?status=published&search=termites+venice&sort=publish_date
 router.get('/blog', async (req, res, next) => {
   try {
-    const { status, tag, city, sort = 'publish_date', order = 'asc', search, limit, offset } = req.query;
+    const { status, sort = 'publish_date', order = 'asc', search, limit, offset } = req.query;
 
     // sort went raw into orderBy (unknown column → 42703 → 500 killed the
     // list view) and limit=NaN made knex silently drop the limit (full-table
@@ -513,102 +492,30 @@ router.get('/blog', async (req, res, next) => {
     const filtered = () => {
       let query = db('blog_posts');
       if (status) query = query.where('status', status);
-      if (tag) query = query.where('tag', tag);
-      if (city) query = query.where('city', city);
-      if (search) query = query.where(function () {
-        this.where('title', 'ilike', `%${search}%`).orWhere('keyword', 'ilike', `%${search}%`);
-      });
+      // Search stands in for the old Topic and City filters: each typed word must be
+      // in the title, keyword, topic or city, so "termites venice" narrows by both.
+      for (const word of String(search || '').trim().split(/\s+/).filter(Boolean).slice(0, 8)) {
+        // A typed % or _ is a plain character, not a wildcard.
+        const pattern = `%${word.replace(/[\\%_]/g, '\\$&')}%`;
+        query = query.where(function () {
+          for (const column of ['title', 'keyword', 'tag', 'city']) this.orWhere(column, 'ilike', pattern);
+        });
+      }
       return query;
     };
 
     // id breaks sort ties so a page boundary never repeats or skips a row.
-    const posts = await filtered().orderBy([{ column: sortColumn, order: sortOrder }, { column: 'id', order: 'asc' }])
+    const posts = await filtered().orderBy([{ column: sortColumn, order: sortOrder, nulls: 'last' }, { column: 'id', order: 'asc' }])
       .offset(boundedOffset).limit(boundedLimit);
     // total = every row that matches the filters, so the list can page past
     // the first response (audit BLOG-12).
     const matching = await filtered().count('* as count').first();
 
-    // Counts by status
-    const statusCounts = await db('blog_posts').select('status').count('* as count').groupBy('status');
-    const counts = {};
-    statusCounts.forEach(s => { counts[s.status] = parseInt(s.count); });
-
-    res.json({ posts, counts, total: Number(matching?.count) || 0, offset: boundedOffset });
+    res.json({ posts, total: Number(matching?.count) || 0, offset: boundedOffset });
   } catch (err) { next(err); }
 });
 
 // ── Named blog routes (must be before /:id to avoid being shadowed) ──
-
-// GET /api/admin/content/blog/audit
-router.get('/blog/audit', async (req, res, next) => {
-  try {
-    const recent = await db('ai_audits')
-      .where('audit_type', 'blog_content')
-      .orderBy('audit_date', 'desc')
-      .first();
-
-    if (recent && (Date.now() - new Date(recent.audit_date).getTime()) < 3600000) {
-      return res.json({
-        audit: typeof recent.report_data === 'string' ? JSON.parse(recent.report_data) : recent.report_data,
-        cached: true,
-        auditDate: recent.audit_date,
-      });
-    }
-
-    const audit = await BlogAuditor.runFullAudit();
-    await db('ai_audits').insert({
-      audit_type: 'blog_content',
-      audit_date: new Date(),
-      report_data: JSON.stringify(audit),
-      recommendation_count: audit.recommendations?.length || 0,
-      critical_issues: audit.duplicates?.length || 0,
-      status: 'completed',
-    });
-
-    res.json({ audit, cached: false, auditDate: new Date() });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/content/blog/analytics
-router.get('/blog/analytics', async (req, res, next) => {
-  try {
-    const all = await db('blog_posts');
-
-    const byStatus = {};
-    const byTag = {};
-    const byCity = {};
-    const bySource = {};
-
-    for (const p of all) {
-      byStatus[p.status] = (byStatus[p.status] || 0) + 1;
-      if (p.tag) byTag[p.tag] = (byTag[p.tag] || 0) + 1;
-      if (p.city) byCity[p.city] = (byCity[p.city] || 0) + 1;
-      bySource[p.source || 'unknown'] = (bySource[p.source || 'unknown'] || 0) + 1;
-    }
-
-    const published = all.filter(p => p.status === 'published');
-    const avgSEO = published.filter(p => p.seo_score).reduce((s, p) => s + p.seo_score, 0) / (published.filter(p => p.seo_score).length || 1);
-    const avgWordCount = published.filter(p => p.word_count).reduce((s, p) => s + p.word_count, 0) / (published.filter(p => p.word_count).length || 1);
-
-    const today = etDateString();
-    const weekOut = etDateString(addETDays(new Date(), 7));
-    const upcoming = await db('blog_posts')
-      .where('publish_date', '>=', today)
-      .where('publish_date', '<=', weekOut)
-      .orderBy('publish_date', 'asc');
-
-    res.json({
-      total: all.length,
-      byStatus,
-      byTag: Object.entries(byTag).sort((a, b) => b[1] - a[1]),
-      byCity: Object.entries(byCity).sort((a, b) => b[1] - a[1]),
-      bySource,
-      avgSEOScore: Math.round(avgSEO),
-      avgWordCount: Math.round(avgWordCount),
-      upcoming,
-    });
-  } catch (err) { next(err); }
-});
 
 // GET /api/admin/content/blog/overlap-check
 router.get('/blog/overlap-check', async (req, res, next) => {
@@ -668,7 +575,7 @@ router.put('/blog/:id', async (req, res, next) => {
       return res.status(409).json({ error: 'Post is being published right now — retry after it finishes.' });
     }
 
-    const updates = { ...normalizeBlogUpdates(req.body), updated_at: new Date() };
+    const updates = { ...serializeBlogLists(normalizeBlogUpdates(req.body), existing), updated_at: new Date() };
     if (updates.status !== undefined) {
       if (!BLOG_STATUS_VALUES.has(updates.status)) {
         throw operationalBadRequest(`status must be one of: ${Array.from(BLOG_STATUS_VALUES).join(', ')}`);
@@ -680,7 +587,8 @@ router.put('/blog/:id', async (req, res, next) => {
         throw operationalBadRequest('status cannot be set to published directly — publish via the Astro pipeline');
       }
     }
-    if (updates.content) {
+    // A cleared body counts as no words, not as the count it had before.
+    if (typeof updates.content === 'string') {
       updates.word_count = updates.content.split(/\s+/).filter(Boolean).length;
     }
     // CAS on the status the no-jump rule was validated against — a concurrent
@@ -895,38 +803,49 @@ async function withBlogLifecycleLease({ postId, label, applyAstroFilter, conflic
   }
 }
 
+// Claim-specific predicate: draft, live, merged, and retryable failed states
+// (build_failed and publish_failed) MAY claim — publishAstro handles in-place
+// updates for live/merged posts via the existing file SHA (no unpublish needed)
+// and reconciles stale PR/branches on retry. Only active in-flight PRs
+// (pr_open / unpublish_pending), scheduler markers, and live claims block.
+const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
+
+// Open the preview PR of one post under the shared lease. Also called in
+// process by the Intelligence Bar (services/intelligence-bar/blog-publish-tools.js),
+// whose `recheck` runs once the lease is held, when no save can change the post
+// any more; it throws to stop before anything is made.
+function openBlogPreview(postId, { recheck = null } = {}) {
+  return withBlogLifecycleLease({
+    postId,
+    label: 'publish-astro',
+    applyAstroFilter: (q) => q.where((sub) => sub.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
+    conflictReason: (post) => (
+      CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
+        ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
+        : 'Post is already being published.'
+    ),
+  }, async () => {
+    if (recheck) await recheck();
+    const AstroPublisher = require('../services/content-astro/astro-publisher');
+    return AstroPublisher.publishAstro(postId, { humanApproved: true });
+  });
+}
+
+// Refusals the author can fix in the post itself.
+const BLOG_AUTHOR_ERRORS = new Set([
+  'BLOG_FRONTMATTER_INVALID', 'BLOG_GUARDRAILS_FAILED', 'BLOG_COMPARISON_GATE_FAILED',
+  'BLOG_TOPIC_TARGETING_BLOCKED', 'BLOG_MDX_UNSUPPORTED', 'BLOG_OWNER_LIST_BLOCKED',
+]);
+const isBlogAuthorError = (err) => BLOG_AUTHOR_ERRORS.has(err.code);
+
 // POST /api/admin/content/blog/:id/publish-astro — create branch + PR
 router.post('/blog/:id/publish-astro', async (req, res) => {
-  // Claim-specific predicate: draft, live, merged, and retryable failed states
-  // (build_failed and publish_failed) MAY claim — publishAstro handles in-place
-  // updates for live/merged posts via the existing file SHA (no unpublish needed)
-  // and reconciles stale PR/branches on retry. Only active in-flight PRs
-  // (pr_open / unpublish_pending), scheduler markers, and live claims block.
-  const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
   try {
-    const outcome = await withBlogLifecycleLease({
-      postId: req.params.id,
-      label: 'publish-astro',
-      applyAstroFilter: (q) => q.where((sub) => sub.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
-      conflictReason: (post) => (
-        CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
-          ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
-          : 'Post is already being published.'
-      ),
-    }, async () => {
-      const AstroPublisher = require('../services/content-astro/astro-publisher');
-      return AstroPublisher.publishAstro(req.params.id, { humanApproved: true });
-    });
+    const outcome = await openBlogPreview(req.params.id);
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
     logger.error(`[content] publish-astro failed: ${err.message}`);
-    const isClientErr = err.code === 'BLOG_FRONTMATTER_INVALID'
-      || err.code === 'BLOG_GUARDRAILS_FAILED'
-      || err.code === 'BLOG_COMPARISON_GATE_FAILED'
-      || err.code === 'BLOG_TOPIC_TARGETING_BLOCKED'
-      || err.code === 'BLOG_MDX_UNSUPPORTED'
-      || err.code === 'BLOG_OWNER_LIST_BLOCKED';
-    const status = isClientErr ? 400 : err.code === 'BLOG_PR_RETIRE_PENDING' ? 409 : 500;
+    const status = isBlogAuthorError(err) ? 400 : err.code === 'BLOG_PR_RETIRE_PENDING' ? 409 : 500;
     res.status(status).json({ error: err.message, details: err.details });
   }
 });
@@ -1159,4 +1078,6 @@ router.delete('/schedule/:id', async (req, res, next) => {
 module.exports = router;
 module.exports.parseBoundedInt = parseBoundedInt;
 module.exports.normalizeBlogUpdates = normalizeBlogUpdates;
+module.exports.openBlogPreview = openBlogPreview;
+module.exports.isBlogAuthorError = isBlogAuthorError;
 module.exports._internals = { generateFeaturedImage };

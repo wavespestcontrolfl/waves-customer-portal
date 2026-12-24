@@ -1,5 +1,5 @@
-// How an admin alert row reads and where it opens: one home for the bell and the Alerts page Feed.
-// Also which quick actions a row offers.
+// How an admin alert row reads, where it opens and which quick actions it offers.
+import { etDateString, formatETDate, formatETDateOnly, formatETTime } from './timezone';
 
 // ops_digest legacy prefix (pre admin-alerts-brevity scope, 2026-09-28): a
 // row written before that scope still carries ACT:/FIX:/FIRST:/FYI:/OK:/
@@ -43,7 +43,20 @@ export function linkFor(n) {
   return link;
 }
 
-// The area shows once, on the meta line: a title written as "<Area> — <rest>" drops that prefix.
+// The clock time today, the date before that (owner 2026-12-24: "it should be time").
+export function bellTime(value) {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return '';
+  return etDateString(at) === etDateString() ? formatETTime(at) : formatETDate(at, { month: 'short', day: 'numeric' });
+}
+
+// The top right corner of a row: the due date of a bill or a visit, else when it rang.
+export function cornerDateFor(n) {
+  const due = formatETDateOnly(parsedMetadata(n)?.dueDate, { month: 'short', day: 'numeric' });
+  return due ? `Due ${due}` : bellTime(n.created_at);
+}
+
+// The title says what the row is about, so the area is not repeated: "<Area> — <rest>" drops that prefix.
 export function titleWithoutArea(title, area) {
   const prefix = area ? `${area} \u2014 ` : '';
   if (!prefix || !title.startsWith(prefix)) return title;
@@ -128,7 +141,7 @@ export function voicemailRecordingFor(n, type) {
 // focus=reply so CommunicationsPageV2 focuses the reply composer on load (owner 2026-12-04 "fast path").
 const SMS_THREAD_LINK_RE = /^\/admin\/communications\?(?:.*&)?(?:thread|message)=/;
 export function replyLinkFor(n, type) {
-  if (!canMarkDone(n, type) || n.category !== 'inbound_sms') return null;
+  if (n?.text || !canMarkDone(n, type) || n.category !== 'inbound_sms') return null; // `text`: answered in the row
   const href = linkFor(n);
   if (typeof href !== 'string' || !SMS_THREAD_LINK_RE.test(href)) return null;
   try {
@@ -138,6 +151,17 @@ export function replyLinkFor(n, type) {
   } catch {
     return null;
   }
+}
+
+// What opening the record is called on the kinds a person acts on from the bell (owner 2026-12-24). Other rows open on a
+// tap of the row, or with Open.
+const OPEN_LABELS = {
+  'stock-low': 'Order', 'stock-unit': 'Fix', 'estimate-viewed': 'View', 'estimate-declined': 'View', 'estimate-expiring': 'View',
+  'estimate-unsent': 'View', 'invoice-overdue': 'View', 'visit-overdue': 'View', estimate_accepted: 'View', payment_failed: 'View',
+};
+export function openLabelFor(n) {
+  const meta = parsedMetadata(n);
+  return OPEN_LABELS[String(meta?.dedupeKey || '').split(':')[0]] || OPEN_LABELS[meta?.triggerKey] || null;
 }
 
 // The note shown when a stale alert is refused (409 'changed'), shared by the

@@ -211,17 +211,17 @@ async function upcomingStops(todayStr, nowMinutes) {
   });
 }
 
-// One alert per job per day PER TECH — read/dismissed rows still
-// suppress. Scoped to the CURRENT technician_id so a mid-day
-// reassignment alerts the tech who actually owns the stop now; the
-// old tech's notification stays consumed and doesn't block them.
-async function alreadyAlertedToday(jobId, technicianId, todayStr, type = NOTIFICATION_TYPE) {
-  const existing = await db('tech_notifications')
-    .where({ type, technician_id: technicianId })
-    .whereRaw("payload->>'job_id' = ?", [String(jobId)])
-    .whereRaw('created_at >= ?::date', [todayStr])
-    .first('id');
-  return !!existing;
+// One alert per storm PER TECH (owner 2026-12-24), whatever the stop: quiet for 4 hours after the last one. A severe
+// weather alert that technician has not been told about (a tornado warning after a rain chance) always rings.
+// Read and dismissed rows still count. Scoped to the CURRENT technician_id, so a reassigned stop tells its new tech.
+const SAME_STORM_MS = 4 * 60 * 60 * 1000;
+async function toldOfStorm(technicianId, signal, now) {
+  const rows = await db('tech_notifications')
+    .where({ type: NOTIFICATION_TYPE, technician_id: technicianId })
+    .whereRaw('created_at >= ?', [new Date(now.getTime() - SAME_STORM_MS)])
+    .select('payload');
+  const told = new Set(rows.flatMap(({ payload }) => (typeof payload === 'string' ? JSON.parse(payload) : payload)?.severe_alerts || []));
+  return rows.length > 0 && signal.severeAlerts.every((a) => told.has(a.event));
 }
 
 // Advisory hazard categories this technician already heard about today: heat once a day and wind once a day, whatever
@@ -320,7 +320,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
     };
 
     const pending = [];
-    if (signal.shouldNudge && !(await alreadyAlertedToday(job.id, job.technician_id, todayStr, NOTIFICATION_TYPE))) {
+    if (signal.shouldNudge && !(await toldOfStorm(job.technician_id, signal, now))) {
       pending.push({
         kind: 'storm',
         row: {

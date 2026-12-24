@@ -158,6 +158,18 @@ describe('the Automatic hint while the ask goes out after the report text', () =
     bucket: 'after_report:+10m', smsSendWindowEnabled: true, cadenceTickMinutesOfHour: [14, 44],
   };
 
+  test('a custom time after 5 PM says the text waits for the next morning', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-18T15:00:00Z') });
+    const hint = (reviewCustomAt, reviewSequencesEnabled = true) => timedReviewHint({
+      reviewTiming: 'custom', reviewCustomAt, preview: { schedulerEnabled: true, smsSendWindowEnabled: true, reviewSequencesEnabled, cadenceTickMinutesOfHour: [14, 44], legacyTickMinutesOfHour: [0, 15, 30, 45] },
+    });
+    expect(hint('2026-12-18T18:30')).toBe('Review texts stop at 5 PM, so this one goes out the next morning, a little after 10 AM.');
+    expect(hint('2026-12-18T16:50')).toMatch(/next morning/); // its first send is 5:14 PM
+    expect(hint('2026-12-18T15:30')).toMatch(/3:44 PM/);
+    expect(hint('2026-12-18T18:30', false)).toMatch(/6:45 PM/); // the older sender has no 5 PM stop
+    vi.useRealTimers();
+  });
+
   test('names the first :14/:44 send at least 10 minutes after the report text, and the 8 PM limit (codex #6434 r12 P2)', () => {
     const text = timedReviewHint({ reviewTiming: 'auto', preview: afterReport });
     expect(text).toBe('Review text goes out separately at the first review send (:14 and :44 each hour) at least 10 minutes after the report text. A target after 8 PM waits for the next morning. If the report is held for the morning, it goes about 10 minutes after that report text goes out. If the report goes by the Waves app, or texts are turned off for this customer, it goes at the smart send window.');

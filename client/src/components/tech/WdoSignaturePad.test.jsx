@@ -56,3 +56,24 @@ it("asks before it removes a saved signature", async () => {
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ url: "/api/admin/projects/p1/wdo-signature", method: "DELETE" });
 });
+
+it("hands the signature to the form around it, or takes the licensee to the box when it is empty", () => {
+  const captureRef = React.createRef();
+  const scroll = vi.fn();
+  HTMLCanvasElement.prototype.scrollIntoView = scroll;
+  const view = render(<WdoSignaturePad projectId="new" captureRef={captureRef} defaultSignerName="Synthetic Licensee" defaultSignerIdCard="JE000000" />);
+  expect(captureRef.current.signerName()).toBe("Synthetic Licensee");
+  expect(screen.queryByRole("button", { name: "Save signature" })).toBeNull();
+  expect(() => captureRef.current.read()).toThrow("Please sign in the signature box.");
+  expect(scroll).toHaveBeenCalledTimes(1);
+
+  const box = view.container.querySelector("canvas");
+  fireEvent.mouseDown(box, { clientX: 5, clientY: 5 });
+  fireEvent.mouseMove(box, { clientX: 40, clientY: 20 });
+  fireEvent.mouseUp(box);
+  expect(captureRef.current.read()).toEqual({ signature: INK, signer_name: "Synthetic Licensee", signer_id_card: "JE000000" });
+  React.act(() => captureRef.current.clear());
+  expect(() => captureRef.current.read()).toThrow("Please sign");
+  delete HTMLCanvasElement.prototype.scrollIntoView;
+  expect(posts).toHaveLength(0);
+});

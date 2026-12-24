@@ -245,6 +245,18 @@ router.post('/:id/dismiss', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /:id/restore — Undo: the technician's own card is back, whether they closed it or an answer did.
+router.post('/:id/restore', async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Notification not found' });
+    const restored = await db('tech_notifications')
+      .where({ id: req.params.id, technician_id: req.technicianId })
+      .update({ read: false, dismissed_at: null, updated_at: new Date(),
+        payload: db.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ kept_at: new Date().toISOString() })]) });
+    return restored ? res.json({ success: true }) : res.status(404).json({ error: 'Notification not found' });
+  } catch (err) { return next(err); }
+});
+
 function parsePayload(v) {
   if (!v) return {};
   if (typeof v === 'object') return v;
@@ -259,20 +271,29 @@ function parseRow(r) {
 // but strip raw sender phone digits from tech-line SMS payloads served to non-admins.
 async function sanitizeNotificationsForRole(rows, req) {
   if (String(req?.techRole || '').toLowerCase() === 'admin') return rows;
-  const cardWords = (row) => (row.type === 'tech_line_sms' ? { from: row.payload?.from, body: row.payload?.body, at: row.created_at } : {});
-  // The first piece of a card number sent in parts was saved before the next piece came.
-  const pieces = await require('../services/tech-visit-texts').numberPieces(db, rows.map(cardWords));
-  return rows.map((row, i) => sanitizeNotificationForTechnician(row, pieces[i]));
+  // The first piece of a card number sent in parts was saved before the next piece came. A card can hold several texts.
+  const texts = rows.map(textsOnCard);
+  const pieces = await require('../services/tech-visit-texts').numberPieces(db, texts.flat());
+  let next = 0;
+  return rows.map((row, i) => sanitizeNotificationForTechnician(row, texts[i], texts[i].map(() => pieces[next++])));
 }
 
-function sanitizeNotificationForTechnician(row, isPiece) {
+function textsOnCard(row) {
+  if (row.type !== 'tech_line_sms') return [];
+  const { from, body, texts } = row.payload || {};
+  return (Array.isArray(texts) ? texts : [{ body, at: row.created_at }]).map((text) => ({ ...text, from }));
+}
+
+function sanitizeNotificationForTechnician(row, texts, pieces) {
   if (row?.type !== 'tech_line_sms' || !row.payload || typeof row.payload !== 'object') return row;
-  const { from: _omitFrom, ...safePayload } = row.payload;
+  const { from: _omitFrom, texts: _omitTexts, ...safePayload } = row.payload;
   // A card saved before texts were filtered still holds a customer's card details.
   const { hasCardCredentials, HIDDEN_NOTE } = require('../services/tech-visit-texts');
   const words = safePayload.body || String(row.message || '').replace(/^Text from [^:]*: /, '');
-  if (!isPiece && !hasCardCredentials(words)) return { ...row, payload: safePayload };
-  return { ...row, message: HIDDEN_NOTE, payload: { ...safePayload, body: HIDDEN_NOTE } };
+  if (hasCardCredentials(words) || pieces.every(Boolean)) return { ...row, message: HIDDEN_NOTE, payload: { ...safePayload, body: HIDDEN_NOTE } };
+  if (!pieces.some(Boolean)) return { ...row, payload: safePayload };
+  const { wordsOf } = require('../services/tech-text-card');
+  return { ...row, message: HIDDEN_NOTE, payload: { ...safePayload, body: wordsOf(texts.map((text, i) => (pieces[i] ? { body: HIDDEN_NOTE } : text))) } };
 }
 
 module.exports = router;

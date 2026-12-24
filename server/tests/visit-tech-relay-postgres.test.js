@@ -70,6 +70,69 @@ postgres('visit tech relay (real Postgres)', () => {
     await db.destroy();
   });
 
+  test('Undo puts back the technician\'s own card: closed with the X, or answered (only a later answer closes it again)', async () => {
+    const router = require('../routes/tech-notifications');
+    const { scopeRouteNotices } = require('../services/tech-notice-scope');
+    const call = async (tech, id) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+      const handler = router.stack.find((layer) => layer.route?.path === '/:id/restore').route.stack[0].handle;
+      await handler({ params: { id }, technicianId: tech.id }, res, (err) => { throw err; });
+      return res.statusCode;
+    };
+    const tech = await makeTech('Synthetic Undo');
+    const someoneElse = await makeTech('Synthetic Other');
+    const customer = await makeCustomer('Undo');
+    const from = '+12025550146';
+    const ago = (minutes) => new Date(Date.now() - minutes * 60000);
+    const [{ id }] = await db('tech_notifications').insert({ technician_id: tech.id, type: 'tech_line_sms', message: 'Fixture', created_at: ago(60),
+      payload: JSON.stringify({ from, customer_id: customer.id, body: 'Fixture' }) }).returning('id');
+    const listed = async () => (await scopeRouteNotices(db('tech_notifications').where({ technician_id: tech.id }).whereNull('dismissed_at'), db, today)).map((card) => card.id);
+    const answer = (at) => db('sms_log').insert({ direction: 'outbound', from_phone: '+12025550100', to_phone: from, customer_id: customer.id, message_body: 'Fixture', message_type: 'manual',
+      status: 'delivered', twilio_sid: `SM${randomUUID()}`, metadata: JSON.stringify({ human_authored: true }), created_at: at });
+    expect(await listed()).toEqual([id]);
+    await answer(ago(30));
+    expect(await listed()).toEqual([]);
+    expect(await call(someoneElse, id)).toBe(404);
+    expect(await call(tech, id)).toBe(200);
+    expect(await listed()).toEqual([id]);
+    await db('tech_notifications').where({ id }).update({ read: true, dismissed_at: new Date() });
+    expect(await call(tech, id)).toBe(200);
+    expect(await listed()).toEqual([id]);
+    await answer(new Date(Date.now() + 1000));
+    expect(await listed()).toEqual([]);
+    expect(await call(tech, 'nope')).toBe(404);
+  });
+
+  test('one card per customer: unanswered texts join; an answered one, another customer and another sender do not', async () => {
+    const { writeTextCard } = require('../services/tech-text-card');
+    const tech = await makeTech('Synthetic Reader');
+    const customer = await makeCustomer('Card');
+    const other = await makeCustomer('Other');
+    const from = '+12025550144';
+    const write = async (body, who = customer, phone = from) => {
+      const id = randomUUID();
+      await writeTextCard(db, { id, technicianId: tech.id, message: body, maxBody: 40,
+        payload: { headline: 'Text from your customer', from: phone, customer_id: who.id, customer_name: who.first_name, body, media_count: 1 } });
+      return id;
+    };
+    const open = () => db('tech_notifications').where({ technician_id: tech.id }).whereNull('dismissed_at').orderBy('created_at');
+    await Promise.all([write('one'), write('two')]);
+    await write('someone else', other);
+    await write('another phone', customer, '+12025550145');
+    const joined = (await open()).find((card) => card.payload.texts);
+    expect(joined.payload.body.split('\n').sort()).toEqual(['one', 'two']);
+    expect(joined.payload.media_count).toBe(2);
+    expect(await open()).toHaveLength(3);
+    // Too long together: the oldest text goes, the newest is whole.
+    await write('a longer text that takes most of it');
+    expect((await open()).at(-1).payload.body).toMatch(/^(one|two)\na longer text that takes most of it$/);
+    // A person answered: the next text starts over.
+    await db('sms_log').insert({ customer_id: customer.id, direction: 'outbound', from_phone: '+15555559499', to_phone: from, message_body: 'On it', message_type: 'manual',
+      status: 'delivered', twilio_sid: `SMO${randomUUID().replace(/-/g, '')}`, metadata: JSON.stringify({ human_authored: true }) });
+    await write('thanks');
+    expect((await open()).at(-1).payload.body).toBe('thanks');
+  });
+
   test('en route or on site: the visit\'s technician; the next open stop too; a later stop and a done visit do not count', async () => {
     const hire = await makeTech('Synthetic Hire');
     const onTheWay = await makeCustomer('Enroute');
@@ -244,8 +307,11 @@ postgres('visit tech relay (real Postgres)', () => {
 
     // A text with card details: the technician learns one came, on the card and the lock screen, not its words.
     await relay.relayCustomerTextToVisitTech({ from: phone, body: 'My card is 4242 4242 4242 4242', messageSid: 'SM-money' });
-    const both = await db('tech_notifications').where({ technician_id: hire.id });
-    expect(both).toHaveLength(2);
+    // One card for the customer: the second takes in the first one's words and replaces it.
+    const both = await db('tech_notifications').where({ technician_id: hire.id }).orderBy('created_at');
+    expect(both.map((card) => card.dismissed_at === null)).toEqual([false, true]);
+    expect(both[1].payload.body).toBe('The gate is open\nA message with card or account details. The office has it.');
+    expect(both[1].payload.texts).toHaveLength(2);
     expect(JSON.stringify([both, sendToAdminUser.mock.calls])).not.toContain('mailed a check');
     expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A message with card or account details. The office has it.' }));
 

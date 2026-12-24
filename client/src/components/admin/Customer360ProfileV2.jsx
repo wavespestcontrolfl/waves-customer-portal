@@ -4115,7 +4115,31 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
   );
 }
 
-export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], onClose, onSaved }) {
+// The first visit the form shows, as { date, time, hint }: what staff `chosen`, else the booked visit a new prepay
+// would cover first, else blank. Same service only, never a free
+// re-service, a one-time palm visit or a visit another term paid for: the server adopts a matching booked visit and
+// would book a second one beside any other. A visit too late to fit the applications sold is left out, because the
+// server refuses it. A time off the hour is left blank for the same reason.
+function prepayFirstVisit(chosen, visits, { serviceType, coverageCadence, visitCount, termStart, termEnd }) {
+  const hint = "Date you already promised the customer. Blank starts coverage at the term start.";
+  if (chosen) return { ...chosen, hint };
+  const wanted = annualPrepaySuggestionLabelKey(serviceType);
+  const later = (Number.parseInt(visitCount, 10) || 1) - 1;
+  const months = 12 / Number(ANNUAL_PREPAY_CADENCE_VISITS[coverageCadence] || 1);
+  const lastVisit = (date) => (Number.isInteger(months) ? addMonthsInput(date, later * months) : addDaysInput(date, later * 42));
+  const visit = wanted && (visits || []).find((row) => {
+    const date = dateInputValue(row.scheduled_date);
+    const label = String(row.service_type || "");
+    if (row.is_callback || row.annual_prepay_term_id || /re-?service/i.test(label)) return false;
+    if (/palm/i.test(label) && !row.is_recurring) return false;
+    return annualPrepaySuggestionLabelKey(label) === wanted && date >= termStart && date <= termEnd && lastVisit(date) <= termEnd;
+  });
+  if (!visit) return { date: "", time: "", hint };
+  const hour = /^(\d{2}:00)(?::00)?$/.exec(String(visit.window_start || ""));
+  return { date: dateInputValue(visit.scheduled_date), time: hour ? hour[1] : "", hint: "From the visit already on the schedule." };
+}
+
+export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], upcomingScheduled, onClose, onSaved }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
   const serviceOptions = deriveAnnualPrepayServiceOptions(customer, activeTerm, prepaidPlans, annualPrepayTerms);
@@ -4143,8 +4167,9 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
   // Filled in, it anchors the generated visits and gives visit 1 a real
   // arrival time instead of landing windowless — and, because visits are only
   // generated when the invoice is PAID, it survives a mint-to-payment lag.
-  const [firstVisitDate, setFirstVisitDate] = useState("");
-  const [firstVisitWindowStart, setFirstVisitWindowStart] = useState("");
+  // It starts as the visit already on the schedule until staff change it (owner 2026-12-24).
+  const [chosenFirstVisit, setChosenFirstVisit] = useState(null);
+  const { date: firstVisitDate, time: firstVisitWindowStart, hint: firstVisitHint } = prepayFirstVisit(chosenFirstVisit, upcomingScheduled, { serviceType, coverageCadence, visitCount, termStart, termEnd });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [amountTouched, setAmountTouched] = useState(false);
@@ -4463,18 +4488,17 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               type="date"
               value={firstVisitDate}
               onChange={(e) => {
-                const next = e.target.value;
-                setFirstVisitDate(next);
+                const date = e.target.value;
                 // The time input disables without a date; a retained time would
                 // keep submitDisabled true with no way to clear it.
-                if (!next) setFirstVisitWindowStart("");
+                setChosenFirstVisit({ date, time: date ? firstVisitWindowStart : "" });
               }}
               min={termStart || undefined}
               max={termEnd || undefined}
               className="w-full"
             />
             <div className="text-14 text-ink-secondary mt-1">
-              {firstVisitDateError || "Date you already promised the customer. Blank starts coverage at the term start."}
+              {firstVisitDateError || firstVisitHint}
             </div>
           </label>
           <label className="block">
@@ -4483,7 +4507,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               type="time"
               step={3600}
               value={firstVisitWindowStart}
-              onChange={(e) => setFirstVisitWindowStart(e.target.value)}
+              onChange={(e) => setChosenFirstVisit({ date: firstVisitDate, time: e.target.value })}
               disabled={!firstVisitDate}
               className="w-full"
             />
@@ -10184,7 +10208,7 @@ export default function Customer360ProfileV2({
               customer={c}
               activeTerm={displayedAnnualPrepayTerm}
               prepaidPlans={prepaidPlans}
-              annualPrepayTerms={annualPrepayTerms}
+              annualPrepayTerms={annualPrepayTerms} upcomingScheduled={upcomingScheduled}
               onClose={() => setAnnualPrepayInvoiceOpen(false)}
               onSaved={handleAnnualPrepaySaved}
             />

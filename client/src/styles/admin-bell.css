@@ -17,8 +17,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
   background-color: rgba(148, 163, 184, 0.14);
 }
 
-/* .admin-bell-tokens: the same colors for bell parts used on a page (Alerts Feed). */
-:is(.admin-bell-panel, .admin-bell-tokens) {
+.admin-bell-panel {
   --bell-bg: #ffffff;
   --bell-page: #f3f7fa;
   --bell-surface-soft: #eef4f9;
@@ -47,8 +46,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
   line-height: 1.45;
 }
 
-html.admin-app[data-admin-theme="dark"] .admin-bell-panel,
-html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
+html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   --bell-bg: #161b22;
   --bell-page: #10141a;
   --bell-surface-soft: #1f2631;
@@ -158,6 +156,45 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
   gap: 10px;
 }
 
+.admin-bell-cleared {
+  padding-block: 0;
+}
+
+.admin-bell-cleared > span {
+  min-width: 0;
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
+
+.admin-bell-filters.admin-bell-filters {
+  gap: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--bell-border);
+  background: var(--bell-bg);
+}
+
+.admin-bell-filter.admin-bell-filter {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--bell-muted);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.admin-bell-filter[aria-selected="true"][aria-selected="true"] {
+  border-color: var(--bell-accent);
+  color: var(--bell-text);
+  font-weight: 700;
+}
+
 .admin-bell-push-strip {
   padding: 14px 16px;
   background: var(--bell-surface-soft);
@@ -230,7 +267,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
   flex: 1 1 auto;
   overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 1;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
@@ -282,13 +319,12 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
   color: var(--bell-muted);
 }
 
-.admin-bell-area {
-  font-weight: 600;
-  color: var(--bell-text);
-}
-
-.admin-bell-sep {
-  opacity: 0.6;
+.admin-bell-corner {
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--bell-muted);
+  white-space: nowrap;
 }
 
 .admin-bell-source {
@@ -368,6 +404,12 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
 .admin-bell-actions > .admin-bell-btn {
   flex: 0 0 auto;
   min-width: 96px;
+}
+
+/* Four short ones (Call, Text, Later, Done) fit a phone without the swipe. */
+.admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(n + 4),
+.admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(n + 4) ~ .admin-bell-btn {
+  min-width: 70px;
 }
 
 .admin-bell-btn {
@@ -602,23 +644,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
 
 .admin-bell-settings-link:hover {
   background: var(--bell-accent-soft);
-}
-
-/* On a page (Alerts Feed): a pair of actions splits a phone row evenly; three or more keep the one swipe row above. */
-@media (max-width: 639px) {
-  .admin-bell-tokens .admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(2),
-  .admin-bell-tokens .admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(2) + .admin-bell-btn {
-    flex: 1 1 0;
-  }
-}
-
-.admin-bell-tokens .admin-bell-done-title {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.admin-bell-tokens .admin-bell-footer-block {
-  padding-inline: 0;
 }
 
 /* The alert settings, opened by the gear. */

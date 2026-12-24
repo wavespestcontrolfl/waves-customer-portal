@@ -416,12 +416,25 @@ async function retirePreviousLeadBells(conn, currentKey, now) {
     }));
 }
 
-async function publishLeadSpeedBell(conn, unworked, now, { judgeLeadsFn = null } = {}) {
+// A lead with its own open bell gets louder there (new-lead-reminder.js); one already on the list stays until it is worked.
+// That reminder runs Monday to Saturday, 8 to 6. In this list's other hours (evenings, Sunday) the list covers every lead.
+async function leadsForList(conn, unworked, shown, now) {
+  if (!require('./new-lead-reminder').__private.inBusinessHours(now)) return unworked;
+  if (!unworked.some((l) => !shown.includes(String(l.id)))) return unworked;
+  const own = await require('./lead-one-alert').leadsWithOwnAlert(conn, now).catch((err) => {
+    require('./logger').warn(`[lead-speed-sla] own alerts not read, the list covers every lead: ${err.code || err.name}`);
+    return new Set();
+  });
+  return unworked.filter((l) => shown.includes(String(l.id)) || !own.has(String(l.id).toLowerCase()));
+}
+
+async function publishLeadSpeedBell(conn, waiting, now, { judgeLeadsFn = null } = {}) {
   const latest = await loadLatestLeadSpeedBell(conn);
   const meta = parseMeta(latest?.metadata);
   // Preserve shown IDs even when an admin manually marked the bell Done (done_at set,
   // meta.emptied unset) so unchanged overdue leads never re-ring every 5 minutes.
   const shown = latest && !meta.emptied ? (meta.overdue_lead_ids || []).map(String) : [];
+  const unworked = await leadsForList(conn, waiting, shown, now);
   const ids = unworked.map((l) => String(l.id)).sort();
   const fresh = ids.filter((id) => !shown.includes(id));
 
@@ -453,7 +466,7 @@ async function publishLeadSpeedBell(conn, unworked, now, { judgeLeadsFn = null }
     body: alert.stored.body,
     detail: alert.stored.detail,
     link: alert.link,
-    metadata: JSON.stringify({ ...meta, ...alert.metadata, overdue_lead_ids: ids }),
+    metadata: NotificationService._private.quietMetadata(conn, { ...meta, ...alert.metadata, overdue_lead_ids: ids }),
   });
   return { alerted: 0, closed: 0 };
 }
@@ -1109,6 +1122,7 @@ async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}
 
 module.exports = {
   runLeadSpeedSlaAlarm,
+  leadsForList,
   runUnsentDraftQuotesAlarm,
   settleUnsentDraftQuotesAlarm,
   selectOverdueDigitalLeads,

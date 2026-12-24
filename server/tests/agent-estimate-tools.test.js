@@ -118,8 +118,9 @@ const INPUT = {
     homeSqFt: { value: 2000, source: 'county', confidence: 'high' },
     'services.pest.frequency': { value: 'quarterly', source: 'operator_confirmation', confidence: 'high' },
   },
-  // The pest card has 4 visits ([1, 3, 4, 5]); rodent bait and mosquito visits live under their own programs.
-  protocolReview: [{ serviceKey: 'pest', programKey: 'pest', visitCount: 4 }],
+  // The pest card has 6 visits ([1, 3, 4, 5, 7, 8]). The two re-service cards (7, 8) are no part of the plan quoted, so the stock
+  // list below needs none of their products (Onslaught Fastcap). Rodent bait and mosquito visits live under their own programs.
+  protocolReview: [{ serviceKey: 'pest', programKey: 'pest', visitCount: 6 }],
   inventoryReview: [
     { serviceKey: 'pest', productName: 'LESCO Crosscheck Plus', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Atticus Antapex WSG', status: 'in_stock', onHand: 8 },

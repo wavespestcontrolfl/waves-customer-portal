@@ -847,6 +847,8 @@ function visitPremiseFields(s) {
     // The customer's email bounced (email-bounce-notice markBouncedEmails):
     // the visit card asks for a new one. Present only when true.
     ...(s.email_bounced === true ? { emailBounced: true } : {}),
+    // First stop at this home, and the technician's Wrong house (first-visit-check.js). Day feed only.
+    ...(s.first_visit || s.wrong_house ? { firstVisit: true, wrongHouse: s.wrong_house === true } : {}),
   };
 }
 
@@ -1876,7 +1878,7 @@ async function attachOfficeToldFields(req, rows) {
 async function attachPrepaidYearEnds(rows) {
   try {
     const ends = await require('../services/prepaid-year-ask').yearEndsByVisit(db, rows.map((row) => row.id));
-    for (const row of rows) if (ends.has(String(row.id))) row.prepaidYearEnds = ends.get(String(row.id));
+    for (const row of rows) Object.assign(row, ends.has(String(row.id)) && { prepaidYearEnds: ends.get(String(row.id)).yearEnds, prepaidYearPlan: ends.get(String(row.id)).plan });
   } catch (err) { logger.warn(`[admin-schedule] prepaid year read failed (${err.code || err.name || 'error'})`); }
 }
 
@@ -7456,7 +7458,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id));
+    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/first-visit-check').markFirstVisits(await require('../services/email-bounce-notice').markBouncedEmails(services))).map((s) => s.id));
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -30714,33 +30716,6 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
         })));
       currentAlerts.push(...batch.filter(Boolean));
     }
-
-    // 3. Annual prepay terms: surface renewal/cancel/switch-plan touchpoints
-    // when either the term end or the last scheduled service is close.
-    try {
-      const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
-      const annualAlerts = await AnnualPrepayRenewals.getOpenRenewalAlerts({ daysAhead: 30 });
-      currentAlerts.push(...annualAlerts.map((a) => ({
-        id: `annual-${a.id}`,
-        source: 'annual_prepay',
-        parentId: null,
-        termId: a.id,
-        customerId: a.customerId,
-        customerName: a.customerName,
-        phone: a.phone,
-        email: a.email,
-        serviceType: a.planLabel || 'Annual Prepay',
-        alertType: 'annual_prepay_renewal',
-        lastVisitDate: a.lastScheduledServiceDate || a.termEnd,
-        pattern: 'annual prepay',
-        remainingVisits: null,
-        termStart: a.termStart,
-        termEnd: a.termEnd,
-        daysUntilTermEnd: a.daysUntilTermEnd,
-        daysUntilLastService: a.daysUntilLastService,
-        createdAt: a.createdAt,
-      })));
-    } catch (e) { logger.warn(`[recurring-alerts] annual prepay scan failed: ${e.message}`); }
 
     res.json({ alerts: currentAlerts, total: currentAlerts.length });
   } catch (err) { next(err); }

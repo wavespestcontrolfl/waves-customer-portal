@@ -49,7 +49,8 @@ const GENERAL_PEST_KEYS = new Set([
  * plus what its completion profile says (the buy list reads it): profile_service_key
  * (the catalog key the visit resolves to, which the close-out checks before the row's
  * own snapshot) and typed_findings (a typed form never opens on the mix; neither does
- * the bed bug visit, SchedulePage isTypedFindings / isBedBugVisit).
+ * the bed bug visit, SchedulePage isTypedFindings / isBedBugVisit), and pest_card (a re-service booked for a named pest
+ * opens on that pest's card, reservice-pest-card.js).
  */
 function isPestHouseMixVisit(visit) {
   const v = visit || {};
@@ -57,7 +58,7 @@ function isPestHouseMixVisit(visit) {
   const key = String(v.profile_service_key || v.service_key_snapshot || '').toLowerCase();
   // An internal-only completion (a consultation) opens no mix; it is excluded before anything is classified. A typed form
   // and the bed bug visit never open on it; a booked Waves Assessment is a walk with no product under any name.
-  if ([v.internal_only, v.typed_findings].includes(true) || NO_MIX_KEYS.has(key) || NON_MIX_SERVICE_RE.test(raw)) return false;
+  if ([v.internal_only, v.typed_findings, v.pest_card].includes(true) || NO_MIX_KEYS.has(key) || NON_MIX_SERVICE_RE.test(raw)) return false;
   const name = raw.replace(/[^a-z0-9]+/g, ' ').trim();
   const pestWork = /\bpest\b/.test(name) || GENERAL_PEST_KEYS.has(key);
   const answers = [

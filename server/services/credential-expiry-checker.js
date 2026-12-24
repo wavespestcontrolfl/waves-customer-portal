@@ -3,8 +3,8 @@
  * Fires a `credential_expiring_soon` notification per credential, deduped so
  * the same credential doesn't ring every morning.
  *
- * Dedupe strategy: query the `notifications` table for any unread row from
- * the last 7 days whose metadata.credential_id matches. If present, skip.
+ * Dedupe strategy: query the `notifications` table for this alert's own row for
+ * the credential from the last 7 days. If present, skip.
  * This gives Virginia one weekly reminder per credential rather than daily
  * nagging, until she marks it read or renews it.
  *
@@ -26,7 +26,8 @@ async function alreadyNotified(credentialId) {
       .where('recipient_type', 'admin')
       .where('category', 'credential')
       .where('created_at', '>=', cutoff)
-      .whereRaw("metadata->>'credential_id' = ?", [credentialId])
+      // credential_id: a marker row this check wrote before 2026-12-24.
+      .whereRaw("COALESCE(metadata->'payload'->>'credentialId', metadata->>'credential_id') = ?", [String(credentialId)])
       .first();
     return !!row;
   } catch (e) {
@@ -56,7 +57,6 @@ async function runCredentialExpiryCheck() {
   }
 
   const { triggerNotification } = require('./notification-triggers');
-  const NotificationService = require('./notification-service');
 
   let fired = 0;
   for (const cred of rows) {
@@ -73,16 +73,6 @@ async function runCredentialExpiryCheck() {
         expirationDate: etCalendarDayOf(cred.expiration_date),
         daysUntil,
       });
-      // Re-insert metadata so the dedupe query can find it next run. The
-      // trigger builder doesn't pass metadata through to the notifications
-      // row, so we write a separate admin-targeted record tied to this
-      // credential id for dedupe purposes.
-      await NotificationService.notifyAdmin(
-        'credential',
-        `${cred.display_name} expires in ${daysUntil}d (dedupe marker)`,
-        null,
-        { metadata: { credential_id: cred.id, expirationDate: cred.expiration_date } },
-      ).catch(() => {});
       fired++;
     } catch (e) {
       logger.warn(`[credential-expiry] trigger failed for ${cred.id}: ${e.message}`);

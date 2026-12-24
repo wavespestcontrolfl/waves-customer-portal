@@ -1,6 +1,7 @@
 # Roach jobs: gel bait and glue boards are optional
 
 Owner, 2026-12-24: "The gel is always optional. The glue traps are always optional." Tekko Pro stays the growth regulator.
+Replaced later the same day for home jobs: Gentrol first, Tekko Pro as the backup ([decision](2026-12-24-reservice-card-follows-the-pest.md)).
 
 - German roach cleanouts and the vehicle visit always plan Antapex WSG and Tekko Pro. Gel bait and glue boards moved to the "if needed" lines, so
   neither is planned, prefilled on the closeout or counted as short.

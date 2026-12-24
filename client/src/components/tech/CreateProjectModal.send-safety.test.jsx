@@ -10,12 +10,10 @@ vi.mock('./WdoIntelligenceBar', () => ({ default: () => null }));
 vi.mock('./DictationButton', () => ({ default: () => null }));
 vi.mock('../AddressAutocomplete', () => ({ default: () => null }));
 vi.mock('./WdoSignaturePad', () => ({
-  default: (props) => (
-    <button
-      type="button"
-      onClick={() => props.onChanged({ signed: true, signer_name: 'Sam Rivera', signed_at: '2026-07-16T23:00:00.000Z' })}
-    >mock-sign-saved</button>
-  ),
+  default: ({ captureRef }) => {
+    captureRef.current = { read: () => ({ signature: 'ink', signer_name: 'Sam Rivera', signer_id_card: 'JE1' }), clear: () => {} };
+    return null;
+  },
 }));
 
 import CreateProjectModal from './CreateProjectModal';
@@ -71,6 +69,10 @@ afterEach(() => {
   localStorage.clear();
 });
 
+const tapSignAndSend = () => {
+  fireEvent.click(screen.getByRole('button', { name: 'None visible' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
+};
 const fee = () => document.querySelector('#create-project-wdo_inspection-inspection_fee');
 const buttons = () => screen.getAllByRole('button').map((button) => button.textContent);
 
@@ -99,15 +101,15 @@ async function openForm(props = {}) {
 const popup = () => screen.findByRole('dialog', { name: 'Confirmation' });
 const tapInPopup = async (name) => fireEvent.click(within(await popup()).getByRole('button', { name }));
 
-async function tapSend(way) {
-  fireEvent.click(await screen.findByRole('button', { name: way }));
+// With one way to send, "Sign and send" already started it; with several, or to try again, its button does.
+async function tapSend(way, { started = WAYS[way].only } = {}) {
+  if (!started) fireEvent.click(await screen.findByRole('button', { name: way }));
   if (WAYS[way].agree) await tapInPopup(WAYS[way].agree);
 }
 
 async function saveAndSign(props) {
   await openForm(props);
-  fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
-  fireEvent.click(await screen.findByText('mock-sign-saved'));
+  tapSignAndSend();
 }
 
 async function saveWithAPhotoThatFails(props) {
@@ -116,7 +118,7 @@ async function saveWithAPhotoThatFails(props) {
   const pickers = document.querySelectorAll('input[type="file"]:not([capture])');
   fireEvent.change(pickers[pickers.length - 1], { target: { files: [new File(['photo'], 'evidence.jpg', { type: 'image/jpeg' })] } });
   await screen.findByText('evidence.jpg');
-  fireEvent.click(screen.getByRole('button', { name: /^Save( Report)?$/ }));
+  tapSignAndSend();
   await screen.findByText(/some photos did not upload/);
 }
 
@@ -124,8 +126,8 @@ const prepaid = () => { server.load = () => reply({ project: {}, closeoutPreview
 const savedCard = () => { server.cards = [{ id: 'pm-card', method_type: 'card', brand: 'visa', last_four: '4242' }]; };
 const holdOffered = () => { server.load = () => reply({ project: { report_payment_hold_available: true }, closeoutPreview: { billing: { reason: 'invoice_required' } } }); };
 const WAYS = {
-  'Send report & finish service': { setup: prepaid, at: SEND, leg: 'report' },
-  'Send invoice & report': { setup: () => {}, at: SEND_WITH_INVOICE, leg: 'invoice', agree: 'Send invoice' },
+  'Send report & finish service': { setup: prepaid, at: SEND, leg: 'report', only: true },
+  'Send invoice & report': { setup: () => {}, at: SEND_WITH_INVOICE, leg: 'invoice', agree: 'Send invoice', only: true },
   'Charge Visa •••• 4242 & finish service': { setup: savedCard, at: SEND, leg: 'report', agree: 'Charge $250.00' },
 };
 const UNCLEAR = {
@@ -170,7 +172,7 @@ describe('a send without a clean answer', () => {
     await tapSend(way);
     await screen.findByRole('alert');
     server[leg] = () => reply({ sent: true });
-    await tapSend(way);
+    await tapSend(way, { started: false });
     await waitFor(() => expect(hits(CLOSE)).toHaveLength(1));
     expect(realSends(at)).toHaveLength(2);
   });
@@ -182,7 +184,7 @@ describe('a send without a clean answer', () => {
   ])('"%s" moves no money and sends nothing on Cancel', async (way, setup) => {
     setup();
     await saveAndSign();
-    fireEvent.click(await screen.findByRole('button', { name: way }));
+    if (!WAYS[way]?.only) fireEvent.click(await screen.findByRole('button', { name: way }));
     await tapInPopup('Cancel');
     await waitFor(() => expect(screen.getByRole('button', { name: way }).disabled).toBe(false));
     expect(hits('POST /admin/invoices/inv-1/charge-card')).toHaveLength(0);
@@ -195,7 +197,6 @@ describe('a send without a clean answer', () => {
     prepaid();
     server.report = failure('This report was sent while you were confirming.', 409, 'report_already_sent');
     await saveAndSign();
-    fireEvent.click(await screen.findByRole('button', { name: 'Send report & finish service' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/already sent, so nothing new went out/);
     expect(bodyOf(hits(SEND)[0][1])).toEqual({ expected_sent: false });
     expect(screen.queryByRole('button', { name: 'Send report & finish service' })).toBeNull();
@@ -225,20 +226,19 @@ describe('what the sign step says and offers', () => {
     const loaded = server.load;
     server.load = answer;
     await openForm();
-    fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
+    tapSignAndSend();
     expect((await screen.findByRole('alert')).textContent).toMatch(/billing for this visit did not load/);
-    expect(screen.queryByText('mock-sign-saved')).toBeNull();
+    expect(buttons().filter((text) => /invoice|charge|finish/i.test(text))).toEqual([]);
 
     server.load = loaded;
-    fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
-    expect(await screen.findByText('mock-sign-saved')).toBeTruthy();
+    tapSignAndSend();
+    await popup();
     expect(hits('POST /admin/projects')).toHaveLength(1);
   });
 
   it('a technician sends the report once, without the billing, saved cards or closing the visit', async () => {
     server.load = failure();
     await saveAndSign({ allowInvoiceCompletion: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Send report' }));
     expect(await screen.findByText(/report was delivered\. The office bills and finishes the visit\./)).toBeTruthy();
     expect(buttons()).toEqual(expect.arrayContaining(['Done']));
     expect(screen.queryByRole('button', { name: /Send/ })).toBeNull();
@@ -251,7 +251,6 @@ describe('what the sign step says and offers', () => {
   it('the question names the third party that gets the invoice', async () => {
     server.routing = { payer_billed: true, report_only: true, recipient: 'buyer@example.com', payer: 'ap@example.com' };
     await saveAndSign();
-    fireEvent.click(await screen.findByRole('button', { name: 'Send invoice & report' }));
     const question = (await popup()).textContent;
     expect(question).toContain('The invoice goes to ap@example.com, who pays for this service. The customer gets only the WDO report.');
     expect(question).not.toContain('The customer receives the invoice');
@@ -262,17 +261,18 @@ describe('a report that is already saved', () => {
   it('asks before it drops a later edit, and not when nothing changed', async () => {
     const onClose = vi.fn();
     await saveAndSign({ onClose });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit findings' }));
-    expect(fee()).toBeTruthy();
+    await tapInPopup('Cancel');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(fee(), { target: { value: '200' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect((await popup()).textContent).toContain('Discard unsaved report edits?');
     await tapInPopup('Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.change(fee(), { target: { value: '175' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
   });

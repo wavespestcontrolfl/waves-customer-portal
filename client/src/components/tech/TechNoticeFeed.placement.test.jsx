@@ -144,25 +144,25 @@ describe('TechNoticeFeed placement', () => {
     expect(stack.style.zIndex).toBe('');
     expect(stack.style.maxHeight).toBe('');
     expect(stack.style.overflowY).toBe('');
-    // The storm, then MAX_VISIT_CARDS (2) of the seven kept cards; the rest are summarized.
-    expect(within(stack).getAllByRole('button', { name: 'Dismiss' })).toHaveLength(3);
-    expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('5 more notices');
+    // The visit with no arrival, the storm and the customer's text, then MAX_VISIT_CARDS (2) of the five other kept cards.
+    expect(within(stack).getAllByRole('button', { name: 'Dismiss' })).toHaveLength(5);
+    expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('3 more notices');
     expect(screen.getByText(/Storm watch/)).toBeInTheDocument();
     expect(screen.queryByTestId('notices-on-today')).not.toBeInTheDocument();
     // No card wrapper floats or carries a pointer-events overlay.
     for (const card of stack.children) expect(card.style.pointerEvents).toBe('');
   });
 
-  it('Tools, More and an open visit: no card shows; the notices are one "N notices on Today" line', async () => {
+  it('Tools, More and an open visit: only a visit with no departure or arrival shows; the rest are one "N notices on Today" line', async () => {
     const calls = stubFeed(FEED);
     mount({ placement: 'elsewhere' });
     const line = await screen.findByTestId('notices-on-today');
-    expect(screen.queryByTestId('notice-stack')).not.toBeInTheDocument();
-    for (const id of ['visit-notice', 'photo-notice', 'tech-line-text', 'tracking-notice', 'tech-open-visits', 'visit-notice-more']) {
+    expect(screen.getByTestId('tracking-notice')).toBeInTheDocument();
+    for (const id of ['visit-notice', 'photo-notice', 'tech-line-text', 'tech-open-visits', 'visit-notice-more']) {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
     }
     expect(screen.queryByText(/Storm watch/)).not.toBeInTheDocument();
-    expect(line).toHaveTextContent('8 notices on Today');
+    expect(line).toHaveTextContent('7 notices on Today');
     expect(line).toHaveAttribute('href', '/admin/today');
     // Waiting notices stay unread: the 5-minute auto-dismiss never touches them.
     await act(async () => { vi.advanceTimersByTime(6 * 60 * 1000); });

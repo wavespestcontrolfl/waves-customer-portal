@@ -1,9 +1,13 @@
 // admin-ui-standard: v1
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 import { staffRoleFromToken } from '../../lib/adminAlertRow';
+import { lazyPanel } from '../LazyPanel';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
+
+// Loaded on the first Text tap: the bell also ships with the customer portal.
+const AdminBellText = lazyPanel(() => import('./AdminBellText'));
 
 // Close-only server actions share identical fenced close + commitment-settle
 // behavior with Done (server/services/admin-alert-buttons.js CLOSE_NOTES).
@@ -146,7 +150,7 @@ function ConfirmActionBar({ confirming, busy, busyId, onConfirm, onCancel }) {
   );
 }
 
-function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel, mainActions, keepOpen, busy, busyId, onReply, onOpenReport, onOpen, onTapAction }) {
+function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel, mainActions, keepOpen, busy, busyId, onReply, onText, onOpenReport, onOpen, onTapAction }) {
   // A bell card opens on a tap anywhere, so its other actions replace Open. `keepOpen`: the card itself does not open.
   const showOpen = openHref && (keepOpen || (!replyHref && !draftQuoteUrl && mainActions.length === 0));
   return (
@@ -166,6 +170,11 @@ function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel
           {busyId === a.id ? '\u2026' : SHORT_LABELS[a.id] || a.label}
         </button>
       ))}
+      {onText && (
+        <button type="button" className={BTN} disabled={busy} onClick={onText}>
+          {n.text === 'estimate' ? 'Send' : 'Text'}
+        </button>
+      )}
       {showOpen && (
         <button type="button" className={BTN} onClick={onOpen}>
           {openLabel}
@@ -199,6 +208,17 @@ function CloseRowButton({ n, closeAction, allowDone, doneBusy, busy, busyId, onT
       {doneBusy ? 'Saving\u2026' : 'Done'}
     </button>
   );
+}
+
+// Hides the row until this afternoon or tomorrow. A customer's next text brings it back sooner.
+function LaterButton({ n, busy, onLater }) {
+  const [saving, setSaving] = useState(false);
+  const tap = async () => {
+    setSaving(true);
+    await onLater(n);
+    setSaving(false);
+  };
+  return <button type="button" className="admin-bell-btn admin-bell-btn--done waves-focus-ring" disabled={busy || saving} onClick={tap}>Later</button>;
 }
 
 // Sits in the row header, outside the action bar, so it stops its own events from reaching the row's open.
@@ -261,14 +281,22 @@ export default function AdminBellActions(props) {
   const {
     n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
     moreOpen, setMoreOpen, detailOpen, setDetailOpen,
-    onReply, onRunAction, onDone, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
+    onReply, onRunAction, onDone, onLater, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
   } = props;
   const runner = useRowActionRunner(onRunAction);
+  const [texting, setTexting] = useState(false);
 
   const confirming = runner.confirmId ? actions.find((a) => a.id === runner.confirmId) : null;
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
   const errorEl = runner.failed ? <div role="alert" className="admin-bell-error">Couldn&apos;t do that. Try again.</div> : null;
 
+  if (texting) {
+    return (
+      <Suspense fallback={<div role="status" className="admin-bell-done-sub mt-2">Loading</div>}>
+        <AdminBellText n={n} onSent={(note) => { setTexting(false); onDone(null, n, note); }} onClose={() => setTexting(false)} />
+      </Suspense>
+    );
+  }
   if (confirming) {
     return (
       <>
@@ -291,8 +319,9 @@ export default function AdminBellActions(props) {
         <PrimaryActionButtons
           n={n} replyHref={replyHref} draftQuoteUrl={draftQuoteUrl} openHref={openHref} openLabel={openLabel}
           mainActions={mainActions} keepOpen={keepOpen} busy={runner.busy} busyId={runner.busyId}
-          onReply={onReply} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
+          onReply={onReply} onText={n.text && !replyHref ? () => setTexting(true) : null} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
         />
+        {onLater && allowDone && <LaterButton n={n} busy={runner.busy} onLater={onLater} />}
         <CloseRowButton
           n={n} closeAction={closeAction} allowDone={allowDone} doneBusy={doneBusy}
           busy={runner.busy} busyId={runner.busyId} onTapAction={runner.tapAction} onDone={onDone}

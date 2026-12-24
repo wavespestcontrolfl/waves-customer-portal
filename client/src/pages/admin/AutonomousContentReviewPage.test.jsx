@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import './AutonomousContentReviewPage';
 import BlogPage from './BlogPage';
@@ -22,17 +22,6 @@ function item(id = 'blog-1') {
     review_actions: id === 'other-1'
       ? { can_approve_named_competitor: true, can_requeue: true, can_dismiss: true }
       : { can_approve_named_competitor: false, can_requeue: false, can_dismiss: false },
-  };
-}
-function linkItem(id = 'link-1', detailRevision = 1) {
-  return {
-    id,
-    anchor_text: id,
-    status: 'failed',
-    target_url: `/target/${id}`,
-    source_url: `/source/${id}`,
-    reviewer_notes: `Link detail revision ${detailRevision}`,
-    review_actions: { can_requeue: true, can_verify_now: true, can_dismiss: true },
   };
 }
 beforeEach(() => {
@@ -105,7 +94,7 @@ describe('autonomous blog monitor', () => {
       return { ok: true, json: async () => data };
     });
     render(<Autopilot />);
-    await screen.findByText(/never published/);
+    await screen.findByText('Never published.');
     expect(screen.queryByText(/may already be on GitHub/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Requeue' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -158,27 +147,19 @@ describe('Autopilot views', () => {
 });
 
 describe('empty values', () => {
-  it('leaves out what a run or link does not have instead of showing a dash', async () => {
+  it('leaves out what a run does not have instead of showing a dash', async () => {
     const original = fetch.getMockImplementation();
     const bare = { id: 'bare', action_type: 'refresh_existing_blog', status: 'pending', run: null, draft: {}, review_actions: {} };
-    const link = { id: 'link-1', anchor_text: 'ant help', status: 'pr_open', target_http_status: 200, target_indexable: false, failure_reason: 'Could not read ant_help.md', review_actions: {} };
     fetch.mockImplementation(async (url, opts) => {
       let data;
       if (url.includes('/review?')) data = { items: [bare], total: 1 };
       else if (url.includes('/review/')) data = { item: bare };
-      else if (url.includes('/internal-links?')) data = { items: [link] };
-      else if (url.includes('/internal-links/')) data = { item: link };
       return data ? { ok: true, json: async () => data } : original(url, opts);
     });
     const { container } = render(<Autopilot />);
     await screen.findByText('Untitled run');
-    expect(screen.getByText('not scored')).toBeTruthy();
-    expect(container.textContent).not.toMatch(/—|Keyword|Score \d/);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    expect(await screen.findByText('HTTP 200 · indexable no')).toBeTruthy();
-    expect(screen.getByText('Could not read ant_help.md')).toBeTruthy();
-    expect(screen.getAllByText('pr open')).toHaveLength(2);
-    expect(container.textContent).not.toMatch(/—|canonical|Verified\s*$/);
+    // A run that was never checked shows no summary at all: not a dash, and not "not scored".
+    expect(container.textContent).not.toMatch(/—|Keyword|Score|Gate summary|not scored/);
   });
 });
 
@@ -191,36 +172,22 @@ describe('review regressions', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    const note = await screen.findByLabelText('Reviewer note (optional)');
+    const note = await screen.findByLabelText('Note');
     fireEvent.change(note, { target: { value: 'First record note' } });
     note.blur();
     revision = 2;
     await resumeRefresh();
     expect(screen.getByText('Full draft revision 2')).toBeTruthy();
-    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('First record note');
+    expect(screen.getByLabelText('Note').value).toBe('First record note');
     fireEvent.click(screen.getByText('Seasonal ants other-2'));
     await waitFor(() => expect(screen.queryByDisplayValue('First record note')).toBeNull());
   });
 
-  it('clears link notes when switching tasks', async () => {
-    const original = fetch.getMockImplementation();
-    const links = ['link-1', 'link-2'].map(id => ({ id, anchor_text: id, status: 'failed', review_actions: { can_requeue: true } }));
-    fetch.mockImplementation(async (url, opts) => url.includes('/internal-links')
-      ? { ok: true, json: async () => url.includes('?') ? { items: links } : { item: links.find(it => url.endsWith(it.id)) } }
-      : original(url, opts));
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    const note = await screen.findByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Link one note' } });
-    fireEvent.click(screen.getByText('link-2'));
-    await waitFor(() => expect(screen.getByLabelText('Reviewer note (optional)').value).toBe(''));
-  });
-
   it.each([
-    [{ quality_ok: false, quality_score: null, uniqueness_ok: true }, {}, 'In review'],
-    [{ quality_ok: true, uniqueness_ok: true, soft_failures: ['Check wording'] }, { ok: true }, 'Soft flags'],
+    [{ quality_ok: false, quality_score: null, uniqueness_ok: true }, {}, 'Processing / held'],
+    [{ quality_ok: true, uniqueness_ok: true, soft_failures: ['Check wording'] }, { ok: true }, 'Processing / held'],
     [{ quality_ok: false, quality_score: 20 }, { ok: false }, 'Needs fix'],
-  ])('distinguishes incomplete, soft, and failed gate results', async (summary, quality, label) => {
+  ])('only a failed check reads Needs fix: an unfinished or a soft one keeps the plain state (%#)', async (summary, quality, label) => {
     const record = item();
     record.run.gate_summary = summary;
     record.run.quality_gate_result = quality;
@@ -228,8 +195,12 @@ describe('review regressions', () => {
       ? { items: [record], total: 1 } : url.includes('/review/') ? { item: record } : { items: [] } }));
     const { container } = render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
-    expect(screen.getByText(label)).toBeTruthy();
+    const row = screen.getByRole('button', { name: /Seasonal ants blog-1/ });
+    expect(within(row).getByText(label)).toBeTruthy();
+    expect(screen.queryAllByText('Needs fix')).toHaveLength(label === 'Needs fix' ? 1 : 0);
     expect(container.querySelectorAll('.lucide-triangle-alert, .lucide-alert-triangle').length).toBe(label === 'Needs fix' ? 1 : 0);
+    // A soft finding is still named in the run, not in red.
+    if (summary.soft_failures) expect(screen.getByText('Soft: Check wording').className).not.toContain('text-alert-fg');
   });
 
   it('lets a slow list response finish before polling again', async () => {
@@ -250,7 +221,7 @@ describe('review regressions', () => {
 });
 
 describe('activity observability', () => {
-  it.each([['Links', '/internal-links'], ['Impact', '/autonomous/impact']])('preserves %s errors during background blog polling', async (tab, endpoint) => {
+  it.each([['Impact', '/autonomous/impact']])('preserves %s errors during background blog polling', async (tab, endpoint) => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes(endpoint)
       ? Promise.reject(new Error(`${tab} unavailable`)) : original(url, opts));
@@ -263,7 +234,7 @@ describe('activity observability', () => {
     expect(screen.getByText(`${tab} unavailable`)).toBeTruthy();
   });
 
-  it('shows lifecycle status on every activity card independently of gate state', async () => {
+  it('a row names its state, except a completed run, which says nothing', async () => {
     const statuses = ['pending', 'claimed', 'pending_review', 'done', 'skipped'];
     const records = statuses.map(status => ({ ...item(status), status, run: null }));
     const original = fetch.getMockImplementation();
@@ -271,9 +242,145 @@ describe('activity observability', () => {
       ? Promise.resolve({ ok: true, json: async () => ({ items: records, total: 5 }) }) : original(url, opts));
     render(<Autopilot />);
     await screen.findByRole('button', { name: /Seasonal ants pending Queued/ });
-    for (const [index, label] of ['Queued', 'Running', 'Processing / held', 'Completed', 'Skipped'].entries()) {
-      expect(screen.getByRole('button', { name: new RegExp(`Seasonal ants ${statuses[index]} `) }).textContent).toContain(label);
+    for (const [status, label] of [['pending', 'Queued'], ['claimed', 'Running'], ['pending_review', 'Processing / held'], ['skipped', 'Skipped']]) {
+      expect(screen.getByRole('button', { name: `Seasonal ants ${status} ${label}` })).toBeTruthy();
     }
+    expect(screen.getByRole('button', { name: 'Seasonal ants done' })).toBeTruthy();
+  });
+});
+
+describe('the list at a glance', () => {
+  const rows = (records) => {
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => url.includes('/review?')
+      ? Promise.resolve({ ok: true, json: async () => ({ items: records, counts: { done: 30, skipped: 356 }, total: records.length }) })
+      : original(url, opts));
+  };
+
+  it('a row is the keyword, then the town, the day and one state: no hour, score, action type or second tag', async () => {
+    rows([
+      { ...item('held'), city: 'Venice', service: 'pest', bucket: 'striking_distance', final_score: 60, updated_at: '2026-12-10T15:00:00Z', skip_reason: 'named_competitor_review', run: null },
+      { ...item('ended'), status: 'done', city: 'Parrish', score: 71, completed_at: '2026-11-02T15:00:00Z' },
+    ]);
+    render(<Autopilot />);
+    const held = await screen.findByRole('button', { name: /Seasonal ants held/ });
+    expect([...held.querySelectorAll('span')].map((node) => node.textContent)).toEqual(['Venice', 'Dec 10, 2026', 'Named competitor']);
+    const ended = screen.getByRole('button', { name: /Seasonal ants ended/ });
+    expect([...ended.querySelectorAll('span')].map((node) => node.textContent)).toEqual(['Parrish', 'Nov 2, 2026']);
+    expect(`${held.textContent}${ended.textContent}`).not.toMatch(/AM|PM|Score|pest|striking|supporting blog|Completed/);
+  });
+
+  it('a waiting run whose check failed says Needs fix in red, ahead of any other word', async () => {
+    rows([{ ...item('held'), skip_reason: 'named_competitor_review' }]);
+    render(<Autopilot />);
+    const state = within(await screen.findByRole('button', { name: /Seasonal ants held/ })).getByText('Needs fix');
+    expect(state.className).toContain('text-alert-fg');
+    expect(within(screen.getByRole('button', { name: /Seasonal ants held/ })).queryByText('Named competitor')).toBeNull();
+  });
+
+  it('shows no count tiles, list title or refresh sentence; the range stays under the list', async () => {
+    rows([item('one')]);
+    const { container } = render(<Autopilot />);
+    await screen.findByRole('button', { name: /Seasonal ants one/ });
+    expect(container.textContent).not.toMatch(/In progress|Shadow rows|Skipped356|Updates every/);
+    expect(screen.queryByRole('heading', { name: /Activity/ })).toBeNull();
+    expect(screen.getByText('1–1 of 1')).toBeTruthy();
+  });
+
+  it('a filter with no runs says so in three words; an unreadable queue reads as an error', async () => {
+    rows([]);
+    const { unmount } = render(<Autopilot />);
+    expect(await screen.findByText('No runs found')).toBeTruthy();
+    unmount();
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ items: [], total: 0, unavailable: true }) }));
+    render(<Autopilot />);
+    expect((await screen.findByRole('alert')).textContent).toBe('The review queue could not be read.');
+  });
+
+  it('the run lists only the checks that failed, beside its score', async () => {
+    const run = { id: 'run-1', gate_summary: { quality_ok: true, quality_score: 82, quality_min_score: 70, uniqueness_ok: true,
+      hard_failures: [], soft_failures: ['thin_intro'], topic_ok: true, comparison_ok: false,
+      comparison_findings: [{ severity: 'P1', code: 'TABLE_MISSING', message: 'No comparison table.' }] } };
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => url.includes('/autonomous/review/')
+      ? Promise.resolve({ ok: true, json: async () => ({ item: { ...item('blog-1'), run } }) }) : original(url, opts));
+    const { container } = render(<Autopilot />);
+    await screen.findByText('Comparison: failed');
+    expect(screen.getByText('82 / 70')).toBeTruthy();
+    expect(screen.getByText('Soft: thin_intro').className).not.toContain('text-alert-fg');
+    expect(screen.getByText('Comparison: failed').className).toContain('text-alert-fg');
+    expect(screen.getByText(/No comparison table/)).toBeTruthy();
+    expect(container.textContent).not.toMatch(/Hard:|Uniqueness:|Topic targeting:|SEO completion:|none|not run/);
+  });
+});
+
+describe('impact at a glance', () => {
+  const page = (id, verdict, measured = true) => ({
+    id, title: `Example page ${id}`, page_url: `https://example.test/${id}/`, bucket: 'striking_distance',
+    deployed_at: '2026-11-02T15:00:00Z', verdict, baseline: { position: 12 },
+    latest_window: measured ? { days: 21, position: 5, clicks: 40, impressions: 900 } : null,
+    target_queries: [{ query: `example query ${id}` }],
+    estimated_lift_position: measured ? 1.2 : null, estimated_lift_clicks_pct: measured ? 30 : null,
+  });
+  const impact = (data) => {
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => url.includes('/autonomous/impact')
+      ? Promise.resolve({ ok: true, json: async () => data }) : original(url, opts));
+  };
+  const open = async () => {
+    const view = render(<Autopilot />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Impact', exact: true }));
+    return view;
+  };
+
+  it('opens with a headline and one split bar in place of four bare numbers', async () => {
+    impact({ items: [page('a', 'improved')],
+      totals: { tracked: 170, verdicts: { improved: 100, neutral: 9, regressed: 3, insufficient_data: 27 }, window_clicks: 1234 } });
+    const { container } = await open();
+    expect(await screen.findByText('100 of 170 pages improved')).toBeTruthy();
+    expect(screen.getByText(/1,234 clicks/)).toBeTruthy();
+    // Every page tracked is in one of the four parts: 170 - 100 - 9 - 3 = 58.
+    expect([...container.querySelectorAll('li')].map((node) => node.textContent.replace(/\s+/g, ' ').trim()))
+      .toEqual(['Improved 100', 'No change 9', 'Worse 3', 'Not enough data 58']);
+    expect(container.textContent).not.toMatch(/Articles tracked|Regressed|measured windows|Proof of ranking/);
+  });
+
+  // The stored verdict weighs position and clicks together: a page can earn
+  // "improved" on clicks while its position fell. No word may claim a position move.
+  it('names the overall verdict, never a move in Google position', async () => {
+    impact({ items: [page('a', 'improved')], totals: { tracked: 1, verdicts: { improved: 1 } } });
+    const { container } = await open();
+    expect(await screen.findByText('1 of 1 page improved')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/moved up|Higher|Lower|Google position/);
+  });
+
+  it('a page says its verdict in plain words: no stored code, hour, bucket or footnote', async () => {
+    impact({ items: [page('a', 'improved'), page('b', 'insufficient_data'), page('c', null, false), page('d', 'regressed'), page('e', 'neutral')],
+      totals: { tracked: 5, verdicts: { improved: 1, neutral: 1, regressed: 1, insufficient_data: 1 } } });
+    const { container } = await open();
+    await screen.findByText('Example page a');
+    const verdictOf = (id) => within(screen.getByText(`Example page ${id}`).closest('[data-qa="impact-page"]'))
+      .getByText(/^(Improved|No change|Worse|Not enough data)$/).textContent;
+    expect(['a', 'b', 'c', 'd', 'e'].map(verdictOf)).toEqual(['Improved', 'Not enough data', 'Not enough data', 'Worse', 'No change']);
+    expect(screen.getAllByText('Live Nov 2, 2026')).toHaveLength(5);
+    expect(screen.getAllByText(/Against similar pages: \+1.2 pos · \+30% clicks/)).toHaveLength(4);
+    expect(container.textContent).not.toMatch(/insufficient_data|awaiting data|measuring|no query data|striking|Control-adjusted|Search Console|AM|PM/);
+    // The title is the link to the page; the address is not printed beside it.
+    expect(screen.getByRole('link', { name: 'Example page a' }).getAttribute('href')).toBe('https://example.test/a/');
+    expect(container.textContent).not.toContain('example.test');
+    expect(screen.queryByText(/Newest/)).toBeNull();
+  });
+
+  it('a list that stops at the newest pages says how many of the total it shows; no pages, no words', async () => {
+    impact({ items: [page('a', 'improved')], totals: { tracked: 170, verdicts: { improved: 100 } } });
+    const first = await open();
+    expect(await screen.findByText('Newest 1 of 170')).toBeTruthy();
+    first.unmount();
+    impact({ items: [], totals: { tracked: 0, verdicts: {} } });
+    const { container } = await open();
+    await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+    expect(container.textContent).not.toMatch(/No published|tracked yet|improved/);
   });
 });
 
@@ -331,9 +438,11 @@ describe('background refresh boundaries', () => {
     vanished = true;
     await resumeRefresh();
     expect(screen.queryByText('Full draft revision 1')).toBeNull();
-    expect(screen.getByText('Select a run to see its status.')).toBeTruthy();
+    // With no run to show there is no empty panel, and no sentence in its place.
+    expect(screen.queryByText('Run detail')).toBeNull();
     await resumeRefresh();
-    expect(screen.getByText('Select a run to see its status.')).toBeTruthy();
+    expect(screen.queryByText('Run detail')).toBeNull();
+    expect(screen.queryByText(/Select a run/)).toBeNull();
   });
 });
 
@@ -359,18 +468,18 @@ describe('slow and failed detail refresh', () => {
     render(<Autopilot />);
     await act(async () => {});
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Review' })); });
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByLabelText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Note').blur();
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? Promise.reject(new Error('Poll failed')) : original(url, opts));
     await resumeRefresh();
     expect(screen.getByText('Poll failed')).toBeTruthy();
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('Keep this note');
+    expect(screen.getByLabelText('Note').value).toBe('Keep this note');
   });
 
-  it('shows a failed query alongside an earlier decision failure', async () => {
+  it('a failed query clears the run, and with it the refusal shown beside its buttons', async () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
@@ -383,8 +492,9 @@ describe('slow and failed detail refresh', () => {
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? Promise.reject(new Error('Query failed')) : original(url, opts));
     fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'expired' } });
-    await screen.findByText('Decision failed · Query failed');
+    await screen.findByText('Query failed');
     expect(screen.queryByText('Full draft revision 1')).toBeNull();
+    expect(screen.queryByText('Decision failed')).toBeNull();
   });
 });
 
@@ -439,7 +549,7 @@ describe('3916 follow-ups', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByLabelText('Reviewer note (optional)');
+    await screen.findByLabelText('Note');
     if (query === 'page') fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     else fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(release).toBeTypeOf('function'));
@@ -469,8 +579,8 @@ describe('3916 follow-ups', () => {
     await screen.findByText('Full draft revision 1');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Review' })));
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByLabelText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Note').blur();
     hold = true;
     await resumeRefresh();
     expect(release).toBeTypeOf('function');
@@ -487,8 +597,8 @@ describe('3916 follow-ups', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByLabelText('Reviewer note (optional)');
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Unsaved review' } });
+    await screen.findByLabelText('Note');
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Unsaved review' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
     await screen.findByText('Full draft revision 1');
@@ -501,289 +611,62 @@ describe('3916 follow-ups', () => {
   });
 });
 
-describe('internal-link refresh ownership', () => {
-  it('keeps failed link actions visible while read errors independently recover', async () => {
-    const original = fetch.getMockImplementation();
-    let listFailure = '';
-    let actionCalls = 0;
-    let finishNextAction;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links/link-1/decision')) {
-        actionCalls += 1;
-        if (actionCalls === 1) return Promise.reject(new Error('Link action failed'));
-        return new Promise((resolve) => { finishNextAction = resolve; });
-      }
-      if (url.includes('/internal-links?')) {
-        if (listFailure) return Promise.reject(new Error(listFailure));
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1')] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      return original(url, opts);
-    });
+describe('answers beside the decision buttons', () => {
+  const hold = (id) => ({ ...item(id), skip_reason: 'named_competitor_publish_interrupted',
+    review_actions: { can_requeue: false, can_dismiss: true, can_approve_named_competitor: false } });
+  const holdFetch = (ids) => async (url, opts) => {
+    if (opts?.method === 'POST') return { ok: false, status: 409, statusText: 'Conflict', clone() { return this; }, json: async () => ({ error: 'This run changed. Reload and decide again.' }) };
+    let data = { items: [], counts: {}, totals: {} };
+    if (url.includes('/autonomous/review?')) data = { items: ids.map(hold), total: ids.length };
+    else if (url.includes('/autonomous/review/')) data = { item: hold(url.split('/').at(-1)) };
+    return { ok: true, json: async () => data };
+  };
 
+  it('a refused Dismiss on Content says why, inside the same group as the button', async () => {
+    fetch.mockImplementation(holdFetch(['blog-1']));
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
-    await screen.findByText('Link action failed');
-
-    await resumeRefresh();
-    expect(screen.getByText('Link action failed')).toBeTruthy();
-
-    listFailure = 'Link read failed';
-    await resumeRefresh();
-    expect(screen.getByText('Link action failed · Link read failed')).toBeTruthy();
-
-    listFailure = '';
-    await resumeRefresh();
-    expect(screen.getByText('Link action failed')).toBeTruthy();
-    expect(screen.queryByText('Link read failed')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
-    await waitFor(() => expect(finishNextAction).toBeTypeOf('function'));
-    expect(screen.queryByText('Link action failed')).toBeNull();
-    await act(async () => finishNextAction({
-      ok: true,
-      json: async () => ({ item: linkItem('link-1', 2) }),
-    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    const refusal = await screen.findByRole('alert');
+    expect(refusal.textContent).toBe('This run changed. Reload and decide again.');
+    expect(refusal.parentElement.contains(screen.getByRole('button', { name: 'Dismiss' }))).toBe(true);
+    // It is not a failed read: no Retry is offered for it.
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
-  it('keeps a blurred dirty link note and selection when a background poll no longer contains it', async () => {
-    const original = fetch.getMockImplementation();
-    let links = [linkItem('link-1')];
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: links }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
+  it('a refusal stays with its own run: another run does not show it, reopening the run does', async () => {
+    fetch.mockImplementation(holdFetch(['blog-1', 'blog-2']));
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    const note = screen.getByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Keep this link note' } });
-    note.blur();
-
-    links = [linkItem('link-2', 2)];
-    await resumeRefresh();
-    expect(screen.getByText('Link detail revision 1')).toBeTruthy();
-    expect(screen.getByDisplayValue('Keep this link note')).toBeTruthy();
-    expect(screen.queryByText('Link detail revision 2')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-2 / }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-1 / }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
   });
 
-  it('keeps a link note typed after its background poll has started', async () => {
-    const original = fetch.getMockImplementation();
-    let listReads = 0;
-    let finishPoll;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        listReads += 1;
-        if (listReads === 2) return new Promise((resolve) => { finishPoll = resolve; });
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1')] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      return original(url, opts);
-    });
-
+  it('a refusal that arrives after another run was opened is not shown on that run', async () => {
+    const reads = holdFetch(['blog-1', 'blog-2']);
+    let refuse;
+    fetch.mockImplementation((url, opts) => opts?.method === 'POST'
+      ? new Promise((_, reject) => { refuse = () => reject(new Error('Too late')); }) : reads(url, opts));
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    act(() => { window.dispatchEvent(new Event('online')); });
-    await waitFor(() => expect(finishPoll).toBeTypeOf('function'));
-
-    const note = screen.getByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Typed during the poll' } });
-    note.blur();
-    await act(async () => finishPoll({
-      ok: true,
-      json: async () => ({ items: [linkItem('link-2', 2)] }),
-    }));
-
-    expect(screen.getByText('Link detail revision 1')).toBeTruthy();
-    expect(screen.getByDisplayValue('Typed during the poll')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(refuse).toBeTypeOf('function'));
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-2 / }));
+    await act(async () => refuse());
+    expect(screen.getByRole('button', { name: /Seasonal ants blog-2 / }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-1 / }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Too late');
   });
+});
 
-  it('allows a later poll to change selection after the dirty link note is cleared', async () => {
-    const original = fetch.getMockImplementation();
-    let links = [linkItem('link-1')];
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: links }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
+describe('retired Links view', () => {
+  it('is not offered and its endpoint is not read', async () => {
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    const note = screen.getByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Temporary note' } });
-    links = [linkItem('link-2', 2)];
+    await screen.findByText('Full draft revision 1');
+    expect(within(screen.getByRole('navigation', { name: 'Autopilot view' })).getAllByRole('button').map((node) => node.textContent)).toEqual(['Content', 'Review', 'Impact']);
     await resumeRefresh();
-    expect(screen.getByText('Link detail revision 1')).toBeTruthy();
-
-    fireEvent.change(note, { target: { value: '' } });
-    await resumeRefresh();
-    expect(await screen.findByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Link detail revision 1')).toBeNull();
-  });
-
-  it('refetches retained link detail after a background list poll', async () => {
-    const original = fetch.getMockImplementation();
-    let linkRevision = 1;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1', linkRevision)] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1', linkRevision) }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-
-    linkRevision = 2;
-    await resumeRefresh();
-    expect(await screen.findByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Link detail revision 1')).toBeNull();
-    expect(fetch.mock.calls.filter(([url]) => url.endsWith('/internal-links/link-1'))).toHaveLength(2);
-  });
-
-  it('does not let a stale polled detail overwrite a changed link selection', async () => {
-    const original = fetch.getMockImplementation();
-    let linkOneReads = 0;
-    let finishStaleDetail;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1'), linkItem('link-2')] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        linkOneReads += 1;
-        if (linkOneReads === 2) {
-          return new Promise((resolve) => { finishStaleDetail = resolve; });
-        }
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    await resumeRefresh();
-    await waitFor(() => expect(finishStaleDetail).toBeTypeOf('function'));
-
-    fireEvent.click(screen.getByText('link-2'));
-    expect(await screen.findByText('Link detail revision 2')).toBeTruthy();
-    await act(async () => finishStaleDetail({
-      ok: true,
-      json: async () => ({ item: { ...linkItem('link-1', 9), reviewer_notes: 'Stale link detail' } }),
-    }));
-    expect(screen.getByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Stale link detail')).toBeNull();
-  });
-
-  it('does not apply a completed link action to a newer selection', async () => {
-    const original = fetch.getMockImplementation();
-    let finishAction;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links/link-1/decision')) {
-        return new Promise((resolve) => { finishAction = resolve; });
-      }
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1'), linkItem('link-2', 2)] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
-    await waitFor(() => expect(finishAction).toBeTypeOf('function'));
-
-    fireEvent.click(screen.getByText('link-2'));
-    await screen.findByText('Link detail revision 2');
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), {
-      target: { value: 'Note for link two' },
-    });
-
-    await act(async () => finishAction({
-      ok: true,
-      json: async () => ({ item: { ...linkItem('link-1', 9), reviewer_notes: 'Actioned link one' } }),
-    }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Requeue' }).disabled).toBe(false));
-    expect(screen.getByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Actioned link one')).toBeNull();
-    expect(screen.getByDisplayValue('Note for link two')).toBeTruthy();
-  });
-
-  it('releases an invalidated foreground link retry when its mutation fails', async () => {
-    const original = fetch.getMockImplementation();
-    let listMode = 'normal';
-    let finishRetry;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links/link-1/decision')) {
-        return Promise.reject(new Error('Link decision failed'));
-      }
-      if (url.includes('/internal-links?')) {
-        if (listMode === 'fail') return Promise.reject(new Error('Links poll failed'));
-        if (listMode === 'pending') return new Promise((resolve) => { finishRetry = resolve; });
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem()] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem() }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-
-    listMode = 'fail';
-    await resumeRefresh();
-    await screen.findByText('Links poll failed');
-    listMode = 'pending';
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(finishRetry).toBeTypeOf('function'));
-    expect(screen.getByText('Loading…')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
-    await screen.findByText('Link decision failed');
-    expect(screen.queryByText('Loading…')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Retry' }).disabled).toBe(false);
-
-    await act(async () => finishRetry({ ok: true, json: async () => ({ items: [linkItem()] }) }));
-    expect(screen.getByText('Link decision failed')).toBeTruthy();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('internal-links'))).toBe(false);
   });
 });

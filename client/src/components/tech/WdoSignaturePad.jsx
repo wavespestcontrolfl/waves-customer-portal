@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useCallback, useImperativeHandle } from "react";
 import { adminFetch } from "../../lib/adminFetch";
+import { saveWdoSignature } from "../../lib/projectReportSave";
 import { ActionFeedback, Button, Field, Input, UiSurface, useConfirmDialog } from "../ui";
 
 /**
@@ -12,12 +13,20 @@ import { ActionFeedback, Button, Field, Input, UiSurface, useConfirmDialog } fro
 const CANVAS_CSS_HEIGHT = 160;
 const BOX = "grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3 text-14";
 
+function missingFrom(drawn, name, idCard) {
+  if (!drawn) return "Please sign in the signature box.";
+  if (!name.trim()) return "Enter the licensee / inspector name.";
+  return idCard.trim() ? "" : "Enter the inspector's FDACS ID card number.";
+}
+
 // onBusyChange (optional): reports the in-flight save/clear mutation so a host
 // that can unmount this pad (the create sheet's sign step) can hold its exits
 // until the POST/DELETE settles — leaving mid-mutation strands the caller with
 // stale signed/unsigned state.
+// captureRef (optional): the form around this pad saves the signature with its own button. The pad then shows
+// no save button and gives that form `read()` (the signature, or throws what is missing), `clear()` and `signerName()`.
 // waitReason (optional): why the signature cannot be saved yet. The ink stays in the box meanwhile.
-export default function WdoSignaturePad({ projectId, signature, defaultSignerName = "", defaultSignerIdCard = "", waitReason, onChanged, onBusyChange }) {
+export default function WdoSignaturePad({ projectId, signature, defaultSignerName = "", defaultSignerIdCard = "", waitReason, onChanged, onBusyChange, captureRef }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const isSigned = Boolean(signature?.signed);
   const canvasRef = useRef(null);
@@ -157,34 +166,28 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
     }
   }
 
+  function read() {
+    const problem = missingFrom(hasDrawn.current, signerName, signerIdCard);
+    if (problem) {
+      canvasRef.current.scrollIntoView?.({ block: "center" });
+      throw new Error(problem);
+    }
+    return { signature: canvasRef.current.toDataURL("image/png"), signer_name: signerName.trim(), signer_id_card: signerIdCard.trim() };
+  }
+  useImperativeHandle(captureRef, () => ({ read, clear: initCanvas, signerName: () => signerName.trim() }));
+
   async function save() {
-    if (!hasDrawn.current) { setError("Please sign in the box above."); return; }
-    if (!signerName.trim()) { setError("Enter the licensee / inspector name."); return; }
-    if (!signerIdCard.trim()) { setError("Enter the inspector's FDACS ID card number."); return; }
     setSaving(true);
     setError("");
     try {
-      const dataUrl = canvasRef.current.toDataURL("image/png");
-      const r = await adminFetch(`/admin/projects/${projectId}/wdo-signature`, {
-        method: "POST",
-        body: { signature: dataUrl, signer_name: signerName.trim(), signer_id_card: signerIdCard.trim() },
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        throw new Error(d.error || "Could not save signature");
-      }
+      const signed = await saveWdoSignature(projectId, read());
       setEditing(false);
-      // Pass the authoritative outcome (the POST response's metadata) and
       // AWAIT the host's handler inside the busy window — a host that only
       // refreshes on onChanged must not see busy end before it has the new
       // signed state (it could exit with stale unsigned metadata).
-      await onChanged?.({
-        signed: true,
-        signer_name: d.signer_name || signerName.trim(),
-        signed_at: d.signed_at || new Date().toISOString(),
-      });
+      await onChanged?.(signed);
     } catch (e) {
-      setError(e.message || "Could not save signature");
+      setError(e.message);
     } finally {
       setSaving(false);
     }
@@ -213,9 +216,9 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
   const problem = waitReason || error;
 
   if (isSigned && !editing) {
-    const when = signature.signed_at ? new Date(signature.signed_at).toLocaleString() : "";
+    const when = signature.signed_at ? ` · ${new Date(signature.signed_at).toLocaleString()}` : "";
     const stale = !!signature.content_stale;
-    const signed = `Signed${signature.signer_name ? ` by ${signature.signer_name}` : ""}${when ? ` · ${when}` : ""}`;
+    const signed = `Signed${signature.signer_name ? ` by ${signature.signer_name}` : ""}${when}`;
     return (
       <UiSurface density="touch" className={BOX}>
         <h3 className="m-0 text-16 font-semibold">Licensee signature</h3>
@@ -262,7 +265,7 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
       <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2">
         {isSigned && <Button variant="ghost" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>}
         <Button variant="ghost" onClick={() => initCanvas()} disabled={saving}>Clear</Button>
-        <Button onClick={save} disabled={saving || Boolean(waitReason)}>{saving ? "Saving…" : "Save signature"}</Button>
+        {!captureRef && <Button onClick={save} disabled={saving || Boolean(waitReason)}>{saving ? "Saving…" : "Save signature"}</Button>}
       </div>
     </UiSurface>
   );

@@ -1242,6 +1242,7 @@ const TRIGGER_REGISTRY = {
         ...(reason ? { detail: reason } : {}),
         link: p.invoiceId ? `/admin/invoices?invoice=${p.invoiceId}`
           : (p.customerId ? `/admin/customers?customerId=${encodeURIComponent(p.customerId)}` : '/admin/revenue'),
+        ...callButtonAlert({ customerId: p.customerId }),
       };
     },
   },

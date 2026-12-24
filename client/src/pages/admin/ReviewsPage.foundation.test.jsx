@@ -24,7 +24,6 @@ vi.mock("./ReviewVelocityEngine", () => ({
     return <div>Requests workspace: {view}</div>;
   },
 }));
-vi.mock("./GBPManagement", () => ({ default: ({ view }) => <div>GBP workspace: {view}</div> }));
 vi.mock("../../hooks/useVisiblePageRefresh", () => ({
   default: (callback) => {
     refresh.callback = callback;
@@ -134,7 +133,7 @@ describe("Reviews workspace foundation", () => {
 
     render(<ReviewsPage />);
     await screen.findByText("0 reviews");
-    expect(labels("Reviews section")).toEqual(["Reviews", "Requests", "Incentives", "Texts", "GBP"]);
+    expect(labels("Reviews section")).toEqual(["Reviews", "Requests", "Incentives", "Texts"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Requests" }));
     expect(screen.getByText("Requests workspace: dashboard")).toBeInTheDocument();
@@ -144,13 +143,6 @@ describe("Reviews workspace foundation", () => {
     expect(screen.getByText("Requests workspace: pipeline")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pipeline", current: "page" })).toBeInTheDocument();
     expect(window.location.search).toBe("?tab=pipeline");
-
-    fireEvent.click(screen.getByRole("button", { name: "GBP" }));
-    expect(screen.getByText("GBP workspace: overview")).toBeInTheDocument();
-    expect(labels("GBP views")).toEqual(["Overview", "Info", "Hours", "Services", "Photos", "Queue", "History"]);
-    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
-    expect(screen.getByText("GBP workspace: updates")).toBeInTheDocument();
-    expect(window.location.search).toBe("?tab=queue");
 
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     await waitFor(() =>
@@ -187,17 +179,22 @@ describe("Reviews workspace foundation", () => {
 
   it("reopens the tab named in the address, and Reviews for a name it does not know", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ reviews: [], locations: [], stats: {} })));
-    window.history.pushState({}, "", "/admin/reviews?tab=hours");
+    window.history.pushState({}, "", "/admin/reviews?tab=activity");
     const first = render(<ReviewsPage />);
-    expect(screen.getByText("GBP workspace: hours")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "GBP", current: "page" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Hours", current: "page" })).toBeInTheDocument();
+    expect(screen.getByText("Requests workspace: log")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Requests", current: "page" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Activity", current: "page" })).toBeInTheDocument();
     first.unmount();
 
-    window.history.pushState({}, "", "/admin/reviews?tab=outreach");
-    render(<ReviewsPage />);
-    expect(await screen.findByText("0 reviews")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reviews", current: "page" })).toBeInTheDocument();
+    // "gbp", "hours" and "queue" named views of the GBP tab until it was removed: an old link opens Reviews.
+    for (const name of ["outreach", "gbp", "hours", "queue"]) {
+      window.history.pushState({}, "", `/admin/reviews?tab=${name}`);
+      const page = render(<ReviewsPage />);
+      expect(await screen.findByText("0 reviews")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Reviews", current: "page" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "GBP" })).toBeNull();
+      page.unmount();
+    }
   });
 
   it("offers the Unasked list to the owner's login only", async () => {
@@ -809,6 +806,45 @@ describe("Reviews workspace foundation", () => {
     const waiting = within(screen.getByText("Devon Waiting").closest('[id="review-rev-waiting"]'));
     expect(waiting.getByRole("button", { name: "Skip auto" })).toBeInTheDocument();
     expect(waiting.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
+  it("a removed review with no reply shows its badge and no empty reply block", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      reviews: [
+        { id: "rev-gone", reviewerName: "Quinn Removed", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          missingSince: "2026-12-01T15:00:00.000Z" },
+      ],
+      locations: [],
+      stats: { totalReviews: 1, avgRating: 5, unresponded: 0, responded: 0 },
+    })));
+    window.history.pushState({}, "", "/admin/reviews?tab=removed");
+    render(<ReviewsPage />);
+    const card = (await screen.findByText("Quinn Removed")).closest('[id="review-rev-gone"]');
+    expect(within(card).getByText("Removed from Google")).toBeInTheDocument();
+    for (const name of ["Reply", "AI Reply", "Dismiss"]) expect(within(card).queryByRole("button", { name })).toBeNull();
+    // Nothing is in the reply block, so its rule line and gap do not draw.
+    const replyBlock = card.querySelector(".border-t");
+    expect(replyBlock).toBeEmptyDOMElement();
+    expect(replyBlock).toHaveClass("empty:hidden");
+  });
+
+  it("Open leaves out a review Google removed: it is under Removed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      reviews: [
+        { id: "rev-open", reviewerName: "Avery Waiting", reviewText: "Sample", starRating: 5, locationId: "sarasota" },
+        { id: "rev-gone", reviewerName: "Quinn Removed", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          missingSince: "2026-12-01T15:00:00.000Z" },
+      ],
+      locations: [],
+      stats: { totalReviews: 1, avgRating: 5, unresponded: 1, responded: 0 },
+    })));
+    render(<ReviewsPage />);
+    expect(await screen.findByText("Avery Waiting")).toBeInTheDocument();
+    expect(screen.queryByText("Quinn Removed")).toBeNull();
+    expect(screen.getByText("1 review")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Removed" }));
+    expect(await screen.findByText("Quinn Removed")).toBeInTheDocument();
+    expect(screen.queryByText("Avery Waiting")).toBeNull();
   });
 
   it("a dismissed review leaves the count of reviews still waiting on a reply", async () => {

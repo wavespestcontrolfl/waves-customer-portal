@@ -209,7 +209,8 @@ function identify(item, lookups) {
   const known = [customerId, peers.size, found.email?.gmail_thread_id, item.refs.email].some(Boolean);
   if (!anchor || !known) return null;
   return {
-    item, customerId, peers, primaryConv, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null,
+    // since: a person put the bell back then (bell-inbox.js), so an estimate or staff action counts only from there.
+    item, customerId, peers, primaryConv, anchor, since: later(anchor, asDate(item.keptAt)), pendingAt: found.pendingAt || anchor, email: found.email || null,
     exclusive: item.refs.exclusive === true, voicemailDoneAt: found.voicemailDoneAt || null,
   };
 }
@@ -322,13 +323,13 @@ async function personWitnesses(conn, { customerIds, peers, since, withAi }) {
 // only while nothing cheaper has settled the item. An estimate sent only by email
 // answers a text too (owner 2026-12-24); a texted one already did (estimate_sent).
 async function quoteHandedOff(conn, ident, bundle) {
-  const { item, customerId, anchor } = ident;
+  const { item, customerId, since } = ident;
   if (!customerId || !['sms', 'voice', 'email'].includes(item.kind)) return false;
   // None of these settles a text by itself: a booking is no answer to it, and Messages may still show it waiting.
   const cheaper = item.kind === 'sms' ? [] : [bundle.textAt, bundle.backAt, bundle.inAt, bundle.visitAt];
-  if (cheaper.some((at) => at && at.getTime() > anchor.getTime())) return false;
+  if (cheaper.some((at) => at && at.getTime() > since.getTime())) return false;
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
-  return !!(await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), anchor), customerId).first('estimates.id'));
+  return !!(await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), since), customerId).first('estimates.id'));
 }
 
 // A visit that ran after a voicemail: the call customer's own visit (by customer id
@@ -440,7 +441,7 @@ function actionMatchesIdent(row, ident, intakeRows) {
   const at = asDate(row.at);
   const start = ident.anchor.getTime();
   const end = start + staffActionDef.STAFF_ACTION_WINDOW_HOURS * 60 * 60 * 1000;
-  if (String(row.customer_id) !== ident.customerId || !at || at.getTime() <= start || at.getTime() > end) return null;
+  if (String(row.customer_id) !== ident.customerId || !at || at.getTime() <= ident.since.getTime() || at.getTime() > end) return null;
   if (row.kind !== staffActionDef.KIND_VISIT || staffActionDef.STAFF_VISIT_SOURCE_ACTIONS.includes(row.source_action)) return at;
   const conv = ident.primaryConv;
   if (!conv?.peer || !conv?.endpoint || !conv?.at) return null;
@@ -591,7 +592,7 @@ async function attachPersonEmails(conn, idents, bundles) {
  * @param {Array<{id, kind: 'sms'|'voice'|'email'|'lead'|'customer', bellAt: Date|null, refs: object}>} items
  *   refs by kind: sms {sid, customerId}; voice {callLogId, customerId, phone};
  *   email {emailId, customerId}; lead {customerId, phone, email}; customer {customerId, phone?} (anchor = bellAt;
- *   phone only for a visitor with no customer id).
+ *   phone only for a visitor with no customer id). keptAt (any kind): when a person last put the bell back, if ever.
  * @param {{conn, bookedVisits: (customerIds: string[]) => Promise<Map>}} deps
  * @returns {Promise<Map<string, object>>} notification id -> bundle
  *   { anchor, shared (sms), pending (sms), textAt, backAt, inAt, aiInAt (voice: a call in the AI answered),

@@ -14,8 +14,10 @@ const { isBellPolicyEnabled } = require('../services/notification-bell-policy');
 // app-icon badge in notification-triggers so the two counts can't drift.
 const { liveAlertNotifications, isLiveDuplicate, getUnreadCountForAdmin } = require('../services/admin-unread');
 const { withAlertButtons, runAlertButton } = require('../services/admin-alert-buttons');
+const { textDraftFor, withTextKinds } = require('../services/alert-text-draft');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { customersForAlerts } = require('../services/admin-alert-customer');
+const bellInbox = require('../services/bell-inbox');
 
 router.use(adminAuthenticate);
 
@@ -123,7 +125,7 @@ router.get('/', async (req, res, next) => {
     const offset = before || restart ? 0 : (page - 1) * limit;
     // fullAccess: an owner-only row (a Claude plan or copy) is listed for the owner login alone.
     const fullAccess = ibFullAccess(req);
-    const persisted = await NotificationService.getAdminNotifications(limit + 1, offset, { role: req.techRole, technicianId: req.technicianId, before, fullAccess });
+    const persisted = await NotificationService.getAdminNotifications(limit + 1, offset, { role: req.techRole, technicianId: req.technicianId, before, fullAccess, group: req.query.group });
     // Bell policy on: computed dashboard aggregates stay on the dashboard
     // banner (/admin/dashboard/alerts) but no longer merge into the bell.
     // Live overlay is ADMIN-ONLY regardless of policy: dashboard alerts
@@ -136,7 +138,7 @@ router.get('/', async (req, res, next) => {
     // a page containing only live-alert duplicates must still allow paging.
     const dedupedPersisted = persisted.slice(0, limit).filter((n) => !isLiveDuplicate(n, liveCtx.liveKeys));
     const lastServed = persisted.slice(0, limit).at(-1);
-    const served = await withAlertButtons(dedupedPersisted.map(withoutCursorFields), { role: req.techRole });
+    const served = withTextKinds(await withAlertButtons(dedupedPersisted.map(withoutCursorFields), { role: req.techRole }), { role: req.techRole });
     const { withTextNoteSources } = require('../services/sms-operational-actions');
     const withCustomers = await withCustomerLines(served, { role: req.techRole });
     const withSources = await withTextNoteSources(withCustomers, { role: req.techRole });
@@ -154,6 +156,18 @@ router.get('/', async (req, res, next) => {
       // The cursor sent belonged to the other order: this is page 1 of the current one and replaces the panel's list.
       ...(restart ? { restart: true } : {}),
     });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/notifications/inbox — how many alerts each filter holds, and the alert that cleared last, with its Undo
+// token (services/bell-inbox.js).
+router.get('/inbox', requireAdmin, async (req, res, next) => {
+  try {
+    const who = { role: req.techRole, technicianId: req.technicianId, fullAccess: ibFullAccess(req) };
+    const [counts, cleared] = await Promise.all([
+      bellInbox.groupCounts(NotificationService._private.openBellRows(who)), bellInbox.lastCleared(who),
+    ]);
+    res.json({ counts, cleared });
   } catch (err) { next(err); }
 });
 
@@ -600,6 +614,27 @@ router.put('/:id/done', doneAccess, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// PUT /api/admin/notifications/:id/later — hide a row until this afternoon or tomorrow (services/bell-inbox.js). Admin
+// only: the bell is shared. `version` as for Done. DELETE is its Undo.
+router.put('/:id/later', requireAdmin, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const version = String(req.body?.version || '').toLowerCase();
+    if (!UUID_RE.test(id) || !NOTIFICATION_VERSION_RE.test(version)) return res.status(400).json({ error: 'version is required' });
+    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
+    const until = await bellInbox.putLater(id, { version });
+    return until ? res.json({ until: until.toISOString() }) : res.status(409).json({ error: 'changed' });
+  } catch (err) { return next(err); }
+});
+router.delete('/:id/later', requireAdmin, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
+    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
+    return res.json({ success: true, updated: await bellInbox.bringBack(id) });
+  } catch (err) { return next(err); }
+});
+
 // POST /api/admin/notifications/:id/actions/:actionId — press one of the row's own buttons
 // (docs/admin-notifications.md section 2, part 9). Admin only. `version` (required): the content version the
 // bell list served for the row, as for Done, so a button runs only on the row the admin saw. The server runs
@@ -620,6 +655,19 @@ router.post('/:id/actions/:actionId', requireAdmin, async (req, res, next) => {
       technicianId: req.technicianId, role: req.techRole,
     });
     res.status(status).json(body);
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/notifications/:id/text-draft — the text a person can send from this row, already written:
+// { to, customerId, body }. Admin only. Sends nothing; the bell posts it to /admin/communications/sms.
+// A POST because the estimate and pay links are made when it is asked for.
+router.post('/:id/text-draft', requireAdmin, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
+    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
+    const draft = await textDraftFor(id);
+    res.status(draft.error ? 409 : 200).json(draft);
   } catch (err) { next(err); }
 });
 

@@ -32,7 +32,7 @@ it("draws no comparison from missing or old days", () => {
 
 it("counts every keyword once, with an unranked one as not found", () => {
   render(<RankingsExhibit positions={[1, 3, 4, 10, 11, null]} up={0} down={0} />);
-  expect(screen.getByText("of 6 searches are on the first page")).toBeInTheDocument();
+  expect(screen.getByText("4 of 6 searches are on page one")).toBeInTheDocument();
   expect(screen.getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Top 32", "4 to 102", "Below 101", "Not found1"]);
 });
 
@@ -45,7 +45,7 @@ it("says above the slides when Google clicks do not load, then draws them last",
   const slides = screen.getByRole("group", { name: "Google charts" });
   expect(slides).not.toContainElement(retry);
   fireEvent.click(retry);
-  expect(await within(slides).findByText("in the week to Dec 9, up 43% since Dec 7")).toBeInTheDocument();
+  expect(await within(slides).findByText("Google clicks are up 43%")).toBeInTheDocument();
   expect(within(slides).getAllByRole("figure").map((chart) => within(chart).getAllByRole("listitem").length)).toEqual([4, 3]);
 });
 
@@ -65,12 +65,12 @@ it("counts an AI answer nobody read as an answer, and a search nobody checked as
   expect(container).toBeEmptyDOMElement();
   // The weekly check looked at sixteen of the eighteen searches, saw twelve answers and read the sources of none.
   rerender(<AiAnswersExhibit total={18} checked={16} withAIO={12} withSources={0} wavesCited={0} />);
-  expect(screen.getByText("of 16 searches show an AI answer")).toBeInTheDocument();
+  expect(screen.getByText("12 of 16 searches show an AI answer")).toBeInTheDocument();
   // The two it never looked at are not counted with the four pages that showed no answer.
   expect(rows()).toEqual(["AI answer12", "No AI answer4", "Not checked2"]);
   // Six were read: four name Waves and two do not. The other six stay not read.
   rerender(<AiAnswersExhibit total={18} checked={16} withAIO={12} withSources={6} wavesCited={4} />);
-  expect(screen.getByText("of 6 AI answers name Waves")).toBeInTheDocument();
+  expect(screen.getByText("Most AI answers name Waves")).toBeInTheDocument();
   expect(rows()).toEqual(["Names Waves4", "Leaves us out2", "Not read6", "No AI answer4", "Not checked2"]);
   // Every search checked and every answer read: no empty "Not read" or "Not checked" bar.
   rerender(<AiAnswersExhibit total={18} checked={18} withAIO={12} withSources={12} wavesCited={4} />);

@@ -1,11 +1,11 @@
 // admin-ui-standard: v1
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { Button, Field, Select, cn, CardBody } from "../../../components/ui";
-import { useMemo } from "react";
+import { ActionFeedback, Button, Card, Field, Select, cn, CardBody } from "../../../components/ui";
 import {
   codeWords,
   Section,
   formatDate,
+  formatDay,
   DecisionButtons,
   gateTag,
   Tag,
@@ -16,10 +16,7 @@ import {
   reasonText,
   ExternalAnchor,
   RowCard,
-  ListHeader,
   Empty,
-  KpiRow,
-  Kpi,
   Panel,
   PanelHeader,
 } from "./shared";
@@ -64,16 +61,19 @@ export function blogHoldDismissable(selected) {
     && !!selected?.review_actions?.can_dismiss;
 }
 
-function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, actionPending, submitDecision }) {
+function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, actionPending, decisionError, submitDecision }) {
   const reviewActions = selected?.review_actions || {};
+  const refusal = decisionError && <ActionFeedback error>{decisionError}</ActionFeedback>;
   if (blogHoldDismissable(selected)) {
     return (
       <div className="flex flex-col gap-3 border-t border-zinc-200 pt-4">
-        <p className="m-0 text-14 text-ink-secondary">
-          {reviewActions.never_published
-            ? "This draft never published: its run stopped before any Astro PR or live post. Dismiss closes it."
-            : "This publish was interrupted and may already be on GitHub. Check for an open Astro PR or a live post, close or keep it, then dismiss."}
-        </p>
+        {reviewActions.never_published ? (
+          <p className="m-0 text-14 text-ink-secondary">Never published.</p>
+        ) : (
+          <p className="m-0 text-14 text-alert-fg">
+            This may already be on GitHub. Check for an open PR or a live post before you dismiss.
+          </p>
+        )}
         <ReviewNote value={reviewNote} onChange={setReviewNote} />
         <DecisionButtons
           actions={[{ decision: "dismiss", label: "Dismiss", quiet: true }]}
@@ -82,6 +82,7 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
           disabled={loading}
           onDecision={submitDecision}
         />
+        {refusal}
       </div>
     );
   }
@@ -105,16 +106,22 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
           disabled={loading}
           onDecision={submitDecision}
         />
+        {refusal}
       </div>
     )
   );
 }
 
-const listed = (codes) => (codes?.length ? codes.join(", ") : "none");
+const listed = (codes) => (codes || []).join(", ");
 
 function uniquenessResult(gate) {
   if (!gate.uniqueness_failures?.length && gate.uniqueness_ok === false) return "failed";
   return listed(gate.uniqueness_failures);
+}
+
+// A check that passed, or found nothing, is left out.
+function GateLine({ label, value, failed = true }) {
+  return value ? <div className={failed ? "text-alert-fg" : undefined}>{label}: {value}</div> : null;
 }
 
 function scoreResult({ quality_score: score, quality_min_score: minimum }) {
@@ -134,7 +141,8 @@ function GateSummary({ selected }) {
   const run = selected.run || {};
   const gate = run.gate_summary || {};
   const { tone } = gateTag(gate, run.quality_gate_result);
-  const seo = run.seo_completion;
+  // A run that was never checked has no summary to show.
+  if (!Object.keys(gate).length && !run.quality_gate_result) return null;
   const comparisonFindings = gate.comparison_ok === false ? (gate.comparison_findings || []).slice(0, 4) : [];
   return (
     <Section
@@ -144,13 +152,12 @@ function GateSummary({ selected }) {
     >
       <div className="grid gap-1 text-14 text-ink-secondary">
         <div>Score: <span className="tabular-nums text-ink-primary">{scoreResult(gate)}</span></div>
-        <div>Hard: {listed(gate.hard_failures)}</div>
-        <div>Soft: {listed(gate.soft_failures)}</div>
-        <div>Uniqueness: {uniquenessResult(gate)}</div>
-        <div>SEO completion: {seo?.available ? `P0 ${seo.p0} / P1 ${seo.p1} / P2 ${seo.p2}` : "not run"}</div>
-        <div>Topic targeting: {gateResult(gate.topic_ok)}</div>
+        <GateLine label="Hard" value={listed(gate.hard_failures)} />
+        <GateLine label="Soft" value={listed(gate.soft_failures)} failed={false} />
+        <GateLine label="Uniqueness" value={uniquenessResult(gate)} />
+        <GateLine label="Topic targeting" value={gate.topic_ok === false && "failed"} />
         {(gate.topic_findings || []).map((finding, i) => <Finding key={`topic-${i}`} finding={finding} />)}
-        <div>Comparison: {gateResult(gate.comparison_ok)}</div>
+        <GateLine label="Comparison" value={gate.comparison_ok === false && "failed"} />
         {comparisonFindings.map((finding, i) => <Finding key={`${finding.code}-${i}`} finding={finding} />)}
       </div>
     </Section>
@@ -214,6 +221,7 @@ function ContentDetail({
   setReviewNote,
   loading,
   actionPending,
+  decisionError,
   submitDecision,
 }) {
   const run = selected.run || {};
@@ -241,7 +249,7 @@ function ContentDetail({
         ]}
       />
 
-      {run.astro_pr_url && <ExternalAnchor href={run.astro_pr_url} label="Open Astro PR" />}
+      {run.astro_pr_url && <ExternalAnchor href={run.astro_pr_url} label="Open PR" />}
 
       <PipelineStatus selected={selected} />
 
@@ -252,6 +260,7 @@ function ContentDetail({
         setReviewNote={setReviewNote}
         loading={loading}
         actionPending={actionPending}
+        decisionError={decisionError}
         submitDecision={submitDecision}
       />
 
@@ -284,33 +293,29 @@ function ContentDetail({
   );
 }
 
-function ActivityRow({ item, selectedId, openContent }) {
-  const gt = gateTag(item.run?.gate_summary, item.run?.quality_gate_result);
-  const named = isNamedCompetitor(item);
-  const score = item.final_score ?? item.score;
-  const meta = [item.city, item.service, item.bucket].filter(Boolean).join(" · ");
+// The one state worth a word on a row: what the run waits on, or how it
+// ended. A completed run says nothing; the rest is in the run it opens.
+function rowState(item) {
+  if (item.status === "done") return null;
+  if (item.status === "pending_review") {
+    if (gateTag(item.run?.gate_summary, item.run?.quality_gate_result).tone === "alert") return { text: "Needs fix", alert: true };
+    if (isNamedCompetitor(item)) return { text: "Named competitor" };
+  }
+  return { text: ACTIVITY_STATUSES[item.status] || item.status };
+}
 
+function ActivityRow({ item, selectedId, openContent }) {
+  const state = rowState(item);
+  const day = formatDay(item.updated_at || item.completed_at);
   return (
     <RowCard key={item.id} active={item.id === selectedId} onClick={() => openContent(item.id)}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate text-14 font-medium text-ink-primary">
-            {item.target_keyword || item.query || item.target_url || "Untitled"}
-          </div>
-          {meta && <div className="mt-0.5 truncate text-14 text-ink-secondary">{meta}</div>}
-        </div>
-        {named && (
-          <Tag tone="forest" className="shrink-0">
-            Named competitor
-          </Tag>
-        )}
+      <div className="truncate text-16 font-medium text-ink-primary">
+        {item.target_keyword || item.query || item.target_url || "Untitled"}
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <Tag>{ACTIVITY_STATUSES[item.status] || item.status}</Tag>
-        <Tag>{codeWords(item.action_type)}</Tag>
-        {gt.label && <Tag tone={gt.tone}>{gt.label}</Tag>}
-        {score != null && <span className="text-14 tabular-nums text-ink-secondary">Score {score}</span>}
-        <span className="ml-auto text-14 text-ink-secondary">{formatDate(item.updated_at || item.completed_at)}</span>
+      <div className="u-nums mt-1 flex flex-wrap gap-x-3 text-14 text-ink-secondary">
+        {item.city && <span>{item.city}</span>}
+        {day && <span>{day}</span>}
+        {state && <span className={state.alert ? "font-medium text-alert-fg" : undefined}>{state.text}</span>}
       </div>
     </RowCard>
   );
@@ -357,23 +362,19 @@ function ActivityList({
             ))}
           </Select>
         </Field>
-        <span className="text-14 text-ink-secondary">Updates every 2 minutes</span>
       </div>
-      <ListHeader title="Activity" count={data?.total || 0} />
       {loading ? (
         <Empty>Loading…</Empty>
+      ) : data?.unavailable ? (
+        <ActionFeedback error>The review queue could not be read.</ActionFeedback>
       ) : items.length === 0 ? (
-        <Empty>
-          {data?.unavailable
-            ? "Review queue unavailable. The review tables are missing or the query failed. Check server logs."
-            : "No runs match this filter."}
-        </Empty>
+        <Empty>No runs found</Empty>
       ) : (
-        <div className="flex flex-col gap-2.5">
+        <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden">
           {items.map((item) => (
             <ActivityRow key={item.id} item={item} selectedId={selectedId} openContent={openContent} />
           ))}
-        </div>
+        </Card>
       )}
       <ActivityPager loading={loading} offset={offset} shown={items.length} total={data?.total || 0} setOffset={setOffset} />
     </div>
@@ -398,24 +399,17 @@ export default function ContentTab({
   reviewNote,
   setReviewNote,
   actionPending,
+  decisionError,
   submitDecision,
 }) {
-  const counts = data?.counts || {};
-  const pendingCount = (counts.pending || 0) + (counts.claimed || 0) + (counts.pending_review || 0);
-  const shadowCount = useMemo(() => items.filter((item) => item.run?.shadow_mode).length, [items]);
+  // With no run to show, a phone goes back to the list.
+  const detailOpen = mobileDetailOpen && !!selected;
   return (
     <div className="pt-4">
-      <KpiRow>
-        <Kpi label="In progress" value={pendingCount} />
-        <Kpi label="Shadow rows" value={shadowCount} />
-        <Kpi label="Done" value={counts.done || 0} />
-        <Kpi label="Skipped" value={counts.skipped || 0} />
-      </KpiRow>
-
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:items-start">
         {/* List */}
         <ActivityList
-          mobileDetailOpen={mobileDetailOpen}
+          mobileDetailOpen={detailOpen}
           status={status}
           setStatus={setStatus}
           setOffset={setOffset}
@@ -428,12 +422,10 @@ export default function ContentTab({
         />
 
         {/* Detail */}
-        <div className={cn(mobileDetailOpen ? "block" : "hidden", "lg:block lg:sticky lg:top-4")}>
-          <Panel>
-            <PanelHeader title="Run detail" onBack={() => setMobileDetailOpen(false)} />
-            {!selected ? (
-              <Empty>Select a run to see its status.</Empty>
-            ) : (
+        {selected && (
+          <div className={cn(detailOpen ? "block" : "hidden", "lg:block lg:sticky lg:top-4")}>
+            <Panel>
+              <PanelHeader title="Run detail" onBack={() => setMobileDetailOpen(false)} />
               <ContentDetail
                 detailLoading={detailLoading}
                 selected={selected}
@@ -442,16 +434,14 @@ export default function ContentTab({
                 setReviewNote={setReviewNote}
                 loading={loading}
                 actionPending={actionPending}
+                decisionError={decisionError}
                 submitDecision={submitDecision}
               />
-            )}
-          </Panel>
-        </div>
+            </Panel>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function gateResult(value) {
-  return { true: "ok", false: "failed" }[value] || "not run";
-}

@@ -285,29 +285,22 @@ router.get('/', async (req, res, next) => {
         q = q.where(function () {
           this.where('google_reviews.dismissed', false)
             .orWhereNull('google_reviews.dismissed')
-            // Stamped rows pass regardless of dismissal: the removal
-            // alert links to the DEFAULT view, and a review dismissed
-            // before Google removed it is still removal evidence — the
-            // dismissed exclusion must not hide it there.
+            // Stamped rows pass regardless of dismissal: a review dismissed
+            // before Google removed it is still removal evidence, so All and
+            // Replied keep it. (Open leaves every stamped row out, below.)
             .orWhereNotNull('google_reviews.missing_since');
         });
       }
       if (location && location !== 'all') q = q.where('google_reviews.location_id', location);
       if (rating) q = q.where('google_reviews.star_rating', parseInt(rating));
-      // Dedicated removed-from-Google filter — makes every stamped review
-      // reachable regardless of the result cap on the default view (a large
-      // profile wipe stays fully inspectable).
+      // Dedicated removed-from-Google filter: every stamped review is
+      // reachable here, however many there are (a large profile wipe stays
+      // fully inspectable).
       if (missing === 'true') q = q.whereNotNull('google_reviews.missing_since');
       if (responded === 'true') q = q.modify(whereHasRealReply);
-      if (responded === 'false') {
-        // The default "Needs Reply" view must still surface reviews Google has
-        // removed (missing_since stamped) even when they were already replied
-        // to — the removal notification links here, and a replied-to removed
-        // review would otherwise be invisible in the default list.
-        q = q.where(function () {
-          this.modify(whereNeedsRealReply).orWhereNotNull('google_reviews.missing_since');
-        });
-      }
+      // Open lists what can still be answered. A review Google removed cannot be, so it is left to the Removed
+      // list (missing=true), which is where the removal alert opens.
+      if (responded === 'false') q = q.modify(whereNeedsRealReply).whereNull('google_reviews.missing_since');
       if (search) {
         q = applyListSearch(q, search, {
           nameGroups: [
@@ -782,7 +775,10 @@ router.get('/catch-up', requireAdmin, async (req, res, next) => {
 // requireAdmin: this returns full customer PII (name/phone/address/lifetime
 // revenue) and drives outbound SMS. The /incentives/* endpoints are already
 // admin-only; the PII-and-send surface must be at least as locked down.
-// `search` reaches every eligible customer, not only the 200 the page loads.
+// Every eligible customer is listed, so the page's counts are whole. The list stopped at 200 until 2026-12-24,
+// when 246 were eligible; `last_contact_date` is empty for most of them, so which 46 went missing was chance.
+// The limit only bounds a runaway list now, and `search` still reaches a customer past it.
+const OUTREACH_CANDIDATE_LIMIT = 1000;
 const OUTREACH_CANDIDATE_SEARCH = {
   nameGroups: [['customers.first_name', 'customers.last_name'], ['customers.service_contact_name']],
   textExprs: [
@@ -845,7 +841,7 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
         db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue`)
       )
       .modify(applyListSearch, req.query.search, OUTREACH_CANDIDATE_SEARCH)
-      .orderBy('customers.last_contact_date', 'desc').limit(200);
+      .orderBy('customers.last_contact_date', 'desc').limit(OUTREACH_CANDIDATE_LIMIT);
 
     // Get last completed service for each customer
     const customerIds = customers.map(c => c.id);
@@ -1735,7 +1731,7 @@ router.post('/praise-cards/:alertId/approve', async (req, res, next) => {
 router.post('/praise-cards/:alertId/dismiss', async (req, res, next) => {
   try {
     if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.status(404).json({ error: 'Praise cards are not enabled.' });
-    const updated = await require('../services/admin-alert-episodes').closeAdminAlertIds(db, [req.params.alertId], 'praise_dismissed', { resolution: 'praise_dismissed' });
+    const updated = await require('../services/review-praise-card').dismissPraiseCard({ db, alertId: req.params.alertId });
     if (!updated) return res.status(404).json({ error: 'Praise card is no longer open.' });
     res.json({ ok: true, dismissed: true, alertId: req.params.alertId });
   } catch (err) { next(err); }

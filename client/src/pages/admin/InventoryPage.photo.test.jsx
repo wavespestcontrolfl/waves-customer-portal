@@ -55,3 +55,10 @@ it.each(['admin', 'technician'])('the product list shows the picture beside the 
   const row = (await screen.findByRole('button', { name: 'Termidor SC' })).closest('tr');
   expect(row.querySelector('img[src="https://signed.example/a"]')).toBeTruthy();
 });
+
+it.each(['admin', 'technician'])("an opened product's own picture opens large, like the one in its row (%s)", async (role) => {
+  mount(role, 'https://signed.example/a');
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Enlarge picture of Termidor SC' })).toHaveLength(2));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Enlarge picture of Termidor SC' })[1]);
+  expect(screen.getByRole('dialog', { name: 'Termidor SC' })).toBeInTheDocument();
+});

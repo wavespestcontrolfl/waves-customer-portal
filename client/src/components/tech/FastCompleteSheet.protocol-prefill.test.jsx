@@ -46,7 +46,6 @@ function mockSheetRequest({
     if (clean.endsWith('/default-products')) return defaultProducts;
     if (clean.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false };
     if (clean.endsWith('/tech-tips')) return { available: false };
-    if (clean.endsWith('/promises')) return { available: false, promises: [] };
     if (clean.endsWith('/blog-posts')) return { available: false, posts: [] };
     if (clean.endsWith('/photos')) return { photos: [] };
     if (clean.endsWith('/treatment-zone')) return { enabled: false, treatmentZone: null };
@@ -99,6 +98,19 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     openLine('Tekko Pro IGR');
     fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' }));
     expect(amountBox('Tekko Pro IGR').value).toBe('2');
+  });
+
+  test.each([
+    ['opens on that card', true, ['Suspend Polyzone'], ['LESCO Crosscheck Plus', 'Taurus SC']],
+    ['keeps the house mix when no pest was named', false, ['LESCO Crosscheck Plus', 'Taurus SC'], ['Suspend Polyzone']],
+  ])('a re-service booked for a named pest: %s', async (_name, named, shown, absent) => {
+    const svc = { id: `svc-rs-${shown.length}`, customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true, reportFlow: true, status: 'confirmed' };
+    const request = mockSheetRequest({ service: svc, defaultProducts: named
+      ? { programKey: 'pest', matchedVisit: { visit: 7, reason: 'reservice_spiders' }, source: 'protocol_visit', products: [{ id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' }] }
+      : { programKey: 'pest', matchedVisit: { visit: 1, reason: 'general_pest' }, source: 'none', products: [] } });
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+    for (const name of shown) expect((await screen.findAllByText(new RegExp(name))).length).toBeGreaterThan(0);
+    for (const name of absent) expect(screen.queryByText(new RegExp(name))).toBeNull();
   });
 
   test('Fire Ant (pest v5) seeds Topchoice Granular with blank amount and 1-tap lawn dosage chip', async () => {

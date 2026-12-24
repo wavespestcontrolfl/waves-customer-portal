@@ -20,8 +20,6 @@ vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
     <div role="dialog" aria-label="New appointment">{`${defaultEstimateId} ${defaultCustomer.first_name}/${defaultCustomer.last_name}`}</div>
   ),
 }));
-vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
-vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
 
 const DAY = 24 * 3600000;
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
@@ -113,6 +111,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const searchBox = () => screen.getByRole("searchbox", { name: "Search estimates" });
+const type = (value) => fireEvent.change(searchBox(), { target: { value } });
+
 it("(mobile) Follow up shows on waiting quotes under Awaiting, opened or not, not only under All", async () => {
   listRows = [
     quote("aw-1", "Waiting Customer"),
@@ -120,7 +121,7 @@ it("(mobile) Follow up shows on waiting quotes under Awaiting, opened or not, no
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  fireEvent.click(screen.getByText("Awaiting (2)"));
+  type("awaiting");
   await rowShown(container, "aw-1");
   expect(within(rowOf(container, "aw-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
   expect(within(rowOf(container, "fu-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
@@ -141,9 +142,9 @@ it.each([
 });
 
 it.each([
-  ["desktop", 1440, () => screen.getByRole("button", { name: "Archived", pressed: false })],
-  ["mobile", 390, () => screen.getByText("Archived", { exact: true })],
-])("(%s) an archived quote offers no link to copy and no send; an archived draft can still be deleted", async (_label, width, archivedChoice) => {
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) an archived quote offers no link to copy and no send; an archived draft can still be deleted", async (_label, width) => {
   listRows = [quote("live-1", "Live Customer")];
   archivedRows = [
     quote("arch-sent", "Archived Sent", { archivedAt: ago(DAY) }),
@@ -151,7 +152,7 @@ it.each([
   ];
   const { container } = renderPage(width);
   await rowShown(container, "live-1");
-  fireEvent.click(archivedChoice());
+  type("archived");
   // The server refuses to send an archived quote, but deletes a never-sent draft archived or not.
   for (const [id, deletable] of [["arch-sent", false], ["arch-draft", true]]) {
     await rowShown(container, id);
@@ -165,27 +166,6 @@ it.each([
     fireEvent.click(within(menu).getByRole("button", { name: "Close actions menu" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Actions" })).not.toBeInTheDocument());
   }
-});
-
-it("(mobile) the chips count only the rows on screen: Archived until its rows load, the open lists while they show", async () => {
-  listRows = [quote("aw-1", "Waiting Customer")];
-  archivedRows = [
-    quote("arch-1", "Archived Sent", { archivedAt: ago(DAY) }),
-    quote("arch-2", "Archived Draft", { status: "draft", sentAt: null, archivedAt: ago(DAY) }),
-  ];
-  const { container } = renderPage(390);
-  await rowShown(container, "aw-1");
-  expect(screen.getByText("Awaiting (1)")).toBeInTheDocument();
-  expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText("Archived", { exact: true }));
-  await rowShown(container, "arch-1");
-  expect(screen.getByText("Archived (2)")).toBeInTheDocument();
-  expect(screen.getByText("Awaiting", { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText(/^Awaiting \(/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "All" }));
-  await rowShown(container, "aw-1");
-  expect(screen.getByText("All (1)")).toBeInTheDocument();
-  expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
 });
 
 it("(mobile) a draft the assistant wrote offers AI draft review in its menu", async () => {
@@ -246,7 +226,7 @@ it("(desktop) Archive asks in the in-app confirm: Cancel archives nothing, and a
   await rowShown(container, "arc-1");
   fireEvent.click(within(await openMenu(container, "arc-1")).getByRole("button", { name: "Archive" }));
   const ask = await screen.findByRole("dialog", { name: "Confirmation" });
-  expect(ask).toHaveTextContent("Archive this viewed estimate? It stays accessible under the Archived filter.");
+  expect(ask).toHaveTextContent('Archive this viewed estimate? Search "archived" to find it again.');
   fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument());
   expect(requests.filter((r) => r.path.endsWith("/archive"))).toEqual([]);
@@ -335,7 +315,8 @@ it.each([
   const shows = (id) => Boolean(within(rowOf(container, id)).queryByRole("button", { name }));
   expect(["texted", "called", "nudged", "reopened"].map(shows)).toEqual([false, false, true, true]);
   // The quotes are still waiting for an answer.
-  expect(screen.getByText("Awaiting (4)")).toBeInTheDocument();
+  type("awaiting");
+  expect(container.querySelectorAll("[data-estimate-id]")).toHaveLength(4);
 });
 
 it.each([
@@ -349,9 +330,9 @@ it.each([
   const { container } = renderPage(width);
   await rowShown(container, "unbooked");
   expect(rowOf(container, "booked")).toBeNull();
-  fireEvent.click(screen.getByText("Won (2)"));
+  type("won");
   await rowShown(container, "booked");
-  fireEvent.click(screen.getByText("All (1)"));
+  type("");
   await waitFor(() => expect(rowOf(container, "booked")).toBeNull());
   fireEvent.change(screen.getAllByRole("searchbox")[0], { target: { value: "Booked Customer" } });
   await rowShown(container, "booked");
