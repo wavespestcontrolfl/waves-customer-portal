@@ -276,7 +276,7 @@ export default function AdminBellActions(props) {
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
   const errorEl = runner.failed ? <div role="alert" className="admin-bell-error">Couldn&apos;t do that. Try again.</div> : null;
 
-  if (texting) return <AdminBellText n={n} onSent={(note) => onDone(null, n, note)} onClose={() => setTexting(false)} />;
+  if (texting) return <AdminBellText n={n} onSent={(note) => { setTexting(false); onDone(null, n, note); }} onClose={() => setTexting(false)} />;
   if (confirming) {
     return (
       <>

@@ -5,13 +5,17 @@ import { useEffect, useState } from 'react';
 import { Textarea, UiSurface } from '../ui';
 import BoxWithTools from './BoxWithTools';
 import DictationButton from '../tech/DictationButton';
-import { loadBellText, sendBellText } from '../../lib/adminBellText';
+import useDictationPending, { isDictationPending } from '../../hooks/dictationPending';
+import { holdBellText, loadBellText, sendBellText } from '../../lib/adminBellText';
 
 export default function AdminBellText({ n, onSent, onClose }) {
   const [draft, setDraft] = useState(null);
   const [body, setBody] = useState('');
   const [state, setState] = useState('loading');
   const [error, setError] = useState('');
+  // Spoken words still on their way belong in the text.
+  const speaking = useDictationPending();
+  useEffect(holdBellText, []);
 
   useEffect(() => {
     let on = true;
@@ -24,6 +28,7 @@ export default function AdminBellText({ n, onSent, onClose }) {
   }, [n.id]);
 
   const send = async () => {
+    if (isDictationPending()) return;
     setState('sending');
     setError('');
     try {
@@ -56,7 +61,7 @@ export default function AdminBellText({ n, onSent, onClose }) {
       {error && <div role="alert" className="admin-bell-error">{error}</div>}
       <div className="admin-bell-actions mt-2">
         {draft && (
-          <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" disabled={state !== 'ready' || !body.trim()} onClick={send}>
+          <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" disabled={state !== 'ready' || speaking || !body.trim()} onClick={send}>
             {state === 'sending' ? 'Sending' : 'Send'}
           </button>
         )}

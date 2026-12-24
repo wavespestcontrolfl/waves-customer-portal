@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import NotificationBell from '../NotificationBell';
+import { setDictationPending } from '../../hooks/dictationPending';
 import { adminFetch } from '../../lib/adminFetch';
 
 vi.mock('../../lib/adminFetch', async (load) => ({ ...(await load()), adminFetch: vi.fn() }));
@@ -41,10 +42,11 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.resetAllMocks(); });
 describe('Text on a notification', () => {
   const draftPath = `/admin/notifications/${ID}/text-draft`;
   const smsPath = '/admin/communications/sms';
+  const accepted = () => answer({ sent: true, providerMessageId: `SM${'a'.repeat(32)}` });
   const draft = () => answer({ to: '+15555550100', customerId: 'cust-1', body: 'Hi Dana, any questions?' });
 
   it('opens in the row already written, sends what the person left in the box, and closes the row', async () => {
-    await open(row(), { [draftPath]: draft, [smsPath]: () => answer({ success: true }) });
+    await open(row(), { [draftPath]: draft, [smsPath]: accepted });
     expect(buttons()).toEqual(['Call', 'Text', 'View', 'Done']);
     fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     const box = await screen.findByDisplayValue('Hi Dana, any questions?');
@@ -57,7 +59,7 @@ describe('Text on a notification', () => {
   });
 
   it('says the text went even when the row could not be closed', async () => {
-    await open(row(), { [draftPath]: draft, [smsPath]: () => answer({ success: true }) });
+    await open(row(), { [draftPath]: draft, [smsPath]: accepted });
     const list = global.fetch;
     global.fetch = vi.fn((url, options) => (String(url).endsWith('/done') ? Promise.resolve(answer({ error: 'changed' }, 409)) : list(url, options)));
     fireEvent.click(screen.getByRole('button', { name: 'Text' }));
@@ -87,6 +89,26 @@ describe('Text on a notification', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('It may have been sent.');
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('does not call a held-back text sent', async () => {
+    await open(row(), { [draftPath]: draft, [smsPath]: () => answer({ sent: true, deliveryOutcome: 'not_sent', providerMessageId: 'gated', reason: 'Texting is off.' }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    await screen.findByDisplayValue('Hi Dana, any questions?');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Texting is off.');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    expect(puts.some(([url]) => url.includes('/done'))).toBe(false);
+  });
+
+  it('holds Send while spoken words are on their way', async () => {
+    await open(row(), { [draftPath]: draft });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    await screen.findByDisplayValue('Hi Dana, any questions?');
+    act(() => setDictationPending('mic', true));
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    act(() => setDictationPending('mic', false));
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
   it('says why when the server has no text to offer', async () => {
@@ -138,4 +160,52 @@ describe('Send on an estimate that never went out', () => {
 it.each([['stock-low:p1', 'Order'], ['stock-unit:p1', 'Fix'], ['visit-overdue:v1', 'View']])('names the way in on %s: %s', async (dedupeKey, label) => {
   await open(row({ text: undefined, actions: [], metadata: { dedupeKey } }), {});
   expect(buttons()).toEqual([label, 'Done']);
+});
+
+describe('the open list', () => {
+  const lists = () => global.fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('limit=')).length;
+  const serve = (rows) => {
+    global.fetch = vi.fn(async (url) => answer(String(url).includes('/unread-count') ? { count: 1 } : { notifications: rows }));
+  };
+
+  it('shows a new alert and drops one handled elsewhere without a tap', async () => {
+    await open(row(), {});
+    serve([row({ id: '00000000-0000-4000-8000-0000000000c2', title: 'Billing: Lee Sample owes $90' })]);
+    fireEvent.focus(window);
+    expect(await screen.findByText(/Lee Sample owes/)).toBeInTheDocument();
+    expect(screen.queryByText(/viewed the estimate/)).not.toBeInTheDocument();
+  });
+
+  it('leaves a text being written alone', async () => {
+    await open(row(), { [`/admin/notifications/${ID}/text-draft`]: () => answer({ to: '+15555550100', body: 'Hi Dana' }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    await screen.findByDisplayValue('Hi Dana');
+    serve([]);
+    await act(async () => { fireEvent.focus(window); });
+    expect(lists()).toBe(0);
+    expect(screen.getByDisplayValue('Hi Dana')).toBeInTheDocument();
+  });
+
+  it('keeps its rows when a refresh fails', async () => {
+    await open(row(), {});
+    global.fetch = vi.fn(async () => answer({}, 500));
+    await act(async () => { fireEvent.focus(window); });
+    expect(lists()).toBe(1);
+    expect(screen.getByText(/viewed the estimate/)).toBeInTheDocument();
+  });
+
+  it('does not bring back a row closed while a refresh was on its way', async () => {
+    await open(row(), {});
+    let finish;
+    global.fetch = vi.fn((url, options = {}) => {
+      if (options.method === 'PUT') return Promise.resolve(answer({ success: true }));
+      if (String(url).includes('/unread-count')) return Promise.resolve(answer({ count: 0 }));
+      return new Promise((resolve) => { finish = () => resolve(answer({ notifications: [row()] })); });
+    });
+    fireEvent.focus(window);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByText(/viewed the estimate/)).not.toBeInTheDocument());
+    await act(async () => finish());
+    expect(screen.queryByText(/viewed the estimate/)).not.toBeInTheDocument();
+  });
 });

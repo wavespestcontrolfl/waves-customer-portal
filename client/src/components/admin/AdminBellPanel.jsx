@@ -4,6 +4,8 @@ import { ChevronLeft, Settings, X } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
 import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
+import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
+import { isBellTextOpen } from '../../lib/adminBellText';
 import { openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
 
@@ -293,6 +295,11 @@ export default function AdminBellPanel({
   loadNotifications, loadMore, helpers, handlers, doneProps, alertSettings,
 }) {
   const [readState, setReadState] = useState('idle');
+  // The open list keeps itself current. Not over a read already running, a text being written, or more rows than one read holds.
+  useVisiblePageRefresh(() => {
+    if (loading || loadingMore || loadFailed || isBellTextOpen() || notifications.length > 100) return undefined;
+    return loadNotifications({ silent: true });
+  });
   const handleMarkAllRead = async () => {
     setReadState('saving');
     setReadState(await markAllRead() ? 'idle' : 'failed');

@@ -433,14 +433,14 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // issued request may write — a slow older failure must not hide a newer
   // successful list behind the retry screen.
   const loadSeqRef = useRef(0);
-  const loadNotifications = async () => {
+  const loadNotifications = async ({ silent = false } = {}) => { // silent: re-read the rows on screen, keep them if it fails
     const seq = ++loadSeqRef.current;
-    setLoading(true);
+    setLoading(!silent);
     setLoadFailed(false);
     setLoadingMore(false);
     setMoreFailed(false);
     try {
-      const d = await requestJson(`${basePath}?limit=30`);
+      const d = await requestJson(`${basePath}?limit=${silent ? Math.max(30, notifications.length) : 30}`);
       if (seq !== loadSeqRef.current) return;
       setNotifications(d.notifications || []);
       setServerRanked(d.order === 'needs-you-first');
@@ -449,7 +449,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
       setHasMore(type === 'admin' && d.hasMore === true);
     } catch {
       if (seq !== loadSeqRef.current) return;
-      setLoadFailed(true);
+      setLoadFailed(!silent);
     }
     setLoading(false);
   };
@@ -567,12 +567,9 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     try {
       await requestJson(`${basePath}/${n.id}/done`, { method: 'PUT', body: JSON.stringify({ version: n.version, ...(sent && { resolution: sent }) }) });
     } catch (err) {
-      if (sent || err?.status === 409) {
-        loadNotifications();
-        setActionNote(sent || CHANGED_NOTE);
-        return;
-      }
-      setActionNote('Couldn\u2019t mark that alert done. Try again.');
+      const reread = sent || err?.status === 409;
+      if (reread) loadNotifications();
+      setActionNote(sent || (reread ? CHANGED_NOTE : 'Couldn\u2019t mark that alert done. Try again.'));
       return;
     }
     removeDoneRow(n);
@@ -580,6 +577,9 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
 
   // A row a button closed leaves the list, and the badge is re-read.
   const removeDoneRow = (n) => {
+    loadSeqRef.current += 1; // a read already on its way may still hold this row
+    setLoading(false);
+    setLoadingMore(false);
     setNotifications(prev => prev.filter(x => x.id !== n.id));
     if (!n.read_at) setUnreadCount(prev => Math.max(0, prev - 1));
     fetchCount();

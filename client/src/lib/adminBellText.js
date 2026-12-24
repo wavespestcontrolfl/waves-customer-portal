@@ -1,7 +1,18 @@
 // The text a notification can send. Most rows: the server writes it (POST /notifications/:id/text-draft) and it goes out
 // through the Communications send. An estimate that was never sent (`text: 'estimate'`) uses its own preview and send.
 import { adminFetch } from './adminFetch';
+import { isAcceptedSms } from '../utils/sms-delivery';
 import { parsedMetadata } from './adminAlertRow';
+import { registerReloadHold } from './reloadHolds';
+
+// A text being written in a row: a refresh of the list, or of an out-of-date tab, waits for it.
+let writing = 0;
+export const isBellTextOpen = () => writing > 0;
+export function holdBellText() {
+  writing += 1;
+  return () => { writing -= 1; };
+}
+registerReloadHold('notification text', isBellTextOpen);
 
 const OPEN_IT = 'Open the estimate to send this one.';
 
@@ -40,8 +51,16 @@ export async function loadBellText(n) {
     body: draft.body,
     sentNote: 'Text sent',
     path: '/admin/communications/sms',
+    accepted: isAcceptedSms,
     request: (text) => ({ to: draft.to, body: text, ...(draft.customerId ? { customerId: draft.customerId } : {}) }),
   };
 }
 
-export const sendBellText = (draft, text) => call(draft.path, draft.request(text));
+export async function sendBellText(draft, text) {
+  const result = await call(draft.path, draft.request(text));
+  if (!draft.accepted || draft.accepted(result)) return;
+  // The server can answer 200 for a text it held back (texting switched off).
+  const failure = new Error(result.reason || result.error || 'The text was not sent.');
+  failure.nothingSent = result.deliveryOutcome === 'not_sent';
+  throw failure;
+}
