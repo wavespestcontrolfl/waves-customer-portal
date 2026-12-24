@@ -2490,6 +2490,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "post_to_social": {
+    "module": "social-post-tools.js",
+    "domain": "content",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",
