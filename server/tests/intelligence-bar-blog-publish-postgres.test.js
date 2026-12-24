@@ -19,12 +19,13 @@ const registry = require('../services/intelligence-bar/action-registry');
 const gates = require('../services/intelligence-bar/write-gates');
 
 jest.setTimeout(60000);
-const ENV = { GATE_IB_PLATFORM: 'true', GATE_IB_BLOG_PUBLISH: 'true', ASTRO_REQUIRE_CODEX_REVIEW: 'false', ASTRO_REQUIRE_BRAND_ISOLATION: 'false' };
+// GITHUB_TOKEN: a stand-in on every machine, so nothing here can reach the real website repo.
+const ENV = { GITHUB_TOKEN: 'stub', GATE_IB_PLATFORM: 'true', GATE_IB_BLOG_PUBLISH: 'true', ASTRO_REQUIRE_CODEX_REVIEW: 'false', ASTRO_REQUIRE_BRAND_ISOLATION: 'false' };
 const HEAD = 'a'.repeat(40);
 const owner = { fullAccess: true, isAdmin: true };
 
 (process.env.DATABASE_URL ? describe : describe.skip)('blog publishing from the bar, on PostgreSQL', () => {
-  let conn; let held; let pr;
+  let conn; let held; let pr; let realFetch;
   const put = async (extra = {}) => {
     const id = randomUUID();
     await mockTrx('blog_posts').insert({ id, title: `Synthetic ants ${id.slice(0, 8)}`, slug: `synthetic-${id}`, content: 'Three short words', status: 'draft', ...extra });
@@ -41,6 +42,8 @@ const owner = { fullAccess: true, isAdmin: true };
   beforeEach(async () => {
     held = Object.keys(ENV).map((key) => [key, process.env[key]]);
     Object.assign(process.env, ENV);
+    realFetch = global.fetch;
+    global.fetch = jest.fn().mockRejectedValue(new Error('no network in this suite'));
     mockTrx = await conn.transaction();
     pr = { number: 71, state: 'open', merged: false, head: { sha: HEAD, ref: 'content/fixture' } };
     jest.spyOn(gh, 'getPr').mockImplementation(async () => pr);
@@ -52,6 +55,7 @@ const owner = { fullAccess: true, isAdmin: true };
     });
   });
   afterEach(async () => {
+    global.fetch = realFetch;
     jest.restoreAllMocks();
     for (const [key, value] of held) if (value === undefined) delete process.env[key]; else process.env[key] = value;
     await mockTrx.rollback();
