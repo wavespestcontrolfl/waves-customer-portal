@@ -114,7 +114,6 @@ export function createEstimateTransport(walkupScope, officeOpenSend) {
     isAdminOperator: (checkFn) => !isWalkupScope && Boolean(checkFn()),
     pickOffice: (val, fallback = undefined) => (isWalkupScope ? fallback : val),
     onAddressChange: (setFn, value) => { if (!isWalkupScope) setFn('address', value); },
-    backLabel: isWalkupScope ? '← Back to Today' : '← Back to Pipeline',
     lookupGridClass: isWalkupScope ? 'grid grid-cols-1 gap-2 mb-2' : 'grid grid-cols-2 gap-2 mb-2',
   };
 }

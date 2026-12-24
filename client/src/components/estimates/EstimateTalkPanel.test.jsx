@@ -52,13 +52,20 @@ describe('EstimateTalkPanel', () => {
     expect(calls.generate).toHaveBeenCalledTimes(1);
   });
 
-  it('lists every service on a tap, and picking one adds it', async () => {
+  it('lists every service as soon as it opens, and picking one adds it', async () => {
     render(<Screen />);
-    fireEvent.focus(screen.getByLabelText('Search services'));
     expect(screen.getByText('Rodent exclusion')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Pest control' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
     expect(screen.queryByText('Rodent exclusion')).toBeNull();
+  });
+
+  it('puts each microphone inside its box, and does not repeat what was said', async () => {
+    render(<Screen />);
+    say('pest control');
+    await screen.findByText('$100.00');
+    for (const name of ['Say what they need', 'Say the note']) expect(screen.getByRole('button', { name }).closest('.ask-bar')).not.toBeNull();
+    expect(screen.queryByText(/Heard/)).toBeNull();
   });
 
   it('holds the price and Send until an open question is answered', async () => {
@@ -75,7 +82,7 @@ describe('EstimateTalkPanel', () => {
   it('asks about words it did not understand instead of dropping them', () => {
     render(<Screen />);
     say('pest control and gutter cleaning');
-    expect(screen.getByText('Heard “gutter cleaning”')).toBeInTheDocument();
+    expect(screen.getByText('We don’t price “gutter cleaning”')).toBeInTheDocument();
     expect(calls.generate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Leave off' }));
     return waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));

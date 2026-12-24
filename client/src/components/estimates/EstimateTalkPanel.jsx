@@ -6,14 +6,13 @@ import { serviceByKey } from '../../lib/estimateServiceCatalog';
 import { MapsMark } from '../admin/brandMarks';
 import PricingRow from '../admin/PricingRow';
 import ScopeQuestionPrompt from '../admin/ScopeQuestionPrompt';
-import DictationButton from '../tech/DictationButton';
-import { ActionFeedback, Button, Card, Textarea } from '../ui';
-import { Ask, Figure, NumberAnswer, PickRow, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
+import { ActionFeedback, Button, Card } from '../ui';
+import { Ask, Figure, NoteBox, NumberAnswer, PickRow, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
 import useQuickEstimate from './useQuickEstimate';
 
 /**
  * The quick estimate: find the customer, say (or tap) what they need, send. One screen for the office
- * and for technicians. The full form stays one tap away under All details and holds the same estimate:
+ * and for technicians. The full form is the Details section beside it and holds the same estimate:
  * this screen only fills it in. Decision: docs/design/decisions/2026-12-24-say-the-estimate.md.
  */
 
@@ -36,7 +35,6 @@ function FindCustomer({ tool, onDone, onCancel }) {
   const failed = who.status === 'error';
   return (
     <section className="space-y-3" aria-label="Customer">
-      <h2 className={HEADING}>Who is it for?</h2>
       {/* The same words can come back with a full stop at the end: a search has none. */}
       <TalkBox label="Search by name, address, phone or email" title="Say a name, address or phone number" value={text}
         onChange={who.setSearch} onSay={(said) => who.setSearch(said.trim().replace(/[.!?]+$/, ''))} onEnter={() => {}}>
@@ -65,7 +63,7 @@ function CustomerCard({ tool, onChange }) {
       </div>
       <div className="flex shrink-0 items-center">
         {form.address && <a className="flex min-h-11 min-w-11 items-center justify-center u-focus-ring" href={directionsHref(form.address)} target="_blank" rel="noopener noreferrer" aria-label="Directions"><MapsMark size={22} /></a>}
-        {onChange && <Button variant="ghost" onClick={onChange}>Change</Button>}
+        {onChange && <Button variant="primary" className="mr-2" onClick={onChange}>Change</Button>}
       </div>
     </Card>
   );
@@ -76,7 +74,7 @@ function rowFacts(service, row, tool) {
   const facts = [countText(row.count)];
   if (row.yearly) facts.push('Price for a year');
   if (service.lines[0] === 'lawn_care' && tool.lawnSqFt > 0) facts.push(`${tool.lawnSqFt.toLocaleString('en-US')} sq ft`);
-  if (row.missing) facts.push('No price. Open the details');
+  if (row.missing) facts.push('No price');
   return facts.filter(Boolean).join(', ');
 }
 
@@ -112,7 +110,7 @@ function ServiceRow({ row, tool, quick }) {
             </div>
           )}
           <div className="flex flex-wrap gap-2">
-            {(service.details || row.missing) && <Button variant="primary" onClick={() => tool.openDetails('services')}>All details</Button>}
+            {(service.details || row.missing) && <Button variant="primary" onClick={() => tool.openDetails('services')}>Details</Button>}
             <Button variant="ghost" onClick={() => quick.remove(service.key)}>Remove</Button>
           </div>
         </div>
@@ -125,13 +123,13 @@ function QuestionCard({ question, tool, quick }) {
   const { service } = question;
   const leave = service && { label: 'Leave off', exit: true, onPick: () => quick.remove(service.key) };
   if (question.details) {
-    return <Ask question={question.label} answers={[{ label: 'All details', onPick: () => tool.openDetails('services') }, leave]} />;
+    return <Ask question={question.label} answers={[{ label: 'Details', onPick: () => tool.openDetails('services') }, leave]} />;
   }
   const save = (value) => (service ? quick.answer(service.key, { [question.field]: value }) : tool.set(question.field, value));
   return (
     <Ask title={service?.label} question={question.label} answers={(question.options || []).map((option) => ({ label: option.label, onPick: () => save(option.value) }))}>
       {question.number && <NumberAnswer key={question.field} label={question.label} onSave={save} />}
-      {question.size && tool.lookupStatus.type === 'err' && <Button variant="ghost" className="mt-2" onClick={() => tool.lookup()}>Look up the property again</Button>}
+      {question.size && tool.lookupStatus.type === 'err' && <Button variant="primary" className="mt-2 min-h-[48px]" onClick={() => tool.lookup()}>Look up</Button>}
     </Ask>
   );
 }
@@ -140,7 +138,7 @@ function IssueCard({ issue, tool, quick, onAgain }) {
   const done = () => quick.settle(issue);
   const leave = { label: 'Leave off', exit: true, onPick: done };
   if (issue.type === 'maybe') {
-    return <Ask question={`Add ${serviceByKey(issue.key).label.toLowerCase()}?`} heard={issue.heard} answers={[{ label: 'Add', onPick: () => { quick.add(issue.key); done(); } }, leave]} />;
+    return <Ask question={`Add ${serviceByKey(issue.key).label.toLowerCase()}?`} answers={[{ label: 'Add', onPick: () => { quick.add(issue.key); done(); } }, leave]} />;
   }
   if (issue.type === 'count') {
     const service = serviceByKey(issue.key);
@@ -149,9 +147,9 @@ function IssueCard({ issue, tool, quick, onAgain }) {
   }
   const again = { label: 'Say it again', onPick: () => { done(); onAgain(); } };
   if (issue.type === 'discount') {
-    return <Ask question={tool.discounts.length ? 'That discount is not on the list' : 'Discounts need the office'} heard={issue.heard} answers={tool.discounts.length ? [again, leave] : [leave]} />;
+    return <Ask question={tool.discounts.length ? `“${issue.heard}” is not on the Discounts list` : 'Discounts need the office'} answers={tool.discounts.length ? [again, leave] : [leave]} />;
   }
-  return <Ask question="Not a service we price" heard={issue.heard} answers={[again, leave]} />;
+  return <Ask question={`We don’t price “${issue.heard}”`} answers={[again, leave]} />;
 }
 
 const Line = ({ label, value, onRemove }) => (
@@ -179,7 +177,7 @@ function Prices({ tool, quick, onAgain }) {
       {quick.removed && (
         <div role="status" className="flex min-h-14 items-center justify-between py-1 pl-4 pr-1 text-16 text-ink-secondary">
           <span>{quick.removed.label} removed</span>
-          <Button variant="ghost" onClick={() => { quick.removed.undo(); quick.setRemoved(null); }}>Undo</Button>
+          <Button variant="primary" className="mr-2" onClick={() => { quick.removed.undo(); quick.setRemoved(null); }}>Undo</Button>
         </div>
       )}
       {quick.issues.slice(0, 1).map((issue) => <IssueCard key={issue.id} issue={issue} tool={tool} quick={quick} onAgain={onAgain} />)}
@@ -198,10 +196,7 @@ function ClientNote({ tool }) {
   return (
     <section aria-labelledby="client-note" className="space-y-2">
       <h2 id="client-note" className={HEADING}>Note to the customer</h2>
-      <div data-own-mic className="flex items-end gap-2">
-        <Textarea aria-labelledby="client-note" className="flex-1" rows={1} maxLength={NOTE_MAX} value={form.notes || ''} onChange={(event) => write(event.target.value)} />
-        <DictationButton size={48} title="Say the note" onAppend={(text) => write([form.notes?.trim(), text].filter(Boolean).join(' '))} />
-      </div>
+      <NoteBox labelledBy="client-note" title="Say the note" maxLength={NOTE_MAX} value={form.notes || ''} onChange={write} onSay={(text) => write([form.notes?.trim(), text].filter(Boolean).join(' '))} />
     </section>
   );
 }
@@ -254,8 +249,7 @@ function WhatTheyNeed({ tool, quick }) {
   return (
     <>
       <section className="space-y-3" aria-label="Services">
-        {!hasServices && <h2 className={HEADING}>What do they need?</h2>}
-        <TalkBox key={again} startOpen={again > 0} label="Search services" title="Say what they need" value={text} onChange={setText} onSay={hear} onEnter={hear}>
+        <TalkBox key={again} startOpen={again > 0} listed={!hasServices && !quick.issues.length} label="Search services" title="Say what they need" value={text} onChange={setText} onSay={hear} onEnter={hear}>
           {(close) => (
             <Card className="overflow-hidden">
               <ServiceList text={text} services={quick.offered.filter((service) => !onList.has(service.key))} discounts={tool.discounts.filter((row) => row.discount_key !== quick.given)}
@@ -263,10 +257,9 @@ function WhatTheyNeed({ tool, quick }) {
             </Card>
           )}
         </TalkBox>
-        {quick.heard && <p className="m-0 truncate px-1 text-14 text-ink-secondary" title={quick.heard}>Heard “{quick.heard}”</p>}
       </section>
       {tool.scopeOpen && <ScopeQuestionPrompt {...tool.scope} />}
-      {tool.commercial && hasServices && <Card><Ask question="A commercial property needs the full form" answers={[{ label: 'All details', onPick: () => tool.openDetails('services') }]} /></Card>}
+      {tool.commercial && hasServices && <Card><Ask question="A commercial property needs the full form" answers={[{ label: 'Details', onPick: () => tool.openDetails('services') }]} /></Card>}
       <Prices tool={tool} quick={quick} onAgain={() => setAgain((n) => n + 1)} />
       {status && <p role="status" className="m-0 px-4 text-14 text-ink-secondary">{status}</p>}
       <Problems tool={tool} quick={quick} />

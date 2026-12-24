@@ -1,7 +1,11 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
+import { WavesFace } from '../WavesIcons';
+import AskBarTools from '../admin/AskBarTools';
 import DictationButton from '../tech/DictationButton';
-import { Button, Input, SearchInput } from '../ui';
+import { Button, Input, SearchInput, cn } from '../ui';
 import { SERVICE_GROUPS } from '../../lib/estimateServiceCatalog';
 import { searchServices } from '../../lib/estimateSpeech';
 
@@ -20,8 +24,11 @@ export function PickRow({ name, facts, onPick }) {
   );
 }
 
-// The box: talk, or tap it and pick. `children` is what shows under it while it is in use.
-export function TalkBox({ label, value, onChange, onSay, onEnter, title, startOpen = false, children }) {
+const SPOKEN = { channel: 'search' };
+
+// The Schedule search box, with its microphone inside. `children` is the list under it: always there
+// with `listed`, otherwise only while the box is in use.
+export function TalkBox({ label, value, onChange, onSay, onEnter, title, startOpen = false, listed = false, children }) {
   const [focused, setFocused] = useState(false);
   const [talking, setTalking] = useState(false);
   const input = useRef(null);
@@ -30,23 +37,48 @@ export function TalkBox({ label, value, onChange, onSay, onEnter, title, startOp
   const close = () => { setFocused(false); input.current?.blur(); };
   return (
     <div onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
-      <div data-own-mic className="flex items-center gap-2">
-        <SearchInput
-          ref={input}
-          className="flex-1 [&_input]:!min-h-[48px]"
-          aria-label={label}
-          value={value}
-          onFocus={() => setFocused(true)}
-          onChange={(event) => { setFocused(true); onChange(event.target.value); }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') close();
-            if (event.key === 'Enter' && value.trim()) { event.preventDefault(); onEnter(value.trim()); close(); }
-          }}
-        />
-        <DictationButton size={48} title={title} onActiveChange={setTalking} onAppend={(text) => { onSay(text); close(); }} />
+      <div className={cn('ask-bar !mb-0', (focused || value) && 'ask-bar--active')}>
+        <div className="ask-bar__line">
+          <SearchInput
+            ref={input}
+            className="ask-bar__search"
+            data-own-mic="true"
+            aria-label={label}
+            value={value}
+            onFocus={() => setFocused(true)}
+            onChange={(event) => { setFocused(true); onChange(event.target.value); }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') close();
+              if (event.key === 'Enter' && value.trim()) { event.preventDefault(); onEnter(value.trim()); close(); }
+            }}
+          />
+          {value && (
+            <button type="button" aria-label="Clear search" className="ask-bar__quiet ask-bar__clear u-focus-ring" onClick={() => { onChange(''); input.current?.focus(); }}>
+              <X size={18} aria-hidden />
+            </button>
+          )}
+          <AskBarTools shown>
+            <DictationButton size={38} title={title} dictationContext={SPOKEN} onActiveChange={setTalking} onAppend={(text) => { onSay(text); close(); }} />
+          </AskBarTools>
+        </div>
       </div>
       {/* A press keeps the box focused, so a tap on a row lands before the list closes. */}
-      {(focused || value) && !talking && <div className="mt-3" onMouseDown={(event) => event.preventDefault()}>{children(close)}</div>}
+      {(listed || focused || value) && !talking && <div className="mt-3" onMouseDown={(event) => event.preventDefault()}>{children(close)}</div>}
+    </div>
+  );
+}
+
+// The "About this home" note bar, without photos.
+export function NoteBox({ labelledBy, value, maxLength, title, onChange, onSay }) {
+  const input = useRef(null);
+  useAutoGrowTextarea(input, value, 320);
+  return (
+    <div className={cn('ask-bar !mb-0', value && 'ask-bar--active')}>
+      <div className="ask-bar__line">
+        <WavesFace className="ask-bar__face" />
+        <textarea ref={input} data-own-mic="true" className="ask-bar__input" rows={1} aria-labelledby={labelledBy} maxLength={maxLength} placeholder="Add a note" value={value} onChange={(event) => onChange(event.target.value)} />
+        <AskBarTools shown><DictationButton size={38} title={title} onAppend={onSay} /></AskBarTools>
+      </div>
     </div>
   );
 }
@@ -91,7 +123,7 @@ export function SwipeRow({ name, onRemove, children }) {
     <div className="relative overflow-hidden">
       {shift < 0 && (
         <button type="button" aria-label={`Remove ${name}`} onClick={onRemove} style={{ width: REMOVE_WIDTH }}
-          className="absolute inset-y-0 right-0 border-0 bg-alert-fg text-16 font-medium text-white u-focus-ring">
+          className="absolute inset-y-0 right-0 border-0 bg-[var(--waves-gold)] text-16 font-medium text-[var(--waves-gold-ink)] u-focus-ring">
           Remove
         </button>
       )}
@@ -118,12 +150,11 @@ export function SwipeRow({ name, onRemove, children }) {
 }
 
 // One question with its answers. Prices and Send wait while one is open.
-export function Ask({ title, question, heard, answers = [], children }) {
+export function Ask({ title, question, answers = [], children }) {
   return (
     <div className="p-4" role="group" aria-label={question}>
       {title && <div className="mb-1 text-16 font-medium text-ink-primary">{title}</div>}
       <div className={title ? 'text-16 text-ink-primary' : 'text-16 font-medium text-ink-primary'}>{question}</div>
-      {heard && <div className="mt-1 text-14 text-warn-fg">Heard “{heard}”</div>}
       {children}
       {answers.length > 0 && (
         <div className={`mt-3 grid gap-2 ${answers.length === 1 ? 'grid-cols-1' : answers.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>

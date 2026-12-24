@@ -56,7 +56,8 @@ import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDra
 import EstimateTalkPanel from "../../components/estimates/EstimateTalkPanel";
 import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/estimates/QuotePhoneControls";
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, FileText } from "lucide-react";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import { OfficeOnly, createEstimateTransport } from "../tech/walkupEstimateHelpers";
 import {
@@ -6438,17 +6439,21 @@ function EstimateToolViewV2({
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
       {dialog}
-      <header className="pt-4 pb-3">
-        <div className="mb-2 flex items-center justify-between gap-2"><Button variant="ghost" className="min-h-11" onClick={async () => {
-          if (!dirty || await confirmLeave()) onBack?.();
-        }}>{transport.backLabel}</Button>
-        {sayIt && <Button variant="ghost" className="min-h-11" onClick={() => setDetailsOpen(!detailsOpen)}>{detailsOpen ? "Quick estimate" : "All details"}</Button>}</div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="ui-record-title">{editMode ? "Edit estimate" : "Create estimate"}</h1>
-          <span hidden={!detailsOpen} role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
-        </div>
-        <OfficeOnly hide={isWalkupScope || !detailsOpen}>{form.customerPhone && <Button variant="primary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
-      </header>
+      <AdminCommandHeader
+        title={editMode ? "Edit estimate" : "Create estimate"}
+        icon={FileText}
+        sticky={false}
+        className="!mb-4"
+        action={{ label: "Back", variant: "ghost", onClick: async () => { if (!dirty || await confirmLeave()) onBack?.(); } }}
+        sections={sayIt ? [{ key: "quick", label: "Quick" }, { key: "details", label: "Details" }] : []}
+        activeKey={detailsOpen ? "details" : "quick"}
+        onSectionChange={(key) => setDetailsOpen(key === "details")}
+        ariaLabel="Estimate view"
+      />
+      <div hidden={!detailsOpen} className="mb-3 space-y-3">
+        <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
+        <OfficeOnly hide={isWalkupScope || !detailsOpen}>{form.customerPhone && <Button variant="primary" className="block" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
+      </div>
       {!detailsOpen && <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={() => startNew("Discard this restored quote draft?")} />}
       {!detailsOpen && <EstimateTalkPanel tool={quickTool()} />}
       <div hidden={!detailsOpen}>

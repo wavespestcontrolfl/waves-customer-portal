@@ -119,7 +119,6 @@ function useServiceEdits(tool) {
 }
 
 export default function useQuickEstimate(tool) {
-  const [heard, setHeard] = useState('');
   const [issues, setIssues] = useState([]);
   const edits = useServiceEdits(tool);
   const services = selectedServices(tool.form);
@@ -140,7 +139,6 @@ export default function useQuickEstimate(tool) {
     read.add.forEach(({ key, set }) => edits.add(key, set));
     if (read.discount !== undefined && (read.discount || given)) setDiscount(read.discount);
     setIssues(read.issues.map((issue, i) => ({ ...issue, id: `${Date.now()}-${i}` })));
-    setHeard(String(text).trim());
     return read;
   };
 
@@ -153,7 +151,7 @@ export default function useQuickEstimate(tool) {
   const finish = useFinish(tool);
 
   return {
-    services, offered, heard, hear, issues, question, held, looking, price, finish, given, foreignDiscount, setDiscount,
+    services, offered, hear, issues, question, held, looking, price, finish, given, foreignDiscount, setDiscount,
     settle: (issue) => setIssues((now) => now.filter((row) => row.id !== issue.id)),
     ...edits,
   };
