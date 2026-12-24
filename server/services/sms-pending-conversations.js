@@ -669,7 +669,7 @@ async function waitsFor(pending, options) {
 // The Messages badge counts a needs-a-reply text only while nobody has read it
 // (owner 2026-11-19, "Mark Texts Read" option A): opening the thread or Mark
 // read takes it off the badge. The Unanswered filter and the unworked-comms
-// digest read loadPendingSmsConversations directly and keep every
+// readers call loadPendingSmsConversations directly and keep every
 // needs-a-reply text, read or not. A row with no `messages` twin (legacy-only)
 // cannot be read from the inbox, so it stays.
 async function withoutReadRows(rows) {

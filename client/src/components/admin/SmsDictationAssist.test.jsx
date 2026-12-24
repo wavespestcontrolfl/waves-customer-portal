@@ -55,7 +55,7 @@ afterEach(() => {
   };
 });
 
-function ComposerHarness() {
+function ComposerHarness({ undoBar = true }) {
   const [msgBody, setMsgBody] = useState('Hello world');
   const smsComposerRef = useRef(null);
   const dict = useSmsComposerDictation({
@@ -75,7 +75,7 @@ function ComposerHarness() {
       />
       <button type="button" onClick={dict.dictation.toggle}>Mic</button>
       <SmsTalkBarOverlay dict={dict} hasDraft={Boolean(msgBody.trim())} />
-      <SmsDictationAssist dict={dict} />
+      <SmsDictationAssist dict={dict} undoBar={undoBar} />
     </div>
   );
 }
@@ -154,6 +154,15 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     expect(textarea).toHaveValue('Hello world um see you tomorrow at 7 AM');
   });
 
+  test('a box with the Rewrite star shows no Tidy or Undo after a dictation', async () => {
+    mockDictationState = { ...mockDictationState, tidyAvailable: true };
+    render(<ComposerHarness undoBar={false} />);
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+    lastTranscriptCallback('um see you tomorrow');
+    await waitFor(() => expect(screen.getByLabelText('SMS body').value).toContain('um see you tomorrow'));
+    expect(screen.queryByTestId('dictation-undo-bar')).toBeNull();
+  });
+
   test('clears Undo and Tidy after a programmatic edit (a suggestion) so Tidy cannot fire on stale state', async () => {
     mockDictationState = { ...mockDictationState, tidyAvailable: true };
 
@@ -202,7 +211,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
       return (
         <div>
           <textarea ref={smsComposerRef} aria-label="SMS body" value={msgBody} onChange={(e) => setMsgBody(e.target.value)} />
-          <SmsDictationAssist dict={dict} />
+          <SmsDictationAssist dict={dict} undoBar />
         </div>
       );
     }
@@ -280,7 +289,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
       return (
         <div>
           <textarea ref={smsComposerRef} aria-label="SMS body" value={msgBody} onChange={(e) => { setMsgBody(e.target.value); dict.clearTransient(); }} />
-          <SmsDictationAssist dict={dict} />
+          <SmsDictationAssist dict={dict} undoBar />
         </div>
       );
     }
@@ -428,7 +437,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
             Insert Link
           </button>
           <button type="button" onClick={() => dict.markSubmitted(msgBody.trim())}>Send</button>
-          <SmsDictationAssist dict={dict} />
+          <SmsDictationAssist dict={dict} undoBar />
         </div>
       );
     }
@@ -494,7 +503,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
       <form onSubmit={onSubmit}>
         <SmsMicButton dictation={dict.dictation} listening={false} disabled={false} onClick={vi.fn()} />
         <SmsTalkBarOverlay dict={dict} hasDraft={false} onFinish={vi.fn()} />
-        <SmsDictationAssist dict={dict} />
+        <SmsDictationAssist dict={dict} undoBar />
       </form>,
     );
 

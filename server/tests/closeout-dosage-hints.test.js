@@ -326,14 +326,14 @@ describe('loadCloseoutDosageHints', () => {
   });
 
   describe('the feet around the home (owner 2026-12-24)', () => {
-    const feetFor = async ({ property = {}, outline = null, lookup = null, estimate = null }) => loadCloseoutDosageHints(
+    const feetFor = async ({ property = {}, outline = null, lookup = null, estimate = null, serviceType }) => loadCloseoutDosageHints(
       fakeDb({
         customers: [{ id: 'c1', address_line1: '100 Oak St', city: 'Sarasota', zip: '34231', property_type: 'single_family' }],
         customer_properties: [{ id: 'p1', customer_id: 'c1', active: true, is_primary: true, address_line1: '100 Oak St', city: 'Sarasota', zip: '34231', property_type: 'single_family', latitude: 27.3, longitude: -82.5, ...property }],
         estimates: estimate ? [{ id: 'e1', customer_id: 'c1', status: 'accepted', address: '100 Oak St, Sarasota, FL 34231', estimate_data: { engineInputs: estimate } }] : [],
         customer_turf_profiles: [],
       }),
-      { id: 's1', customer_id: 'c1', property_id: 'p1' },
+      { id: 's1', customer_id: 'c1', property_id: 'p1', service_type: serviceType },
       { profile: null, catalog: [], deps: { getCachedLookup: async () => lookup && { enriched_snapshot: JSON.stringify(lookup), ...lookup }, fetchStarterFootprint: async () => outline } },
     );
     const twoThousand = { homeSqFt: 2000, stories: 1 }; // 5.5 x sqrt(2,000) = 246 ft
@@ -360,6 +360,47 @@ describe('loadCloseoutDosageHints', () => {
       const saved = await feetFor({ property: { property_type: type, linear_ft_perimeter: 90 } });
       expect(saved).toMatchObject({ linearFtPerimeter: 90, linearFtSource: 'property' });
       expect(saved.feetUnknown).toBeUndefined();
+    });
+
+    describe('the county drawing of the walls', () => {
+      // A made-up Manatee home whose drawing is already kept on its lookup row.
+      const drawn = (walls = {}) => ({
+        ...twoThousand, lat: 27.3, lng: -82.5, ai_analysis: {}, enriched_snapshot: { ...twoThousand, propertyType: 'Single Family', aiConfidence: 90 },
+        property_record: {
+          propertyType: 'Single Family',
+          _parcel: { county: 'Manatee', paoParcelId: 'P9', livingAreaSqft: 2000, residentialUnits: 1, situsAddress: '100 OAK ST', situsZip: '34231' },
+          _countyWalls: { parcelId: 'P9', ok: true, wallsFt: 262, aroundCageFt: 318, photoFt: null, ...walls },
+        },
+      });
+      const savedGate = process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL;
+      beforeEach(() => { process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL = 'true'; });
+      afterEach(() => {
+        if (savedGate === undefined) delete process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL;
+        else process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL = savedGate;
+      });
+      const PEST = 'Quarterly Pest Control';
+      const outline = { perimeterFt: 248, areaSqFt: 2900 };
+
+      test('a pest visit uses it ahead of the roof outline, with the way around the pool cage beside it', async () => {
+        const out = await feetFor({ serviceType: PEST, outline, lookup: drawn() });
+        expect(out).toMatchObject({ linearFtPerimeter: 262, linearFtSource: 'county_walls', linearFtWithCage: 318, firstFloorSqft: 2000 });
+        for (const aroundCageFt of [null, 250]) {
+          expect((await feetFor({ serviceType: PEST, outline, lookup: drawn({ aroundCageFt }) })).linearFtWithCage).toBeUndefined();
+        }
+      });
+
+      test('a size on the property or the estimate still comes first', async () => {
+        expect(await feetFor({ serviceType: PEST, property: { linear_ft_perimeter: 200 }, lookup: drawn() })).toMatchObject({ linearFtPerimeter: 200, linearFtSource: 'property' });
+        expect(await feetFor({ serviceType: PEST, estimate: { linearFtPerimeter: 210 }, lookup: drawn() })).toMatchObject({ linearFtPerimeter: 210, linearFtSource: 'estimate' });
+      });
+
+      test.each(['Termite Trenching', 'Rodent Bait Stations', 'Mosquito Control'])('%s keeps the roof outline', async (serviceType) => {
+        expect(await feetFor({ serviceType, outline, lookup: drawn() })).toMatchObject({ linearFtPerimeter: 240, linearFtSource: 'footprint' });
+      });
+
+      test('a drawing that does not check out leaves the roof outline', async () => {
+        expect(await feetFor({ serviceType: PEST, outline, lookup: drawn({ ok: false }) })).toMatchObject({ linearFtPerimeter: 240, linearFtSource: 'footprint' });
+      });
     });
   });
 });

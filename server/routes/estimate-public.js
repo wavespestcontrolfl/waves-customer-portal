@@ -2895,7 +2895,7 @@ const SERVICE_COPY = {
     askChips: [
       "What's monitored?",
       'How often are stations checked?',
-      'Basic vs Premier?',
+      'Who looks after the stations?',
       'What about active termites?',
     ],
     priceWording: {
@@ -27736,7 +27736,14 @@ function frequencyFromRecurringService(recurringService = {}, key, recurringDisc
   };
 }
 
-function sectionFrequenciesForRecurringService(key, recurringService = {}, baseFrequencies = [], recurringDiscount = 0, { preserveSelectableKeys = false } = {}) {
+// Beside pest, a service sold on one schedule (rodent stations, recurring foam, lawn or shrubs with no cadence combos)
+// has the same visits and price on every pest schedule. Listing the pest schedules on its card offers a choice it does
+// not have: the page moves every card that has the picked key, so the pick changed pest and the total.
+const sameOnEverySchedule = (rows) => rows.length > 1 && new Set(rows.map((row) => JSON.stringify([
+  row?.displayPrice, row?.perTreatment, row?.perVisit, row?.monthly, row?.monthlyBase, row?.visitsPerYear, row?.visits, row?.frequency,
+]))).size === 1;
+
+function sectionFrequenciesForRecurringService(key, recurringService = {}, baseFrequencies = [], recurringDiscount = 0, { preserveSelectableKeys = false, besidePest } = {}) {
   // The misting plan has ONE cadence of its own (monthly, 12 applications): never the mirrored pest ladder.
   if (key === 'mosquito_misting') {
     const misting = mistingFrequencyFromRow(recurringService);
@@ -27760,6 +27767,7 @@ function sectionFrequenciesForRecurringService(key, recurringService = {}, baseF
       firstPositiveNumber(row?.displayPrice, row?.perTreatment, row?.perVisit)
       && firstPositiveNumber(row?.visitsPerYear, row?.visits, row?.frequency)
     );
+    const ownSchedule = besidePest && sameOnEverySchedule(baseFrequencies.map((frequency) => treatmentRowForServiceFrequency(frequency, key)));
     const rowFrequencies = baseFrequencies
       .map((frequency) => {
         const row = treatmentRowForServiceFrequency(frequency, key);
@@ -27771,7 +27779,7 @@ function sectionFrequenciesForRecurringService(key, recurringService = {}, baseF
           // pest-keyed ladder onto it: that renders an active
           // Quarterly/Bi-monthly/Monthly selector on a program with exactly
           // one cadence (codex #2911 r2).
-          useBaseFrequencyKey: preserveSelectableKeys && key !== 'termite_bait' && !isFlatMonthlyRow(row),
+          useBaseFrequencyKey: preserveSelectableKeys && !ownSchedule && key !== 'termite_bait' && !isFlatMonthlyRow(row),
         }) : null;
       })
       .filter(Boolean);
@@ -28591,7 +28599,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
           : (ownLadder && ownLadder.length)
             ? ownLadder
             : sectionFrequenciesForRecurringService(key, recurringService, frequencies, recurringDiscount, {
-              preserveSelectableKeys: !hasRecurringPestSection || hasSelectableLadder,
+              preserveSelectableKeys: !hasRecurringPestSection || hasSelectableLadder, besidePest: hasRecurringPestSection,
             });
         if (!sectionFrequencies.length && payload.quoteRequired !== true) return null;
         return buildServiceSection({

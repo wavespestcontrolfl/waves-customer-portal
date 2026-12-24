@@ -1,22 +1,20 @@
-// The date, time and dropdown boxes a person can talk to (VoicePickers.jsx): which ones, what the words name in
-// them, and how a value goes in. DOM and text only, no React.
+// The dropdowns a person can talk to (VoicePickers.jsx): which ones, what the words name in them, and how a value
+// goes in. DOM and text only, no React. Date and time boxes take no mic (owner 2026-12-24).
 import { isBoxOpen } from "./dictationInsert";
 
-const INPUT_KINDS = { date: "date", time: "time", "datetime-local": "datetime" };
 // A shorter dropdown is quicker to tap. One marked data-voice-pick takes the mic at any length.
 export const LONG_DROPDOWN = 6;
-const MIN_WIDTH = { date: 150, time: 130, datetime: 210, choice: 170 };
+const MIN_WIDTH = 170;
 
 // A spoken time for a dropdown that opens a time box ("Custom time…"): `detail.value`; the screen sets `detail.undo`.
 export const SPOKEN_WHEN_EVENT = "waves:spoken-when";
 
-/** 'date' | 'time' | 'datetime' | 'choice' for a box that gets the mic now, else null. */
-export function pickerKind(el) {
-  const kind = el.tagName === "SELECT" ? "choice" : INPUT_KINDS[el.type];
-  if (!kind || el.disabled || el.readOnly || el.multiple || el.matches(":disabled")) return null;
-  if (kind === "choice" && !el.dataset.voicePick && el.options.length < LONG_DROPDOWN) return null;
-  if (el.closest("[data-no-dictation]") || el.getBoundingClientRect().width < MIN_WIDTH[kind]) return null;
-  return isBoxOpen(el) ? kind : null;
+/** True for a dropdown that gets the mic now. */
+export function takesVoicePick(el) {
+  if (el.tagName !== "SELECT" || el.multiple || el.matches(":disabled")) return false;
+  if (!el.dataset.voicePick && el.options.length < LONG_DROPDOWN) return false;
+  if (el.closest("[data-no-dictation]") || el.getBoundingClientRect().width < MIN_WIDTH) return false;
+  return isBoxOpen(el);
 }
 
 const plain = (text) => ` ${String(text || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim()} `;
@@ -40,13 +38,11 @@ export function matchOptions(words, el, { strict = false } = {}) {
   return options.filter((option) => optionNames(option).some((name) => tokens.every((word) => name.includes(` ${word} `))));
 }
 
-/** Sets the box as a tap would, so the screen's own onChange runs. False when the box did not keep the value. */
+/** Sets the dropdown as a tap would, so the screen's own onChange runs. False when it did not keep the value. */
 export function setPickerValue(el, value) {
-  if (!pickerKind(el)) return false;
-  const proto = el.tagName === "SELECT" ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype;
-  Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+  if (!takesVoicePick(el)) return false;
+  Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(el, value);
   if (el.value !== value) return false;
-  if (el.tagName !== "SELECT") el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   return true;
 }

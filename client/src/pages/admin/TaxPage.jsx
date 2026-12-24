@@ -692,6 +692,21 @@ function VehicleUseDialog({ vehicle, onCancel, onSave }) {
   );
 }
 
+// The date shows as today until the form is touched; a picked day is kept.
+const startsToday = (draft, key) => ({ ...draft, [key]: draft[key] ?? etDateString() });
+
+const blankEquipment = () => ({
+  name: "",
+  assetCategory: "equipment",
+  purchaseDate: null,
+  purchaseCost: "",
+  depreciationMethod: "section_179",
+  usefulLifeYears: "7",
+  makeModel: "",
+  businessUsePct: "100",
+  luxuryAutoExempt: false,
+});
+
 export function EquipmentTab() {
   const [vehicle, setVehicle] = useState(null);
   const actionRef = useRef(false);
@@ -701,18 +716,8 @@ export function EquipmentTab() {
   const read = useTaxRead("/admin/tax/equipment", setEquipment, "equipment");
   const reload = read.retry;
   const [showAdd, setShowAdd] = useState(false);
-  const emptyForm = {
-    name: "",
-    assetCategory: "equipment",
-    purchaseDate: "",
-    purchaseCost: "",
-    depreciationMethod: "section_179",
-    usefulLifeYears: "7",
-    makeModel: "",
-    businessUsePct: "100",
-    luxuryAutoExempt: false,
-  };
-  const [form, setForm] = useState(emptyForm);
+  const [draft, setForm] = useState(blankEquipment);
+  const form = startsToday(draft, "purchaseDate");
   // Confirm a vehicle's business use inline (needed before its depreciation
   // computes — a vehicle is unconfirmed until the % is explicitly set).
   const confirmVehicleUse = async (id, pct, exempt) => {
@@ -769,7 +774,7 @@ export function EquipmentTab() {
           }),
         });
         setShowAdd(false);
-        setForm(emptyForm);
+        setForm(blankEquipment());
         const d = await adminFetch("/admin/tax/equipment");
         setEquipment(d.equipment || []);
       } catch (e) {
@@ -1260,20 +1265,23 @@ function useExpenseReads(yearFilter) {
   return { readLoading, readError, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError };
 }
 
+const blankExpense = () => ({
+  categoryId: "",
+  description: "",
+  amount: "",
+  expenseDate: null,
+  vendorName: "",
+  paymentMethod: "card",
+});
+
 export function ExpensesTab() {
   const { ask, dialog, inform } = useAdminDialogs();
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState({
-    categoryId: "",
-    description: "",
-    amount: "",
-    expenseDate: "",
-    vendorName: "",
-    paymentMethod: "card",
-  });
+  const [draft, setForm] = useState(blankExpense);
+  const form = startsToday(draft, "expenseDate");
   const [yearFilter, setYearFilter] = useState(
     String(new Date().getFullYear()),
   );
@@ -1344,14 +1352,7 @@ export function ExpensesTab() {
           }),
         });
         setShowAdd(false);
-        setForm({
-          categoryId: "",
-          description: "",
-          amount: "",
-          expenseDate: "",
-          vendorName: "",
-          paymentMethod: "card",
-        });
+        setForm(blankExpense());
         load();
       } catch (e) {
         setActionError("Failed: " + e.message);

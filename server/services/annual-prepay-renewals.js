@@ -180,8 +180,6 @@ const TERMITE_30_UNDELIVERED_ESCALATION_COLUMN = 'notice_30_undelivered_escalate
 // Codex #4921 r10 P2) — an unbelled conflict is re-filed by the daily sweep.
 const TERMITE_WITNESS_CONFLICT_COLUMN = 'notice_witness_conflict';
 const TERMITE_WITNESS_CONFLICT_BELLED_COLUMN = 'notice_witness_conflict_belled_at';
-const DEFAULT_ALERT_DAYS = 30;
-const LAST_SERVICE_GRACE_DAYS = 14;
 const LAST_SERVICE_TERM_END_LOOKBACK_DAYS = 120;
 const NOTICE_CLAIM_TTL_MS = 15 * 60 * 1000;
 // prepaid_method written when annual-prepay coverage stamps a visit. Stamp
@@ -8962,73 +8960,6 @@ async function createTermForAnnualPrepay({
   return refreshed;
 }
 
-function shouldAlertTerm(term, today, daysAhead = DEFAULT_ALERT_DAYS) {
-  const termEnd = dateOnly(term.term_end);
-  const lastService = dateOnly(term.last_scheduled_service_date);
-  const termEndDays = daysUntil(today, termEnd);
-  const lastServiceDays = lastService ? daysUntil(today, lastService) : null;
-  const termEndTrigger = termEndDays != null && termEndDays >= 0 && termEndDays <= daysAhead;
-  const lastServiceTrigger = lastServiceDays != null
-    && isLastServiceNearTermEnd(term)
-    && lastServiceDays >= -LAST_SERVICE_GRACE_DAYS
-    && lastServiceDays <= daysAhead;
-  return termEndTrigger || lastServiceTrigger;
-}
-
-async function getOpenRenewalAlerts({ daysAhead = DEFAULT_ALERT_DAYS, today = etDateString() } = {}) {
-  if (!(await annualPrepayTableExists())) return [];
-  await activatePaidPendingTerms();
-  const soon = addDaysYmd(today, daysAhead);
-  const candidates = await db('annual_prepay_terms as t')
-    .leftJoin('customers as c', 't.customer_id', 'c.id')
-    .whereIn('t.status', ACTIVE_STATUSES)
-    // Termite plans only (owner 2026-12-23): any other prepaid year is asked about on its last visit
-    // (prepaid-year-ask.js), and the office's year-end bell backs that up.
-    .whereNotNull('t.annual_plan_version')
-    .whereNull('t.renewal_decision')
-    .whereNull('c.deleted_at')
-    .where(function () {
-      this.whereBetween('t.term_end', [today, soon])
-        .orWhereBetween('t.last_scheduled_service_date', [addDaysYmd(today, -LAST_SERVICE_GRACE_DAYS), soon]);
-    })
-    .select(
-      't.*',
-      'c.first_name',
-      'c.last_name',
-      'c.phone',
-      'c.email'
-    )
-    .orderBy('t.term_end', 'asc')
-    .limit(100);
-
-  const alerts = [];
-  for (const candidate of candidates) {
-    const refreshed = await refreshTermSnapshot(candidate.id);
-    const term = { ...candidate, ...(refreshed || {}) };
-    if (!shouldAlertTerm(term, today, daysAhead)) continue;
-    const termEnd = dateOnly(term.term_end);
-    const lastServiceDate = dateOnly(term.last_scheduled_service_date);
-    alerts.push({
-      id: term.id,
-      source: 'annual_prepay',
-      customerId: term.customer_id,
-      customerName: `${candidate.first_name || ''} ${candidate.last_name || ''}`.trim(),
-      phone: candidate.phone,
-      email: candidate.email,
-      planLabel: term.plan_label || 'Annual Prepay',
-      termStart: dateOnly(term.term_start),
-      termEnd,
-      lastScheduledServiceId: term.last_scheduled_service_id,
-      lastScheduledServiceDate: lastServiceDate,
-      daysUntilTermEnd: daysUntil(today, termEnd),
-      daysUntilLastService: lastServiceDate ? daysUntil(today, lastServiceDate) : null,
-      status: term.status,
-      createdAt: term.created_at,
-    });
-  }
-  return alerts;
-}
-
 // Termite-only preflight: one decision for whether a rung may send, and
 // with which copy. The 45-day rung exists ONLY for termite annual-plan terms
 // (checkAndSend's query already restricts it; a direct caller is guarded
@@ -10733,9 +10664,7 @@ async function runTermiteNoticePass(today, termCols, failedPasses = []) {
 // the effective end. Finite cadences (e.g. a quarterly term seeds visits at
 // +0/+3/+6/+9mo while term_end is +12mo) end service before term_end, so a
 // term_end-only match would fire the reminder months after coverage
-// actually lapsed (or skip it). Mirrors the getOpenRenewalAlerts
-// last_scheduled_service_date trigger so the automated sender and the admin
-// alert list agree.
+// actually lapsed (or skip it). 
 //
 // The 30-day rung is owned ENTIRELY by the termite notice-obligation pass
 // for a termite annual-plan term (Codex #4921 r3 — the exact-day-only match
@@ -12341,7 +12270,6 @@ module.exports = {
   computeCardExpiryExemptions,
   clearCardExpiryExemptCache,
   getPaymentPendingCustomerIds,
-  getOpenRenewalAlerts,
   sendCustomerTermNotice,
   checkAndSend,
   hasAnnualPrepayRenewal,
@@ -12511,7 +12439,6 @@ module.exports = {
     TERMITE_30_LATE_NOTICE_COLUMN,
     TERMITE_30_LATE_ESCALATION_COLUMN,
     TERMITE_NOTICE_MISSED_ESCALATION_COLUMN,
-    shouldAlertTerm,
     isLastServiceNearTermEnd,
     invoiceTermStatus,
     wherePrepayInvoiceCollected,
