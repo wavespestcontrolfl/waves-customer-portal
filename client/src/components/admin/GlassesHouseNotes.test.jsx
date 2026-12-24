@@ -73,12 +73,13 @@ describe('notes spoken into the glasses', () => {
     expect(homes['visit-b'].note.body).toBe('Side gate is fixed.\nTwo cats inside.');
   });
 
-  it('are not added twice when the answer to the first save got lost', async () => {
+  it('are not added twice when they are in the note already, and Undo cannot take that line away', async () => {
     queue = [item('1', 'visit-b')]; words = { 1: 'Two cats inside.' };
     homes['visit-b'].note = homeNote('Side gate sticks.\nTwo cats inside.', 2);
-    const [note] = await saveHouseNotes();
+    render(<GlassesHouseNotes available />);
+    expect(await screen.findByText('Saved to the home note: Test Home')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(saves).toEqual([]);
-    expect(note).toMatchObject({ saved: true, undo: { before: 'Side gate sticks.' } });
     expect(queue).toEqual([]);
   });
 

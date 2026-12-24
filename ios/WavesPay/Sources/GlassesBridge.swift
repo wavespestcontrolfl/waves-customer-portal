@@ -537,11 +537,12 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func takeHouseNote(stopId: String, home: String?, gen: Int) async {
-        let stillCounts: @MainActor () -> Bool = { [unowned self] in gen == generation && isSessionAuthorized && !HandoffLock.shared.isActive }
-        guard stillCounts() else { return }
+        let isHis: @MainActor () -> Bool = { [unowned self] in gen == generation && isSessionAuthorized && !HandoffLock.shared.isActive }
+        let stillCounts: @MainActor () -> Bool = { [unowned self] in isHis() && !isMovingForAudio }
+        guard isHis() else { return }
         let heard = await houseNotes.listen(say: { [unowned self] in await sayForNote($0, stillCounts) }, stillCounts: stillCounts)
         switch heard {
-        case nil: return
+        case nil: if isHis() { reportNote(stopId: stopId, failure: HouseNotes.Failure.droveOff.rawValue) }
         case .failure(let failure): reportNote(stopId: stopId, failure: failure.rawValue)
         case .success(let said):
             let words = HouseNotes.noteText(said)
@@ -558,7 +559,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     // Out of the glasses only: the words can hold a gate code.
     private func sayForNote(_ words: String, _ stillCounts: @escaping @MainActor () -> Bool) async -> Bool {
         let sentences = WavesVoice.sentences(words)
-        let said = await sayToGlasses(sentences) { [unowned self] in stillCounts() && !isMovingForAudio }
+        let said = await sayToGlasses(sentences) { stillCounts() }
         return said == sentences.count
     }
 

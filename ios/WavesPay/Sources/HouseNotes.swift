@@ -97,6 +97,7 @@ final class HouseNotes {
         case notAllowed = "Allow the microphone first. Open Waves Admin, tap the glasses, then Allow notes by voice."
         case notListening = "The glasses are not listening. Hold the button and try again."
         case noSound = "The glasses had no sound, so no note was taken."
+        case droveOff = "You drove off, so the note was not kept. Hold the button again at the visit."
         case nothingHeard = "I heard nothing. Hold the button and try again."
         case notSaved = "The note could not be saved on the phone. Open Waves Admin with a signal."
     }

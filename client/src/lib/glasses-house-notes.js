@@ -28,18 +28,14 @@ const put = (stopId, body, note, customerId) => adminFetch(visitNotePath(stopId)
 });
 const changedMeanwhile = (err) => err?.status === 409 && (err.details || {}).code === 'note_changed';
 
-// Resolves to what Undo needs: the note as it is now, and the text without these words.
+// Resolves to what Undo needs: the note as it is now, and the text before these words.
 async function addToHomeNote(stopId, words) {
   for (let attempt = 1; ; attempt += 1) {
     const { note, customerId, editable } = await adminFetch(visitNotePath(stopId));
     if (editable === false) throw Object.assign(new Error('read only'), { status: 403 });
     const before = note?.body || '';
-    const lines = before.split('\n');
-    // An earlier save whose answer got lost: the words are in the note already.
-    if (lines.includes(words)) {
-      lines.splice(lines.lastIndexOf(words), 1);
-      return { note, customerId, before: lines.join('\n') };
-    }
+    // In the note already: an earlier save whose answer got lost, or somebody wrote the same. Nobody knows which, so no Undo.
+    if (before.split('\n').includes(words)) return null;
     const body = underNote(before, words);
     if (body.length > HOME_NOTE_MAX) throw Object.assign(new Error('full'), { full: true });
     try {

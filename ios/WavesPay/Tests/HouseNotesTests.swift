@@ -146,6 +146,16 @@ final class HouseNotesTests: XCTestCase {
         XCTAssertEqual(rig.log.failures, [])
     }
 
+    func testDrivingOffInTheMiddleKeepsNothingAndSaysSoOnTheScreen() async {
+        let rig = rig()
+        rig.voice.onGoAhead = { rig.hearing.lines = [("Half a note", false)]; rig.hearing.talk(); rig.bridge.applySpeed(12) }
+        await hold(rig)
+        XCTAssertEqual(notes(rig), [])
+        XCTAssertEqual(rig.hearing.stops, 1)
+        XCTAssertEqual(rig.voice.said, ["Go ahead."], "Nothing is said while he drives.")
+        XCTAssertEqual(rig.log.failures, [HouseNotes.Failure.droveOff.rawValue])
+    }
+
     func testAlertsAndPhotosWaitForTheNote() async {
         let rig = rig()
         rig.hearing.lines = [("Key is under the mat.", true)]

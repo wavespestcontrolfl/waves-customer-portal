@@ -14,7 +14,7 @@ function NoteRow({ note, busy, onUndo, onClose, onRetry, onDelete }) {
       {(note.reason || note.error) && <p role="alert" className="mt-1 text-alert-fg">{note.error || note.reason}</p>}
       <div className="mt-2 flex justify-end gap-2">
         {note.saved ? <>
-          <Button density="comfortable" variant="ghost" disabled={busy} onClick={onUndo}>Undo</Button>
+          {note.undo && <Button density="comfortable" variant="ghost" disabled={busy} onClick={onUndo}>Undo</Button>}
           <Button density="comfortable" variant="primary" disabled={busy} onClick={onClose}>OK</Button>
         </> : <>
           <Button density="comfortable" variant="ghost" disabled={busy} onClick={onDelete}>Discard</Button>
