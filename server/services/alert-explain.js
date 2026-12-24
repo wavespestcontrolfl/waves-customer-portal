@@ -80,15 +80,18 @@ async function liveCheck(row) {
 async function explainStanding(id, now) {
   const { alerts = [], failures = [] } = await computeDashboardAlerts();
   const alert = alerts.find((a) => String(a.id) === id);
+  const failed = failures.some((f) => String(f.id) === id || (f.alertIds || []).map(String).includes(id));
   if (alert) {
     const item = mapStanding(alert, now);
     return {
       alert: { headline: item.headline, area: item.area, count: item.count, amount: item.amount },
-      still_true: { verdict: 'yes', because: 'This is a live count, read just now. It clears itself at zero.' },
+      // A count that could not be read keeps its last number on the bell; that number is not live.
+      still_true: failed || alert.heldThroughOutage
+        ? { verdict: 'cannot_tell', because: 'The live count could not be read just now, so this is an earlier number.' }
+        : { verdict: 'yes', because: 'This is a live count, read just now. It clears itself at zero.' },
       next_step: { open: item.link, buttons: [] },
     };
   }
-  const failed = failures.some((f) => String(f.id) === id || (f.alertIds || []).map(String).includes(id));
   return {
     alert: { headline: null },
     still_true: failed

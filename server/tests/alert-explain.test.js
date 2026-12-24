@@ -102,6 +102,17 @@ test('a dashboard count is judged by the live count', async () => {
   expect((await explainAlert({ alertId: 'live:broken' })).still_true.verdict).toBe('cannot_tell');
 });
 
+test('a count kept from before a failed read is never called live', async () => {
+  const kept = { id: 'closeout_gaps_today', label: '2 visits are not closed', count: 2, href: '/admin/schedule' };
+  const verdict = async () => (await explainAlert({ alertId: 'live:closeout_gaps_today' })).still_true.verdict;
+  computeDashboardAlerts.mockResolvedValue({ alerts: [{ ...kept, heldThroughOutage: true }], failures: [] });
+  expect(await verdict()).toBe('cannot_tell');
+  computeDashboardAlerts.mockResolvedValue({ alerts: [kept], failures: [{ id: 'closeouts', alertIds: ['closeout_gaps_today'] }] });
+  expect(await verdict()).toBe('cannot_tell');
+  computeDashboardAlerts.mockResolvedValue({ alerts: [kept], failures: [] });
+  expect(await verdict()).toBe('yes');
+});
+
 test('words find the alert by its title or its customer, and no match says so', async () => {
   openAlertRows.mockResolvedValue([row({ id: 'n1', title: 'Truck kit is low' }), row({ who: 'Sam Rivera' })]);
   expect((await explainAlert({ words: 'the Rivera one' })).alert.headline).toBe('Card declined');
