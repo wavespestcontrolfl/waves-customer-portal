@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { checkGlassesCapability, setGlassesActiveStop, subscribeGlassesEvents } from '../native/wavesAdminGlasses';
 import { onStopPhotosChanged, readStopPhotoFile, uploadStopPhotos } from '../lib/glasses-stop-photos';
 
-function onReturnToApp(run) {
+export function onReturnToApp(run) {
   const visible = () => { if (document.visibilityState !== 'hidden') run(); };
   document.addEventListener('visibilitychange', visible);
   window.addEventListener('online', visible);

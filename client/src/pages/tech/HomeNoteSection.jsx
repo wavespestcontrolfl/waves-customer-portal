@@ -16,8 +16,8 @@ import AskBarTools from '../../components/admin/AskBarTools';
 import { WavesFace } from '../../components/WavesIcons';
 import DictationButton from '../../components/tech/DictationButton';
 import HomeNotePhotos, { useHomePhotos } from './HomeNotePhotos';
+import { HOME_NOTE_MAX as MAX, underNote, visitNotePath } from '../../lib/home-note';
 
-const MAX = 1000;
 const MAX_BAR_HEIGHT = 320;
 const TAKES_WORDS = () => true;
 const dictationContextFor = (customerId, serviceId) => ({ ...(customerId && { customerId }), ...(serviceId && { serviceId }) });
@@ -83,7 +83,6 @@ const saveRouteFor = (services, pin) => {
   return sibling ? visitNotePath(sibling.id) : pin.route;
 };
 const livePinOf = (pin, stopKey, blocked) => (pin && pin.stopKey === stopKey && !blocked ? pin : null);
-const visitNotePath = (id) => `/admin/schedule/${id}/home-note`;
 
 function byline(note) {
   const when = note.updatedAt ? formatETDate(note.updatedAt, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
@@ -195,7 +194,6 @@ const confirmedNote = (out) => {
   if (!out || !('note' in out)) throw new Error('Could not confirm the save. Your text is still here; check the note and try again.');
   return out.note || null;
 };
-const underNote = (base, words) => (base && words.trim() ? `${base.trimEnd()}\n${words.trim()}` : base || words);
 const bodyToSave = (pin, draft) => (pin && !pin.editing ? underNote(pin.base, draft) : draft);
 const movedToOtherCustomer = (pin, customerId) => Boolean(pin && customerId && pin.customerId && customerId !== pin.customerId);
 // An open draft keeps its own route when a refreshed brief carries no note (a failed lookup) or another stop member supplies it.

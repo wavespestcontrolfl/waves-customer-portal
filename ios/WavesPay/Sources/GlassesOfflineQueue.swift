@@ -1,6 +1,6 @@
 import Foundation
 
-// Durable on-disk capture queue for photos and silent clips in dead-signal areas.
+// Durable on-disk queue for photos, silent clips and house notes in dead-signal areas.
 struct GlassesQueuedCapture: Codable, Equatable, Sendable {
     let id, kind, contentType, fileName, createdAtISO: String
     let byteCount: Int
@@ -54,7 +54,8 @@ final class GlassesOfflineQueue {
         }
         prepareDirectory()
         let id = UUID().uuidString.lowercased()
-        let fileName = "\(id).\(contentType.lowercased().contains("mp4") ? "mp4" : "jpg")"
+        let type = contentType.lowercased()
+        let fileName = "\(id).\(type.contains("mp4") ? "mp4" : type.contains("text") ? "txt" : "jpg")"
         let fileURL = dirURL.appendingPathComponent(fileName)
         try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         let cleanKind = kind.trimmingCharacters(in: .whitespacesAndNewlines)
