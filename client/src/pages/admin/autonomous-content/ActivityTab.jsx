@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { Button, Field, Select, Textarea, cn, CardBody } from "../../../components/ui";
+import { Button, Field, Select, cn, CardBody } from "../../../components/ui";
 import { useMemo } from "react";
 import {
   codeWords,
@@ -10,7 +11,9 @@ import {
   Tag,
   ACTIVITY_STATUSES,
   isNamedCompetitor,
-  Field as Fact,
+  Facts,
+  ReviewNote,
+  reasonText,
   ExternalAnchor,
   RowCard,
   ListHeader,
@@ -71,12 +74,7 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
             ? "This draft never published: its run stopped before any Astro PR or live post. Dismiss closes it."
             : "This publish was interrupted and may already be on GitHub. Check for an open Astro PR or a live post, close or keep it, then dismiss."}
         </p>
-        <Textarea
-          value={reviewNote}
-          onChange={(e) => setReviewNote(e.target.value)}
-          placeholder="Reviewer note (optional)"
-          rows={3}
-        />
+        <ReviewNote value={reviewNote} onChange={setReviewNote} />
         <DecisionButtons
           actions={[{ decision: "dismiss", label: "Dismiss", quiet: true }]}
           allowed={reviewActions}
@@ -92,12 +90,7 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
     selected.action_type !== "new_supporting_blog" &&
     selected.status === "pending_review" && (
       <div className="flex flex-col gap-3 border-t border-zinc-200 pt-4">
-        <Textarea
-          value={reviewNote}
-          onChange={(e) => setReviewNote(e.target.value)}
-          placeholder="Reviewer note (optional)"
-          rows={3}
-        />
+        <ReviewNote value={reviewNote} onChange={setReviewNote} />
         <DecisionButtons
           actions={[
             { decision: "requeue", label: "Requeue" },
@@ -117,60 +110,48 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
   );
 }
 
+const listed = (codes) => (codes?.length ? codes.join(", ") : "none");
+
+function uniquenessResult(gate) {
+  if (!gate.uniqueness_failures?.length && gate.uniqueness_ok === false) return "failed";
+  return listed(gate.uniqueness_failures);
+}
+
+function scoreResult({ quality_score: score, quality_min_score: minimum }) {
+  if (score == null) return "not scored";
+  return minimum == null ? score : `${score} / ${minimum}`;
+}
+
+function Finding({ finding }) {
+  return (
+    <div className="text-alert-fg">
+      <span className="font-medium">{[finding.severity, finding.code].filter(Boolean).join(" ")}</span>: {finding.message}
+    </div>
+  );
+}
+
 function GateSummary({ selected }) {
   const run = selected.run || {};
-  const gateSummary = run.gate_summary || {};
-  const selectedGate = gateTag(gateSummary, run.quality_gate_result);
-  const hardFailures = gateSummary.hard_failures || [];
-  const softFailures = gateSummary.soft_failures || [];
-  const uniquenessFailures = gateSummary.uniqueness_failures || [];
-  const comparisonFindings = gateSummary.comparison_findings || [];
-  const seoCompletion = run.seo_completion;
+  const gate = run.gate_summary || {};
+  const { tone } = gateTag(gate, run.quality_gate_result);
+  const seo = run.seo_completion;
+  const comparisonFindings = gate.comparison_ok === false ? (gate.comparison_findings || []).slice(0, 4) : [];
   return (
     <Section
-      icon={{ alert: AlertTriangle, green: CheckCircle2 }[selectedGate.tone]}
-      ok={{ alert: false, green: true }[selectedGate.tone]}
+      icon={{ alert: AlertTriangle, green: CheckCircle2 }[tone]}
+      ok={{ alert: false, green: true }[tone]}
       title="Gate summary"
     >
       <div className="grid gap-1 text-14 text-ink-secondary">
-        <div>
-          Score:{" "}
-          <span className="tabular-nums text-ink-primary">
-            {gateSummary.quality_score ?? "—"} / {gateSummary.quality_min_score ?? "—"}
-          </span>
-        </div>
-        <div>Hard: {hardFailures.length ? hardFailures.join(", ") : "none"}</div>
-        <div>Soft: {softFailures.length ? softFailures.join(", ") : "none"}</div>
-        <div>
-          Uniqueness:{" "}
-          {uniquenessFailures.length
-            ? uniquenessFailures.join(", ")
-            : gateSummary.uniqueness_ok === false
-              ? "failed"
-              : "none"}
-        </div>
-        <div>
-          SEO completion:{" "}
-          {seoCompletion?.available
-            ? `P0 ${seoCompletion.p0} / P1 ${seoCompletion.p1} / P2 ${seoCompletion.p2}`
-            : "not run"}
-        </div>
-        <div>Topic targeting: {gateResult(gateSummary.topic_ok)}</div>
-        {(gateSummary.topic_findings || []).map((finding, i) => (
-          <div key={`topic-${i}`} className="text-alert-fg">
-            {finding.code}: {finding.message}
-          </div>
-        ))}
-        <div>Comparison: {gateResult(gateSummary.comparison_ok)}</div>
-        {gateSummary.comparison_ok === false &&
-          comparisonFindings.slice(0, 4).map((finding, i) => (
-            <div key={`${finding.code}-${i}`} className="text-alert-fg">
-              <span className="font-medium">
-                {finding.severity} {finding.code}
-              </span>
-              : {finding.message}
-            </div>
-          ))}
+        <div>Score: <span className="tabular-nums text-ink-primary">{scoreResult(gate)}</span></div>
+        <div>Hard: {listed(gate.hard_failures)}</div>
+        <div>Soft: {listed(gate.soft_failures)}</div>
+        <div>Uniqueness: {uniquenessResult(gate)}</div>
+        <div>SEO completion: {seo?.available ? `P0 ${seo.p0} / P1 ${seo.p1} / P2 ${seo.p2}` : "not run"}</div>
+        <div>Topic targeting: {gateResult(gate.topic_ok)}</div>
+        {(gate.topic_findings || []).map((finding, i) => <Finding key={`topic-${i}`} finding={finding} />)}
+        <div>Comparison: {gateResult(gate.comparison_ok)}</div>
+        {comparisonFindings.map((finding, i) => <Finding key={`${finding.code}-${i}`} finding={finding} />)}
       </div>
     </Section>
   );
@@ -215,7 +196,7 @@ function SeoCompletion({ seoCompletion }) {
               <div key={`${link.reason}-${link.url}`} className="text-14 leading-snug text-ink-secondary">
                 <span className="font-medium text-ink-primary">{link.url}</span>
                 <br />
-                Anchor: {link.anchorText || "—"} · Reason: {link.reason || "—"}
+                {[link.anchorText && `Anchor: ${link.anchorText}`, link.reason && `Reason: ${link.reason}`].filter(Boolean).join(" · ")}
               </div>
             ))}
           </div>
@@ -251,19 +232,14 @@ function ContentDetail({
         </div>
       </div>
 
-      <div className="grid gap-2">
-        <Fact label="Target" value={selected.target_url || "—"} />
-        <Fact label="Keyword" value={selected.target_keyword || "—"} />
-        <Fact label="Reason" value={selected.skip_reason || "—"} />
-        <Fact
-          label="Run"
-          value={
-            view === "content" && run.outcome === "completed_pending_review"
-              ? "Automatic processing"
-              : run.outcome || "—"
-          }
-        />
-      </div>
+      <Facts
+        rows={[
+          ["Target", selected.target_url],
+          ["Keyword", selected.target_keyword],
+          ["Reason", reasonText(selected.skip_reason)],
+          ["Run", view === "content" && run.outcome === "completed_pending_review" ? "Automatic processing" : codeWords(run.outcome)],
+        ]}
+      />
 
       {run.astro_pr_url && <ExternalAnchor href={run.astro_pr_url} label="Open Astro PR" />}
 
@@ -311,6 +287,7 @@ function ContentDetail({
 function ActivityRow({ item, selectedId, openContent }) {
   const gt = gateTag(item.run?.gate_summary, item.run?.quality_gate_result);
   const named = isNamedCompetitor(item);
+  const score = item.final_score ?? item.score;
   const meta = [item.city, item.service, item.bucket].filter(Boolean).join(" · ");
 
   return (
@@ -331,8 +308,8 @@ function ActivityRow({ item, selectedId, openContent }) {
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <Tag>{ACTIVITY_STATUSES[item.status] || item.status}</Tag>
         <Tag>{codeWords(item.action_type)}</Tag>
-        <Tag tone={gt.tone}>{gt.label}</Tag>
-        <span className="text-14 tabular-nums text-ink-secondary">Score {item.final_score ?? item.score ?? "—"}</span>
+        {gt.label && <Tag tone={gt.tone}>{gt.label}</Tag>}
+        {score != null && <span className="text-14 tabular-nums text-ink-secondary">Score {score}</span>}
         <span className="ml-auto text-14 text-ink-secondary">{formatDate(item.updated_at || item.completed_at)}</span>
       </div>
     </RowCard>
@@ -388,7 +365,7 @@ function ActivityList({
       ) : items.length === 0 ? (
         <Empty>
           {data?.unavailable
-            ? "Review queue unavailable — the review tables are missing or the query failed. Check server logs."
+            ? "Review queue unavailable. The review tables are missing or the query failed. Check server logs."
             : "No runs match this filter."}
         </Empty>
       ) : (

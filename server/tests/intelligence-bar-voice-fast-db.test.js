@@ -127,6 +127,31 @@ suite('spoken commands, short path (scripted model)', () => {
     expect(await visitDay(visitId)).toBe(addDays(1));
   }, 30000);
 
+  // Owner 2026-12-24: a typed "yes" acts on what the microphone heard, so it needs a card as well.
+  test('a typed follow-up to a spoken command keeps its card; the same edit typed in a fresh conversation runs direct', async () => {
+    const id = await customer('Cleo', name);
+    await visit(id, addDays(3));
+    const edit = (note) => mockModel
+      .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 'find', name: 'discover_capabilities', input: { query: 'update customer fields' } }], usage: {} })
+      .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 'note', name: 'update_customer', input: { customer_id: id, updates: { notes: note } } }], usage: {} })
+      .mockResolvedValueOnce(longPath('Done.'));
+    const notes = async () => (await db('customers').where({ id }).first('crm_notes')).crm_notes;
+    const typed = `update Cleo ${name} notes`;
+
+    edit('Typed note');
+    expect((await say(typed, { dictation_used: false })).body.pendingActions).toEqual([]);
+    expect(await notes()).toBe('Typed note');
+    await db('customers').where({ id }).update({ crm_notes: null }); // a note over a note always has a card
+
+    mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: `Cleo ${name}`, day: addDays(1), time: '15:00' }));
+    const spoken = (await say(`Move Cleo ${name} to tomorrow at three`)).body;
+    expect(spoken).toMatchObject({ voiceFast: true });
+    edit('Follow-up note');
+    const followUp = (await say(typed, { dictation_used: false, thread_id: spoken.threadId, thread_seq: spoken.threadSeq, conversationHistory: spoken.conversationHistory })).body;
+    expect(followUp.pendingActions.map((card) => card.tool)).toEqual(['update_customer']);
+    expect(await notes()).toBeNull();
+  }, 30000);
+
   // Every fast action, from the words to the bar's own card, and the sentence read back with it.
   describe('each action makes its card', () => {
     let id, product;

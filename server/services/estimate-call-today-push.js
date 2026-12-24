@@ -30,6 +30,7 @@ const logger = require('./logger');
 const { takeSendClaim, releaseSendClaim } = require('./sms-send-claims');
 const { etDateString } = require('../utils/datetime-et');
 const { isCallTodayEstimate } = require('../../shared/estimate-call-today.cjs');
+const { findBookedSinceSentIds } = require('./accepted-unscheduled-estimates');
 const { undeliveredSelfServeSql } = require('./self-serve-estimates');
 const {
   ESTIMATE_LIST_LIMIT, estimateListQuery, clickStatsByEstimateId, lastCalledAtByEstimateId, lastCallOutcomeByEstimateId,
@@ -40,11 +41,11 @@ const CLAIM_PREFIX = 'estimate_call_today:';
 // The dispatcher's `pushFailed` markers for a throw before any push reached a provider: its recipient lookup, or the
 // push block before the first device send (the subscription lookup). 'push_dispatch' may have reached a phone.
 const PRE_HANDOFF_FAILURES = new Set(['recipient_lookup', 'before_handoff']);
-// The columns the count reads: callTodayFields, lastCalledAtByEstimateId (id, status, customer_phone) and the filter in
+// The columns the count reads: callTodayFields, lastCalledAtByEstimateId (id, status, customer_phone), findBookedSinceSentIds (customer_id) and the filter in
 // candidateRows. The rows and their order stay the list route's; estimate_data is not loaded for 2,000 rows: the
 // undelivered self-serve flag is the list route's rule as SQL (undeliveredSelfServeSql).
 const CALL_TODAY_COLUMNS = Object.freeze([
-  'estimates.id', 'estimates.status', 'estimates.customer_phone', 'estimates.archived_at',
+  'estimates.id', 'estimates.status', 'estimates.customer_id', 'estimates.customer_phone', 'estimates.archived_at',
   'estimates.sent_at', 'estimates.viewed_at', 'estimates.last_viewed_at', 'estimates.last_follow_up_at',
 ]);
 
@@ -68,15 +69,16 @@ async function lastClickedAtById(ids) {
 }
 
 // How many estimates are on the Call today list right now. Throws when a read fails: a count that missed the
-// "somebody already called" or "somebody logged an outcome" read would be too high, so the caller sends nothing.
+// "somebody already called", "somebody logged an outcome" or "they booked" read would be too high, so the caller sends nothing.
 async function countCallToday(nowMs) {
   const rows = await candidateRows();
   if (!rows.length) return 0;
   const ids = rows.map((r) => r.id);
-  const [clicked, called, outcomes, deciding] = await Promise.all([
+  const [clicked, called, outcomes, booked, deciding] = await Promise.all([
     lastClickedAtById(ids),
     lastCalledAtByEstimateId(db, rows, nowMs),
     lastCallOutcomeByEstimateId(db, ids),
+    findBookedSinceSentIds(db, rows),
     // A reason only ADDS a row early (it lifts the 2h wait). A failed read can make the count too low, never too
     // high, so it costs the field and the banner still goes out, as on the list route.
     stillDecidingByEstimateId(db, ids).catch((err) => {
@@ -84,7 +86,7 @@ async function countCallToday(nowMs) {
       return new Map();
     }),
   ]);
-  return rows.filter((row) => isCallTodayEstimate(
+  return rows.filter((row) => !booked.has(row.id) && isCallTodayEstimate(
     callTodayFields(row, {
       lastClickedAt: clicked.get(row.id),
       lastCalledAt: called.get(row.id),

@@ -3857,13 +3857,14 @@ async function answerSpokenCommand({ req, res, context, activeTask, taskContext,
   await VoiceFast.record(result, { outcome, startedAt });
   if (!reply) return false;
   const saved = await require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,
-    userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), assistantText: appendTaintMarker(reply.response, true, PII_TAINT_MARKER) });
+    userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), // The v2 marker keeps a typed "yes" to a spoken command on a card too (owner-direct.js, DICTATED WORDS).
+    assistantText: appendTaintMarker(appendTaintMarker(reply.response, true, PII_TAINT_MARKER), true, UNTRUSTED_READ_V2_MARKER) });
   res.json(saved);
   return true;
 }
 
 // How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
-// and still cards every write after pasted text (owner-direct.js, PASTED TEXT).
+// and still cards every write after pasted or dictated words (owner-direct.js, PASTED TEXT, DICTATED WORDS).
 function wordSource(body) {
   return { ...(body.dictation_used === true ? { dictation_used: true } : {}), ...(body.pasted_text === true ? { pasted_text: true } : {}) };
 }
@@ -4131,8 +4132,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       fullAccess: actionScope.fullAccess, conversationHistory, prompt,
     });
     OwnerDirect.noteSameNameContext(requestTaint, taskContext);
-    // Text pasted or dropped into the message: every write shows its card (owner-direct.js, PASTED TEXT).
-    if (req.body.pasted_text === true) OwnerDirect.notePastedText(requestTaint);
+    // Pasted or dictated words: every write shows its card (owner-direct.js, PASTED TEXT, DICTATED WORDS).
+    OwnerDirect.noteWordSource(requestTaint, req.body);
     // Tool additions (tool-additions.js): a found tool is offered by a
     // system message before the next round, so `tools` (rendered first, the
     // start of the cached prefix and of every thinking block's checked prefix)

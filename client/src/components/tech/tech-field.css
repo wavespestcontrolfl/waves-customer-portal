@@ -611,7 +611,7 @@ html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
 .tf-ask-sent { margin: 0; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
 /* Send stays above the bottom 140px of an upright phone, which Safari's toolbar and the tab bar cover (12px are under the drawer). */
 @media (max-width: 767px) and (orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }
-.tf-drawer-body > [aria-label="Office answered"] > .tf-button { margin-top: 12px; }
+.tf-drawer-body > [aria-label="From the office"] > .tf-button { margin-top: 12px; }
 .tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The score, and the alerts, each as one line that opens them. */
