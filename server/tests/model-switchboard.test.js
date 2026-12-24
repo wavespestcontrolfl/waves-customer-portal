@@ -36,7 +36,6 @@ describe('model-switchboard', () => {
     const tiers = selectAnthropicTiers(defaultExports);
     expect(tiers).toContain('FLAGSHIP');
     expect(tiers).toContain('SMS_SONNET');
-    expect(tiers).toContain('ALERT_CLEAR');
     expect(tiers).toContain('EMAIL_CLASSIFY');
     for (const k of tiers) expect({ k, v: defaultExports[k] }).toEqual({ k, v: expect.stringMatching(/^claude-/) });
     // Key-based exclusion keeps catching a misconfigured Anthropic tier.
@@ -354,27 +353,6 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('research miner: CALL_RESEARCH_MODEL moves the primary only, never the fallback', () => {
-    const prevM = process.env.CALL_RESEARCH_MODEL;
-    const prevP = process.env.CALL_RESEARCH_PROVIDER;
-    try {
-      process.env.CALL_RESEARCH_MODEL = 'gpt-9.9-test';
-      delete process.env.CALL_RESEARCH_PROVIDER;
-      jest.resetModules();
-      const lane = require('../services/model-switchboard').getSwitchboard().lanes.find((l) => l.id === 'call_research');
-      expect(lane.primary.model).toBe('gpt-9.9-test');
-      expect(lane.fallback.model).toBe(MODELS.CALL_RESEARCH_ANTHROPIC);
-      process.env.CALL_RESEARCH_PROVIDER = 'anthropic';
-      jest.resetModules();
-      const lane2 = require('../services/model-switchboard').getSwitchboard().lanes.find((l) => l.id === 'call_research');
-      expect(lane2.primary.model).toBe('gpt-9.9-test'); // override applies to whichever primary
-      expect(lane2.fallback.model).toBe('gpt-5.6-sol'); // DEFAULT_MODEL_FOR.openai, untouched by the override
-    } finally {
-      if (prevM === undefined) delete process.env.CALL_RESEARCH_MODEL; else process.env.CALL_RESEARCH_MODEL = prevM;
-      if (prevP === undefined) delete process.env.CALL_RESEARCH_PROVIDER; else process.env.CALL_RESEARCH_PROVIDER = prevP;
-    }
-  });
-
   it('the blog image lane resolves BLOG_IMAGE_PROVIDER as a chain: first valid slug, real no-env default (Images 2.5) when none is valid', () => {
     const { DEFAULT_CHAIN, parseChain, MODEL_MAP } = require('../services/content/image-generator')._internals;
     // The literal is computed through the same parse helpers the env-override
@@ -553,9 +531,8 @@ describe('model-switchboard', () => {
     // llm/call.js, and the content agents take the model only at registration.
     // SMS_OPERATIONAL_ACTIONS: its default (Sonnet 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
-    // ALERT_CLEAR: its default (Sonnet 5.5) is a requires:'deep' model; its one direct site floors max_tokens and reads the first text block.
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'ALERT_CLEAR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'VISION', 'WORKHORSE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'VISION', 'WORKHORSE']);
     for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
       const sel = selectors.find((s) => s.key === tierKey);
       expect(sel.accepts.catalogOnly).toBe(true);
@@ -577,7 +554,6 @@ describe('model-switchboard', () => {
       ['csr_coach', 'OPENAI_CSR_COACH', 'FLAGSHIP'],
       ['sms_verifier', 'OPENAI_SMS_VERIFIER', 'DEEP'],
       ['intent_composer', 'OPENAI_INTENT_COMPOSER', 'DEEP'],
-      ['alert_clear_agent', 'OPENAI_ALERT_CLEAR', 'ALERT_CLEAR'],
       ['lead_synopsis', 'OPENAI_LEAD_SYNOPSIS', 'ROUTINE'],
     ]) {
       const lane = lanes.find((l) => l.id === id);
@@ -870,7 +846,7 @@ describe('voice_relay — picker vs runtime allowlist, and blast-radius attribut
         'pest_id', 'lawn_assess', 'tree_shrub', 'treatment_zone', 'turf_ocr',
         'satellite', 'property_trio', 'property_v2_vision', 'lawn_diag_vision',
         'address_recovery', 'call_extraction_v1', 'transcription',
-        'contact_dictation', 'photo_scoring', 'ts_watch_signals', 'call_sound_check', 'call_research', 'call_extraction',
+        'contact_dictation', 'photo_scoring', 'ts_watch_signals', 'call_sound_check', 'call_extraction',
       ]) {
         expect(byId[id].inbound).toBe(true);
         expect(byId[id].geminiFoldsSystem).toBe(true);

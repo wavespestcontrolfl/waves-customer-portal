@@ -10,7 +10,7 @@ import AdsNegativeKeywordsCard from "../../components/admin/AdsNegativeKeywordsC
 import AdsRouteFillTab from "../../components/admin/AdsRouteFillTab";
 import { SourceLabel } from "../../components/admin/brandMarks";
 import { BarList, CHART_SUCCESS, CHART_WARN, ChartFigures } from "../../components/dashboard/chartPrimitives";
-import { ActionFeedback, Button, Card as UiCard, cn, UiSurface } from "../../components/ui";
+import { ActionFeedback, Button, Card as UiCard, UiSurface } from "../../components/ui";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 
@@ -56,7 +56,7 @@ function fmtInt(n) {
 }
 function secondsLabel(value) {
   const seconds = Number(value || 0);
-  if (!seconds) return "—";
+  if (!seconds) return "--";
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return minutes > 0 ? `${minutes}m ${remainder}s` : `${remainder}s`;
@@ -70,10 +70,6 @@ const TABS = [
 ];
 const TAB_ALIASES = { overview: "ppc-dashboard", capacity: "route-fill" };
 const DIRECT_SUBVIEWS = new Set(["call-bridge"]);
-const UI_TABS = TABS.map((item) => ({
-  ...item,
-  className: "!h-11 !min-h-11 !text-14 !normal-case !tracking-normal",
-}));
 
 function roasToneClass(roas) {
   if (roas >= 4) return "text-green-700";
@@ -90,7 +86,7 @@ function bridgeStatusLabel(status) {
   return labels[status] || "Unknown";
 }
 function bridgeDisplayStatus(match) {
-  if (match?.status === "already_bridged" && match.callLog?.googleAdsLeadMatched === false) return "Needs Lead";
+  if (match?.status === "already_bridged" && match.callLog?.googleAdsLeadMatched === false) return "Needs lead";
   return bridgeStatusLabel(match?.status);
 }
 function bridgeDisplayToneClass(match) {
@@ -98,28 +94,16 @@ function bridgeDisplayToneClass(match) {
   return bridgeStatusToneClass(match?.status);
 }
 function bridgeRecentHeading(data, targetNumber) {
-  return data?.targetNumbers?.length > 1 || !targetNumber ? "Recent Bridge-Line Calls" : `Recent ${targetNumber} Calls`;
+  return data?.targetNumbers?.length > 1 || !targetNumber ? "Recent bridge-line calls" : `Recent ${targetNumber} calls`;
 }
 
 function PeriodToggle({ value, onChange, options, disabled = false }) {
   return (
-    <div role="group" aria-label="Time window" className="grid w-full grid-cols-3 gap-2 md:w-auto">
+    <div role="group" aria-label="Time window" className="flex flex-wrap gap-2">
       {options.map(([key, label]) => (
-        <button
-          key={key}
-          type="button"
-          onClick={() => onChange(key)}
-          aria-pressed={value === key}
-          disabled={disabled}
-          className={cn(
-            "inline-flex h-11 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border-hairline px-4 text-14 font-medium transition-colors u-focus-ring disabled:cursor-not-allowed disabled:opacity-50",
-            value === key
-              ? "bg-[var(--waves-ice)] text-[var(--waves-ocean)] border-[var(--waves-ice-border)] font-semibold"
-              : "bg-surface-card text-ink-secondary border-zinc-200 hover:bg-surface-hover",
-          )}
-        >
+        <Button key={key} density="comfortable" aria-pressed={value === key} disabled={disabled} onClick={() => onChange(key)} className="px-3">
           {label}
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -129,7 +113,7 @@ function KpiCard({ label, value, sub, toneClass = "text-ink-primary" }) {
   return (
     <UiCard className="p-4 flex flex-col gap-1">
       <div className="text-ui-body text-ink-secondary font-medium">{label}</div>
-      <div className={`text-[24px] font-medium u-nums ${toneClass}`}>{value}</div>
+      <div className={`text-22 font-medium u-nums ${toneClass}`}>{value}</div>
       {sub && <div className={`text-ui-body ${sub.toneClass || "text-ink-secondary"}`}>{sub.text}</div>}
     </UiCard>
   );
@@ -146,14 +130,14 @@ function LoadError({ message, onRetry }) {
 // =========================================================================
 // CALL BRIDGE SUB-VIEW (reachable from Dashboard row & ?tab=call-bridge)
 // =========================================================================
-const BRIDGE_PERIODS = [["7d", "7d"], ["30d", "30d"], ["90d", "90d"]];
+const BRIDGE_PERIODS = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"]];
 
 function bridgeApplyLabel({ applying, readyCount, leadRetryCount }) {
   if (applying) return "Applying...";
-  if (readyCount > 0 && leadRetryCount > 0) return "Apply ready + retry leads";
-  if (leadRetryCount > 0) return "Retry lead attribution";
-  if (readyCount > 0) return "Apply ready matches";
-  return "Record clean rescan";
+  if (readyCount > 0 && leadRetryCount > 0) return "Apply + retry";
+  if (leadRetryCount > 0) return "Retry leads";
+  if (readyCount > 0) return "Apply matches";
+  return "Record rescan";
 }
 
 // The period and Preview lock while a read or a write runs: an answer for the
@@ -168,8 +152,8 @@ function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, 
         </div>
         {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <PeriodToggle value={period} onChange={setPeriod} options={BRIDGE_PERIODS} disabled={busy} />
+      <PeriodToggle value={period} onChange={setPeriod} options={BRIDGE_PERIODS} disabled={busy} />
+      <div className="grid grid-cols-2 gap-2 md:flex">
         <Button variant="ghost" onClick={onLoad} disabled={busy}>Preview</Button>
         <Button onClick={onApply} disabled={!canApply}>{applyLabel}</Button>
       </div>
@@ -190,10 +174,10 @@ function CallBridgeMatchRow({ match }) {
         </span>
       </div>
       <div className="text-ink-secondary u-nums">
-        {secondsLabel(gc.durationSeconds)} · area {gc.callerAreaCode || "—"}
+        {secondsLabel(gc.durationSeconds)} · area {gc.callerAreaCode || "--"}
       </div>
       <div className="text-ink-primary">
-        {gc.campaignName || "—"}
+        {gc.campaignName || "--"}
         {gc.adGroupName ? <span className="text-ink-secondary"> · {gc.adGroupName}</span> : null}
       </div>
       <div className="text-ink-secondary">
@@ -206,7 +190,7 @@ function CallBridgeMatchRow({ match }) {
 function CallBridgeQueueCard({ matches }) {
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">Bridge Queue</h2>
+      <h2 className="m-0 text-18 font-medium text-ink-primary">Bridge queue</h2>
       {matches.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">No Google Ads call rows returned for this period.</div>
       ) : (
@@ -223,14 +207,14 @@ function CallBridgeQueueCard({ matches }) {
 function CallBridgeKpis({ summary, leadRetryCount }) {
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <KpiCard label="Google Calls" value={fmtInt(summary.googleCalls)} />
-      <KpiCard label="Ready Matches" value={fmtInt(summary.ready)} toneClass="text-green-700" />
+      <KpiCard label="Google calls" value={fmtInt(summary.googleCalls)} />
+      <KpiCard label="Ready matches" value={fmtInt(summary.ready)} toneClass="text-green-700" />
       <KpiCard
-        label="Already Bridged"
+        label="Already bridged"
         value={fmtInt(summary.alreadyBridged)}
-        sub={leadRetryCount > 0 ? { text: `${fmtInt(leadRetryCount)} lead retries`, toneClass: "text-amber-700" } : null}
+        sub={leadRetryCount > 0 ? { text: `${fmtInt(leadRetryCount)} lead ${leadRetryCount === 1 ? "retry" : "retries"}`, toneClass: "text-amber-700" } : null}
       />
-      <KpiCard label="Bridge-Line CRM Calls" value={fmtInt(summary.crmMainLineCalls)} />
+      <KpiCard label="Bridge-line CRM calls" value={fmtInt(summary.crmMainLineCalls)} />
     </div>
   );
 }
@@ -248,7 +232,7 @@ function CallBridgeRecentCallsCard({ data, targetNumber }) {
             <li key={call.id} className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-wrap items-baseline justify-between gap-2 text-ui-body">
               <div>
                 <div className="font-medium text-ink-primary">{call.fromPhone || "Unknown"}</div>
-                <div className="text-ink-secondary">{call.customerName || "—"}</div>
+                <div className="text-ink-secondary">{call.customerName || "--"}</div>
               </div>
               <div className="text-right u-nums">
                 <div className="text-ink-primary">{secondsLabel(call.durationSeconds)}</div>
@@ -379,19 +363,13 @@ function CallBridgeTab({ onBack }) {
 // =========================================================================
 // SERVICE LINES TAB
 // =========================================================================
-const SERVICE_PERIODS = [["7d", "7 Days"], ["30d", "30 Days"], ["90d", "90 Days"]];
+const SERVICE_PERIODS = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"]];
 const BUCKET_LABELS = {
   recurring: "Recurring programs",
   one_time_entry: "One-time entry",
   high_ticket_specialty: "High-ticket specialty",
   lawn_seasonal: "Lawn seasonal",
 };
-
-function verdictBorderClass(roas) {
-  if (roas >= 3) return "border-l-4 border-green-700";
-  if (roas >= 1.5) return "border-l-4 border-amber-700";
-  return "border-l-4 border-alert-fg";
-}
 
 function ServiceBucketCard({ bucket }) {
   const b = bucket;
@@ -400,7 +378,7 @@ function ServiceBucketCard({ bucket }) {
   const verdict = b.bucket === "recurring" && b.ltvToCAC == null ? "" : b.verdict;
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">{BUCKET_LABELS[b.bucket] || b.bucket.toUpperCase()}</h2>
+      <h2 className="m-0 text-18 font-medium text-ink-primary">{BUCKET_LABELS[b.bucket] || b.bucket.replace(/_/g, " ")}</h2>
       <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
         <div>
           <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Leads to finished jobs</h3>
@@ -428,9 +406,7 @@ function ServiceBucketCard({ bucket }) {
           : ["Proj LTV 12mo", fmt(b.projectedLTV12mo)],
       ]} />
       {verdict && (
-        <div className={`waves-surface-tile p-3 text-ui-body text-ink-primary ${verdictBorderClass(b.roas)}`}>
-          {verdict}
-        </div>
+        <div className="waves-surface-tile p-3 text-ui-body text-ink-primary">{verdict}</div>
       )}
       {b.services?.length > 0 && (
         <div className="text-ui-body text-ink-secondary">Services: {b.services.join(", ")}</div>
@@ -442,7 +418,7 @@ function ServiceBucketCard({ bucket }) {
 function SpecificServiceListCard({ services }) {
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">Per-Service Breakdown</h2>
+      <h2 className="m-0 text-18 font-medium text-ink-primary">By service</h2>
       {services.length === 0 ? (
         <div className="text-ui-body text-ink-secondary">No service breakdown rows yet.</div>
       ) : (
@@ -457,20 +433,16 @@ function SpecificServiceListCard({ services }) {
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                 <div><div className="text-ink-secondary">Spend</div><div className="font-medium text-ink-primary">{fmt(s.adSpend)}</div></div>
-                <div><div className="text-ink-secondary">CPA</div><div className="font-medium text-ink-primary">{s.cpa ? fmtDec(s.cpa) : "—"}</div></div>
-                <div><div className="text-ink-secondary">Ticket</div><div className="font-medium text-ink-primary">{s.avgTicket ? fmt(s.avgTicket) : "—"}</div></div>
-                <div><div className="text-ink-secondary">ROAS</div><div className={`font-medium ${roasToneClass(s.roas)}`}>{s.roas ? `${s.roas}x` : "—"}</div></div>
-                <div><div className="text-ink-secondary">LTV ROAS</div><div className={s.ltvROAS ? "font-medium text-ink-primary" : "text-ink-secondary"}>{s.ltvROAS ? `${s.ltvROAS}x` : "—"}</div></div>
-                <div><div className="text-ink-secondary">Margin</div><div className="font-medium text-ink-primary">{s.margin != null ? `${s.margin}%` : "—"}</div></div>
+                <div><div className="text-ink-secondary">CPA</div><div className="font-medium text-ink-primary">{s.cpa ? fmtDec(s.cpa) : "--"}</div></div>
+                <div><div className="text-ink-secondary">Ticket</div><div className="font-medium text-ink-primary">{s.avgTicket ? fmt(s.avgTicket) : "--"}</div></div>
+                <div><div className="text-ink-secondary">ROAS</div><div className={`font-medium ${roasToneClass(s.roas)}`}>{s.roas ? `${s.roas}x` : "--"}</div></div>
+                <div><div className="text-ink-secondary">Projected LTV ROAS</div><div className={s.ltvROAS ? "font-medium text-ink-primary" : "text-ink-secondary"}>{s.ltvROAS ? `${s.ltvROAS}x` : "--"}</div></div>
+                <div><div className="text-ink-secondary">Margin</div><div className="font-medium text-ink-primary">{s.margin != null ? `${s.margin}%` : "--"}</div></div>
               </div>
             </li>
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap gap-4 border-t border-zinc-200 pt-3 text-ui-body text-ink-secondary">
-        <span>ROAS = immediate return</span>
-        <span className="text-ink-primary">LTV ROAS = 12-month projected return (recurring services)</span>
-      </div>
     </UiCard>
   );
 }
@@ -504,16 +476,9 @@ function ServiceLinesTab() {
     };
   }, [period, reloadKey]);
 
-  const periodBar = (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="text-ui-body text-ink-secondary">Service Line Performance</div>
-      <PeriodToggle value={period} onChange={setPeriod} options={SERVICE_PERIODS} />
-    </div>
-  );
-
   return (
     <div className="flex flex-col gap-5 pb-8">
-      {periodBar}
+      <PeriodToggle value={period} onChange={setPeriod} options={SERVICE_PERIODS} />
       {loading ? (
         <div className="text-ink-secondary py-10 text-center text-ui-body">Loading service-line data...</div>
       ) : error ? (
@@ -521,7 +486,7 @@ function ServiceLinesTab() {
       ) : !data || data.totalLeads === 0 ? (
         <UiCard className="text-center p-8">
           <div className="text-ink-secondary text-ui-body">
-            No leads in this period. Leads will appear here as they come in through your ad campaigns.
+            No leads in this period.
           </div>
         </UiCard>
       ) : (
@@ -552,11 +517,6 @@ function advisorGradeBoxClass(g) {
   if (g.startsWith("C")) return "waves-tint-warn border-2 border-amber-700 text-amber-700";
   return "waves-tint-alert border-2 border-alert-fg text-alert-fg";
 }
-const ADVISOR_PRIORITY_BORDER = {
-  high: "border-l-4 border-alert-fg",
-  medium: "border-l-4 border-amber-700",
-  low: "border-l-4 border-zinc-300",
-};
 
 function loadAdvisorReport(setReport, setLoadError) {
   return adminFetch("/admin/ads/advisor")
@@ -628,7 +588,7 @@ async function requestAdvisorApply(rec) {
     }
     return { status: "applied", at: new Date().toLocaleTimeString() };
   } catch {
-    return { status: "error", message: "Network error — not applied." };
+    return { status: "error", message: "Network error. Not applied." };
   }
 }
 function useAdvisorActions({ setReport, setLoadError, reloadHistory }, ask) {
@@ -688,7 +648,7 @@ function AdvisorHeader({ report, generating, onGenerate }) {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="text-ui-body text-ink-secondary">
         <div className="text-ink-primary">
-          AI Campaign Advisor{report?.date ? ` · Last run ${formatAdvisorDate(report.date, "long")}` : ""}
+          AI campaign advisor{report?.date ? ` · Last run ${formatAdvisorDate(report.date, "long")}` : ""}
         </div>
         <div>Runs only when you press the button.</div>
       </div>
@@ -713,7 +673,7 @@ function AdvisorNotices({ generating, generateError, readError, onRetry }) {
     <>
       {generating && (
         <div role="status" className="text-ui-body text-ink-secondary">
-          The advisor is analyzing the account. This can take a few minutes -- keep this page open.
+          The advisor is analyzing the account. This can take a few minutes. Keep this page open.
         </div>
       )}
       {generateError && <AdvisorAlert message={generateError} />}
@@ -722,26 +682,15 @@ function AdvisorNotices({ generating, generateError, readError, onRetry }) {
   );
 }
 
-function AdvisorNoReports() {
-  return (
-    <UiCard className="text-center p-8 flex flex-col gap-2">
-      <div className="text-18 font-medium text-ink-primary">No Reports Yet</div>
-      <div className="text-ui-body text-ink-secondary">
-        Press &quot;Regenerate&quot; to run the AI advisor.
-      </div>
-    </UiCard>
-  );
-}
-
 function AdvisorGradeCard({ data }) {
   return (
     <UiCard className="p-4">
       <div className="flex items-start gap-4">
-        <div className={`h-16 w-16 shrink-0 rounded-md flex items-center justify-center text-[22px] font-bold ${advisorGradeBoxClass(data.grade)}`}>
+        <div className={`h-16 w-16 shrink-0 rounded-md flex items-center justify-center text-22 font-bold ${advisorGradeBoxClass(data.grade)}`}>
           {data.grade || "?"}
         </div>
         <div className="flex-1 min-w-0 flex flex-col gap-1">
-          <div className="text-ui-body font-medium text-ink-primary">Overall Grade</div>
+          <div className="text-ui-body font-medium text-ink-primary">Overall grade</div>
           <div className="text-ui-body text-ink-primary">{data.overall_assessment}</div>
           {data.model && (
             <div data-qa="advisor-model" className="text-ui-body text-ink-secondary">
@@ -764,13 +713,13 @@ function AdvisorEmptyState({ flagged, unanalysed }) {
       <div className="text-ui-body font-medium text-ink-primary">
         {unanalysed ? "No analysis today" : "No recommendations today"}
       </div>
-      <div className="text-ui-body text-ink-secondary">
-        {unanalysed
-          ? "The advisor did not analyse the campaigns, so there is no advice here. Regenerate once it is available."
-          : flagged
-            ? "No campaign changes recommended — see the flagged items below."
-            : "No recommendations today — nothing worth changing."}
-      </div>
+      {(unanalysed || flagged) && (
+        <div className="text-ui-body text-ink-secondary">
+          {unanalysed
+            ? "The advisor did not analyse the campaigns, so there is no advice here. Regenerate once it is available."
+            : "See the flagged items below."}
+        </div>
+      )}
     </UiCard>
   );
 }
@@ -805,9 +754,9 @@ function RecommendationAction({ rec, state, generating, onApply }) {
   );
 }
 
-function RecommendationRow({ rec, priority, state, generating, onApply }) {
+function RecommendationRow({ rec, state, generating, onApply }) {
   return (
-    <div className={`waves-surface-tile p-4 flex flex-col gap-2 ${ADVISOR_PRIORITY_BORDER[priority] || ADVISOR_PRIORITY_BORDER.low}`}>
+    <div className="waves-surface-tile p-4 flex flex-col gap-2">
       <div className="text-ui-body font-medium text-ink-primary">
         {rec.campaign ? <span>{rec.campaign}: </span> : null}
         {rec.action}
@@ -819,17 +768,17 @@ function RecommendationRow({ rec, priority, state, generating, onApply }) {
   );
 }
 
+const PRIORITY_TITLE = { high: "High priority", medium: "Medium priority", low: "Low priority" };
 function RecommendationGroup({ priority, recs, applied, generating, onApply }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="text-ui-body text-ink-primary font-medium capitalize">{priority} Priority</div>
+      <div className="text-ui-body text-ink-primary font-medium">{PRIORITY_TITLE[priority]}</div>
       {recs.map((rec, idx) => {
         const globalIdx = `${priority}-${idx}-${rec.campaign || ""}-${rec.apply_action || ""}`;
         return (
           <RecommendationRow
             key={idx}
             rec={rec}
-            priority={priority}
             state={applied[globalIdx]}
             generating={generating}
             onApply={() => onApply(rec, globalIdx)}
@@ -868,7 +817,7 @@ function RecommendationList({ recommendations, flagged, unanalysed, applied, gen
 function WasteAlertsCard({ items }) {
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-alert-fg">Waste Alerts</h2>
+      <h2 className="m-0 text-18 font-medium text-alert-fg">Waste alerts</h2>
       <ul className="list-none m-0 p-0">
         {items.map((w, i) => (
           <li key={w.search_term || i} className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-1 text-ui-body u-nums">
@@ -890,7 +839,7 @@ function WasteAlertsCard({ items }) {
 function ScalingOpportunitiesCard({ items }) {
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">Scaling Opportunities</h2>
+      <h2 className="m-0 text-18 font-medium text-ink-primary">Scaling opportunities</h2>
       <div className="flex flex-col gap-2">
         {items.map((s, i) => (
           <div key={i} className="waves-surface-tile p-3 flex flex-col gap-1 text-ui-body">
@@ -909,7 +858,7 @@ function InsightsCard({ items }) {
       <h2 className="m-0 text-18 font-medium text-ink-primary">Insights</h2>
       <div className="flex flex-col gap-2">
         {items.map((ins, i) => (
-          <div key={i} className="waves-surface-tile p-3 text-ui-body text-ink-primary">• {ins}</div>
+          <div key={i} className="waves-surface-tile p-3 text-ui-body text-ink-primary">{ins}</div>
         ))}
       </div>
     </UiCard>
@@ -919,11 +868,11 @@ function InsightsCard({ items }) {
 function SeoInsightsCard({ items }) {
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">SEO Insights</h2>
+      <h2 className="m-0 text-18 font-medium text-ink-primary">SEO insights</h2>
       <div className="flex flex-col gap-2">
         {items.map((s, i) => (
           <div key={i} className="waves-surface-tile p-3 text-ui-body text-ink-primary">
-            {s.detail}{s.action ? ` — ${s.action}` : ""}
+            {s.detail}{s.action ? ` · ${s.action}` : ""}
           </div>
         ))}
       </div>
@@ -934,11 +883,11 @@ function SeoInsightsCard({ items }) {
 function CapacityWarningsCard({ items }) {
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">Capacity Warnings</h2>
+      <h2 className="m-0 text-18 font-medium text-ink-primary">Capacity warnings</h2>
       <div className="flex flex-col gap-2">
         {items.map((w, i) => (
           <div key={i} className="waves-surface-tile p-3 text-ui-body text-ink-primary">
-            <strong>{w.area}</strong> at {w.utilization}% — {w.recommendation}
+            <strong>{w.area}</strong> at {w.utilization}%: {w.recommendation}
           </div>
         ))}
       </div>
@@ -963,7 +912,7 @@ function AdvisorHistory({ history }) {
   if (history.length <= 1) return null;
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">Previous Reports</h2>
+      <h2 className="m-0 text-18 font-medium text-ink-primary">Previous reports</h2>
       <div className="flex flex-wrap gap-2">
         {history.slice(1, 8).map((h, i) => (
           <div key={i} className="waves-surface-tile px-3 py-2 text-ui-body text-ink-secondary flex items-baseline gap-2 u-nums">
@@ -991,10 +940,7 @@ export function AdvisorTab() {
       {dialog}
       <AdvisorHeader report={report} generating={generating} onGenerate={handleGenerate} />
       <AdvisorNotices generating={generating} generateError={generateError} readError={readError} onRetry={advisor.reload} />
-      {!report ? (
-        // "No reports yet, press Regenerate" would invite a paid run when the read only failed.
-        !loadError && <AdvisorNoReports />
-      ) : (
+      {report && (
         <>
           <AdvisorGradeCard data={data} />
           <RecommendationList
@@ -1039,7 +985,7 @@ export default function AdsPage() {
       <AdminCommandHeader
         title="PPC"
         icon={Megaphone}
-        sections={UI_TABS}
+        sections={TABS}
         activeKey={headerActiveKey}
         onSectionChange={setTab}
         ariaLabel="PPC section"

@@ -9,7 +9,6 @@ import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { Field } from "../../../components/ui/Field";
 import { Input } from "../../../components/ui/Input";
-import { Textarea } from "../../../components/ui/Textarea";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { useUiDensity } from "../../../components/ui/UiSurface";
 import { cn } from "../../../components/ui/cn";
@@ -141,13 +140,11 @@ export default function EmailComposer({ active, editor, onSent }) {
           <Field id="email-compose-subject" label="Subject">
             <Input value={composeForm.subject} onChange={(event) => setComposeForm((form) => ({ ...form, subject: event.target.value }))} />
           </Field>
-          <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor}
-            setText={(body) => setComposeForm((form) => ({ ...form, body }))}
-            onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))}>
-            <Field id="email-compose-body" label="Message" required={!composeForm.forward}>
-              <Textarea rows={8} value={composeForm.body} placeholder="Type your email, or tap the mic and talk" onChange={(event) => setComposeForm((form) => ({ ...form, body: event.target.value }))} />
-            </Field>
-          </MessageEditor>
+          <Field id="email-compose-body" label="Message" required={!composeForm.forward}>
+            <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor} placeholder="Type your email…"
+              setText={(body) => setComposeForm((form) => ({ ...form, body }))}
+              onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))} />
+          </Field>
           <ForwardedOriginal forward={composeForm.forward} />
           {!composeSending && <EmailSendOutcome attempt={editor.sendAttempts.compose} onResolve={outcome => editor.reconcileSend("compose", outcome)} />}
           {editor.sendFeedback.compose && <ActionFeedback error={editor.sendFeedback.compose.error}>{editor.sendFeedback.compose.message}</ActionFeedback>}

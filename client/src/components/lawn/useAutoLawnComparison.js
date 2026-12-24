@@ -1,7 +1,7 @@
 // client/src/components/lawn/useAutoLawnComparison.js
 //
 // Owner ruling 2026-12-18 ("every visit"): when a tech skips the arrival
-// Pre-spray photo check and adds Front + Close-up photos inside Complete
+// Pre-spray photo check and adds the photos inside Complete
 // service, automatically run a non-blocking background Gemini 4 Neon
 // comparison against last visit's light-matched photos after a brief settle
 // window so a 3rd Problem spot photo or slot tweak is included cleanly.

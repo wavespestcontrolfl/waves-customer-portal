@@ -97,7 +97,7 @@ describe('Admin Complete Service', () => {
     const { unmount } = mount();
     const session = loadEmailDrafts(staff.id);
     fireEvent.click(screen.getByRole('button', { name: 'Email pat@example.com' }));
-    await act(async () => { fireEvent.change(screen.getByLabelText('Files to attach'), { target: { files: [new File(['x'], 'plan.pdf')] } }); });
+    await act(async () => { fireEvent.change(document.querySelector('[role=dialog] .ask-bar input[type=file]'), { target: { files: [new File(['x'], 'plan.pdf')] } }); });
     await act(async () => { await settle(finish); });
     fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]);
     expect(session.drafts.compose.to).toBe('pat@example.com');

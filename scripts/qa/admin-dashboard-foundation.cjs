@@ -25,6 +25,8 @@ const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' })
 // The Key numbers feeds: a year of plans, a month of route days, and long channel and reason names.
 const MONTHS = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map((m) => `${m}-01`);
 const qaDays = (month, count, base) => Array.from({ length: count }, (_, i) => ({ date: `${month}-${String(i + 1).padStart(2, '0')}`, total: i % 7 === 5 ? 0 : base + ((i * 613) % 900) }));
+// The first list of each phone tab, which the frame loads in the background (lib/adminRoutePreload.js).
+const TAB_PRELOADS = new Set(['/admin/communications/log', '/admin/communications/blocked-numbers', '/admin/leads', '/admin/customers', '/admin/schedule']);
 const keyFeeds = {
   '/admin/dashboard/recurring-plans-bridge': {
     today: '2026-12-22', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 212, monthly: 11979, byLane: {} },
@@ -47,12 +49,12 @@ const keyFeeds = {
     },
   },
   '/admin/ads/capital-allocation': {
-    headline: { blendedCac: 63, blendedPlanCustomers: 48 },
+    headline: { blendedCac: 63, blendedPlanCustomers: 48, blendedLtv: 540, blendedLtvCac: 8.6 },
     channels: [
-      { source: 'Google Ads', planCustomers: 9, costPerPlanCustomer: 112, closeRate: 21, allInSpend: 1008 },
-      { source: 'Google Local Services Ads (Google Guaranteed)', planCustomers: 14, costPerPlanCustomer: 86, closeRate: 34, allInSpend: 1204 },
-      { source: 'Referral', planCustomers: 12, costPerPlanCustomer: 25, closeRate: 61, allInSpend: 300 },
-      { source: 'Facebook ads', planCustomers: 0, costPerPlanCustomer: null, closeRate: 0, allInSpend: 300 },
+      { source: 'Google Ads', planCustomers: 9, planLifetimeValue: 4860, profitAfterCost: 3852, costPerPlanCustomer: 112, closeRate: 21, allInSpend: 1008 },
+      { source: 'Google Local Services Ads (Google Guaranteed)', planCustomers: 14, planLifetimeValue: 7560, profitAfterCost: 6356, costPerPlanCustomer: 86, closeRate: 34, allInSpend: 1204 },
+      { source: 'Referral', planCustomers: 12, planLifetimeValue: 6480, profitAfterCost: 6180, costPerPlanCustomer: 25, closeRate: 61, allInSpend: 300 },
+      { source: 'Facebook ads', planCustomers: 0, planLifetimeValue: 0, profitAfterCost: -300, costPerPlanCustomer: null, closeRate: 0, allInSpend: 300 },
     ],
   },
   '/admin/dashboard/buyer-view': {
@@ -66,6 +68,10 @@ const keyFeeds = {
     period: { series: qaDays('2026-12', 18, 2400), totals: { revenue: 41200 } }, against: { series: qaDays('2026-11', 18, 2100), totals: { revenue: 36900 } }, deltas: {},
   },
   '/admin/dashboard/revenue-by-month': { today: '2026-12-18', months: MONTHS.map((month, i) => ({ month, total: i === 11 ? 41200 : 44000 + i * 1700 })) },
+  '/admin/dashboard/revenue-by-service': {
+    today: '2026-12-18',
+    months: MONTHS.map((month, i) => ({ month, unpriced: i === 11 ? 2 : 0, services: { 'Pest Control': 21000 + i * 640, 'Lawn Care': 9000 + ((i * 1310) % 5200), 'Tree & Shrub': 3400 + i * 110, Mosquito: i > 2 && i < 10 ? 2600 : 700, Termite: 1500 + ((i * 730) % 1900), Rodent: 900 + i * 40, 'One-Time': 350 } })),
+  },
   '/admin/dashboard/cash-runway': {
     opening: { bank_usd: 31000, card_owed_usd: 900, partial: false, card_partial: false }, expected_available: true, lowest: { booked: { week_start: '2027-02-07', usd: -1400 } }, months_of_cash: { months: 3 },
     week_ends: [31, 29, 26, 27.5, 21, 9.5, -1.4, 6, 19, 22, 20.5, 27, 33].map((k, i) => ({ week_start: new Date(Date.UTC(2026, 11, 27 + i * 7)).toISOString().slice(0, 10), booked: k * 1000, expected: k * 1000 + 2000 })),
@@ -176,6 +182,7 @@ async function main() {
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
       else if (api === '/admin/communications/unread-count') body = { conversations: 0, messages: 0 };
       else if (api === '/admin/usage/track') body = { ok: true };
+      else if (TAB_PRELOADS.has(api)) body = {};
       else if (api === '/health') body = { status: 'ok', gates: {} };
       if (body == null) {
         report.unmatched.push(`${request.method()} ${api}${url.search}`);
@@ -309,19 +316,16 @@ async function main() {
       }
     }
 
-    // Key numbers: every number and every view of it, by chart and by table.
+    // The Overview: today, then every slide of every card.
     await Promise.all([390, 820, 1440].flatMap((width) => ['light', 'dark'].map(async (theme) => {
       const page = await openPage(width, theme, null, keyFeeds);
       const label = `key-numbers-${width}-${theme}`;
       await page.goto(`${server.baseUrl}/admin/dashboard`);
-      const list = page.getByRole('list', { name: 'Key numbers', exact: true });
-      await list.waitFor();
-      await page.getByRole('img', { name: 'Revenue per route day, by day' }).waitFor();
       await page.getByText('8 of 10', { exact: true }).waitFor();
       await page.waitForTimeout(900);
       await verify(page, `${label}-cards`);
       // Every slide of the money cards: picked by tab, then by a swipe back.
-      for (const slide of ['Year', 'Changes', 'Total', 'Owed']) {
+      for (const slide of ['Year', 'Trend', 'Changes', 'Total', 'Kept', 'LTV', 'Cost', 'New', 'Costs']) {
         await page.getByRole('tab', { name: slide, exact: true }).first().click();
         await page.waitForTimeout(1400);
         await verify(page, `${label}-cards-${slide.toLowerCase()}`);
@@ -332,19 +336,6 @@ async function main() {
       assert.equal(await page.getByRole('tab', { name: 'Month', exact: true }).first().getAttribute('aria-selected'), 'true', 'a swipe picks its tab');
       await page.getByRole('button', { name: /^Dec 1 to 7: / }).click();
       await page.getByText(/^Dec 1 to 7, .* last month$/).waitFor();
-      for (const [id, name] of [['route', /^Revenue per route day/], ['cost', /^Cost to win/], ['kept', /^Plan revenue kept/], ['profit', /^Profit after/]]) {
-        await list.getByRole('button', { name }).click();
-        await page.waitForTimeout(150);
-        await verify(page, `${label}-${id}`);
-        const second = page.getByRole('tab').last();
-        if (await second.count()) {
-          await second.click();
-          await verify(page, `${label}-${id}-second`);
-        }
-      }
-      await page.getByRole('button', { name: 'Show table' }).click();
-      await page.getByRole('table').waitFor();
-      await verify(page, `${label}-table`);
       await page.getByRole('button', { name: 'Reports', exact: true }).click();
       await page.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
       await page.close();

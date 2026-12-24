@@ -108,6 +108,12 @@ function formatWindow(startIso) {
   }
 }
 
+// The same start + 2 hours without the day: "Arriving 9:00 AM–11:00 AM".
+function formatArrivalHours(startIso) {
+  const hours = formatWindow(startIso).split(', ').pop();
+  return hours ? `Arriving ${hours}` : 'Later today';
+}
+
 function formatCompleteDate(iso) {
   if (!iso) return '';
   try {
@@ -906,6 +912,30 @@ function TrackOfferCards({ data }) {
   return <AppLinkCards offer={data?.crossSell} referral={data?.referral} style={trackOfferCardStyle} styles={trackOfferStyles} />;
 }
 
+// One customer's homes back to back that day (GATE_FIRST_STOP_RUN_TEXT): the one on-the-way text links here, so the
+// page lists every home, in order. The server decides when; an absent key renders nothing.
+const RUN_HOME_STATE = { en_route: 'On the way', on_property: 'Here now', complete: 'Done' };
+
+function RunHomesCard({ homes, afterButtons }) {
+  if (!Array.isArray(homes) || homes.length < 2) return null;
+  return (
+    <div style={{ marginTop: afterButtons ? 16 : 0 }}><Card>
+      <h2 style={{ fontSize: 18, fontWeight: 600, lineHeight: 1.3, margin: 0, color: TRACK_SURFACE.text }}>Your homes today</h2>
+      <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0 }}>
+        {homes.map((home, i) => (
+          <li key={i} style={{ padding: '12px 0', borderTop: i ? `1px solid ${TRACK_SURFACE.border}` : 'none' }}>
+            {home.address ? <div style={{ fontSize: 16, fontWeight: 600, color: TRACK_SURFACE.text }}>{home.address}</div> : null}
+            {home.service ? <div style={{ fontSize: 14, color: TRACK_SURFACE.body, marginTop: 4 }}>{home.service}</div> : null}
+            <div style={{ fontSize: 14, color: TRACK_SURFACE.body, marginTop: 4 }}>
+              {RUN_HOME_STATE[home.state] || formatArrivalHours(home.windowStart)}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card></div>
+  );
+}
+
 function CancelledCard({ data }) {
   const when = formatVisitDate(data.window?.date) || (data.window?.start ? formatCompleteDate(data.window.start) : null);
   const reason = data.cancellation?.reason || null;
@@ -966,6 +996,10 @@ function SkippedCard({ data }) {
       <ClientMeta data={data} />
     </Card>
   );
+}
+
+function DroppedCard({ data }) {
+  return data.visitChange?.kind === 'skipped' ? <SkippedCard data={data} /> : <CancelledCard data={data} />;
 }
 
 // ── Loading + error states ───────────────────────────────────────
@@ -1176,9 +1210,9 @@ export default function TrackPage() {
       {data.state === 'en_route' ? <EnRouteCard data={data} /> : null}
       {data.state === 'on_property' ? <OnPropertyCard data={data} /> : null}
       {data.state === 'complete' ? <CompleteCard data={data} /> : null}
-      {data.state === 'cancelled' && data.visitChange?.kind !== 'skipped' ? <CancelledCard data={data} /> : null}
+      {data.state === 'cancelled' ? <DroppedCard data={data} /> : null}
       {data.state === 'no_show' ? <NoShowCard data={data} /> : null}
-      {data.state === 'cancelled' && data.visitChange?.kind === 'skipped' ? <SkippedCard data={data} /> : null}
+      <RunHomesCard homes={data.runHomes} afterButtons={data.state === 'complete'} />
     </Page>
   );
 }

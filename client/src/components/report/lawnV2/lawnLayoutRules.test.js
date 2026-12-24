@@ -1,7 +1,6 @@
 // GATE_LAWN_REPORT_LAYOUT: the pure rules. Synthetic payload pieces only.
 import { describe, expect, it } from 'vitest';
 import {
-  LAYOUT_COPY,
   alsoSteps,
   bannerAtNow,
   bannerCarriesWatering,
@@ -24,8 +23,7 @@ import {
   bannerRepeatsAftercare,
   watchingLine,
   treatmentMayHaveBeenApplied,
-  OFFICE_PHONE,
-  whenToCallLines,
+  whenToCallLine,
   yourPartIsEmpty,
 } from './lawnLayoutRules';
 
@@ -299,8 +297,8 @@ describe('mowingLine', () => {
   const range = { minInches: 3.5, maxInches: 4, grassLabel: 'St. Augustine' };
 
   it('fills the one fixed sentence from the table row', () => {
-    expect(mowingLine(range, null)).toBe('Mowing height for your St. Augustine lawn: 3.5 to 4 inches.');
-    expect(mowingLine({ minInches: 1, maxInches: 2, grassLabel: 'Bermuda' }, null)).toBe('Mowing height for your Bermuda lawn: 1 to 2 inches.');
+    expect(mowingLine(range, null)).toBe('Mow your St. Augustine at 3.5 to 4 inches, with a sharp blade.');
+    expect(mowingLine({ minInches: 1, maxInches: 2, grassLabel: 'Bermuda' }, null)).toBe('Mow your Bermuda at 1 to 2 inches, with a sharp blade.');
   });
 
   it('prints nothing without a table row (an unlisted grass) or with a malformed one', () => {
@@ -317,25 +315,14 @@ describe('mowingLine', () => {
     expect(mowingLine(range, gauge)).toBeNull();
     // A photo-only reading has no gauge, so the sentence stands.
     expect(gaugePrintsRange({ measuredHeightInches: null, idealMinInches: 3.5, idealMaxInches: 4, photoUrl: 'x' })).toBe(false);
-    expect(mowingLine(range, { measuredHeightInches: null, idealMinInches: 3.5, idealMaxInches: 4 })).toBe('Mowing height for your St. Augustine lawn: 3.5 to 4 inches.');
+    expect(mowingLine(range, { measuredHeightInches: null, idealMinInches: 3.5, idealMaxInches: 4 })).toBe('Mow your St. Augustine at 3.5 to 4 inches, with a sharp blade.');
   });
 });
 
-describe('whenToCallLines', () => {
-  it('fills the office number the report already prints', () => {
-    const lines = whenToCallLines();
-    expect(lines).toHaveLength(LAYOUT_COPY.whenToCall.length);
-    expect(lines[0]).toBe('Call or text us at (941) 297-5749 if the area we treated gets worse.');
-    expect(lines.join(' ')).not.toMatch(/[{}]/);
-  });
-
-  it('with no treatment, only the damage line prints, word for word as approved', () => {
-    expect(whenToCallLines({ treated: false })).toEqual(['Call or text us if you see new damage in your lawn.']);
-    expect(whenToCallLines({ treated: true })).toHaveLength(2);
-  });
-
-  it('the number stands alone (no new sentence) as the footer prints it', () => {
-    expect(OFFICE_PHONE).toEqual({ display: '(941) 297-5749', tel: 'tel:+19412975749' });
+describe('whenToCallLine', () => {
+  it('fills the office number and names the treated area only when a treatment may have been applied', () => {
+    expect(whenToCallLine()).toBe('Call or text us at (941) 297-5749 if the area we treated gets worse or you see new damage.');
+    expect(whenToCallLine({ treated: false })).toBe('Call or text us at (941) 297-5749 if you see new damage in your lawn.');
   });
 });
 

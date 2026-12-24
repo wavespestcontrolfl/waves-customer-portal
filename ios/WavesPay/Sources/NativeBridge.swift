@@ -105,7 +105,11 @@ final class NativeBridge {
             var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
         case "glassesPair":
             Task {
-                do { try await glasses.startRegistration(); reply(["status": "ok", "action": type]) }
+                do {
+                    var answer: [String: Any] = ["status": "ok", "action": type]
+                    answer["message"] = try await glasses.startRegistration()
+                    reply(answer)
+                }
                 catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
             }
         case "glassesAllowNotes":
@@ -235,7 +239,8 @@ final class NativeBridge {
         case "glassesSetActiveStop":
             glasses.setActiveStop(
                 id: body["stopId"] as? String, label: body["stopLabel"] as? String,
-                staffId: body["staffId"] as? String, customerId: body["customerId"] as? String
+                staffId: body["staffId"] as? String, customerId: body["customerId"] as? String,
+                isLastOfDay: body["isLastOfDay"] as? Bool ?? false
             )
             reply(["status": "ok", "action": type])
         case "glassesSetPhotoWindow":

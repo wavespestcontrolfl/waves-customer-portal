@@ -12,6 +12,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { dropProduct, isOnVisit, openLine } from './productLinesTestKit';
 
 const mic = { props: null };
 vi.mock('./DictationButton', () => ({
@@ -91,7 +92,7 @@ async function fill(request, count = 1) {
   await waitFor(() => expect(fillButton().getAttribute('aria-busy')).not.toBe('true'));
 }
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
-const editorFor = (name) => screen.getByRole('group', { name });
+const editorFor = (name) => openLine(name);
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
@@ -149,10 +150,10 @@ describe('lawn re-service, voice fill on', () => {
   test('a suggestion tile the note names is turned on with the spoken amount, and waits on ✓', async () => {
     const request = makeRequest();
     await openSheet(request);
-    expect(tile('Celsius WG').getAttribute('aria-pressed')).toBe('false');
+    expect(isOnVisit('Celsius WG')).toBe(false);
     typeNote();
     await fill(request);
-    expect(tile('Celsius WG').getAttribute('aria-pressed')).toBe('true');
+    expect(isOnVisit('Celsius WG')).toBe(true);
     // the spoken amount replaces last time's 1.5 oz on a tile nobody had tapped
     expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('0.5');
     // under an ounce of a dry product shows in grams, as the tile shows it
@@ -187,7 +188,7 @@ describe('lawn re-service, voice fill on', () => {
     await openSheet(request);
     typeNote();
     await fill(request);
-    expect(tile('Headway G').getAttribute('aria-pressed')).toBe('true');
+    expect(isOnVisit('Headway G')).toBe(true);
     expect(within(confirmList()).getByText(/Headway G — 3 lb/)).toBeTruthy();
     expect(within(editorFor('Headway G')).getByRole('button', { name: 'Granular broadcast' }).getAttribute('aria-pressed')).toBe('true');
     // granular broadcast needs square feet: seeded from the lawn size, as a tap would
@@ -258,14 +259,14 @@ describe('lawn re-service, voice fill on', () => {
     await openSheet(request);
     typeNote();
     await fill(request);
-    fireEvent.click(tile('Celsius WG'));
-    expect(tile('Celsius WG').getAttribute('aria-pressed')).toBe('false');
+    dropProduct('Celsius WG');
+    expect(isOnVisit('Celsius WG')).toBe(false);
     // turning it off answers its confirm
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // the same note, read again: the reader may quote other words for it this time
     request.fill = read([{ ...CELSIUS_HALF, heard: 'an ounce of Celsius' }]);
     await fill(request, 2);
-    expect(tile('Celsius WG').getAttribute('aria-pressed')).toBe('false');
+    expect(isOnVisit('Celsius WG')).toBe(false);
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
   });
 
@@ -274,11 +275,11 @@ describe('lawn re-service, voice fill on', () => {
     await openSheet(request);
     typeNote();
     await fill(request);
-    fireEvent.click(tile('Celsius WG'));
+    dropProduct('Celsius WG');
     typeNote('Actually I used a full ounce of Celsius out back.');
     request.fill = read([{ ...CELSIUS_HALF, amount: 1, heard: 'a full ounce of Celsius' }]);
     await fill(request, 2);
-    expect(tile('Celsius WG').getAttribute('aria-pressed')).toBe('true');
+    expect(isOnVisit('Celsius WG')).toBe(true);
     expect(within(confirmList()).getByText(/Celsius WG — 1 oz/)).toBeTruthy();
   });
 
@@ -291,7 +292,7 @@ describe('lawn re-service, voice fill on', () => {
     typeNote();
     await fill(request);
     expect(screen.getByText(LAWN_FILL_ERROR)).toBeTruthy();
-    expect(tile('Celsius WG').getAttribute('aria-pressed')).toBe('false');
+    expect(isOnVisit('Celsius WG')).toBe(false);
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
   });
 

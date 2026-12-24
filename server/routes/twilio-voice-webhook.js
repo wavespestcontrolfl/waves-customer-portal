@@ -85,15 +85,9 @@ function phoneDigits(value) {
 
 // Shared with the admin spam-disposition guard (utils/known-caller-phone).
 const { customerPhoneLookupKey, knownCallerPhoneExists, voiceKnownCallerPhoneExists } = require('../utils/known-caller-phone');
-const press1ScreenAllUnknown = require('../services/press1-screen-all-unknown');
+const callScreenCallerReads = require('../services/call-screen-caller-reads');
 const callSmartScreen = require('../services/call-smart-screen');
 const callScreenVoiceKey = require('../services/call-screen-voice-key');
-const {
-  isVoicemailAnsweredBy,
-  sendOutboundVoicemailText,
-  GATE: OUTBOUND_VOICEMAIL_SMS_GATE,
-} = require('../services/outbound-voicemail-sms');
-const { resolveOutboundCallReason } = require('../services/outbound-call-reason');
 const { inboundCallSource, stampAnswerSeconds } = require('../services/call-bad-call-count');
 
 function maskPhone(value) {
@@ -798,28 +792,20 @@ const VOICEMAIL_COMPLETE_ACTION = '/api/webhooks/twilio/voicemail-complete';
 // metadata.preconnect_screen='would_gate' so daily volume is judgeable
 // before any caller ever hears the prompt. Lifecycle stamps: 'gated' at the
 // challenge, then 'passed' (key pressed) or 'failed' (fell to voicemail).
-//
-// All-unknown trial (GATE_CALL_SCREEN_ALL_UNKNOWN, owner 2026-11-24 "trial"):
-// every unknown caller on any attestation is challenged, except a staff phone,
-// a number on a live lead, and a remembered caller
-// (services/press1-screen-all-unknown.js). `allUnknownHit` is true only with
-// that gate on.
-function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, allUnknownHit = false, smartHit = false }) {
+function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, smartHit = false }) {
   if (knownCaller) return 'none';
   if (smartHit === 'voicemail') return gateOn ? 'voicemail' : 'none';
-  if (!/-B$/.test(String(stirVerstat || '')) && !allUnknownHit && !smartHit) return 'none';
+  if (!/-B$/.test(String(stirVerstat || '')) && !smartHit) return 'none';
   return gateOn ? 'gate' : 'would_gate';
 }
 
 // The call_log.metadata stamps of one first delivery's screen decision.
 //  - preconnect_screen: 'would_gate' (shadow, gate off) or 'gated' (challenge
 //    issued), later 'passed'/'failed'/'abandoned'. Absent when nothing triggered.
-//  - preconnect_screen_all_unknown: 'gated' when the trial challenged the call
-//    (not attestation B). The 14-day watch reads these rows.
 //  - preconnect_screen_smart + preconnect_screen_reason: 'gated' when Smart Risk
 //    Shield challenged the call, or 'voicemail' when GATE_CALL_SCREEN_VOIP_C_VOICEMAIL
 //    routed an unknown out-of-area virtual-VoIP + STIR-C caller directly to voicemail.
-function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger = false, smartReason = null, silentVoicemailRoute = false }) {
+function preconnectScreenStamps({ screenDecision, smartTrigger = false, smartReason = null, silentVoicemailRoute = false }) {
   if (screenDecision === 'voicemail') {
     const stamps = { spam_route: 'silent_voicemail', preconnect_screen_smart: 'voicemail' };
     if (smartReason) stamps.preconnect_screen_reason = smartReason;
@@ -828,7 +814,6 @@ function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigge
   const stamps = {};
   if (screenDecision !== 'none') stamps.preconnect_screen = screenDecision === 'gate' ? 'gated' : 'would_gate';
   if (screenDecision === 'gate') {
-    if (allUnknownTrigger) stamps.preconnect_screen_all_unknown = 'gated';
     if (smartTrigger) stamps.preconnect_screen_smart = 'gated';
     if (smartReason && (smartTrigger || smartReason === 'prior_spam')) stamps.preconnect_screen_reason = smartReason;
   }
@@ -837,54 +822,44 @@ function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigge
 }
 
 // Who the screen may challenge, for a caller with no primary-phone customer
-// match on a first (non-re-entry) delivery: attestation B, Smart Risk Shield,
-// or the all-unknown trial where B does not already screen. Service-contact
-// slot phones (spouse/tenant — the canonical inbound identity set) also bypass
+// match on a first (non-re-entry) delivery: attestation B or Smart Risk
+// Shield. Service-contact slot phones (spouse/tenant — the canonical inbound identity set) also bypass
 // the screen; checked only when it could change the outcome, so the extra query
 // never runs on ordinary calls. A check failure fails OPEN — never challenge
 // a caller because Postgres hiccupped.
-const NO_SCREEN = Object.freeze({ knownCaller: false, allUnknownTrigger: false });
+const NO_SCREEN = Object.freeze({ knownCaller: false });
 
 function screenGateFlags({ redelivery = false } = {}) {
   const gates = require('../config/feature-gates');
   const screenOn = Boolean(gates.isEnabled('callPreconnectScreen'));
-  const trialOn = screenOn && gates.callScreenAllUnknownLive();
   const smartOn = screenOn && gates.callScreenSmartSignalsLive();
-  const extraOn = smartOn && !trialOn && !redelivery;
+  const extraOn = smartOn && !redelivery;
   const voipLookupOn = extraOn && gates.callScreenVoipLookupLive();
   const voipCVoicemailOn = extraOn && gates.callScreenVoipCVoicemailLive();
-  return { screenOn, trialOn, smartOn, voipLookupOn, voipCVoicemailOn };
+  return { screenOn, smartOn, voipLookupOn, voipCVoicemailOn };
 }
 
-// Replay a stored trial or smart challenge/voicemail route on a Twilio redelivery
+// Replay a stored smart challenge/voicemail route on a Twilio redelivery
 // before the customer match and screen reads, so one call never gets two answers
 // or runs a paid lookup twice. Fails open on error.
 async function replayStoredScreenChallenge({ owned, callSid, screenReentry, langReentry, silentVoicemailRoute }) {
-  const noReplay = { replayedTrial: false, replayedSmart: false, smartReason: null };
+  const noReplay = { replayedSmart: false, smartReason: null };
   if ([owned, !callSid, screenReentry, langReentry, silentVoicemailRoute].some(Boolean)) return noReplay;
-  const { trialOn, smartOn } = screenGateFlags();
-  if (trialOn) {
-    const trial = await press1ScreenAllUnknown.storedTrialDecision(callSid, { withReason: true });
-    if (trial === true || (trial && trial.gated)) {
-      return { replayedTrial: true, replayedSmart: false, smartReason: trial.reason || null };
-    }
-  }
-  if (!smartOn) return noReplay;
+  if (!screenGateFlags().smartOn) return noReplay;
   const smart = await callSmartScreen.storedSmartDecision(callSid);
   return {
-    replayedTrial: false,
     replayedSmart: smart.routeVoicemail ? 'voicemail' : Boolean(smart.gated),
     smartReason: smart.reason || null,
   };
 }
 
-// The customer-slot check. With the all-unknown trial or Smart Shield on it
+// The customer-slot check. With Smart Shield on it
 // sits in front of most unknown calls, so it gets the bounded read (a timeout
 // counts as known). A failure counts as known too: never challenge on a broken read.
 async function screenKnownCaller(from, useBounded) {
   try {
     return useBounded
-      ? await press1ScreenAllUnknown.knownCallerWithinLimit(from)
+      ? await callScreenCallerReads.knownCallerWithinLimit(from)
       : await voiceKnownCallerPhoneExists(db, from);
   } catch (err) {
     // A code only: a Knex error echoes the bound values, here the caller's number.
@@ -896,27 +871,19 @@ async function screenKnownCaller(from, useBounded) {
 function smartCandidateResult(smart) {
   if (smart.bypassed) return { ...NO_SCREEN, knownCaller: true };
   if (smart.routeVoicemail) {
-    return { knownCaller: false, allUnknownTrigger: false, smartTrigger: 'voicemail', smartReason: smart.reason };
+    return { knownCaller: false, smartTrigger: 'voicemail', smartReason: smart.reason };
   }
-  if (smart.hit) return { knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: smart.reason };
-  if (smart.reason === 'prior_spam') return { knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' };
+  if (smart.hit) return { knownCaller: false, smartTrigger: true, smartReason: smart.reason };
+  if (smart.reason === 'prior_spam') return { knownCaller: false, smartReason: 'prior_spam' };
   return null;
-}
-
-function trialCandidateResult(trialRes) {
-  const hit = Boolean(trialRes && typeof trialRes === 'object' ? trialRes.hit : trialRes);
-  const priorSpam = Boolean(trialRes && typeof trialRes === 'object' && trialRes.priorSpam);
-  return priorSpam
-    ? { knownCaller: false, allUnknownTrigger: hit, smartReason: 'prior_spam' }
-    : { knownCaller: false, allUnknownTrigger: hit };
 }
 
 async function screenCandidate(from, stirVerstat, opts = {}) {
   const redelivery = Boolean(opts.redelivery);
-  const { trialOn, smartOn, voipLookupOn, voipCVoicemailOn } = screenGateFlags({ redelivery });
+  const { smartOn, voipLookupOn, voipCVoicemailOn } = screenGateFlags({ redelivery });
   const attestationB = /-B$/.test(String(stirVerstat || ''));
-  if (!attestationB && (redelivery || !(trialOn || smartOn))) return NO_SCREEN;
-  if (await screenKnownCaller(from, trialOn || smartOn)) return { ...NO_SCREEN, knownCaller: true };
+  if (!attestationB && (redelivery || !smartOn)) return NO_SCREEN;
+  if (await screenKnownCaller(from, smartOn)) return { ...NO_SCREEN, knownCaller: true };
   if (smartOn) {
     const smart = await callSmartScreen.evaluateSmartScreen({
       from, to: opts.to, callSid: opts.callSid, attestationB, stirVerstat,
@@ -925,9 +892,7 @@ async function screenCandidate(from, stirVerstat, opts = {}) {
     const outcome = smartCandidateResult(smart);
     if (outcome) return outcome;
   }
-  const trialRes = trialOn && !redelivery && !attestationB
-    && await press1ScreenAllUnknown.screenAllUnknownHit(from, { withReason: true });
-  return trialCandidateResult(trialRes);
+  return NO_SCREEN;
 }
 
 // Press-1 prompt words. The end of the first prompt lives in ONE constant so
@@ -1514,29 +1479,27 @@ router.post('/voice', async (req, res) => {
 
     const silentVoicemailRoute = isSilentVoicemailRoute(blockResult, screenReentry, langReentry);
 
-    // Replays any stored trial/smart challenge on redelivery before customer lookup.
+    // Replays any stored smart challenge on redelivery before customer lookup.
     const replayedScreen = await replayStoredScreenChallenge({
       owned: voiceClaim.owned, callSid: CallSid, screenReentry, langReentry, silentVoicemailRoute,
     });
-    const replayedAnyChallenge = replayedScreen.replayedTrial || replayedScreen.replayedSmart;
 
     // Single customer match links call_log; 2+ matches still bypass screening.
-    const customerPhoneMatches = replayedAnyChallenge ? [] : await findCustomerPhoneMatches(db, From);
+    const customerPhoneMatches = replayedScreen.replayedSmart ? [] : await findCustomerPhoneMatches(db, From);
     const { customer, linkStamp } = await ringingCaller(From, customerPhoneMatches);
 
     let knownCaller = customerPhoneMatches.length > 0;
-    let allUnknownTrigger = replayedScreen.replayedTrial;
     let smartTrigger = replayedScreen.replayedSmart;
     let smartReason = replayedScreen.smartReason;
     const screenSkip = silentVoicemailRoute || Boolean(screenReentry) || langReentry;
-    if (!screenSkip && !knownCaller && !allUnknownTrigger && !smartTrigger) {
-      ({ knownCaller, allUnknownTrigger, smartTrigger = false, smartReason = null } = await screenCandidate(
+    if (!screenSkip && !knownCaller && !smartTrigger) {
+      ({ knownCaller, smartTrigger = false, smartReason = null } = await screenCandidate(
         From, req.body.StirVerstat, { to: To, callSid: CallSid, redelivery: !voiceClaim.owned },
       ));
     }
     const screenDecision = screenSkip ? 'none' : preconnectScreenDecision({
       knownCaller, stirVerstat: req.body.StirVerstat, gateOn: isEnabled('callPreconnectScreen'),
-      allUnknownHit: allUnknownTrigger, smartHit: smartTrigger,
+      smartHit: smartTrigger,
     });
 
     // No caller-name lookup here. One used to run on every unknown inbound
@@ -1570,7 +1533,7 @@ router.post('/voice', async (req, res) => {
         // that absence is itself a finding (Marchex was silent for months).
         stir_verstat: req.body.StirVerstat || null,
         addons: parseAddOnsForAudit(req.body.AddOns),
-        ...preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger, smartReason, silentVoicemailRoute }),
+        ...preconnectScreenStamps({ screenDecision, smartTrigger, smartReason, silentVoicemailRoute }),
         ...promiseChaserEligibilityStamp(),
         ...linkStamp,
       });
@@ -4334,7 +4297,7 @@ router.post('/outbound-connect', async (req, res) => {
     if (digits !== '1') return res.type('text/xml').send(renderOutboundRejectTwiml('Goodbye.'));
 
     // Read persisted row before dialing: confirms on-site contact did not change
-    // while ringing and determines callback completion action / voicemail suppression.
+    // while ringing and determines the callback completion action.
     const callbackRow = CALL_LOG_ID_SHAPE.test(String(rawCallLogId || ''))
       ? await db('call_log').where({ id: rawCallLogId }).first('source', 'metadata').catch(() => null) : undefined;
     const isStandalone = isStandaloneOutboundCall(callbackRow, req.query.noVoicemailSms, req.body.noVoicemailSms);
@@ -4358,20 +4321,16 @@ router.post('/outbound-connect', async (req, res) => {
 
     // Outbound calls record both legs via record-from-answer-dual.
     const twiml = new VoiceResponse();
-    const voicemailText = outboundVoicemailTextDialOptions({
-      callLogId: rawCallLogId, customerNumber, callerIdNumber, noVoicemailSms: isStandalone,
-    });
     const callbackCompletion = needsCallbackCompletion(callbackRow);
     const dial = twiml.dial({
       callerId: callerIdNumber,
       record: 'record-from-answer-dual',
       recordingStatusCallback: '/api/webhooks/twilio/recording-status',
       recordingStatusCallbackEvent: 'completed',
-      ...voicemailText.dial,
-      ...(!voicemailText.dial.action && rawCallLogId && callbackCompletion
+      ...(rawCallLogId && callbackCompletion
         ? { action: `/api/webhooks/twilio/outbound-dial-complete?callLogId=${encodeURIComponent(rawCallLogId)}` } : {}),
     });
-    dial.number(voicemailText.number, customerNumber);
+    dial.number(customerNumber);
     res.type('text/xml').send(twiml.toString());
   } catch (err) {
     logger.error(`Outbound connect error: ${err.message}`);
@@ -4390,24 +4349,7 @@ router.post('/outbound-connect', async (req, res) => {
   }
 });
 
-// =========================================================================
-// Outbound voicemail text-back (GATE_OUTBOUND_VOICEMAIL_SMS)
-//
-// With the gate ON, the customer <Number> in /outbound-connect carries Twilio
-// answering-machine detection. Twilio reports the verdict asynchronously to
-// /outbound-amd while the admin is already bridged and hearing the greeting.
-// On a machine verdict the "why we called" text is sent through the full
-// policy pipeline FIRST; only a real provider send hangs up the customer leg
-// by REST (before any voicemail is left) and the <Dial action>
-// (/outbound-dial-complete) tells the admin. When the text does not go,
-// nothing is hung up: the admin hears the voicemail and decides, exactly as
-// before this lane.
-//
-// With the gate OFF nothing is added to the <Dial> at all — no AMD charge,
-// no extra callbacks, byte-identical TwiML to the pre-lane flow.
-// =========================================================================
-const AMD_MACHINE_DETECTED_KEY = 'voicemail_detected_at';
-
+// A standalone on-site call: never texted, and its contact is checked again before dialing.
 function isStandaloneOutboundCall(row, ...flags) {
   if (flags.some((f) => f === true || String(f) === '1')) return true;
   if (row?.source === 'admin-onsite') return true;
@@ -4415,161 +4357,9 @@ function isStandaloneOutboundCall(row, ...flags) {
   return meta.onsiteContact === true || meta.standaloneContact === true;
 }
 
-function outboundVoicemailTextDialOptions({ callLogId, customerNumber, callerIdNumber, noVoicemailSms = false } = {}) {
-  const { isEnabled } = require('../config/feature-gates');
-  // Technician-line and standalone on-site calls use this same bridge but exclude automated texts.
-  if (!isEnabled(OUTBOUND_VOICEMAIL_SMS_GATE) || TWILIO_NUMBERS.isTechLine(callerIdNumber) || isStandaloneOutboundCall(null, noVoicemailSms)) return { dial: {}, number: {} };
-  const params = new URLSearchParams();
-  if (callLogId && callLogId !== 'undefined') params.set('callLogId', callLogId);
-  if (customerNumber) params.set('customerNumber', customerNumber);
-  if (callerIdNumber) params.set('callerIdNumber', callerIdNumber);
-  const qs = params.toString();
-  // Absolute, like the originator's URLs (admin-communications.js): no
-  // reliance on Twilio resolving a relative URL on the <Number> noun.
-  const base = `https://${process.env.SERVER_DOMAIN || 'portal.wavespestcontrol.com'}/api/webhooks/twilio`;
-  return {
-    dial: {
-      action: `${base}/outbound-dial-complete?${qs}`,
-      method: 'POST',
-    },
-    number: {
-      // "Enable" reports as soon as a machine is recognised (~3-4s into the
-      // greeting) — hanging up then leaves no voicemail. DetectMessageEnd
-      // would wait for the beep, by which point some carriers have already
-      // opened a recording.
-      machineDetection: 'Enable',
-      amdStatusCallback: `${base}/outbound-amd?${qs}`,
-      amdStatusCallbackMethod: 'POST',
-    },
-  };
-}
-
-async function patchCallLogMetadata(callLogId, patch) {
-  if (!callLogId || callLogId === 'undefined') return;
-  try {
-    await db('call_log').where({ id: callLogId }).update({
-      metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]),
-      updated_at: new Date(),
-    });
-  } catch (e) {
-    logger.warn(`[outbound-amd] call_log metadata patch failed for ${callLogId}: ${e.code || e.name || 'db_error'}`);
-  }
-}
-
-// Hang up the CUSTOMER leg (the <Number> child call). The parent/admin leg
-// falls through to the <Dial action> which explains what happened.
-async function hangUpCustomerLeg(childCallSid) {
-  const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-  await client.calls(childCallSid).update({ status: 'completed' });
-}
-
-// POST /api/webhooks/twilio/outbound-amd — Twilio AMD verdict for the
-// customer leg. Body: CallSid (the CHILD leg), AnsweredBy, MachineDetectionDuration.
-//
-// Order of operations (codex #4195 r1 P1): the text is SENT FIRST, through
-// the full policy pipeline, and the customer leg is hung up only on a real
-// provider send. Anything that stops the text (gate, quiet hours, tech on
-// site, non-service caller, 24h claim, disabled template, STOP list, provider
-// failure) leaves the admin on the voicemail greeting exactly as before.
-async function loadOutboundCallContext(callLogId) {
-  if (!callLogId || callLogId === 'undefined') return { row: null, customer: null };
-  const row = await db('call_log').where({ id: callLogId }).first('id', 'customer_id', 'source', 'metadata', 'created_at').catch(() => null);
-  const customer = row?.customer_id
-    ? await db('customers').where({ id: row.customer_id }).first('id', 'first_name').catch(() => null)
-    : null;
-  return { row, customer };
-}
-
-function voicemailTextStamp(result, why) {
-  if (!result.sent) {
-    return { voicemail_text: { outcome: 'skipped', reason: result.skipped || 'unknown', code: result.code || null, call_reason: why.reason } };
-  }
-  return {
-    [AMD_MACHINE_DETECTED_KEY]: new Date().toISOString(),
-    voicemail_text: { outcome: 'sent', provider_sid: result.providerMessageId || null, reason: why.reason, template_key: result.templateKey || null, evidence: why.evidence },
-  };
-}
-
-// Machine verdict: text first, hang up only on a real send.
-async function handleVoicemailDetected({ callLogId, customerNumber, callerIdNumber, childCallSid }) {
-  const { row, customer } = await loadOutboundCallContext(callLogId);
-  if (isStandaloneOutboundCall(row)) {
-    await patchCallLogMetadata(callLogId, voicemailTextStamp({ sent: false, skipped: 'onsite_contact' }, { reason: 'onsite_contact' }));
-    return;
-  }
-  const safeRow = row || {};
-  const relatedCallId = foldVoiceMetadata(safeRow.metadata, {}).relatedCallId || null;
-  // The customer number always comes from the TwiML query (the originator
-  // set it) — never from call_log.to_phone, which on the auto-bridge rows
-  // is the admin cell.
-  const why = await resolveOutboundCallReason({ call: safeRow, phone: customerNumber });
-  const result = await sendOutboundVoicemailText({
-    phone: customerNumber,
-    ...require('../services/call-second-phone').textedAs(safeRow, customer),
-    callLogId: safeRow.id || null,
-    callSid: childCallSid || null,
-    callerId: callerIdNumber,
-    reason: why.reason,
-    relatedCallId,
-  });
-
-  // Stamp BEFORE any hangup so /outbound-dial-complete (which fires the
-  // instant the child leg drops) already sees whether a text went out.
-  await patchCallLogMetadata(callLogId, voicemailTextStamp(result, why));
-  if (!result.sent) {
-    logger.info(`[outbound-amd] Voicemail detected but no text (${result.skipped}${result.code ? `:${result.code}` : ''}) — customer leg left up (call_log ${callLogId || 'n/a'})`);
-    return;
-  }
-  if (!childCallSid) return;
-  try {
-    await hangUpCustomerLeg(childCallSid);
-  } catch (e) {
-    // Could not hang up (leg already gone, REST error): the text is out;
-    // the admin hears the rest of the greeting and decides.
-    logger.warn(`[outbound-amd] customer-leg hangup failed for ${maskSid(childCallSid)}: ${sanitizeVoiceProviderError(e.message)}`);
-  }
-}
-
-router.post('/outbound-amd', async (req, res) => {
-  const { CallSid, AnsweredBy, MachineDetectionDuration } = req.body || {};
-  const callLogId = req.query.callLogId;
-  const customerNumber = req.query.customerNumber || null;
-  const callerIdNumber = req.query.callerIdNumber || null;
-  try {
-    await patchCallLogMetadata(callLogId, {
-      amd: {
-        answered_by: String(AnsweredBy || 'unknown').slice(0, 32),
-        duration_ms: Number.parseInt(MachineDetectionDuration, 10) || null,
-        child_call_sid: CallSid || null,
-        at: new Date().toISOString(),
-      },
-    });
-    if (isVoicemailAnsweredBy(AnsweredBy)) {
-      await handleVoicemailDetected({ callLogId, customerNumber, callerIdNumber, childCallSid: CallSid });
-    }
-    res.sendStatus(200);
-  } catch (err) {
-    // Database errors can embed the destination and the complete SMS body.
-    const errorCode = err?.code || err?.name || 'unknown_error';
-    logger.error(`Outbound AMD webhook error: ${errorCode}`);
-    notifyTwilioFailure({
-      channel: 'voice',
-      direction: 'outbound',
-      phase: 'outbound_amd_webhook',
-      status: 'failed',
-      sid: CallSid,
-      errorMessage: errorCode,
-      to: customerNumber,
-      link: '/admin/communications',
-    });
-    res.sendStatus(200);
-  }
-});
-
 // POST /api/webhooks/twilio/outbound-dial-complete — <Dial action> on the
-// admin leg once the customer leg ends. Tells the admin when we hung up on
-// a voicemail for them; otherwise ends the call exactly as the pre-lane
-// (action-less) <Dial> did.
+// admin leg once the customer leg ends, set only on a callback attempt. Records
+// the customer leg, then ends the call exactly as an action-less <Dial> does.
 router.post('/outbound-dial-complete', async (req, res) => {
   const twiml = new VoiceResponse();
   // Capture the signed CUSTOMER leg for linked callback promises. This
@@ -4596,24 +4386,8 @@ router.post('/outbound-dial-complete', async (req, res) => {
       return res.status(503).type('text/xml').send('<Response><Hangup/></Response>');
     }
   }
-  try {
-    const callLogId = req.query.callLogId;
-    let detected = false;
-    if (callLogId && callLogId !== 'undefined') {
-      const row = await db('call_log').where({ id: callLogId }).first('metadata').catch(() => null);
-      const meta = foldVoiceMetadata(row?.metadata, {});
-      detected = !!meta[AMD_MACHINE_DETECTED_KEY];
-    }
-    if (detected) {
-      twiml.say({ voice: SAY_VOICE }, 'Voicemail detected. We sent them a text instead.');
-    }
-    twiml.hangup();
-    res.type('text/xml').send(twiml.toString());
-  } catch (err) {
-    logger.error(`Outbound dial-complete error: ${err?.code || err?.name || 'unknown_error'}`);
-    twiml.hangup();
-    res.type('text/xml').send(twiml.toString());
-  }
+  twiml.hangup();
+  return res.type('text/xml').send(twiml.toString());
 });
 
 // =========================================================================
@@ -5525,8 +5299,6 @@ async function resolvePreconnectScreenTwiML({
 
 router._test = {
   stampRelayProfile,
-  outboundVoicemailTextDialOptions,
-  AMD_MACHINE_DETECTED_KEY,
   decideRecordingAttach,
   nextCallStatus,
   builtinTranscriptMayReplace,

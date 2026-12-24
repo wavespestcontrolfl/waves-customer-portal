@@ -3348,7 +3348,7 @@
   "cockroach": {
     "name": "Cockroach Control Protocol",
     "notes": [
-      "Species-specific. German roach: bait, IGR, sanitation, follow-up. Exterior palmetto bug: perimeter and exclusion.",
+      "Species-specific. German roach: non-repellent, IGR, sanitation, follow-up; gel bait optional. Exterior palmetto bug: perimeter and exclusion.",
       "Do not contaminate bait placements with repellent sprays.",
       "Document sanitation, moisture, harborage and prep issues.",
       "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG), Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)."
@@ -3356,17 +3356,17 @@
     "safety_rules": [
       "Confirm interior re-entry and ventilation instructions when interior products are applied.",
       "Keep bait away from spray contamination and cleaning products.",
-      "Use monitors to verify progress on German roach jobs.",
+      "Verify progress on German roach jobs by live sightings, and glue boards where placed.",
       "Schedule follow-up when live German roach activity is confirmed."
     ],
     "visits": [
       {
         "visit": 1,
         "month": "Any",
-        "primary": "German Roach Cleanout\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nApply cockroach gel bait in targeted placements\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
-        "secondary": "Vacuum visible clusters before applying, when practical\nPlace monitors and record count/location\nExplain sanitation and follow-up requirements",
+        "primary": "German Roach Cleanout\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
+        "secondary": "Vacuum visible clusters before applying, when practical\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
         "lineMeta": {
-          "Apply cockroach gel bait in targeted placements": {
+          "Optional: apply cockroach gel bait in targeted placements, away from the spray": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -3406,11 +3406,10 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Bait first, non-repellent. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not wipe gel bait or spray household sprays over treated cracks; keep food sealed and confirm the 10-to-14-day follow-up.",
+        "notes": "Antapex WSG and Tekko Pro on every cleanout; gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
-          "Tekko Pro IGR",
-          "Advion Evolution Cockroach Gel Bait"
+          "Tekko Pro IGR"
         ],
         "mixRates": [
           {
@@ -3447,6 +3446,7 @@
           {
             "product": "Advion Evolution Cockroach Gel Bait",
             "generic": "Atticus Savitri Cockroach Gel Bait",
+            "condition": "Optional",
             "where": "Hinges, appliance motors, cabinet corners",
             "dose": "0.5 g per spot; 1 to 3 spots per 10 linear ft, 3 to 5 when heavy",
             "epa": "100-1484"
@@ -3499,8 +3499,8 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Cockroach Follow-Up\nInspect monitors, bait eaten, live activity, egg cases, droppings, prep progress\nRefresh bait only where consumed or contaminated\nSpot treat cracks, crevices, or harborages as needed",
-        "secondary": "Adjust plan if monitor counts are not dropping\nReinforce sanitation, moisture, and food-source corrections\nEscalate severe or multi-unit activity for office review\nOn a vehicle: the first visit's limits still apply (no bait on the dash, in a vent or in direct sun; no spray on electrical parts; do not wet carpet or seats)",
+        "primary": "Cockroach Follow-Up\nInspect live activity, glue boards and bait if placed, egg cases, droppings, prep progress\nSpot treat cracks, crevices, or harborages as needed",
+        "secondary": "Optional: refresh bait only where consumed or contaminated\nAdjust plan if live activity or glue board counts are not dropping\nReinforce sanitation, moisture, and food-source corrections\nEscalate severe or multi-unit activity for office review\nOn a vehicle: the first visit's limits still apply (no bait on the dash, in a vent or in direct sun; no spray on electrical parts; do not wet carpet or seats)",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
         "tiers": {
@@ -3509,7 +3509,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Measure progress by monitor counts and live sightings, not product applied. No growth regulator at follow-up: the first visit's lasts up to 6 months on roach nymphs.",
+        "notes": "Measure progress by live sightings, and glue board counts where placed, not product applied. No growth regulator at follow-up: the first visit's lasts up to 6 months on roach nymphs.",
         "lineMeta": {
           "On a vehicle: the first visit's limits still apply (no bait on the dash, in a vent or in direct sun; no spray on electrical parts; do not wet carpet or seats)": {
             "scope": "interior",
@@ -3520,8 +3520,8 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Vehicle German Roach Treatment\nAsk and record where it parks, and whether the home or workplace has roaches\nBefore any product: food, trash, child seats, pet items and floor mats out\nVacuum seats, seat tracks, under seats, console, door pockets and trunk before any product\nGel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams\nUse non-repellent crack-and-crevice treatment in seat tracks, under-seat frames and trunk seams\nGrowth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft\nPlace 2 monitors (under a front seat, in the trunk) and record the count\nDoors open until the spray dries; nobody rides and no child seat goes back in until then\nTell the customer: park in shade when possible; no food in the vehicle until the follow-up",
-        "secondary": "",
+        "primary": "Vehicle German Roach Treatment\nAsk and record where it parks, and whether the home or workplace has roaches\nBefore any product: food, trash, child seats, pet items and floor mats out\nVacuum seats, seat tracks, under seats, console, door pockets and trunk before any product\nUse non-repellent crack-and-crevice treatment in seat tracks, under-seat frames and trunk seams\nGrowth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft\nDoors open until the spray dries; nobody rides and no child seat goes back in until then\nTell the customer: park in shade when possible; no food in the vehicle until the follow-up",
+        "secondary": "Optional: gel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams\nOptional: place 2 glue boards (under a front seat, in the trunk) and record the count",
         "lineMeta": {
           "Vehicle German Roach Treatment": {
             "scope": "interior",
@@ -3539,7 +3539,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Place 2 monitors (under a front seat, in the trunk) and record the count": {
+          "Optional: place 2 glue boards (under a front seat, in the trunk) and record the count": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -3551,7 +3551,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Gel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams": {
+          "Optional: gel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -3594,8 +3594,7 @@
         "notes": "Vehicle label limits. Gel bait (Advion, EPA 100-1484): never within reach of a child or pet, never on a food surface, never on the dash, in a vent or in direct sun (above 120 F it turns liquid and stops working). Growth regulator (Tekko Pro, EPA 53883-335, lists automobiles): never on wiring, switches, screens or other electrical parts; do not wet carpet or seats; test a hidden spot of fabric first. Non-repellent (Antapex WSG, EPA 91234-401, lists autos): never on electrical parts, never to drip or run. Never spray a baited surface; never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up. Book the follow-up for day 14: the price covers both visits.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
-          "Tekko Pro IGR",
-          "Advion Evolution Cockroach Gel Bait"
+          "Tekko Pro IGR"
         ],
         "mixRates": [
           {
@@ -3632,6 +3631,7 @@
           {
             "product": "Advion Evolution Cockroach Gel Bait",
             "generic": "Atticus Savitri Cockroach Gel Bait",
+            "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
             "epa": "100-1484"
@@ -3641,8 +3641,8 @@
       {
         "visit": 5,
         "month": "Any",
-        "primary": "Vehicle Roach Add-On\nAsk and record where it parks, and whether the home or workplace has roaches\nBefore any product: food, trash, child seats, pet items and floor mats out\nVacuum seats, seat tracks, under seats, console, door pockets and trunk before any product\nGel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams\nGrowth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft\nPlace 2 monitors (under a front seat, in the trunk) and record the count\nDoors open until the spray dries; nobody rides and no child seat goes back in until then\nTell the customer: park in shade when possible; no food in the vehicle until the follow-up",
-        "secondary": "",
+        "primary": "Vehicle Roach Add-On\nAsk and record where it parks, and whether the home or workplace has roaches\nBefore any product: food, trash, child seats, pet items and floor mats out\nVacuum seats, seat tracks, under seats, console, door pockets and trunk before any product\nUse non-repellent crack-and-crevice treatment in seat tracks, under-seat frames and trunk seams\nGrowth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft\nDoors open until the spray dries; nobody rides and no child seat goes back in until then\nTell the customer: park in shade when possible; no food in the vehicle until the follow-up",
+        "secondary": "Optional: gel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams\nOptional: place 2 glue boards (under a front seat, in the trunk) and record the count",
         "lineMeta": {
           "Vehicle Roach Add-On": {
             "scope": "interior",
@@ -3660,7 +3660,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Place 2 monitors (under a front seat, in the trunk) and record the count": {
+          "Optional: place 2 glue boards (under a front seat, in the trunk) and record the count": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -3672,13 +3672,21 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Gel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams": {
+          "Optional: gel bait, small spots in cracks out of reach of children and pets: seat tracks, under-seat frames, console seams, glove box hinge, trunk seams": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
               "Advion Evolution Cockroach Gel Bait"
             ],
             "completionApplicationMethod": "bait_placement"
+          },
+          "Use non-repellent crack-and-crevice treatment in seat tracks, under-seat frames and trunk seams": {
+            "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Atticus Antapex WSG"
+            ],
+            "completionApplicationMethod": "spot_treatment"
           },
           "Growth regulator, light crack-and-crevice spray: carpet edges, under seats, trunk; 1 gallon per 1,000 sq ft": {
             "scope": "interior",
@@ -3704,12 +3712,29 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Rider on a home German roach job: gel bait and growth regulator only, no non-repellent spray in the vehicle. Vehicle label limits. Gel bait (Advion, EPA 100-1484): never within reach of a child or pet, never on a food surface, never on the dash, in a vent or in direct sun (above 120 F it turns liquid and stops working). Growth regulator (Tekko Pro, EPA 53883-335, lists automobiles): never on wiring, switches, screens or other electrical parts; do not wet carpet or seats; test a hidden spot of fabric first. Never spray a baited surface; never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up.",
+        "notes": "Rider on a home German roach job, with gel bait optional. Vehicle label limits. Gel bait (Advion, EPA 100-1484): never within reach of a child or pet, never on a food surface, never on the dash, in a vent or in direct sun (above 120 F it turns liquid and stops working). Growth regulator (Tekko Pro, EPA 53883-335, lists automobiles): never on wiring, switches, screens or other electrical parts; do not wet carpet or seats; test a hidden spot of fabric first. Non-repellent (Antapex WSG, EPA 91234-401, lists autos): never on electrical parts, never to drip or run. Never spray a baited surface; never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up.",
         "completionDefaultProducts": [
-          "Tekko Pro IGR",
-          "Advion Evolution Cockroach Gel Bait"
+          "Atticus Antapex WSG",
+          "Tekko Pro IGR"
         ],
         "mixRates": [
+          {
+            "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
+            "where": "Vehicle: cracks and seams, light application",
+            "perGallon": {
+              "amount": 10,
+              "amountMax": 30,
+              "unit": "g"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "keep off electrical parts",
+            "epa": "91234-401"
+          },
           {
             "product": "Tekko Pro IGR",
             "where": "Vehicle: cracks and spots, light application",
@@ -3727,6 +3752,7 @@
           {
             "product": "Advion Evolution Cockroach Gel Bait",
             "generic": "Atticus Savitri Cockroach Gel Bait",
+            "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
             "epa": "100-1484"

@@ -84,11 +84,29 @@ function checkFix(git, from, to) {
   return why ? no(why) : { ok: true, lines: lineCount(git, from, to) };
 }
 
-// Two parents, the second one from the base branch, and exactly the files git itself would have produced.
-function isAutomaticMerge(git, commit, [first, second], base) {
-  if (git.try('merge-base', '--is-ancestor', second, base) === null) return false;
+// Exactly the files git itself would have produced from the two parents.
+function isCleanMerge(git, commit, [first, second]) {
   const tree = git.try('merge-tree', '--write-tree', '--no-messages', first, second);
   return tree !== null && tree.trim() === git('rev-parse', `${commit}^{tree}`).trim();
+}
+
+// Two parents, the second one from the base branch, and nothing edited by hand.
+function isAutomaticMerge(git, commit, parents, base) {
+  return git.try('merge-base', '--is-ancestor', parents[1], base) !== null && isCleanMerge(git, commit, parents);
+}
+
+/**
+ * The commit whose full `tests` count for this head: the newest one with a run, when every commit after it is an
+ * automatic merge of the base (owner 2026-12-24). A run on the head itself always decides, whatever it says.
+ */
+function testedCommit({ git, head, base, runsOf }) {
+  for (let sha = head; ;) {
+    const runs = runsOf(sha);
+    if (runs.some((r) => r.conclusion !== 'skipped')) return { sha, runs, carried: sha !== head };
+    const parents = git('rev-list', '--parents', '-n', '1', sha).trim().split(' ').slice(1);
+    if (parents.length !== 2 || !isAutomaticMerge(git, sha, parents, base)) return { sha: head, runs: [], carried: false };
+    [sha] = parents;
+  }
 }
 
 /** Walk every commit after the reviewed one. ok only when each is an automatic merge or an allowed fix. */
@@ -132,4 +150,4 @@ function carriesOver({ review, reviewsComplete, head, base, git, tail }) {
   return { ok: true, status: 'TAIL_OK' };
 }
 
-module.exports = { carriesOver };
+module.exports = { carriesOver, isCleanMerge, testedCommit };

@@ -391,6 +391,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     // Where and when the active stop was opened.
     private var activeStopLocation: CLLocation?
     private var activeStopSetAt: Date?
+    private var activeStopIsLast = false
     // The staff page's photo window takes a press itself while it is on screen.
     var photoWindowOpen = false
     private var pressChain: Task<Void, Never>?
@@ -447,14 +448,25 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         houseNotes.microphone.onChange = { [weak self] in self?.emitDeviceStatePayload() }
     }
 
-    func setActiveStop(id: String?, label: String?, staffId: String? = nil, customerId: String? = nil) {
+    // `isLastOfDay`: no other visit of this person is open today. nil = nobody said so now, it stays as it was.
+    func setActiveStop(id: String?, label: String?, staffId: String? = nil, customerId: String? = nil, isLastOfDay: Bool? = nil) {
         let clean = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clean != activeStopId { activeStopLocation = nil }
         activeStopId = clean.isEmpty ? nil : clean
         activeStopOwner = clean.isEmpty ? (nil, nil) : (staffId, customerId)
         activeStopLabel = clean.isEmpty ? nil : label?.trimmingCharacters(in: .whitespacesAndNewlines)
         activeStopSetAt = activeStopId == nil ? nil : Date()
+        if let isLastOfDay { activeStopIsLast = isLastOfDay }
+        syncLastStop()
+        if activeStopIsLast, activeStopId != nil { Task { await healthMonitor.renewLeaveReminderIfShown(authorized: isSessionAuthorized) } }
         syncStopLocation()
+    }
+
+    // After the last visit is closed its place stays, until he leaves or another visit opens.
+    private func syncLastStop() {
+        if !activeStopIsLast { healthMonitor.setLastStop(nil) }
+        else if activeStopId != nil { healthMonitor.setLastStop(activeStopLocation?.coordinate) }
+        healthMonitor.refreshLeaveReminder(authorized: isSessionAuthorized)
     }
 
     // GPS must run while a stop is active: without a parked reading a press with the phone locked gives no photo.
@@ -698,13 +710,17 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         Task { _ = try? await Wearables.shared.handleUrl(url) }
     }
 
-    func startRegistration() async throws {
+    // Answers what to tell him when they were paired before; nil after a new pairing.
+    func startRegistration() async throws -> String? {
         guard isSDKConfigured || configureSDK() else {
             throw NSError(domain: "WavesAdminGlasses", code: 10, userInfo: [NSLocalizedDescriptionKey: "Meta glasses toolkit is not configured in this build."])
         }
         healthMonitor.markGlassesEnrolled()
-        try await Wearables.shared.startRegistration()
-        healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
+        defer { healthMonitor.refreshLeaveReminder(authorized: isSessionAuthorized) }
+        do { try await Wearables.shared.startRegistration() } catch RegistrationError.alreadyRegistered {
+            return isConnected ? "The glasses are paired and connected." : "The glasses are already paired. Take them out of the case and put them on."
+        }
+        return nil
     }
 
     #if DEBUG
@@ -970,7 +986,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func resumePassiveListenersIfConnected() {
         isSessionAuthorized = true
         guard !HandoffLock.shared.isActive else { return }
-        healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
+        healthMonitor.refreshLeaveReminder(authorized: isSessionAuthorized)
+        healthMonitor.refreshChargeReminder(authorized: isSessionAuthorized)
         syncStopLocation()
         if isSDKConfigured && devicesTask == nil { observeDevices() }
         guard isConnected, let id = selectedDeviceId ?? Wearables.shared.devices.first else {
@@ -1348,7 +1365,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func signOut() {
         isSessionAuthorized = false
         photoWindowOpen = false
-        setActiveStop(id: nil, label: nil)
+        setActiveStop(id: nil, label: nil, isLastOfDay: false)
         pauseForHandoff()
         cancelDeviceStateTokens()
         tearDownPassiveListeners()
@@ -1392,8 +1409,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private func applyHealthSnapshot(_ snap: GlassesHealthSnapshot) {
         isConnected = snap.connected; deviceName = snap.deviceName; batteryPercent = snap.batteryLevel; thermalStatus = snap.thermalLevel
         rememberGlassesOutput()
-        let events = healthMonitor.evaluate(snap, location: lastLocation, stopLabel: activeStopLabel)
-        healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
+        let events = healthMonitor.evaluate(snap, location: lastLocation, stopLabel: activeStopLabel, mayAlert: isSessionAuthorized && !HandoffLock.shared.isActive)
+        healthMonitor.refreshLeaveReminder(authorized: isSessionAuthorized)
+        healthMonitor.refreshChargeReminder(authorized: isSessionAuthorized)
         emitDeviceStatePayload()
         events.forEach { handleHealthEvent($0) }
     }
@@ -1869,7 +1887,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             markSpeedUnknown()
         }
         if activeStopId != nil {
-            if accurate, activeStopLocation == nil { activeStopLocation = loc }
+            if accurate, activeStopLocation == nil { activeStopLocation = loc; syncLastStop() }
             // A visit that nobody closed must not keep GPS on all night.
             if let since = activeStopSetAt, Date().timeIntervalSince(since) > GlassesGuardrails.activeStopMaxSeconds { setActiveStop(id: nil, label: nil) }
         }

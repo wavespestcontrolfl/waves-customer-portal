@@ -17,7 +17,8 @@
 //
 // Eligible: an open, customer-viewable estimate (the durable call-side
 // verdict, isEstimateCustomerViewable + isEstimateAcceptActive), not a
-// property group, not drafted from a visit (that visit was the look), with a
+// property group, not drafted from a visit (that visit was the look), not a
+// one-time-only quote (owner 2026-12-24, quoteIsOneTimeOnly), with a
 // customer account whose stored address is the estimate's property (the
 // consultation offer's sameProperty rule). A customer who already has an open
 // Waves Assessment gets the page's already_booked state. One whose Waves
@@ -124,8 +125,11 @@ async function assessmentEligibility(estimate, data, conn = db) {
   // own check, inspection-public.js).
   const visit = await inspection().findOpenVisit(conn, customer.id, { assessmentOnly: true });
   if (visit) return { state: 'already_booked', customer, visit };
-  const { rodentInspectionFeeApplies } = require('../services/estimate-consultation-offer');
+  const { rodentInspectionFeeApplies, quoteIsOneTimeOnly } = require('../services/estimate-consultation-offer');
+  // All after the open-visit read, so a visit already booked keeps its page. Owner 2026-12-24: only a quote with a
+  // recurring plan offers the visit.
   for (const refuses of [
+    () => quoteIsOneTimeOnly(estimate, data),
     () => suppressedByFirstVisitTreats(estimate, data, conn),
     () => hadCompletedAssessmentLook(conn, estimate),
     () => rodentInspectionFeeApplies(conn, estimate, data),

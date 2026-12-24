@@ -349,7 +349,7 @@ describe('adapters project onto the canonical shape', () => {
     // the lane policy. SMS intake delegates its lock to the service.
     const scheduler = require('fs').readFileSync(require('path').join(__dirname, '..', 'services', 'scheduler.js'), 'utf8');
     const mapped = Object.entries(LANE_RUNTIME).filter(([, p]) => p.workflow_id);
-    expect(mapped.map(([l]) => l).sort()).toEqual(['access-code-capture', 'call-commitment-contact-check', 'call_incidents', 'call_research', 'call_self_audit', 'shadow_judge',
+    expect(mapped.map(([l]) => l).sort()).toEqual(['access-code-capture', 'call-commitment-contact-check', 'call_incidents', 'call_self_audit', 'shadow_judge',
       'sms-commitment-fulfillment', 'sms-operational-actions', 'voice_profile']);
     const smsIntake = require('fs').readFileSync(require('path').join(__dirname, '..', 'services', 'sms-operational-actions.js'), 'utf8');
     expect(scheduler).toContain("require('./sms-operational-actions')");
@@ -361,9 +361,9 @@ describe('adapters project onto the canonical shape', () => {
       expect(callsite).toContain(`runExclusive('${policy.workflow_id}'`);
       expect(jobHealth.laneForJob(policy.workflow_id)).toBe(laneId);
     }
-    const miner = jobHealth.fromRow({ job_name: 'call-research-miner', last_status: 'running', last_started_at: ago(7 * 60e3) });
-    expect(miner.laneId).toBe('call_research');
-    expect(policyFor(miner.laneId).stall_after_ms).toBe(900_000);
+    const batch = jobHealth.fromRow({ job_name: 'call-commitment-contact-check', last_status: 'running', last_started_at: ago(7 * 60e3) });
+    expect(batch.laneId).toBe('call-commitment-contact-check');
+    expect(policyFor(batch.laneId).stall_after_ms).toBe(900_000);
     expect(jobHealth.laneForJob('no_such_job')).toBeNull();
   });
 

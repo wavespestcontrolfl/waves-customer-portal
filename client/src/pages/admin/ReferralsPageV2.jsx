@@ -6,17 +6,20 @@ import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { ActionFeedback, Button, SearchInput, cn, useConfirmDialog } from "../../components/ui";
 import { getAdminUser } from "../../lib/adminAuth";
+import { formatPhone } from "../../lib/formatPhone";
 import { formatETDate } from "../../lib/timezone";
 import { ConvertDialog, EnrollDialog, customerDisplayName } from "./referrals/CustomerDialogs";
 import { DashboardTab } from "./referrals/DashboardTab";
-import { ErrorRow, LINK, PageFrame, ROW, Section, fd } from "./referrals/parts";
+import { ErrorRow, LINK, PageFrame, ROW, Section, fd, friendName } from "./referrals/parts";
 import { PayoutsTab } from "./referrals/PayoutsTab";
 import { PromotersTab } from "./referrals/PromotersTab";
 import { QueueSection, SubmitAction, SubmitDialog, payoutQuestion, rejectQuestion, submitQuestion } from "./referrals/ReferralQueue";
 import { SettingsTab } from "./referrals/SettingsTab";
+import { convertedNotice, enrolledNotice, submittedNotice } from "./referrals/results";
 import { useCustomerSearch } from "./referrals/useCustomerSearch";
 import { useNotice } from "./referrals/useNotice";
 import { useReferralDraft } from "./referrals/useReferralDraft";
+import { useReferralSettings } from "./referrals/useReferralSettings";
 import { useReferralsData } from "./referrals/useReferralsData";
 
 const API = import.meta.env.VITE_API_URL || "/api";
@@ -42,36 +45,18 @@ function af(path, opts = {}) {
   });
 }
 
-// The flat tab bar is grouped into parent sections, each revealing its leaf
-// tabs in a sub-row. `tab` still holds the LEAF key, so every {tab === "..."}
-// render block below is unchanged.
-const REFERRALS_TAB_LEAVES = [
+const REFERRALS_TABS = [
   { key: "dashboard", label: "Overview" },
   { key: "queue", label: "Queue" },
   { key: "promoters", label: "Promoters" },
-  { key: "payouts", label: "Payouts" },
   { key: "settings", label: "Settings" },
 ];
-const REFERRALS_TAB_GROUPS = [
-  {
-    key: "overview",
-    label: "Overview",
-    tabs: ["dashboard"],
-  },
-  { key: "queue", label: "Queue", tabs: ["queue"] },
-  {
-    key: "promoters",
-    label: "Promoters",
-    tabs: ["promoters", "payouts"],
-  },
-  { key: "settings", label: "Settings", tabs: ["settings"] },
-];
-const REFERRALS_LEAF_BY_KEY = Object.fromEntries(
-  REFERRALS_TAB_LEAVES.map((l) => [l.key, l]),
-);
-// `?tab=queue` (the new-referral bell row's link) opens that tab. An old `?tab=analytics` link, or a tab that
-// does not exist, opens Overview, which now holds those figures.
-const tabFromUrl = (wanted) => (wanted && Object.hasOwn(REFERRALS_LEAF_BY_KEY, wanted) ? wanted : "dashboard");
+// `?tab=queue` (the new-referral bell row's link) opens that tab. An old `?tab=payouts` link opens Promoters, which
+// now holds the payout requests. An old `?tab=analytics` link, or a tab that does not exist, opens Overview.
+const tabFromUrl = (wanted) => {
+  const key = wanted === "payouts" ? "promoters" : wanted;
+  return REFERRALS_TABS.some((t) => t.key === key) ? key : "dashboard";
+};
 
 // Inbound referral actions answer with the server's own reason (a 409 says
 // which guard refused), so the card can show it instead of "HTTP 409".
@@ -102,28 +87,25 @@ function inboundEvidenceLine(evidence) {
 
 function inboundConfirmedMessage(result) {
   if (result.error === "convert_failed")
-    return "Error: referral saved, but the conversion failed. Use Convert on it in the queue below.";
+    return "Referral saved, but the conversion failed. Use Convert on it in the queue below.";
   // result.step2: the amount varies (the yearly limit), so the words come from what posted.
   if (result.error === "credit_failed")
     return result.step2
       ? "Referral confirmed, but the credits did not post. They post at the next plan visit."
       : "Referral confirmed, but the $25 credits did not post. They post at the next plan visit.";
-  if (result.credited && result.step2) {
+  if (result.credited) {
     const { referrerDollars, refereeDollars, referrerReason } = result.credited;
     const limit = referrerReason === "cap_reached" ? " The member is at the yearly limit." : "";
     const cents = (n) => (Number.isInteger(Number(n)) ? `$${Number(n)}` : `$${Number(n).toFixed(2)}`);
-    return `Referral confirmed. ${cents(referrerDollars)} credited to the member and ${cents(refereeDollars)} to the friend.${limit}`;
+    const who = result.step2 ? "member" : "referrer";
+    return `Referral confirmed. ${cents(referrerDollars)} credited to the ${who} and ${cents(refereeDollars)} to the friend.${limit}`;
   }
-  if (result.credited) return "Referral confirmed. $25 credited to both accounts.";
   if (!result.creditsNow)
     return result.step2
       ? "Referral confirmed. The credits post at the next completed plan visit."
       : "Referral confirmed. The $25 credits post at the next completed plan visit.";
   return "Referral confirmed. The credit step posted nothing; check the referral in the queue below.";
 }
-
-// The line under the Queue's inbound heading: the flat $25 words with Step 2 off, no amount with it on.
-const inboundIntro = (step2) => `Plan customers who came in through a referral link or named a referrer. Confirm the referrer to pay the ${step2 ? "" : "$25 "}rewards.`;
 
 // What a confirm does, in words. Gate off: the flat $25 words. Under Step 2 the rule comes from the card's terms, which
 // were computed for the suggested member: when staff picked someone else the standing is not known, so the line says the
@@ -202,7 +184,7 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
         {c.name || "(no name)"}
         <span className="text-ink-secondary">
           {c.city ? ` · ${c.city}` : ""}
-          {c.phone ? ` · ${c.phone}` : ""}
+          {c.phone ? ` · ${formatPhone(c.phone)}` : ""}
           {note ? ` · ${note}` : ""}
         </span>
       </span>
@@ -234,7 +216,7 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
             A referrer's 3rd, 5th or 10th referral also sends the usual milestone text.
           </div>
           <ActionSlider label="Confirm the referrer" actions={[
-            { key: "confirm", label: busy ? "Confirming…" : "Confirm", onClick: confirm, disabled: busy },
+            { key: "confirm", label: "Confirm", onClick: confirm, loading: busy },
             { key: "cancel", label: "Cancel", quiet: true, onClick: () => setChosen(null), disabled: busy },
           ]} />
         </div>
@@ -269,7 +251,7 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
             <div className="space-y-2">
               <div>Remove {firstName} from this list for good?</div>
               <ActionSlider label="Remove from the list" actions={[
-                { key: "remove", label: "Yes, not a referral", onClick: dismiss, disabled: busy },
+                { key: "remove", label: "Yes, not a referral", onClick: dismiss, loading: busy },
                 { key: "cancel", label: "Cancel", quiet: true, onClick: () => setDismissing(false), disabled: busy },
               ]} />
             </div>
@@ -362,10 +344,7 @@ function ThankYouNotes({ refreshKey, flash }) {
   if (total === 0) return null;
   return (
     <Section title={`Thank-you notes to write (${total})`}>
-      <p className="m-0 px-4 pt-3 text-ink-secondary">
-        Write one note by hand to each member below. Each row is one friend who booked. Do not name the friend in
-        the note. Open the member to correct an address.
-      </p>
+      <p className="m-0 px-4 pt-3 text-ink-secondary">Each row is one friend who booked. Do not name the friend in the note.</p>
       {notes.map((note) => (
         <div key={note.referralId} className={cn(ROW, "flex items-center justify-between gap-3")}>
           <div className="min-w-0">
@@ -384,9 +363,7 @@ function ThankYouNotes({ refreshKey, flash }) {
               Owed since {formatETDate(note.owedSince, { month: "short", day: "numeric", year: "numeric" })}
             </div>
           </div>
-          <Button className="shrink-0" onClick={() => markWritten(note)} disabled={!idle}>
-            {busyId === note.referralId ? "Saving..." : "Mark written"}
-          </Button>
+          <Button className="shrink-0" onClick={() => markWritten(note)} loading={busyId === note.referralId} disabled={!idle}>Done</Button>
         </div>
       ))}
       {(nextCursor || after) && (
@@ -394,8 +371,8 @@ function ThankYouNotes({ refreshKey, flash }) {
           <span>
             Showing {after ? "the next" : "the oldest"} {notes.length} of {total}.
           </span>
-          {after && <Button onClick={() => goTo("")} disabled={!idle}>First page</Button>}
-          {nextCursor && <Button onClick={() => goTo(nextCursor)} disabled={!idle}>Next page</Button>}
+          {after && <Button onClick={() => goTo("")} disabled={!idle}>First</Button>}
+          {nextCursor && <Button onClick={() => goTo(nextCursor)} disabled={!idle}>Next</Button>}
         </div>
       )}
     </Section>
@@ -410,7 +387,6 @@ function QueueTab({ inbound, queue, errors, isAdmin, version, rows, onRetry, fla
     {errors.inbound && <ErrorRow what="inbound referrals needing confirmation" onRetry={onRetry} />}
     {inbound.items.length > 0 && (
       <Section title={`Needs confirmation (${inbound.items.length})`}>
-        <p className="m-0 px-4 pt-3 text-ink-secondary">{inboundIntro(inbound.step2)}</p>
         {inbound.items.map((item) => (
           <InboundReferralCard key={item.customerId} item={item} step2={inbound.step2} onDone={onRetry} onResult={setResult} />
         ))}
@@ -430,7 +406,6 @@ export default function ReferralsPageV2() {
   const data = useReferralsData(af);
   const { stats, promoters, queue, inbound, payouts, loading, load } = data;
   const loadErrors = data.errors;
-  const [settings, setSettings] = useState(null);
   const [search, setSearch] = useState("");
   // Promoters tab rows. `promoters` stays the unsearched first page (the
   // Overview's Top promoters reads it); `promoterRows` follows the search box
@@ -449,7 +424,6 @@ export default function ReferralsPageV2() {
   // Modals
   const [convertModal, setConvertModal] = useState(null);
   const [enrollModal, setEnrollModal] = useState(false);
-  const [settingsEditing, setSettingsEditing] = useState(null);
 
   const { custSearch, setCustSearch, custResults, setCustResults, custReq, resetCustSearch } = useCustomerSearch();
 
@@ -533,21 +507,7 @@ export default function ReferralsPageV2() {
     return () => clearTimeout(t);
   }, [search, fetchPromoters]);
 
-  const [settingsError, setSettingsError] = useState(false);
-  const [settingsStep2, setSettingsStep2] = useState(false);
-  const loadSettings = useCallback(() => {
-    setSettingsError(false);
-    af("/admin/referrals/settings")
-      .then((r) => {
-        setSettings(r.settings);
-        setSettingsStep2(r.step2 === true);
-      })
-      .catch(() => setSettingsError(true));
-  }, []);
-
-  useEffect(() => {
-    if (tab === "settings" && !settings) loadSettings();
-  }, [tab]);
+  const settingsTab = useReferralSettings({ request: af, open: tab === "settings", flash, onSaved: load });
 
   // Editing the text also drops the convert dialog's picked customer, so the
   // field can never show one name while Convert sends another customer's id.
@@ -562,7 +522,7 @@ export default function ReferralsPageV2() {
         `/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
       );
       if (req !== custReq.current) return;
-      setCustResults(r.customers || []);
+      setCustResults(r.customers?.length ? r.customers : "none");
     } catch {
       if (req !== custReq.current) return;
       setCustResults(null); // null = the search failed
@@ -587,13 +547,13 @@ export default function ReferralsPageV2() {
     setEnrollPending(true);
     setEnrollError("");
     try {
-      await af("/admin/referrals/enroll", {
+      const r = await af("/admin/referrals/enroll", {
         method: "POST",
         body: JSON.stringify({ customerId }),
       });
       inFlight.current.delete("enroll");
       setEnrollPending(false);
-      flash("Promoter enrolled");
+      flash(...enrolledNotice(r));
       closeEnroll();
       load();
     } catch (e) {
@@ -646,11 +606,15 @@ export default function ReferralsPageV2() {
       );
       return;
     }
+    if (convertModal.monthlyValue !== "" && !(Number(convertModal.monthlyValue) >= 0)) {
+      setConvertError("Monthly value must be 0 or more.");
+      return;
+    }
     inFlight.current.add("convert");
     setConvertPending(true);
     setConvertError("");
     try {
-      await af(`/admin/referrals/${convertModal.id}/convert`, {
+      const r = await af(`/admin/referrals/${convertModal.id}/convert`, {
         method: "POST",
         body: JSON.stringify({
           customerId: convertModal.customerId,
@@ -660,7 +624,7 @@ export default function ReferralsPageV2() {
       });
       inFlight.current.delete("convert");
       setConvertPending(false);
-      flash("Referral converted");
+      flash(...convertedNotice(r));
       closeConvert();
       load();
     } catch (e) {
@@ -669,26 +633,6 @@ export default function ReferralsPageV2() {
       setConvertPending(false);
       setConvertError(e.message || "Could not convert this referral.");
     }
-  };
-
-  const handleSaveSettings = async () => {
-    if (!settingsEditing) return;
-    try {
-      const r = await af("/admin/referrals/settings", {
-        method: "PUT",
-        body: JSON.stringify(settingsEditing),
-      });
-      setSettings(r.settings);
-      setSettingsEditing(null);
-      flash("Settings saved");
-    } catch (e) {
-      flash(e.message, true);
-    }
-  };
-
-  const copyLink = (link) => {
-    navigator.clipboard.writeText(link);
-    flash("Copied");
   };
 
   // Submit referral dialog. The draft stays when it closes; a failure shows inside it.
@@ -704,23 +648,31 @@ export default function ReferralsPageV2() {
     resetCustSearch();
   };
   const handleSubmitRef = async () => {
-    if (submitting || !draft.referrer || !refForm.name || !refForm.phone) return;
-    if (!(await confirm(...submitQuestion(draft)))) return;
-    setSubmitting(true);
-    setSubmitError("");
-    try {
-      await af("/admin/referrals/submit", {
-        method: "POST",
-        body: JSON.stringify(refForm),
-      });
-      draft.reset();
-      setSubmitOpen(false);
-      flash("Referral submitted");
-      load();
-    } catch (e) {
-      setSubmitError(e.message || "Could not submit this referral.");
+    if (inFlight.current.has("submit") || !draft.referrer || !refForm.name || !refForm.phone) return;
+    // The server refuses a number under ten digits. Say so before the question names it as the number to text.
+    if (refForm.phone.replace(/\D/g, "").length < 10) {
+      setSubmitError("Enter a valid phone number");
+      return;
     }
-    setSubmitting(false);
+    inFlight.current.add("submit");
+    setSubmitError("");
+    if (await confirm(...submitQuestion(draft))) {
+      setSubmitting(true);
+      try {
+        const r = await af("/admin/referrals/submit", {
+          method: "POST",
+          body: JSON.stringify(refForm),
+        });
+        draft.reset();
+        setSubmitOpen(false);
+        flash(...submittedNotice(r));
+        load();
+      } catch (e) {
+        setSubmitError(e.message || "Could not submit this referral.");
+      }
+      setSubmitting(false);
+    }
+    inFlight.current.delete("submit");
   };
 
   // Editing after a pick is handled in searchCustomers. The picked result unmounts, so focus moves to the next field.
@@ -740,9 +692,6 @@ export default function ReferralsPageV2() {
     );
   }
 
-  const activeGroup =
-    REFERRALS_TAB_GROUPS.find((g) => g.tabs.includes(tab)) ||
-    REFERRALS_TAB_GROUPS[0];
   // Row controls are off while a row saves and while the lists are being read again.
   const rowState = { busy: rowBusy, locked: rowBusy !== null || data.refreshing, error: rowError };
   const queueLabel = loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
@@ -752,40 +701,28 @@ export default function ReferralsPageV2() {
       <AdminCommandHeader
         title="Referrals"
         icon={Gift}
-        sections={REFERRALS_TAB_GROUPS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))}
-        activeKey={activeGroup.key}
-        onSectionChange={(key) => {
-          const g = REFERRALS_TAB_GROUPS.find((x) => x.key === key);
-          if (g) openTab(g.tabs[0]);
-        }}
+        sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))}
+        activeKey={tab}
+        onSectionChange={openTab}
         ariaLabel="Referrals section"
-        secondarySections={
-          activeGroup.tabs.length > 1
-            ? activeGroup.tabs.map((key) => REFERRALS_LEAF_BY_KEY[key])
-            : []
-        }
-        secondaryActiveKey={tab}
-        onSecondaryChange={openTab}
-        secondaryAriaLabel="Referrals sub-section"
       />
       <div className="space-y-4">
         {notice && <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>}
         {tab === "queue" && <SubmitAction onClick={() => setSubmitOpen(true)} />}
         {{
           dashboard: () => <DashboardTab stats={stats} month={data.month} monthFailed={data.monthFailed} onRetryMonth={data.loadMonth}
-            queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />,
+            promoters={promoters} errors={loadErrors} onRetry={load} />,
           queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} version={data.version} rows={rowState} onRetry={load} flash={flash}
             onStatus={handleStatusChange} onReject={async (r) => { if (await confirm(...rejectQuestion(r))) handleStatusChange(r.id, "rejected"); }}
-            onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />,
+            onConvert={(r) => setConvertModal({ id: r.id, name: friendName(r), customerId: "", tier: "", monthlyValue: "" })} />,
           promoters: () => <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
-            firstPageError={firstPageFailed} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
-          onEnroll={() => setEnrollModal(true)}
+            firstPageError={firstPageFailed} hasMore={promoterHasMore} onReload={load} onEnroll={() => setEnrollModal(true)}
             onRetry={() => fetchPromoters(...promoterLast.current)}
-            onMore={() => fetchPromoters(searchSeen.current, promoterPage + 1)} />,
-          payouts: () => <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} rows={rowState}
-            onApprove={async (p) => { if (await confirm(...payoutQuestion(p))) handleApprovePayout(p.id); }} />,
-          settings: () => <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
-            onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />,
+            onMore={() => fetchPromoters(searchSeen.current, promoterPage + 1)}>
+            <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} rows={rowState}
+              onApprove={async (p) => { if (await confirm(...payoutQuestion(p))) handleApprovePayout(p.id); }} />
+          </PromotersTab>,
+          settings: () => <SettingsTab {...settingsTab} />,
         }[tab]()}
       </div>
       {convertModal && <ConvertDialog draft={convertModal} onDraft={(change) => setConvertModal((m) => ({ ...m, ...change }))}

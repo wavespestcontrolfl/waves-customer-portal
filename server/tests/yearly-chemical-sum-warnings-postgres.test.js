@@ -53,7 +53,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     await db.raw(`CREATE TABLE service_products (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), service_record_id uuid, product_name text,
       epa_reg_number text, application_method text, total_amount numeric, amount_unit text,
-      area_value numeric, area_unit text
+      area_value numeric, area_unit text, application_area text
     )`);
     await db.raw(`CREATE TABLE property_application_history (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, service_record_id uuid,
@@ -77,7 +77,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
   async function recordApp({
     cust, prop, productId = null, date, rate = null, unit = null, qty = null, qtyUnit = null, areaSqft = null,
     method = null, svcKey = 'lawn_care_6wk', svcType = 'Every 6 Weeks Lawn Care', svcCat = 'lawn',
-    spProductName = null, spTotalAmount = null, spAmountUnit = null, spAreaValue = null, spAreaUnit = null,
+    spProductName = null, spTotalAmount = null, spAmountUnit = null, spAreaValue = null, spAreaUnit = null, spArea = null,
   }) {
     const ssId = randomUUID();
     const srId = randomUUID();
@@ -93,7 +93,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     if (spProductName || spTotalAmount != null) {
       [spId] = (await db('service_products').insert({
         service_record_id: srId, product_name: spProductName, application_method: method,
-        total_amount: spTotalAmount, amount_unit: spAmountUnit, area_value: spAreaValue, area_unit: spAreaUnit,
+        total_amount: spTotalAmount, amount_unit: spAmountUnit, area_value: spAreaValue, area_unit: spAreaUnit, application_area: spArea,
       }).returning('id')).map((r) => r.id);
     }
     await db('property_application_history').insert({
@@ -183,7 +183,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
   });
 
   test('adds up the weed-spot ounces on one lawn over 365 days against its size in PostgreSQL', async () => {
-    await db.raw('CREATE TABLE IF NOT EXISTS customer_properties (id uuid PRIMARY KEY, customer_id uuid, is_primary boolean)');
+    await db.raw('CREATE TABLE IF NOT EXISTS customer_properties (id uuid PRIMARY KEY, customer_id uuid, is_primary boolean, linear_ft_perimeter integer)');
     await db.raw('CREATE TABLE IF NOT EXISTS customer_turf_profiles (customer_id uuid, active boolean, lawn_sqft integer)');
     const cust = randomUUID();
     const [prop, other] = [randomUUID(), randomUUID()];
@@ -201,6 +201,22 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     const sums = async (trx) => (await applicationLimits.checkLimits(cust, celsiusId, new Date('2026-08-15T16:00:00Z'), trx, { propertyId: prop }))
       .warnings.filter((w) => w.type === 'yearly_chemical_sum');
     expect(await db.transaction(sums)).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'celsius_lawn_amount', current: 105.9 })]);
+  });
+
+  test('counts outside sprays against the size saved for the home, and leaves out spot work recorded only indoors, in PostgreSQL', async () => {
+    await db.raw('CREATE TABLE IF NOT EXISTS customer_properties (id uuid PRIMARY KEY, customer_id uuid, is_primary boolean, linear_ft_perimeter integer)');
+    const [cust, prop] = [randomUUID(), randomUUID()];
+    await db('customers').insert({ id: cust, city: 'Sarasota', zip: '34231' });
+    await db('customer_properties').insert({ id: prop, customer_id: cust, is_primary: true, linear_ft_perimeter: 200 });
+    const [{ id: demandId }] = await db('products_catalog').insert({ name: 'Demand CS', category: 'insecticide', epa_reg_number: '100-1066' }).returning('id');
+    const spray = (date, flOz, extra = {}) => recordApp({ cust, prop, productId: demandId, date, spProductName: 'Demand CS', spTotalAmount: flOz, spAmountUnit: 'fl_oz', method: 'spot_treatment', ...extra });
+    await spray('2026-03-01', 5, { spArea: 'Kitchen, Interior entry points' });
+    const sums = async () => (await applicationLimits.checkLimits(cust, demandId, new Date('2026-08-15T16:00:00Z'), db, { propertyId: prop }))
+      .warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    expect(await sums()).toEqual([]);
+    // 200 ft x 6 ft at 1.2 fl oz per 1,000 is 1.44 fl oz a year.
+    await spray('2026-05-01', 1.8, { spArea: 'Back yard' });
+    expect(await sums()).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'lambda_cyhalothrin_band', current: 125 })]);
   });
 
   test('works cleanly on minimal schemas that omit service_products (e.g. lawn-v13-final-pass-limits)', async () => {

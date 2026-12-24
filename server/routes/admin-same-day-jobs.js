@@ -1,0 +1,32 @@
+'use strict';
+
+/**
+ * The "Same-day jobs" box on one stop (services/linked-day-jobs.js), mounted at /api/admin/schedule/:visitId/same-day-jobs.
+ * GET = the customer's jobs that day and which share one invoice, or { box: null }. A technician reads it for a visit
+ * assigned to them. POST { jobId, linked, seen } = the office's Link or Unlink, with
+ * the linked ids its box showed (409 when they changed since): admins only. Texts and charges nobody.
+ */
+const express = require('express');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { readBox, setLink } = require('../services/linked-day-jobs');
+
+const router = express.Router({ mergeParams: true });
+router.use(adminAuthenticate, requireTechOrAdmin);
+
+const send = (res, box) => {
+  res.set('Cache-Control', 'no-store');
+  return box ? res.json(box) : res.status(404).json({ error: 'Visit not found', code: 'not_found' });
+};
+const failed = (err, res, next) => (err.isOperational
+  ? res.status(err.status || 400).json({ error: err.message, code: err.code })
+  : next(err));
+
+router.get('/', async (req, res, next) => {
+  try { send(res, await readBox(req, req.params.visitId)); } catch (err) { failed(err, res, next); }
+});
+
+router.post('/', requireAdmin, async (req, res, next) => {
+  try { send(res, await setLink(req, req.params.visitId, { jobId: req.body?.jobId, linked: req.body?.linked, seen: req.body?.seen })); } catch (err) { failed(err, res, next); }
+});
+
+module.exports = router;

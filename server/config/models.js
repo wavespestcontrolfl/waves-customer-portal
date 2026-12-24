@@ -192,15 +192,12 @@ const DEFAULTS = Object.freeze({
   // SiteOne deals bell end-date read (owner 2026-11-19 "B"): one small extraction per deal email, Haiku 5.5.
   DEAL_END_DATE: 'claude-haiku-5-5',
   REVIEW_PRAISE_CLASSIFIER: 'claude-haiku-5-5',
-  // Alert clear-up agent (owner 2026-11-26: a larger model on the paid API, this lane only): Sonnet 5.5, the ROUTINE id.
-  ALERT_CLEAR: 'claude-sonnet-5-5',
   // Inbound email classification (email/email-classifier.js). Owner
   // 2026-11-27 ("yes", about $10-20 a month more): a replay on 286 real
   // emails with a blind referee on the 92 where three models differed found
   // this model right on 58, the stored labels on 33 (26 "spam" labels were
   // really "other"). Override with MODEL_EMAIL_CLASSIFY.
   EMAIL_CLASSIFY: 'claude-opus-5-5',
-  CALL_RESEARCH_ANTHROPIC: 'claude-opus-4-8',
   CALL_EXTRACTION_ANTHROPIC: 'claude-opus-4-8',
   VOICE_JUDGE: 'claude-opus-4-8',
   // Newsletter writer + event-curation scoring (owner ruling 2026-09-27):
@@ -391,18 +388,8 @@ const VOICE_COMMAND = process.env.MODEL_VOICE_COMMAND || DEFAULTS.VOICE_COMMAND;
 // about 19 times the price in the trial). Override via MODEL_DEAL_END_DATE.
 const DEAL_END_DATE = process.env.MODEL_DEAL_END_DATE || DEFAULTS.DEAL_END_DATE;
 
-// Alert clear-up agent (services/alert-clear-agent.js, GATE_ALERT_CLEAR_AGENT): decides whether an open admin alert about a customer
-// text, email, voicemail or missed call is answered. Pinned here, not on a tier: the owner chose a Sonnet-class model on the paid API
-// for this one lane (2026-11-26), and nobody reads the output (code checks the proof it names). Override via MODEL_ALERT_CLEAR.
-const ALERT_CLEAR = process.env.MODEL_ALERT_CLEAR || DEFAULTS.ALERT_CLEAR;
 // Inbound email classification (owner 2026-11-27): its own selector, off OPENAI_FAST.
 const EMAIL_CLASSIFY = process.env.MODEL_EMAIL_CLASSIFY || DEFAULTS.EMAIL_CLASSIFY;
-
-// Call-research miner's Anthropic leg (fallback by default). Pinned here per
-// the registry convention rather than riding FLAGSHIP: extraction-model
-// changes must be deliberate (they mix corpus provenance without a
-// prompt-version bump), so tier/report env changes must not move this.
-const CALL_RESEARCH_ANTHROPIC = process.env.MODEL_CALL_RESEARCH_ANTHROPIC || DEFAULTS.CALL_RESEARCH_ANTHROPIC;
 
 // V2 call-extraction's Anthropic fallback leg — same pinning rationale, own
 // env so extraction and the research miner can diverge deliberately.
@@ -561,7 +548,6 @@ const OPENAI_EVENTS_EDITORIAL = process.env.MODEL_EVENTS_EDITORIAL   || OPENAI_B
 const OPENAI_CSR_COACH        = process.env.MODEL_CSR_COACH          || OPENAI_BALANCED;
 const OPENAI_SMS_VERIFIER     = process.env.MODEL_SMS_VERIFIER       || OPENAI_BALANCED;
 const OPENAI_INTENT_COMPOSER  = process.env.MODEL_INTENT_COMPOSER    || OPENAI_BALANCED;
-const OPENAI_ALERT_CLEAR      = process.env.MODEL_OPENAI_ALERT_CLEAR || OPENAI_BALANCED;
 const OPENAI_LEAD_SYNOPSIS    = process.env.MODEL_LEAD_SYNOPSIS      || OPENAI_FAST;
 
 // Gemini image-GENERATION models (the "Nano Banana" line) — consumed by
@@ -1029,7 +1015,6 @@ const TEXT_POLICIES = Object.freeze({
   csrCoach: Object.freeze({ name: 'csrCoach', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_CSR_COACH }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }) }),
   smsVerifier: Object.freeze({ name: 'smsVerifier', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_SMS_VERIFIER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, effort: 'medium', deep: true }) }),
   intentComposer: Object.freeze({ name: 'intentComposer', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_INTENT_COMPOSER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, deep: true }) }),
-  alertClear: Object.freeze({ name: 'alertClear', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_ALERT_CLEAR }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ALERT_CLEAR }) }),
   leadSynopsis: Object.freeze({ name: 'leadSynopsis', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LEAD_SYNOPSIS }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ROUTINE, ...(ROUTINE_EFFORT ? { effort: ROUTINE_EFFORT } : {}) }) }),
 });
 
@@ -1056,9 +1041,7 @@ module.exports = {
   LIVE_CALL,
   VOICE_COMMAND,
   DEAL_END_DATE,
-  ALERT_CLEAR,
   EMAIL_CLASSIFY,
-  CALL_RESEARCH_ANTHROPIC,
   CALL_EXTRACTION_ANTHROPIC,
   VOICE_JUDGE,
   NEWSLETTER,
@@ -1097,7 +1080,6 @@ module.exports = {
   OPENAI_CSR_COACH,
   OPENAI_SMS_VERIFIER,
   OPENAI_INTENT_COMPOSER,
-  OPENAI_ALERT_CLEAR,
   OPENAI_LEAD_SYNOPSIS,
   OPENAI_EMBEDDING,
   EMBEDDING_DIMS,
@@ -1154,11 +1136,6 @@ module.exports = {
 //                                  dispatchWithFallback; kill = CALL_EXTRACTION_PROVIDER=gemini
 //   GEMINI_EXTRACTION_MODEL        the route's gemini-leg model (legacy env name)
 //                                  default: gemini-2.5-pro
-//   CALL_RESEARCH_PROVIDER /       call-research corpus miner (voice-of-customer,
-//   CALL_RESEARCH_MODEL            server/services/call-research-miner.js)
-//                                  default: openai / gpt-5.6-sol (7-arm bake-off
-//                                  winner 2026-07-18), Claude Opus 4.8 fallback
-//                                  via dispatchWithFallback
 //
 // Do NOT move these into the tier registry without also updating that
 // processor's provider-specific validation, fallback, and output-shape

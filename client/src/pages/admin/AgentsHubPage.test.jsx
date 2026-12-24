@@ -18,10 +18,7 @@ vi.mock("./PendingDraftsTab", () => ({
   default: () => <div>Drafts workspace</div>,
 }));
 vi.mock("./agents/AgentControlCenterTab", () => ({
-  default: () => <div>Control center workspace</div>,
-}));
-vi.mock("./AgentModelsTab", () => ({
-  default: () => <div>Models workspace</div>,
+  default: ({ view }) => <div>{view === "models" ? "Models" : "Areas"} overview</div>,
 }));
 vi.mock("./AgentActivityTab", () => ({
   default: () => <div>Activity workspace</div>,
@@ -63,25 +60,26 @@ function renderHub(entry = "/admin/agents") {
   );
 }
 
-describe("AgentsHubPage area strip", () => {
-  it("shows the product-area strip on the Models tab and writes ?area= without touching ?tab=", async () => {
-    renderHub("/admin/agents?tab=models");
-    expect(screen.getByText("Models workspace")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "SMS" }));
-    expect(screen.getByTestId("search")).toHaveTextContent("?tab=models&area=sms");
-    fireEvent.click(screen.getByRole("button", { name: "All" }));
-    expect(screen.getByTestId("search")).toHaveTextContent("?tab=models");
-    // The beacon reports the tab alone, never the area (the lib dedupes re-asserts).
+describe("AgentsHubPage Overview views", () => {
+  it("opens ?tab=models as the Models view of Overview, and Areas switches back", async () => {
+    renderHub("/admin/agents?tab=models&model=m1");
+    expect(await screen.findByText("Models overview")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Areas" }));
+    expect(screen.getByText("Areas overview")).toBeInTheDocument();
+    // A header tap opens the view from its start, not on the last model.
+    expect(screen.getByTestId("search")).toHaveTextContent(/^\?tab=overview$/);
+    // The beacon reports the tab alone, never the model.
     expect(trackAdminPageView).toHaveBeenCalledWith(expect.objectContaining({ search: "?tab=models" }));
-    expect(trackAdminPageView).not.toHaveBeenCalledWith(expect.objectContaining({ search: expect.stringContaining("area") }));
+    expect(trackAdminPageView).not.toHaveBeenCalledWith(expect.objectContaining({ search: expect.stringContaining("model=") }));
   });
 
-  it("renders the Control center as Overview with the area strip, and labels the activity tab Runs", async () => {
+  it("offers Areas and Models on Overview only, and labels the activity tab Runs", async () => {
     renderHub("/admin/agents?tab=overview");
-    expect(await screen.findByText("Control center workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Calls" }));
-    expect(screen.getByTestId("search")).toHaveTextContent("?tab=overview&area=calls");
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Models" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Runs" }));
+    expect(screen.queryByRole("button", { name: "Models" })).toBeNull();
   });
 
   it("holds Overview on Loading until the hub probe answers, whatever feature flags it sends", async () => {
@@ -92,9 +90,9 @@ describe("AgentsHubPage area strip", () => {
     });
     renderHub();
     expect(screen.getByText("Loading…")).toBeInTheDocument();
-    expect(screen.queryByText("Control center workspace")).toBeNull();
+    expect(screen.queryByText("Areas overview")).toBeNull();
     answer({ features: {}, areas: HUB.areas });
-    expect(await screen.findByText("Control center workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
     expect(screen.queryByText("Loading…")).toBeNull();
   });
 
@@ -102,7 +100,7 @@ describe("AgentsHubPage area strip", () => {
     adminFetch.mockRejectedValueOnce(new Error("offline"));
     renderHub();
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Control center workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(adminFetch).toHaveBeenCalledTimes(2);
   });
@@ -117,7 +115,7 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
       throw new Error(`unexpected fetch ${path}`);
     });
     renderHub(`/admin/agents?tab=${retiredTab}`);
-    expect(await screen.findByText("Control center workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Typed" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Hygiene" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
@@ -136,7 +134,6 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
     expect(await screen.findByText("Shadow workspace")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Shadow" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Drafts" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Models" })).toBeInTheDocument();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/agents",
       search: "?tab=shadow",
@@ -154,7 +151,7 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
     [{ hygiene: true, typed: true }],
     [{ hygiene: true, typed: true, queue: true }],
     [{ typed: true }],
-  ])("keeps the visible 3-tab header grid valid for probe %j", async (features) => {
+  ])("keeps the visible 2-tab header grid valid for probe %j", async (features) => {
     adminFetch.mockImplementation(async (path) => {
       if (path === "/admin/agents/control/hub") return { ...HUB, features };
       throw new Error(`unexpected fetch ${path}`);
@@ -164,7 +161,7 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
         <Routes><Route path="/admin/agents" element={<AgentsHubPage />} /></Routes>
       </MemoryRouter>,
     );
-    await waitFor(() => expect(container.querySelector('[class~="xl:grid-cols-3"]')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('[class~="grid-cols-2"]')).not.toBeNull());
     expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Drafts" })).toBeNull();
@@ -175,7 +172,7 @@ describe("AgentsHubPage usage reporting", () => {
   it("reports the rendered fallback for an invalid ?tab= or retired ?tab=decisions, never the raw value", async () => {
     renderHub("/admin/agents?tab=decisions");
 
-    expect(await screen.findByText("Control center workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Decisions" })).toBeNull();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/agents",

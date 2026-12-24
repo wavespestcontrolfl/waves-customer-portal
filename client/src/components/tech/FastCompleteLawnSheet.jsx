@@ -102,7 +102,6 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
-import { ProductPhotoById } from '../ProductPhoto';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -134,7 +133,7 @@ import { LAWN_DEFAULT_AREAS, knownLawnArea } from '../../lib/lawn-completion';
 import { normalizeApplicationMethod } from '@application-method';
 import { defaultApplicationMethodForLine, isPerBasisUnit, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { isMlUnit, submittedAmount } from '../../lib/measure-units';
 import {
@@ -143,6 +142,8 @@ import {
   methodLabel, techTipsOf, unitLabel, useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock,
   SEND_LABEL,
 } from './FastCompleteParts';
+import ProductList, { useOpenProduct } from './ProductList';
+import ProductsHead from './ProductsHead';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import { useLawnOutlineReuseSkip } from './OptionalOutlineReuseBanner';
@@ -1255,11 +1256,11 @@ function useProductRows(ctx, catalog, initialDraft = null) {
 // ── what is missing, and the body ───────────────────────────────────────────
 
 // The three reasons that read as the button's own label (owner 2026-10-04, updated 2026-12-04).
-export const ADD_PHOTO = 'Add Front & Close-up photos';
+export const ADD_PHOTO = 'Add Front photo';
 export const CONFIRM_ASSESSMENT = 'Confirm photos';
 // The full form's own wording for a visit with no product (SchedulePage).
 export const ADD_PRODUCTS = 'Products applied required';
-const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
+const LABEL_REASONS = new Set([ADD_PHOTO, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
 
 const unusableMessage = (reason) => (reason === 'property_check_failed' ? PROPERTY_CHECK_MESSAGE : PROPERTY_SCOPE_MESSAGE);
 // Optional: only a typed length outside the server's range holds Complete.
@@ -2335,7 +2336,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]}>
             {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
-            {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
+            {(blog.available || form.blogPost) && <BlogPostSection quiet serviceId={serviceId} search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
           </CloseoutExtras>
         </fieldset>
         {/* Sprinklers and mowing day are for a lawn we keep coming back to: a one-time service asks neither (owner 2026-12-24). */}
@@ -2367,6 +2368,7 @@ const isBaseBroadcastRow = (row) => row.planned && normalizeApplicationMethod(ro
 
 function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, onClearArea, onTreatArea, clearFlushRef, gov, rows, products, catalog, lawnSqft, guide = null, guideChecks = {}, onGuideCheck, chinchTap = null, onChinchTap, locked, other, popover, inlineSearch, quickAmounts = false, propertyAreasSlot }) {
   const { updateRow, removeRow, addProduct } = products;
+  const [openId, setOpenId] = useOpenProduct(rows);
   const surfactantNote = weedMix?.surfactant;
   const baseRows = rows.filter(isBaseBroadcastRow);
   const extraRows = rows.filter((row) => !isBaseBroadcastRow(row));
@@ -2382,7 +2384,6 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
   const mixes = mixesOf(rows.filter(isWeedSpot));
   // A weed mix is one card, where its first product stands.
   const renderRow = (row) => {
-    if (!isWeedSpot(row)) return renderEditor(row);
     const mix = mixes.find((other) => other[0] === row);
     if (!mix) return null;
     const onChange = (patch) => mix.forEach((other) => updateRow(other.productId, patch));
@@ -2400,8 +2401,6 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
       lawnSqft={lawnSqft}
       locked={locked}
       quickAmounts={quickAmounts}
-      // A weed mix's notes stand on its card, once.
-      note={(!isWeedSpot(row) && notesOf(row).join(' ')) || null}
       onChange={(patch) => updateRow(row.productId, inShownUnit(row, patch))}
       onRemove={() => removeRow(row.productId)}
     >
@@ -2409,19 +2408,25 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
       <SpotTargetControl row={row} config={ctx.spotTargets} chinch={chinch} chinchTap={chinchTap} takeAll={gov.takeAll} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} />
     </ProductEditor>
   );
+  // A product's notes stand under its line, open or not. A weed mix's stand on its card, once.
+  const noticeOf = (row) => [notesOf(row).join(' '), ...(row.gateNotes || []), hasAmount(row) ? '' : 'No amount entered. It is recorded without one.']
+    .filter(Boolean).map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>);
+  const listOf = (some) => (
+    <>
+      <ProductList rows={some.filter((row) => !isWeedSpot(row))} locked={locked} openId={openId} onOpen={setOpenId} detail={(row) => (hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?')} editor={renderEditor} notice={noticeOf} />
+      {some.filter(isWeedSpot).map(renderRow)}
+    </>
+  );
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-      </div>
-      {inlineSearch}
+      <ProductsHead search={inlineSearch} />
       {ctx.plannedUnavailable && !rows.some((row) => row.planned) && (
         <p className="tech-visit-muted" role="status">The planned products could not be loaded. Add what you applied.</p>
       )}
       {newSod?.noWholeLawn && <p className="tech-visit-muted" role="status">{newSod.noWholeLawn}</p>}
-      {baseRows.map(renderRow)}
+      {listOf(baseRows)}
       {propertyAreasSlot}
-      {extraRows.map(renderRow)}
+      {listOf(extraRows)}
       {areas && <KnownTroubleAreas known={areas.known} unavailable={areas.knownUnavailable} locked={locked} treatDisabled={gov.locked} clear={onClearArea} onTreat={onTreatArea} flushRef={clearFlushRef} />}
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} areas={areas} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
@@ -2832,43 +2837,25 @@ function SpotAreaControl({ value, locked, onChange }) {
   );
 }
 
-// A product: its name, how it goes down (the method chips, and the area it will
-// submit when the method needs one), the amount, and Remove.
-function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, note = null, onChange, onRemove, children = null }) {
-  const nameId = useId();
-  // The area this row will submit, named for what it is: "whole lawn" only when it
-  // is the whole-lawn figure; a planned product's own smaller (or unchecked) area
-  // is "planned area". Only a method that needs square feet shows one.
+// Under an open product line: the amount, how it goes down, and Didn't use.
+function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, onChange, onRemove, children = null }) {
+  // The whole lawn on file says nothing here (a missing one is flagged in the footer and by the property areas card);
+  // a planned product's own different area does. Only a method that needs square feet has one.
   const area = requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : null;
-  const areaText = area ? `${area === lawnSqft ? 'Whole lawn' : 'Planned area'}, ${area.toLocaleString('en-US')} sq ft` : null;
-  const amountBlock = (
-    <>
-      <AmountRow row={row} rate={NO_RATE} quickAmounts={quickAmounts} onChange={onChange} />
+  const areaText = area && area !== lawnSqft ? `Planned area, ${area.toLocaleString('en-US')} sq ft` : null;
+  return (
+    <div className="tech-product-editor">
+      <AmountRow inLine row={row} rate={NO_RATE} quickAmounts={quickAmounts} onChange={onChange} />
       {/* A weed-mix row is measured in gallons on its card; any other spot row asks for its own, here, after the amount. */}
       {row.spotRule && !row.weedGroup && !row.spotExempt && <SpotAreaControl value={row.spotSqft} locked={locked} onChange={(value) => onChange({ spotSqft: value })} />}
       {row.derivedNote && <p className="tech-visit-muted">{row.derivedNote}</p>}
-      {!hasAmount(row) && <p className="tech-visit-muted" role="status">No amount entered. It is recorded without one.</p>}
-    </>
-  );
-  return (
-    <div role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{[categoryLabel(row.product), row.fromProtocol ? 'from the protocol' : row.added ? 'added by you' : 'planned'].filter(Boolean).join(' · ')}</span>
-      </div>
       <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />
-      {/* Spot rules: the amount used comes first, right under How; the area is optional. */}
-      {row.spotRule && amountBlock}
       {areaText && <p className="tech-visit-muted">{areaText}</p>}
       {/* GATE_LAWN_TROUBLE_AREAS: where the spot went (the caller's place control; a weed mix's place is on its card). */}
       {children}
       {row.protocolNote && <p className="tech-visit-muted">{row.protocolNote}</p>}
-      {note && <p className="tech-visit-muted" role="status">{note}</p>}
-      {(row.gateNotes || []).map((gateNote) => <p key={gateNote} className="tech-visit-muted" role="status">{gateNote}</p>)}
-      {!row.spotRule && amountBlock}
-      <div className="tech-product-editor-actions">
-        <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
+      <div className="tech-product-line-actions">
+        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>
       </div>
     </div>
   );

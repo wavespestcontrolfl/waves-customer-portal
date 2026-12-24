@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
 import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, libraryLinkClause } from "../../lib/composerLinks";
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
-import { Button } from "../ui/Button";
 import InsertLinkSheet from "./InsertLinkSheet";
+import { QuickLinksButton } from "./TextBoxButtons";
 
 export default function EmailQuickLinks({ active, recipient, disabled, onInsert }) {
   const [open, setOpen] = useState(false);
@@ -39,8 +39,7 @@ export default function EmailQuickLinks({ active, recipient, disabled, onInsert 
   };
 
   return <>
-    <Button disabled={disabled} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}
-      aria-haspopup="dialog">Quick Links</Button>
+    <QuickLinksButton open={open} onOpen={() => setOpen(true)} disabled={disabled} />
     <InsertLinkSheet open={active && open} onClose={() => setOpen(false)}
       layer={1100} links={[...STATIC_COMPOSER_LINKS, ...(library.referralPartners || []), ...STATIC_BOOKING_LINKS, ...HOW_TO_GUIDE_LINKS, ...library.labels, ...(library.links || [])]}
       loading={library.loading} error={library.error} onRetry={library.retry}

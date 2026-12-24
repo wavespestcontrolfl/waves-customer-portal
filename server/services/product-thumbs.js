@@ -28,6 +28,7 @@ const ALSO = {
   gunner: ['atticus gunner'],
   'indicate-5': ['brandt indicate 5'],
   'dylox-420-sl': ['dylox 420 sl t o'],
+  'peanut-butter': ['peanut butter'],
   'provoke-rat': ['provoke pro professional rat attractant'],
   'quali-pro-imidacloprid-2f': ['quali pro imidacloprid 2f t o'],
   't-nex': ['quali pro t nex', 'quali pro t nex primo maxx generic'],

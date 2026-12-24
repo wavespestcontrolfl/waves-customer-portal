@@ -8,19 +8,13 @@
 import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
-import { clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+import { OTHER_DAY, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
 export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
 /** The monthly and seasonal plans (no typed form) and the one-time spray (typed mosquito_event). */
 export const isMosquitoShortFormProfile = (profile) => shortForm.serviceKeys.includes(String(profile?.serviceKey || ''))
   && [undefined, null, '', MOSQUITO_EVENT_TYPE].includes(profile.findingsType);
-
-export const WATER_CHOICES = [
-  { value: 'none', label: 'None found' },
-  { value: 'dumped', label: 'Found it, dumped it' },
-  { value: 'left', label: 'Found it, couldn’t dump it' },
-];
 
 // ── the products ────────────────────────────────────────────────────────────
 const round1 = (value) => Math.round(value * 10) / 10;
@@ -104,10 +98,13 @@ function statementsOf(sentence) {
   const parts = clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i));
   return parts.reduce((list, part) => (list.length && !NEW_STATEMENT.test(part) ? [...list.slice(0, -1), [...list.at(-1), part]] : [...list, [part]]), []);
 }
+// What someone else said or did is not what the tech saw or did.
+const REPORTED = /\b(?:said|says|mentioned|report(?:s|ed)|thinks|claim(?:s|ed))\b|\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|they)\s+(?:\w+\s+)?(?:had|has|have|dumped|tipped|emptied|drained|flipped|poured|found|saw|sees?)\b/i;
+const waterStatements = (note) => sentencesOf(note).flatMap(statementsOf).filter((parts) => !REPORTED.test(parts.join(', ')));
 // The whole statement is judged at once, so "no", "will" or "should" anywhere in it covers
 // every item it lists: the tech is not shown what was read, so a doubtful one stays out.
 function waterSources(note) {
-  const named = sentencesOf(note).flatMap(statementsOf).flatMap((parts) => {
+  const named = waterStatements(note).flatMap((parts) => {
     const from = parts.findIndex((part) => ABOUT_WATER.test(part));
     if (from < 0) return [];
     const aboutWater = parts.slice(from).join(', ');
@@ -116,21 +113,45 @@ function waterSources(note) {
   return WATER_SOURCES.map(([name]) => name).filter((name) => named.includes(name));
 }
 
+// Standing water is not asked (owner 2026-12-24): the record holds only what the note says. '' when it says nothing plain.
+const DUMPED = [['dumped', /\b(?:dumped|tipped|emptied|drained|flipped|poured)\b/i]];
+const NO_WATER = /\bno\s+standing\s+water\b/i;
+// "No standing water" is today's finding only in a sentence that plainly says so: not as a goal, a condition, advice, history or hearsay.
+const NOT_A_FINDING = /\b(?:so|keep\w*|kept|make|making|ensur\w*|avoid\w*|prevent\w*|tell|told|if|when|until|unless|once|yesterday|weeks?|months?|usually|normally)\b/i;
+const saysNoWater = (sentence) => NO_WATER.test(sentence) && ![OTHER_DAY, REPORTED, NOT_A_FINDING].some((phrase) => phrase.test(sentence));
+const NAMES_WATER = [/\bwater\b|\blarva[el]?\b|\bwigglers?\b/i, ...WATER_SOURCES.map(([, phrase]) => phrase)];
+const POINTS_BACK = /\b(?:it|them|those|that|these)\b/i;
+// "Dumped it" speaks of the water named just before; a tank or sprayer emptied at the truck is not the customer's water.
+const OWN_GEAR = /\b(?:sprayers?|tanks?|backpacks?|hoses?|misters?|blowers?|rigs?)\b/i;
+function dumpedIn(statements) {
+  const namesWater = (text) => !!text && !OWN_GEAR.test(text) && NAMES_WATER.some((phrase) => phrase.test(text));
+  return statements.some((text, i) => !OWN_GEAR.test(text) && namesStated([text], DUMPED).length > 0
+    && (namesWater(text) || (POINTS_BACK.test(text) && namesWater(statements[i - 1]))));
+}
+const STANDING_WATER = [['found', /\bstanding\s+water\b|\blarva[el]?\b|\bwigglers?\b/i]];
+function waterIn(note, sources) {
+  const statements = waterStatements(note).map((parts) => parts.join(', '));
+  const found = sources.length > 0 || namesStated(statements, STANDING_WATER).length > 0;
+  if (found) return dumpedIn(statements) ? 'dumped' : 'found';
+  return sentencesOf(note).some(saysNoWater) ? 'none' : '';
+}
+
 /** What the note plainly says. `zones` are the one-time form's places and `areas` the plan's. */
 export function readMosquitoNote(note) {
   const places = namesStated(placeClauses(note, { did: SPRAYED, areas: PLACE_PHRASES }), PLACE_PHRASES).map((name) => name.split('|'));
   const named = (index) => [...new Set(places.map((place) => place[index]).filter(Boolean))];
   const { advice, refused } = reportLines(note, () => false);
-  return { zones: named(0), areas: named(1), sources: waterSources(note), advice, refused };
+  const sources = waterSources(note);
+  return { zones: named(0), areas: named(1), sources, water: waterIn(note, sources), advice, refused };
 }
 
 // ── the record ──────────────────────────────────────────────────────────────
 const TARGETS = ['Mosquitoes'];
 const SOURCE_AREA = 'Standing-water source';
+const TYPED_WATER = { none: 'No', dumped: 'Yes', found: 'Yes' };
 const PLAN_WATER = {
   none: 'No standing-water source found',
   dumped: 'Removable standing water found',
-  left: 'Breeding source could not be removed',
 };
 const PLAN_WORK = { barrier: 'Directed barrier treatment', water: 'Larvicide applied to labeled water source', station: 'Mosquito stations installed or serviced' };
 const PLAN_DUMPED = 'Standing water removed where practical';
@@ -161,17 +182,19 @@ function productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places, 
  * records the mosquito lane's own findings, work and places, as the full form does.
  * `yardSqft` is null once the tech typed the gallons. Nothing the tech did not say is added.
  */
-export function mosquitoRecord({ typed, water, rows, gallons, gallonsTyped = false, dunks, yardSqft, heard }) {
+export function mosquitoRecord({ typed, rows, gallons, gallonsTyped = false, dunks, yardSqft, heard }) {
   const work = [...new Set(rows.map(workOf))];
+  // "No standing water" beside a larvicide contradicts itself, so neither is claimed.
+  const water = heard.water === 'none' && work.includes('water') ? '' : heard.water;
   const dumped = water === 'dumped';
   const products = productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places: typed ? heard.zones : heard.areas, sourceArea: typed ? '' : SOURCE_AREA });
   if (typed) {
     const treated = [...work.map((key) => EVENT_WORK[key]).filter(Boolean), ...(dumped ? ['Source reduction'] : [])];
     const values = {
-      standing_water: water === 'none' ? 'No' : 'Yes',
+      standing_water: TYPED_WATER[water],
       treatment_completed: joined(treated) || (rows.length ? '' : 'Inspection only'),
       treatment_zones: joined(heard.zones),
-      breeding_sources: water === 'none' ? '' : joined(heard.sources),
+      breeding_sources: joined(heard.sources),
       source_reduction: dumped ? 'Emptied standing water' : '',
     };
     return {
@@ -185,7 +208,7 @@ export function mosquitoRecord({ typed, water, rows, gallons, gallonsTyped = fal
   return {
     products,
     recommendations: heard.advice,
-    structuredObservations: [PLAN_WATER[water]],
+    structuredObservations: [PLAN_WATER[water]].filter(Boolean),
     protocolActionsCompleted: actions.length ? actions : [PLAN_NOTHING],
     areasServiced: work.includes('barrier') ? heard.areas : [],
   };

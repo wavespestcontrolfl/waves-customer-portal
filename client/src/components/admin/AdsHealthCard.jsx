@@ -219,9 +219,9 @@ function Timeline({ rows }) {
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? rows : rows.slice(0, TIMELINE_PREVIEW);
   return (
-    <Section title="Who changed what" data={{}}>
+    <Section title="Who changed what (30 days)" data={{}}>
       {rows.length === 0 ? (
-        <Muted>No changes in the last 30 days.</Muted>
+        <Muted>No changes.</Muted>
       ) : (
         <>
           <ul aria-label="Recent changes" className="list-none m-0 p-0">
@@ -307,7 +307,7 @@ function RepeatIpRow({ row, copyStatus, onCopy }) {
   return (
     <li className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-2 text-ui-body">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="font-mono font-medium text-ink-primary">{row.ipBucket}</div>
+        <div className="font-medium text-ink-primary u-nums">{row.ipBucket}</div>
         <Button className="whitespace-nowrap" onClick={() => onCopy(row.ipBucket)}>
           {buttonLabel}
         </Button>
@@ -421,9 +421,8 @@ export default function AdsHealthCard() {
   // Hidden until the first answer says there is something to show. A retry keeps the card in place.
   if (state === "off" || (state === "loading" && attempt === 0)) return null;
   return (
-    <Card className="[padding:16px_20px] [margin-bottom:24px]" data-qa="ads-health-card">
-      <h2 className="text-18 font-medium text-zinc-900 [margin:0]">Ad health</h2>
-      <Muted className="[margin-bottom:8px]">Live from Google Ads. Changes from the last 30 days.</Muted>
+    <Card className="p-4" data-qa="ads-health-card">
+      <h2 className="text-18 font-medium text-zinc-900 [margin:0_0_8px]">Ad health</h2>
       {state === "loading" && <Muted>Loading.</Muted>}
       {state === "error" && (
         <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Ad health could not load: {message}</ActionFeedback>

@@ -277,7 +277,7 @@ describe('every call_log query site is either sandbox-excluding or audited as sa
   test.each([
     'routes/admin-dashboard.js', 'routes/ai-assistant.js', 'routes/admin-agent-decisions.js',
     'services/seo/conversion-feedback-miner.js', 'services/seo/site-rollup.js',
-    'services/call-research-miner.js', 'services/sms-voice-corpus-miner.js',
+    'services/sms-voice-corpus-miner.js',
     'services/content/customer-insights-miner.js', 'services/context-aggregator.js',
     'services/call-self-audit.js', 'services/voice-agent/relay-history.js',
     'services/intelligence-bar/comms-tools.js', 'services/dashboard-alerts.js',

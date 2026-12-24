@@ -13,6 +13,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { pickProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
@@ -159,9 +160,7 @@ describe('a specialty visit, voice fill on', () => {
   test('a failed read beside a product already on the sheet: the report is written, and a Check holds the send', async () => {
     const request = makeRequest({ fill: () => { throw Object.assign(new Error('down'), { status: 502 }); } });
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /^Taurus SC\b/ }));
+    pickProduct(/^Taurus SC\b/);
     fireEvent.change(within(screen.getByRole('group', { name: 'Taurus SC' })).getByLabelText('How much?'), { target: { value: '2' } });
     await generate();
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
@@ -189,7 +188,6 @@ describe('a specialty visit, voice fill on', () => {
     await generate();
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: /back/i }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.click(await screen.findByRole('button', { name: /^LESCO Crosscheck Plus\s*—/ }));
     const editor = screen.getByRole('group', { name: 'LESCO Crosscheck Plus' });
     fireEvent.click(within(editor).getByRole('button', { name: '4' }));
@@ -201,9 +199,7 @@ describe('a specialty visit, voice fill on', () => {
   test('a product the tech already added is read beside the lane\'s own read, and its spoken amount fills in', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /^Taurus SC\b/ }));
+    pickProduct(/^Taurus SC\b/);
     fireEvent.change(within(screen.getByRole('group', { name: 'Taurus SC' })).getByLabelText('How much?'), { target: { value: '2' } });
     await generate();
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });

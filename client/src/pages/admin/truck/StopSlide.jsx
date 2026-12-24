@@ -1,0 +1,115 @@
+// admin-ui-standard: v1
+// Gas, or a store with an order waiting. The technician chooses whether it becomes a stop (owner 2026-12-24): the server puts it where
+// it adds the least driving and makes no visit late. Once added it says when, with Directions and Remove.
+import { useState } from 'react';
+import { Fuel } from 'lucide-react';
+import { BrandLogo } from '../../../components/admin/BrandLogo';
+import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles, useUiDensity } from '../../../components/ui';
+import { Slide } from '../../../components/schedule/SlideRow';
+import { adminFetch } from '../../../utils/admin-fetch';
+
+const post = (path, body) => adminFetch(path, { method: 'POST', body: JSON.stringify(body) });
+
+function clockText(time) {
+  const [hour, minute] = time.split(':').map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+const directions = ({ destination, placeId }) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}${placeId ? `&destination_place_id=${encodeURIComponent(placeId)}` : ''}`;
+
+function errandName({ gas, store, title }) {
+  if (gas != null) return `Get gas (${gas}% left)`;
+  if (!store) return title;
+  return `Stop at ${store.name}${store.branch ? ` (${store.branch})` : ''}`;
+}
+
+// One request at a time, and what went wrong with it.
+function useStep() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = async (work) => {
+    setBusy(true);
+    setError('');
+    try { await work(); } catch (err) { setError(err.message || 'Not saved. Try again.'); } finally { setBusy(false); }
+  };
+  return { busy, error, run };
+}
+
+function priceAge(pricedAt) {
+  const days = Math.floor((Date.now() - Date.parse(pricedAt)) / 86400000);
+  return days < 1 ? 'today' : `${days} ${days === 1 ? 'day' : 'days'} ago`;
+}
+const stationNote = ({ price, pricedAt, addedMin }) => [price ? `$${price.toFixed(2)} (${priceAge(pricedAt)})` : 'No price', `adds ${addedMin} min`].join(', ');
+
+function GasDialog({ stations, step, onAdd, onClose }) {
+  return (
+    <Dialog open onClose={onClose}>
+      <DialogHeader className="flex items-center justify-between gap-3">
+        <DialogTitle>Gas</DialogTitle>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
+      </DialogHeader>
+      <DialogBody>
+        {!stations.length && <div className="text-ink-secondary">No station fits the route.</div>}
+        <ul className="m-0 list-none p-0" aria-label="Gas stations">
+          {stations.map((station) => (
+            <li key={station.placeId} className="flex items-center justify-between gap-3 border-t border-hairline border-zinc-200 py-3 first:border-t-0">
+              <div className="min-w-0">
+                <div className="break-words text-16 font-medium text-zinc-900">{station.name}</div>
+                <div className="text-ink-secondary u-nums">{stationNote(station)}</div>
+              </div>
+              <Button variant="primary" disabled={step.busy} aria-label={`Add ${station.name}`} onClick={() => onAdd(station)}>Add</Button>
+            </li>
+          ))}
+        </ul>
+        {step.error && <div role="alert" className="text-alert-fg">{step.error}</div>}
+        {/* Google asks for its name beside its places and prices. */}
+        {stations.length > 0 && <div className="mt-2 text-ink-secondary" translate="no">Google Maps</div>}
+      </DialogBody>
+    </Dialog>
+  );
+}
+
+function AddedActions({ added, name, step, onChange }) {
+  const density = useUiDensity();
+  const remove = () => step.run(async () => {
+    await adminFetch(`/admin/schedule/reminders/${added.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'dismissed' }) });
+    await onChange();
+  });
+  return (
+    <div className="flex gap-2">
+      {added.destination && <a href={directions(added)} target="_blank" rel="noopener noreferrer" aria-label={`Directions: ${name}`} className={buttonStyles({ variant: 'primary', density, className: 'box-border flex-1 justify-center no-underline' })}>Directions</a>}
+      <Button variant="ghost" loading={step.busy} aria-label={`Remove ${name}`} onClick={remove}>Remove</Button>
+    </div>
+  );
+}
+
+function AddAction({ errand, name, technicianId, plan, step }) {
+  const [stations, setStations] = useState(null);
+  const day = { technicianId, date: plan.date };
+  const add = (station) => step.run(async () => {
+    await post('/tech/truck-day/stops', { ...day, stopKey: errand.stopKey, ...(station ? { station: { placeId: station.placeId, lat: station.lat, lng: station.lng } } : {}) });
+    setStations(null);
+    await plan.onChange();
+  });
+  const find = () => step.run(async () => setStations((await post('/tech/truck-day/gas', day)).stations));
+  if (errand.stopKey !== 'gas') return <Button variant="primary" loading={step.busy} aria-label={`Add stop: ${name}`} onClick={() => add()}>Add stop</Button>;
+  return (
+    <>
+      <Button variant="primary" loading={step.busy && !stations} onClick={find}>Find gas</Button>
+      {stations && <GasDialog stations={stations} step={step} onAdd={add} onClose={() => setStations(null)} />}
+    </>
+  );
+}
+
+export default function StopSlide({ errand, technicianId, plan }) {
+  const step = useStep();
+  const name = errandName(errand);
+  const { added, takenBy, stopKey, store } = errand;
+  const canAdd = stopKey === 'gas' ? plan.gasPrices : Boolean(stopKey) && !takenBy;
+  const picture = stopKey === 'gas' ? <Fuel size={44} aria-hidden="true" /> : <BrandLogo name={store?.name || 'SiteOne'} website={store?.website} size="lg" />;
+  return (
+    <Slide picture={picture} name={name} error={step.error} note={added ? clockText(added.time) : takenBy && `${takenBy} has it`}>
+      {added && <AddedActions added={added} name={name} step={step} onChange={plan.onChange} />}
+      {!added && canAdd && <AddAction errand={errand} name={name} technicianId={technicianId} plan={plan} step={step} />}
+    </Slide>
+  );
+}

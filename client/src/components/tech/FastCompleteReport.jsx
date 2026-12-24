@@ -8,14 +8,12 @@
 // FastCompleteSheet.jsx composes them with the products and the /complete
 // submit it shares with the re-service sheet.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import {
-  PROMISE_MARKS, STILL_LEFT_MAX, currentMark, promiseCountLabel, promiseSourceLabel, toggledMarks,
-} from '../schedule/PromiseCheck';
+import { promiseSourceLabel } from '../schedule/PromiseCheck';
+import TapBar from './TapBar';
 import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
-import { WavesFace } from '../WavesIcons';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction, specialtyFindingActionConflict } from '../../lib/service-completion-presets';
@@ -48,7 +46,7 @@ export function CustomerHomeSection({ value, locked, onChange, title = 'Customer
     ? ALL_CUSTOMER_HOME_CHOICES
     : CUSTOMER_HOME_CHOICES;
   return (
-    <ChoiceSection title={title} columns={1}>
+    <ChoiceSection title={title} columns={1} quietTitle>
       {choices.map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
@@ -251,8 +249,8 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
 }
 
 export function TechNoteBoxPhotos({
-  serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
-  nudgeText = null, captionPresets = [], inlineCaptions,
+  serviceId, request, photos, disabled, readFailed, onUpdate, onChanged, onRetry, onHold,
+  captionPresets = [], inlineCaptions,
 }) {
   const [describing, setDescribing] = useState(false);
   const [savingCounts, setSavingCounts] = useState({});
@@ -286,12 +284,13 @@ export function TechNoteBoxPhotos({
   };
   return (
     <>
-      <NoteBoxPhotos
+      {/* The note's own plus adds photos, so with none yet there is nothing to show. */}
+      {photos.length > 0 && <NoteBoxPhotos
         photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
         savingKeys={inlineCaptions ? savingCounts : null} palette={NOTE_PHOTO_PALETTE}
-        dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
+        dictationServiceId={serviceId} onEditingChange={setDescribing}
         onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
-        nudgeText={nudgeText} captionPresets={captionPresets}
+        captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
           return change(photo, { method: 'PATCH', body: JSON.stringify({ caption }) }, (list, answer) => list.map((each) => (
@@ -301,7 +300,7 @@ export function TechNoteBoxPhotos({
           )));
         }}
         onRemove={(index) => { setError(''); setRemoving(photos[index] || null); }}
-      />
+      />}
       <TechNoteBoxPhotoFooter
         readFailed={readFailed}
         removing={removing}
@@ -387,16 +386,17 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, serviceId }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
   const { query, setQuery, results, status } = useBlogPostSearch(search);
   return (
     <section className="tech-visit-choice-section" aria-label="Blog post" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
-      <div className="tech-visit-section-head">
+      {/* The search bar carries the title until a post is picked. */}
+      <div className={value ? 'tech-visit-section-head' : 'sr-only'}>
         <h3 className="tech-visit-section-title">Blog post</h3>
-        {(!quiet || value) && <span className="tech-visit-muted">{value ? (pairedFromTip ? 'Paired from tip' : '1 picked') : 'Pick 1 (optional)'}</span>}
+        {value && pairedFromTip && <span className="tech-visit-muted">Paired from tip</span>}
       </div>
       {value ? (
         <>
@@ -409,16 +409,7 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
         </>
       ) : (
         <>
-          {quiet ? (
-            <div className="ui-field tech-visit-field relative">
-              <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />
-              <Input className="tech-visit-control !pl-10 !pr-10" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
-            </div>
-          ) : (
-            <Field label="Search the Waves blog" className="tech-visit-field">
-              <Input className="tech-visit-control !pr-10" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
-            </Field>
-          )}
+          <TapBar title="Blog post" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
           <div className="tech-visit-tip-list">
             {results.map((post) => <BlogPostOption key={post.id} post={post} locked={locked} onPick={() => onChange(post)} />)}
             {status === 'searching' && <p className="tech-visit-muted">Searching…</p>}
@@ -431,47 +422,21 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
   );
 }
 
-export function PromisesSection({ promises, total, marks, locked, onChange }) {
-  // Each mark keeps the wording version it was made against (PromiseCheck).
-  const setMark = (promise, mark) => onChange(toggledMarks(marks, promise, mark));
+// What we told this customer we would do, as a reminder near the top of the sheet: nothing to tap (owner 2026-12-24).
+export function PromiseReminders({ promises }) {
   return (
-    <section className="tech-visit-choice-section" aria-label="Promises we made">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Promises we made</h3>
-        <span className="tech-visit-muted">{promiseCountLabel(promises.length, total)}</span>
-      </div>
-      {promises.map((promise) => {
-        const entry = currentMark(marks, promise);
-        return (
-          <div key={promise.id} className="tech-visit-promise">
-            <p className="tech-visit-promise-text">{promise.description}</p>
-            <p className="tech-visit-muted">{promiseSourceLabel(promise)}</p>
-            <div className="tech-visit-tile-grid tech-visit-tile-grid--3" role="group" aria-label={`Mark: ${promise.description}`}>
-              {PROMISE_MARKS.map((option) => (
-                <Chip
-                  key={option.value}
-                  disabled={locked}
-                  label={option.label}
-                  pressed={entry?.mark === option.value}
-                  onClick={() => setMark(promise, option.value)}
-                />
-              ))}
-            </div>
-            {entry?.mark === 'partly' && (
-              <Field label="What’s still left?" className="tech-visit-field">
-                <Input
-                  className="tech-visit-control"
-                  value={entry.stillLeft || ''}
-                  maxLength={STILL_LEFT_MAX}
-                  disabled={locked}
-                  onChange={(e) => onChange({ ...marks, [promise.id]: { ...entry, stillLeft: e.target.value } })}
-                />
-              </Field>
-            )}
-          </div>
-        );
-      })}
-      <p className="tech-visit-muted">Promises left unmarked stay open and stay out of the report.</p>
+    <section aria-label="Promises we made" className="tech-visit-choice-section">
+      <h3 className="sr-only">Promises we made</h3>
+      <ul className="tech-brief-list">
+        {promises.map((promise) => (
+          <li key={promise.id} className="tech-brief-row">
+            <span className="tech-brief-text">
+              <strong>{`Reminder: ${promise.description}`}</strong>
+              <span className="tech-visit-muted">{promiseSourceLabel(promise)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

@@ -4787,46 +4787,6 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 3:05AM ET — Call-research miner (voice-of-customer corpus).
-  // Extracts verbatim (double-redacted) quote chunks from call transcripts
-  // into call_research_chunks, tagged with the fixed research taxonomy.
-  // Runs after the 2:40 knowledge sync + 2:45 voice-corpus miner; chunks
-  // embed via the NEXT night's knowledge-index sync. Claims via
-  // call_log.research_mined_at — a prompt-version bump re-mines the whole
-  // corpus over successive nights; failed extractions retry nightly.
-  // =========================================================================
-  cron.schedule('5 3 * * *', async () => {
-    if (!isEnabled('callResearchMiner')) return;
-    logger.info('Running: Call-research miner');
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      const { mineCallResearch } = require('./call-research-miner');
-      await runExclusive('call-research-miner', () => mineCallResearch({ limit: 150 }));
-    } catch (err) {
-      logger.error(`Call-research miner failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // DAILY 4:05AM ET — Lead "why" filler (no LLM). Fills leads.previous_company /
-  // switch_reason / not_booked_reason from call_research_chunks with fixed
-  // keyword rules; the job owns the fields and recomputes them (it replaces or
-  // clears a stale value). Runs an hour
-  // after the 3:05 call-research miner. Kill switch: LEAD_WHY_FILL=off (not a gate).
-  // =========================================================================
-  cron.schedule('5 4 * * *', async () => {
-    if (process.env.LEAD_WHY_FILL === 'off') return;
-    logger.info('Running: Lead why filler');
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      const { fillLeadWhy } = require('./lead-why-fill');
-      await runExclusive('lead-why-fill', () => fillLeadWhy());
-    } catch (err) {
-      logger.error(`Lead why filler failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
   // MONDAYS 8:15AM ET — last week's risky call claims (call-risky-claim-weekly.js). Kill switch: CALL_RISKY_CLAIM_WEEKLY=off.
   // =========================================================================
   cron.schedule('15 8 * * 1', runMondayRiskyClaimTick, { timezone: 'America/New_York' });
@@ -5599,23 +5559,6 @@ function initScheduledJobs() {
       await runExclusive('tech-unreviewed-booking-close', () => require('./tech-unreviewed-booking-alert').closeResolved());
     } catch (err) {
       logger.error(`[tech-unreviewed-booking] close tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // EVERY 10 MIN (offset 1) — Alert clear-up agent, SHADOW ONLY (owner 2026-11-26, PR 1 of 2; GATE_ALERT_CLEAR_AGENT=shadow):
-  // decides for each open admin alert about a customer text, email, voicemail or missed call whether the work is done and writes
-  // the verdict to alert_clear_verdicts. Closes, edits and rings no notification; texts no one. Paid model reads are capped per
-  // day. Gate off = no lock, no query. runExclusive: overlapping deploy instances would pay for the same read twice.
-  cron.schedule('5,15,25,35,45,55 * * * *', async () => {
-    // Read at tick time (a flip needs no restart); off = no lock and no job-health row.
-    if (require('../config/feature-gates').alertClearAgentMode() !== 'shadow') return;
-    try {
-      await runExclusive('alert-clear-agent', async () => {
-        const result = await require('./alert-clear-agent').runAlertClearAgent();
-        if (result && !result.skipped && result.alerts) logger.info(`[alert-clear-agent] sweep: ${JSON.stringify(result)}`);
-      });
-    } catch (err) {
-      logger.error(`[alert-clear-agent] tick failed (${err.code || err.name || 'error'})`);
     }
   }, { timezone: 'America/New_York' });
 

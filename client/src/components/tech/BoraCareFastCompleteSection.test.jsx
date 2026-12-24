@@ -2,6 +2,7 @@
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { amountBox } from './productLinesTestKit';
 import '@testing-library/jest-dom/vitest';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
@@ -299,9 +300,8 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     fireEvent.click(screen.getByRole('button', { name: 'Use 6.8 gal estimate' }));
 
     // Opening Edit amounts must NOT throw UNIT_CHOICES[row.dimension].map()
-    const editBtn = await screen.findByRole('button', { name: 'Edit' });
-    fireEvent.click(editBtn);
-    const amountInput = await screen.findByLabelText('Bora-Care');
+    await screen.findByRole('group', { name: 'Bora-Care' });
+    const amountInput = amountBox('Bora-Care');
     expect(amountInput).toHaveValue(6.8);
     // Changing the amount inside Edit amounts syncs back to the Concentrate field
     fireEvent.change(amountInput, { target: { value: '5.5' } });
