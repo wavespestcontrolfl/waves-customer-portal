@@ -225,7 +225,7 @@ describe('admin push previews', () => {
     expect(pushService.sendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
       title: 'Your weekly watering plan',
       body: expect.stringMatching(/^Preview only:/),
-      url: '/admin/today/more#notifications',
+      url: '/admin/dispatch?tab=schedule&bell=settings',
       tag: 'waves-irrigation-preview',
     }));
     expect(res.body.sent).toBe(1);
