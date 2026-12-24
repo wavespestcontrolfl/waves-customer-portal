@@ -30,7 +30,11 @@ Use for: "house note for Jane Doe: the dog is friendly", "note about her home: t
 // A code or a password has its own fields, which are kept from screens and models. The note has no such lock.
 const CODE_WORD = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|lockbox|gate|garage|alarm|door|entry|entrance|enter|access|get in|getting in|let yourself in|unlock|punch|key in|type in|press|dial)\b/i;
 const SECRET_SAID = /\b(?:codes?|pin|passwords?|passcode|combo|combination)(?: is\b|:)/i;
-const holdsCode = (words) => SECRET_SAID.test(words) || (CODE_WORD.test(words) && digitRuns(fold(words)).some((run) => run.length >= 3));
+// "A1234", "12B4": letters and digits in one. Not "10am", "2nd", "50ft".
+const MIXED = /\b(?!\d+(?:st|nd|rd|th|am|pm|ft|in|min|hrs?|lbs?|k)\b)(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{3,}\b/i;
+const holdsCode = (words) => SECRET_SAID.test(words)
+  || (CODE_WORD.test(words) && (MIXED.test(words) || digitRuns(fold(words)).some((run) => run.length >= 3)))
+  || require('../context-aggregator').redactAccessCodes(words) !== words; // what is masked before a model reads a text is a code here too
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
 const REFUSED = {
