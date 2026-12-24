@@ -69,8 +69,10 @@ const FLOOR = 82; // percent down the chart where zero sits; the room under it i
 // How something went over days or hours. A tap on a day shows its number. On calls, the red line is the calls that failed.
 export function Line({ points, unit, measure }) {
   const fade = useId();
-  const [picked, setPicked] = useState(null);
+  const [tapped, setTapped] = useState(null); // the day itself: its place moves when the period changes
   const { short, format } = MEASURES[measure];
+  const at = points.findIndex((p) => p.t === tapped);
+  const picked = at < 0 ? null : at;
   const values = points.map((p) => p[measure]);
   const most = Math.max(...values) || 1;
   const few = points.length <= FEW;
@@ -106,7 +108,7 @@ export function Line({ points, unit, measure }) {
           {points.map((p, i) => (
             <li key={p.t} className="min-w-0 flex-1">
               <button type="button" aria-pressed={picked === i} aria-label={`${label(p)}: ${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`}
-                onClick={() => setPicked(picked === i ? null : i)} className="u-focus-ring h-full w-full cursor-pointer rounded-xs border-0 bg-transparent p-0" />
+                onClick={() => setTapped(picked === i ? null : p.t)} className="u-focus-ring h-full w-full cursor-pointer rounded-xs border-0 bg-transparent p-0" />
             </li>
           ))}
         </ol>

@@ -54,6 +54,12 @@ describe("the words over a chart", () => {
     expect(say([{ name: "Drafts", amount: 2 }, { name: "Triage", amount: 2 }])).toBe("700 tokens used");
   });
 
+  it("never call a lane the only one, or the biggest spender, over calls the chart cannot show", () => {
+    const say = (over, measure, lanes) => modelWords({ usage: week, measure, rows: [row(DAYS[29], over)], whole: 100, lanes }).say;
+    expect(say({}, "tokens", [{ name: "Drafts", amount: 100 }, { name: "Triage", amount: 0 }])).toBe("Drafts uses it most");
+    expect(say({ unpricedCalls: 3 }, "usd", [{ name: "Drafts", amount: 1 }, { name: "Triage", amount: 0 }])).toBe("$1.00 spent");
+  });
+
   it("lead a lane with its failures", () => {
     expect(laneCallWords(week, { calls: 96, errors: 12 }).say).toBe("12 of 96 calls failed");
     expect(laneCallWords(week, { calls: 96, errors: 0 })).toEqual({ say: "No calls failed", sub: "96 calls by day, last 7 days" });

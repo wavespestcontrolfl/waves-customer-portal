@@ -69,13 +69,14 @@ export function failureWords({ usage, t, rates }) {
   };
 }
 
-// One model: the lane that used it most. `lanes` is highest first: { name, amount }.
+// One model: the lane that used it most. `lanes` is every lane that called it, highest first: { name, amount }. A lane
+// whose calls all failed used nothing, and still counts as one that calls it.
 export function modelWords({ usage, measure, rows, lanes, whole }) {
   const t = total(rows);
   const [first, second] = lanes;
-  const sub = `${amountBy(usage, measure, t)}, ${shareText(t[measure], whole)} of the total`;
+  const sub = `${amountBy(usage, measure, t)}, ${shareText(t[measure], whole)} of the total${unpriced(measure, t)}`;
   if (!second) return { say: `Only ${first.name} uses it`, sub };
-  return { say: first.amount > second.amount ? `${first.name} ${WORDS[measure].most}` : plain(measure, t), sub };
+  return { say: first.amount > second.amount && !unpriced(measure, t) ? `${first.name} ${WORDS[measure].most}` : plain(measure, t), sub };
 }
 
 export function laneCallWords(usage, t) {

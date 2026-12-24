@@ -33,6 +33,17 @@ describe("Line", () => {
     expect(screen.getByText("9")).toBeInTheDocument();
   });
 
+  it("forgets a tapped day that a shorter period leaves out, and keeps one it still has", () => {
+    const points = Array.from({ length: 30 }, (_, i) => ({ t: `2026-12-${String(i + 1).padStart(2, "0")}`, calls: i + 1, errors: 0 }));
+    const { rerender } = render(<Line points={points} unit="day" measure="calls" />);
+    fireEvent.click(screen.getByRole("button", { name: "Dec 20: 20" }));
+    rerender(<Line points={points.slice(-7)} unit="day" measure="calls" />);
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dec 28: 28" }));
+    rerender(<Line points={points} unit="day" measure="calls" />);
+    expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName("Dec 28: 28");
+  });
+
   it("draws a single day", () => {
     render(<Line points={[{ t: "2026-12-01", calls: 4, errors: 1 }]} unit="day" measure="calls" />);
     expect(screen.getByRole("button", { name: "Dec 1: 4, 1 failed" })).toBeInTheDocument();

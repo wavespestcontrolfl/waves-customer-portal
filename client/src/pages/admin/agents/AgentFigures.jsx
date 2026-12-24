@@ -81,7 +81,7 @@ export function ModelFigures({ usage, pick, costed, start, catalog, models, lane
   const used = new Set(list.map((m) => m.key));
   const quiet = models.filter((m) => !used.has(m.id));
   const top = list[0] && { name: catalog[list[0].key]?.label || list[0].key, amount: list[0].amount };
-  const lanesOf = (m) => ranked(groupBy(m.rows, (r) => r.lane), measure).filter((l) => l.amount > 0);
+  const lanesOf = (m) => ranked(groupBy(m.rows, (r) => r.lane), measure);
   const wordsOf = (m) => modelWords({ usage, measure, rows: m.rows, whole: t[measure], lanes: lanesOf(m).map((l) => ({ name: laneName(l.key), amount: l.amount })) });
   return (
     <>
@@ -98,7 +98,7 @@ export function ModelFigures({ usage, pick, costed, start, catalog, models, lane
             <Fig key={m.key} name={<ModelName catalog={catalog} id={m.key} />} {...wordsOf(m)}>
               <Line points={points(usage, m.rows)} unit={usage.unit} measure={measure} />
               <p className="m-0 mt-3 text-14 font-semibold text-ink-secondary">Biggest lanes</p>
-              <Bars rows={lanesOf(m).slice(0, 4)
+              <Bars rows={lanesOf(m).filter((l) => l.amount > 0).slice(0, 4)
                 .map((l) => ({ key: l.key, label: laneName(l.key), amount: l.amount, text: format(l.amount), onOpen: () => onLane(l.key) }))} />
             </Fig>
           ))}
