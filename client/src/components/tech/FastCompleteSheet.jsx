@@ -81,6 +81,7 @@ import { methodsForProduct } from '@application-method';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
+  isReservicePestCard,
 } from '../../lib/protocol-completion-defaults';
 import {
   applyPropertySizedPestRows, applyPropertySizedSpecialtyRows,
@@ -578,7 +579,7 @@ function initialSheetRows({
   houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
   propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null, serviceId = null,
 }) {
-  if (houseMix) {
+  if (houseMix && !isReservicePestCard(cardDefaults)) {
     const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
       .map(({ product, totalAmount }) => productRow(product, { serviceType, totalAmount }));
     return applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints });
@@ -622,7 +623,7 @@ function protocolContextFields({ houseMix, initialRows, cardDefaults, data, type
     };
   }
   return {
-    protocolSeeded: !houseMix && initialRows.length > 0,
+    protocolSeeded: (!houseMix || isReservicePestCard(cardDefaults)) && initialRows.length > 0,
     programKey: cardDefaults?.programKey || null,
     visitReason: cardDefaults?.matchedVisit?.reason || null,
     pickerProducts: Array.isArray(cardDefaults?.pickerProducts) ? cardDefaults.pickerProducts : [],

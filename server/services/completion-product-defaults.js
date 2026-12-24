@@ -91,6 +91,7 @@
  */
 
 const { matchServiceProtocol, followupVisitMatch } = require('./protocol-matcher');
+const { cardKeyFor, CARD_COLUMNS } = require('./reservice-pest-card');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
@@ -501,7 +502,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       .where({ id: serviceId })
       .first(
         'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
-        'scheduled_date', 'followup_source_service_id', 'recurring_parent_id', 'recurring_ongoing',
+        'scheduled_date', 'followup_source_service_id', 'recurring_parent_id', 'recurring_ongoing', ...CARD_COLUMNS,
       );
     if (!scheduled) return empty;
 
@@ -511,7 +512,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
     const resolved = confirmedNoCard(resolveCompletionDefaultProductNames({
       protocols: protocolSet,
       serviceType: scheduled.service_type,
-      serviceKey: keyRead === KEY_UNREAD ? null : keyRead,
+      serviceKey: keyRead === KEY_UNREAD ? null : cardKeyFor(scheduled, keyRead),
       month,
       isFollowup: !!scheduled.followup_source_service_id || await isLaterPackageVisit(db, scheduled, { protocols: protocolSet }),
     }), keyRead);

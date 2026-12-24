@@ -618,7 +618,7 @@ function weekVisits(knex, { fromDate, weekEnd }) {
     // a pending booking has a customer or no stamp. Same rule as scheduling/occupancy.js (includeHolds: false).
     .where((q) => q.whereNotNull('ss.customer_id').orWhereNull('ss.reservation_expires_at'))
     .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.scheduled_date', 'ss.is_callback', 'ss.service_key_snapshot', 'ss.service_id', 'ss.is_recurring', 'ss.customer_id', 'ss.property_id', 'ss.window_start',
-      'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.service_category_snapshot');
+      'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.service_category_snapshot', 'ss.customer_request', 'ss.customer_request_pests', 'ss.notes');
 }
 
 // What each visit's close-out will be, read the way the close-out reads it (its completion profile): an
@@ -659,17 +659,22 @@ async function withCardUse(visits, conn) {
   if (!visits.length) return visits;
   const { plannedVisitUse, loadCatalog } = require('../job-card');
   const { isLaterPackageVisit } = require('../protocol-package-stage');
+  const { cardKeyFor } = require('../reservice-pest-card');
   const services = new Map((await conn('services').whereIn('id', [...new Set(visits.map((v) => v.service_id).filter(Boolean))]).select('id', 'service_key', 'category')).map((s) => [s.id, s]));
   const addons = await addonsByVisit(visits.map((v) => v.id), conn);
   const catalog = await loadCatalog(conn);
   const out = [];
   for (const v of visits) {
-    const hostPlanned = detectServiceLine(v.service_type) === 'lawn' || isPestHouseMixVisit(v);
+    const identity = identityOf(v, services.get(v.service_id));
+    // A re-service booked for a named pest takes that card's products, not the house mix.
+    const cardKey = cardKeyFor(v, identity.serviceKey);
+    const pest_card = cardKey !== identity.serviceKey;
+    const hostPlanned = detectServiceLine(v.service_type) === 'lawn' || isPestHouseMixVisit({ ...v, pest_card });
     const own = addons.get(v.id) || [];
     if (hostPlanned && !own.length) { out.push(v); continue; }
-    out.push({ ...v, use: plannedVisitUse({
+    out.push({ ...v, pest_card, use: plannedVisitUse({
       serviceType: v.service_type, scheduledDate: dateOnlyString(v.scheduled_date), addons: own,
-      ...identityOf(v, services.get(v.service_id)),
+      ...identity, cardKey,
       isFollowup: v.followup_source_service_id != null || await isLaterPackageVisit(conn, v),
     }, { catalog, hostPlanned }) });
   }

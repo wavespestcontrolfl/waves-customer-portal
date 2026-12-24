@@ -547,13 +547,15 @@ describe('pest regular protocol products: the protocol hints', () => {
   });
 
   // The pest program's visit 2 (a copy of the cockroach cleanout) and old visit 6 are retired; visit 5 is now Fire Ant Yard Treatment.
-  test('visits 3, 4, and 5 keep their hints', () => {
-    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4, 5]);
+  test('visits 3, 4, and 5 keep their hints, and the spider and ant re-services (7, 8) name the products the owner picked', () => {
+    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4, 5, 7, 8]);
     const hintsByVisit = protocols.pest.visits.slice(1).map((visit) => Object.values(visit.lineMeta || {}).map((m) => m.catalogProductHints || null));
     expect(hintsByVisit).toEqual([
       [['Advion Ant Gel'], ['Atticus Antapex WSG'], null],
       [['LESCO Crosscheck Plus'], ['Tekko Pro IGR']],
       [['Topchoice Granular Insecticide']],
+      [['Onslaught Fastcap']],
+      [['Atticus Antapex WSG'], ['Taurus SC']],
     ]);
   });
 });
