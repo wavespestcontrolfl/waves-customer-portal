@@ -414,6 +414,13 @@ const PAID = 'paid';
 // here (two PDF invoices can share one email template); they rely on the
 // invoice-number check. The description (vendor + invoice number) must also
 // match, so a different invoice number never matches.
+// One way around the HTML and the description (2026-12-24, four $20 receipts
+// booked twice on Oct 26): when the identical text prints the payment's own
+// number, that number says it is one payment. A vendor that writes to two of
+// our inboxes puts different link codes in each HTML copy, and the classifier
+// can read the number in one copy and miss it in the other. Two real payments
+// print two numbers, so their texts differ and both are booked.
+const PAYMENT_NUMBER_SQL = "e.body_text ~* '\\m(payment|transaction|receipt) (id|number|no|no[.]|#) *[:#] *[a-z0-9]{4,}'";
 async function findSameNoticeExpense(conn, emailId, amount, description) {
   const me = await conn('emails').where({ id: emailId }).first('from_address', 'received_at', 'subject', 'has_attachments');
   if (!me?.from_address || !me?.received_at || !me?.subject || me.has_attachments) return null;
@@ -421,7 +428,6 @@ async function findSameNoticeExpense(conn, emailId, amount, description) {
     .join('emails as e', 'e.expense_id', 'x.id')
     .where('e.from_address', me.from_address)
     .where('e.subject', me.subject)
-    .where('x.description', description)
     .whereRaw('coalesce(e.has_attachments, false) = false')
     .whereNot('e.id', emailId)
     // Same second, not the same instant: Gmail keeps milliseconds.
@@ -429,7 +435,7 @@ async function findSameNoticeExpense(conn, emailId, amount, description) {
     // Each body compared on its own: a concatenation could equate two emails
     // that split the same characters differently between text and HTML.
     .whereRaw("md5(coalesce(e.body_text, '')) = (select md5(coalesce(body_text, '')) from emails where id = ?)", [emailId])
-    .whereRaw("md5(coalesce(e.body_html, '')) = (select md5(coalesce(body_html, '')) from emails where id = ?)", [emailId])
+    .whereRaw(`(${PAYMENT_NUMBER_SQL} OR (x.description = ? AND md5(coalesce(e.body_html, '')) = (select md5(coalesce(body_html, '')) from emails where id = ?)))`, [description, emailId])
     // The snippet too: with both bodies empty it is what the classifier read.
     .whereRaw("md5(coalesce(e.snippet, '')) = (select md5(coalesce(snippet, '')) from emails where id = ?)", [emailId])
     .whereRaw('x.amount = round(?::numeric, 2)', [String(amount)])

@@ -2604,6 +2604,7 @@ describe('executeMerge', () => {
         }
         return [];
       }
+      if (table === 'autopay_log' && q.called('first')) return { id: 'log-1' };
       if (table === 'customer_merge_journal') return [{ id: 'j1' }];
       if (table === 'referral_promoters' && q.called('first')) return null;
       if (q.called('update')) return 1;
@@ -3764,9 +3765,18 @@ describe('inheritedAutopayRestrictions (pure rule shared by executeMerge and the
   it('loser autopay off, credit opt-out, and a longer future pause (with reason) all carry to the winner', () => {
     expect(dedupe.inheritedAutopayRestrictions(
       { autopay_enabled: true, auto_apply_account_credit: true, autopay_paused_until: '2026-10-01T00:00:00Z' },
-      { autopay_enabled: false, auto_apply_account_credit: false, autopay_paused_until: '2026-12-01T00:00:00Z', autopay_pause_reason: 'disputed charge' },
+      { autopay_enabled: false, auto_apply_account_credit: false, account_credits: '5.00', autopay_paused_until: '2026-12-01T00:00:00Z', autopay_pause_reason: 'disputed charge' },
       NOW,
     )).toEqual({ autopay_enabled: false, auto_apply_account_credit: false, autopay_paused_until: '2026-12-01T00:00:00Z', autopay_pause_reason: 'disputed charge' });
+  });
+  it('a record that never had Auto Pay or credit leaves the winner\'s settings alone; its live pause still wins', () => {
+    const winner = { autopay_enabled: true, auto_apply_account_credit: true };
+    const untouched = { autopay_enabled: false, auto_apply_account_credit: false, account_credits: '0.00' };
+    expect(dedupe.inheritedAutopayRestrictions(winner, untouched, NOW, { loserHadAutopay: false })).toEqual({});
+    expect(dedupe.inheritedAutopayRestrictions(winner, { ...untouched, autopay_paused_until: '2026-12-01T00:00:00Z' }, NOW, { loserHadAutopay: false }))
+      .toEqual({ autopay_paused_until: '2026-12-01T00:00:00Z' });
+    // never the other way: nothing turns the winner's Auto Pay on
+    expect(dedupe.inheritedAutopayRestrictions({ autopay_enabled: false }, { autopay_enabled: true }, NOW, { loserHadAutopay: true })).toEqual({});
   });
   it('a shorter or expired loser pause does not shorten the winner\'s', () => {
     expect(dedupe.inheritedAutopayRestrictions({ autopay_paused_until: '2026-12-01T00:00:00Z' }, { autopay_paused_until: '2026-10-01T00:00:00Z' }, NOW)).toEqual({});
