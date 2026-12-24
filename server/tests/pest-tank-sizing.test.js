@@ -19,7 +19,7 @@ beforeEach(() => {
 
 test('a pest stop carries the close-out size and Taurus count for that visit', async () => {
   const dbh = dbWith(visit);
-  expect(await pestSizingForCard(pest, dbh)).toEqual({ pestSizing: { homeSqft: 2350, firstFloorSqft: null, firstFloorSource: null, feetUnknown: null, linearFtPerimeter: 220, pestBand: { status: 'target' }, taurusYearly: { eligible: true, count: 1 } } });
+  expect(await pestSizingForCard(pest, dbh)).toEqual({ pestSizing: { homeSqft: 2350, firstFloorSqft: null, firstFloorSource: null, feetUnknown: null, linearFtPerimeter: 220, linearFtWithCage: null, pestBand: { status: 'target' }, taurusYearly: { eligible: true, count: 1 } } });
   expect(loadCloseoutDosageHints).toHaveBeenCalledWith(dbh, visit);
   expect(taurusYearlyCount).toHaveBeenCalledWith(visit, { knex: dbh });
 });
@@ -27,7 +27,7 @@ test('a pest stop carries the close-out size and Taurus count for that visit', a
 test('an unknown size or count is null, never a guess', async () => {
   loadCloseoutDosageHints.mockResolvedValue(null);
   taurusYearlyCount.mockResolvedValue(null);
-  expect(await pestSizingForCard(pest, dbWith(visit))).toEqual({ pestSizing: { homeSqft: null, firstFloorSqft: null, firstFloorSource: null, feetUnknown: null, linearFtPerimeter: null, pestBand: null, taurusYearly: null } });
+  expect(await pestSizingForCard(pest, dbWith(visit))).toEqual({ pestSizing: { homeSqft: null, firstFloorSqft: null, firstFloorSource: null, feetUnknown: null, linearFtPerimeter: null, linearFtWithCage: null, pestBand: null, taurusYearly: null } });
 });
 
 test('another service, a readiness check and a failed read add nothing', async () => {
