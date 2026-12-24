@@ -119,7 +119,7 @@ function resolveProductUseSites(product, { serviceLine = null } = {}) {
   // Another service's rate is never this visit's default: with a service line given and no match there is none.
   const defaultSite = annotated.find((r) => r.matchesServiceLine) || null;
   const rateNote = annotated.length
-    ? null
+    ? (defaultSite ? null : 'No rate on file for this kind of visit. Check the label.')
     : !product.label_verified_at
       ? 'Unverified label — check container label before mixing.'
       : parseJsonArray(product.service_lines).length > 1
@@ -280,8 +280,7 @@ function calculateProductMix(params = {}) {
   if (!site) {
     return {
       productName: product.name, site: null, spreaderInfo: spreaderInfoForProduct(product.name),
-      rateNote: resolved.rateNote || 'No rate on file for this kind of visit. Check the label.',
-      warnings: collectWarnings(product, null, { serviceLine }),
+      rateNote: resolved.rateNote, warnings: collectWarnings(product, null, { serviceLine }),
     };
   }
   const rate = resolveRateInput(customRate, site.defaultRate);

@@ -529,7 +529,8 @@ function bandSqftOf(row, homeFeet) {
 const recordedFlOz = (row) => flOzAmount(row.sp_total_amount, row.sp_amount_unit) || flOzAmount(row.quantity_applied, row.quantity_unit);
 
 /** The year's outside sprays of one family on a home, as a share of its yearly maximum for the area. Quiet below three quarters. */
-function bandAmountWarning({ family, product, rows, feetById, propertyId, sizingNote }) {
+async function bandAmountWarning({ database, customerId, family, product, rows, propertyId, sizingNote }) {
+  const feetById = await homeFeetOf(database, customerId);
   const outside = rows.filter((row) => matchMember(family, row) && !INDOOR_METHOD_RE.test(normalizeWords([row.application_method, row.sp_application_method])));
   const entries = outside.map((row) => {
     const home = row.property_id || row.visit_property_id || propertyId || null;
@@ -565,13 +566,12 @@ async function yearlyChemicalSumWarnings({
   if (family.basis === 'lawnAmount' && !lawn) return [];
   const rows = await loadFamilyHistory({
     family, customerId, startDay, endDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
-  });
-  if (lawn) return [lawnAmountWarning({ family, member, product, rows: rows || [], sqft: lawn.sqft })].filter(Boolean);
+  }) || [];
+  if (lawn) return [lawnAmountWarning({ family, member, product, rows, sqft: lawn.sqft })].filter(Boolean);
   if (family.basis === 'bandAmount') {
-    const feetById = await homeFeetOf(database, customerId);
-    return [bandAmountWarning({ family, product, rows: rows || [], feetById, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
+    return [await bandAmountWarning({ database, customerId, family, product, rows, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
   }
-  const { used, unsized, estimated } = tallyShares(rows || [], family, opts.propertyId);
+  const { used, unsized, estimated } = tallyShares(rows, family, opts.propertyId);
   const adds = proposedShareFor(member, opts);
   const warning = buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote });
   return warning ? [warning] : [];

@@ -106,9 +106,9 @@ import VisitProtocol from "../../components/admin/VisitProtocol";
 import StopLookFor from "../../components/admin/StopLookFor";
 import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
-import { outsideSprayFor, tracedSprayFill } from "../../lib/outside-spray-rules";
+import { outsideRowFields, tracedSprayFill } from "../../lib/outside-spray-rules";
 import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
-import { pestBandNote } from "../../lib/spray-gallons";
+import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -17439,24 +17439,12 @@ export function CompletionPanel({
       rowType, false, !!currentPropertyAreas && productUsesServiceArea, product, hasTreeShrubWork,
     );
     const ratedProduct = { ...product, epa_reg_number: productEpaRegNumber(product, products) };
-    const sprayBand = protocolCompletionDefaults?.pestBand || null;
+    const band = bandOf({ cardDefaults: protocolCompletionDefaults });
     // Shared rate-prefill decision (lib/product-rate-prefill.js) — the same
     // resolver ServiceRecapModal uses, so both completion paths prefill
     // identically (codex P1 r6).
-    const {
-      rate: catalogPrefillRate,
-      rateUnit: prefillRateUnit,
-      amountUnit: prefillAmountUnit,
-      perBasisUnit,
-      defaultUnit,
-      labelMaxRate,
-      checkLabel = false,
-      byFeet = false,
-    } = resolveRatePrefill(ratedProduct, {
-      applicationMethod,
-      serviceLine: serviceLineFromType(rowType),
-      band: sprayBand,
-    });
+    const prefill = resolveRatePrefill(ratedProduct, { applicationMethod, serviceLine: serviceLineFromType(rowType), band });
+    const { rate: catalogPrefillRate, rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit, labelMaxRate } = prefill;
     // The visit card's own tank rate (Antapex at 20 g per gallon on the bed bug card) starts a per-gallon row, never above
     // the label band's top. A rate two booked cards disagree on starts blank. Any other row starts from the catalog as before.
     const prefillRate = startRate === undefined || !isPerGallonUnit(prefillRateUnit) ? catalogPrefillRate
@@ -17502,9 +17490,6 @@ export function CompletionPanel({
         : perBasisUnit || areaRequirement?.unit === "linear_ft"
           ? ""
           : derivedTotalAmount(prefillRate, prefillArea);
-    // An outside spray with a label rule: the amount for the traced feet, else the feet picked on the Job tab. It is its own tank.
-    const sized = byFeet && prefillRate === catalogPrefillRate
-      ? outsideSprayFor(ratedProduct, prefillArea || pickedFeetByStop.get(service.id), sprayBand) : null;
     // A row recorded for an area add-on starts at the add-on's GOVERNED rate, never the catalog default
     // (withGovernedAddOnRate); every other row passes through unchanged.
     return withGovernedAddOnRate(service, product, {
@@ -17548,14 +17533,12 @@ export function CompletionPanel({
           product.max_label_rate_per_1000 ??
           labelMaxRate ??
           null,
-        totalAmount: byFeet ? sized?.flOz ?? "" : prefillTotal,
-        checkLabel,
-        byFeet,
+        totalAmount: prefillTotal,
         // Gallons of finished mix for a per-gallon rate; blank for every
         // other unit and never submitted (a derivation input, like the
         // treated area is for a per-1,000 rate).
-        carrierGallons: byFeet ? sized?.gallons ?? "" : sharedGallons,
-        carrierGallonsManual: byFeet,
+        carrierGallons: sharedGallons,
+        ...outsideRowFields(prefill, ratedProduct, { startRate: prefillRate, traced: prefillArea, picked: pickedFeetByStop.get(service.id), band }),
         totalAmountManual: false,
         applicationMethod,
         applicationArea: "",

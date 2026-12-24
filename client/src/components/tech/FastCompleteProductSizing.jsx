@@ -4,7 +4,7 @@
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
 import React, { useState } from 'react';
-import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote, sizedForMethod,
+import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote,
 } from '../../lib/fast-complete-dosage';
 import { gallonsText, pestHomeSize, pickedFeetByStop, pickerFeet } from '../../lib/pest-tanks';
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
@@ -185,8 +185,6 @@ export function autoSizedRateUnit(row, typed, fallbackUnit) {
 
 export function mergeRowPatch(row, change) {
   if (!change) return row;
-  // Sprayed another way, the amount for the feet around the home no longer holds.
-  if (row?.takesFeet && change.methodInput && change.methodInput !== 'perimeter_spray') return { ...sizedForMethod(row, null, change.methodInput), ...change };
   // An amount typed over the worked-out one no longer belongs to those gallons.
   const patch = 'totalAmount' in change || 'amountUnit' in change ? { sprayedGallons: '', gallonsOther: false, ...change } : change;
   if ('rateInput' in patch) {

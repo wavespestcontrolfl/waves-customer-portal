@@ -50,14 +50,21 @@ const positive = (value) => (Number(value) > 0 ? Math.round(Number(value)) : nul
 // leaves out the garage, so more again (owner 2026-12-24, checked against 40 Manatee homes).
 const AROUND = { outline: 4.4, living: 5.5 };
 
+// A home with no feet on file, from its square feet. A condo or townhome shares walls, so its square feet say nothing about them.
+function guessedFeet({ feetUnknown, firstFloorSource }, firstFloor, homeSqft) {
+  if (feetUnknown || !homeSqft) return null;
+  return (firstFloor && AROUND[firstFloorSource] || AROUND.outline) * Math.sqrt(homeSqft);
+}
+
 /** The feet around the home: measured when on file, else a guess from its first floor (owner 2026-12-23), else from all its square feet. */
 export function pestHomeSize(hints) {
-  const firstFloor = positive(hints?.firstFloorSqft);
-  const homeSqft = firstFloor || positive(hints?.homeSqft);
-  const measured = positive(hints?.linearFtPerimeter);
-  // A condo or townhome shares walls, so its square feet say nothing about its feet around.
-  if (!measured && (!homeSqft || hints?.feetUnknown)) return { known: false, feet: DEFAULT_HOME_FEET, size: hints?.feetUnknown ? 'Shared walls: pick the feet' : 'Home size not on file' };
-  const feet = toFive(measured || (AROUND[firstFloor && hints?.firstFloorSource] || AROUND.outline) * Math.sqrt(homeSqft));
+  const onFile = hints || {};
+  const firstFloor = positive(onFile.firstFloorSqft);
+  const homeSqft = firstFloor || positive(onFile.homeSqft);
+  const measured = positive(onFile.linearFtPerimeter);
+  const around = measured || guessedFeet(onFile, firstFloor, homeSqft);
+  if (!around) return { known: false, feet: DEFAULT_HOME_FEET, size: onFile.feetUnknown ? 'Shared walls: pick the feet' : 'Home size not on file' };
+  const feet = toFive(around);
   const size = [
     homeSqft && `${firstFloor ? 'First floor' : 'Home'} ${homeSqft.toLocaleString('en-US')} sq ft`,
     `${measured ? '' : 'about '}${feet.toLocaleString('en-US')} ft around`,

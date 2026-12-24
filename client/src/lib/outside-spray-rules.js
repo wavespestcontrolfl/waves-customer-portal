@@ -46,6 +46,16 @@ export function outsideSprayFor(product, feet, band = null) {
   return { gallons, flOz: amountFor(mix.perGal, gallons), perGal: mix.perGal };
 }
 
+/**
+ * What the full form's new row gets when it opened by the feet (or blank): the amount for the traced feet, else the feet picked on
+ * the Job tab. It is its own tank. Nothing for any other product.
+ */
+export function outsideRowFields({ checkLabel = false, byFeet = false, rate }, product, { startRate, traced, picked, band }) {
+  if (!byFeet) return checkLabel ? { checkLabel } : {};
+  const sized = startRate === rate ? outsideSprayFor(product, traced || picked, band) : null;
+  return { byFeet, carrierGallonsManual: true, totalAmount: sized ? sized.flOz : '', carrierGallons: sized ? sized.gallons : '' };
+}
+
 /** The full form's row once the home is traced: filled only when the technician has entered neither gallons nor an amount. */
 export function tracedSprayFill(row, feet) {
   if (!row?.byFeet || Number(row.carrierGallons) > 0 || Number(row.totalAmount) > 0) return {};

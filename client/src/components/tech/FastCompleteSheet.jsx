@@ -928,6 +928,12 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   );
 }
 
+// A row with a change made to it. A new way of putting it down also sizes it for the home, or takes that amount back.
+function patchedRow(row, patch, ctx, visitMethod = DEFAULT_METHOD) {
+  const next = mergeRowPatch(row, patch);
+  return 'methodInput' in patch ? sizedForMethod(next, ctx, rowMethod(next, visitMethod)) : next;
+}
+
 // The products on the sheet: the house mix it opened with, plus what the tech
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
@@ -946,37 +952,27 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     [ctx.commonProducts],
   );
   // `visitMethod` is the How row's pick, which a row follows until it has its own.
-  const updateRow = useCallback((productId, patch, visitMethod = DEFAULT_METHOD) => {
-    setRows((prev) => prev.map((row) => {
-      if (row.productId !== productId) return row;
-      const next = mergeRowPatch(row, patch);
-      return 'methodInput' in patch ? sizedForMethod(next, ctx, rowMethod(next, visitMethod)) : next;
-    }));
+  const updateRow = useCallback((productId, patch, visitMethod) => {
+    setRows((prev) => prev.map((row) => (row.productId === productId ? patchedRow(row, patch, ctx, visitMethod) : row)));
   }, [ctx]);
-  const sizedRow = useCallback((row, visitMethod) => withOutsideSpray(row, ctx, rowMethod(row, visitMethod)), [ctx]);
+  // A product the technician adds: its row, this visit's strength and sprayers for it, and its amount when it is an outside spray.
+  const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
+    const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
+    const own = { ...row, ...(method && { methodInput: method }), ...set, mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) };
+    return withOutsideSpray(own, ctx, rowMethod(own, visitMethod));
+  }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
-      ...prev,
-      sizedRow({ ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) }, visitMethod),
-    ]));
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
     setEditingId(product.id);
-  }, [ctx, serviceType, commonById, lane, sizedRow]);
+  }, [addedRow]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
     const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
     if (!product) return;
     const rate = pickerItem?.cardStartRate != null ? String(pickerItem.cardStartRate) : null;
-    const method = pickerItem.completionApplicationMethod || null;
-    setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [
-      ...prev,
-      sizedRow({
-        ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
-        ...(method && { methodInput: method }),
-        ...(rate != null && { rateInput: rate, rateMethod: null }),
-        mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx),
-      }, visitMethod),
-    ]));
+    const set = { method: pickerItem.completionApplicationMethod, ...(rate != null && { rateInput: rate, rateMethod: null }) };
+    setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [...prev, addedRow(product, visitMethod, set)]));
     setEditingId(product.id);
-  }, [ctx, serviceType, commonById, lane, sizedRow]);
+  }, [ctx, addedRow]);
   const autoAddBaitRow = useCallback((stationBait) => {
     if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
     const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
@@ -1010,10 +1006,10 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const applyFill = useCallback((added, patches) => {
     setRows((prev) => {
       const known = new Set(prev.map((row) => row.productId));
-      const kept = prev.map((row) => (patches[row.productId] ? mergeRowPatch(row, patches[row.productId]) : row));
+      const kept = prev.map((row) => (patches[row.productId] ? patchedRow(row, patches[row.productId], ctx) : row));
       return [...kept, ...added.filter((row) => !known.has(row.productId))];
     });
-  }, []);
+  }, [ctx]);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => ({ ...row, product: withFreshStock(row.product, fresh) })));
