@@ -20,6 +20,7 @@ const {
   PROJECT_TYPES,
   isValidProjectType,
   TERMITE_LIQUID_DILUTION_METHODS,
+  TERMITE_NO_LENGTH_METHODS,
   TERMITE_PERIMETER_METHODS,
 } = require('../project-types');
 
@@ -319,6 +320,9 @@ const CUSTOMER_FIELD_LABELS = {
   palm_species: 'What we treated',
   palm_count: 'Palms treated',
   linear_feet_or_stations: 'Linear feet / stations',
+  foundation_type: 'Foundation',
+  treatment_depth_ft: 'Treatment depth (ft)',
+  trench_size: 'Trench dug',
   gallons_or_amount: 'Amount applied',
   // Termite Phase-3 compliance fields (owner signoff 2026-07-13):
   // FS 482.226 report content + FAC 5E-14 application detail.
@@ -703,7 +707,8 @@ const CUSTOMER_VALUE_LABELS = {
 const REQUIRED_FINDINGS_FIELDS = {
   pest_inspection: ['severity'],
   one_time_pest_treatment: ['activity_level', 'work_completed'],
-  mosquito_event: ['activity_level', 'standing_water'],
+  // No activity level: the owner dropped the question (2026-12-23). One that is sent still leads the report.
+  mosquito_event: ['standing_water'],
   palm_injection: ['palm_condition'],
   one_time_lawn_treatment: ['lawn_condition'],
   cockroach: ['species', 'activity_level'],
@@ -753,11 +758,12 @@ const REQUIRED_FINDINGS_FIELDS = {
     'termite_type', 'activity_status',
     'areas_not_inspected', 'inspection_notice_affixed',
   ],
+  // Owner 2026-12-23: the termite type is not required (a tech who does not know
+  // it says nothing; the short form reminds, never blocks), and feet are required
+  // only for work with a length (linear_feet_or_stations, in validateTypedFindings).
   termite_treatment: [
-    'target_termite',
     'treatment_method',
     'products_used',
-    'linear_feet_or_stations',
     'gallons_or_amount',
     // FAC 5E-14 / FS 482.2265 (Codex P1): every product has an EPA reg.
     // no., and posted_notice carries its own 'Not applicable' option, so
@@ -785,6 +791,10 @@ const REQUIRED_FINDINGS_FIELDS = {
   german_roach_knockdown: ['activity_level', 'treatment_completed', 'followup_required'],
   palmetto_roach_knockdown: ['activity_level', 'treatment_completed', 'followup_needed'],
 };
+
+// Types whose tech-set 0-5 activity score may be left out: a termite treatment
+// visit is not a rating of activity (owner 2026-12-23). A score still sent is kept.
+const ACTIVITY_SCORE_OPTIONAL_TYPES = Object.freeze(['termite_treatment']);
 
 // The "Next steps" chip picker (per-type chip map, required-type set,
 // chip-to-sentence dictionary) was retired (owner ruling 2026-09-27) —
@@ -1087,6 +1097,19 @@ function validateRodentTrappingSetup(values, errors) {
   if (parseNonNegativeInt(values.traps_removed) > 0) {
     errors.push('An initial setup cannot record traps removed — clear Traps removed or set this visit to "Follow-up check"');
   }
+}
+
+// What a termite treatment's method makes required: the strength for a liquid
+// dilution, the feet for work with a length, the foundation and treatment depth
+// for soil treated along it (owner 2026-12-23).
+function termiteMethodMissing(values, method) {
+  const needs = {
+    percent_solution: TERMITE_LIQUID_DILUTION_METHODS.includes(method),
+    linear_feet_or_stations: !!method && !TERMITE_NO_LENGTH_METHODS.includes(method),
+    foundation_type: TERMITE_PERIMETER_METHODS.includes(method),
+    treatment_depth_ft: TERMITE_PERIMETER_METHODS.includes(method),
+  };
+  return Object.keys(needs).filter((key) => needs[key] && String(values[key] ?? '').trim() === '');
 }
 
 function validateTypedFindings({ type, values, expectedType, enforceRequired = false, companion = false } = {}) {
@@ -1475,10 +1498,7 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
   // and the project send-readiness gate (project-types.js).
   if (type === 'termite_treatment') {
     const method = String(values.treatment_method || '');
-    if (enforceRequired && TERMITE_LIQUID_DILUTION_METHODS.includes(method)
-      && String(values.percent_solution ?? '').trim() === '') {
-      missing.push('percent_solution');
-    }
+    if (enforceRequired) missing.push(...termiteMethodMissing(values, method));
     // FS 482.2265: perimeter/exterior applications carry the posted-notice
     // duty, so 'Not applicable'/'No' beside a perimeter method is a
     // contradiction the immutable report must not record (Codex P2 r2).
@@ -4511,6 +4531,7 @@ function findBannedCustomerCopy(text) {
 }
 
 module.exports = {
+  ACTIVITY_SCORE_OPTIONAL_TYPES,
   TYPED_TREATMENT_OPTIONS,
   typedTreatmentEvidence,
   typedTreatmentEvidenceForRecord,

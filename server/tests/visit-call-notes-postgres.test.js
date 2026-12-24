@@ -28,6 +28,7 @@ const db = require('../models/db');
 const onsite = require('../services/onsite-contact');
 const notes = require('../services/visit-call-notes');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { withoutIds } = require('./helpers/without-ids');
 
 const run = String(Math.floor(10000 + Math.random() * 89999));
 const phone = (n) => `+1941${run}${String(n).padStart(2, '0')}`;
@@ -126,7 +127,7 @@ describePg('visit call notes', () => {
       expect(body.offers).toEqual([]);
       asOffice();
       const office = await api(id);
-      expect(JSON.stringify(office.body)).not.toContain('4471');
+      expect(withoutIds(office.body)).not.toContain('4471');
       expect(office.body.offers[0].person.phone).toContain(PERSON.slice(-4));
     });
 

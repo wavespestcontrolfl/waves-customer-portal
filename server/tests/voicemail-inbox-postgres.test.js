@@ -30,11 +30,15 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
   let server;
   let base;
 
+  // No number twice in a run: a call back closes every open voicemail from its number, so a repeat changes the count.
+  let nextPhone = 1000 + Math.floor(Math.random() * 1000);
+  const phone = () => `+1941555${nextPhone++}`;
+
   async function call(fields) {
     const [row] = await db('call_log').insert({
       direction: 'inbound',
       answered_by: 'voicemail',
-      from_phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      from_phone: phone(),
       transcription: `Hi, please call me back about ants (${RUN})`,
       recording_url: 'https://example.invalid/recording',
       ...fields,
@@ -43,7 +47,6 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     return row.id;
   }
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
   // A staff call back that reached the person (staff-contact.js personCallBack).
   const reachedCall = (to, fields = {}) => call({
     direction: 'outbound', answered_by: 'human', to_phone: to, from_phone: '+19412975749', source: 'admin-callback',

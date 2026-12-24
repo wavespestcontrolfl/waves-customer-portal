@@ -241,7 +241,8 @@ describe('contact login — who a number signs in as', () => {
     // (codex round 1): the holder's name, number and email stay off the
     // contact's device.
     expect(res.body.customer).toMatchObject({ firstName: 'Sam', lastName: 'Spouse', phone: CONTACT_PHONE, email: 'sam@example.com' });
-    expect(JSON.stringify(res.body)).not.toMatch(/Pat|Owner|pat@example\.com|9415550101/);
+    // The two tokens are random text: "Pat" turns up in one by chance.
+    expect(JSON.stringify({ ...res.body, token: null, refreshToken: null })).not.toMatch(/Pat|Owner|pat@example\.com|9415550101/);
     expect(res.body.properties.map((p) => p.id)).toEqual(['cust-holder']);
   });
 

@@ -36,6 +36,14 @@ describe('tsMeta.palmAddPerVisit', () => {
     expect(quote({ palmCount: 4, largePalmCount: 1 }).results.tsMeta.palmAddPerVisit).toBeGreaterThan(15.83);
   });
 
+  test('an office 4x quote says what its palms add to one of its 4 visits', () => {
+    const four = quote({ palmCount: 4, tier: 'four_x' });
+    const none = quote({ tier: 'four_x' });
+    expect(selected(four)).toMatchObject({ tier: 'four_x', v: 4 });
+    expect(four.results.tsMeta.palmAddPerVisit).toBeGreaterThan(0);
+    expect(four.results.tsMeta.palmAddPerVisit).toBeCloseTo(selected(four).pa - selected(none).pa, 1);
+  });
+
   test('a saved quote keeps the palm rate it was stamped with after the live rate changes', () => {
     TREE_SHRUB.routinePalmCareReserve = { ...NINE_DOLLARS, perPalmAnnual: 16 };
     const stamped = generateEstimate({

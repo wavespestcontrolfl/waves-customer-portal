@@ -115,8 +115,8 @@ describe('Tech field workspace uses the existing route workflow', () => {
   it('shows visits from calls that are not on the calendar to an admin login only', async () => {
     const heldReads = () => fetchMock.mock.calls.filter(([path]) => String(path).includes('/held-visits'));
     mount('/admin/today', { role: 'admin', techRole: 'admin' });
-    expect(await screen.findByText('11:00 AM · Riley Example')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open in Dispatch' })).toBeInTheDocument();
+    expect(await screen.findByText('Riley Example')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Dispatch' })).toBeInTheDocument();
     expect(screen.queryByText('Shift time')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'My hours' })).not.toBeInTheDocument();
     cleanup();
@@ -124,7 +124,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     mount('/admin/today', { role: 'technician', techRole: 'technician' });
     expect(await screen.findByText('Fixture one')).toBeInTheDocument();
     expect(heldReads()).toHaveLength(0);
-    expect(screen.queryByText('11:00 AM · Riley Example')).not.toBeInTheDocument();
+    expect(screen.queryByText('Riley Example')).not.toBeInTheDocument();
     expect(screen.getByText('Shift time')).toBeInTheDocument();
   });
 
@@ -229,14 +229,14 @@ describe('Tech field workspace uses the existing route workflow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     expect(screen.queryByText('Recap clips')).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open visit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     await screen.findByText('Recap clips');
     expect(screen.getByRole('button', { name: 'Uploading… (1)' })).toBeDisabled();
     expect(document.querySelector('input[type="file"]')).toBeDisabled();
     await act(async () => rejectFirstPut(new Error('Field upload interrupted')));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('field-recovery.jpg');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(putCount).toBe(2));
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith?.('/recap-media/presign'))).toHaveLength(1);
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith?.('/recap-one/confirm'))).toHaveLength(1);
@@ -274,7 +274,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Spray — perimeter' }));
     await waitFor(() => expect(finishPut).toBeTypeOf('function'));
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open visit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     expect(await screen.findByText('uploading')).toBeInTheDocument();
 
     await act(async () => finishPut());
@@ -284,7 +284,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
 
   it('brings the active visit ahead of an earlier pending stop', async () => {
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open visit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     expect(await screen.findByText('Property brief for two')).toBeInTheDocument();
   });
 
@@ -301,7 +301,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     await screen.findByText('Property brief for one');
     expect(screen.queryByRole('button', { name: 'En route', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'On site', exact: true })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Sync stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sync' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/tech/services/one/${endpoint}`, expect.objectContaining({ method: 'POST' })));
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   });
@@ -311,7 +311,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     mount('/admin/today?visit=row%3Aone');
     await screen.findByText('Property brief for one');
     expect(screen.queryByRole('button', { name: 'En route' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Quick Move' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument();
   });
 
   it('does not resolve a pasted URL for another technician or fetch its property detail', async () => {
@@ -350,7 +350,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(screen.queryByRole('button', { name: 'On site' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
     scheduleFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry route' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'On site' })).toBeEnabled();
   });
 
@@ -509,7 +509,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(await screen.findByTestId('project-detail')).toHaveAttribute('data-fields', '');
 
     reportFieldsStatus = 200;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByTestId('project-detail')).toHaveAttribute('data-fields', 'wdo_inspection'));
     expect(screen.queryByText('Could not load the report fields.')).not.toBeInTheDocument();
     expect(screen.getByTestId('project-detail')).toHaveAttribute('data-project-id', 'existing-report');

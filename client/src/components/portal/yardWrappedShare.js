@@ -20,11 +20,10 @@ export function businessNameOf(data) {
 }
 
 export function buildShare(data) {
-  const lawnScore = data.lawnScore ? { first: data.lawnScore.first, last: data.lawnScore.last } : null;
   return {
     title: COPY.shareTitle(data.year),
     text: COPY.shareText({
-      year: data.year, businessName: businessNameOf(data), total: data.visits.total, lines: linesWithLabels(data), lawnScore,
+      year: data.year, businessName: businessNameOf(data), total: data.visits.total, lines: linesWithLabels(data),
     }),
     url: WAVES_WEBSITE_URL,
   };
@@ -53,9 +52,6 @@ export function drawPicture(ctx, data) {
   for (const entry of linesWithLabels(data).slice(0, 4)) {
     centered(`${entry.label}: ${entry.count}`, y, `600 48px ${FONTS.body}`, COLORS.white);
     y += 70;
-  }
-  if (data.lawnScore) {
-    centered(COPY.picture.lawn(data.lawnScore.first, data.lawnScore.last), Math.max(y + 40, 1060), `700 52px ${FONTS.body}`, COLORS.yellow);
   }
   centered(businessNameOf(data), 1250, `600 44px ${FONTS.body}`, COLORS.blueLight);
 }

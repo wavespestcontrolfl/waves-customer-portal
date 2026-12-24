@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../..');
 const baseline = process.argv.includes('--baseline');
 const output = path.join(root, '.tmp/email-workspace', baseline ? 'before' : 'after');
 // Inbox rows carry only what the real list route selects: a field it leaves out must be missing here too.
-const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g);
+const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g).concat('draft_ready');
 const listRow = (mail) => Object.fromEntries(Object.entries(mail).filter(([name]) => listColumns.includes(name)));
 const stamp = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const fixtureMail = [
@@ -79,6 +79,7 @@ async function main() {
       // Schedule send: an empty Scheduled list.
       else if (api === '/admin/email/scheduled') body = { emails: [] };
       else if (api === '/admin/email/files') { await state.fileHold; const name = request.postDataBuffer().toString().match(/filename="([^"]+)"/)[1]; const sent = request.postDataBuffer().length; body = { file: { id: `file-${name}`, name, size: sent > 20000 ? sent : 245760 } }; }
+      else if (api === '/admin/email/files/video') { state.video = request.postDataJSON(); await state.videoHold; body = { file: { id: 'file-video', name: 'lanai walk.mp4', size: 6 * 1024 * 1024 } }; }
       else if (api === '/admin/email/send') { record.payload = request.postDataJSON(); state.sends.push(record.payload); await state.sendHold; body = { success: true, messageId: 'fixture-sent' }; }
       else if (api.startsWith('/admin/email/thread/')) { await state.threadHold; body = { thread: state.history || state.emails.filter((mail) => api.endsWith(mail.gmail_thread_id)) }; }
       else if (api.startsWith('/admin/email/message/')) {
@@ -87,7 +88,7 @@ async function main() {
         else if (api.endsWith('/star')) { if (mail && !state.fail.has(api)) mail.is_starred = !mail.is_starred; body = { is_starred: mail?.is_starred }; }
         else if (/\/(archive|trash)$/.test(api)) { if (!state.fail.has(api)) state.emails = state.emails.filter((message) => message.id !== id); body = { success: true }; }
         else if (api.endsWith('/reclassify')) body = { classification: { category: 'customer_request', person_name: 'Avery Sample', urgency: 'normal' } };
-        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.' }; }
+        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'], files_in_gmail: ['Access notes.pdf'] }; }
         else if (api.includes('/attachment/')) return route.fulfill({ contentType: 'application/pdf', body: 'Synthetic attachment' });
         else { if (mail) mail.is_read = true; body = mail || { error: 'Message not found' }; status = mail ? 200 : 404; }
       }
@@ -106,10 +107,10 @@ async function main() {
         { id: 'entry-1', email: a.from_address, group_key: 'service', group_name: 'Service', suppression_type: 'manual', status: 'active', suppressed_at: stamp(15), customer: { id: 'fixture-customer', first_name: 'Jo', last_name: 'Li', phone: '+19415550100' } },
       ], stats: [] };
       else if (api === '/admin/communications/log') body = { messages: !state.empty && url.searchParams.get('needsResponse') === 'true' ? [
-        { id: 'message-1', twilioSid: 'SM111', customerName: 'Avery Sample', body: a.snippet, responseNeedsResponse: true, createdAt: stamp(6) },
+        { id: 'message-1', twilioSid: 'SM111', from: '+19415550111', to: '+19415550100', customerName: 'Avery Sample', body: a.snippet, responseNeedsResponse: true, createdAt: stamp(6) },
       ] : [], page: 1, hasMore: false };
       else if (api === '/admin/leads/followup-queue') body = { hotClicks: state.empty ? [] : [
-        { bucket: 'hot_click', leadId: 'lead-1', name: 'Dana Click', serviceLabel: 'Pest control', city: 'Sarasota', clickedAt: stamp(2) },
+        { bucket: 'hot_click', leadId: 'lead-1', name: 'Dana Click', serviceLabel: 'Pest control', city: 'Sarasota', clickedAt: stamp(2), sortAt: stamp(2) },
       ], staleDrafts: [], quietCallers: [] };
       else if (api === '/ai/admin/calls') body = { calls: state.empty ? [] : [
         { id: 'call-1', direction: 'inbound', answered_by: 'missed', duration_seconds: 0, first_name: 'Gail', last_name: 'Caller', from_phone: '+19415550100', created_at: stamp(20) },
@@ -117,6 +118,7 @@ async function main() {
       else if (api === '/admin/communications/blocked-numbers') body = { blocked: [] };
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       // The Communications page reads the Portal and Voicemail tab counts.
+      else if (api === '/admin/portal-inbox') body = { enabled: true, items: [], olderItems: [], total: 0, older: { chats: 0, requests: 0 } };
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
       else if (api === '/admin/voicemail/summary') body = { count: 0 };
       else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
@@ -192,7 +194,7 @@ async function main() {
     const { page, state } = await openPage(width, { coarse: width === 390, theme });
     const label = `${width}-${theme}`;
     const view = (name) => page.getByRole('navigation', { name: 'Template views' }).getByRole('button', { name, exact: true });
-    const retry = page.getByRole('button', { name: 'Try again', exact: true });
+    const retry = page.getByRole('button', { name: 'Retry', exact: true });
     const error = page.getByText('Synthetic service unavailable', { exact: true });
     await page.goto(`${server.baseUrl}/admin/communications#tab=email_templates`);
     await view('Issues').waitFor();
@@ -211,7 +213,7 @@ async function main() {
     // The template opens beside the list on a wide screen, and in its place on a narrow one.
     await page.getByRole('button', { name: 'Reload', exact: true }).waitFor();
     assert.equal(await page.locator('#email-template-row-sample_template').isVisible(), width >= 1280);
-    assert.equal(await page.getByRole('button', { name: 'Back to email templates' }).isVisible(), width < 1280);
+    assert.equal(await page.getByRole('button', { name: 'Back', exact: true }).isVisible(), width < 1280);
 
     await view('Suppressions').click();
     const customer = page.getByRole('link', { name: 'Jo Li', exact: true });
@@ -244,24 +246,24 @@ async function main() {
     await page.getByText('No suppressions match the current filters.').waitFor();
     await shot(page, `suppressions-empty-${label}`);
 
-    await channel(page, 'Queue').click();
-    for (const text of ['No unresolved texts right now.', 'No lead follow-ups waiting right now.', 'No missed calls in recent activity.']) {
-      await page.getByText(text).waitFor();
-    }
-    await shot(page, `queue-empty-${label}`);
+    await channel(page, 'Needs you').click();
+    await page.getByText('Nothing is waiting.', { exact: true }).waitFor();
+    await shot(page, `needs-you-empty-${label}`);
     state.empty = false;
     state.fail.add('/admin/leads/followup-queue');
     await page.reload();
-    await error.waitFor();
-    for (const name of [/Avery Sample/, /Gail Caller/]) await page.getByRole('link', { name }).waitFor();
-    await shot(page, `queue-error-${label}`);
+    const leadsFailed = page.getByText('Could not load leads.', { exact: true });
+    await leadsFailed.waitFor();
+    const actions = (name) => page.getByRole('group', { name: `Actions for ${name}`, exact: true });
+    for (const name of ['Avery Sample', 'Gail Caller']) await actions(name).waitFor();
+    await shot(page, `needs-you-error-${label}`);
     state.fail.clear();
     await retry.click();
-    for (const name of [/Avery Sample/, /Dana Click/, /Gail Caller/]) {
-      targets.push(await checkTarget(page.getByRole('link', { name }), `queue-${label}`));
+    for (const name of ['Avery Sample', 'Dana Click', 'Gail Caller']) {
+      targets.push(await checkTarget(actions(name).getByRole('button', { name: 'Done', exact: true }), `needs-you-${label}`));
     }
-    assert.equal(await error.count(), 0);
-    await shot(page, `queue-${label}`);
+    assert.equal(await leadsFailed.count(), 0);
+    await shot(page, `needs-you-${label}`);
     assert.deepEqual(targets.filter(({ height, width, fontSize }) => height < 43.5 || width < 43.5 || fontSize < 14), [], label);
     await page.close();
   }
@@ -272,7 +274,7 @@ async function main() {
     if (!baseline) {
       for (const width of [820, 390, 1440]) {
         for (const theme of ['light', 'dark']) {
-          await scenario(`Email templates and Queue at ${width} in ${theme}`, () => checkMessages(width, theme));
+          await scenario(`Email templates and Needs you at ${width} in ${theme}`, () => checkMessages(width, theme));
         }
       }
     }
@@ -316,12 +318,12 @@ async function main() {
       await page.goto(`${server.baseUrl}/admin/communications#tab=email`);
       await page.getByRole('button', { name: /^Open email:/ }).filter({ hasText: a.subject }).click();
       await (await openReply(page)).fill('Retain this reactivation draft'); await closeReply(page);
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       state.fail.add(`/admin/email/message/${a.id}`);
       await channel(page, 'Email').click();
       await page.getByText('The linked email is unavailable.', { exact: true }).waitFor();
       state.fail.delete(`/admin/email/message/${a.id}`);
-      await page.getByRole('button', { name: 'Try again', exact: true }).click();
+      await page.getByRole('button', { name: 'Retry', exact: true }).click();
       await page.getByText(a.body_text, { exact: true }).waitFor();
       assert.equal(await (await openReply(page)).inputValue(), 'Retain this reactivation draft');
       await shot(page, 'reactivation-retry-390');
@@ -331,14 +333,14 @@ async function main() {
       const { page, state } = await openPage(390);
       await inbox(page); await openMail(page);
       await (await openReply(page)).fill('Keep this reply after returning'); await closeReply(page);
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       state.fail.add(`/admin/email/message/${a.id}`);
       await channel(page, 'Email').click();
       await page.getByText('The linked email is unavailable.', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
       await row(page).waitFor();
       await openMail(page, b);
-      await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
       await openMail(page);
       assert.equal(await (await openReply(page)).inputValue(), 'Keep this reply after returning');
       await shot(page, 'retained-message-error-return-390');
@@ -364,7 +366,7 @@ async function main() {
         await page.goForward();
         await page.getByRole('heading', { name: b.subject, exact: true }).waitFor();
         await openMail(page, a);
-        await channel(page, 'SMS').click();
+        await channel(page, 'Texts').click();
         const reads = report.requests.filter((request) => request.path.startsWith('/admin/email/')).length;
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.equal(report.requests.filter((request) => request.path.startsWith('/admin/email/')).length, reads);
@@ -384,7 +386,7 @@ async function main() {
           const { page, state } = await openPage(width);
           await inbox(page); await openMail(page);
           const reply = await openReply(page);
-          const send = page.getByRole('button', { name: 'Send reply', exact: true });
+          const send = page.getByRole('button', { name: 'Send', exact: true });
           await reply.fill('Fixture reply with a clear recipient');
           state.fail.add('/admin/email/send');
           await send.click(); await skipUndo(page);
@@ -417,7 +419,7 @@ async function main() {
           await inbox(page); await openMail(page);
           const reply = await openReply(page);
           await reply.fill('See you Thursday.');
-          const send = page.getByRole('button', { name: 'Send reply', exact: true });
+          const send = page.getByRole('button', { name: 'Send', exact: true });
           const undo = page.getByRole('button', { name: 'Undo', exact: true });
           await send.click(); await undo.waitFor();
           await geometry(page, `Undo ${width}`);
@@ -451,7 +453,7 @@ async function main() {
           await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
           await openReply(page);
           assert.equal(await bcc.inputValue(), 'records@example.invalid');
-          await page.getByRole('button', { name: 'Send reply', exact: true }).click(); await skipUndo(page);
+          await page.getByRole('button', { name: 'Send', exact: true }).click(); await skipUndo(page);
           await page.getByText('Reply sent.', { exact: true }).waitFor();
           const { to, cc: sentCc, bcc: sentBcc } = state.sends[0];
           assert.deepEqual([to, sentCc, sentBcc], [a.from_address, 'sam@example.invalid, jo@example.invalid', 'records@example.invalid']);
@@ -461,7 +463,7 @@ async function main() {
           const { page, state } = await openPage(width);
           await inbox(page); await openMail(page); await openReply(page);
           await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Here are both.');
-          const send = page.getByRole('button', { name: 'Send reply', exact: true });
+          const send = page.getByRole('button', { name: 'Send', exact: true });
           let release; state.fileHold = new Promise((resolve) => { release = resolve; });
           await attach(page, [{ name: 'Service agreement for the Palmetto Street property 2026.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf') }, { name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
           await page.getByText('Attaching…', { exact: true }).first().waitFor();
@@ -486,6 +488,19 @@ async function main() {
           await send.click(); await skipUndo(page);
           await page.getByText('Reply sent.', { exact: true }).waitFor();
           assert.deepEqual(state.sends[0].fileIds, ['file-Service agreement for the Palmetto Street property 2026.pdf']);
+          await page.close();
+        });
+        await scenario(`A big video is made smaller at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page); await openReply(page);
+          let release; state.videoHold = new Promise((resolve) => { release = resolve; });
+          await attach(page, [{ name: 'lanai walk.MOV', mimeType: 'video/quicktime', buffer: Buffer.alloc(20 * 1024 * 1024, 1) }]);
+          await page.getByText('Making the video smaller…', { exact: true }).waitFor();
+          await shot(page, `video-working-${width}`);
+          release();
+          await page.getByText('(6.0 MB, was 20.0 MB)', { exact: true }).waitFor();
+          assert.equal(state.video.parts.length, 2);
+          await geometry(page, `Video ${width}`);
           await page.close();
         });
         await scenario(`Forward carries the original and asks only for a recipient at ${width}`, async () => {
@@ -562,7 +577,7 @@ async function main() {
             assert.ok(footer.y >= 0 && footer.y + footer.height <= 480);
             await shot(page, 'compose-contracted-viewport-390');
           }
-          await dialog.getByRole('button', { name: 'Discard draft', exact: true }).click();
+          await dialog.getByRole('button', { name: 'Discard', exact: true }).click();
           await page.getByRole('button', { name: 'New email', exact: true }).waitFor();
           assert.equal(state.sends.length, 0);
           await page.close();
@@ -587,7 +602,7 @@ async function main() {
             await page.getByText('0 matching messages', { exact: true }).waitFor();
           }
           await page.setViewportSize({ width: 390, height: 844 });
-          await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
+          await page.getByRole('button', { name: 'Back', exact: true }).click();
           await page.waitForURL((url) => url.pathname === '/admin/communications' && !url.searchParams.has('id'));
           assert.equal(new URL(page.url()).searchParams.get('tag'), 'return');
           await page.goBack();
@@ -607,7 +622,7 @@ async function main() {
         const download = await downloading;
         assert.equal(download.suggestedFilename(), 'Patio notes.pdf');
         assert.equal(await download.failure(), null);
-        await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
+        await page.getByRole('button', { name: 'Back', exact: true }).click();
         await page.waitForFunction((subject) => document.activeElement?.textContent?.includes(subject), a.subject);
         assert.equal(new URL(page.url()).searchParams.has('id'), false);
         await page.close();
@@ -624,12 +639,12 @@ async function main() {
         await shot(page, 'connection-error-390');
         state.fail.delete('/admin/email/oauth/status'); state.fail.add('/admin/email/inbox');
         state.fail.add('/admin/email/stats'); state.fail.add('/admin/email/daily-digest');
-        await page.getByRole('button', { name: 'Try again', exact: true }).click();
+        await page.getByRole('button', { name: 'Retry', exact: true }).click();
         await page.getByText('The email inbox is unavailable.', { exact: true }).waitFor();
         await page.getByText('Email counts are unavailable.', { exact: true }).waitFor();
         await shot(page, 'partial-data-390');
         state.fail.delete('/admin/email/inbox'); state.emails = [];
-        await page.getByRole('region', { name: 'Email inbox', exact: true }).getByRole('button', { name: 'Try again', exact: true }).click();
+        await page.getByRole('region', { name: 'Email inbox', exact: true }).getByRole('button', { name: 'Retry', exact: true }).click();
         await page.getByText('No emails found', { exact: true }).waitFor();
         await shot(page, 'empty-inbox-390');
         await page.close();
@@ -712,7 +727,7 @@ async function main() {
         const top = await page.evaluate(() => scrollY);
         const reply = page.getByRole('textbox', { name: 'Reply', exact: true });
         await reply.fill('Fixture refresh while reading older mail');
-        await page.getByRole('button', { name: 'Send reply', exact: true }).click(); await skipUndo(page);
+        await page.getByRole('button', { name: 'Send', exact: true }).click(); await skipUndo(page);
         await page.getByText('Reply sent.', { exact: true }).waitFor();
         assert.ok(await history.getByRole('article').count() >= 18, 'Opened older mail stays open after a send');
         assert.ok(await page.evaluate(() => scrollY) >= top);
@@ -723,34 +738,47 @@ async function main() {
           await scenario(`Email screens at ${width} in ${theme}`, async () => {
             const { page, state } = await openPage(width, { theme });
             state.history = [{ ...a, id: 'earlier-1', body_text: 'An earlier note.' }, a];
+            state.emails.find((mail) => mail.id === a.id).draft_ready = true;
             await inbox(page);
+            await page.getByText('Draft ready', { exact: true }).waitFor();
             await shot(page, `theme-inbox-${width}-${theme}`);
             await openMail(page);
+            await page.getByText(/^Draft ready\. Tap AI draft/).waitFor();
             await shot(page, `theme-email-${width}-${theme}`);
-            await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
+            const reply = await openReply(page);
+            await page.getByText(/^Draft ready\. Tap AI draft/).scrollIntoViewIfNeeded();
+            await shot(page, `theme-draft-ready-${width}-${theme}`);
+            await reply.fill('Hi Avery, no need to move the furniture.');
             await page.getByTitle('Signature preview').first().waitFor();
             await geometry(page, `reply ${width} ${theme}`);
             await attach(page, [{ name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
             await page.getByText('(240 KB)', { exact: true }).waitFor();
-            await attach(page, [{ name: 'walkthrough.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
-            await page.getByText(/^Not attached: walkthrough\.mov/).waitFor();
+            await attach(page, [{ name: 'walkthrough.zip', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
+            await page.getByText(/^Not attached: walkthrough\.zip/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
+            await page.getByRole('button', { name: 'AI draft', exact: true }).click();
+            await page.getByText(/records: \$39, Jan 2\./).waitFor();
+            await page.getByText('Only in the Gmail draft, not in this reply: Access notes.pdf').waitFor();
+            await geometry(page, `AI draft ${width} ${theme}`);
+            await shot(page, `theme-ai-draft-${width}-${theme}`);
+            await page.getByRole('button', { name: 'Undo AI draft', exact: true }).click();
+            assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Hi Avery, no need to move the furniture.');
             await page.close();
           });
         }
       }
       for (const role of ['csr', 'technician']) {
         await scenario(`${role} cannot open office tabs or request their records`, async () => {
-          for (const tab of ['email', 'email_templates', 'queue']) {
+          for (const tab of ['email', 'email_templates', 'queue', 'need']) {
             const { page } = await openPage(390, { role });
             await page.goto(`${server.baseUrl}/admin/communications?id=${a.id}#tab=${tab}`);
-            await channel(page, 'SMS').waitFor();
-            for (const name of ['Email', 'Templates', 'Queue']) assert.equal(await channel(page, name).count(), 0);
+            await channel(page, 'Texts').waitFor();
+            for (const name of ['Email', 'Templates', 'Needs you']) assert.equal(await channel(page, name).count(), 0);
             await page.close();
           }
           const requests = report.requests.filter((r) => r.stage === stage);
           assert.deepEqual(requests.filter((r) => r.path.startsWith('/admin/email') || r.path === '/admin/leads/followup-queue'
-            || r.path === '/ai/admin/calls' || new URLSearchParams(r.search).has('needsResponse')), []);
+            || r.path === '/ai/admin/calls' || r.path === '/admin/portal-inbox' || new URLSearchParams(r.search).has('needsResponse')), []);
         });
       }
       safari = await require('playwright').webkit.launch();
@@ -765,7 +793,7 @@ async function main() {
           if (width < 1280) {
             await closeReply(page);
             assert.equal(await row(page).isVisible(), false);
-            await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
+            await page.getByRole('button', { name: 'Back', exact: true }).click();
             await row(page).waitFor(); await openMail(page);
             assert.equal(await (await openReply(page)).inputValue(), 'Fixture responsive reply');
           }

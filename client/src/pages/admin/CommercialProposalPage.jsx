@@ -1559,7 +1559,7 @@ function CommercialProposalEditor() {
           {loadError}
         </div>
         <Button variant="ghost" className="mt-4" onClick={() => navigate('/admin/estimates')}>
-          <ArrowLeft size={15} /> Back to estimates
+          <ArrowLeft size={15} /> Back
         </Button>
       </div>
     );
@@ -2442,7 +2442,7 @@ function CommercialProposalEditor() {
               {!locked && (
                 <Button variant="primary" className="w-full" onClick={save} disabled={saving}>
                   {saving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-                  {saving ? 'Saving…' : dirty || !savedOnce ? 'Save proposal' : 'Saved'}
+                  {saving ? 'Saving…' : dirty || !savedOnce ? 'Save' : 'Saved'}
                 </Button>
               )}
               <Button className="w-full" onClick={downloadPdf} disabled={downloading}>
@@ -2464,13 +2464,13 @@ function CommercialProposalEditor() {
                   estimate is actually published (sent/viewed). */}
               {['sent', 'viewed'].includes(estimate?.status) && estimate?.token && (
                 <Button variant="ghost" size="sm" className="w-full" onClick={copyLink}>
-                  <LinkIcon size={14} /> {linkCopied ? 'Link copied' : 'Copy customer link'}
+                  <LinkIcon size={14} /> {linkCopied ? 'Link copied' : 'Copy'}
                 </Button>
               )}
 
               {savedOnce && !estimate?.archivedAt && !fixedDeadlinePassed && canMarkProposalWon(estimate) && (
                 <Button className="w-full" onClick={markWon} disabled={markingWon}>
-                  {markingWon ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Mark won
+                  {markingWon ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Won
                 </Button>
               )}
             </CardBody>

@@ -298,9 +298,7 @@ function callExtractionBlocksSend(callRow) {
   if (isPureVoicemailCall(callRow, v1, v2)) {
     return 'voicemail_spoken_address_manual_review';
   }
-  if (require('../call-crm-address-link').isCallLinkedByCrmAddressMeta(callRow, callRow.customer_id)) {
-    return 'pending_crm_address_link';
-  }
+  if (isUnconfirmedLink(callRow)) return 'pending_crm_address_link';
   const extractions = [v1, v2];
   if (extractions.some((x) => x.consent?.do_not_contact_request === true || x.do_not_contact_request === true)) {
     return 'do_not_contact_requested';
@@ -338,10 +336,12 @@ function evaluateCallQuotePromise(commitmentRows, now = new Date()) {
   return ready ? { ok: true, commitment: ready } : { ok: false, reason: 'promised_earliest_time_not_reached' };
 }
 
+// Linked by the stated address, or by a second phone staff saved: the office sends that estimate, not this lane.
+const isUnconfirmedLink = (callRow) => require('../call-crm-address-link').isCallLinkedByCrmAddressMeta(callRow, callRow.customer_id)
+  || require('../call-second-phone').isSecondPhoneLinked(callRow);
+
 async function verifyCustomerOwnerEmail(trx, estimate, callRow, estEmail) {
-  if (require('../call-crm-address-link').isCallLinkedByCrmAddressMeta(callRow, callRow.customer_id)) {
-    return { ok: false, reason: 'pending_crm_address_link' };
-  }
+  if (isUnconfirmedLink(callRow)) return { ok: false, reason: 'pending_crm_address_link' };
   if (String(estimate.customer_id || '') !== String(callRow.customer_id)) {
     return { ok: false, reason: 'call_owner_customer_mismatch' };
   }

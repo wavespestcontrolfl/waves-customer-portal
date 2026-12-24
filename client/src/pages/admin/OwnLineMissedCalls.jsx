@@ -26,7 +26,7 @@ export default function OwnLineMissedCalls() {
       <h3 className="text-18 font-medium text-zinc-900">Missed calls on your number</h3>
       {failed && (
         <div role="alert" className="mt-2 flex items-center justify-between gap-3 text-14">
-          <span>Your missed calls did not load.</span><Button onClick={load}>Try again</Button>
+          <span>Your missed calls did not load.</span><Button onClick={load}>Retry</Button>
         </div>
       )}
       <ul className="m-0 list-none p-0">

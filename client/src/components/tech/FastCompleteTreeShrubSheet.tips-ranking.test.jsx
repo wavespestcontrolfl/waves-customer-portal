@@ -6,6 +6,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 vi.setConfig({ testTimeout: 30000 });
 

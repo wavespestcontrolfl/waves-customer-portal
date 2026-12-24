@@ -178,3 +178,35 @@ test('on a stop, a single rate for the rig is never rounded under the label (Tri
   expect(document.body.textContent).toContain('4.4 fl oz');
   expect(document.body.textContent).not.toContain('4¼ fl oz');
 });
+
+// Every product cleared, as on a live card.
+const cleared = Object.values(reference.products).map((product, i) => ({ id: String(i), name: product.name, verdict: 'ok' }));
+const foldOf = (title) => screen.getByText(title, { selector: 'summary span' }).closest('details');
+
+test('a stop leads with what not to do, keeps safety open, and folds the "if you find" work and palm reference', () => {
+  const month = monthGuide(11);
+  render(<TreeShrubFieldGuide guide={month} mode="tech" safetyRules={protocols.tree_shrub.safety_rules} products={cleared} />);
+  const text = screen.getByTestId('tree-shrub-field-guide').textContent;
+  const order = [month.dont[0], 'Routine when due', protocols.tree_shrub.safety_rules[0], 'If you find', 'Palm types'].map(part => text.indexOf(part));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(order[0]).toBeGreaterThan(-1);
+  expect(screen.getByText(protocols.tree_shrub.safety_rules[0]).closest('details')).toBeNull();
+  for (const title of ['If you find', 'Palm chart', 'Palm types']) expect(foldOf(title).open).toBe(false);
+});
+
+test('the "if you find" work starts open when a product in it has a warning', () => {
+  const month = monthGuide(11);
+  const mixRates = month.mixRates.map(row => (row.product === reference.products.zylam.name ? { ...row, labelWarning: 'Fixture hold.' } : row));
+  render(<TreeShrubFieldGuide guide={{ ...month, mixRates }} mode="tech" products={cleared} />);
+  expect(foldOf('If you find').open).toBe(true);
+});
+
+test('a dose listed by place reads one line per place, with no word lost', () => {
+  const month = monthGuide(11);
+  render(<TreeShrubFieldGuide guide={month} mode="tech" products={cleared} />);
+  const palm = screen.getByRole('button', { name: /LESCO 8-0-12/ });
+  expect(within(palm).getByText('lb per palm from the canopy chart.')).toBeTruthy();
+  expect(within(palm).getByText(/^1 to 1¼ lb per 100 sq ft \(Waves cap: .*over it\)\.$/)).toBeTruthy();
+  const dose = month.mixRates.find(row => row.product === reference.products.f8012.name).dose;
+  expect(palm.textContent.replace(/\s/g, '')).toContain(dose.replace(/\s/g, ''));
+});

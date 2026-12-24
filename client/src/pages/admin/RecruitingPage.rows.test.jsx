@@ -55,7 +55,7 @@ describe('Recruiting applicant dialog rows', () => {
   it('puts call, text, email and Edit contact in one sliding row, with the stage and town above it', async () => {
     const dialog = await openApplicant();
     const row = within(dialog).getByRole('group', { name: 'Contact' });
-    expect(names(row)).toEqual(['(941) 555-0142', 'Text', 'sample@example.com', 'Edit contact']);
+    expect(names(row)).toEqual(['(941) 555-0142', 'Text', 'sample@example.com', 'Edit']);
     expect(row).toHaveClass('u-mobile-slider', 'u-action-row');
     for (const control of row.querySelectorAll('a, button')) expect(control).toHaveClass('ui-btn-primary');
     expect(within(row).queryByText('Reviewed')).not.toBeInTheDocument();
@@ -66,7 +66,7 @@ describe('Recruiting applicant dialog rows', () => {
 
   it('swaps the contact row for the editor while editing, and back on Cancel', async () => {
     const dialog = await openApplicant();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Edit contact' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Edit' }));
     expect(within(dialog).queryByRole('group', { name: 'Contact' })).not.toBeInTheDocument();
     expect(within(dialog).getByText('Edit contact details')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -78,7 +78,7 @@ describe('Recruiting applicant dialog rows', () => {
     const dialog = await openApplicant();
     const row = within(dialog).getByRole('group', { name: 'Pre-hire tools' });
     expect(names(row)).toEqual([
-      'Copy name', 'Part 2 + MVR form', 'FDACS Licenses', 'NSOPW Sex Offender',
+      'Copy', 'Part 2 + MVR form', 'FDACS Licenses', 'NSOPW Sex Offender',
       'Manatee Clerk', 'Sarasota Clerk', 'Charlotte Clerk', 'FDLE ($25)',
     ]);
     expect(row).toHaveClass('u-mobile-slider', 'u-action-row');

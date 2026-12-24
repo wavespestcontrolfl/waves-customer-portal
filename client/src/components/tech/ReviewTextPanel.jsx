@@ -93,7 +93,7 @@ function useAiIdeas({ ids, middle, setMiddle, setProblem }) {
       setBusy(false);
     }
   };
-  return { next, busy, label: at >= 0 ? 'Try another' : 'Write with AI' };
+  return { next, busy, label: at >= 0 ? 'Another' : 'Write with AI' };
 }
 
 // Only the server's own words say what happened. A page from a proxy, or no answer, can follow a text that did go out.
@@ -146,7 +146,7 @@ function ComposeForm({ ids, draft, onSent }) {
             </Button>
           )}
           <Button type="button" variant="primary" className={`${GOLD_BTN} flex-1`} disabled={locked || !middle.trim()} onClick={send}>
-            {busy ? 'Sending…' : 'Send text'}
+            {busy ? 'Sending…' : 'Send'}
           </Button>
         </div>
       )}

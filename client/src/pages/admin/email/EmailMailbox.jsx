@@ -15,7 +15,7 @@ import MobileListFilters from "../../../components/admin/MobileListFilters";
 import EmailBody from "./EmailBody";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
-import { wentOut } from "./replyAddress";
+import { draftNote, wentOut } from "./replyAddress";
 
 const CATEGORY_LABELS = {
   lead_inquiry: "Lead", customer_request: "Customer", complaint: "Complaint", vendor_invoice: "Invoice",
@@ -117,7 +117,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
   const expanded = isSelected && conversationOpen;
   const extractedData = emailDetails(email);
   const categoryLabel = CATEGORY_LABELS[email.classification], autoAction = autoActionNote(email);
-  const sender = email.from_name || email.from_address;
+  const sender = email.from_name || email.from_address, waiting = draftNote(email, editor.drafts.replies);
   return (
     <div className={cn("flex border-b-hairline border-zinc-200 last:border-b-0", isSelected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50")}>
       <button type="button" onClick={(event) => onOpen(event, email)} aria-expanded={expanded} aria-controls={expanded ? `email-conversation-${email.id}` : undefined}
@@ -128,14 +128,13 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className="flex items-baseline gap-2">
             <span className={cn("min-w-0 flex-1 truncate", !email.is_read && "font-bold")}>
               {!email.is_read && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-zinc-900" aria-label="Unread" />}{sender}
-              {editor.drafts.replies[email.id] && <span className="ml-2 font-normal text-ink-secondary">Draft</span>}
             </span>
             <span className="u-nums shrink-0 text-ui-caption text-ink-secondary">{timeAgo(email.received_at)}</span>
           </span>
           <span className={cn("flex items-center gap-2", !email.is_read && "font-medium")}>
             <span className="truncate">{email.subject || "(no subject)"}</span>{email.has_attachments && <Paperclip size={16} className="shrink-0" aria-label="Has attachments" />}
           </span>
-          <span className="block truncate text-ink-secondary">{decodeHtmlEntities(email.snippet)}</span>
+          <span className="block truncate text-ink-secondary">{waiting && <span className="mr-2 font-medium text-ink-primary">{waiting}</span>}{decodeHtmlEntities(email.snippet)}</span>
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
             {extractedData?.vendor_name && <span><PayeeName of={extractedData.vendor_name} /></span>}
@@ -263,7 +262,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
   const sender = email.from_name || email.from_address;
   return <section ref={sectionRef} id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 scroll-mt-20 rounded-md border-hairline border-zinc-200 bg-white max-md:min-h-screen">
     <div className="space-y-3 p-4">
-      <Button variant="ghost" onClick={onBack} className="-ml-4 xl:hidden">Back to inbox</Button>
+      <Button variant="ghost" onClick={onBack} className="-ml-4 xl:hidden">Back</Button>
       <EmailActions active={active} email={email} mailbox={mailbox} />
       <h2 ref={headingRef} tabIndex={-1} className="m-0 u-focus-ring break-words text-18 font-medium leading-[1.35]">{email.subject || "(no subject)"}</h2>
       <EmailDetails email={email} />
@@ -275,7 +274,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
 
 function LinkedEmailError({ mailbox, onBack }) {
   return <div className="min-h-48 space-y-3 rounded-md border-hairline border-zinc-200 bg-white p-6">
-    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack}>Back to inbox</Button>}
+    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack}>Back</Button>}
     <ActionFeedback error onRetry={mailbox.retrySelection}>The linked email is unavailable.</ActionFeedback>
   </div>;
 }

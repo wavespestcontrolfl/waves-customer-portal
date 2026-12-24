@@ -58,7 +58,7 @@ describe("the Job tab's grass type and lawn size", () => {
     const reads = (path) => calls.filter((call) => call === path).length;
     const before = reads("GET /admin/customers/cust-1/turf-profile");
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Grass type: Zoysia")).toBeInTheDocument();
+    expect(await screen.findByText("Zoysia · 4,200 sq ft")).toBeInTheDocument();
     expect(row("p1")).toBeInTheDocument();
     expect(calls).toContain("PUT /admin/customers/cust-1/turf-profile");
     expect(reads("GET /admin/protocols/job-card/visit-1")).toBe(2);
@@ -72,11 +72,11 @@ describe("the Job tab's grass type and lawn size", () => {
     const box = await screen.findByRole("region", { name: "Grass type and lawn size" });
     fireEvent.click(within(box).getByRole("button", { name: "Zoysia" }));
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    const retry = await screen.findByRole("button", { name: "Retry loading" });
-    expect(screen.getByText(/Job card unavailable right now/)).toBeInTheDocument();
+    expect(await screen.findByText(/Job card unavailable right now/)).toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry" });
     network.down = false;
     fireEvent.click(retry);
-    expect(await screen.findByText("Grass type: Zoysia")).toBeInTheDocument();
+    expect(await screen.findByText("Zoysia · 4,200 sq ft")).toBeInTheDocument();
     expect(screen.queryByText(/Job card unavailable right now/)).toBeNull();
   });
 

@@ -59,13 +59,13 @@ async function mount(maps, save = async () => ({ ok: true })) {
   return view;
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
-const openMap = async (name = 'Edit map') => { tap(name); await screen.findByTestId('map'); };
+const openMap = async (name = 'Map') => { tap(name); await screen.findByTestId('map'); };
 
 describe('the station map on the sheet', () => {
   test('a property with no stations: add them, save, and the report is no longer held', async () => {
     const view = await mount([mapOf([], { nextStationNumberByProgram: { rodent: 1 } }), mapOf([row(1), row(2)])]);
     expect(view.checks.gate.generate).toMatch(/No stations on the map yet/);
-    await openMap('Add stations');
+    await openMap();
     tap('tap ground');
     tap('tap ground');
     expect(screen.getByText('pin 1')).toBeTruthy();
@@ -169,8 +169,8 @@ describe('the station map on the sheet', () => {
 
   test('stations that did not load: no map, and Load the stations again', async () => {
     const view = await mount([new Error('down'), mapOf([row(1)])]);
-    expect(screen.queryByRole('button', { name: /map|Add stations/ })).toBeNull();
-    tap('Load the stations again');
+    expect(screen.queryByRole('button', { name: /map/i })).toBeNull();
+    tap('Retry');
     await screen.findByText('1 station on the map');
     expect(view.checks.gate.generate).toBe('');
   });

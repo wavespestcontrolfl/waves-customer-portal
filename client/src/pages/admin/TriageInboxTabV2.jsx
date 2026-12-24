@@ -1804,7 +1804,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                               disabled={actioning === busyKey}
                               onClick={() => resolveItem(item)}
                             >
-                              {actioning === busyKey ? "Saving…" : "Mark handled"}
+                              {actioning === busyKey ? "Saving…" : "Done"}
                             </Button>
                           ) : isAdminResolveCard ? (
                             // Admin-only (the server hides the family card from techs and 403s a non-admin

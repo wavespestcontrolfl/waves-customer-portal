@@ -54,7 +54,7 @@ it('unlink asks first: Cancel sends nothing, and only the named button sends DEL
   fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Unlink profile' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'DELETE')).toBe(true));
-  expect(await screen.findByText('Not linked to another profile.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument());
 });
 
 it('searches, leaves this customer out of the results, and links the picked profile', async () => {
@@ -97,18 +97,17 @@ it('the properties panel mounts the section for an editor and nothing for a view
   expect(await screen.findByTestId('same-family-section')).toBeInTheDocument();
 });
 
-it('a profile left alone in its family (merge or delete) still shows Unlink, not "Not linked"', async () => {
+it('a profile left alone in its family (merge or delete) still shows Unlink', async () => {
   familyState = { familyId: 'f1', members: [self] };
   render(<CustomerSameFamilySection customerId="c1" />);
   expect(await screen.findByTestId('same-family-alone')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Unlink' })).toBeInTheDocument();
-  expect(screen.queryByText('Not linked to another profile.')).not.toBeInTheDocument();
 });
 
-it('a profile in no family says so and offers no Unlink', async () => {
+it('a profile in no family offers Link and no Unlink', async () => {
   familyState = { familyId: null, members: [] };
   render(<CustomerSameFamilySection customerId="c1" />);
-  expect(await screen.findByText('Not linked to another profile.')).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Link a profile' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument();
   expect(screen.queryByTestId('same-family-alone')).not.toBeInTheDocument();
 });
@@ -117,7 +116,7 @@ it('offers Try again when the family does not load', async () => {
   fetchMock.mockImplementationOnce(async () => json({ error: 'Server busy' }, 503));
   render(<CustomerSameFamilySection customerId="c1" />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Server busy');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Sample Son')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
@@ -126,7 +125,7 @@ it('offers Try again when the service addresses do not load', async () => {
   fetchMock.mockImplementationOnce(async () => json({ error: 'Server busy' }, 503));
   render(<CustomerPropertiesPanelV2 customerId="c1" customer={{ id: 'c1' }} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Server busy');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customers/c1/properties'))).toHaveLength(2);
 });

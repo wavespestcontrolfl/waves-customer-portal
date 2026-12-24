@@ -141,7 +141,7 @@ describe("OwnerScorecard", () => {
     const onRetry = vi.fn();
     render(<OwnerScorecard feeds={{ ...feeds, capAlloc: null }} errors={{ capAlloc: new Error("x") }} onRetry={onRetry} />);
     expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -149,7 +149,7 @@ describe("OwnerScorecard", () => {
     const onRetry = vi.fn();
     render(<OwnerScorecard feeds={{ ...feeds, opsMetrics: routeFillFailed }} onRetry={onRetry} />);
     expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

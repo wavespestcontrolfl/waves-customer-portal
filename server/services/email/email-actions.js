@@ -2161,7 +2161,9 @@ const LEAD_AUTO_REPLY_ISO_WITH_ZONE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(
 const SINGLE_PLAIN_MAILBOX_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const LEAD_AUTO_REPLY_HOLD_RE = /\b(termite|termites|wdo|wood[\s-]?destroying|subterranean|drywood|tenting|fumigation|bora[\s-]?care|sentricon|trelona|commercial|business|company|office|facility|building|shop|store|suite|restaurant|warehouse|property\s+management|hoa|condo|apartment|multi[\s-]?family|hotel|motel|resort|church|school|daycare|clinic|salon|retail|storefront|plaza|strip\s+mall|storage\s+facility|industrial|factory|bid|rfp|proposal)\b/i;
 const LEAD_AUTO_REPLY_RESIDENTIAL_RE = /\b(home|house|residential|homeowner|residence|single[\s-]?family|townhome|townhouse|villa|yard|lawn|lanai|pool\s*cage|attic|driveway|my\s+place|our\s+home|our\s+house)\b/i;
-const LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE = /(\$\s*\d|\b\d+\s*(?:dollars|bucks|\/\s*(?:mo|month|yr|year|quarter|visit))\b|\b(?:booked|scheduled|confirmed|reserved|on\s+the\s+calendar|on\s+our\s+schedule|appointment\s+is\s+set|all\s+set\s+for)\b|\b(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b(?:tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)/i;
+// An unread automatic reply promises nothing a person did not check (owner 2026-12-23): any number, a booking or a
+// day, anything free or refunded, when or how we will get back to them, and any safety claim wait for a person as a draft.
+const LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE = /\d|\b(?:booked|scheduled|confirmed|reserved|on (?:the|our) (?:calendar|schedule)|appointment is set|all set for|(?:mon|tues|wednes|thurs|fri|satur|sun)day|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half|percent|free|complimentary|no charge|no cost|on us|refund\w*|guarantee\w*|warrant\w*|promise\w*|discount\w*|money back|cheap\w*|lowest|tonight|today|tomorrow|morning|afternoon|evening|shortly|soon|right away|asap|immediately|same.day|next.day|this week|next week|weekend|within|(?:call|text|contact|reach) you|get back to you|be in touch|follow up|safe\w*|non.?toxic|harmless|organic|natural|chemical.free|(?:pet|kid|child|family|eco).?friendly)\b/i;
 const PENDING_DRAFT_STATES = ['pending', 'pending_auto_send'];
 
 function stripHtmlForScreening(html) {
@@ -2493,7 +2495,7 @@ async function deliverLeadReplyOrDraft({ email, replyAddress, replySubject, html
   }
   try {
     await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
-      .update({ draft_gmail_id: draft.id, updated_at: new Date() });
+      .update({ draft_gmail_id: draft.id, draft_message_id: draft.message_id, updated_at: new Date() });
   } catch (settleErr) {
     logger.warn(`[email-actions] draft ${draft.id} created but settle failed (email ${email.id}) — claim retained for reconcile: ${settleErr.message}`);
   }
@@ -2801,6 +2803,7 @@ async function handleVendorComm(email) {
 
 module.exports = {
   executeAutoAction,
+  draftFactsSystemEntries,
   sweepPendingRegulatoryAlerts,
   handleRegulatoryEmail,
   isStaleRegulatoryEmail,

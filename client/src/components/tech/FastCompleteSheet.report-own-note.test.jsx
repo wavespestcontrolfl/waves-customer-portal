@@ -81,7 +81,7 @@ const SERVICE = {
 
 async function writeReport(request, heading) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByText('1.6 fl oz');
+  await screen.findByText('1¾ tsp');
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -89,7 +89,7 @@ async function writeReport(request, heading) {
 }
 
 async function send(request) {
-  fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await screen.findByTestId('fast-complete-sent', {}, { timeout: 10000 });
   return request.bodies('/complete')[0];
 }
@@ -163,25 +163,25 @@ describe('a visit the note step no longer gives this tech', () => {
   ])('%s: no writer call, the sheet says so, and the next write asks again', async (_label, refusal, message) => {
     const request = makeRequest({ reportNote: refusal });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     expect(await screen.findByText(message, {}, { timeout: 10000 })).toBeTruthy();
     expect(request.bodies('/generate-report')).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(request.bodies('/report-note')).toHaveLength(2));
     expect(request.bodies('/generate-report')).toEqual([]);
   }, 30000);
 });
 
-test('a rewrite that finds the visit reassigned drops the earlier draft: no Complete & send', async () => {
+test('a rewrite that finds the visit reassigned drops the earlier draft: no Send and finish', async () => {
   const request = makeRequest({ reportNote: (n) => (n === 1 ? { ok: true, source: 'cleaned', text: TIDIED } : httpError(403, { code: 'service_not_assigned' })) });
   await writeReport(request, 'Your note on the customer’s report');
   fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
   expect(await screen.findByText(NOTE_GONE_403, {}, { timeout: 10000 })).toBeTruthy();
   expect(screen.queryByText(TIDIED)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   expect(request.bodies('/complete')).toEqual([]);
 }, 30000);
 
@@ -192,9 +192,9 @@ test('the note step turned off between the preview and the send: the form stays,
     complete: (n) => { if (n === 1) throw off; return { success: true }; },
   });
   await writeReport(request, 'Your note on the customer’s report');
-  fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   expect(await screen.findByText('The report note is turned off. Write the report again, then send.', {}, { timeout: 10000 })).toBeTruthy();
-  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
   expect(request.bodies('/report-note')).toHaveLength(1);
   const [first, second] = [await send(request), request.bodies('/complete')[1]];

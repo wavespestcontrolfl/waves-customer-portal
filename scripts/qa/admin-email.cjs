@@ -220,13 +220,13 @@ async function main() {
     await scenario('Email reply and SMS composer both survive channel switches', async () => {
       await page.getByRole('textbox', { name: 'Reply' }).fill('Synthetic reply to A');
       await page.getByRole('searchbox', { name: 'Search emails', exact: true }).fill('Synthetic saved filter');
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       await page.getByPlaceholder('Type your message…', { exact: true }).fill('Synthetic unsent SMS');
       await channel(page, 'Email').click();
       await page.getByRole('textbox', { name: 'Reply' }).waitFor();
       assert.equal(await page.getByRole('textbox', { name: 'Reply' }).inputValue(), 'Synthetic reply to A');
       assert.equal(await page.getByRole('searchbox', { name: 'Search emails', exact: true }).inputValue(), 'Synthetic saved filter');
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       assert.equal(await page.getByPlaceholder('Type your message…', { exact: true }).inputValue(), 'Synthetic unsent SMS');
       await page.goBack();
       await page.getByRole('textbox', { name: 'Reply' }).waitFor();
@@ -261,7 +261,7 @@ async function main() {
       const before = report.requests.filter((r) => r.path === '/admin/email/send').length;
       await page.getByRole('button', { name: 'Send Reply', exact: true }).click();
       await page.getByRole('button', { name: /Sending/ }).waitFor();
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       await channel(page, 'Email').click();
       const pending = page.getByRole('button', { name: /Sending/ });
       await pending.waitFor();
@@ -274,7 +274,7 @@ async function main() {
     await scenario('blocked senders remains in the Email sub-section', async () => {
       await page.getByRole('navigation', { name: 'Email section', exact: true }).getByRole('button', { name: 'Blocked' }).click();
       await page.getByPlaceholder('Block domain or email (e.g. spammer.com or bad@example.com)').waitFor();
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       blockedSenders = [{ id: 'fixture-block', domain: 'blocked.example.invalid', created_at: new Date().toISOString() }];
       await channel(page, 'Email').click();
       await page.getByPlaceholder('Block domain or email (e.g. spammer.com or bad@example.com)').waitFor();
@@ -300,18 +300,18 @@ async function main() {
       gmailConnected = false;
       await connection.goto(`${server.baseUrl}/admin/communications#tab=email`);
       await connection.getByRole('button', { name: 'Connect Gmail', exact: true }).waitFor();
-      await channel(connection, 'SMS').click();
+      await channel(connection, 'Texts').click();
       gmailConnected = true;
       await channel(connection, 'Email').click();
       await connection.getByText(b.subject, { exact: true }).waitFor();
       await connection.getByText(b.subject, { exact: true }).click();
       await connection.getByRole('textbox', { name: 'Reply' }).fill('Synthetic reply across Gmail reconnect');
-      await channel(connection, 'SMS').click();
+      await channel(connection, 'Texts').click();
       gmailConnected = false;
       await channel(connection, 'Email').click();
       await connection.getByRole('button', { name: 'Connect Gmail', exact: true }).waitFor();
       await shot(connection, 'email-connection-refresh-mobile-390');
-      await channel(connection, 'SMS').click();
+      await channel(connection, 'Texts').click();
       gmailConnected = true;
       await channel(connection, 'Email').click();
       await connection.getByRole('textbox', { name: 'Reply' }).waitFor();
@@ -320,7 +320,7 @@ async function main() {
       await connection.close();
     });
     await scenario('hidden Email defers a changed message link until the channel opens', async () => {
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       const before = report.requests.filter((r) => r.path === `/admin/email/message/${b.id}`).length;
       await page.evaluate(async (id) => {
         history.pushState({}, '', `/admin/communications?id=${id}#tab=sms`);
@@ -334,7 +334,7 @@ async function main() {
     });
     await scenario('returning to Email refreshes the selected message and preserves its reply', async () => {
       await page.getByRole('textbox', { name: 'Reply' }).fill('Synthetic reply preserved during Email refresh');
-      await channel(page, 'SMS').click();
+      await channel(page, 'Texts').click();
       refreshedEmail = true;
       await channel(page, 'Email').click();
       await page.getByText('Synthetic updated Email body', { exact: true }).waitFor();
@@ -364,7 +364,7 @@ async function main() {
       await navigate('id=' + a.id, 'email');
       await sms.getByText(a.body_text, { exact: true }).waitFor();
       smsMessages.push({ ...smsMessages[0], id: 'fixture-sms-new', body: 'Synthetic SMS received while in Email', createdAt: new Date().toISOString() });
-      await channel(sms, 'SMS').click();
+      await channel(sms, 'Texts').click();
       assert.equal(await recipient.inputValue(), '+19415550101');
       assert.equal(await composer.inputValue(), 'Synthetic draft for first recipient');
       await sms.getByText('Synthetic SMS received while in Email', { exact: true }).first().waitFor();
@@ -373,7 +373,7 @@ async function main() {
       await navigate('thread=fixture-customer-b', 'email');
       await sms.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(report.requests.filter((r) => r.path === '/admin/communications/log').length, reads);
-      await channel(sms, 'SMS').click();
+      await channel(sms, 'Texts').click();
       await sms.waitForFunction(() => document.querySelector('input[placeholder="Search by name or enter phone number…"]')?.value === '+19415550102');
       assert.equal(await composer.inputValue(), '', 'An explicit new SMS destination must not inherit the old recipient’s text');
       await channel(sms, 'Email').click();
@@ -392,7 +392,7 @@ async function main() {
       await mobile.getByLabel('Message *', { exact: true }).fill('Synthetic mobile draft');
       await shot(mobile, 'compose-mobile-390');
       await mobile.getByRole('button', { name: 'Close', exact: true }).first().click();
-      await channel(mobile, 'SMS').click();
+      await channel(mobile, 'Texts').click();
       await channel(mobile, 'Email').click();
       await mobile.getByRole('button', { name: 'Resume draft', exact: true }).click();
       assert.equal(await mobile.getByLabel('Message *', { exact: true }).inputValue(), 'Synthetic mobile draft');
@@ -413,7 +413,7 @@ async function main() {
     const tech = await openPage('technician', 390);
     await scenario('verified technician role blocks Email despite a forged stored admin role', async () => {
       await tech.goto(`${server.baseUrl}/admin/communications#tab=email`);
-      await channel(tech, 'SMS').waitFor();
+      await channel(tech, 'Texts').waitFor();
       assert.equal(await channel(tech, 'Email').count(), 0);
       assert.equal(report.requests.filter((r) => r.stage === stage && r.path.startsWith('/admin/email/')).length, 0);
       await shot(tech, 'communications-technician-mobile-390');
@@ -426,7 +426,7 @@ async function main() {
       await recovery.getByRole('button', { name: /AI Draft/ }).click();
       await recovery.getByRole('button', { name: 'Drafting...', exact: true }).waitFor();
       await recovery.getByRole('textbox', { name: 'Reply' }).fill('Synthetic discarded reply');
-      await recovery.getByRole('button', { name: 'Discard reply', exact: true }).click();
+      await recovery.getByRole('button', { name: 'Discard', exact: true }).click();
       releaseDraft(); draftHold = undefined; releaseDraft = undefined;
       await recovery.getByRole('button', { name: /AI Draft/ }).waitFor();
       assert.equal(await recovery.getByRole('textbox', { name: 'Reply' }).inputValue(), '');
@@ -464,7 +464,7 @@ async function main() {
       await recovery.goBack();
       await recovery.getByRole('textbox', { name: 'Reply' }).waitFor();
       assert.equal(await recovery.getByRole('textbox', { name: 'Reply' }).inputValue(), 'Synthetic memory-only reply');
-      await recovery.getByRole('button', { name: 'Discard reply', exact: true }).click();
+      await recovery.getByRole('button', { name: 'Discard', exact: true }).click();
       await recovery.reload();
       await recovery.getByRole('textbox', { name: 'Reply' }).waitFor();
       assert.equal(await recovery.getByRole('textbox', { name: 'Reply' }).inputValue(), '');

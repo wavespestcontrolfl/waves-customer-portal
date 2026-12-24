@@ -10,7 +10,7 @@ vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 
 const reply = (data) => ({ ok: true, json: async () => data });
 const STATS = {
-  products: { total: 12, priced: 9, needsPrice: 3, lowStock: 2 },
+  products: { total: 12, priced: 9, needsPrice: 3, inStock: 5, lowStock: 2 },
   vendors: { total: 4 },
   approvals: { pending: 2 },
   restockRequests: { open: 1 },
@@ -98,6 +98,16 @@ afterEach(() => {
 });
 
 describe('Inventory compact layout and products controls', () => {
+  it.each(['admin', 'technician'])('lists only what is in stock from the In Stock tab between All and Low Stock (%s)', async (role) => {
+    mount('tab=products', role);
+    const inStock = await screen.findByRole('button', { name: 'In Stock 5' });
+    expect(inStock.previousElementSibling).toHaveAccessibleName('All 12');
+    expect(inStock.nextElementSibling).toHaveAccessibleName('Low Stock 2');
+    fireEvent.click(inStock);
+    expect(inStock).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('&stock=in'))).toBe(true));
+  });
+
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => String(url).includes('/inventory/stats')
@@ -164,6 +174,27 @@ describe('Inventory compact layout and products controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     expect(search).toHaveValue('');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
+  });
+
+  it('lists the short name and group, keeps the full name in the details, and saves an edited short name', async () => {
+    const full = 'Synthetic 24-0-10 75% Coated Turfgrass Granular Fertilizer 50 lb. Bag';
+    PRODUCTS.push({ ...PRODUCTS[0], id: 'p-3', name: full, displayName: 'Synthetic 24-0-10', category: 'soil_surfactant', categoryGroup: 'Soil & spray additives' });
+    try {
+      mount('tab=products', 'admin');
+      const toggle = await screen.findByRole('button', { name: 'Synthetic 24-0-10' });
+      const row = toggle.closest('tr');
+      expect(row).toHaveTextContent('Soil & spray additives');
+      expect(row).not.toHaveTextContent('soil_surfactant');
+      fireEvent.click(toggle);
+      expect(await screen.findByText(full)).toBeInTheDocument();
+      fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+      expect(screen.getByLabelText('Category')).toHaveValue('soil_surfactant');
+      fireEvent.change(screen.getByLabelText('Short name'), { target: { value: 'Synthetic 24' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(fetch.mock.calls.find(([, opts]) => opts?.method === 'PUT')?.[1].body).toBe('{"displayName":"Synthetic 24"}'));
+    } finally {
+      PRODUCTS.pop();
+    }
   });
 
   it('edits category and size in a form that replaces the row, and Cancel brings the row back', async () => {

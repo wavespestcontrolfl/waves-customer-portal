@@ -17,13 +17,14 @@ Authoritative specs (this skill is the map, those are the law):
   `client/src/styles/ui-workspace.css` — canonical Waves Admin V2 light & dark tokens
 - `docs/design/waves-portal-ui-redesign-spec.md` — historical layout/density
   baseline (monochrome/light-only/radius rules superseded for `/admin/*` on 2026-12-19)
-- `docs/design/waves-customer-facing-design-brief.md` — customer-surface warm
-  tone (do NOT apply the admin spec to customer surfaces)
+- `docs/design/waves-customer-facing-design-brief.md` — customer-surface tone and
+  principles; `docs/design/customer-doc-style-guide.md` holds the sizes, colors
+  and components (do NOT apply the admin spec to customer surfaces)
 
 ## The two style systems (never mix in one component)
 
 **Tier 1 V2 (now-default admin — Waves Admin V2)** — `import { Button, Badge, Card, UiSurface, ... }
-from 'components/ui'`. 13 primitives in `client/src/components/ui/` wrapped in
+from 'components/ui'`. The primitives are listed in `client/src/components/ui/index.js`. Wrap them in
 `<UiSurface density="comfortable|compact|touch">` so labels, badges, tables,
 and controls stay at the 14px readability floor and 44–48px touch targets.
 Styling comes from semantic Waves Admin CSS variables in `admin-waves.css` and
@@ -33,7 +34,7 @@ Styling comes from semantic Waves Admin CSS variables in `admin-waves.css` and
 Tailwind keeps `darkMode: false` (never write Tailwind `dark:` utilities — they
 compile to nothing; use semantic CSS tokens and `admin-waves.css` classes).
 Weights 400/500/600/700 are allowed for meaningful hierarchy. Reference page at
-`/admin/_design-system` (dev-gated; excluded from robots.txt).
+`/admin/_design-system` (admin logins only; excluded from robots.txt).
 
 **Legacy / V1 / Tier 2** — inline styles + the `D` dark palette:
 
@@ -82,21 +83,20 @@ calling any export here dead. The
 `export default function ...Page()` component is gone from each — do not
 resurrect it, and do not delete these files as "dead code".
 
-## Rules for Tier 1 V2 work (updated 2026-12-20)
+## Rules for Tier 1 V2 work (updated 2026-12-23)
 
 - Visual-refresh PRs are **strict 1:1** on data, endpoints, metrics, and
   behavior. Content changes and visual changes never share a PR. One
   exception: a phone-first standard pass on one section (contract rules 2
-  to 9: buttons, sliders, header text, search, sections) is a single visual
-  change and ships as one PR.
-- **Phone layout:** Follow the [header](../../../docs/design/admin-ui-consistency-contract.md#header-placement), [slider](../../../docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](../../../docs/design/admin-ui-consistency-contract.md#search-and-dictation) rules. Use a single visible title and put creation above tabs. Use text-only section rows, distinct from action buttons. Prefer the shared search, filter and mic controls. Apply the contract's regression checks when migrating files.
+  to 9 and 14 to 20) is a single change and ships as one PR.
+- **Phone layout:** Follow the [header](../../../docs/design/admin-ui-consistency-contract.md#header-placement), [slider](../../../docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](../../../docs/design/admin-ui-consistency-contract.md#search-and-dictation) rules. Use a single visible title and put creation above tabs. Use text-only section rows, distinct from action buttons. Prefer the shared search, filter and mic controls. Apply the contract's [visual polish](../../../docs/design/admin-ui-consistency-contract.md#visual-polish) rules, and its regression checks when migrating files.
 - **Waves Admin V2 palette across all new and refreshed `/admin/*` screens:**
   - Use `components/ui` primitives inside `<UiSurface density="comfortable">` (or `touch` for field-heavy panels) and semantic tokens from `admin-waves.css` (`--waves-navy`, `--waves-ocean`, `--waves-ice`, `--surface-*`, `--text-*`, `--border-*`).
   - Use **Waves blues** for navigation, active selections, progress fills, and section emphasis; `14px` rounded cards (`Card` / `ui-card`).
   - **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** is the one look for every action button (`Button variant="primary"`); a screen may show several. Ways out use `variant="ghost"`. A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens (phone-first standard, owner 2026-12-19).
   - **No hardcoded light hexes** (`bg-[#F4F4F5]`, `text-[#111827]`, inline `color: '#...'`) and **no dark-unsafe SVG fills/strokes** (`fill-zinc-900`, `stroke="#e4e4e7"`) — use `currentColor` and CSS variables so light & dark mode both pass AA contrast (`admin-waves-theme-guard.test.js`).
   - Keep Dec 1 restraints: clean hierarchy, no pill clutter, no decorative icons/emojis, `alert-fg` (red) reserved strictly for genuine alerts/warnings.
-  - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), 48px touch targets, and zero customer prices for technicians.
+  - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), and 48px touch targets. Technicians see customer prices on their own visits (owner 2026-12-23); product costs, margins, job costs and revenue stay with the owner.
   - **Legacy bug-fix rule:** small bug fixes on untouched legacy/older screens keep that screen's existing style (no drive-by full restyles inside unrelated bug-fix PRs).
 
 **Exception — Customers V2 status indicators (`/admin/customers` Directory

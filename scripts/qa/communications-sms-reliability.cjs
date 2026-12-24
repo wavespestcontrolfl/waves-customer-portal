@@ -60,7 +60,7 @@ async function main() {
       await waitForFonts(page);
       const open = async (body) => {
         await page.getByText(body, { exact: true }).click();
-        await page.getByRole('button', { name: 'Text back', exact: true }).click();
+        await page.getByRole('button', { name: 'Text', exact: true }).click();
       };
       await open('Please check the gate.');
       await field.fill('Draft for the gate conversation');
@@ -85,7 +85,7 @@ async function main() {
       await page.screenshot({ path: failed, fullPage: true }); report.screenshots.push(failed);
       failLog = false;
       messages.push({ ...messages[0], id: 'fixture-c', from: '+19415550102', body: 'New incoming message.' });
-      await page.getByRole('button', { name: 'Try again' }).click();
+      await page.getByRole('button', { name: 'Retry', exact: true }).click();
       await page.getByText('New incoming message.', { exact: true }).waitFor();
       assert.equal(await page.getByRole('alert').count(), 0);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

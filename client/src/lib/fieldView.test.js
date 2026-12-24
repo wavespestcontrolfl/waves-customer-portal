@@ -27,9 +27,9 @@ afterEach(clearDevice);
 describe('fieldViewLanding (an open of /admin, before the session check)', () => {
   it('sends /admin and /admin/ where a technician lands when this token\'s offline pass is an admin with Field view on', () => {
     signedIn();
-    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=scoreboard');
-    expect(fieldViewLanding('/admin/')).toBe('/admin/dispatch?tab=scoreboard');
-    expect(fieldViewLanding('/ADMIN')).toBe('/admin/dispatch?tab=scoreboard');
+    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=schedule');
+    expect(fieldViewLanding('/admin/')).toBe('/admin/dispatch?tab=schedule');
+    expect(fieldViewLanding('/ADMIN')).toBe('/admin/dispatch?tab=schedule');
   });
 
   it('leaves every other path alone', () => {
@@ -71,7 +71,7 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
 
   it('sends a technician to Schedule, or to Today when the phone has no connection, and ignores non-staff roles', () => {
     signedIn({ profile: { id: 'tech-1', name: 'Fixture Tech', role: 'technician' }, fieldView: null });
-    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=scoreboard');
+    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=schedule');
     const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     expect(fieldViewLanding('/admin/')).toBe('/admin/today');
     onLine.mockRestore();

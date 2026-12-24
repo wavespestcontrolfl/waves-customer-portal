@@ -22,7 +22,7 @@ it('distinguishes unavailable posts from an empty list and retries', async () =>
   expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load posts");
   expect(screen.queryByText('No posts found')).not.toBeInTheDocument();
   unavailable = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('No posts found')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
@@ -40,7 +40,7 @@ it('opens a bookmarked post and returns to its list without dropping URL context
   render(<MemoryRouter initialEntries={['/admin/dashboard', '/admin/blog?tab=posts&status=draft&source=bookmark&post=ABCDEF01-2345-4678-9012-ABCDEF012345#details']}><BlogPage /><LocationProbe /></MemoryRouter>);
   expect(await screen.findByDisplayValue('Fixture article')).toBeInTheDocument();
   expect(useRenderedTabBeacon).toHaveBeenLastCalledWith('/admin/blog', 'editor', expect.any(Array));
-  fireEvent.click(screen.getByRole('button', { name: /Back to list/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Back$/ }));
   expect(await screen.findByText('No posts found')).toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/blog?status=draft'))).toBe(true);
   expect(screen.getByTestId('location')).toHaveTextContent('?tab=posts&status=draft&source=bookmark#details');
@@ -66,7 +66,7 @@ it('returns from a list-opened editor without leaving a duplicate list history e
   expect(await screen.findByDisplayValue('Fixture list article')).toBeInTheDocument();
   expect(screen.getByTestId('location')).toHaveTextContent(`?tab=posts&status=draft&source=list&post=${post.id}#details`);
 
-  fireEvent.click(screen.getByRole('button', { name: /Back to list/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Back$/ }));
   expect(await screen.findByText('Fixture list article')).toBeInTheDocument();
   expect(screen.getByTestId('location')).toHaveTextContent('?tab=posts&status=draft&source=list#details');
 
@@ -77,7 +77,13 @@ it('returns from a list-opened editor without leaving a duplicate list history e
 it('shows a failed bookmarked-post read with retry and a way back to the list', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/blog/missing') ? { error: 'Post not found' } : { byStatus: {} }), { status: String(url).endsWith('/blog/missing') ? 404 : 200 })));
   render(<MemoryRouter initialEntries={['/admin/blog?post=missing']}><BlogPage /></MemoryRouter>);
-  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load this post — Post not found");
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Back to list' })).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load this post: Post not found");
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+});
+
+it('reports a broken post=undefined link instead of opening an empty editor', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({}))));
+  render(<MemoryRouter initialEntries={['/admin/blog?post=undefined']}><BlogPage /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load this post: Post not found");
 });

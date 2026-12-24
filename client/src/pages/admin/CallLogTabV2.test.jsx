@@ -15,11 +15,10 @@ function LocationProbe() {
 describe("call source history", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it("keeps the full month across searches and reads older sorted records without processing them", async () => {
+  it("reads older sorted records without processing them", async () => {
     const source = { kind: "google_business", label: "Google Business Profile", detail: "Maps listing · Sarasota", basis: "The dialed number belongs to the Sarasota listing." };
     const recent = { id: "recent", first_name: "Recent caller", direction: "inbound", answered_by: "human", caller_history: "returning", source_evidence: source, created_at: "2022-05-02T01:00:00Z" };
     const old = { ...recent, id: "older", first_name: "Earlier caller", caller_history: "first", twilio_call_sid: "older-recording", recording_available: true, related_lead: { id: "lead-1", status: "won" } };
-    const month = { start: "2022-05-01", total: 267, sources: [{ ...source, count: 267 }] };
     const writes = [];
     vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
       if (opts?.method && opts.method !== "GET") writes.push(String(url));
@@ -28,15 +27,15 @@ describe("call source history", () => {
       if (request.pathname.endsWith("/ai/admin/calls")) {
         if (request.searchParams.get("include_outcomes") === "1") result = { calls: [{ ...old, related_visits: [{ id: "visit-1", status: "completed", scheduled_date: "2022-05-10", invoices: [{ id: "invoice-1", status: "paid" }] }] }] };
         else if (request.searchParams.get("sort") === "source") result = { calls: [old] };
-        else result = { calls: request.searchParams.has("search") ? [] : [recent], current_month: month };
+        else result = { calls: request.searchParams.has("search") ? [] : [recent] };
       }
       return { ok: true, json: async () => result };
     }));
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     expect(await screen.findByText("Returning caller")).toBeInTheDocument();
-    expect(screen.getByText("inbound calls", { exact: true })).toHaveTextContent("267 inbound calls");
     fireEvent.click(screen.getByRole("button", { name: "Sort by source, ascending" }));
-    expect(await screen.findByText("First call on file")).toBeInTheDocument();
+    expect(await screen.findByText("Earlier caller")).toBeInTheDocument();
+    expect(screen.queryByText(/first call on file|returning caller/i)).not.toBeInTheDocument();
     const detail = screen.getByText(source.basis).closest("details");
     fireEvent.click(detail.querySelector("summary"));
     expect(await screen.findByRole("link", { name: "Invoice · paid" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-1");
@@ -46,7 +45,6 @@ describe("call source history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sort by received, descending" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search calls by name or phone" }), { target: { value: "missing" } });
     expect(await screen.findByText("No calls found.")).toBeInTheDocument();
-    expect(screen.getByText("inbound calls", { exact: true })).toHaveTextContent("267 inbound calls");
     expect(writes).toEqual([]);
   });
 });
@@ -57,23 +55,66 @@ describe("CallLogTabV2 call sources", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows an earlier source apart from this call, and splits the month into new leads and other calls", async () => {
+  it("shows an earlier source apart from this call", async () => {
     const calls = [
       { id: "lead", first_name: "Lead", direction: "inbound", answered_by: "human", created_at: "2026-12-02T15:00:00Z",
-        source_evidence: { kind: "unknown", caller_type: "new_lead", label: "New lead", detail: "This call: source unknown", basis: "Unproven." },
+        source_evidence: { kind: "unknown", caller_type: "new_lead", label: "New lead", detail: null, basis: "Unproven." },
         original_source: { kind: "google_business", label: "Google Business Profile", detail: "Maps listing · Venice", basis: "Proven." } },
     ];
-    const month = { start: "2026-12-01", total: 9, sources: [
-      { kind: "unknown", label: "Source unknown", detail: "Dialed line · Main line", segment: "new_lead", count: 2 },
-      { kind: "google_ads", label: "Google Ads", detail: "Pest", segment: "new_lead", count: 3 },
-      { kind: "unknown", caller_type: "existing_customer", label: "Existing customer", detail: "", segment: "other", count: 4 },
-    ] };
-    vi.stubGlobal("fetch", vi.fn(async (url) => ({ ok: true, json: async () => (String(url).includes("/ai/admin/calls?") ? { calls, current_month: month } : {}) })));
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ calls }) })));
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     expect(await screen.findByText("Originally came from Google Business Profile · Maps listing · Venice")).toBeVisible();
     expect(screen.getByText("New lead")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /New-lead calls by source ?5/, hidden: true })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /All other calls ?4/, hidden: true })).toBeInTheDocument();
+  });
+});
+
+describe("CallLogTabV2 call row", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  async function showCall(extra, processAnswer = { success: true }) {
+    const processed = [];
+    const call = {
+      id: "call-1", direction: "inbound", from_phone: "+19415550123", answered_by: "human", twilio_call_sid: "CA1",
+      created_at: "2026-12-02T15:00:00Z", recording_available: true, transcription: "Hi, I have ants.", processing_status: "processed", ...extra,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/process/")) { processed.push(String(url)); return { ok: true, status: 200, json: async () => processAnswer }; }
+      return { ok: true, status: 200, json: async () => (String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}) };
+    }));
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    await screen.findByText("(941) 555-0123");
+    return processed;
+  }
+
+  it("keeps the AI route and Reprocess of a finished call inside the opened call", async () => {
+    const processed = await showCall({ routeDecision: { id: "r1", finalAction: "auto_route", revision: "1" } }, { success: true, skipped: true, reason: "spam" });
+    expect(screen.queryByText(/AI route/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reprocess" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
+    expect(screen.getByText("AI route: auto route")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Right" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reprocess" }));
+    expect(await screen.findAllByText("Processed — classified as spam.")).toHaveLength(1);
+    expect(processed).toEqual([expect.stringContaining("/process/CA1?force=true&operator=true")]);
+  });
+
+  it.each([
+    ["Reprocess", "a failed call", { processing_status: "extraction_failed" }, "/process/CA1?operator=true"],
+    ["Process", "a recording with no transcript", { transcription: null, processing_status: "no_transcription" }, "/process/CA1?operator=true"],
+    ["Reprocess", "a finished call with no transcript or recording", { transcription: null, recording_available: false }, "/process/CA1?force=true&operator=true"],
+  ])("shows %s in the row for %s", async (name, _call, extra, path) => {
+    const processed = await showCall(extra);
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(processed).toEqual([expect.stringContaining(path)]));
+  });
+
+  it("offers no processing button to a login that gets no recording id", async () => {
+    await showCall({ twilio_call_sid: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
+    expect(screen.queryByRole("button", { name: /process/i })).not.toBeInTheDocument();
   });
 });
 
@@ -116,7 +157,7 @@ describe("CallLogTabV2 standalone navigation", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Create Lead" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lead" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent(
@@ -151,7 +192,7 @@ describe("CallLogTabV2 call deep link from an alert", () => {
   it("fetches a linked call that is not in the loaded page and lists it", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("/ai/admin/calls?id=call-old"))).toBe(true));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Create Lead" })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Lead" })).toHaveLength(2));
   });
 });
 
@@ -189,6 +230,7 @@ describe("CallLogTabV2 route review on a stale decision", () => {
 
   it("sends the displayed decision's id and revision, then reloads the calls on STALE_ROUTE_DECISION", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Call intelligence" }));
     const rightButton = await screen.findByRole("button", { name: /Right/ });
     const loadsBeforeClick = listLoads;
     fireEvent.click(rightButton);
@@ -311,31 +353,6 @@ describe("renderTranscriptWithHighlight", () => {
   });
 });
 
-describe("pipeline health line", () => {
-  beforeEach(() => {
-    localStorage.setItem("waves_admin_token", "t");
-    vi.stubGlobal("fetch", vi.fn(async (url) => ({
-      ok: true,
-      status: 200,
-      json: async () => String(url).includes("/admin/call-recordings/stats")
-        ? { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 }
-        : String(url).includes("route-calibration") ? {} : { calls: [] },
-    })));
-  });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-
-  it("renders the processing pipeline's live state from the stats endpoint", async () => {
-    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    const line = await screen.findByTestId("pipeline-health");
-    expect(line.textContent).toContain("1 processing");
-    expect(line.textContent).toContain("2 failed (1 retrying)");
-    expect(line.textContent).toContain("3 in review");
-    expect(line.textContent).toContain("oldest unfinished 12 min");
-    expect(line.textContent).toContain("0 stale claims");
-    expect(line.textContent).toContain("p50 pass 41 s (7d)");
-  });
-});
-
 // A failed load must not look like an empty log: the first load says so and offers Retry,
 // and a failed refresh over a list already shown says the list may be out of date.
 describe("CallLogTabV2 call history load failure", () => {
@@ -367,8 +384,8 @@ describe("CallLogTabV2 call history load failure", () => {
 
     callsUp = true;
     const before = callsRequests;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Lead" })).toBeInTheDocument();
     expect(callsRequests).toBeGreaterThan(before);
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
   });
@@ -376,12 +393,12 @@ describe("CallLogTabV2 call history load failure", () => {
   it("keeps the list and warns it may be out of date when a later reload fails", async () => {
     callsUp = true;
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await screen.findByRole("button", { name: "Create Lead" });
+    await screen.findByRole("button", { name: "Lead" });
 
     callsUp = false;
     fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "941" } });
     expect(await screen.findByText("Call history could not refresh. The list below may be out of date.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lead" })).toBeInTheDocument();
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
   });
 });
@@ -408,10 +425,10 @@ describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers Call back and Text back only for the caller whose number is known", async () => {
+  it("offers Call and Text only for the caller whose number is known", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call back" })).toHaveLength(1));
-    expect(screen.getAllByRole("button", { name: "Text back" })).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call" }).filter((button) => button.closest("[role=group]"))).toHaveLength(1));
+    expect(screen.getAllByRole("button", { name: "Text" })).toHaveLength(1);
   });
 });
 
@@ -452,7 +469,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     expect(postUrls).toEqual([]);
   });
 
-  it("fetches /ai/admin/calls once on mount (no double mount fetch) and renders '—' stat cards on error (C2-29)", async () => {
+  it("fetches /ai/admin/calls once on mount (no double mount fetch) and shows '—' for the Missed count on error (C2-29)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let listFetches = 0;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
@@ -467,8 +484,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     expect(await screen.findByText("Call history could not load.")).toBeInTheDocument();
     await vi.advanceTimersByTimeAsync(500);
     expect(listFetches).toBe(1);
-    const statDashes = screen.getAllByText("—");
-    expect(statDashes.length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByRole("button", { name: /^Missed/ })).toHaveTextContent("Missed—");
   });
 
   it("ignores stale out-of-order Make-a-Call autocomplete responses (C2-29)", async () => {
@@ -496,7 +512,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     expect(screen.queryByText("Jack Stale")).not.toBeInTheDocument();
   });
 
-  it("renders mobile filter pills and collapses phone analytics/dialer disclosures below 768px", async () => {
+  it("renders mobile filter pills with a count on Missed only, and collapses the phone dialer below 768px", async () => {
     const origMatchMedia = window.matchMedia;
     window.matchMedia = vi.fn().mockImplementation((query) => ({
       matches: false,
@@ -512,26 +528,23 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
               { id: "c-missed", direction: "inbound", from_phone: "+19415550111", first_name: "Missed Caller", answered_by: "missed", created_at: new Date().toISOString() },
               { id: "c-ans", direction: "inbound", from_phone: "+19415550112", first_name: "Answered Caller", answered_by: "human", created_at: new Date().toISOString() },
             ],
-            current_month: { start: "2026-12-01", total: 12, sources: [] },
           }
         : {},
     })));
     try {
       render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
       expect(await screen.findByText("Missed Caller")).toBeInTheDocument();
-      const filterGroup = screen.getByRole("group", { name: "Filter recent calls" });
+      const filterGroup = screen.getByRole("group", { name: "Filter calls" });
       const missedPill = filterGroup.querySelectorAll("button")[1];
-      expect(missedPill).toHaveTextContent("Missed");
+      expect([...filterGroup.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["All", "Missed1", "Answered", "Voicemail"]);
       expect(missedPill).toHaveAttribute("aria-pressed", "false");
       fireEvent.click(missedPill);
       expect(missedPill).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByText("Missed Caller")).toBeInTheDocument();
       expect(screen.queryByText("Answered Caller")).not.toBeInTheDocument();
 
-      // Phone disclosures start collapsed below 768px so Call History stays above the fold.
-      const analyticsSummary = screen.getByText("Call analytics & pipeline").closest("details");
-      const dialerSummary = screen.getAllByText("Make a Call")[0].closest("details");
-      expect(analyticsSummary).not.toHaveAttribute("open");
+      // The dialer starts collapsed below 768px so Call History stays above the fold.
+      const dialerSummary = screen.getByLabelText("Search by name or enter phone number").closest("details");
       expect(dialerSummary).not.toHaveAttribute("open");
     } finally {
       window.matchMedia = origMatchMedia;

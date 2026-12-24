@@ -343,7 +343,7 @@ describe("Cash forecast tab", () => {
     render(<CashForecastTab />);
     expect(await screen.findByText("The forecast could not be read: the forecast read failed")).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("$10,000")).toBeInTheDocument();
     fail = true;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));

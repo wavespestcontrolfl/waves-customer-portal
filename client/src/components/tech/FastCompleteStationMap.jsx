@@ -16,7 +16,7 @@ function RetireQuestion({ station, onAnswer }) {
     <div role="group" className="tech-station-map-question" aria-label={`Retire station ${station.number}`}>
       <p className="tech-lane-value">{`Retire station ${station.number}? Techs will stop checking it.`}</p>
       <div className="tech-station-map-actions">
-        <Button type="button" variant="ghost" className="tech-visit-action" onClick={() => onAnswer(false)}>Keep it</Button>
+        <Button aria-label="Keep it" type="button" variant="ghost" className="tech-visit-action" onClick={() => onAnswer(false)}>Keep</Button>
         <Button type="button" className="tech-visit-action" onClick={() => onAnswer(true)}>Retire</Button>
       </div>
     </div>
@@ -47,7 +47,7 @@ export default function StationMapEditor({ map, locked = false }) {
       {map.retiring ? <RetireQuestion station={map.retiring} onAnswer={map.answerRetire} /> : (
         <div className="tech-station-map-actions">
           <Button type="button" variant="ghost" className="tech-visit-action" disabled={busy} onClick={map.cancel}>Cancel</Button>
-          <Button type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.count} onClick={map.save}>Save map</Button>
+          <Button aria-label="Save map" type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.count} onClick={map.save}>Save</Button>
         </div>
       )}
     </div>

@@ -3,8 +3,10 @@ import { ChevronRight, Lock, Star, TrendingUp, Trophy, Wallet } from 'lucide-rea
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Select } from '../ui/Select';
+import { etDateString, formatETDate, formatETTime, isETToday } from '../../lib/timezone';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { DailyRingsStrip, FridayPayCard, WeeklyPaceCard } from './TechLeanScoreboardCards';
+import { GameCards, PerkPopup } from './ScoreboardGame';
 import './personal-scorecard.css';
 
 const sections = ['Overview', 'Sales', 'Reviews', 'Earnings'];
@@ -54,9 +56,19 @@ function PlanEstimate({ ladder }) {
     <input className="personal-range" type="range" min="1" max={Math.max(next, rows.at(-1).minPlans)}
       aria-label="Plan count for estimate" value={count} onChange={event => setCount(Number(event.target.value))} />
     <span>Include the new sale in this estimate. Rates on earlier sales stay locked.</span>
-    <strong>{ladder.gateEnabled && ladder.qualityGateMet ? 'Qualifying rates' : 'Tier schedule for reference'}</strong>
-    {rows.map(row => <div key={row.minPlans} className="personal-row" data-current={row === band && row.appliedBps === row.rateBps}>
-      <span>{row.label} · {row.minPlans}{row.maxPlans ? `–${row.maxPlans}` : '+'} plans</span>
+  </Card>;
+}
+
+// The rungs, highest first, with the technician's own rung marked while tiers apply.
+function SalesLadder({ ladder }) {
+  const live = ladder.gateEnabled && ladder.qualityGateMet;
+  const current = live && ladder.hasLadderEvents
+    && ladder.rateExamples.find(row => row.maxPlans == null || row.maxPlans >= ladder.effectivePlans90d);
+  return <Card className="grid gap-2 p-4" aria-label="Sales ladder">
+    <strong className="text-ui-title">Sales ladder</strong>
+    {!live && <span>For reference. The base rate applies now.</span>}
+    {[...ladder.rateExamples].reverse().map(row => <div key={row.minPlans} className="personal-row" data-current={row === current}>
+      <span>{row.label} · {row.minPlans}{row.maxPlans ? `–${row.maxPlans}` : '+'} plans{row === current && ' · You are here'}</span>
       <strong>{row.rateBps / 100}%</strong>
     </div>)}
   </Card>;
@@ -100,7 +112,10 @@ function Sales({ board }) {
           <span>One-time jobs pay after completion and payment.</span>
         </>}
       </Card>
-      {examples && board.isCurrentMonth && <PlanEstimate ladder={ladder} />}
+      {examples && <div className="grid gap-3">
+        <SalesLadder ladder={ladder} />
+        {board.isCurrentMonth && <PlanEstimate ladder={ladder} />}
+      </div>}
     </div>
   </>;
 }
@@ -175,7 +190,7 @@ function ScoreSummary({ board, months, parts, history }) {
           <span>{board.monthLabel} · Quality</span>
           <strong className="personal-rank"><Trophy size={21} aria-hidden />{tier}</strong>
           <span>{closed ? 'Month closed' : qualityGoal(monthly)}</span>
-          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide my scores' : 'See my scores'}</button>
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide' : 'Scores'}</button>
         </div>
       </div>
       {(months > 0 || scores.length > 0) && <div className="personal-streak">
@@ -237,7 +252,7 @@ function RewardDetails({ board, section, notice, privateDetails }) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong className="text-ui-title">{section}</strong>
       <Button type="button" variant={revealed ? 'ghost' : 'primary'} aria-pressed={revealed} onClick={() => setRevealed(!revealed)}>
-        <Lock size={16} aria-hidden />{revealed ? 'Hide my amounts' : 'Show my amounts'}
+        <Lock size={16} aria-hidden />{revealed ? 'Hide' : 'Amounts'}
       </Button>
     </div>
     {revealed && <span role="status">Amounts hide in 10 seconds. Payroll confirms final amounts.</span>}
@@ -254,14 +269,34 @@ export function scoreboardGreeting(name, now = new Date()) {
   return first && !first.includes('@') ? `${words}, ${first}` : words;
 }
 
+const TIMER_COPY = {
+  job: ['a job timer has been open', 'End it when the job is done.'],
+  drive: ['a drive timer has been open', 'It clears when the drive ends.'],
+  break: ['a break has been open', 'End it when your break is over.'],
+};
+const PAUSE_COPY = {
+  stop: 'Scoreboard paused: one of your stops is marked en route or on site. Check back when it is closed.',
+  driving: 'Scoreboard paused: your status shows you driving. Check back when parked.',
+  truck: 'Scoreboard paused: your truck was moving in the last 10 minutes. Check back when parked.',
+};
+
+// An older server sends no reason, so the general line stays as the fallback.
+function pauseLine(reason) {
+  const timer = TIMER_COPY[reason?.kind];
+  if (!timer) return PAUSE_COPY[reason?.kind] || 'Scoreboard paused. Check back when parked and between visits or after your shift.';
+  const since = new Date(reason.since);
+  const day = isETToday(etDateString(since)) ? '' : `${formatETDate(since, { month: 'short', day: 'numeric' })}, `;
+  return `Scoreboard paused: ${timer[0]} since ${day}${formatETTime(since)}. ${timer[1]}`;
+}
+
 export default function PersonalScorecard({ board, onMonthChange, onRefresh, parts, notice, history, privateDetails }) {
   const [section, setSection] = useState('Overview');
   const { monthly, streak, leanV3 } = board;
   if (leanV3?.fieldPaused !== false) {
     return <section aria-label={`Scoreboard for ${board.technician.name}`}>
       <p className="mb-3 mt-0 text-ui-title font-semibold waves-heading">{scoreboardGreeting(board.technician.name)}</p>
-      <Card className="p-4" role="status">Scoreboard paused. Check back when parked and between visits or after your shift.</Card>
-      <Button type="button" onClick={onRefresh} className="mt-3 w-full">Check again</Button>
+      <Card className="p-4" role="status">{pauseLine(leanV3?.pauseReason)}</Card>
+      <Button type="button" onClick={onRefresh} className="mt-3 w-full">Retry</Button>
     </section>;
   }
   // The service includes a tentative Gold month in currentGoldStreak.
@@ -280,11 +315,13 @@ export default function PersonalScorecard({ board, onMonthChange, onRefresh, par
     {monthly.safetyCapped && <strong role="alert" className="text-alert-fg">Safety cap active: held at {monthly.score} (uncapped {monthly.uncappedScore})</strong>}
     {section === 'Overview' ? <>
       <ScoreSummary board={board} months={months} parts={parts} history={history} />
+      <GameCards game={board.game} ladder={leanV3.salesLadder} onPicked={onRefresh} />
       <Milestones board={board} go={setSection} />
       {board.isCurrentMonth && <div className="grid gap-3 lg:grid-cols-2">
         <DailyRingsStrip dailyRings={leanV3.dailyRings} />
         <WeeklyPaceCard weeklyPace={leanV3.weeklyPace} />
       </div>}
     </> : <RewardDetails key={section} board={board} section={section} notice={notice} privateDetails={privateDetails} />}
+    {board.game?.perks[0] && <PerkPopup key={board.game.perks[0].id} perk={board.game.perks[0]} onClosed={onRefresh} />}
   </section>;
 }

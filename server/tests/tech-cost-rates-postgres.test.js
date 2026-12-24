@@ -36,6 +36,7 @@ jest.mock('../middleware/admin-auth', () => {
 const { randomUUID } = require('node:crypto');
 const express = require('express');
 const jobCosting = require('../services/job-costing');
+const { withoutIds } = require('./helpers/without-ids');
 
 jest.setTimeout(60000);
 const GATE = 'GATE_TECH_COST_RATES';
@@ -473,7 +474,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       expect(audits[0]).toMatchObject({ action: 'cost_cards.technician_card_added', actor_type: 'admin', actor_id: ADMIN_ID, resource_id: tech.body.card.id });
       expect(audits[0].metadata).toEqual({ technician_id: techId, card_id: tech.body.card.id });
       expect(audits[1]).toMatchObject({ action: 'cost_cards.vehicle_card_added', resource_id: veh.body.card.id });
-      expect(JSON.stringify(audits.map((a) => a.metadata))).not.toMatch(/secret note|6000/);
+      expect(withoutIds(audits.map((a) => a.metadata))).not.toMatch(/secret note|6000/);
 
       const list = await call('GET', '/');
       expect(list.body.enabled).toBe(true);

@@ -117,7 +117,7 @@ postgres('no-show detector owner-stop mute and Tech #2 stretch bell lifecycle (r
   const alertsFor = (visitId) => knex('dispatch_alerts').where({ job_id: visitId }).whereRaw("payload->>'source' = 'no_show_detector'");
   const stretchBellsFor = (key) => knex('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'late_stretch_key' = ?", [key]);
 
-  test('owner stop creates Dispatch Board alert and tech notice, but 0 office Admin Bells', async () => {
+  test('owner stop creates Dispatch Board alert, but 0 office Admin Bells', async () => {
     const ownerEmail = `owner-${randomUUID().slice(0, 8)}@wavespestcontrol.com`;
     process.env.IB_FULL_ACCESS_EMAILS = ownerEmail;
     const ownerId = await seedTech({ name: 'Adam Owner', email: ownerEmail, role: 'admin' });

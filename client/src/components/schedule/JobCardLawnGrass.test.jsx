@@ -43,8 +43,7 @@ describe("job card grass type and lawn size", () => {
     expect(sent()).toEqual({ active: true, grass_type: "zoysia", track_key: "zoysia", grass_confirmed: true, lawn_sqft: 4200, confirmed_as_of: OFFICE.irrigation_home_changed_at });
     expect(onSaved).toHaveBeenCalledOnce();
     reread(SAVED);
-    expect(screen.getByText("Grass type: Zoysia")).toBeInTheDocument();
-    expect(screen.getByText("Lawn size: 4,200 sq ft")).toBeInTheDocument();
+    expect(screen.getByText("Zoysia · 4,200 sq ft")).toBeInTheDocument();
   });
 
   it("one fact can be saved without guessing the other", async () => {

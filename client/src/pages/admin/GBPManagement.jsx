@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import {
   Badge,
   Button,
@@ -556,11 +558,11 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
           },
           {
             label: "Primary Category",
-            value: info.primary_category || "pest_control",
+            value: info.primary_category || "Pest control",
           },
           {
             label: "Store Code",
-            value: info.store_code || "—",
+            value: info.store_code,
           },
           {
             label: "Place ID",
@@ -572,16 +574,16 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
               ? new Date(info.last_synced_at).toLocaleString()
               : "Never",
           },
-        ].map((f, i) => (
+        ].filter((f) => f.value).map((f) => (
           <div
-            key={i}
+            key={f.label}
             className="flex justify-between items-start gap-3 py-2 border-b border-hairline border-zinc-200"
           >
             {" "}
             <span className="text-ui-body text-ink-secondary font-medium shrink-0">
               {f.label}
             </span>
-            {f.link && f.value ? (
+            {f.link ? (
               <a
                 href={f.value}
                 target="_blank"
@@ -592,7 +594,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
               </a>
             ) : (
               <span className="text-ui-body text-zinc-900 text-right min-w-0 max-w-[280px] [overflow-wrap:anywhere]">
-                {f.value || "—"}
+                {f.value}
               </span>
             )}
           </div>
@@ -629,7 +631,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 className={buttonStyles({
-                  variant: "secondary",
+                  variant: "primary",
                   density: "comfortable",
                 })}
               >
@@ -661,7 +663,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
                 <a
                   href={`https://business.google.com/dashboard/l/${loc.googlePlaceId}`}
                   className={buttonStyles({
-                    variant: "secondary",
+                    variant: "primary",
                     density: "comfortable",
                     className: "text-center",
                   })}
@@ -673,7 +675,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
                 <a
                   href={`https://business.google.com/posts/l/${loc.googlePlaceId}`}
                   className={buttonStyles({
-                    variant: "secondary",
+                    variant: "primary",
                     density: "comfortable",
                     className: "text-center",
                   })}
@@ -852,7 +854,7 @@ function BusinessInfoTab({ loc, gbp, unread, onSave, showToast }) {
         <div className="flex gap-[8px]">
           {" "}
           <Button onClick={handleSave} disabled={saving || unread} variant="primary">
-            {saving ? "Saving..." : "Save Changes"}
+            {saving ? "Saving..." : "Save"}
           </Button>{" "}
           {unread && (
             <span role="status" className="text-ui-body text-ink-secondary">
@@ -950,7 +952,7 @@ function HoursTab({ loc, gbp, unread, onSave, showToast }) {
           return (
             <div
               key={day}
-              className={`flex items-center gap-3 rounded-md mb-1 border border-hairline px-3 py-2 ${today ? "border-zinc-400 bg-zinc-50" : "border-zinc-200"}`}
+              className={`flex items-center gap-3 rounded-md mb-1 border border-hairline px-3 py-2 ${today ? "border-zinc-300 bg-zinc-50" : "border-zinc-200"}`}
             >
               {" "}
               <span className="text-ui-body w-[100px]">{day}</span>{" "}
@@ -1038,7 +1040,7 @@ function HoursTab({ loc, gbp, unread, onSave, showToast }) {
         </div>
       )}
       <Button onClick={handleSave} disabled={saving || unread} variant="primary">
-        {saving ? "Saving..." : "Save Hours"}
+        {saving ? "Saving..." : "Save"}
       </Button>{" "}
     </div>
   );
@@ -1145,7 +1147,7 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
           variant="primary"
           className="mt-[16px]"
         >
-          {saving ? "Saving..." : "Save Services"}
+          {saving ? "Saving..." : "Save"}
         </Button>{" "}
       </Card>
       {/* Suggested services */}
@@ -1206,7 +1208,7 @@ function PhotosTab({ loc, gbp }) {
           <a
             href={`https://business.google.com/photos/l/${loc.googlePlaceId}`}
             className={buttonStyles({
-              variant: "secondary",
+              variant: "primary",
               density: "comfortable",
             })}
             target="_blank"
@@ -1265,6 +1267,7 @@ function UpdateQueueTab({
   const busyIdsRef = useRef(new Set());
   const [bulkRejecting, setBulkRejecting] = useState(false);
   const bulkRejectingRef = useRef(false);
+  const { ask, dialog } = useAdminDialogs();
   const toggleSel = (id) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -1298,6 +1301,8 @@ function UpdateQueueTab({
   };
   const runBulkReject = async () => {
     if (bulkRejectingRef.current || selectedIds.size === 0) return;
+    const count = selectedIds.size;
+    if (!(await ask(`Reject ${count} pending update${count === 1 ? "" : "s"}?`, { confirmLabel: "Reject updates" })) || bulkRejectingRef.current) return;
     bulkRejectingRef.current = true;
     setBulkRejecting(true);
     try {
@@ -1313,18 +1318,13 @@ function UpdateQueueTab({
     f.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   return (
     <div>
-      {" "}
+      {dialog}
       <div className="flex justify-between items-center mb-[16px]">
-        {" "}
         <div className="text-ui-body font-medium text-zinc-900">
           Pending Updates{updates ? ` (${updates.length})` : ""}
         </div>
         {selectedIds.size > 0 && (
-          <Button
-            onClick={runBulkReject}
-            disabled={bulkRejecting}
-            variant="ghost"
-          >
+          <Button variant="ghost" onClick={runBulkReject} disabled={bulkRejecting}>
             {bulkRejecting
               ? "Rejecting..."
               : `Reject Selected (${selectedIds.size})`}
@@ -1352,7 +1352,6 @@ function UpdateQueueTab({
         !error && (
           <Card className="mb-3 text-center p-[40px] text-ink-secondary">
             {" "}
-            <div className="text-[24px] mb-[8px]"></div>{" "}
             <div className="text-ui-body">No pending updates</div>{" "}
             <div className="text-ui-body mt-[4px]">
               All changes have been reviewed
@@ -1390,7 +1389,7 @@ function UpdateQueueTab({
                   <div className="p-[10px] rounded-md border-hairline border-zinc-200">
                     {" "}
                     <div className="text-ui-body text-ink-secondary font-medium mb-[4px]">
-                      OLD VALUE
+                      Old value
                     </div>{" "}
                     <div className="text-ink-secondary max-h-[60px] overflow-hidden break-all">
                       {plainGbpValue(u.field_name, u.old_value) || "(empty)"}
@@ -1399,7 +1398,7 @@ function UpdateQueueTab({
                   <div className="p-[10px] rounded-md border-hairline border-zinc-200">
                     {" "}
                     <div className="text-ui-body text-zinc-900 font-medium mb-[4px]">
-                      NEW VALUE
+                      New value
                     </div>{" "}
                     <div className="text-zinc-900 max-h-[60px] overflow-hidden break-all">
                       {plainGbpValue(u.field_name, u.new_value) || "(empty)"}
@@ -1471,7 +1470,7 @@ function ChangeHistoryTab({
         <div className="u-mobile-slider flex flex-wrap gap-[4px]">
           {["all", "pending", "approved", "rejected"].map((f) => (
             <Button
-              key={f}
+              key={f} className="capitalize"
               onClick={() => {
                 setFilter(f === "all" ? "" : f);
               }} aria-pressed={(filter || "") === (f === "all" ? "" : f)}

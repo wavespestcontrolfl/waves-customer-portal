@@ -58,6 +58,25 @@ beforeEach(() => {
 });
 
 describe('matcher', () => {
+  test('Can use office messages opens the Messages work and nothing the owner kept', () => {
+    const ID = '11111111-2222-4333-8444-555555555555';
+    const on = { officeMessages: true };
+    for (const [method, path] of [
+      ['POST', '/api/admin/communications/call'], ['POST', '/api/admin/communications/conversations/triage'],
+      ['GET', '/api/ai/admin/calls'], ['GET', `/api/admin/call-recordings/audio/${ID}`], ['GET', `/api/admin/call-recordings/calls/${ID}/intelligence`],
+      ['GET', '/api/admin/voicemail/summary'], ['DELETE', `/api/admin/voicemail/${ID}/done`],
+      ['GET', '/api/admin/portal-inbox'], ['POST', '/api/admin/portal-inbox/reply'], ['PATCH', `/api/admin/requests/${ID}`],
+      ['PUT', `/api/ai/admin/escalations/${ID}`], ['PUT', `/api/admin/notifications/${ID}/done`], ['GET', '/api/admin/leads/followup-queue'], ['POST', '/api/admin/leads/followup-queue/dismiss'],
+    ]) {
+      expect([path, scope.technicianMayReach(method, path), scope.technicianMayReach(method, path, on)]).toEqual([path, false, true]);
+    }
+    for (const [method, path] of [
+      ['POST', '/api/admin/communications/block-number'], ['GET', '/api/admin/email/inbox'], ['PUT', '/api/admin/sms-templates/welcome'],
+      ['GET', '/api/ai/admin/calls/route-calibration'], ['GET', '/api/admin/call-recordings/stats'], ['POST', '/api/admin/call-recordings/process/CA1'],
+      ['POST', '/api/admin/portal-inbox/close-older'], ['GET', '/api/admin/leads'], ['GET', '/api/admin/requests'], ['GET', '/api/admin/triage'],
+    ]) expect([path, scope.technicianMayReach(method, path, on)]).toEqual([path, false]);
+  });
+
   test.each([
     ['GET', '/api/admin/schedule/week', true],
     ['POST', '/api/admin/schedule/11111111-2222-4333-8444-555555555555/update-details', true],

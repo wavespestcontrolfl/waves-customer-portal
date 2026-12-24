@@ -37,9 +37,18 @@ export function isOpenPlanStartQuote(estimate) {
 // visit and records the win on book (POST /admin/schedule accept-on-book). For
 // a lead's quote (no customer yet) the modal stages the customer from the
 // quote's contact and the estimate is attached to them on book.
+// An accepted quote whose own visit is on the calendar is already scheduled.
+function acceptedAndBooked(estimate) {
+  return (
+    estimate.status === "accepted" &&
+    Boolean(estimate.confirmedAppointment?.linked) &&
+    !estimate.needsScheduling
+  );
+}
 export function canScheduleEstimate(estimate) {
   return (
     !estimate.archivedAt &&
+    !acceptedAndBooked(estimate) &&
     ["sent", "viewed", "accepted"].includes(estimate.status) &&
     !isOpenPlanStartQuote(estimate)
   );
@@ -132,9 +141,14 @@ export function scheduleMenuItem(estimate, onSchedule) {
   );
 }
 
+// An accepted sale has nothing left to hurry: the flag can only be taken off.
+export function canFlagEstimate(estimate) {
+  return estimate.status !== "accepted" || Boolean(estimate.isPriority);
+}
+
 // The desktop row carries its own flag button; the phone's is in the menu.
 export function priorityMenuItem(estimate, toggles) {
-  return {
+  return canFlagEstimate(estimate) && {
     key: "priority",
     label: estimate.isPriority ? "Remove urgent flag" : "Flag as urgent",
     icon: <Flag {...ICON} />,
@@ -175,6 +189,7 @@ export function estimateOptionMenuItems(estimate, toggles) {
 // The outline entries open one composer on a service line. The server marks
 // the gated ones: GATE_TS_OUTLINE, GATE_PEST_OUTLINE, GATE_MOSQUITO_OUTLINE.
 export function estimateDocumentMenuItems(estimate, { hasLawnLine, onOutline, onAudit, navigate }) {
+  const accepted = estimate.status === "accepted";
   const outline = (key, label, serviceLine) => ({
     key,
     label,
@@ -190,14 +205,16 @@ export function estimateDocumentMenuItems(estimate, { hasLawnLine, onOutline, on
       outline("pest-outline", "Pest service outline", "pest_control"),
     estimate.mosquitoOutlineAvailable &&
       outline("mosquito-outline", "Mosquito service outline", "mosquito"),
-    {
+    // A closed sale cannot become a proposal (the server refuses the save), and
+    // its price audit opens from the accepted estimate.
+    (!accepted || estimate.isCommercialProposal) && {
       key: "proposal",
       label: "Commercial proposal",
       icon: <FileText {...ICON} />,
       title: "Build a multi-building line-item proposal PDF",
       onClick: () => navigate(`/admin/estimates/${estimate.id}/proposal`),
     },
-    {
+    !accepted && {
       key: "audit",
       label: "Audit pricing",
       icon: <SlidersHorizontal {...ICON} />,
@@ -206,11 +223,23 @@ export function estimateDocumentMenuItems(estimate, { hasLawnLine, onOutline, on
   ];
 }
 
+// Leads an accepted quote's menu: the price they agreed to, beside the bill.
+export function acceptedEstimateMenuItem(estimate, onViewAccepted) {
+  return (
+    estimate.status === "accepted" && {
+      key: "accepted-estimate",
+      label: "View accepted estimate",
+      icon: <FileText {...ICON} />,
+      onClick: () => onViewAccepted?.(estimate),
+    }
+  );
+}
+
 export function markLostMenuItem(estimate, onMarkLost) {
   return (
     canMarkEstimateLost(estimate) && {
       key: "mark-lost",
-      label: "Mark lost",
+      label: "Lost",
       icon: <X {...ICON} />,
       onClick: () => onMarkLost?.(estimate),
     }

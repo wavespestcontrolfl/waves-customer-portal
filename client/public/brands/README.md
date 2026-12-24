@@ -87,5 +87,11 @@ From the maker's own website, or its own YouTube channel where the site could no
 | `quali-pro.png` | Quali-Pro | `https://www.controlsolutionsinc.com/hubfs/Quali-Pro-logo-green.png` |
 | `southern-ag.png` | Southern Ag | `https://southernag.com/wp-content/uploads/2020/02/souther-ag-new-logo-2023.png` (cropped to the symbol) |
 | `udor.jpg` | Udor | `https://www.youtube.com/@udorspa1130` (channel picture, margin cropped) |
+| `aquatrols.jpg` | Aquatrols | `https://www.youtube.com/@Aquatrols` (channel picture, resized; fetched 2026-12-23) |
+| `espoma.jpg` | Espoma | `https://www.espoma.com/wp-content/uploads/2026/01/cropped-icon-180x180.jpg` (fetched 2026-12-23) |
+| `gowan.jpg` | Gowan | `https://www.youtube.com/@GowanCompany` (channel picture, resized; fetched 2026-12-23) |
+| `hydretain.jpg` | Hydretain | `https://www.youtube.com/@Hydretain` (channel picture, resized; fetched 2026-12-23) |
+| `ohp.ico` | OHP | `https://www.ohp.com/ohp_favicon.ico` (fetched 2026-12-23) |
+| `valent.png` | Valent | `https://www.valent.com/wp-content/uploads/2026/04/cropped-favicon-180x180.png` (fetched 2026-12-23) |
 
 From `simple-icons` 16.41.0 (CC0), in the brand's listed color: `ford.svg`, `honda.svg`.

@@ -189,14 +189,29 @@ describe('reopening a bifenthrin pre-slab estimate saved before the Crosscheck P
   });
 });
 
-// The trenching box reads "Label rate and trench depth confirmed": a check is for the rate and depth it was ticked for (pre-push audit 9).
+// The trenching box reads "Label rate and treatment depth confirmed": a check is for the rate and depth it was ticked for (pre-push audit 9).
+describe('the treatment depth of a quote saved without one', () => {
+  const TRENCH = { svcTrenching: true, trenchingPerimeterLF: '240', trenchingProductKey: 'taurus_sc' };
+  const saved = (line) => ({ ...RESULT, oneTime: { total: 2400, items: [{ service: 'trenching', name: 'Trenching', price: 2400, ...line }] } });
+  const depth = () => document.getElementById('estimate-trenchingDepthFt');
+
+  it.each([
+    ['a line older than the depth price reopens at 6 in', {}, saved({ trenchDepthFt: 1 }), '0.5'],
+    ['a line that priced a depth reopens at it', {}, saved({ trenchDepthFt: 1, trenchDepthPriceMultiplier: 1.15 }), '1'],
+    ['a saved depth stands', { trenchingDepthFt: '1.5' }, saved({}), '1.5'],
+  ])('%s', async (_name, inputs, result, expected) => {
+    reopen({ ...TRENCH, ...inputs }, HOUSE, result);
+    await waitFor(() => expect(depth()).toHaveValue(expected));
+  });
+});
+
 describe('the trenching label check', () => {
   const TRENCH = { svcTrenching: true, trenchingPerimeterLF: '240', trenchingProductKey: 'taurus_sc', trenchingLabelConfirmed: true, homeSqFt: '2400', lotSqFt: '9000', stories: '2' };
-  const labelCheck = () => screen.getByLabelText('Label rate and trench depth confirmed');
+  const labelCheck = () => screen.getByLabelText('Label rate and treatment depth confirmed');
 
   it.each([
     ['application rate', 'estimate-trenchingApplicationRate', 'high'],
-    ['trench depth', 'estimate-trenchingDepthFt', '1'],
+    ['treatment depth', 'estimate-trenchingDepthFt', '1.5'],
   ])('clears when the %s changes, and sends the quote unchecked', async (_name, id, value) => {
     reopen(TRENCH, HOUSE);
     await waitFor(() => expect(labelCheck()).toBeChecked());

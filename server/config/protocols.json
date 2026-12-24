@@ -991,7 +991,8 @@
     ],
     "tiers": {
       "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each 3 or more months after the last.",
-      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each 3 or more months after the last."
+      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each 3 or more months after the last.",
+      "four_x": "4 visits a year, about every 90 days. Weed barrier and palm feeding at each visit when due; palms fed up to 4 times, each 3 or more months after the last."
     },
     "final_operating_sentence": "Every tree/shrub treatment must be legal by ordinance zone, safe for pollinators and plant stress, and documented before application with the host, target and live stage or a label-supported preventive reason. Nutrition is need-based, not calendar-only. A scout-only visit with no treatment is valid. Record product, rate, IRAC/FRAC group, plant group and a customer-facing note for any application.",
     "visits": [
@@ -1917,7 +1918,7 @@
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
-            "where": "Outside: perimeter band",
+            "where": "Outside: 6 ft band. Never over or around Trelona bait stations",
             "perGallon": {
               "amount": 0.625,
               "unit": "fl oz"
@@ -1949,7 +1950,7 @@
           {
             "product": "LESCO 90/10 Nonionic Surfactant",
             "generic": "Surf-AC 910",
-            "where": "Same tank as the outside mix",
+            "where": "In the Crosscheck tank",
             "perGallon": {
               "amount": 0.0625,
               "unit": "fl oz"

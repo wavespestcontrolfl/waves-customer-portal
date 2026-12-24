@@ -152,7 +152,7 @@ function GapRow({ gap, update, save, dark }) {
           color: "inherit",
         }}
       >
-        {status === "saving" ? "Adding…" : status === "error" ? "Try again" : "Add to knowledge gaps"}
+        {status === "saving" ? "Adding…" : status === "error" ? "Retry" : "Add to knowledge gaps"}
       </button>
       {status === "error" && (
         <div role="alert" style={{ flexBasis: "100%", color: "#B91C1C" }}>

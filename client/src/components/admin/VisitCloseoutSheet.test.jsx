@@ -14,7 +14,7 @@ vi.mock('../../pages/admin/SchedulePage', () => ({
   completionReconcilePrompt: (error) => error.code === 'report_reconcile' ? 'Confirm recorded values' : null,
   completionReportRulesPrompt: (error) => error.code === 'report_rules_review' ? 'Send report as is' : null,
   completionPromiseMarksPrompt: (error) => error.code === 'promise_marks_changed' ? 'A promise you marked changed' : null,
-  CompletionPanel: ({ service, onPrepared }) => <button onClick={() => onPrepared(service.id, {
+  CompletionPanel: ({ service, onPrepared }) => <button data-minutes={service.onSiteMinutes} onClick={() => onPrepared(service.id, {
     visitOutcome: service.fixtureOutcome || (service.id === 'one' ? 'completed' : 'incomplete'),
     completionPhotos: [{ data: 'data:image/jpeg;base64,c3ludGhldGlj', capturedAt: '2020-01-01T12:00:00Z' }],
   }, { serviceId: service.id, notes: 'Saved fixture form' })}>Save fixture form</button>,
@@ -373,4 +373,14 @@ it('offers the server-authorized summary revoke action after completion', async 
   fireEvent.click(revoke);
   expect(await screen.findByText('The shared summary link has been revoked.')).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/admin/visit-closeouts/visit/revoke-summary', { method: 'POST', body: '{}' });
+});
+
+it('gives the minutes the closeout was opened with to that service only', async () => {
+  render(<VisitCloseoutSheet visitId="visit" openedFrom={{ id: 'one', onSiteMinutes: '34' }} products={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
+  await screen.findAllByRole('button', { name: 'Open form' });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open form' })[0]);
+  expect(screen.getByRole('button', { name: 'Save fixture form' })).toHaveAttribute('data-minutes', '34');
+  fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open form' }));
+  expect(screen.getByRole('button', { name: 'Save fixture form' })).not.toHaveAttribute('data-minutes');
 });

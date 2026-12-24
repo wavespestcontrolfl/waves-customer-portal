@@ -257,11 +257,11 @@ const MAX_STATION_CHECKS = 80;
 const AUTHORITY = '(authoritative: they override anything the note says about a station)';
 // Whether the checks are a clean list: each a whole station number, once, with a
 // status the sheet reads.
-function cleanStationChecks(checks) {
+function cleanStationChecks(checks, statuses = EXCEPTION_STATUSES) {
   const seen = new Set();
   for (const check of checks) {
     const number = check?.number;
-    if (!Number.isInteger(number) || number < 1 || seen.has(number) || !EXCEPTION_STATUSES.includes(check?.status)) return false;
+    if (!Number.isInteger(number) || number < 1 || seen.has(number) || !statuses.includes(check?.status)) return false;
     seen.add(number);
   }
   return true;
@@ -295,6 +295,31 @@ function stationFallbackItems(program, checks, rest) {
       ...(activity.length ? [`${words.activity} ${named(activity)}`] : []),
       ...(blocked.length ? [`Could not reach ${named(blocked)}`] : []),
       ...(rest ? [checks.length ? 'Every other station was checked and found OK' : 'Every station was checked and found OK'] : []),
+    ],
+  };
+}
+
+// The same lines for a visit the technician closed as an inspection only: `checks`
+// lists the stations checked, OK included, and nothing is said of any other.
+function inspectionChecksWriterLines(structuredFindings, checks) {
+  const program = STATION_SHEET_PROGRAMS[structuredFindings?.type];
+  const usable = program && Array.isArray(checks) && checks.length <= MAX_STATION_CHECKS
+    && require('../config/feature-gates').stationFastCompleteLive() && cleanStationChecks(checks, ['ok', ...EXCEPTION_STATUSES]);
+  if (!usable) return { completed: '', observed: '', fallbackActions: [], fallbackObservations: [] };
+  const words = PROGRAM_WORDS[program];
+  const said = { ok: 'checked and is OK', activity: words.activity, serviced: words.serviced, inaccessible: 'could not be reached or checked' };
+  const listed = [...checks].sort((a, b) => a.number - b.number);
+  const text = listed.map((check) => `station ${check.number}: ${said[check.status]}`).join('; ');
+  const numbers = (statuses) => listed.filter((check) => statuses.includes(check.status)).map((check) => check.number);
+  const items = (label, found) => (found.length ? [`${label} ${found.length === 1 ? 'station' : 'stations'} ${found.join(', ')}`] : []);
+  return {
+    completed: '',
+    observed: `\nTechnician station checks ${AUTHORITY}: this visit was an inspection only. ${text ? `Stations checked: ${text}. ` : ''}No other station was checked: never say or imply that every station, or any station not listed here, was checked.`,
+    fallbackActions: items('Inspected', numbers(['ok', 'activity', 'serviced'])),
+    fallbackObservations: [
+      ...items(FALLBACK_WORDS[program].activity, numbers(['activity'])),
+      ...items('Could not reach', numbers(['inaccessible'])),
+      ...items('No concerns at', numbers(['ok'])),
     ],
   };
 }
@@ -333,7 +358,8 @@ function stationChecksWriterLines(structuredFindings, checks, { total = null } =
 // The same lines for a visit, with the roster total read by the server (the
 // active stations of the visit's customer and program), never a client number.
 // A roster that cannot be read leaves the total unknown.
-async function stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks }) {
+async function stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks, inspectionOnly = false }) {
+  if (inspectionOnly) return inspectionChecksWriterLines(structuredFindings, stationChecks);
   const program = STATION_SHEET_PROGRAMS[structuredFindings?.type];
   let total = null;
   if (program && scheduledServiceId && Array.isArray(stationChecks) && stationChecks.length) {
@@ -395,16 +421,19 @@ async function assertStationRosterUnderLock(trx, { customerId, profile, stationR
 // The station sheet's check rows, written INSIDE the completion transaction, under
 // the roster lock taken above, so the stored rows are the roster the frozen counts
 // were judged against even if a station is retired the moment the completion
-// commits. Only a performed completion from the station sheet (it sent the marker)
-// whose entries are plain checks ({ id, status }); the full form's body, with its
+// commits. An inspection only writes just the stations the sheet marks checked
+// (`touched`). Only a completion from the station sheet (it sent the marker) whose
+// entries are plain checks ({ id, status }); the full form's body, with its
 // creates, moves and retires, keeps its post-commit sync untouched. The existing
 // sync function does the write (on a savepoint). These rows are what the roster
 // guarantee rests on, so a failure, or a write that did not cover every entry,
 // ABORTS the completion (nothing commits; the sheet retries): the post-commit
 // sync is best-effort and could leave a completed visit with no check rows.
 async function writeSheetStationChecksInCompletion(trx, { customerId, profile, serviceRecordId, visitOutcome, stationRosterSeen, termiteStations }) {
-  const program = stationRosterSeen === undefined || visitOutcome !== 'completed' ? null : stationSheetProgramFor(profile);
-  const entries = Array.isArray(termiteStations) ? termiteStations : [];
+  const checksWritten = ['completed', 'inspection_only'].includes(visitOutcome);
+  const program = stationRosterSeen === undefined || !checksWritten ? null : stationSheetProgramFor(profile);
+  const sent = Array.isArray(termiteStations) ? termiteStations : [];
+  const entries = visitOutcome === 'inspection_only' ? sent.filter((entry) => entry?.touched === true) : sent;
   const plain = entries.length > 0 && entries.every((entry) => entry && entry.id != null && entry.shape == null && entry.retire !== true);
   if (!program || !plain || !serviceRecordId) return null;
   let written = null;
@@ -441,6 +470,7 @@ function stationReadVerdict(status) {
 
 module.exports = {
   stationSheetProgramFor,
+  inspectionChecksWriterLines,
   stationRosterMatches,
   assertStationRosterUnderLock,
   writeSheetStationChecksInCompletion,

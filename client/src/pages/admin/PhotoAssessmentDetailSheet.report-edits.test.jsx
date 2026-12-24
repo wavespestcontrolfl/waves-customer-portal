@@ -37,7 +37,7 @@ it("the Report tab puts the edit controls above the customer's page, and a save 
   });
   render(<PhotoAssessmentDetailSheet open type="lawn" id={ID} onClose={() => {}} onChanged={onChanged} />);
 
-  const edit = await screen.findByRole("button", { name: "Edit report" });
+  const edit = await screen.findByRole("button", { name: "Edit" });
   const firstPreview = screen.getByTitle("Customer report preview");
   expect(edit.compareDocumentPosition(firstPreview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 

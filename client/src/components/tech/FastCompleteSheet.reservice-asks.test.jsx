@@ -93,7 +93,7 @@ describe('the short re-service form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
   };
-  const completeButton = () => screen.getByRole('button', { name: 'Complete re-service' });
+  const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
   test.each([['absent', SHORT_SERVICE], ['false', { ...SHORT_SERVICE, reserviceAsksEnabled: false }]])('flag %s: no read, no block, no extra body field', async (_name, service) => {
     const request = makeRequest();
@@ -177,7 +177,7 @@ describe('the report flow', () => {
   const FLAGGED = { ...REPORT_SERVICE, reserviceAsksEnabled: true };
   async function openReport(request, service = FLAGGED) {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
   }
   async function generate() {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Ghost ants on the counter, light. Baited the counter edge.' } });
@@ -190,33 +190,33 @@ describe('the report flow', () => {
     const request = makeRequest({ reportFlow: true });
     await openReport(request, REPORT_SERVICE);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.completes()).toHaveLength(1));
     expect(request.askReads()).toHaveLength(0);
     expect(screen.queryByText(/They told us/)).toBeNull();
     expect(Object.keys(request.completes()[0].body).filter((key) => /reservice|ask/i.test(key))).toEqual([]);
   });
 
-  test('the block leads the visit step; Complete & send waits on the report step until every item is answered', async () => {
+  test('the block leads the visit step; Send and finish waits on the report step until every item is answered', async () => {
     const request = makeRequest({ reportFlow: true });
     await openReport(request);
     expect(await screen.findByText('They told us · 2 items')).toBeTruthy();
     // Generating the report is not held by the answers.
     await generate();
-    const complete = screen.getByRole('button', { name: 'Complete & send' });
+    const complete = screen.getByRole('button', { name: 'Send and finish' });
     expect(complete.disabled).toBe(true);
     // The block is on the visit step, so the report step's hold says where to go.
     expect(screen.getByText('Go back to the visit and answer each item in They told us.')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     tap(card('Request form · Oct 6'), 'Treated');
     tap(within(card('Request form · Oct 6')).getByRole('group', { name: 'Products used for this item' }), 'Taurus SC');
     tap(card('Question · Oct 8'), 'Not about this visit');
     // The report is still current: the answers are not part of what it was written from.
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
     expect(screen.queryByText(/answer each item in They told us/i)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.completes()).toHaveLength(1));
     expect(request.completes()[0].body.reserviceAnswers).toEqual({
       items: [
@@ -226,12 +226,12 @@ describe('the report flow', () => {
     });
   });
 
-  test('a failed read shows the notice with Retry and does not hold Complete & send', async () => {
+  test('a failed read shows the notice with Retry and does not hold Send and finish', async () => {
     const request = makeRequest({ reportFlow: true, asks: () => { throw Object.assign(new Error('Server error'), { status: 500 }); } });
     await openReport(request);
     expect(await screen.findByText('Could not load what the customer told us.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     await generate();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 });

@@ -8,8 +8,9 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SWIPE_CLOSE_PX } from '../../hooks/useSwipeDownToClose';
 import QuickActionMenu, { MENU_SETTLE_MS } from './QuickActionMenu';
 
 const STOP = {
@@ -59,7 +60,7 @@ const CODES = [...KINDS.map(() => 'Code'), ALL];
 
 function rowNames() {
   const dialog = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
-  return [...dialog.querySelectorAll('button, a')].map((el) => el.textContent.trim());
+  return [...dialog.querySelectorAll('button, a')].map((el) => el.getAttribute('aria-label') === 'Close' ? 'Close' : el.textContent.trim());
 }
 
 beforeEach(() => {
@@ -78,9 +79,9 @@ afterEach(() => {
 });
 
 describe('QuickActionMenu rows', () => {
-  it('office login: Message, Call, Quick links, Reschedule, Cancel appointment and Close; no Mark prepaid row', () => {
+  it('office login: Message, Call, Quick links, Reschedule and Cancel appointment under the Close bar; no Mark prepaid row', () => {
     renderMenu();
-    expect(rowNames()).toEqual(['Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment', 'Close']);
+    expect(rowNames()).toEqual(['Close', 'Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment']);
     expect(screen.getByText('9:00–10:00 AM · 123 Palm Ave, Bradenton')).toBeInTheDocument();
     // Office calls go through the Waves line: a button, not the phone's dialer.
     expect(screen.queryByRole('link', { name: 'Call' })).not.toBeInTheDocument();
@@ -89,7 +90,7 @@ describe('QuickActionMenu rows', () => {
 
   it('technician login: Message, Call on the Waves line (no dialer link that would show their own cell) and Quick links as codes', () => {
     renderMenu({ office: false });
-    expect(rowNames()).toEqual(['Message', 'Call', ...CODES, 'Close']);
+    expect(rowNames()).toEqual(['Close', 'Message', 'Call', ...CODES]);
     expect(screen.getByRole('button', { name: 'Call' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Call' })).toBeNull();
   });
@@ -103,19 +104,19 @@ describe('QuickActionMenu rows', () => {
 
   it('technician login on a stop with no customer id: no Message row, as on the card', () => {
     renderMenu({ office: false, service: { ...STOP, customerId: '' } });
-    expect(rowNames()).toEqual(['Call', 'Close']);
+    expect(rowNames()).toEqual(['Close', 'Call']);
   });
 
   it('no phone: no Call row', () => {
     renderMenu({ service: { ...STOP, customerPhone: '' } });
-    expect(rowNames()).toEqual(['Reschedule', 'Cancel appointment', 'Close']);
+    expect(rowNames()).toEqual(['Close', 'Reschedule', 'Cancel appointment']);
   });
 
   it.each([
-    ['completed', ['Message', 'Call', ...QUICK, 'Close']],
-    ['cancelled', ['Message', 'Call', ...QUICK, 'Close']],
-    ['no_show', ['Message', 'Call', ...QUICK, 'Close']],
-    ['en_route', ['Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment', 'Close']],
+    ['completed', ['Close', 'Message', 'Call', ...QUICK]],
+    ['cancelled', ['Close', 'Message', 'Call', ...QUICK]],
+    ['no_show', ['Close', 'Message', 'Call', ...QUICK]],
+    ['en_route', ['Close', 'Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment']],
   ])('office login on a %s visit offers only the moves its own screens allow', (status, rows) => {
     renderMenu({ service: { ...STOP, status } });
     expect(rowNames()).toEqual(rows);
@@ -186,7 +187,7 @@ describe('QuickActionMenu Quick links', () => {
     now += MENU_SETTLE_MS;
     tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing is owed.');
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
   });
 
@@ -313,6 +314,43 @@ describe('QuickActionMenu never acts by itself', () => {
     expect(h.onMessage).not.toHaveBeenCalled();
     expect(h.onReschedule).not.toHaveBeenCalled();
     expect(h.onCancel).not.toHaveBeenCalled();
+  });
+
+  // One finger from the Message button; steps are [x, y] offsets, ending at ms after the touch began.
+  function swipe(steps, ms = 1000) {
+    const target = screen.getByRole('button', { name: 'Message' });
+    const send = (type, x, y, at) => {
+      const event = createEvent[type](target, { touches: type === 'touchEnd' ? [] : [{ clientX: 200 + x, clientY: 300 + y }] });
+      Object.defineProperty(event, 'timeStamp', { value: at });
+      fireEvent(target, event);
+      return event.defaultPrevented;
+    };
+    send('touchStart', 0, 0, 0);
+    const held = steps.map(([x, y]) => send('touchMove', x, y, ms));
+    send('touchEnd', 0, 0, ms);
+    return held;
+  }
+
+  it.each([
+    ['a long pull down', [[0, 20], [0, SWIPE_CLOSE_PX]], 1000, 1],
+    ['a quick flick down', [[0, 40]], 60, 1],
+    ['a short slow pull', [[0, 20], [0, SWIPE_CLOSE_PX - 1]], 1000, 0],
+    ['a long pull taken back', [[0, 120], [0, 10]], 1000, 0],
+    ['a sideways swipe', [[60, 20], [60, 200]], 1000, 0],
+    ['a swipe up', [[0, -20], [0, 200]], 1000, 0],
+  ])('%s closes the menu only when it should, and acts on nothing', (_name, steps, ms, closes) => {
+    const h = renderMenu();
+    swipe(steps, ms);
+    expect(h.onClose).toHaveBeenCalledTimes(closes);
+    expect(h.onMessage).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog').style.transform).toBe('');
+  });
+
+  it('a pull that starts while the menu is scrolled down scrolls it instead', () => {
+    const h = renderMenu();
+    screen.getByRole('dialog').scrollTop = 40;
+    expect(swipe([[0, 200]])).toEqual([false]);
+    expect(h.onClose).not.toHaveBeenCalled();
   });
 
   it('Escape closes it', () => {

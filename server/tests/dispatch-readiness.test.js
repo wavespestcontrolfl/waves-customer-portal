@@ -143,13 +143,32 @@ describe('the phone row gets each low product by itself (owner 2026-12-22)', () 
 
   test('out and short come first and red, low says what is left, and enough is left out', () => {
     expect(tiles(jug('Crosscheck', 128), jug('Celsius', 10, { planMix: { amount: 25.25, amountUnit: 'fl_oz' } }), jug('Taurus', 0), jug('Plenty', 900))).toEqual([
-      ['Celsius', 'hold', '10 fl oz left, needs 25.25'], ['Taurus', 'hold', 'Out of stock'], ['Crosscheck', 'low', '128 fl oz left'],
+      ['Celsius', 'hold', '10 fl oz left, needs 25.25'], ['Taurus', 'hold', 'Out of stock'], ['Crosscheck', 'low', 'Low stock, 128 fl oz left'],
     ]);
+  });
+
+  test('the bar is what is left against what is needed, else against four times the low mark', () => {
+    const shares = (...lines) => dispatchReadiness({ ...base, lines }).stock.map((tile) => tile.share);
+    expect(shares(jug('Taurus', 0))).toEqual([0]);
+    expect(shares(jug('Celsius', 10, { planMix: { amount: 40, amountUnit: 'fl_oz' } }))).toEqual([0.25]);
+    expect(shares(jug('Crosscheck', 128))).toEqual([0.25]);
+    expect(shares(jug('Busy', 200, { outlook: { unit: 'fl_oz', onHand: 200, onOrder: 0, need: 400, lowAt: 64 } }))).toEqual([0.5]);
+    expect(shares(jug('Blindside', 64, { selected: false }))).toEqual([0.125]);
   });
 
   test('an "if needed" product is never red, and one the visit also plans is said once', () => {
     expect(tiles(jug('Blindside', 0, { selected: false }))).toEqual([['Blindside', 'low', 'If needed: out of stock']]);
-    expect(tiles(jug('Snapshot', 20), jug('Snapshot', 20, { hosted: true, addOnKey: 'area_addon_bed', selected: false }))).toEqual([['Snapshot', 'low', '20 fl oz left']]);
+    expect(tiles(jug('Snapshot', 20), jug('Snapshot', 20, { hosted: true, addOnKey: 'area_addon_bed', selected: false }))).toEqual([['Snapshot', 'low', 'Low stock, 20 fl oz left']]);
     expect(tiles(jug('Snapshot', 0), jug('Snapshot', 0, { hosted: true, addOnKey: 'area_addon_bed' }))).toEqual([['Snapshot', 'hold', 'Out of stock']]);
   });
+});
+
+test('the Truck page lists each product once, with both applications added up in stock units', () => {
+  const addOn = (planMix) => ({ ...line, hosted: true, addOnKey: 'bed', planMix });
+  const products = (lines) => dispatchReadiness({ ...base, lines }).products;
+  expect(products([line])).toEqual([{ productId: 'product', name: 'Synthetic liquid', need: 2, unit: 'gal' }]);
+  expect(products([line, addOn({ amount: 64, amountUnit: 'fl_oz' })])).toEqual([expect.objectContaining({ need: 2.5 })]);
+  expect(products([line, line])).toEqual([expect.objectContaining({ need: 2 })]);
+  expect(products([line, addOn(null)])).toEqual([expect.objectContaining({ need: null })]);
+  expect(products([{ ...line, selected: false }])).toEqual([]);
 });

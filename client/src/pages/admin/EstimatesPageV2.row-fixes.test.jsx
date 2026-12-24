@@ -53,10 +53,10 @@ let archivedRows;
 let requests;
 let failArchive;
 
-function renderPage(width) {
+function renderPage(width, query = "") {
   window.innerWidth = width;
   return render(
-    <MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}>
+    <MemoryRouter initialEntries={[`/admin/pipeline?tab=estimates${query}`]}>
       <EstimatesPageV2 />
     </MemoryRouter>,
   );
@@ -113,18 +113,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("(mobile) Follow up shows on waiting quotes under Awaiting Response and Follow Up Now, not only under All", async () => {
+it("(mobile) Follow up shows on waiting quotes under Awaiting, opened or not, not only under All", async () => {
   listRows = [
     quote("aw-1", "Waiting Customer"),
     quote("fu-1", "Opened Customer", { status: "viewed", viewedAt: ago(DAY) }),
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  fireEvent.click(screen.getByText("Awaiting Response (1)"));
-  await waitFor(() => expect(rowOf(container, "fu-1")).toBeNull());
+  fireEvent.click(screen.getByText("Awaiting (2)"));
+  await rowShown(container, "aw-1");
   expect(within(rowOf(container, "aw-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Follow Up Now (1)"));
-  await rowShown(container, "fu-1");
   expect(within(rowOf(container, "fu-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
 });
 
@@ -137,7 +135,7 @@ it.each([
   listRows = [quote("live-1", "Live Customer")];
   const { container } = renderPage(width);
   await rowShown(container, "live-1");
-  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy estimate link" }));
+  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/estimate/token-live-1`));
   expect(await screen.findByText("Estimate link copied.")).toBeInTheDocument();
 });
@@ -161,7 +159,7 @@ it.each([
     expect(row.queryByRole("button", { name: / estimate to / })).not.toBeInTheDocument();
     expect(row.queryByRole("button", { name: /^(Send|Resend|Retry sending)$/ })).not.toBeInTheDocument();
     const menu = await openMenu(container, id);
-    expect(within(menu).queryByRole("button", { name: "Copy estimate link" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("button", { name: /^(Send|Resend|Retry sending) estimate$/ })).not.toBeInTheDocument();
     expect(Boolean(within(menu).queryByRole("button", { name: "Delete draft" }))).toBe(deletable);
     fireEvent.click(within(menu).getByRole("button", { name: "Close actions menu" }));
@@ -177,13 +175,13 @@ it("(mobile) the chips count only the rows on screen: Archived until its rows lo
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  expect(screen.getByText("Awaiting Response (1)")).toBeInTheDocument();
+  expect(screen.getByText("Awaiting (1)")).toBeInTheDocument();
   expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Archived", { exact: true }));
   await rowShown(container, "arch-1");
   expect(screen.getByText("Archived (2)")).toBeInTheDocument();
-  expect(screen.getByText("Awaiting Response", { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText(/^Awaiting Response \(/)).not.toBeInTheDocument();
+  expect(screen.getByText("Awaiting", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/^Awaiting \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "All" }));
   await rowShown(container, "aw-1");
   expect(screen.getByText("All (1)")).toBeInTheDocument();
@@ -276,7 +274,7 @@ it.each([
   const desktopRow = within(rowOf(desktop.container, "par-1"));
   const canSchedule = desktopRow.queryByRole("button", { name: "Schedule" }) !== null;
   const wanted = menuLabels(await openMenu(desktop.container, "par-1"));
-  expect(wanted).toContain("Commercial proposal");
+  expect(wanted).toContain(extra.status === "accepted" ? "View accepted estimate" : "Commercial proposal");
   cleanup();
 
   const phone = renderPage(390);
@@ -284,7 +282,7 @@ it.each([
   const offered = menuLabels(await openMenu(phone.container, "par-1"));
   expect(offered).toEqual(expect.arrayContaining(wanted));
   expect(offered.includes("Schedule")).toBe(canSchedule);
-  expect(offered).toContain("Flag as urgent");
+  expect(offered.includes("Flag as urgent")).toBe(extra.status !== "accepted");
 });
 
 it("(mobile) Flag as urgent saves and shows the Urgent badge; a refused save says why and shows none", async () => {
@@ -316,7 +314,51 @@ it("(mobile) Mark lost opens the lost-reason dialog and changes nothing by itsel
   listRows = [quote("lost-1", "Lost Customer")];
   const { container } = renderPage(390);
   await rowShown(container, "lost-1");
-  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Mark lost" }));
+  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Lost" }));
   expect(await screen.findByRole("dialog", { name: /lost/i })).toHaveTextContent("Lost Customer");
   expect(requests).toEqual([]);
+});
+
+it.each([
+  ["desktop", 1440, "Follow Up"],
+  ["mobile", 390, "Follow up"],
+])("(%s) Follow up leaves once staff followed up, and returns when the customer opens the quote again", async (_label, width, name) => {
+  const opened = { status: "viewed", viewedAt: ago(DAY), lastViewedAt: ago(DAY) };
+  listRows = [
+    quote("texted", "Texted Customer", { ...opened, lastStaffFollowUpAt: ago(DAY / 2) }),
+    quote("called", "Called Customer", { lastCalledAt: ago(DAY) }),
+    quote("nudged", "Nudged Customer", { ...opened, lastFollowUpAt: ago(DAY / 2) }),
+    quote("reopened", "Reopened Customer", { ...opened, lastViewedAt: ago(DAY / 4), lastStaffFollowUpAt: ago(DAY / 2) }),
+  ];
+  const { container } = renderPage(width);
+  await rowShown(container, "texted");
+  const shows = (id) => Boolean(within(rowOf(container, id)).queryByRole("button", { name }));
+  expect(["texted", "called", "nudged", "reopened"].map(shows)).toEqual([false, false, true, true]);
+  // The quotes are still waiting for an answer.
+  expect(screen.getByText("Awaiting (4)")).toBeInTheDocument();
+});
+
+it.each([
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) an accepted quote leaves All once its own visit is booked, stays under Won, and search still finds it", async (_label, width) => {
+  listRows = [
+    quote("booked", "Booked Customer", { status: "accepted", acceptedAt: ago(DAY), visitBooked: true }),
+    quote("unbooked", "Unbooked Customer", { status: "accepted", acceptedAt: ago(DAY), visitBooked: false, needsScheduling: true }),
+  ];
+  const { container } = renderPage(width);
+  await rowShown(container, "unbooked");
+  expect(rowOf(container, "booked")).toBeNull();
+  fireEvent.click(screen.getByText("Won (2)"));
+  await rowShown(container, "booked");
+  fireEvent.click(screen.getByText("All (1)"));
+  await waitFor(() => expect(rowOf(container, "booked")).toBeNull());
+  fireEvent.change(screen.getAllByRole("searchbox")[0], { target: { value: "Booked Customer" } });
+  await rowShown(container, "booked");
+});
+
+it("(desktop) a link to a booked quote opens it under Won", async () => {
+  listRows = [quote("booked", "Booked Customer", { status: "accepted", acceptedAt: ago(DAY), visitBooked: true })];
+  const { container } = renderPage(1440, "&estimateId=booked");
+  await rowShown(container, "booked");
 });

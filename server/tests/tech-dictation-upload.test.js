@@ -129,7 +129,7 @@ describe('tech dictation upload', () => {
       expect(buffer.toString()).toBe('opus-bytes');
       expect(opts.mimeType).toBe('audio/webm');
       expect(opts.filename).toBe('clip.webm');
-      expect(opts.model).toBe('gpt-4o-transcribe');
+      expect(opts.model).toBe('gpt-transcribe');
       expect(opts.prompt).toMatch(/field notes/);
     });
   });

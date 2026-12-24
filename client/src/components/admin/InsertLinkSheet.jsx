@@ -179,11 +179,14 @@ function PickRow({ link, busyKey, onText }) {
 function SheetScreen({ onBack, disabled = false, children }) {
   return (
     <SheetBody>
-      <Button variant="ghost" disabled={disabled} onClick={onBack} className="mb-4">Back to Quick Links</Button>
+      <Button variant="ghost" disabled={disabled} onClick={onBack} className="mb-4">Back</Button>
       {children}
     </SheetBody>
   );
 }
+
+// The rows that open a form to send a customer a guide or email; `noForms` leaves them out.
+const formRows = (noForms) => (noForms ? [] : [...EMAIL_AGAIN_LINKS, ...PREP_GUIDE_LINKS]);
 
 // The sheet's own list, with no screen over it.
 const LIST = {};
@@ -201,7 +204,7 @@ export default function InsertLinkSheet({
   emergency,
   groupCaptions = {},
   recipientSearch = "",
-  prepChannel = "both",
+  prepChannel = "both", noForms,
   layer = 120,
 }) {
   const [query, setQuery] = useState("");
@@ -230,8 +233,8 @@ export default function InsertLinkSheet({
   }, [open, prepGuide, screen]);
 
   const groups = useMemo(
-    () => buildLinkGroups([...(links || []), ...EMAIL_AGAIN_LINKS, ...PREP_GUIDE_LINKS], query, activeCategory),
-    [links, query, activeCategory],
+    () => buildLinkGroups([...(links || []), ...formRows(noForms)], query, activeCategory),
+    [links, query, activeCategory, noForms],
   );
   const hasQuery = Boolean(query.trim());
   const Row = onCode ? ActionRow : PickRow;
@@ -239,7 +242,7 @@ export default function InsertLinkSheet({
   // Full width: the customer looks at the code, so it covers the inbox behind it.
   const showCode = (link) => setScreen({
     className: "!max-w-none",
-    content: <LinkCode name={codeTitle(link)} getUrl={() => link.url || onCode(link)} />,
+    content: <LinkCode name={codeTitle(link)} getUrl={() => link.url || onCode(link)} branded={link.key === "review_request"} />,
   });
   const showEmergency = () => setScreen({
     className: "!max-w-3xl",

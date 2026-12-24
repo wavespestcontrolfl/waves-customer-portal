@@ -36,13 +36,13 @@ describe('ReviewTextCompose', () => {
     expect(await screen.findByText(/number ending 0142/)).toBeInTheDocument();
     expect(screen.getAllByRole('textbox')).toHaveLength(1); // greeting, question and link cannot be edited
     fireEvent.change(screen.getByRole('textbox', { name: 'Your sentence' }), { target: { value: 'Thanks for today.' } });
-    const button = screen.getByRole('button', { name: 'Send text' });
+    const button = screen.getByRole('button', { name: 'Send' });
     fireEvent.click(button);
     fireEvent.click(button);
     expect(await screen.findByText('Review link sent')).toBeInTheDocument();
     expect(sends()).toHaveLength(1);
     expect(JSON.parse(sends()[0][1].body)).toEqual({ visitId: VISIT, middle: 'Thanks for today.', numberKey: 'key-1', lastAskedAt: null });
-    expect(screen.queryByRole('button', { name: 'Send text' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
   });
 
   it('says why it cannot send, offers the code and has no send button', async () => {
@@ -50,7 +50,7 @@ describe('ReviewTextCompose', () => {
     const onShowCode = vi.fn();
     render(<ReviewTextCompose visitId={VISIT} onShowCode={onShowCode} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('turned off review texts');
-    expect(screen.queryByRole('button', { name: 'Send text' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show the code' }));
     expect(onShowCode).toHaveBeenCalled();
   });
@@ -58,10 +58,10 @@ describe('ReviewTextCompose', () => {
   it('a wording refusal can be corrected and sent again', async () => {
     answers.send = refuse(422, 'Do not include dollar amounts.');
     render(<ReviewTextCompose visitId={VISIT} onShowCode={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Send text' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('dollar amounts');
     answers.send = { sent: true };
-    fireEvent.click(screen.getByRole('button', { name: 'Send text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Review link sent')).toBeInTheDocument();
   });
 
@@ -73,9 +73,9 @@ describe('ReviewTextCompose', () => {
   ])('after %s the same screen cannot send again', async (_label, answer, words) => {
     answers.send = answer;
     render(<ReviewTextCompose visitId={VISIT} onShowCode={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Send text' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(words);
-    expect(screen.queryByRole('button', { name: 'Send text' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
     expect(screen.queryByText('Review link sent')).not.toBeInTheDocument();
   });
 
@@ -85,7 +85,7 @@ describe('ReviewTextCompose', () => {
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Your sentence' })).toHaveValue('Glad we got those ants.'));
     const [, options] = mockFetch.mock.calls.find(([path]) => path === '/tech/review-text/ai-options');
     expect(JSON.parse(options.body)).toEqual({ visitId: VISIT, cue: 'Thanks for having us out.' });
-    fireEvent.click(screen.getByRole('button', { name: 'Try another' })); // no second model call
+    fireEvent.click(screen.getByRole('button', { name: 'Another' })); // no second model call
     expect(screen.getByRole('textbox', { name: 'Your sentence' })).toHaveValue('Hope the ants are gone.');
     expect(mockFetch.mock.calls.filter(([path]) => path.endsWith('/ai-options'))).toHaveLength(1);
     expect(screen.queryByText(/Follow-ups/)).not.toBeInTheDocument(); // one text, no reminder
@@ -135,7 +135,7 @@ describe('in the Show a code drawer', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'mor' } });
     fireEvent.click(await screen.findByRole('button', { name: /Morgan P\./ }));
     expect(await screen.findByRole('dialog', { name: 'Text review link' })).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Send text' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('searchbox')).toBeInTheDocument();
   }, 10000);

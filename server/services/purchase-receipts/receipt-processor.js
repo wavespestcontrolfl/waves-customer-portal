@@ -87,7 +87,7 @@ const { gateEnvValue } = require('../../config/feature-gates');
 const { matchTitleToProduct, matchTitleInCatalog } = require('./product-matcher');
 const { parsePackSize } = require('../product-costing');
 const { convertInventoryQuantity } = require('../inventory-units');
-const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { adjustStock } = require('../inventory-operations');
 const { closeRequestCoveredByLine } = require('./siteone-request-close');
 const { settleOrderListLine } = require('./order-list-close');
@@ -476,8 +476,8 @@ async function performLoggedMovement(trx, { vendor, claim, classified, orderNumb
     productId: classified.productId, product, email, orderNumber, movementId: result.movement.id,
   }));
   // Otherwise read-only: the bell mentions a live request a person decides on.
-  const liveRequest = settled ? null : await trx('product_restock_requests')
-    .where({ product_id: classified.productId }).whereIn('status', LIVE_RESTOCK_STATUSES).first('id');
+  const liveRequest = settled ? null : await exceptDrafts(trx('product_restock_requests')
+    .where({ product_id: classified.productId }).whereIn('status', LIVE_RESTOCK_STATUSES)).first('id');
   return {
     status: 'logged', product, receivedQty, receivedUnit, movement: result.movement, hasOpenRestockRequest: Boolean(liveRequest),
     ...(closedRequestId ? { closedRestockRequestId: closedRequestId } : {}),

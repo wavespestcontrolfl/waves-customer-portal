@@ -72,7 +72,7 @@ it("goes from any view to any other, naming it in the address, and drops the row
   expect(address()).toBe("#tab=events");
   fireEvent.click(row("Messages section").getByRole("button", { name: "Templates" }));
   expect(await screen.findByRole("button", { name: "Open Late bill" })).toBeInTheDocument();
-  fireEvent.click(row("Messages section").getByRole("button", { name: "SMS" }));
+  fireEvent.click(row("Messages section").getByRole("button", { name: "Texts" }));
   await waitFor(() => expect(screen.queryByRole("navigation", { name: "Template views" })).toBeNull());
   expect(address()).toBe("#tab=sms");
 });
@@ -83,7 +83,7 @@ describe("unsaved text templates", () => {
   const answer = (name) => act(async () => { fireEvent.click(question().getByRole("button", { name })); });
   const type = async (value) => fireEvent.change(await screen.findByRole("textbox", { name: "Late bill text" }), { target: { value } });
 
-  it.each([["Template views", "Email"], ["Template views", "Automations"], ["Messages section", "SMS"]])("asks before %s > %s drops the text, and keeps it on Cancel", async (nav, name) => {
+  it.each([["Template views", "Email"], ["Template views", "Automations"], ["Messages section", "Texts"]])("asks before %s > %s drops the text, and keeps it on Cancel", async (nav, name) => {
     open("#tab=templates&key=bill_late");
     await type("Edited");
     pick(nav, name);

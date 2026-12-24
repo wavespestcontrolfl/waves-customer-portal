@@ -157,7 +157,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
           <div />
         </StagedSheetBody>,
       );
-      fireEvent.click(screen.getByRole('button', { name: 'Back to edit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
       await waitFor(() => expect(onUndoCancelled).toHaveBeenCalledTimes(1));
 
       render(
@@ -255,7 +255,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       ['the schedule says completed first', 'completed', 'committed', true],
       ['the schedule says completed while the last steps run', 'completed', 'committing', true],
       ['completed some other way', 'completed', 'cancelled', false],
-    ])('a held visit that went out is offered for its review code: %s', async (_label, status, stage, offered) => {
+    ])('a held visit that went out is the sent visit: %s', async (_label, status, stage, offered) => {
       window.sessionStorage.setItem('waves_tech_bg_holds_v1:tech-1', JSON.stringify({
         'svc-1': { serviceId: 'svc-1', serviceName: 'Termite Foam', stageId: 'stg-9', idempotencyKey: 'key-9', sendAfter: new Date(Date.now() - 5000).toISOString(), status: 'pending', error: '' },
       }));
@@ -269,8 +269,6 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       await waitFor(() => expect(request).toHaveBeenCalled());
       await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); });
       expect(bridge.sentVisit?.customerName ?? null).toBe(offered ? 'Pat Rivera' : null);
-      act(() => bridge.clearSentVisit());
-      expect(bridge.sentVisit).toBeNull();
     });
 
     it('background Undo persists server submittedBody into IndexedDB BEFORE cancelling (cross-device safe) and aborts cancel if storage write fails', async () => {

@@ -7,6 +7,13 @@
 // schedule row, or a sheet's service carrying the same billing keys
 // (lib/completion-billing-facts.js).
 
+import { stationSheetProgram } from "./station-checks";
+
+/** A bait station visit closed as an inspection only: the server never mints its
+ * invoice, whatever its price, tier or flag (server/services/closeout-waivers.js). */
+export const isUnbilledStationInspection = (service, visitOutcome) => visitOutcome === "inspection_only"
+  && stationSheetProgram(service?.completionProfile?.findingsType) != null;
+
 /** A re-service or callback visit. */
 export function isCallbackVisit(service) {
   const svcTypeLower = (service.serviceType || "").toLowerCase();
@@ -88,8 +95,7 @@ function invoiceAmountOf({ service, hasVisitPrice, visitPrice, isCallback, sibli
 // for its real remaining balance).
 function prepaidCovers({ service, usingUnpricedPrediction, predictionKind, invoiceAmount }) {
   if (usingUnpricedPrediction) return predictionKind === 'prepaid';
-  if (service.prepaidCovered === true) return true;
-  const rawPrepaid = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const rawPrepaid = service.prepaidAmount;
   const prepaid = Number(rawPrepaid);
   return rawPrepaid != null && prepaid > 0 && prepaid >= invoiceAmount;
 }
@@ -126,10 +132,10 @@ const isTypedOneTimeBilling = ({ service, hasVisitPrice, isCallback, visitOutcom
 );
 
 // Stage 8: something makes the visit bill.
-const hasBillingSignal = ({ service, sibling, typedOneTimeBilling }) => sibling.collect
-  || !!service.createInvoiceOnComplete
-  || !!service.waveguardTier
-  || typedOneTimeBilling;
+// (An unbilled station inspection mints nothing; an invoice already on the visit stands.)
+const hasBillingSignal = ({ service, sibling, typedOneTimeBilling, visitOutcome }) => sibling.collect
+  || ((!!service.checkoutInvoiceId || !isUnbilledStationInspection(service, visitOutcome))
+    && (!!service.createInvoiceOnComplete || !!service.waveguardTier || typedOneTimeBilling));
 
 /**
  * `visitPrice`: the price the completion bills (the reviewed pricing's amount while
@@ -159,7 +165,7 @@ export function completionInvoicePrediction({
   const typedOneTimeBilling = isTypedOneTimeBilling({ service, hasVisitPrice, isCallback, visitOutcome });
   const willInvoice = !oneTimeRecapOnly
     && !reportOnly
-    && hasBillingSignal({ service, sibling, typedOneTimeBilling })
+    && hasBillingSignal({ service, sibling, typedOneTimeBilling, visitOutcome })
     && invoiceAmount > 0;
   // The server's shouldBundleReview: an UNPAID invoice after completion —
   // one minted now (willInvoice) or one already sent from dispatch and still

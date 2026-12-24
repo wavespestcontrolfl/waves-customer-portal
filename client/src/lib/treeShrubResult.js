@@ -6,8 +6,8 @@
 export const TREE_SHRUB_PROGRAM_LABELS = {
   standard: "6x applications/yr",
   enhanced: "9x applications/yr",
+  four_x: "4x applications/yr",
 };
-export const TREE_SHRUB_PROGRAM_OPTIONS = Object.entries(TREE_SHRUB_PROGRAM_LABELS).map(([value, label]) => ({ value, label }));
 
 function countOf(n, noun) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;

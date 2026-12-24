@@ -1143,7 +1143,7 @@ const NotificationService = {
     if (!role || role === 'admin') return rows;
     // A non-admin reads a technician's copy of a row whose trigger names techOmit keys (call content, owner
     // 2026-11-04 D1 A). Lazy require, as in scopeAdminFeedToRole.
-    return rows.map(require('./notification-triggers').technicianRowCopy);
+    return require('./notification-triggers').technicianRowCopies(rows, db);
   },
 
   // The current content version of one admin row (see NOTIFICATION_VERSION_SQL),

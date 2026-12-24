@@ -276,7 +276,7 @@ describe('Checkout service price entry', () => {
     expectOnlyCheckout();
     expect(charge()).toHaveTextContent('$160.50');
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher.mock.calls[0][0]).toContain('/admin/services?');
+    expect(fetcher.mock.calls[0][0]).toMatch(/\/admin\/schedule\/[^/]+\/checkout-services$/);
   });
 
   it('keeps the fixed line when staff cancel or escape from a price', async () => {
@@ -771,7 +771,7 @@ describe('MobileCheckoutSheet priced-visit sibling review', () => {
     expect(screen.getByRole('button', { name: 'Charge $115.00' })).toBeEnabled();
   });
 
-  it('disables Charge on a non-today visit for a technician while preserving checkoutPrepaidCredit math on today list rows', () => {
+  it('disables Charge on a non-today visit for a technician and takes a prepayment off the charge today', () => {
     render(
       <MobileCheckoutSheet
         isAdmin={false}
@@ -790,7 +790,7 @@ describe('MobileCheckoutSheet priced-visit sibling review', () => {
           ...BASE_SERVICE,
           scheduledDate: todayEt,
           estimatedPrice: 160,
-          checkoutPrepaidCredit: 60,
+          prepaidAmount: 60,
           billingLane: { siblingCoverage: { state: 'none' } },
         }}
         onClose={() => {}}

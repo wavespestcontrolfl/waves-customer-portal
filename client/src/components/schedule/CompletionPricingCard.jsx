@@ -63,10 +63,6 @@ function RecordedServicePrice({ line }) {
 }
 
 export default function CompletionPricingCard({ service, adminFetch, onReviewChange, disabled = false, allowDiscounts = true, reloadKey = 0 }) {
-  // Owner 2026-11-04: a technician login sees no visit prices, so the server answers a technician
-  // with the review's witness only (`pricesHidden`). `review` is the answer every role gets: the
-  // completion request carries its witness. `data` is what may be shown: nothing for a technician.
-  const [review, setReview] = useState(null);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -79,15 +75,14 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
 
   useEffect(() => {
     let cancelled = false;
-    setReview(null); setData(null); setApply(false); setLoading(true); setError(""); setSourceOpen(false);
+    setData(null); setApply(false); setLoading(true); setError(""); setSourceOpen(false);
     onReviewChange(null);
     adminFetch(`/admin/schedule/${service.id}/estimate-source?completion=1`)
       .then((result) => {
         if (cancelled) return;
         const next = result?.completionPricing || null;
-        const shown = next?.pricesHidden ? null : next;
         // The discount tick starts on only for a card that is on screen, where it can be unticked.
-        setReview(next); setData(shown); setApply(shown?.canApply === true);
+        setData(next); setApply(next?.canApply === true);
         if (!next) onReviewChange({ serviceId: service.id, ready: true });
       })
       .catch(() => { if (!cancelled) setError("Couldn’t load this service’s estimate and discounts."); })
@@ -96,18 +91,18 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
   }, [service.id, adminFetch, onReviewChange, retry, reloadKey]);
 
   useEffect(() => {
-    if (!review || String(review.serviceId) !== String(service.id)) return;
-    onReviewChange({ serviceId: service.id, ready: true, review: { witness: review.witness, applyDiscounts: apply },
-      apply, amount: apply ? review.proposedAmount : review.currentAmount });
-  }, [review, apply, service.id, onReviewChange]);
+    if (!data || String(data.serviceId) !== String(service.id)) return;
+    onReviewChange({ serviceId: service.id, ready: true, review: { witness: data.witness, applyDiscounts: apply },
+      apply, amount: apply ? data.proposedAmount : data.currentAmount });
+  }, [data, apply, service.id, onReviewChange]);
 
 
   // Loading and a failed load stay on screen for every role: "Retry pricing" is how a locked finish button clears.
-  if (!loading && !error && !data) return null; // Gate off, or a technician's loaded review.
+  if (!loading && !error && !data) return null; // Gate off.
   return <section aria-label="Estimate and pricing for this service" style={{ fontFamily: "Roboto, Arial, sans-serif", fontSize: 14, lineHeight: 1.45, color: ink, background: "var(--cp-card, #fff)", border: `1px solid ${border}`, borderRadius: 12, overflow: "hidden", marginBottom: 20 }}>
     <div style={{ ...rowStyle, padding: "14px 16px" }}><span style={{ fontWeight: 500, fontSize: 16 }}>Estimate & pricing</span></div>
     {loading && <div role="status" style={{ padding: "0 16px 14px", color: muted }}>Loading this service’s price…</div>}
-    {error && <div role="status" style={{ padding: "0 16px 14px" }}>{error}<br /><button type="button" style={buttonStyle} onClick={() => setRetry((n) => n + 1)} disabled={disabled}>Retry pricing</button></div>}
+    {error && <div role="status" style={{ padding: "0 16px 14px" }}>{error}<br /><button type="button" style={buttonStyle} onClick={() => setRetry((n) => n + 1)} disabled={disabled}>Retry</button></div>}
     {data && <>
       {data.estimate && <div style={{ ...rowStyle, padding: "0 16px 12px" }}><div>Accepted estimate · {data.estimate.reference || "Linked estimate"}<div style={{ color: muted, marginTop: 3 }}>Service matches shown below</div></div>
         <button ref={sourceButtonRef} type="button" style={buttonStyle} onClick={() => setSourceOpen(true)}>View estimate</button>

@@ -541,7 +541,7 @@ describe('P1-2 & P2: visit-hold alert cleanup, release guards, job-status holdFe
     });
   });
 
-  test('GET /:id/estimate-source strips dollar amounts/token for techs while keeping VisitBrief payerBilled & billingTerm posture', async () => {
+  test('GET /:id/estimate-source gives a technician the same prices as the office, without the estimate token', async () => {
     await jest.isolateModulesAsync(async () => {
       let currentRole = 'technician';
       const fakeDb = jest.fn((table) => {
@@ -608,28 +608,15 @@ describe('P1-2 & P2: visit-hold alert cleanup, release guards, job-status holdFe
       const server = app.listen(0);
       const base = `http://127.0.0.1:${server.address().port}/api/admin/schedule`;
       try {
-        const techRes = await fetch(`${base}/svc-own/estimate-source`);
-        expect(techRes.status).toBe(200);
-        const techBody = await techRes.json();
-        expect(techBody.estimateToken).toBeUndefined();
-        expect(techBody.quotedTotal).toBeUndefined();
-        expect(techBody.monthlyTotal).toBeUndefined();
-        expect(techBody.annualTotal).toBeUndefined();
-        expect(techBody.onetimeTotal).toBeUndefined();
-        expect(techBody.deposit).toEqual({ payerBilled: true, required: true });
-        expect(techBody.payment).toEqual({
-          billingTerm: 'prepay_annual',
-          annualPrepay: { coversThisVisit: false, refunded: false },
-        });
-
+        const techBody = await (await fetch(`${base}/svc-own/estimate-source`)).json();
         currentRole = 'admin';
-        const adminRes = await fetch(`${base}/svc-own/estimate-source`);
-        expect(adminRes.status).toBe(200);
-        const adminBody = await adminRes.json();
-        expect(adminBody.estimateToken).toBe('secret-tok');
+        const { estimateToken, ...adminBody } = await (await fetch(`${base}/svc-own/estimate-source`)).json();
+        expect(estimateToken).toBe('secret-tok');
         expect(adminBody.quotedTotal).toBe(169);
         expect(adminBody.deposit).toMatchObject({ payerBilled: true, paid: 100, policyAmount: 100 });
         expect(adminBody.payment.annualPrepay.amount).toBe(588);
+        // Same prices for both roles (owner 2026-12-23); the link to the customer's own estimate page stays with the office.
+        expect(techBody).toEqual(adminBody);
       } finally {
         await new Promise((r) => server.close(r));
       }

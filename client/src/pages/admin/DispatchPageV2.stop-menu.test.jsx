@@ -109,7 +109,7 @@ async function pickReview() {
   const menu = await openMenu();
   fireEvent.click(within(menu).getByRole('button', { name: 'Text Review request' }));
 }
-const sendText = () => fireEvent.click(screen.getByRole('button', { name: 'Send text' }));
+const sendText = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
 // Every request the page made that could change a visit or reach the customer.
 function writes() {

@@ -45,7 +45,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect((await screen.findByRole("alert")).textContent).toContain("Status unavailable");
     expect(screen.queryByText(/GATE_ACCOUNTING_GL=true/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/GATE_ACCOUNTING_GL=true/)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(global.fetch).toHaveBeenCalledTimes(2);
@@ -65,7 +65,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     window.history.pushState({}, "", "/admin/accounting?tab=coa");
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect((await screen.findByRole("alert")).textContent).toContain("Summary unavailable");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Balanced, no months locked")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("button", { name: "Accounts", current: "page" })).toBeTruthy();

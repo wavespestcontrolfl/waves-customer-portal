@@ -76,8 +76,8 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
       <p role="status" className="tech-visit-muted">{progress}</p>
       <p className="tech-visit-muted">{photo.file.name}</p>
       {!uploading && <div className="tech-visit-actions">
-        {!handedOff && <Button className="tech-visit-action tech-visit-primary" onClick={onRetry} disabled={discarding}>Retry upload</Button>}
-        {(handedOff || !hasUploadReceipt(photo)) && <Button variant="secondary" className="tech-visit-action" onClick={onDiscard} loading={discarding}>{handedOff ? 'Dismiss saved notice' : deviceSaveState === 'saved' ? 'Discard saved photo' : 'Discard selected photo'}</Button>}
+        {!handedOff && <Button className="tech-visit-action tech-visit-primary" onClick={onRetry} disabled={discarding}>Retry</Button>}
+        {(handedOff || !hasUploadReceipt(photo)) && <Button variant="secondary" className="tech-visit-action" onClick={onDiscard} loading={discarding}>{handedOff ? 'Dismiss' : 'Discard'}</Button>}
       </div>}
     </div>
     {handedOff && <p role="status" className="tech-visit-muted">The photo remains attached to this visit. The office owns the remaining report updates. Dismiss removes only this saved notice from this device.</p>}
@@ -148,7 +148,7 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
 function GlassesPhotoButton({ glasses, disabled }) {
   if (!glasses.connected && !glasses.capturing) return null;
   return <>
-    <Button className="tech-visit-action tech-visit-primary tech-visit-wide mt-2.5" onClick={glasses.take} loading={glasses.cameraBusy} disabled={disabled}><Glasses size={18} aria-hidden="true" /> Take with glasses</Button>
+    <Button className="tech-visit-action tech-visit-primary tech-visit-wide mt-2.5" aria-label="Take with glasses" onClick={glasses.take} loading={glasses.cameraBusy} disabled={disabled}><Glasses size={18} aria-hidden="true" /> Glasses</Button>
     {glasses.capturing && <p role="status" className="tech-visit-muted">Starting the glasses camera…</p>}
   </>;
 }
@@ -195,7 +195,7 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
   if (loadError) return <>
     {title('')}
     <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>
-    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry photos</Button>
+    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry</Button>
   </>;
   return <>
     {title(` (${photos.length})`)}
@@ -207,9 +207,11 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
             <p className="tech-visit-photo-label">{photo.photo_type}{photo.staged ? ' · staged' : ''}</p>
             {photo.caption && <p className="tech-visit-photo-label">{photo.caption}</p>}
           </a>
-          {/* Existing marking gate and eligible photo types stay authoritative. */}
-          {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark spots</Button>}
-          {photo.staged && <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete ${photo.photo_type} photo`} onClick={() => { onError(''); remove(photo); }}>Delete</Button>}
+          <div className="flex flex-wrap gap-2">
+            {/* Existing marking gate and eligible photo types stay authoritative. */}
+            {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" aria-label="Mark spots" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark</Button>}
+            {photo.staged && <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete ${photo.photo_type} photo`} onClick={() => { onError(''); remove(photo); }}>Delete</Button>}
+          </div>
         </article>)}
       </div>
     )}
@@ -405,7 +407,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
               <Input className="tech-visit-control" value={caption} onChange={(event) => setCaption(event.target.value)}
                 placeholder="e.g., Front yard before treatment" disabled={locked} />
             </Field>
-            <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={anyUploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add Photos ({photos.length}/{MAX_SERVICE_PHOTOS})</Button>
+            <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={anyUploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add ({photos.length}/{MAX_SERVICE_PHOTOS})</Button>
             <input ref={fileInputRef} type="file" accept="image/*" multiple={!completedVisit} onChange={handleFileSelected} disabled={locked || !visitReadReady} className="tech-visit-file-input" aria-label="Choose service photo" />
             <GlassesPhotoButton glasses={glasses} disabled={glassesBlocked} />
           </div>

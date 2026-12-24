@@ -131,18 +131,21 @@ const TECH_PAYMENT_FIELDS = [
 ];
 
 // The customer's own payments for the Billing tab, newest first. A payer's payments stay with the office.
-function techPaymentHistory(customerId) {
-  return db('payments')
+async function techPaymentHistory(customerId, isPayerLinked) {
+  const rows = await db('payments')
     .where({ 'payments.customer_id': customerId })
     .whereNull('payments.payer_id')
     .leftJoin('payment_methods', 'payments.payment_method_id', 'payment_methods.id')
     .select(
       ...TECH_PAYMENT_FIELDS.map((field) => `payments.${field}`),
+      'payments.metadata', 'payments.stripe_payment_intent_id', 'payments.stripe_charge_id',
       db.raw('COALESCE(payments.card_brand, payment_methods.card_brand) as card_brand'),
       db.raw('COALESCE(payments.card_last_four, payment_methods.last_four) as last_four'),
     )
     .orderBy('payments.payment_date', 'desc')
-    .limit(20);
+    .limit(200);
+  return rows.filter((row) => !isPayerLinked(row)).slice(0, 20)
+    .map(({ metadata: _meta, stripe_payment_intent_id: _intent, stripe_charge_id: _charge, ...payment }) => payment);
 }
 
 // The payment a refund is for: this customer's own. A payer's payment is not a technician's to refund.

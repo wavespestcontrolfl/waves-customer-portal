@@ -58,34 +58,23 @@ describe('what a technician sees of the money', () => {
     serviceAddons: [{ id: 'a1', serviceName: 'Wasp Treatment', estimatedPrice: 40 }], ...over,
   }} {...props} />); return { container: document.body }; };
 
-  it('no price on a visit on another day, and still the add-on', () => {
-    const { container } = show();
-    expect(screen.getByText('Wasp Treatment')).toBeInTheDocument();
-    expect(container.textContent).not.toMatch(/\$\d/);
+  const amounts = (container) => container.textContent.match(/\$[\d.]+\d/g);
+
+  it('the same prices as the office, on any day', () => {
+    const technician = amounts(show().container);
+    cleanup();
+    expect(technician).toEqual(amounts(show({}, { adminActions: true }).container));
+    expect(technician).toEqual(expect.arrayContaining(['$75.00', '$40.00', '$115.00']));
   });
 
-  it('no prepaid amount', () => {
-    const { container } = show({ prepaidAmount: 115, prepaidMethod: 'card' });
-    expect(container).toHaveTextContent('Prepaid via card — no charge needed');
-    expect(container.textContent).not.toMatch(/\$\d/);
+  it('what is prepaid', () => {
+    expect(show({ prepaidAmount: 115, prepaidMethod: 'card' }).container).toHaveTextContent('Prepaid $115.00 via card — no charge needed');
   });
 
-  it('only the total on the day there is something to collect', () => {
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-    const { container } = show({ scheduledDate: today });
-    expect(container.textContent.match(/\$[\d.]+/g)).toEqual(['$115.00']);
-  });
-
-  it('the balance due on an invoice, not its lines', () => {
+  it('the lines of an invoice', () => {
     const { container } = show(ATTACHED_INVOICE_FIELDS);
     expect(container).toHaveTextContent('$214.00');
-    expect(container).not.toHaveTextContent('one-time setup fee');
-  });
-
-  it('the office keeps every price', () => {
-    const { container } = show({}, { adminActions: true });
-    expect(container).toHaveTextContent('$40.00');
-    expect(container).toHaveTextContent('$75.00');
+    expect(container).toHaveTextContent('one-time setup fee');
   });
 });
 

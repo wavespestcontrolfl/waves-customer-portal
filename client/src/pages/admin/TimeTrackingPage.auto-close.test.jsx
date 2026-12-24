@@ -187,7 +187,7 @@ describe("bulk approval selection", () => {
     render(<ApprovalsTab showToast={() => {}} />);
     const row = (await screen.findByRole("button", { name: "Last week" })).parentElement;
     expect(row).toHaveClass("u-scroll-strip");
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Last week", "This week", "Export CSV"]);
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Last week", "This week", "Export"]);
   });
 
   it("downloads the shown week's payroll CSV, and says why when it fails", async () => {
@@ -207,7 +207,7 @@ describe("bulk approval selection", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
 
     render(<ApprovalsTab showToast={showToast} />);
-    const button = await screen.findByRole("button", { name: "Export CSV" });
+    const button = await screen.findByRole("button", { name: "Export" });
     fireEvent.click(button);
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved).toEqual([`payroll_week_${exports[0]}.csv`]);

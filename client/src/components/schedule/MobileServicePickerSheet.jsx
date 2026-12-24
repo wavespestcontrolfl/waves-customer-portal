@@ -40,7 +40,7 @@ function formatPrice(s) {
 }
 
 export default function MobileServicePickerSheet({
-  desktopVisible = false, customerId = null, onClose, onSelect }) {
+  desktopVisible = false, visitId, onClose, onSelect }) {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -51,11 +51,9 @@ export default function MobileServicePickerSheet({
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
-    // Sellable rows only: a retired-for-sale row (quarterly T&S) is offered
+    // The visit's own list: a retired-for-sale row (quarterly T&S) is offered
     // just to the customer already on that plan, as the desktop pickers do.
-    const params = new URLSearchParams({ is_active: 'true', sellable: 'true', limit: '500' });
-    if (customerId) params.set('sellable_customer_id', String(customerId));
-    adminFetch(`/admin/services?${params}`)
+    adminFetch(`/admin/schedule/${visitId}/checkout-services`)
       .then((d) => {
         if (cancelled) return;
         setServices(d.services || []);
@@ -67,7 +65,7 @@ export default function MobileServicePickerSheet({
         setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [customerId, reloadNonce]);
+  }, [visitId, reloadNonce]);
 
   const cleanedQuery = cleanSearchInput(query);
   const list = cleanedQuery

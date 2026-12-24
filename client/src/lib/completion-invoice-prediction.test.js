@@ -30,6 +30,10 @@ const NAMED = [
   ['a typed one-time profile bills a priced visit with no other signal', { estimatedPrice: 90, completionProfile: { billingType: 'One_Time' } }, {}, { willInvoice: true, reviewAwaitsPayment: true }],
   ['a typed one-time profile with an included follow-up does not', { estimatedPrice: 90, completionProfile: { billingType: 'one_time' }, followupIncluded: true }, {}, { willInvoice: false, reviewAwaitsPayment: false }],
   ['a typed one-time inspection-only outcome does not', { estimatedPrice: 90, completionProfile: { billingType: 'one_time' } }, { visitOutcome: 'inspection_only' }, { willInvoice: false, reviewAwaitsPayment: false }],
+  ['a bait station visit bills when completed', { estimatedPrice: 90, createInvoiceOnComplete: true, waveguardTier: 'Gold', completionProfile: { findingsType: 'termite_bait_station' } }, {}, { willInvoice: true, reviewAwaitsPayment: true }],
+  ['a bait station visit closed as an inspection only does not, whatever its flag or tier', { estimatedPrice: 90, createInvoiceOnComplete: true, waveguardTier: 'Gold', completionProfile: { findingsType: 'termite_bait_station' } }, { visitOutcome: 'inspection_only' }, { willInvoice: false, reviewAwaitsPayment: false }],
+  ['an invoice already on that visit still stands', { estimatedPrice: 90, createInvoiceOnComplete: true, checkoutInvoiceId: 'inv', completionProfile: { findingsType: 'rodent_bait_station' } }, { visitOutcome: 'inspection_only' }, { willInvoice: true, reviewAwaitsPayment: true }],
+  ['a trap check closed as an inspection only keeps its billing', { estimatedPrice: 90, createInvoiceOnComplete: true, completionProfile: { findingsType: 'rodent_trapping' } }, { visitOutcome: 'inspection_only' }, { willInvoice: true, reviewAwaitsPayment: true }],
   ['a typed one-time declined outcome does not', { estimatedPrice: 90, completionProfile: { billingType: 'one_time' } }, { visitOutcome: 'customer_declined' }, { willInvoice: false, reviewAwaitsPayment: false }],
   ['a priced re-service still invoices when the row bills', { serviceType: 'Pest Re-service', estimatedPrice: 90, createInvoiceOnComplete: true }, {}, { willInvoice: true, reviewAwaitsPayment: true }],
   ['an unpriced re-service is free', { serviceType: 'Pest Re-service', createInvoiceOnComplete: true, billingLane: { prediction: { kind: 'invoice', amount: 50 } } }, {}, { willInvoice: false, reviewAwaitsPayment: false }],
@@ -55,14 +59,14 @@ describe('completionInvoicePrediction, branch by branch', () => {
     expect(isCallbackVisit({ serviceType: 'Pest' })).toBeFalsy();
   });
 
-  test('technician sanitized row using checkoutPrepaidCredit preserves fully prepaid prediction', () => {
-    const sanitizedTechRow = {
+  test('a fully prepaid visit is not invoiced, from the row or from the facts a sheet gets', () => {
+    const prepaidRow = {
       estimatedPrice: 120,
       createInvoiceOnComplete: true,
-      checkoutPrepaidCredit: 120,
+      prepaidAmount: 120,
     };
-    expect(predict(sanitizedTechRow)).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
-    expect(predict(completionBillingFacts(sanitizedTechRow))).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
+    expect(predict(prepaidRow)).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
+    expect(predict(completionBillingFacts(prepaidRow))).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
   });
 });
 

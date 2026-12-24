@@ -130,8 +130,8 @@ describe('Saved work on the customer record never reads as failed', () => {
     const state = installFetch({ routes: { 'POST /charge-now': () => { state.refreshFails = true; return response({ payment: { status: 'paid', amount: '55.00' } }); } } });
     await openRecord('billing');
     const before = state.reads().length;
-    fireEvent.click(await screen.findByRole('button', { name: /Charge now/ }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Charge( |$)/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Charge now?' })).getByRole('button', { name: /^Charge \$55\.00/ }));
     expect(await screen.findByText('Payment $55.00 completed')).toBeInTheDocument();
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
     expect(state.reads().length).toBe(before + 1);
@@ -160,7 +160,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     const state = installFetch();
     await openRecord('contacts');
     fireEvent.change(screen.getByLabelText('Billing contact name'), { target: { value: 'Sample Landlord' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save recipients' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Add the billing recipient email. A name alone is not saved.')).toBeInTheDocument();
     expect(state.calls.some((call) => call.method === 'PUT')).toBe(false);
   });
@@ -207,7 +207,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     await openRecord('contracts');
     const card = (await screen.findByText('Sample agreement')).closest('article');
     fireEvent.click(within(card).getByRole('button', { name: 'Link' }));
-    fireEvent.click(await within(card).findByRole('button', { name: 'Copy link' }));
+    fireEvent.click(await within(card).findByRole('button', { name: 'Copy' }));
     expect(await within(card).findByText('Could not copy. Select the link above and copy it.')).toBeInTheDocument();
     expect(screen.queryByText(/copied/)).not.toBeInTheDocument();
   });
@@ -239,7 +239,6 @@ describe('Saved work on the customer record never reads as failed', () => {
   it('shows the billing arrangement the server works out, not a guess from the plan name', async () => {
     installFetch({ record: { customer: { billingMode: null, tier: 'One-Time', billingLane: 'per_visit' } } });
     await openRecord('billing');
-    expect(await screen.findByText('Per visit', { selector: 'span' })).toBeInTheDocument();
-    expect(screen.queryByText('Monthly membership', { selector: 'span' })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Per visit (not set)');
   });
 });

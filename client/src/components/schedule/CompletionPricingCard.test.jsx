@@ -43,7 +43,7 @@ it('clears a previous job and ignores a late response', async () => {
 it('keeps pricing failures explicit and allows a read retry', async () => {
   const fetch = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ completionPricing: data });
   render(<CompletionPricingCard service={service} adminFetch={fetch} onReviewChange={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry pricing' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('WaveGuard Gold · 15%')).toBeInTheDocument();
 });
 
@@ -123,41 +123,30 @@ it('remains unready during loading and failure, then becomes ready after retry',
   render(<CompletionPricingCard service={service} adminFetch={fetch} onReviewChange={review} />);
   expect(review).toHaveBeenLastCalledWith(null);
   rejectRead(new Error('offline'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry pricing' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   expect(review).toHaveBeenLastCalledWith(null);
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, review: { witness: data.witness, applyDiscounts: true } })));
 });
 
-// Owner 2026-11-04: a technician login sees no visit prices, so the server answers a technician
-// with the review's witness only. The finish form still needs that review: the witness travels in
-// the completion request, and the form stays locked until the review is ready.
-const technicianAnswer = { serviceId: service.id, witness: data.witness, canApply: false, lines: [], pricesHidden: true };
-it('shows a technician no prices on the finish form, and the price review still reaches the form', async () => {
+// A technician sees the prices (owner 2026-12-23). Applying a discount changes the bill, so it is not offered to them and
+// completion is never asked for it.
+const technicianAnswer = { ...data, canApply: false, estimate: { ...data.estimate, pdfUrl: null } };
+it('shows a technician the price without the discount choice or the estimate link', async () => {
   const review = vi.fn();
   render(<CompletionPricingCard service={service} adminFetch={vi.fn().mockResolvedValue({ completionPricing: technicianAnswer })} onReviewChange={review} />);
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ serviceId: 'job-1', ready: true,
-    review: { witness: data.witness, applyDiscounts: false }, apply: false })));
-  expect(screen.queryByLabelText('Estimate and pricing for this service')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'View estimate' })).not.toBeInTheDocument();
-  expect(document.body.textContent).not.toMatch(/\$|—/);
+    review: { witness: data.witness, applyDiscounts: false }, apply: false, amount: 100 })));
+  expect(document.body).toHaveTextContent('$100.00');
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'View estimate' }));
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
 });
 
 it('lets a technician retry a failed price review, so the finish button never stays locked', async () => {
   const fetch = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ completionPricing: technicianAnswer });
   const review = vi.fn();
   render(<CompletionPricingCard service={service} adminFetch={fetch} onReviewChange={review} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry pricing' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, apply: false })));
-  expect(screen.queryByLabelText('Estimate and pricing for this service')).not.toBeInTheDocument();
-});
-
-// The card ticks "Apply eligible discounts" by itself when the answer allows it. With the prices
-// hidden nobody could untick it, so a hidden card never asks completion to apply a discount.
-it('never asks completion to apply a discount from a card that is not on screen', async () => {
-  const review = vi.fn();
-  render(<CompletionPricingCard service={service} adminFetch={vi.fn().mockResolvedValue({ completionPricing: { ...data, pricesHidden: true } })} onReviewChange={review} />);
-  await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true,
-    review: { witness: data.witness, applyDiscounts: false }, apply: false })));
-  expect(review).not.toHaveBeenCalledWith(expect.objectContaining({ apply: true }));
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Estimate and pricing for this service')).toBeInTheDocument();
 });

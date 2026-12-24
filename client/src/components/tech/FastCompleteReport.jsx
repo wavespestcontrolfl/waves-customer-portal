@@ -134,7 +134,7 @@ export function PhotoStripSection({ photos, locked, onOpen, quiet = false }) {
         </ul>
       )}
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={onOpen} disabled={locked}>
-        {count ? 'Add or view photos' : 'Add photos'}
+        Photos
       </Button>
     </section>
   );
@@ -229,7 +229,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
         <div className="tech-note-photo-confirm">
           <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
           <div className="tech-note-photo-confirm-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Read the photos again</Button>
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Retry</Button>
           </div>
         </div>
       )}
@@ -238,7 +238,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
           <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
           <div className="tech-note-photo-confirm-actions">
             <Button type="button" variant="secondary" className="tech-visit-action" onClick={onConfirmRemove}>
-              Remove photo
+              Remove
             </Button>
             <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeep}>Keep</Button>
           </div>
@@ -553,7 +553,7 @@ function TraceOffer({ trace, locked, onTrace, optional, outlineReuse }) {
       />
       <p className="tech-visit-muted">Drag along where you sprayed on the satellite photo of the home. The line shows on the customer’s report.</p>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
-        {trace.zone ? 'Trace again' : 'Trace where we sprayed'}
+        {trace.zone ? 'Retrace' : 'Trace'}
       </Button>
     </>
   );
@@ -929,7 +929,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
       ))}
       {!showDetail && hidden > 0 && (
         <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => setShowDetail(true)}>
-          {`More detail (${hidden})`}
+          {`More (${hidden})`}
         </Button>
       )}
       {typedScoreIsTechs(schema) && (
@@ -990,7 +990,7 @@ export function ReportCard({
         <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Write again to try the writer.</p>
       )}
       {stale && (
-        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this report was written. Write it again so it matches{edited ? "; that replaces your edits" : ""}.</p>
+        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this report was written. Tap Rewrite so it matches{edited ? "; that replaces your edits" : ""}.</p>
       )}
       {editing ? (
         <Field label="Edit the report" className="tech-visit-field">
@@ -1039,7 +1039,7 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
       </div>
       {fixed && <p className="tech-visit-muted">{fixedNoteLine(draft.noteReason)}</p>}
       {stale && (
-        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this was written. Write it again so it matches.</p>
+        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this was written. Tap Rewrite so it matches.</p>
       )}
       <p className="tech-report-part-text">{draft.text}</p>
       {extra && <p className="tech-visit-muted">{extra}</p>}
@@ -1111,8 +1111,6 @@ const money = (value) => `$${Number(value).toFixed(2)}`;
 // gets it there, so a sent message never says "text", and the report email
 // goes out on its own, so a message that did not go never says nothing went.
 const SMS_RESULT = {
-  sent: () => 'The report went to the customer.',
-  sending: () => 'The report is on its way to the customer.',
   deferred: () => 'The report is queued and goes out in the customer’s messaging hours.',
   no_phone: () => 'No phone on file, so no text or app message went out. The report is in the customer’s portal.',
   skipped_recap_sms_already_sent: () => 'A message already went to the customer for this visit.',
@@ -1120,20 +1118,22 @@ const SMS_RESULT = {
   blocked: (reason) => `No text or app message went out: ${reason || 'the customer’s message settings held it'}.`,
   failed: (reason) => `The text or app message did not go out${reason ? ` (${reason})` : ''}. The office can resend it.`,
 };
+// Nothing to tell the technician: it went out, or none was asked for.
+const SMS_FINE = new Set(['sent', 'sending', 'not_requested']);
 function smsLine(result) {
   const status = result?.completionSmsStatus;
-  if (!status || status === 'not_requested') return null;
+  if (!status || SMS_FINE.has(status)) return null;
   const reason = String(result.completionSmsError || '').trim();
   return SMS_RESULT[status]?.(reason) || `No text or app message went to the customer${reason ? `: ${reason}` : ''}.`;
 }
 
 // An invoice settled by the annual prepay keeps its total (status
 // 'prepaid'), so it is settled, never shown as due or collected.
-const SETTLED_BILL = { paid: 'Bill: paid.', prepaid: 'Bill: covered by the annual prepay.', processing: 'Bill: payment processing.' };
+const SETTLED_BILL = new Set(['paid', 'prepaid', 'processing']);
 
 function billLine(result) {
   if (!result?.invoiceId) return null;
-  if (SETTLED_BILL[result.invoiceStatus]) return SETTLED_BILL[result.invoiceStatus];
+  if (SETTLED_BILL.has(result.invoiceStatus)) return null;
   // invoiceTotal is the amount still due, so a paid bill names no amount.
   const due = Number(result.invoiceTotal);
   if (!(result.invoiceTotal != null && Number.isFinite(due) && due > 0)) return null;
@@ -1162,7 +1162,7 @@ function usePromisesStillOpen({ base, request, ids }) {
   return open;
 }
 
-// After Complete & send: what the server says went out, what it billed, and
+// After Send and finish: a report that did not go out, a bill still due, and
 // which promises are off the customer's open list. Off the list is not proof
 // the completion closed one (the office may have moved it to another
 // customer), so it never says "closed".
@@ -1170,15 +1170,17 @@ export function SentSummary({ result, doneMarks = [], base, request, followupBoo
   const open = usePromisesStillOpen({ base, request, ids: doneMarks.map((mark) => String(mark.id)) });
   if (!result) return null;
   const lines = [smsLine(result), billLine(result)].filter(Boolean);
+  const booking = followupBooking && result.followupSuggestion?.required && result.followupSuggestion.suggestedDate;
+  if (!lines.length && !booking && !(open && doneMarks.length)) return null;
   return (
-    <div data-testid="fast-complete-sent">
+    <div>
       {lines.map((line) => <p key={line} className="tech-visit-muted">{line}</p>)}
       {open && doneMarks.map((mark) => (
         <p key={mark.id} className="tech-visit-muted">
           {open.has(String(mark.id)) ? `Still open: ${mark.description}. The office will settle it.` : `Off the customer’s open list: ${mark.description}`}
         </p>
       ))}
-      {followupBooking && <FollowupBooking suggestion={result.followupSuggestion} base={base} request={request} />}
+      {booking && <FollowupBooking suggestion={result.followupSuggestion} base={base} request={request} />}
     </div>
   );
 }
@@ -1251,7 +1253,7 @@ export function collectibleBill(result) {
   const amount = Number(result?.invoiceTotal || 0);
   const linkWent = INVOICE_TEXT_TYPES.has(result?.completionSmsType) && result?.completionSmsStatus === 'sent';
   const owed = result?.invoiceId && amount > 0
-    && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL[result?.invoiceStatus];
+    && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL.has(result?.invoiceStatus);
   return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 

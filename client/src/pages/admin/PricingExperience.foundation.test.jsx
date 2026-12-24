@@ -49,7 +49,7 @@ const renderPricing = (search) => render(<MemoryRouter initialEntries={[`/admin/
 describe("Pricing admin new UI foundation", () => {
   it("renders the margin calculator on shared primitives and preserves margin payloads", async () => {
     const view = renderPricing("?section=margins");
-    expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Service margins" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pricing", level: 1 })).toBeInTheDocument();
     expect(view.container.querySelector('[data-ui-density="comfortable"]')).toBeInTheDocument();
 
@@ -61,9 +61,25 @@ describe("Pricing admin new UI foundation", () => {
     });
   });
 
+  it("shows each margin with its price and cost, warns only when it is low, and names no price that is missing", async () => {
+    const answer = fetch.getMockImplementation();
+    const service = { estimatedCost: 300, annual: 540, afterDiscount: 459.5, materialCostSource: "inventory_cost_per_unit", materialPerVisit: 2.5 };
+    fetch.mockImplementation(async (url, options) => String(url).endsWith("/margin-check") ? response({ waveguardTier: "gold", services: [
+      { ...service, service: "pest_control", margin: 0.45 }, { ...service, service: "lawn_care", margin: 0.35 },
+      { ...service, service: "tree_shrub", margin: 0.349, materialCostSource: "fallback" }, { service: "mosquito", annual: null, afterDiscount: null, estimatedCost: null, margin: null },
+    ] }) : answer(url, options));
+    renderPricing("?section=margins");
+    const rows = [...(await screen.findByRole("group", { name: "Service margins" })).querySelectorAll("button")];
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Pest$459.50 a year · $300 cost45.0%", "Lawn$459.50 a year · $300 cost35.0%Low", "Trees & shrubs$459.50 a year · $300 cost, estimated34.9%Too low", "Mosquito",
+    ]);
+    fireEvent.click(rows[2]);
+    for (const text of ["$540", "$2.50", "An estimate"]) expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   it("shows the 0 that a cleared size box sends, so a blank box never calculates unseen", async () => {
     renderPricing("?section=margins");
-    await screen.findByRole("table", { name: "Service margins" });
+    await screen.findByRole("group", { name: "Service margins" });
     fireEvent.change(screen.getByLabelText("Lawn sq ft"), { target: { value: "" } });
     expect(screen.getByLabelText("Lawn sq ft")).toHaveValue(0);
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
@@ -87,7 +103,7 @@ describe("Pricing admin new UI foundation", () => {
 
   const tap = (name) => fireEvent.click(screen.getByRole("button", { name }));
   const marginRequests = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"));
-  const marginTable = () => screen.findByRole("table", { name: "Service margins" });
+  const marginTable = () => screen.findByRole("group", { name: "Service margins" });
   const settingReady = () => waitFor(() => expect(screen.getAllByTitle("Click to edit")[0]).toBeEnabled());
   function typePrice(value) {
     fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
@@ -183,7 +199,7 @@ describe("Pricing admin new UI foundation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
     fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: '{ "value": 44' } });
     fireEvent.click(screen.getByRole("button", { name: "Margins" }));
-    expect(await screen.findByRole("table", { name: "Service margins" })).toBeVisible();
+    expect(await screen.findByRole("group", { name: "Service margins" })).toBeVisible();
     expect(screen.getByLabelText("Setting as text")).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Prices" }));
     expect(screen.getByLabelText("Setting as text")).toBeVisible();

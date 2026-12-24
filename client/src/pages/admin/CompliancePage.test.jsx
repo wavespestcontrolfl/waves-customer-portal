@@ -485,7 +485,7 @@ describe('CompliancePage dashboard failure states', () => {
     expect(alert).toHaveTextContent(/Couldn't load totals and warnings: HTTP 500/);
     expect(screen.queryByText('Loading totals and warnings…')).not.toBeInTheDocument();
     const before = fetchMock.mock.calls.filter(([u]) => String(u).includes('/dashboard')).length;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => {
       const after = fetchMock.mock.calls.filter(([u]) => String(u).includes('/dashboard')).length;
       expect(after).toBe(before + 1);
@@ -613,7 +613,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     expect(screen.queryByText('No active nitrogen blackout')).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: HTTP 503/);
     nitrogenFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('No active nitrogen blackout')).toBeInTheDocument();
   });
 
@@ -698,7 +698,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     expect(screen.queryByRole('heading', { name: 'Synthetic Customer' })).not.toBeInTheDocument();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
     limitsFail = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('heading', { name: 'Synthetic Customer' })).toBeInTheDocument();
     expect(urls.filter((url) => url.endsWith('/product-limits?customer_id=cust-2'))).toHaveLength(2);
   });

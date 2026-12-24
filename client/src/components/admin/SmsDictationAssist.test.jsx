@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import React, { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import SmsDictationAssist, { replaceSuggestionWord, SmsMicButton, SmsTalkBarOverlay, useSmsComposerDictation } from './SmsDictationAssist';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import SmsDictationAssist, { replaceSuggestionWord, SmsMicButton, SmsTalkBarOverlay, SmsTalkComposer, useSmsComposerDictation } from './SmsDictationAssist';
 import useSmsDraft from '../../hooks/useSmsDraft';
 
 let lastTranscriptCallback = null;
@@ -73,7 +74,6 @@ function ComposerHarness() {
         onChange={(e) => { setMsgBody(e.target.value); dict.clearTransient(); }}
       />
       <button type="button" onClick={dict.dictation.toggle}>Mic</button>
-      <button type="button" onClick={dict.insertParagraphBreak}>Paragraph</button>
       <SmsTalkBarOverlay dict={dict} hasDraft={Boolean(msgBody.trim())} />
       <SmsDictationAssist dict={dict} />
     </div>
@@ -81,24 +81,6 @@ function ComposerHarness() {
 }
 
 describe('useSmsComposerDictation & SmsDictationAssist', () => {
-  test('insertParagraphBreak restores caret immediately after inserted blank line', async () => {
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      cb(0);
-      return 1;
-    });
-    render(<ComposerHarness />);
-    const textarea = screen.getByLabelText('SMS body');
-    const setSelectionRange = vi.spyOn(textarea, 'setSelectionRange');
-    textarea.focus();
-    textarea.setSelectionRange(5, 5);
-    setSelectionRange.mockClear();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Paragraph' }));
-
-    await waitFor(() => expect(textarea.value).toBe('Hello\n\n world'));
-    expect(setSelectionRange).toHaveBeenCalledWith(7, 7);
-  });
-
   test('renders talk bar docked over a non-empty draft without mutating msgBody, and Esc cancels recording', () => {
     const abandon = vi.fn();
     mockDictationState = {
@@ -172,7 +154,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     expect(textarea).toHaveValue('Hello world um see you tomorrow at 7 AM');
   });
 
-  test('clears Undo and Tidy after a programmatic edit (paragraph break or suggestion) so Tidy cannot fire on stale state', async () => {
+  test('clears Undo and Tidy after a programmatic edit (a suggestion) so Tidy cannot fire on stale state', async () => {
     mockDictationState = { ...mockDictationState, tidyAvailable: true };
 
     render(<ComposerHarness />);
@@ -190,12 +172,6 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     await waitFor(() => expect(screen.queryByTestId('dictation-tidy-btn')).toBeNull());
     expect(screen.queryByRole('button', { name: 'Undo dictation' })).toBeNull();
     expect(textarea).toHaveValue('Hello world Hi Thomas, see you at 7 AM');
-
-    // A paragraph break after dictation also invalidates Undo/Tidy.
-    lastTranscriptCallback('all set');
-    await waitFor(() => expect(screen.getByTestId('dictation-tidy-btn')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Paragraph' }));
-    await waitFor(() => expect(screen.queryByTestId('dictation-tidy-btn')).toBeNull());
   });
 
   test('unmounting while Tidy is in flight aborts the request and never writes to an external draft store', async () => {
@@ -407,7 +383,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     };
     render(<ComposerHarness />);
     expect(screen.getByTestId('dictation-retry-bar')).toHaveTextContent('Not transcribed — The words did not come back.');
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retryFailedClip).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(discardFailedClip).toHaveBeenCalledTimes(1);
@@ -529,5 +505,62 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
       fireEvent.click(btn);
     }
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe('SmsTalkComposer', () => {
+  const idle = { hearing: false, dictation: { listening: false } };
+  function Box({ initial = '' }) {
+    const [text, setText] = useState(initial);
+    return (
+      <div role="dialog" aria-label="Customer record">
+        <SmsTalkComposer dict={idle} hasDraft={Boolean(text)} dictationSupported extra={<button type="button">Links</button>}>
+          {(inUse) => <textarea aria-label="Text" placeholder={inUse ? 'Type' : undefined} value={text} onChange={(e) => setText(e.target.value)} />}
+        </SmsTalkComposer>
+        <button type="button">Outside</button>
+      </div>
+    );
+  }
+  const press = (el) => { fireEvent.pointerDown(el); fireEvent.pointerUp(el); act(() => vi.advanceTimersByTime(300)); };
+  const buttonsShown = () => Boolean(screen.queryByRole('button', { name: 'Links' }) && screen.queryByRole('button', { name: 'Start voice dictation' }));
+
+  test('shows its words and buttons once tapped, and goes quiet after a press outside it', () => {
+    vi.useFakeTimers();
+    try {
+      render(<Box />);
+      expect(buttonsShown()).toBe(false);
+      expect(screen.getByLabelText('Text')).not.toHaveAttribute('placeholder');
+      fireEvent.focus(screen.getByLabelText('Text'));
+      expect(buttonsShown()).toBe(true);
+      expect(screen.getByLabelText('Text')).toHaveAttribute('placeholder', 'Type');
+      press(screen.getByRole('button', { name: 'Links' }));
+      expect(buttonsShown()).toBe(true);
+      press(screen.getByRole('button', { name: 'Outside' }));
+      expect(buttonsShown()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test('keeps its buttons while it holds words, and while a dialog opened from it is used', () => {
+    vi.useFakeTimers();
+    const sheet = document.body.appendChild(document.createElement('div'));
+    sheet.setAttribute('role', 'dialog');
+    try {
+      const { unmount } = render(<Box />);
+      fireEvent.focus(screen.getByLabelText('Text'));
+      press(sheet);
+      expect(buttonsShown()).toBe(true);
+      unmount();
+      render(<Box initial="On my way" />);
+      press(screen.getByRole('button', { name: 'Outside' }));
+      expect(buttonsShown()).toBe(true);
+    } finally { sheet.remove(); vi.useRealTimers(); }
+  });
+
+  test('a press on a button keeps the caret in the box; a press in a window opened from a button can take it', () => {
+    const extra = <><button type="button">Links</button>{createPortal(<input aria-label="Photo note" />, document.body)}</>;
+    render(<SmsTalkComposer dict={idle} hasDraft extra={extra}>{() => <textarea aria-label="Text" />}</SmsTalkComposer>);
+    // fireEvent returns false when the press was prevented.
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Links' }))).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByLabelText('Photo note'))).toBe(true);
   });
 });

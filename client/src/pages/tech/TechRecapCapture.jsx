@@ -495,7 +495,7 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
                 {failedUpload.file.name} · {ROLE_LABELS.get(failedUpload.role)}
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 9 }}>
-                {failedUpload.retryable && <button type="button" onClick={() => upload(failedUpload)} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 4, border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>Retry upload</button>}
+                {failedUpload.retryable && <button type="button" onClick={() => upload(failedUpload)} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 4, border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>Retry</button>}
                 <button type="button" disabled={failedUpload.discardPending} onClick={discardFailedUpload} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 4, border: `1px solid ${C.border}`, background: 'none', color: C.text, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>{discardButtonLabel(failedUpload)}</button>
               </div>
             </>
@@ -520,7 +520,7 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
                 <button type="button" key={c.role} onClick={() => tag(c.role)} style={chip}><span style={{ width: 9, height: 9, borderRadius: '50%', background: C.teal, flexShrink: 0 }} />{c.label}</button>
               ))}
             </div>
-            {!showMore && <button type="button" onClick={() => setShowMore(true)} style={{ marginTop: 9, width: '100%', padding: 10, borderRadius: 4, background: 'none', border: `1px solid ${C.border}`, color: C.muted, fontSize: 14, cursor: 'pointer' }}>More actions…</button>}
+            {!showMore && <button type="button" onClick={() => setShowMore(true)} style={{ marginTop: 9, width: '100%', padding: 10, borderRadius: 4, background: 'none', border: `1px solid ${C.border}`, color: C.muted, fontSize: 14, cursor: 'pointer' }}>More</button>}
           </div>
         </div>
       )}

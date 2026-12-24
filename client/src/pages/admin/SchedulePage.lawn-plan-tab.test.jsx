@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 //
-// Plan and Protocol merge: a lawn visit's Protocol panel gets a Plan tab right after the Job tab, and the
-// "Use" ticks on the primary lawn plan's "if needed" products reach the job card, the Tank search and the
-// plan as one list. While a tick is re-read the Job tab shows no amount from the old selection.
+// A stop's one screen: a lawn visit reads its plan's warnings and nitrogen onto it, and the "Use" ticks on the primary
+// lawn plan's "if needed" products reach the job card, the Tank search and the plan as one list. While a tick is re-read
+// the screen shows no amount from the old selection. Without a job card the older tabs, Plan among them, still show.
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -27,6 +27,11 @@ let jobCardEmpty = false;
 let protocolOn = false;
 let governedOn = false;
 let holdCard = null;
+let planDown = false;
+let planExtra = {};
+let dosed = false;
+const openTank = () => fireEvent.click(screen.getByRole("button", { name: "Tank" }));
+const closeTank = () => fireEvent.click(within(screen.getByRole("dialog", { name: "Tank" })).getByRole("button", { name: "Close" }));
 const idsOf = (url) => (new URL(url, "http://x").searchParams.get("selectedConditionalProductIds") || "").split(",").filter(Boolean);
 
 // The server's resolved selection for a read: the ids asked for, less any it refuses; a bermuda step is all or none.
@@ -67,6 +72,10 @@ const cardFor = (url) => {
       { id: "tree", name: "Fixture tree add-on", role: "conditional", conditional: true, verdict: "ok", planned: null, line: "Tree line",
         ...(governedOn ? { governed: { sold: "Fixture bed treatment", rate: "0.5 oz per 1,000 sq ft", area: "500 sq ft", limit: "2 per year" } } : {}) },
       ...STEP_IDS.map((id) => optionCard(id, `Fixture ${id}`, { bermudaStep: true })),
+      // A product with its own dose turns the cards into one-line rows.
+      ...(dosed ? [optionCard("cert", "Certainty Turf Herbicide", { precautions: "Wear gloves.", labelUrl: "https://example.com/label", onHand: 0,
+        labelFacts: ["Wind up to 10 mph", "EPA 1-2"], yearUse: { text: "1 of 2 used this year", alert: null, details: ["At least 28 days between treatments"] },
+        lawnDose: { dry: false, sqft: null, waterGal: null, rate: { ratePer1000: 0.028, unit: "oz", galPer1000: 2 }, reason: "Weeds", required: [], notes: [], skip: null } })] : []),
     ],
   };
 };
@@ -77,7 +86,7 @@ function fixture(url) {
   if (path.endsWith("/job-card/products")) return { products: [{ id: "alpha", name: "Fixture alpha", category: "x" }] };
   if (path.endsWith("/job-card/mix")) return { enabled: true, amount: 1.5, unit: "oz", gallons: 110, sprayCheck: { verdict: "ok" }, rotationWarnings: [], tank: { calibrated: true } };
   if (path.includes("/protocols/job-card/")) return jobCardOff ? { enabled: false } : cardFor(url);
-  if (path.includes("/treatment-plans/")) return { plan: planFor(url) };
+  if (path.includes("/treatment-plans/")) { const plan = planFor(url); return { plan: { ...plan, ...planExtra, propertyGate: { ...plan.propertyGate, ...planExtra.propertyGate } } }; }
   if (path.endsWith("/home-note")) return { note: null, editable: true, customerId: service.customerId };
   if (path.endsWith("/turf-profile")) return { profile: { track_key: "A_St_Aug_Sun", lawn_sqft: 10000 } };
   if (path.endsWith("/photos/relevant")) return { photos: [] };
@@ -101,12 +110,16 @@ beforeEach(() => {
   protocolOn = false;
   governedOn = false;
   holdCard = null;
+  planDown = false;
+  planExtra = {};
+  dosed = false;
   vi.stubGlobal("fetch", vi.fn((url) => {
     const u = String(url);
     // A held read of the visit's job card, with or without ticks (a Refresh re-reads it with none).
     if (holdCard && u.includes(`/protocols/job-card/${service.id}`)) return holdCard.promise.then(() => reply(fixture(u)));
     // A safety-data outage: the visit's job card read answers 503.
     if (jobCardDown && u.includes(`/protocols/job-card/${service.id}`)) return reply({ error: "Safety data unavailable" }, 503);
+    if (planDown && u.includes("/treatment-plans/")) return reply({ error: "Plan unavailable" }, 503);
     if (jobCardEmpty && u.includes(`/protocols/job-card/${service.id}`)) return reply({});
     // A held read of the job card or the plan with ticks: the panel waits on it, as on a slow network.
     if (hold && /\/(protocols\/job-card|treatment-plans)\/[^/?]+\?/.test(u)) return hold.promise.then(() => reply(fixture(u)));
@@ -119,77 +132,114 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const deferred = () => { let release; const promise = new Promise((done) => { release = done; }); return { promise, release }; };
 const mount = async (props = {}, svc = service) => {
   await act(async () => { render(<MemoryRouter><ProtocolPanel service={svc} onClose={() => {}} {...props} /></MemoryRouter>); });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Job" })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Tank" })).toBeInTheDocument());
 };
 
-describe("ProtocolPanel Plan tab", () => {
-  it("puts the Plan tab right after Job on a lawn visit and reads the plan only when it first opens; a pest visit has neither", async () => {
+describe("a lawn stop's one screen", () => {
+  const warn = (code, message) => ({ code, severity: "warning", message });
+
+  it("has no tabs, is named for the customer, and reads the plan with the card; a pest stop reads no plan", async () => {
+    protocolOn = true;
+    planExtra = { propertyGate: { annualN: { used: 1.254, limit: 4 } } };
     await mount();
-    const labels = screen.getAllByRole("button").map((b) => b.textContent).filter((t) => ["Job", "Plan", "Protocol", "Overview"].includes(t));
-    expect(labels.slice(0, 2)).toEqual(["Job", "Plan"]);
-    await screen.findByLabelText("Use Fixture optional");
-    expect(asked("/treatment-plans/")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
-    expect(await screen.findByText("Fixture track")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Fixture account" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Service sections" })).toBeNull();
+    expect(screen.getByLabelText("Use Fixture optional")).toBeInTheDocument();
+    expect(await screen.findByText("September visit")).toBeInTheDocument();
+    expect(await screen.findByText("1.25 of 4 lb per 1,000")).toBeInTheDocument();
     expect(asked("/treatment-plans/")).toHaveLength(1);
     cleanup();
     await mount({}, { ...service, id: "visit-pest", serviceType: "Pest Control" });
-    expect(screen.queryByRole("button", { name: "Plan" })).toBeNull();
     expect(asked("/treatment-plans/").every((u) => !u.includes("visit-pest"))).toBe(true);
+    expect(screen.queryByText("Nitrogen this year")).toBeNull();
   });
 
-  it("opens on the Plan tab when asked and reads the plan then; the tab shows no tick and no amount", async () => {
+  it("opens the same screen from the Plan entry points", async () => {
     await mount({ initialSection: "lawn_plan" });
-    expect(await screen.findByText("Fixture track")).toBeInTheDocument();
-    expect(asked("/treatment-plans/")).toHaveLength(1);
-    expect(screen.queryByLabelText(/^Use /)).toBeNull();
+    expect(await screen.findByLabelText("Use Fixture optional")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Plan" })).toBeNull();
   });
 
-  it("after a tick the Plan tab does not show the previous selection's plan as current while the new read is out", async () => {
+  it("opens a product from its short name, with its full name, precautions, label and Use tick, and stays open while the tick is read", async () => {
+    dosed = true;
     await mount();
-    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
-    expect(await screen.findByText("Fixture track")).toBeInTheDocument();
-    expect(screen.queryByText("Blackout after the tick.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Job" }));
-    hold = deferred();
-    fireEvent.click(await screen.findByLabelText("Use Fixture optional"));
-    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
-    expect(await screen.findByText("Loading plan…")).toBeInTheDocument();
-    expect(screen.queryByText("Fixture track")).toBeNull();
-    await act(async () => { hold.release(); });
-    expect(await screen.findByText("Blackout after the tick.")).toBeInTheDocument();
-    expect(screen.getByText("Fixture track")).toBeInTheDocument();
+    const name = await screen.findByRole("button", { name: "Certainty" });
+    expect(name.closest("[data-line]")).toHaveTextContent("Out");
+    expect(screen.queryByText("Wear gloves.")).toBeNull();
+    fireEvent.click(name);
+    const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));
+    expect(sheet.getByText("Wear gloves.")).toBeInTheDocument();
+    for (const text of ["1 of 2 used this year", "At least 28 days between treatments", "Label: Wind up to 10 mph · EPA 1-2"]) expect(sheet.getByText(text)).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Label" })).toBeInTheDocument();
+    fireEvent.click(sheet.getByLabelText("Use Certainty Turf Herbicide"));
+    await waitFor(() => expect(lastCardIds()).toEqual(["cert"]));
+    await waitFor(() => expect(sheet.getByLabelText("Use Certainty Turf Herbicide")).not.toBeDisabled());
+    expect(sheet.getByLabelText("Use Certainty Turf Herbicide")).toBeChecked();
+    fireEvent.click(sheet.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Certainty Turf Herbicide" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Service Protocol" })).toBeInTheDocument();
   });
 
-  it("the blocked-plan box on the Job tab opens the Plan tab", async () => {
+  it("says each block and plan warning once, any code it does not know included, and leaves out stock and office records", async () => {
     blocked = true;
+    planExtra = { propertyGate: { warnings: [
+      warn("lawn_v13_limit_warning", "One application left this year."), warn("a_new_code", "Fixture blackout."), warn("another_new_code", "Something new to check."),
+      warn("inventory_not_tracked", "No count on file."), warn("turf_profile_incomplete", "Turf profile is missing: soil test."),
+    ] } };
     await mount();
-    fireEvent.click(await screen.findByRole("button", { name: "See Plan tab" }));
-    expect(await screen.findByText("Fixture track")).toBeInTheDocument();
+    const box = (await screen.findByText("One application left this year.")).closest("[role=alert]");
+    expect(box).toHaveTextContent("Something new to check.");
+    expect(screen.getAllByText("Fixture blackout.")).toHaveLength(1);
+    expect(screen.queryByText("No count on file.")).toBeNull();
+    expect(screen.queryByText(/soil test/)).toBeNull();
+  });
+
+  it("says when the plan's warnings did not load, and Retry reads them again", async () => {
+    planDown = true;
+    await mount();
+    const failed = (await screen.findByText("The lawn plan's warnings did not load.")).closest("[role=alert]");
+    planDown = false;
+    planExtra = { propertyGate: { warnings: [warn("lawn_v13_limit_warning", "One application left this year.")] } };
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("One application left this year.")).toBeInTheDocument();
+    expect(screen.queryByText("The lawn plan's warnings did not load.")).toBeNull();
+  });
+
+  it("at another address says so, with neither the primary home's warnings nor its nitrogen", async () => {
+    planExtra = { addressNotice: { code: "alternate_address", message: "This visit is at another address." }, propertyGate: { annualN: { used: 1, limit: 4 }, warnings: [warn("x", "Primary home warning.")] } };
+    await mount();
+    expect(await screen.findByText("This visit is at another address.")).toBeInTheDocument();
+    expect(screen.queryByText("Primary home warning.")).toBeNull();
+    expect(screen.queryByText("Nitrogen this year")).toBeNull();
+  });
+
+  it("while a tick is re-read shows none of the old selection's warnings or nitrogen", async () => {
+    planExtra = { propertyGate: { annualN: { used: 1, limit: 4 }, warnings: [warn("x", "Old selection warning.")] } };
+    await mount();
+    expect(await screen.findByText("Old selection warning.")).toBeInTheDocument();
+    hold = deferred();
+    fireEvent.click(screen.getByLabelText("Use Fixture optional"));
+    await waitFor(() => expect(screen.queryByText("Old selection warning.")).toBeNull());
+    expect(screen.queryByText("Nitrogen this year")).toBeNull();
+    await act(async () => { hold.release(); });
+    expect(await screen.findByText("Old selection warning.")).toBeInTheDocument();
   });
 });
 
-describe("the legacy Lawn tab", () => {
+describe("the older tabs, without a job card", () => {
   const openLawnTab = async () => {
     await act(async () => { render(<MemoryRouter><ProtocolPanel service={service} onClose={() => {}} /></MemoryRouter>); });
     fireEvent.click(await screen.findByRole("button", { name: "Lawn" }));
   };
 
-  it("with the Job tab on it shows no mix amounts, only a line naming the Job tab", async () => {
-    await openLawnTab();
-    expect(await screen.findByText("Amounts show on the Job tab.")).toBeInTheDocument();
-    expect(screen.queryByText("Legacy mix product")).toBeNull();
-    expect(screen.queryByText(/7 fl oz|14 fl oz/)).toBeNull();
-  });
-
-  it("with the Job tab off the Lawn tab's mix shows as before", async () => {
+  it("with the job card off the Lawn tab's mix shows as before", async () => {
     jobCardOff = true;
     await openLawnTab();
     expect(await screen.findByText("Legacy mix product")).toBeInTheDocument();
     expect(screen.queryByText("Amounts show on the Job tab.")).toBeNull();
   });
 
-  it("with the Job tab off, a Refresh hides the Lawn tab's mix until the card answers again", async () => {
+  it("with the job card off, a Refresh hides the Lawn tab's mix until the card answers again", async () => {
     jobCardOff = true;
     await openLawnTab();
     expect(await screen.findByText("Legacy mix product")).toBeInTheDocument();
@@ -224,7 +274,7 @@ describe("the legacy Lawn tab", () => {
     expect(screen.queryByText("Amounts show on the Job tab.")).toBeNull();
   });
 
-  it("with the Job tab off the Plan tab names the Lawn tab for mix amounts", async () => {
+  it("with the job card off the Plan tab names the Lawn tab for mix amounts", async () => {
     jobCardOff = true;
     await act(async () => { render(<MemoryRouter><ProtocolPanel service={service} onClose={() => {}} initialSection="lawn_plan" /></MemoryRouter>); });
     expect(await screen.findByText("The Job tab is off. Mix amounts show on the Lawn tab.")).toBeInTheDocument();
@@ -233,7 +283,7 @@ describe("the legacy Lawn tab", () => {
   });
 });
 
-describe("Use ticks on the Job tab", () => {
+describe("Use ticks on the one screen", () => {
   it("only a card the server marks planOption gets a Use box; an add-on's conditional card and a planned base card get none", async () => {
     await mount();
     expect(await screen.findByLabelText("Use Fixture optional")).not.toBeChecked();
@@ -254,36 +304,13 @@ describe("Use ticks on the Job tab", () => {
     expect(await screen.findByText("Fixture blackout.")).toBeInTheDocument();
   });
 
-  it("Refresh on the Plan tab re-reads the job card too; until it lands the Job tab shows no amount from the old read", async () => {
-    await mount();
-    expect(screen.getByText(/2 fl oz/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
-    const refresh = await screen.findByRole("button", { name: /Refresh/ });
-    const cardReads = asked(`/protocols/job-card/${service.id}`).length;
-    const planReads = asked("/treatment-plans/").length;
-    holdCard = deferred();
-    fireEvent.click(refresh);
-    await waitFor(() => expect(asked(`/protocols/job-card/${service.id}`).length).toBe(cardReads + 1));
-    expect(asked("/treatment-plans/").length).toBe(planReads + 1);
-    fireEvent.click(screen.getByRole("button", { name: "Job" }));
-    expect((await screen.findAllByText("Checking the amounts…")).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/\b2 fl oz\b/)).toBeNull();
-    await act(async () => { holdCard.release(); });
-    await waitFor(() => expect(screen.queryByText("Checking the amounts…")).toBeNull());
-    expect(screen.getByText(/2 fl oz/)).toBeInTheDocument();
-  });
-
-  it("while a tick is re-read the Protocol tab shows nothing from the old card", async () => {
+  it("while a tick is re-read the protocol shows nothing from the old card", async () => {
     protocolOn = true;
     await mount();
-    fireEvent.click(screen.getByRole("button", { name: "Protocol", exact: true }));
     expect(await screen.findByText("September visit")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Job" }));
     hold = deferred();
     fireEvent.click(await screen.findByLabelText("Use Fixture optional"));
     await screen.findAllByText("Checking the amounts…");
-    fireEvent.click(screen.getByRole("button", { name: "Protocol", exact: true }));
-    expect(await screen.findByText("Checking the amounts…")).toBeInTheDocument();
     expect(screen.queryByText("September visit")).toBeNull();
     await act(async () => { hold.release(); });
     expect(await screen.findByText("September visit")).toBeInTheDocument();
@@ -303,6 +330,7 @@ describe("Use ticks on the Job tab", () => {
 
   it("shows the mixing order from the job card, and each mix's required notes open under it", async () => {
     await mount();
+    openTank();
     await screen.findByText("Mixing order");
     expect(screen.getByText("Bermuda backpack mix")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Mixing order"));
@@ -320,9 +348,10 @@ describe("Use ticks on the Job tab", () => {
     fireEvent.click(await screen.findByLabelText("Use Fixture optional"));
     expect((await screen.findAllByText("Checking the amounts…")).length).toBeGreaterThan(0);
     expect(screen.queryByText(/\b2 fl oz\b/)).toBeNull();
+    openTank();
     expect(screen.queryByText("Mixing order")).toBeNull();
     expect(screen.queryByText("Required for the Bermuda backpack mix")).toBeNull();
-    expect(screen.queryByText("Tank")).toBeNull();
+    expect(screen.queryByLabelText("Search a product to mix")).toBeNull();
     expect(screen.getByLabelText("Use Fixture optional")).toBeDisabled();
     // The local tick shows while the read is out; the rest of the card stays.
     expect(screen.getByLabelText("Use Fixture optional")).toBeChecked();
@@ -397,13 +426,15 @@ describe("Use ticks on the Job tab", () => {
 
   it("a tick clears the Tank search's product and result, and the next search reads the same ticks", async () => {
     await mount();
-    await screen.findByText("Tank");
+    openTank();
     fireEvent.change(screen.getByLabelText("Search a product to mix"), { target: { value: "alp" } });
     fireEvent.click(await screen.findByRole("button", { name: /Fixture alpha/ }));
     expect(await screen.findByText(/1\.5 oz/)).toBeInTheDocument();
     expect(asked("/job-card/mix").at(-1)).not.toContain("selectedConditionalProductIds");
+    closeTank();
     fireEvent.click(screen.getByLabelText("Use Fixture optional"));
     await waitFor(() => expect(screen.getByLabelText("Use Fixture optional")).not.toBeDisabled());
+    openTank();
     expect(screen.queryByText(/1\.5 oz/)).toBeNull();
     expect(await screen.findByLabelText("Search a product to mix")).toHaveValue("");
     fireEvent.change(screen.getByLabelText("Search a product to mix"), { target: { value: "alp" } });

@@ -34,7 +34,6 @@ const { leadFollowupWinbackLive } = require('../config/feature-gates');
 const winbackMigration = require('../models/migrations/20261201020000_lead_followup_winback_sends');
 const {
   getFollowUpQueue,
-  dismissFollowUpItem,
   approveAndSendWinback,
   classifyTrack,
   buildSuggestedInquirySms,
@@ -390,20 +389,7 @@ describe('Win-Back checks side by side', () => {
   });
 });
 
-describe('dismissFollowUpItem & approveAndSendWinback', () => {
-  test('dismisses hot_click and resolves open new_lead_drip_hot_clicks row', async () => {
-    const dismissChain = chain();
-    const resolveChain = chain();
-    setDbQueues({
-      lead_followup_dismissals: [dismissChain],
-      new_lead_drip_hot_clicks: [resolveChain],
-    });
-    const res = await dismissFollowUpItem({ leadId: LEAD_PEST, bucket: 'hot_click', actor: 'Adam' });
-    expect(res.ok).toBe(true);
-    expect(dismissChain.insert).toHaveBeenCalledTimes(1);
-    expect(resolveChain.update).toHaveBeenCalledWith(expect.objectContaining({ resolved_reason: 'admin_dismissed' }));
-  });
-
+describe('approveAndSendWinback', () => {
   test('rejects batch over MAX_WINBACK_BATCH', async () => {
     process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK = 'true';
     const tooMany = Array.from({ length: MAX_WINBACK_BATCH + 1 }, (_, i) => (

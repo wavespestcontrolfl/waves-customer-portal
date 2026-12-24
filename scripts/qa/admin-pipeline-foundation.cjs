@@ -98,86 +98,11 @@ function bodyFor(url, method) {
   if (p === "/api/tech/dictation/availability") return { available: false };
   if (p.endsWith("/unread-count")) return { count: 0, conversations: 0 };
   if (p === "/api/admin/usage/track") return { ok: true };
-  if (p === "/api/admin/consultations/stats") return { booked: 0 };
   if (p === "/api/admin/leads") return { leads: [url.searchParams.get("id") === linkedLead.id ? linkedLead : lead], total: 1 };
-  if (p === "/api/admin/leads/followup-queue") return {};
   if (p === "/api/admin/leads/sources") return { sources: [source] };
   if (p === "/api/admin/customers") return { customers: [customer], total: 1 };
   if (p === "/api/admin/dispatch/technicians") return { technicians: [] };
   if (p === "/api/admin/services") return { services: [] };
-  if (p === "/api/admin/leads/analytics/overview")
-    return {
-      total: 12,
-      won: 5,
-      lost: 2,
-      active: 5,
-      conversionRate: 41.7,
-      medianResponseTime: 4,
-      recentMedianResponseTime: 3,
-      cpa: 40,
-      // A backlog left since summer, as on the live page in December.
-      avgSpeedToLead: 51019,
-      openUnansweredCount: 1,
-      speedToLeadSince: now,
-      roi: 800,
-    };
-  if (p === "/api/admin/leads/analytics/quote-paths")
-    return {
-      windowDays: 90, bookedDays: 14, paidDays: 30, minGroup: 30, existingCustomers: 2,
-      rows: [
-        { path: "form", label: "Quote request", people: 80, stillOpen: 7, priceSeen: 20, linkSent: 24, booked: 16, assessment: 12, paid: 15, paidOf: 60, small: false },
-        { path: "wizard", label: "Quote wizard", people: 18, stillOpen: 3, priceSeen: 15, linkSent: 12, booked: 6, assessment: 1, paid: 3, paidOf: 13, small: true },
-        { path: "both", label: "Quote request + wizard", people: 4, stillOpen: 0, priceSeen: 4, linkSent: 2, booked: 2, assessment: 1, paid: 1, paidOf: 3, small: true },
-      ],
-    };
-  if (p === "/api/admin/leads/analytics/funnel")
-    return {
-      funnel: [
-        { stage: "new", label: "New", count: 3 },
-        { stage: "estimate_viewed", label: "Estimate viewed", count: 2 },
-      ],
-    };
-  if (p === "/api/admin/leads/analytics/by-source")
-    return {
-      sources: [
-        {
-          source,
-          totalLeads: 12,
-          conversions: 5,
-          totalCost: 200,
-          totalRevenue: 1800,
-          roi: 800,
-        },
-      ],
-    };
-  if (p === "/api/admin/leads/analytics/by-channel")
-    return {
-      channels: [
-        {
-          channel: "Organic",
-          totalLeads: 12,
-          conversions: 5,
-          totalCost: 200,
-          totalRevenue: 1800,
-          roi: 800,
-        },
-      ],
-    };
-  if (p === "/api/admin/leads/analytics/response")
-    return {
-      buckets: [
-        {
-          label: "Under 5 min",
-          total: 8,
-          won: 4,
-          conversions: 4,
-          conversionRate: 50,
-        },
-      ],
-    };
-  if (p === "/api/admin/leads/analytics/lost")
-    // The stored code, as the staleness sweep writes it.
-    return { reasons: [{ reason: "no_response", count: 2 }] };
   if (p === "/api/admin/estimates/win-loss-slices")
     return {
       resolved: 0,
@@ -463,26 +388,6 @@ async function main() {
       for (const name of ["Lead view", "Stage"])
         assert.equal(await page.getByRole("group", { name, exact: true }).count(), 0, `${name} buttons at ${width}`);
       const tabs = page.getByRole("navigation", { name: "Quotes section" });
-      await tabs.getByRole("button", { name: "Sources", exact: true }).click();
-      await page.getByText("Lead sources (1)").waitFor();
-      // is_active: true on the fixture source — assert the active-row
-      // presentation (no opacity-50), not just that the row exists, so a
-      // regression back to the inactive treatment for active sources would
-      // be caught here.
-      assert.doesNotMatch(
-        (await page.getByRole("row", { name: /Website/ }).getAttribute(
-          "class",
-        )) || "",
-        /opacity-50/,
-        `active source row rendered opacity-50 at ${width}`,
-      );
-      const sources = tabs.getByRole("button", { name: "Sources", exact: true });
-      await page.getByText("Channel comparison").waitFor();
-      await page.getByText("Organic", { exact: true }).waitFor();
-      // A long wait reads as days, and a lost reason in words, never as a stored code.
-      await page.getByText("35 d 10 h", { exact: true }).waitFor();
-      await page.getByText("No response", { exact: true }).first().waitFor();
-      assert.equal(await page.getByText("no_response", { exact: true }).count(), 0, `raw lost-reason code at ${width}`);
       async function assertCurrentTab(button, label) {
         assert.equal(await button.getAttribute("aria-current"), "page");
         await page.mouse.move(0, 0);
@@ -499,15 +404,7 @@ async function main() {
           `Selected ${label} tab at ${width}`,
         );
       }
-      await assertCurrentTab(sources, "Sources");
-      const analyticsShot = path.join(output, `leads-analytics-${width}.png`);
-      await page.screenshot({ path: analyticsShot, fullPage: true });
-      report.screenshots.push(analyticsShot);
-      const pathPanel = page.getByRole("heading", { name: /^Quote request vs quote wizard/ }).locator("xpath=../..");
-      await pathPanel.getByText("Fewer than 30 people: too few to compare").first().waitFor();
-      const pathShot = path.join(output, `leads-quote-paths-${width}.png`);
-      await pathPanel.screenshot({ path: pathShot });
-      report.screenshots.push(pathShot);
+      await assertCurrentTab(tabs.getByRole("button", { name: "Leads", exact: true }), "Leads");
       assert.deepEqual(
         await page.locator("main .ui-surface").first().evaluate(visibleTypography),
         [],
@@ -519,11 +416,6 @@ async function main() {
         ),
         `Leads overflow at ${width}`,
       );
-      const followUp = tabs.getByRole("button", { name: "Followup", exact: true });
-      await followUp.click();
-      await page.getByText("No unanswered hot clicks right now.", { exact: true }).waitFor();
-      await assertCurrentTab(followUp, "Followup");
-      assert.deepEqual(await page.getByTestId("lead-followup-panel").evaluate(visibleTypography), []);
       if (leadsOnly) {
         report.scenarios.push({
           width,
@@ -531,8 +423,6 @@ async function main() {
           legacyLeadLink: true,
           lostDisposition: true,
           leadDialog: true,
-          sources: true,
-          analytics: true,
         });
         await context.close();
         continue;
@@ -638,7 +528,7 @@ async function main() {
       await page.screenshot({ path: estimatesShot, fullPage: true });
       report.screenshots.push(estimatesShot);
       await customerSheet
-        .getByRole("button", { name: "Back to estimates" })
+        .getByRole("button", { name: "Back", exact: true })
         .click();
       assert.ok(
         await page.evaluate(
@@ -650,8 +540,6 @@ async function main() {
         width,
         leadsList: true,
         leadDialog: true,
-        sources: true,
-        analytics: true,
         estimates: true,
         actionsDialog: true,
         followUpDialog: width >= 768,

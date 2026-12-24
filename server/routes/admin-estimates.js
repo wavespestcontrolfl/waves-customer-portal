@@ -109,6 +109,7 @@ const {
   lastCalledAtByEstimateId,
   lastCallOutcomeByEstimateId,
   stillDecidingByEstimateId,
+  handledByEstimateId,
   callTodayFields,
 } = require('../services/estimate-call-list');
 const {
@@ -5143,6 +5144,13 @@ async function acceptanceRecordIdSet(estimates) {
   }
 }
 
+// A list enricher that could not be read: log it and carry on with no rows. Never err.message: a Knex error carries
+// the SQL with its bindings (customer phones).
+const noneOnFailedRead = (what) => (err) => {
+  logger.warn(`[estimates] ${what} read failed (${err?.code || 'no code'})`);
+  return new Map();
+};
+
 // GET /api/admin/estimates — list
 router.get('/', async (req, res, next) => {
   try {
@@ -5215,6 +5223,7 @@ router.get('/', async (req, res, next) => {
       lastCalledById,
       lastCallOutcomeById,
       stillDecidingById,
+      handledById,
     ] = await Promise.all([
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
@@ -5232,19 +5241,14 @@ router.get('/', async (req, res, next) => {
       })(),
       acceptanceRecordIdSet(estimates),
       loadSoldByForList(db, estimates),
-      lastCalledAtByEstimateId(db, estimates).catch((err) => {
-        // Never err.message: a Knex error carries the SQL with its bindings (customer phones).
-        logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      lastCalledAtByEstimateId(db, estimates).catch(noneOnFailedRead('call-list lastCalledAt')),
       lastCallOutcomeByEstimateId(db, ids).catch((err) => {
         logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
         return null;
       }),
-      stillDecidingByEstimateId(db, ids).catch((err) => {
-        logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      stillDecidingByEstimateId(db, ids).catch(noneOnFailedRead('call-list still-deciding')),
+      // On a failed read nothing reads as handled, so every row and its Follow up stay.
+      handledByEstimateId(db, estimates).catch(noneOnFailedRead('handled')),
     ]);
 
     res.json({
@@ -5310,6 +5314,8 @@ router.get('/', async (req, res, next) => {
           // call): one mapping shared with the 9 AM push (services/estimate-call-list.js callTodayFields).
           // undeliveredSelfServe also keeps the quote out of Going cold and Follow-up overdue, and its
           // mint stamp out of sentAt.
+          // lastStaffFollowUpAt and visitBooked: what staff already did about it.
+          ...handledById.get(e.id),
           ...callTodayFields(e, {
             lastClickedAt: clickStats.get(e.id)?.last_clicked_at,
             lastCalledAt: lastCalledById.get(e.id),
@@ -5409,23 +5415,6 @@ router.get('/', async (req, res, next) => {
       // list-derived KPIs may be incomplete instead of silently undercounting.
       truncated: estimates.length >= ESTIMATE_LIST_LIMIT,
     });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/estimates/:id/acceptance — the recorded customer acceptance
-// (terms version + text, time, device, masked IP) for an accepted estimate.
-// Owner-only: the router's allowlist above only lets /:id and
-// /:id/schedule-source through to staff. 404 when there is no record
-// (staff "Mark Won" writes none).
-router.get('/:id/acceptance', async (req, res, next) => {
-  try {
-    const estimate = await db('estimates').where({ id: req.params.id }).first();
-    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
-    // Strict: a failed read (or a record terms_version promises but the table lacks) is a server
-    // error, never the 404 that means no acceptance record was ever committed.
-    const record = await require('../services/estimate-acceptance-record').acceptanceRecordForEstimate(estimate, { strict: true });
-    if (!record) return res.status(404).json({ error: 'No acceptance record for this estimate' });
-    res.json({ acceptance: record });
   } catch (err) { next(err); }
 });
 
@@ -6344,6 +6333,21 @@ router.get('/:id/proposal.pdf', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/estimates/:id/accepted — what the customer agreed to, how it was accepted and what they are billed
+// now (services/accepted-estimate-view.js). Prices read the lane the staff PDF reads: as sent, when a send froze one.
+router.get('/:id/accepted', async (req, res, next) => {
+  try {
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    if (estimate.status !== 'accepted') return res.status(409).json({ error: 'This estimate has not been accepted.' });
+    const billing = require('../services/estimate-proposal-billing');
+    const sent = parseEstimateData(estimate.estimate_data)?.sendSnapshot?.pricingBundle;
+    const context = await (sent ? billing.resolveFrozenBillingContext : billing.resolveProposalBillingContext)(estimate);
+    const { acceptedEstimateView } = require('../services/accepted-estimate-view');
+    res.json(await acceptedEstimateView(estimate, await adminPdfBillingOptions(billing, estimate, context)));
+  } catch (err) { next(err); }
+});
+
 // GET /:id/schedule-source — one estimate formatted exactly like a
 // /admin/customers/:id/schedule-estimates row, so the New Appointment modal can
 // surface a quote that has NO customer yet (a lead's estimate). This lets the
@@ -6364,7 +6368,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       );
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
 
-    const { indexServicesForSchedule, scheduleLinesFromEstimate } = require('./admin-customers')._private;
+    const { indexServicesForSchedule, scheduleLinesFromEstimate, priceLikeOnlineAccept } = require('./admin-customers')._private;
     const serviceRows = await db('services')
       .where({ is_active: true })
       .select(
@@ -6374,7 +6378,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       )
       .catch(() => []);
     const serviceIndex = indexServicesForSchedule(serviceRows);
-    const lines = scheduleLinesFromEstimate(estimate, serviceIndex);
+    const lines = await priceLikeOnlineAccept(estimate, scheduleLinesFromEstimate(estimate, serviceIndex));
 
     // Already linked to a live appointment?
     let linked = null;

@@ -67,7 +67,7 @@ it('will not save a photo until the privacy box is ticked', async () => {
   expect(screen.queryByRole('option', { name: /Ghost ant/ })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText(/What the photo shows/), { target: { value: 'chinch-bug' } });
   fireEvent.change(screen.getByLabelText('Photo'), { target: { files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] } });
-  const save = screen.getByRole('button', { name: 'Save photo' });
+  const save = screen.getByRole('button', { name: 'Save' });
   expect(save).toBeDisabled();
   fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.submit(save.closest('form'));

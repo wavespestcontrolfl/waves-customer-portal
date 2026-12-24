@@ -130,12 +130,12 @@ function adminDestination(params) {
   return null;
 }
 
-// Above the open tab: an admin fills open hours on Schedule, and a technician sees what waits on them on the tab
-// they land on. Schedule itself opens on the stops, as the office's does (owner 2026-12-22).
-function AboveTab({ role, tab, landingTab, onVisitMoved }) {
-  if (role === "admin" && tab === TABS.SCHEDULE) return <FillOpenHoursPanel />;
-  if (role !== "technician" || tab !== landingTab) return null;
-  return <Suspense fallback={null}><FieldNotices onVisitMoved={onVisitMoved} /></Suspense>;
+// Above Schedule: an admin fills open hours, and a technician sees their score and what waits on them, one line each.
+function AboveTab({ role, tab, hasScoreboard, onVisitMoved }) {
+  if (tab !== TABS.SCHEDULE) return null;
+  if (role === "admin") return <FillOpenHoursPanel />;
+  if (role !== "technician") return null;
+  return <Suspense fallback={null}><FieldNotices hasScoreboard={hasScoreboard} onVisitMoved={onVisitMoved} /></Suspense>;
 }
 
 // The tabs this login sees and the one that is open.
@@ -146,16 +146,15 @@ function useScheduleTabs(isAdmin, searchParams) {
 
   // The scoreboard tab stays while its check runs; the fallback is Board for an admin, Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
-  // A technician lands on Scoreboard, or on Schedule while that is off.
-  const landingTab = tabList.some(({ key }) => key === TABS.SCOREBOARD) ? TABS.SCOREBOARD : TABS.SCHEDULE;
-  return { tabList, tab, landingTab, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
+  const hasScoreboard = tabList.some(({ key }) => key === TABS.SCOREBOARD);
+  return { tabList, tab, hasScoreboard, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
 }
 
 export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
-  const { tabList, tab, landingTab, checking } = useScheduleTabs(isAdmin, searchParams);
+  const { tabList, tab, hasScoreboard, checking } = useScheduleTabs(isAdmin, searchParams);
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
@@ -165,7 +164,7 @@ export default function AdminDispatchPage() {
     const next = new URLSearchParams(searchParams);
     // Only the original Schedule link can launch a visit or booking action.
     for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
-      "appointment", "moveVisit", "completeService", "completeSheet", "neighborhood"]) next.delete(key);
+      "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood"]) next.delete(key);
     next.set(TAB_KEY, nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -223,7 +222,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
-      <AboveTab landingTab={landingTab} role={verifiedRole} tab={tab} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
+      <AboveTab hasScoreboard={hasScoreboard} role={verifiedRole} tab={tab} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"

@@ -101,11 +101,11 @@ describe('Customer record confirm steps', () => {
 
   // [what, tab, start, question, yes button, requests before the answer, the request a yes sends]
   const STEPS = [
-    ['Charge now', 'billing', () => tap(/^Charge now/), 'Charge now?', 'Charge $55.00', [], 'POST /charge-now'],
+    ['Charge now', 'billing', () => tap(/^Charge( |$)/), 'Charge now?', 'Charge $55.00', [], 'POST /charge-now'],
     ['a texted Auto Pay link', 'contracts', () => tap('Text Auto Pay link'), 'Text Auto Pay link', 'Text the link', [], 'POST /autopay-setup-link'],
     ['an emailed Auto Pay link', 'contracts', () => tap('Email Auto Pay link'), 'Email Auto Pay link', 'Email the link', [], 'POST /autopay-setup-link'],
     ['a cancelled contract', 'contracts', () => tap('Cancel contract'), 'Cancel contract', 'Cancel contract', [], 'POST /api/admin/contracts/contract-1/cancel'],
-    ['a deleted customer', 'overview', async () => { await tap('Edit customer'); await tap('Delete customer'); }, 'Delete customer', 'Delete customer', [], 'DELETE '],
+    ['a deleted customer', 'overview', async () => { await tap('Edit'); await tap('Delete customer'); }, 'Delete customer', 'Delete customer', [], 'DELETE '],
     ['a setup fee on a recorded prepay', 'billing', recordPayment, 'Include bait station setup', 'Record with setup', ['POST /annual-prepay'], 'POST /annual-prepay', SETUP_FEE],
     ['a setup fee on a prepay invoice', 'billing', sendInvoice, 'Add bait station setup', 'Add $99.00 setup', ['POST /annual-prepay-invoice'], 'POST /annual-prepay-invoice', SETUP_FEE],
     ['a changed renewal amount on a recorded prepay', 'billing', recordPayment, 'Confirm renewal amount', 'Record this amount', ['POST /annual-prepay'], 'POST /annual-prepay', NOTICED],
@@ -140,8 +140,8 @@ describe('Customer record confirm steps', () => {
     creditReply = new Promise((resolve) => { answerSave = resolve; });
     installFetch();
     await openRecord('billing');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Issue credit' })).toBeEnabled());
-    await tap('Issue credit');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add credit' })).toBeEnabled());
+    await tap('Add credit');
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Amount' }), { target: { value: '25' } });
     await tap('Add credit to Avery Customer');
     const cancel = screen.getByRole('button', { name: 'Cancel' });
@@ -156,12 +156,12 @@ describe('Customer record confirm steps', () => {
     creditReply = response({ error: 'This same credit was booked less than 2 minutes ago, so it was not booked again.' }, 409);
     installFetch();
     await openRecord('billing');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Issue credit' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add credit' })).toBeEnabled());
     const creditReads = () => fetch.mock.calls.filter(([url, init = {}]) => (
       String(url).split('?')[0].endsWith('/credits') && (init.method || 'GET').toUpperCase() === 'GET'
     )).length;
     const readsBefore = creditReads();
-    await tap('Issue credit');
+    await tap('Add credit');
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Amount' }), { target: { value: '25' } });
     await tap('Add credit to Avery Customer');
     expect(await screen.findByText(/booked less than 2 minutes ago/)).toBeInTheDocument();
@@ -173,7 +173,7 @@ describe('Customer record confirm steps', () => {
   it('closes only the question on Escape: the form and the record stay open', async () => {
     installFetch();
     const onClose = await openRecord('overview');
-    await tap('Edit customer');
+    await tap('Edit');
     await tap('Delete customer');
     const step = await question('Delete customer');
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });

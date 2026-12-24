@@ -31,7 +31,7 @@ jest.mock('../middleware/admin-auth', () => ({
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
 jest.mock('../services/sms-media', () => ({
   mediaFromOutboundAttachments: jest.fn(() => []),
-  resolveVerifiedOutboundAttachments: jest.fn(async () => ({ media: [], mediaUrls: [] })),
+  resolveStaffTextMedia: jest.fn(async () => ({ media: [], metadata: { mediaUrls: undefined, allowMediaUrls: false, media: [] } })),
   signMediaForClient: jest.fn(async (media) => media),
 }));
 jest.mock('../services/twilio-failure-alerts', () => ({ alertTwilioFailure: jest.fn(() => Promise.resolve()) }));

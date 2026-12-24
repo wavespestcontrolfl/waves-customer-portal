@@ -149,7 +149,8 @@ export function commitmentStatusTone(c) {
 // different processing state (a Reprocess, the sweep finishing): an OPEN
 // panel reloads with it, so its summary, commitments and next action never
 // lag the transcript beside them (Codex r9 P1).
-export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, defaultOpen = false }) {
+// `children` are the call row's own controls, shown first once the panel is open.
+export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, defaultOpen = false, children }) {
   const [open, setOpen] = useState(defaultOpen);
   // A deep link that lands on an already-mounted list (the hash changed to
   // another call) must still open this panel; useState only reads the prop
@@ -226,11 +227,11 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
         <span aria-hidden className="text-14 text-ink-tertiary">{open ? "▾" : "▸"}</span>
       </button>
 
-      {open && state.status === "loading" && (
-        <div className="px-2 pb-2 text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>
-      )}
-      {open && state.status === "error" && (
-        <ActionFeedback error onRetry={load} className="px-2 pb-2">{state.error}</ActionFeedback>
+      {open && (
+        <><div className="px-2 pb-2 space-y-2 empty:hidden">{children}</div>
+          {state.status === "loading" && <div className="px-2 pb-2 text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>}
+          {state.status === "error" && <ActionFeedback error onRetry={load} className="px-2 pb-2">{state.error}</ActionFeedback>}
+        </>
       )}
 
       {open && view && (
@@ -483,7 +484,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                     {c.status === "open" && c.fulfillment?.strength === "association" && (
                       <div className="text-14 text-ink-secondary">
                         Possibly kept: {humanize(c.fulfillment.kind)}{c.fulfillment.matched_at ? ` on ${fmtWhen(c.fulfillment.matched_at)}` : ""}
-                        <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Mark done</span>
+                        <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Done</span>
                       </div>
                     )}
                     {c.human_note && <div className="text-14 text-ink-tertiary">Note: {c.human_note}</div>}
@@ -516,7 +517,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("confirm", () => patchCommitment(c.id, { action: "confirm" }))}>Confirm</Button>
                         )}
                         {c.status === "open" && (
-                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Mark done</Button>
+                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Done</Button>
                         )}
                         {c.status === "open" && (
                           <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act("dismiss", () => patchCommitment(c.id, { action: "dismiss" }))}>Dismiss</Button>

@@ -2,21 +2,22 @@
 // client/src/pages/admin/HeldVisitsStrip.jsx
 //
 // "From calls, not on the calendar" strip for the admin Dispatch day view
-// (GATE_CALL_HELD_VISIT, owner 2026-10-12). It writes nothing itself: Book it and
+// (GATE_CALL_HELD_VISIT, owner 2026-10-12). It writes nothing itself: Book and
 // Dismiss hand the row to the page. Kinds of row:
 //   confirmed - staff and the caller agreed this day and time on a recorded
 //               call, and nothing on the calendar carries it ("Promised").
 //   day_only  - this day was asked for or offered on a call with no agreed
-//               time. It is NOT a confirmed visit; the row says "Day discussed"
-//               and staff decide whether to book it. "Book it" hands the row to the page, which opens the existing
+//               time. It is NOT a confirmed visit; the row says "No time set"
+//               and staff decide whether to book it. Book hands the row to the page, which opens the existing
 // New appointment modal. Renders nothing for an empty list.
 //   move_day_only - staff and an existing customer agreed to MOVE a visit to this day with no
-//               time (owner 2026-10-19). NOT CONFIRMED; the row says which day it moves from.
+//               time (owner 2026-10-19). Not a promise; the row says which day it moves from.
 //               It books nothing: the button opens the visit to move, and the office moves it.
 // Every row also offers (owner 2026-11-01): Call (the staff-phone bridge rings your phone
 // first), Text (the text box with the caller's number filled in; nothing sends until Send),
-// Dismiss (asks once; the page tells the server the office will not book it), and a link to
-// the call's recording and transcript.
+// Dismiss (asks once; the page tells the server the office will not book it), and the call's
+// own time, which opens its recording and transcript. Each fact shows once (owner 2026-12-23):
+// the section title already says these are not on the calendar.
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, buttonStyles, cn } from '../../components/ui';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
@@ -36,16 +37,13 @@ const DISMISS_QUESTION = {
 };
 export const dismissQuestion = (row) => DISMISS_QUESTION[row.kind] || DISMISS_QUESTION.day_only;
 
-// What the call established, by kind. A day-only row is never called a promise.
-const KIND_TEXT = {
-  confirmed: { lead: 'Promised on a call', tag: 'PROMISED · not booked' },
-  day_only: { lead: 'Day discussed on a call', tag: 'NOT CONFIRMED · not booked' },
-  move_day_only: { lead: 'Move discussed on a call', tag: 'NOT CONFIRMED · not moved' },
-};
-export const kindText = (row) => KIND_TEXT[row.kind] || KIND_TEXT.day_only;
-
-// The time column: the agreed time, else "Time not set" with the part of the day asked for.
-export const heldWhen = (row) => row.time_label || (row.daypart ? `Time not set · asked for the ${row.daypart}` : 'Time not set');
+// The one fact beside the name: the agreed time ("Promised 11:00 AM"), else that no time is
+// set, with the part of the day asked for. Only a confirmed row is ever called a promise.
+export function heldWhen(row) {
+  if (row.kind === 'confirmed') return `Promised ${row.time_label}`;
+  if (row.kind === 'move_day_only') return row.from_date_et ? `Move from ${fromDayLabel(row)}, no time set` : 'Move, no time set';
+  return row.daypart ? `No time set, asked for the ${row.daypart}` : 'No time set';
+}
 
 // GATE_CALL_PREPAY_CHOICE: the plan the caller chose on the call (the server adds billing_choice to the row only with the gate on).
 const BILLING_CHOICE_TEXT = { annual_prepay: 'Caller chose annual prepay', per_application: 'Caller chose to pay per application' };
@@ -65,19 +63,16 @@ export const moveLinkLabel = (row) => {
   return row.from_visit_id ? `Open the ${fromDayLabel(row)} visit` : `Open ${fromDayLabel(row)} on the schedule`;
 };
 
+// "Call from Wed, 3:38 PM": the words of the link to the recording and transcript.
 export function fromCall(row) {
-  if (!row.call_at) return kindText(row).lead;
-  const day = formatETDate(row.call_at, { weekday: 'long' });
-  if (row.kind === 'move_day_only' && row.from_date_et) {
-    return `${kindText(row).lead} \u2014 from ${fromDayLabel(row)}, time not set (call ${day}, ${formatETTime(row.call_at)})`;
-  }
-  return `${kindText(row).lead} ${day}, ${formatETTime(row.call_at)}`;
+  if (!row.call_at) return 'Call';
+  return `Call from ${formatETDate(row.call_at, { weekday: 'short', month: 'short', day: 'numeric' })}, ${formatETTime(row.call_at)}`;
 }
 
 // Visits start on the hour: an agreed 2:30 PM cannot be booked as is, and is not prefilled.
 const offHour = (row) => Number.isFinite(row.minutes) && row.minutes % 60 !== 0;
 
-// What "Book it" opens the New appointment form on, from the row alone:
+// What Book opens the New appointment form on, from the row alone:
 //  - the time only when it is a whole hour (visits start on the hour; 2:00 for an agreed
 //    2:30 would book earlier than agreed). Otherwise the form must make the person pick one.
 //  - internal notes: the call marker (the booked visit then carries the call, so the row and
@@ -105,7 +100,7 @@ export function heldVisitFormDefaults(row) {
   };
 }
 
-// One row's buttons. Book it reads "Opening…" while the page loads the customer, so a slow
+// One row's buttons. Book reads "Opening…" while the page loads the customer, so a slow
 // lookup never looks like a dead button. Dismiss asks once, then waits for the server; a
 // failure stays on the row.
 function RowActions({ row, opening, onBookRow, onDismiss }) {
@@ -138,7 +133,7 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
           </a>
         ) : (
           <Button density="comfortable" disabled={opening === row.call_log_id} onClick={() => onBookRow(row)}>
-            {opening === row.call_log_id ? 'Opening…' : 'Book it'}
+            {opening === row.call_log_id ? 'Opening…' : 'Book'}
           </Button>
         )}
         {row.phone && (
@@ -163,13 +158,13 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
         </div>
       )}
       {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
-      <a href={callHref(row.call_log_id)} className="text-14 text-ink-secondary underline">Recording &amp; transcript</a>
+      <a href={callHref(row.call_log_id)} className="inline-flex min-h-11 items-center self-start text-14 text-ink-secondary underline md:self-end">{fromCall(row)}</a>
     </div>
   );
 }
 
 export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss }) {
-  // The row whose Book it is loading its customer. A newer press on another row takes over
+  // The row whose Book is loading its customer. A newer press on another row takes over
   // (the page opens the form only for the newest press), so only the newest press clears it.
   const [opening, setOpening] = useState(null);
   const latestPress = useRef(null);
@@ -197,21 +192,13 @@ export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss }) {
           return (
             <li key={row.call_log_id} className="px-4 py-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0 text-14 text-ink-primary">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="u-nums font-medium">{heldWhen(row)}</span>
-                  <span className="font-medium">{row.caller_name}</span>
-                  <span className="inline-flex items-center border border-dashed border-zinc-400 rounded-xs px-2 text-14 text-ink-secondary">
-                    {kindText(row).tag}
-                  </span>
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-16 font-medium">{row.caller_name}</span>
+                  <span className="u-nums">{heldWhen(row)}</span>
                 </div>
-                {(place || row.service) && (
-                  <div className="text-ink-secondary">{[place, row.service].filter(Boolean).join(' · ')}</div>
-                )}
-                <div className="text-ink-secondary">
-                  {fromCall(row)}
-                  {row.phone ? <> · <span className="u-nums">{row.phone}</span></> : null}
-                </div>
-                {row.notes && <div className="text-ink-secondary">From the call: {row.notes}</div>}
+                {place && <div className="text-ink-secondary">{place}</div>}
+                {row.service && <div className="text-ink-secondary">{row.service}</div>}
+                {row.notes && <div className="mt-2 text-ink-secondary">{row.notes}</div>}
                 {billingChoiceText(row) && <div className="text-ink-secondary">{billingChoiceText(row)}</div>}
                 {offHour(row) && (
                   <div className="text-ink-secondary">

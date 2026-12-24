@@ -1,30 +1,29 @@
 /**
  * Technician Visit Brief: the customer's texts since the last visit (GATE_TECH_VISIT_TEXTS).
  *
- * Read-only. One customer, one window (textWindowStart: ET midnight of the day of the customer's last completed visit, or of 7
- * days before the visit date when that reaches further back, never more than 120 days; up to now), sms_log only: no call_log,
+ * Read-only. One customer, one window (textWindowStart: ET midnight of the day of the customer's last completed service, never more
+ * than 120 days back, or of 7 days before the visit date when there is none; up to now), sms_log only: no call_log,
  * no transcript, no model call. Every row is sorted into one of three bins by textVerdict():
- *   show    a plain customer reply, or an office text of a visit-related type with no money word in it;
- *   hidden  money or unknown: counted, the body never leaves this module;
+ *   show    a plain customer reply, or an office text of a visit-related type;
+ *   hidden  a number, a link, card details or an unknown type: counted, the body never leaves this module;
  *   skip    noise the technician does not need (reminders, tapbacks, opt-in words, failed sends): not counted.
  * A card number, a labeled card / bank detail or a link hides the whole text. An outbound type that is in neither list is hidden, so a type added later stays out until someone lists it here.
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
-const { scrubPansDetailed, scrubSegments } = require('../utils/pan-scrub');
+const { scrubPansDetailed, scrubSegments, luhnValid } = require('../utils/pan-scrub');
 const { scrubNoteText } = require('../utils/note-secret-scrubber');
 const { scrubSecretText } = require('../utils/secret-text-scrubber');
 const { isSmsReaction } = require('./sms-intent');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { isPaymentScopedText } = require('./payment-status-contract');
 const { findShortenerHost } = require('./comms-lint');
 const { normalizeForLinkCheck } = require('./messaging/sms-link-policy');
 const psl = require('psl');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 
 const WINDOW_DAYS = 7;
-// Owner 2026-11-27: "any text from the last visit or 7 days before the visit". The window never reaches past this.
+// The window never reaches past this, however old the last service is.
 const MAX_WINDOW_DAYS = 120;
 const MAX_TEXTS = 40;
 const PAGE_SIZE = 200;
@@ -52,21 +51,11 @@ const OUTBOUND_LEFT = ['', 'sent', 'queued', 'accepted', 'delivered', 'read', 'f
 // the blank legacy status (a blank status proves nothing reached anyone).
 const SENT_STATUSES = new Set(OUTBOUND_LEFT.filter((status) => status !== '' && status !== 'failed' && status !== 'undelivered'));
 
-// bill, invoice, charge, card, payment, pay, paid, refund, price, cost, balance, owe, a dollar amount; plus the plain
-// forms of the same words a customer types (autopay, receipt, deposit, cash, venmo, zelle, fee).
-const MONEY_WORDS = /\b(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|receipts?|deposits?|cash|venmo|zelle|fees?)\b/i;
-const DOLLAR_AMOUNT = /\$\s?\d|\b\d[\d,]*(\.\d{1,2})?\s*(dollars?|bucks)\b/i;
-
 // Card or bank details a customer may text: a labeled CVV / security code / expiry, a routing or account number.
-const CREDENTIAL_WORDS = /\b(?:cvv2?|cvc2?|cid|security code|card code|expir(?:y|es|ation|ing)|exp\.? date|valid (?:thru|through)|routing)\b|\bexp\b\.?[^\n]{0,12}?\d{1,2}\s*[/-]\s*\d{2,4}|\b(?:account|acct|acc|bank|checking|savings)\b[^\n]{0,24}?\d(?:[\s.-]?\d){5,}|\b(?:account|acct)\.?\s*(?:number|no\.?|#)|\b\d{8,17}\b/i;
+const CREDENTIAL_WORDS = /\b(?:cvv2?|cvc2?|cid|security code|card code|expir(?:y|es|ation|ing)|exp\.? date|valid (?:thru|through)|routing)\b|\bexp\b\.?[^\n]{0,12}?(?:\d{1,2}\s*[/. -]?\s*\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{2,4})|\b(?:account|acct|acc|bank|checking|savings)\b[^\n]{0,24}?\d(?:[\s.-]?\d){5,}|\b(?:account|acct)\.?\s*(?:number|no\.?|#)|\b\d{8,17}\b/i;
 // A link: a customer-action link (reschedule, pay, estimate, portal) works without a login, and a technician must never
 // read one that belongs to another visit of the customer. Any text carrying a URL, a www. address or a short link is held back.
 const LINK = /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|us|app|link|ly|me|info|biz)\b/i;
-
-function hasMoneyWords(body) {
-  const text = String(body || '');
-  return MONEY_WORDS.test(text) || DOLLAR_AMOUNT.test(text);
-}
 
 // A card number (the repo's PAN detector, spoken and spaced forms included) or a labeled card / bank detail.
 // A scheme-less address on any real public suffix (photos.example.dev/yard, example.dev): every dotted host-shaped token, read from a
@@ -130,26 +119,112 @@ function hasCardCredentials(body) {
   return CREDENTIAL_WORDS.test(text) || hasSignInCode(text) || scrubSecretText(text).removed > 0 || scrubPansDetailed(text).count > 0 || scrubNoteText(text).removed > 0;
 }
 
-// Payment talk the two checks above miss: a check, PayPal, past due, a transfer, and Spanish, French or Portuguese words.
-const PAYMENT_PHRASES = /\b(?:auto[- ]?pay|pay\s?pal|cash\s?app|money\s+orders?|(?:my|our)\s+che(?:ck|que)s?(?![- ]?(?:in(?!\s+(?:the|your|an?)\b)|up|ups|list|lists)\b)|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:take|accept)\s+(?:(?:a|the|my|our|your)\s+)?che(?:ck|que)s?\s+for|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
-// A check given, taken or received ("do you take checks", "did you receive the check"), and not one to do on the visit ("get the
-// check done", "swing by, check the trap", "give it a check for ants").
-const CHECK_TENDERED = new RegExp([
-  /\b(?:take|accept|giv(?:e|en|ing)|gave|put|bring|brought|hand(?:ed)?|receiv(?:e|ed|ing)|g[eo]t|gotten|by|with|via)\s+/,
-  /(?:(?:you|u|him|her|them)\s+)?(?:(?:a|the|my|our|your|another|that)\s+)?che(?:ck|que)s?\b/,
-  /(?![-\s]*(?:in\b(?!\s+(?:the|your|my|an?)\b)|ups?\b|lists?\b|valves?\b|marks?\b|done\b|finished\b|scheduled\b|engine\b|out\b|of\b|around\b|inside\b|outside\b|behind\b|the\b|my\b|our\b|it\b|if\b|on\s+(?!the\s+(?:door|porch|counter|table)\b)|for\s+(?!\$|\d{2,}|the\s+(?:service|visit|bill|balance|month|quarter)\b|your\b|this\b|last\b)))/,
-].map((part) => part.source).join(''), 'i');
-const FOREIGN_MONEY_WORDS = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
+// What a technician never reads (owner 2026-12-23): card, account and sign-in details, and texts to a third party who pays
+// the bill. Texts about bills, prices and payments show.
+const PAYER_TYPE = /payer/i;
+function isTechnicianHiddenText(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  return PAYER_TYPE.test(`${row?.message_type || ''} ${meta.original_message_type || ''}`) || hasCardCredentials(row?.body);
+}
 
-// The one rule for a text a technician never reads (owner 2026-11-29): Messages, the notification card and the lock screen.
-function isBillingBody(body) {
-  const text = String(body || '');
-  return hasMoneyWords(text) || hasCardCredentials(text) || PAYMENT_PHRASES.test(text) || CHECK_TENDERED.test(text) || FOREIGN_MONEY_WORDS.test(text);
+// A record id or a phone number on its own can look like a card number.
+const BARE_ID_OR_PHONE = /^(\+?\d{10,11}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+// Does a suggested reply, or anything sent along with it, carry card or account details? Every string in it is read, so the
+// text it answers and the notes beside it count too.
+function draftHasCardDetails(draft) {
+  if (typeof draft === 'string') return !BARE_ID_OR_PHONE.test(draft) && hasCardCredentials(draft);
+  return Boolean(draft) && typeof draft === 'object' && Object.values(draft).some(draftHasCardDetails);
 }
 
 // What a technician reads in place of such a text. An admin who holds a technician line reads the text itself.
-const BILLING_NOTE = 'A billing message. The office has it.';
-const textForTechnician = (body, role) => (role !== 'admin' && isBillingBody(body) ? BILLING_NOTE : String(body || '').trim());
+const HIDDEN_NOTE = 'A message with card or account details. The office has it.';
+const textForTechnician = (body, role) => (role !== 'admin' && hasCardCredentials(body) ? HIDDEN_NOTE : String(body || '').trim());
+
+// A card number can come as several short texts, and no one of them reads as a card. Read with the same phone's other texts within
+// half an hour, a text is such a piece when together they hold a card number (sequenceHeldIds, or the digits of texts in a row with
+// any words between them), or when it is numbers only and another one is too or names card details ("CVV is"). One numbers-only
+// text alone (a gate code) is not a piece, and neither is an amount ("187.25").
+const NUMBERS_NEAR_MS = 30 * 60 * 1000;
+const HAS_NUMBER = /\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/i;
+function isNumbersOnly(body) {
+  const text = normalizedBody(body).trim();
+  return /^[\d\s./#*-]+$/.test(text) && !/^\d{1,4}\.\d{2}$/.test(text) && text.replace(/\D/g, '').length >= 3;
+}
+
+const digitsKey = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
+const phoneForms = (phone) => [String(phone), `+1${digitsKey(phone)}`];
+
+// The logged texts near one text, without that text itself: by its sid, or with no sid (a saved card, trimmed and cut) the first with the same words.
+function nearbyTexts(text, logged) {
+  const near = logged.filter((row) => digitsKey(row.from_phone) === digitsKey(text.from)
+    && Math.abs(new Date(row.created_at) - new Date(text.at)) <= NUMBERS_NEAR_MS && !(text.sid && row.twilio_sid === text.sid));
+  const own = text.sid ? -1 : near.findIndex((row) => String(row.message_body || '').trim().startsWith(String(text.body || '').trim()));
+  return near.filter((_row, i) => i !== own);
+}
+
+// The digits of consecutive number-carrying texts, this one among them, make a card number (19 digits at most).
+function digitsJoinToCard(rows) {
+  const digits = rows.map((row) => ({ own: row.id === 'this', text: normalizedBody(row.message_body).replace(/\D/g, '') })).filter((row) => row.text);
+  const own = digits.findIndex((row) => row.own);
+  if (own < 0) return false;
+  for (let from = Math.max(0, own - 18); from <= own; from += 1) {
+    let joined = '';
+    for (let to = from; to < digits.length && joined.length < 19; to += 1) {
+      joined += digits[to].text;
+      if (to > from && to >= own && /^[2-6]\d{12,18}$/.test(joined) && luhnValid(joined)) return true;
+    }
+  }
+  return false;
+}
+
+function isPieceNear(text, logged) {
+  const others = nearbyTexts(text, logged);
+  if (isNumbersOnly(text.body) && others.some((row) => isNumbersOnly(row.message_body) || hasCardCredentials(row.message_body))) return true;
+  const asRow = (id, body, at) => ({ id, direction: 'inbound', message_body: body, created_at: new Date(at) });
+  const rows = [...others.map((row, i) => asRow(i, row.message_body, row.created_at)), asRow('this', text.body, text.at)].sort((a, b) => a.created_at - b.created_at);
+  return sequenceHeldIds(rows).has('this') || digitsJoinToCard(rows);
+}
+
+// Which of `texts` ({ from, body, at, sid }) are such pieces, as a list of true / false. Read from the text log and not from the
+// list at hand: the other pieces can be on another page, on another Waves number, or outside a search. A failed read counts every
+// text with a number in it as a piece.
+async function numberPieces(conn, texts) {
+  const asked = texts.filter((text) => text.from && HAS_NUMBER.test(normalizedBody(text.body)));
+  if (!asked.length) return texts.map(() => false);
+  const times = asked.map((text) => new Date(text.at).getTime());
+  try {
+    const logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])
+      .whereBetween('created_at', [new Date(Math.min(...times) - NUMBERS_NEAR_MS), new Date(Math.max(...times) + NUMBERS_NEAR_MS)])
+      .select('from_phone', 'message_body', 'created_at', 'twilio_sid');
+    return texts.map((text) => asked.includes(text) && isPieceNear(text, logged));
+  } catch {
+    return texts.map((text) => asked.includes(text));
+  }
+}
+
+// The same answer for texts known by an id (a saved alert holds only cleaned words): the ids that are pieces. `column` is
+// 'twilio_sid' or 'id'.
+async function numberPieceIds(conn, column, ids) {
+  if (!ids.length) return new Set();
+  try {
+    const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn(column, ids).select('id', 'from_phone', 'message_body', 'created_at', 'twilio_sid');
+    const pieces = await numberPieces(conn, rows.map((row) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
+    return new Set(rows.filter((_row, i) => pieces[i]).map((row) => String(row[column])));
+  } catch {
+    return new Set(ids);
+  }
+}
+
+async function isPieceOfNumber(conn, { from, body, messageSid }) {
+  // An incoming text may not be in the log yet, so it never counts itself ('none' matches no logged sid).
+  const [piece] = await numberPieces(conn, [{ from, body, at: new Date(), sid: messageSid || 'none' }]);
+  return piece;
+}
+
+async function incomingTextForTechnician(conn, text, role) {
+  return role !== 'admin' && await isPieceOfNumber(conn, text) ? HIDDEN_NOTE : textForTechnician(text.body, role);
+}
 
 function parseMetadata(value) {
   if (!value) return {};
@@ -195,7 +270,7 @@ function isNoise(row) {
   return (row.message_type || '') === 'manual' && parseMetadata(row.metadata).human_authored !== true && !isTechLineText(row);
 }
 
-// Held back and counted: a type off the allow-list, money, card or bank details, a number, a link, or one of the customer's STORED
+// Held back and counted: a type off the allow-list, card or bank details, a number, a link, or one of the customer's STORED
 // access codes (every property's). `codes` is the list of stored codes, normalized (NFKC, digits as ASCII, lowercase).
 // A code matches when it stands alone: a non-letter, non-digit character or the edge of the text on both sides ("gate is 12.",
 // "(ab7)", "'blue'"); a code of 1 character is ignored. A code stored with punctuation also matches without it ("1234#" as "1234").
@@ -220,10 +295,10 @@ function mentionsStoredCode(body, codes) {
 }
 
 // The one body screen for any free text a technician may read (the texts here, and the Visit Brief's "Customer asked" items):
-// a billing text (isBillingBody), card / bank / credential / sign-in / secret cues, a run of 3+ digits (times and dates exempt), a link, payment-scoped
-// text, and the customer's stored access codes. 'held' = never shown; 'ok' = passed every screen. `codes` is readStoredCodes' matcher.
+// card / bank / credential / sign-in / secret cues, a run of 3+ digits (times and dates exempt), a link, and the customer's stored
+// access codes. 'held' = never shown; 'ok' = passed every screen. `codes` is readStoredCodes' matcher.
 function screenBodyForTechnician(body, { codes = null } = {}) {
-  const held = isBillingBody(body) || hasNumberRun(body) || hasLink(body) || isPaymentScopedText(body) || mentionsStoredCode(body, codes);
+  const held = hasCardCredentials(body) || hasNumberRun(body) || hasLink(body) || mentionsStoredCode(body, codes);
   return held ? 'held' : 'ok';
 }
 
@@ -250,44 +325,40 @@ function windowStart(scheduledDate) {
   return parseETDateTime(`${etDateString(addETDays(noon, -WINDOW_DAYS))}T00:00`);
 }
 
-// Where the texts start (owner 2026-11-27): ET midnight of the customer's last completed visit before the viewed day (a
-// completed record or a completed appointment, the later of the two), or the 7-day start when that is earlier, never earlier than MAX_WINDOW_DAYS before the visit. A record of the viewed day is not "the
-// last visit". No earlier visit, or a failed read, keeps the 7-day start.
+// The ET day of the customer's last completed service of any type before the viewed day: a completed record or a completed
+// appointment (one can exist without the other), the later of the two. null = none, or either read failed: a partial answer could
+// name an older day. A service of the viewed day is not "the last service".
+async function lastServiceDay(db, svc) {
+  const day = dateOnlyString(svc.scheduled_date);
+  if (!day || !svc.customer_id) return null;
+  try {
+    const record = await db('service_records')
+      .where('customer_id', svc.customer_id)
+      .whereRaw("COALESCE(status, 'completed') = 'completed'")
+      .where('service_date', '<', day)
+      .max('service_date as last')
+      .first();
+    const visit = await db('scheduled_services')
+      .where('customer_id', svc.customer_id)
+      .where('status', 'completed')
+      .where('scheduled_date', '<', day)
+      .max('scheduled_date as last')
+      .first();
+    return [record, visit].map((row) => (row?.last ? dateOnlyString(row.last) : null)).filter(Boolean).sort().pop() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Where the texts start (owner 2026-12-23: only messages since the last completed service): ET midnight of that service's day, never
+// earlier than MAX_WINDOW_DAYS before the visit. No earlier service, or a failed read, keeps the 7-day start.
 async function textWindowStart(db, svc) {
   const sevenDay = windowStart(svc.scheduled_date);
-  if (!sevenDay || !svc.customer_id) return sevenDay;
-  const day = dateOnlyString(svc.scheduled_date);
-  const noon = parseETDateTime(`${day}T12:00`);
-  const floor = parseETDateTime(`${etDateString(addETDays(noon, -MAX_WINDOW_DAYS))}T00:00`);
-  // Two sources: a completed record, and a completed appointment (one can exist without the other). The later day wins.
-  // Either read failing keeps the 7-day start: a partial answer could name an older day and widen the window.
-  let failed = false;
-  const lastOf = async (read) => {
-    try {
-      const row = await read();
-      return row?.last ? dateOnlyString(row.last) : null;
-    } catch {
-      failed = true;
-      return null;
-    }
-  };
-  const fromRecords = await lastOf(() => db('service_records')
-    .where('customer_id', svc.customer_id)
-    .whereRaw("COALESCE(status, 'completed') = 'completed'")
-    .where('service_date', '<', day)
-    .max('service_date as last')
-    .first());
-  const fromVisits = await lastOf(() => db('scheduled_services')
-    .where('customer_id', svc.customer_id)
-    .where('status', 'completed')
-    .where('scheduled_date', '<', day)
-    .max('scheduled_date as last')
-    .first());
-  if (failed) return sevenDay;
-  const last = [fromRecords, fromVisits].filter(Boolean).sort().pop() || null;
+  const last = sevenDay && await lastServiceDay(db, svc);
   if (!last) return sevenDay;
+  const noon = parseETDateTime(`${dateOnlyString(svc.scheduled_date)}T12:00`);
+  const floor = parseETDateTime(`${etDateString(addETDays(noon, -MAX_WINDOW_DAYS))}T00:00`);
   const lastStart = parseETDateTime(`${last}T00:00`);
-  if (!(lastStart < sevenDay)) return sevenDay;
   return lastStart < floor ? floor : lastStart;
 }
 
@@ -409,4 +480,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { isTechnicianHiddenText, draftHasCardDetails, sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasCardCredentials, HIDDEN_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, numberPieceIds, hasLink, hasNumberRun, windowStart, lastServiceDay, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };

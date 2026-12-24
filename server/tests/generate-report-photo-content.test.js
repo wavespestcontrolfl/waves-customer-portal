@@ -144,12 +144,12 @@ test('gate on: an access code in a caption or the summary is redacted before it 
 // provenance wording, even though no caption ever reaches it either way.
 // Original (pre-branch) wording, reproduced verbatim from the diff this P1
 // closed — this is what a gate-off request must still send.
-const PRE_BRANCH_INVALID_OBSERVATIONS_CLAUSE = 'Two narrowly scoped sources may also be used from GROUNDING CONTEXT: tech-confirmed LAWN ASSESSMENT scores are verified findings for this visit and may support their supplied deltas; TREE & SHRUB REVIEWED PHOTO SIGNALS may describe reviewed visual appearances only, with their photo-signal provenance. Tree photo signals never establish a diagnosis, confirmed cause, observed pest species, or completed work.';
+const PRE_BRANCH_INVALID_OBSERVATIONS_CLAUSE = 'One narrowly scoped source may also be used from GROUNDING CONTEXT: TREE & SHRUB REVIEWED PHOTO SIGNALS may describe reviewed visual appearances only, with their photo-signal provenance. Tree photo signals never establish a diagnosis, confirmed cause, observed pest species, or completed work.';
 const PRE_BRANCH_PHOTO_COUNT_NOTE = 'use only separately supplied TREE & SHRUB REVIEWED PHOTO SIGNALS with their limited provenance, never infer unseen photo contents';
 // Gate-ON wording (this branch's own additions) — used only to normalize
 // both sides to the SAME placeholder below, proving the rest of the prompt
 // is untouched by the gate.
-const GATE_ON_INVALID_OBSERVATIONS_CLAUSE = 'Three narrowly scoped sources may also be used, each with its own limited provenance: tech-confirmed LAWN ASSESSMENT scores (from GROUNDING CONTEXT) are verified findings for this visit and may support their supplied deltas; TREE & SHRUB REVIEWED PHOTO SIGNALS (from GROUNDING CONTEXT) may describe reviewed visual appearances only; TECHNICIAN PHOTO OBSERVATIONS below may reference what a specific photo shows ("the photo under the kitchen sink shows droppings") but never upgrades that observation into a confirmed finding, diagnosis, or completed work beyond what the photo visibly shows. None of these three establish a diagnosis, confirmed cause, observed pest species, or completed work.';
+const GATE_ON_INVALID_OBSERVATIONS_CLAUSE = 'Two narrowly scoped sources may also be used, each with its own limited provenance: TREE & SHRUB REVIEWED PHOTO SIGNALS (from GROUNDING CONTEXT) may describe reviewed visual appearances only; TECHNICIAN PHOTO OBSERVATIONS below may reference what a specific photo shows ("the photo under the kitchen sink shows droppings") but never upgrades that observation into a confirmed finding, diagnosis, or completed work beyond what the photo visibly shows. Neither establishes a diagnosis, confirmed cause, observed pest species, or completed work.';
 const GATE_ON_PHOTO_COUNT_NOTE = 'use only separately supplied TREE & SHRUB REVIEWED PHOTO SIGNALS or a TECHNICIAN PHOTO OBSERVATIONS block below, each with its own limited provenance — never infer unseen photo contents';
 
 test('gate off: the system prompt and photo-count note are byte-identical to the pre-branch wording, even with substantive non-photo input', async () => {
@@ -158,7 +158,7 @@ test('gate off: the system prompt and photo-count note are byte-identical to the
   expect(res.statusCode).toBe(200);
   const { system, text } = mockProvider.mock.calls[0][0];
   expect(system).toContain(PRE_BRANCH_INVALID_OBSERVATIONS_CLAUSE);
-  expect(system).not.toContain('Three narrowly scoped sources');
+  expect(system).not.toContain('Two narrowly scoped sources');
   expect(system).not.toContain('TECHNICIAN PHOTO OBSERVATIONS');
   expect(text).toContain(`(a count alone supplies no visual facts; ${PRE_BRANCH_PHOTO_COUNT_NOTE})`);
   expect(text).not.toContain('TECHNICIAN PHOTO OBSERVATIONS');
@@ -186,12 +186,12 @@ test('gate on: the same request differs from the gate-off prompt ONLY by the gat
   expect(offRes.statusCode).toBe(200);
   expect(onSystem).not.toBe(offSystem);
   // The ONLY difference in the system prompt is the provenance clause
-  // swapping from the "Two"/old wording to the "Three"/new wording — every
+  // swapping from the one-source wording to the two-source wording — every
   // other character is identical.
   expect(onSystem.replace(GATE_ON_INVALID_OBSERVATIONS_CLAUSE, 'X')).toBe(
     offSystem.replace(PRE_BRANCH_INVALID_OBSERVATIONS_CLAUSE, 'X'),
   );
-  expect(onSystem).toContain('Three narrowly scoped sources');
+  expect(onSystem).toContain('Two narrowly scoped sources');
   expect(onSystem).toContain('TECHNICIAN PHOTO OBSERVATIONS below may reference');
   // The user-message photo-count note is the only other gated difference —
   // no photoObservationsBlock is appended either way since no captions were
@@ -200,50 +200,24 @@ test('gate on: the same request differs from the gate-off prompt ONLY by the gat
   expect(onText.replace(GATE_ON_PHOTO_COUNT_NOTE, 'X')).toBe(offText.replace(PRE_BRANCH_PHOTO_COUNT_NOTE, 'X'));
 });
 
-// Pre-push P2 (Codex #5145 r2): a valid lawn assessment + reviewed captions
-// pass the INPUT gate (hasReportInput), but assessmentWasOnlyInput ignored
-// captions entirely — so when the assessment grounding load then failed,
-// the route 503'd `lawn_assessment_grounding_unavailable` even though the
-// captions are substantive on their own and generation could proceed from
-// them. `db` here validates the lawn assessment truthy
-// (hasValidLawnAssessment); buildReportCopyContext is already mocked to
-// return `signals: {}` (no hasCurrentLawnAssessment) — i.e. the grounding
-// load "failed" for every test in this file, which is exactly the scenario
-// these two tests are about.
-function withValidLawnAssessment() {
-  db.mockImplementation((table) => {
-    if (table === 'lawn_assessments') {
-      return {
-        where: function where() { return this; },
-        first: async () => ({ id: 'assessment-1' }),
-      };
-    }
-    return defaultDbImpl(table);
-  });
-}
+// A lawn assessment is no longer something the writer can write from (owner
+// 2026-12-22: no lawn scores), so on its own it opens nothing. Reviewed
+// captions still do.
+const CONFIRMED_LAWN_ONLY = { lawnAssessmentId: 'assessment-1' };
 
-test('gate on: a valid assessment + reviewed captions, assessment grounding fails → generation still proceeds on the photo block', async () => {
-  process.env.GATE_REPORT_PHOTO_CONTENT = 'true';
-  withValidLawnAssessment();
+test('a confirmed lawn assessment alone does not open generation', async () => {
   const res = mkRes();
-  await handler(mkReq({
-    lawnAssessmentId: 'assessment-1',
-    photoCaptions: ['Thin turf along the south fence line.'],
-  }), res);
-  expect(res.statusCode).toBe(200);
-  expect(mockProvider).toHaveBeenCalled();
+  await handler(mkReq(CONFIRMED_LAWN_ONLY), res);
+  expect(res.statusCode).toBe(400);
+  expect(mockProvider).not.toHaveBeenCalled();
 });
 
-test('gate off: the same assessment-only-plus-captions request still 503s lawn_assessment_grounding_unavailable', async () => {
-  withValidLawnAssessment();
+test('gate on: reviewed captions beside it still open generation', async () => {
+  process.env.GATE_REPORT_PHOTO_CONTENT = 'true';
   const res = mkRes();
-  await handler(mkReq({
-    lawnAssessmentId: 'assessment-1',
-    photoCaptions: ['Thin turf along the south fence line.'],
-  }), res);
-  expect(res.statusCode).toBe(503);
-  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'lawn_assessment_grounding_unavailable' }));
-  expect(mockProvider).not.toHaveBeenCalled();
+  await handler(mkReq({ ...CONFIRMED_LAWN_ONLY, photoCaptions: ['Thin turf along the south fence line.'] }), res);
+  expect(res.statusCode).toBe(200);
+  expect(mockProvider).toHaveBeenCalled();
 });
 
 // Pre-push P2 (Codex #5145 r3): the client's generation-invalidation

@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import EstimateSendDialog from './EstimateSendDialog';
+import EstimateSendDialog, { EstimateSendProvider, useEstimateSend } from './EstimateSendDialog';
 import { etDatetimeLocalValue } from '../../lib/timezone';
 const preview = {
  id:'qa-estimate', status:'draft', editVersion:'a'.repeat(64), updatedAt:'2026-01-01T12:00:00Z',
@@ -20,20 +20,20 @@ describe('saved estimate send confirmation',()=>{
   const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?transport:json(preview));vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   expect(await screen.findByText('QA Recipient')).toBeInTheDocument();
-  const confirm=screen.getByRole('button',{name:'Confirm send'});expect(confirm).toBeDisabled();
+  const confirm=screen.getByRole('button',{name:'Send',exact:true});
   fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
   expect(screen.getByText(preview.messages.sms)).toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
   fireEvent.click(confirm);fireEvent.click(confirm);
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
-  expect(screen.getByRole('button',{name:'Confirm send'})).toHaveAttribute('aria-busy','true');
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toHaveAttribute('aria-busy','true');
   expect(confirm).toBeDisabled();
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body).toMatchObject({sendMethod:'sms',expectedEditVersion:preview.editVersion,messageVersion:preview.messageVersion});
   expect(body).not.toHaveProperty('confirmedPalmCount');
   finish({ok:true,status:200,json:async()=>({sent:true,channels:{sms:{ok:true,real:true}}})});
-  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
-  expect(screen.queryByRole('button',{name:'Confirm send'})).not.toBeInTheDocument();
+  expect(await screen.findByText(/\(941\) 555-0100: sent\.|qa@example\.invalid: sent\./)).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'Send',exact:true})).not.toBeInTheDocument();
  });
  it('retries a lost response with exactly the same body and attempt key',async()=>{
   let posts=0;
@@ -43,9 +43,9 @@ describe('saved estimate send confirmation',()=>{
   });vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('saved estimate is retained');
-  fireEvent.click(screen.getByRole('button',{name:'Check / retry attempt'}));
+  fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));
   expect(await screen.findByText(/No new message was sent/)).toBeInTheDocument();
   const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>o.body);
   expect(bodies).toHaveLength(2);expect(bodies[1]).toBe(bodies[0]);
@@ -54,15 +54,15 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',vi.fn(()=>json(preview)));
   const mounted=render(<EstimateSendDialog request={{id:preview.id,expectedEditVersion:'older'}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
-  expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
   expect(screen.getByRole('alert')).toHaveTextContent('changed since the editor loaded');
   mounted.unmount();
   vi.stubGlobal('fetch',vi.fn((url,opts)=>opts?.method==='POST'?json({sent:false,channels:{sms:{ok:false,real:false,error:'SMS suppressed'}}},422):json(preview)));
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByText(/Text message to .*SMS suppressed/)).toBeInTheDocument();
-  expect(screen.queryByText(/provider accepted/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/: sent/)).not.toBeInTheDocument();
  });
  it('a satellite palm count asks for the typed count: none or another number is refused before any send, the priced one rides the attempt',async()=>{
   const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{sms:{ok:true,real:true}}}):json({...preview,satellitePalmCount:14}));vi.stubGlobal('fetch',fetcher);
@@ -70,15 +70,15 @@ describe('saved estimate send confirmation',()=>{
   fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
   const count=screen.getByLabelText(/Palms you counted on the aerial photo/);
   expect(count).toHaveAccessibleDescription(/Count a clump or a multi-trunk palm as one palm/);
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('Type the number of palms you counted on the aerial photo.');
   fireEvent.change(count,{target:{value:'6'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('You counted 6 palms, but this quote priced 14. Rebuild the quote with 6 palms in the estimate builder, then send it.');
   expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
   fireEvent.change(count,{target:{value:'14'}});
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   expect(JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body)).toMatchObject({confirmedPalmCount:14});
  });
@@ -101,14 +101,14 @@ describe('saved estimate send confirmation',()=>{
   });vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('SMS channel unavailable');
   expect(screen.getByRole('alert')).not.toHaveTextContent('Retrying checks the same attempt');
   const emailRadio=screen.getByRole('radio',{name:'Email',exact:true});
   expect(emailRadio).not.toBeDisabled();
   fireEvent.click(emailRadio);
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
-  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  expect(await screen.findByText(/\(941\) 555-0100: sent\.|qa@example\.invalid: sent\./)).toBeInTheDocument();
   const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
   expect(bodies).toHaveLength(2);
   expect(bodies[0].sendMethod).toBe('sms');
@@ -122,7 +122,7 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('The saved estimate is retained. Retrying checks the same attempt.');
  });
  it('treats an unreadable JSON body on 200 OK as uncertain, preserves the attempt key, and notifies onClose',async()=>{
@@ -138,12 +138,12 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={onClose}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('unreadable send receipt');
-  expect(screen.getByRole('button',{name:'Check / retry attempt'})).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Retry',exact:true})).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
   expect(onClose).toHaveBeenCalledWith({uncertain:true});
-  fireEvent.click(screen.getByRole('button',{name:'Check / retry attempt'}));
+  fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));
   expect(await screen.findByText(/No new message was sent/)).toBeInTheDocument();
   const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>o.body);
   expect(bodies).toHaveLength(2);
@@ -179,15 +179,15 @@ describe('saved estimate send confirmation',()=>{
    render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
    fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
    fireEvent.change(screen.getByLabelText('Send later in Eastern time'),{target:{value:'2026-06-01T10:05'}});
-   fireEvent.click(screen.getByRole('button',{name:'Confirm scheduled send'}));
+   fireEvent.click(screen.getByRole('button',{name:'Schedule',exact:true}));
    expect(await screen.findByRole('alert')).toHaveTextContent('Lost response');
 
    vi.setSystemTime(new Date('2026-06-01T14:10:00Z'));
-   fireEvent.click(screen.getByRole('button',{name:'Check / retry attempt'}));
+   fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));
    expect(await screen.findByRole('alert')).toHaveTextContent('Delivery claim still active');
-   expect(screen.getByRole('button',{name:'Check / retry attempt'})).toBeInTheDocument();
+   expect(screen.getByRole('button',{name:'Retry',exact:true})).toBeInTheDocument();
 
-   fireEvent.click(screen.getByRole('button',{name:'Check / retry attempt'}));
+   fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));
    expect(await screen.findByText(/No new message was sent/)).toBeInTheDocument();
    const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>o.body);
    expect(bodies).toHaveLength(3);
@@ -211,23 +211,23 @@ describe('saved estimate send confirmation',()=>{
 
    const first=render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
    fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
-   expect(screen.queryByLabelText('CC (optional)')).not.toBeInTheDocument();
+   expect(screen.queryByLabelText('CC')).not.toBeInTheDocument();
 
    fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
-   const ccField=screen.getByLabelText('CC (optional)');
+   const ccField=screen.getByLabelText('CC');
    fireEvent.change(ccField,{target:{value:' Boss@Example.com , second@example.com, boss@example.com '}});
-   fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
-   expect(await screen.findByText(/qa@example\.invalid \(CC: boss@example\.com, second@example\.com\): provider accepted/)).toBeInTheDocument();
+   fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+   expect(await screen.findByText(/qa@example\.invalid \(CC: boss@example\.com, second@example\.com\): sent/)).toBeInTheDocument();
    const body1=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
    expect(body1.ccEmails).toEqual(['boss@example.com','second@example.com']);
    first.unmount();
 
    render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
    fireEvent.click(await screen.findByRole('radio',{name:'Text message and email',exact:true}));
-   fireEvent.change(screen.getByLabelText('CC (optional)'),{target:{value:'team@example.com'}});
+   fireEvent.change(screen.getByLabelText('CC'),{target:{value:'team@example.com'}});
    fireEvent.change(screen.getByLabelText('Send later in Eastern time'),{target:{value:'2026-06-01T10:05'}});
-   fireEvent.click(screen.getByRole('button',{name:'Confirm scheduled send'}));
-   expect(await screen.findByText(/\(CC: team@example\.com\)\. No provider handoff yet\./)).toBeInTheDocument();
+   fireEvent.click(screen.getByRole('button',{name:'Schedule',exact:true}));
+   expect(await screen.findByText(/\(CC: team@example\.com\)\. Not sent yet\./)).toBeInTheDocument();
   }finally{
    vi.useRealTimers();
   }
@@ -243,23 +243,23 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  const ccField=screen.getByLabelText('CC (optional)');
+  const ccField=screen.getByLabelText('CC');
 
   fireEvent.change(ccField,{target:{value:'bad-email'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('valid CC email addresses');
 
   fireEvent.change(ccField,{target:{value:'QA@example.invalid'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent("Remove the customer's email from CC");
 
   fireEvent.change(ccField,{target:{value:'a@x.com,b@x.com,c@x.com,d@x.com,e@x.com,f@x.com'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('up to 5 email addresses');
 
   // Switching to Text message omits invalid/stale CC input cleanly.
   fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const firstBody=JSON.parse(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')[0][1].body);
   expect(firstBody.sendMethod).toBe('sms');
@@ -268,10 +268,10 @@ describe('saved estimate send confirmation',()=>{
   // After 400 unlock, user can switch back to Email, fix CC, and send with a fresh idempotencyKey.
   expect(await screen.findByRole('alert')).toHaveTextContent('Invalid CC rejected by server');
   fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
-  const unlockedCc=screen.getByLabelText('CC (optional)');
+  const unlockedCc=screen.getByLabelText('CC');
   expect(unlockedCc).not.toBeDisabled();
   fireEvent.change(unlockedCc,{target:{value:'fixed@example.com'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByText(/qa@example\.invalid \(CC: fixed@example\.com\)/)).toBeInTheDocument();
   const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
   expect(bodies).toHaveLength(2);
@@ -293,11 +293,11 @@ describe('saved estimate send confirmation',()=>{
   expect(checkbox).not.toBeChecked();
 
   fireEvent.click(checkbox);
-  expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
   resolveSecondPreview({ok:true,status:200,json:async()=>({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-v2'})});
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
 
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body).toMatchObject({sendMethod:'email',attachPdf:true,messageVersion:'message-v2'});
@@ -324,8 +324,8 @@ describe('saved estimate send confirmation',()=>{
   await waitFor(()=>expect(fetcher.mock.calls.some(([u])=>String(u).includes('attachPdf=1'))).toBe(true));
 
   fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body).toMatchObject({sendMethod:'sms',messageVersion:'message-v1'});
@@ -344,15 +344,15 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled();
+  expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled();
 
   fireEvent.click(screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i}));
   await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Preview refresh failed'));
-  expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
 
   failPdfPreview=false;
-  fireEvent.click(screen.getByRole('button',{name:'Retry preview'}));
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
  });
 
  it('shows suggested product label/SDS picker for email, caps at 4, and sends selected productDocs',async()=>{
@@ -375,8 +375,10 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  expect(await screen.findByText('Suggested')).toBeInTheDocument();
-  expect(screen.getByText('0/4 selected')).toBeInTheDocument();
+  const heading=await screen.findByRole('button',{name:/Product labels & SDS/});
+  expect(screen.queryByText('Termidor SC')).not.toBeInTheDocument();
+  fireEvent.click(heading);
+  expect(screen.getByText('Suggested')).toBeInTheDocument();
 
   const search = screen.getByRole('searchbox', { name: 'Search' });
   expect(search).not.toHaveAttribute('placeholder');
@@ -389,15 +391,15 @@ describe('saved estimate send confirmation',()=>{
   fireEvent.click(screen.getByLabelText('Attach Termidor SC SDS'));
   fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 Label'));
   fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 SDS'));
-  expect(screen.getByText('4/4 selected')).toBeInTheDocument();
+  expect(screen.getByText('Maximum 4 documents selected for this email.')).toBeInTheDocument();
   expect(screen.getByLabelText('Attach Snapshot 2.5TG Label')).toBeDisabled();
 
   fireEvent.click(screen.getByLabelText('Remove LESCO 0-0-16 (SDS)'));
   fireEvent.click(screen.getByLabelText('Attach Termidor SC SDS'));
   fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 Label'));
-  expect(screen.getByText('1/4 selected')).toBeInTheDocument();
+  expect(screen.getAllByRole('button',{name:/^Remove /})).toHaveLength(1);
 
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.productDocs).toEqual([{productId:'11111111-1111-4111-8111-111111111111',docType:'label'}]);
@@ -417,7 +419,7 @@ describe('saved estimate send confirmation',()=>{
   expect(screen.queryByText(/Product labels & SDS/i)).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body).not.toHaveProperty('productDocs');
@@ -444,14 +446,16 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  fireEvent.click(await screen.findByLabelText('Attach Termidor SC Label'));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(await screen.findByRole('button',{name:/Product labels & SDS/}));
+  expect(screen.queryByText('Suggested')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Attach Termidor SC Label'));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('Product label and SDS attachments are currently disabled.');
   expect(screen.getByRole('alert')).not.toHaveTextContent('Retrying checks the same attempt');
-  expect(screen.getByText('0/4 selected')).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:/^Remove /})).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
-  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  expect(await screen.findByText(/\(941\) 555-0100: sent\.|qa@example\.invalid: sent\./)).toBeInTheDocument();
   const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
   expect(bodies).toHaveLength(2);
   expect(bodies[0].productDocs).toHaveLength(1);
@@ -477,10 +481,9 @@ describe('saved estimate send confirmation',()=>{
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
 
   const estBox=screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i});
-  const guideBox=screen.getByRole('checkbox',{name:/Attach Service Guide PDF \(no estimate total\)/i});
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Service Guide PDF \(no price\)/i});
   expect(estBox).not.toBeChecked();
   expect(guideBox).not.toBeChecked();
-  expect(screen.getByText(/Choose either the Estimate PDF or one Service Guide PDF/i)).toBeInTheDocument();
 
   fireEvent.click(estBox);
   expect(estBox).toBeChecked();
@@ -488,9 +491,9 @@ describe('saved estimate send confirmation',()=>{
   expect(guideBox).toBeChecked();
   expect(estBox).not.toBeChecked();
 
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
   fireEvent.change(screen.getByLabelText('Select Service Guide PDF'),{target:{value:'lawn_care'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.attachServiceGuideKey).toBe('lawn_care');
@@ -515,18 +518,18 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  const guideBox=screen.getByRole('checkbox',{name:/Attach Pest Protection Guide PDF \(no estimate total\)/i});
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Pest Protection Guide PDF \(no price\)/i});
   fireEvent.click(guideBox);
   expect(guideBox).toBeChecked();
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('Service Guide PDF attachments are currently disabled.');
   expect(screen.getByRole('alert')).not.toHaveTextContent('Retrying checks the same attempt');
   expect(guideBox).not.toBeChecked();
 
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
-  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  expect(await screen.findByText(/\(941\) 555-0100: sent\.|qa@example\.invalid: sent\./)).toBeInTheDocument();
   const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
   expect(bodies).toHaveLength(2);
   expect(bodies[0].attachServiceGuideKey).toBe('pest_control');
@@ -554,13 +557,13 @@ describe('saved estimate send confirmation',()=>{
 
   // Removing the estimate link blocks before any POST
   fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay!\n\nReply STOP to opt out.'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('Keep the estimate link in the text message');
   expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
 
   // Removing the opt-out disclosure blocks before any POST
   fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay! portal.wavespestcontrol.com/estimate/trish-123'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByRole('alert')).toHaveTextContent('Reply STOP to opt out.');
   expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
 
@@ -571,7 +574,7 @@ describe('saved estimate send confirmation',()=>{
   // Editing while keeping the link sends customSmsText
   const customBody='Hi Trish, sorry for the delay! Here is your quote: portal.wavespestcontrol.com/estimate/trish-123\n\nReply STOP to opt out.';
   fireEvent.change(smsBox,{target:{value:customBody}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.customSmsText).toBe(customBody);
@@ -601,12 +604,85 @@ describe('saved estimate send confirmation',()=>{
   fireEvent.click(boxAgain);
   expect(boxAgain).toBeChecked();
 
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.offerTreatToday).toBe(true);
  });
 
+ describe('the channel already chosen on open',()=>{
+  const opened=async(shown,request={})=>{
+   vi.stubGlobal('fetch',vi.fn(()=>json({...preview,...shown})));
+   render(<EstimateSendDialog request={{id:preview.id,...request}} onClose={vi.fn()}/>);
+   await screen.findByText('QA Recipient');
+  };
+  it.each([
+   ['text and email when both are on file',{},{},'Text message and email'],
+   ['text alone when there is no email',{customerEmail:null},{},'Text message'],
+   ['email alone when there is no phone',{customerPhone:null},{},'Email'],
+   ['email alone when the phone cannot be texted',{smsBlockReason:'Not textable'},{},'Email'],
+   ['only the failed channel on a retry',{},{allowedChannels:['email']},'Email'],
+  ])('is %s',async(_,shown,request,label)=>{
+   await opened(shown,request);
+   expect(screen.getByRole('radio',{name:label,exact:true})).toBeChecked();
+   expect(screen.getByRole('button',{name:'Send',exact:true})).toBeEnabled();
+  });
+  it('is none, with sending off, when there is no phone or email',async()=>{
+   await opened({customerPhone:null,customerEmail:null});
+   screen.getAllByRole('radio').forEach((radio)=>expect(radio).not.toBeChecked());
+   expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+  });
+ });
+ describe('closing after a send',()=>{
+  const both={sms:{ok:true,real:true},email:{ok:true,real:true}};
+  const sendWith=async(receipt,status=200)=>{
+   const onClose=vi.fn();
+   vi.stubGlobal('fetch',vi.fn((url,opts)=>opts?.method==='POST'?json(receipt,status):json(preview)));
+   render(<EstimateSendDialog request={{id:preview.id}} onClose={onClose}/>);
+   fireEvent.click(await screen.findByRole('button',{name:'Send',exact:true}));
+   return onClose;
+  };
+  it.each([
+   ['sent on every channel',{sent:true,channels:both}],
+   ['scheduled',{success:true,scheduled:true,scheduledAt:'2030-01-01T14:00:00Z'}],
+  ])('closes by itself once %s',async(_,receipt)=>{
+   const onClose=await sendWith(receipt);
+   await waitFor(()=>expect(onClose).toHaveBeenCalledTimes(1));
+   expect(onClose).toHaveBeenCalledWith(expect.objectContaining(receipt));
+  });
+  it('moves the page on after a clean send, and not after one that failed on a channel',async()=>{
+   let receipt={sent:true,partialFailure:true,channels:{...both,email:{ok:false,error:'Email bounced'}}};
+   vi.stubGlobal('fetch',vi.fn((url,opts)=>json(opts?.method==='POST'?receipt:preview)));
+   const Opener=()=>{const open=useEstimateSend();return <button onClick={()=>open(preview.id)}>Open</button>;};
+   const onSent=vi.fn();
+   render(<EstimateSendProvider onSent={onSent}><Opener/></EstimateSendProvider>);
+   const send=async()=>{
+    fireEvent.click(screen.getByRole('button',{name:'Open'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Send',exact:true}));
+   };
+   await send();
+   fireEvent.click(await screen.findByRole('button',{name:'Done'}));
+   expect(onSent).not.toHaveBeenCalled();
+   receipt={sent:true,channels:both};
+   await send();
+   await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+   expect(onSent).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+   ['one channel failed',{sent:true,partialFailure:true,channels:{...both,email:{ok:false,real:false,error:'Email bounced'}}},200,/Email bounced/],
+   ['nothing was sent',{sent:false,channels:{sms:{ok:false,error:'SMS suppressed'}}},422,/SMS suppressed/],
+   ['a channel is uncertain',{sent:true,channels:{...both,sms:{ok:true,uncertain:true}}},200,/provider outcome uncertain/],
+   ['a grouped property was not published',{sent:true,channels:both,groupPublicationFailures:1},200,/grouped properties were not published/],
+   ['the photo assessment was left out',{sent:true,channels:both,photoAssessment:'skipped'},200,/without the photo assessment/],
+   ['it is an earlier receipt',{sent:true,replayed:true,channels:both},200,/No new message was sent/],
+  ])('stays open to read when %s',async(_,receipt,status,text)=>{
+   const onClose=await sendWith(receipt,status);
+   expect(await screen.findByText(text)).toBeInTheDocument();
+   expect(onClose).not.toHaveBeenCalled();
+   fireEvent.click(screen.getByRole('button',{name:'Done'}));
+   expect(onClose).toHaveBeenCalledTimes(1);
+  });
+ });
  describe('the photo assessment box',()=>{
   const offer={type:'lawn',id:'11111111-2222-4333-8444-555555555555',label:'Lawn assessment, Dec 21, 2026: chinch bug activity'};
   const BOX=/Show the photo assessment on the estimate page/;
@@ -616,17 +692,17 @@ describe('saved estimate send confirmation',()=>{
    render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
    fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
   };
-  const confirm=()=>fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  const confirm=()=>fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   const answering=(shown,sent)=>vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{sms:{ok:true,real:true}},...sent}):json({...preview,...shown}));
 
-  it('starts ticked with the assessment named, and the send carries it and says it is on the page',async()=>{
+  it('starts ticked with the assessment named, and the send carries it',async()=>{
    const fetcher=answering({photoAssessmentOffer:offer},{photoAssessment:'frozen'});
    await open(fetcher);
    expect(screen.getByRole('checkbox',{name:BOX})).toBeChecked();
    expect(screen.getByText(/Lawn assessment, Dec 21, 2026: chinch bug activity/)).toBeInTheDocument();
    expect(screen.getByRole('link',{name:'Review assessment'})).toHaveAttribute('href',`/admin/lawn-assessments?open=lawn:${offer.id}`);
    confirm();
-   expect(await screen.findByText('The photo assessment is on the estimate page.')).toBeInTheDocument();
+   await waitFor(()=>expect(posted(fetcher)).toHaveLength(1));
    expect(posted(fetcher)[0].photoAssessment).toEqual({type:'lawn',id:offer.id});
   });
   it('unticked, the send says to leave it off',async()=>{
@@ -694,12 +770,12 @@ describe('saved estimate send confirmation',()=>{
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   const input=await screen.findByLabelText('Send later in Eastern time');
   expect(input).toHaveValue(etDatetimeLocalValue(futureIso));
-  expect(screen.getByRole('button',{name:'Confirm scheduled send'})).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Schedule',exact:true})).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button',{name:'Send now instead'}));
   expect(input).toHaveValue('');
   fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.scheduledAt).toBeNull();
@@ -743,7 +819,7 @@ describe('saved estimate send confirmation',()=>{
   expect(screen.getByRole('button',{name:'Close'})).toBeDisabled();
   resolvePhotoPost();
   await waitFor(()=>expect(screen.getByRole('checkbox',{name:/Show photo to customer/i})).toBeChecked());
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm scheduled send'})).not.toBeDisabled());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Schedule',exact:true})).not.toBeDisabled());
   expect(screen.queryByText(/This offer changed since the editor loaded/i)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
   expect(onClose).toHaveBeenCalledWith({fieldFindingUpdated:true});

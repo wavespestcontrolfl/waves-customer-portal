@@ -93,7 +93,7 @@ describe("preserved Settings and diagnostic capabilities", () => {
     expect(await screen.findByText(/Failed to load integrations: HTTP 503/)).toBeInTheDocument();
     expect(screen.queryByText("Synthetic provider")).not.toBeInTheDocument();
     failure = null;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Synthetic provider")).toBeInTheDocument();
     expect(screen.queryByText(/Failed to load integrations/)).not.toBeInTheDocument();
   });
@@ -135,7 +135,7 @@ describe("preserved Settings and diagnostic capabilities", () => {
     mount(<ToolHealthPage />);
     expect(await screen.findByText("Failed to load: HTTP 503")).toBeInTheDocument();
     failure = null;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Synthetic runtime failure")).toBeInTheDocument();
   });
 

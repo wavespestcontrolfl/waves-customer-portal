@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { forgetProductPhotos } from "../../lib/productPhotos";
 import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import {
   useLocation,
@@ -43,6 +44,8 @@ import {
   adminFetch,
   unitText,
 } from "./inventoryCompactHelpers";
+import ProductPhoto from "../../components/ProductPhoto";
+import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
@@ -1134,7 +1137,7 @@ function PriceSyncTab({ showToast }) {
           {csvPreview && (
             <>
               <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
-              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy CSV</Button>
+              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy</Button>
             </>
           )}
           <div>
@@ -1846,7 +1849,9 @@ function UnitReviewTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low" };
+const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
+  "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
 const NEW_PRODUCT = {
   name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
@@ -1933,7 +1938,7 @@ export function ProductsTab({
     try {
       const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
       const pData = await adminFetch(
-        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}${LIST_FILTERS[filter] || ""}${linked}`,
+        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`,
       );
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];
@@ -2002,18 +2007,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = {
-      name: p.name || "",
-      category: p.category || "",
-      activeIngredient: p.activeIngredient || "",
-      moaGroup: p.moaGroup || "",
-      containerSize: p.containerSize || "",
-      formulation: p.formulation || "",
-      sku: p.sku || "",
-      inventoryOnHand: p.inventoryOnHand ?? "",
-      inventoryUnit: p.inventoryUnit || "",
-      lowStockThreshold: p.lowStockThreshold ?? "",
-    };
+    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, p[field] ?? ""]));
     editStart.current = form;
     setEditing(p.id);
     setEditForm(form);
@@ -2139,7 +2133,7 @@ export function ProductsTab({
                     <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
                   <TD className="inv-cell-category" data-label="Category">
-                    <Badge tone="neutral">{p.category}</Badge>
+                    <Badge tone="neutral">{p.categoryGroup || p.category}</Badge>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient || "—"}
@@ -2543,7 +2537,8 @@ function RestockRequestRow({
 
 // Everything else the office may want to know about a request, in the order they ask it.
 function RestockRequestFacts({ request }) {
-  const vendorHref = safeExternalHref(request.vendorProductUrl);
+  const productHref = safeExternalHref(request.vendorProductUrl);
+  const vendorHref = productHref || safeExternalHref(request.vendorSearchUrl);
   const visitDay = formatETDateOnly(request.scheduledDate, { month: "short", day: "numeric" });
   const facts = [
     request.shortName && request.shortName !== request.productName && request.productName,
@@ -2559,7 +2554,7 @@ function RestockRequestFacts({ request }) {
       {vendorHref && (
         <a href={vendorHref} target="_blank" rel="noopener noreferrer"
           className="inline-flex min-h-11 items-center underline underline-offset-2">
-          Open order page ↗
+          {productHref ? "Open order page" : `Find it at ${request.vendor}`} ↗
         </a>
       )}
     </div>
@@ -2988,6 +2983,7 @@ function VendorPriceRow({ vp }) {
 function ProductFacts({ product }) {
   const unit = unitText(product.inventoryUnit);
   const facts = [
+    ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],
@@ -3001,6 +2997,40 @@ function ProductFacts({ product }) {
           {label}: <span className="text-zinc-900">{value}</span>
         </span>
       ))}
+    </div>
+  );
+}
+
+// The office's photo of the product: the schedule's low-stock tiles show it. Staff only.
+function PhotoEditor({ product, showToast, onInventoryChanged }) {
+  const input = useRef(null);
+  const [saving, setSaving] = useState(false);
+  const savePhoto = async (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (!file) return;
+    const form = new FormData();
+    form.append("photo", file);
+    setSaving(true);
+    try {
+      // Inventory's own helper always says JSON; a file needs its own content type.
+      await adminFetchFile(`/admin/inventory/${product.id}/photo`, { method: "POST", body: form });
+      forgetProductPhotos();
+      showToast?.("Photo saved");
+      onInventoryChanged?.();
+    } catch (e) {
+      showToast?.(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex items-center gap-3 pb-3">
+      <ProductPhoto url={product.photoUrl} size={72} />
+      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
+      <Button onClick={() => input.current?.click()} disabled={saving}>
+        {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
+      </Button>
     </div>
   );
 }
@@ -3029,6 +3059,7 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
+      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
