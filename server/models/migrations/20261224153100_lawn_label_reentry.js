@@ -12,7 +12,8 @@
  *   Stonewalls, Topchoice (no home-lawn re-entry line) and granular fertilizers.
  * - Left alone: baits, palm fertilizers, and any product whose label was not read.
  *
- * Only a blank or one of the FILLER lines is replaced; any other wording stands. down() is a no-op: rows are admin-editable.
+ * Only a blank or one of the FILLER lines is replaced. A summary goes in only over a blank, FILLER or STOCK text: any other
+ * wording in either column is the office's, may be stricter, and stays what the report reads. down() is a no-op: rows are admin-editable.
  */
 const TAG = 'migration:20261224153100';
 const DRY = 'Keep people and pets off treated areas until sprays have dried.';
@@ -21,6 +22,18 @@ const FILLER = [
   'Follow the product label and technician service report before re-entering treated areas.',
   'Follow the technician service report for any product-specific instructions.',
   'Water in per the visit notes; no re-entry wait once dry.',
+];
+// The catalog's own earlier lines (20261202040000 and the approvals before it), none stricter than the line written here.
+const STOCK = [
+  DRY, WATERED,
+  'Keep people and pets off treated areas until sprays have dried completely.',
+  'Keep people and pets off treated areas until dry.',
+  'Keep people and pets off treated turf until granules are watered in per label directions and the lawn is dry.',
+  'Keep people and pets off treated areas until watered in and the lawn is dry.',
+  'Follow the technician service report; keep people and pets off treated areas until liquid applications dry.',
+  'No re-entry to treated turf until the spray has dried and the turf or soil is dry.',
+  'Home-lawn label allows people and pets to re-enter after application; some uses direct light irrigation afterward.',
+  'A granular turf fungicide; no entry until the dust has settled, and root-zone diseases are watered in.',
 ];
 
 // Each pesticide by name and by the EPA numbers its label was read under: a row under another number is left alone.
@@ -91,6 +104,7 @@ const FILLS = [
 
 const ANUEW = 'Anuew EZ Plant Growth Regulator';
 const open = (value) => !String(value || '').trim() || FILLER.includes(value.trim());
+const ours = (row) => open(row.reentry_summary) && (open(row.reentry_text) || STOCK.includes(row.reentry_text.trim()));
 
 // The owner's EPA notice for Anuew EZ (2026-12-24): the number goes in only where the row has none.
 async function fillAnuewNumber(knex) {
@@ -105,8 +119,8 @@ exports.up = async function up(knex) {
     const rows = await knex('products_catalog').where({ name }).forUpdate().select('id', 'epa_reg_number', 'reentry_text', 'reentry_summary');
     for (const row of rows) {
       if (epas && !epas.includes(String(row.epa_reg_number || '').trim())) continue;
+      if (!ours(row)) continue;
       const columns = ['reentry_summary', 'reentry_text'].filter((column) => open(row[column]));
-      if (!columns.includes('reentry_summary')) continue;
       const filled = Object.fromEntries(columns.map((column) => [column, line]));
       await knex('products_catalog').where({ id: row.id }).update({ ...filled, updated_at: knex.fn.now() });
       await recordAuditEvent({

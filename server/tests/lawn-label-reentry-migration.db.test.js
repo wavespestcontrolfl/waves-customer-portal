@@ -52,6 +52,16 @@ jest.setTimeout(30000);
     expect(await office()).toMatchObject({ reentry_text: null, reentry_summary: 'Office wording.' });
   }));
 
+  test('an office line in the older column is never shadowed by a summary', () => rolledBack(async (trx) => {
+    const reentry_text = 'Keep pets off treated areas for 48 hours.';
+    const blank = await add(trx, 'Velista', { reentry_text });
+    const filler = await add(trx, 'Torque SC', { reentry_text, reentry_summary: FILLER[0] });
+    await migration.up(trx);
+    expect(await blank()).toMatchObject({ reentry_text, reentry_summary: null });
+    expect(await filler()).toMatchObject({ reentry_text, reentry_summary: FILLER[0] });
+    expect(ruleOf(await blank(), 'broadcast_spray')).toBeNull();
+  }));
+
   test('a row under an EPA number whose label was not read is left alone', () => rolledBack(async (trx) => {
     const read = await add(trx, 'Velista', { epa_reg_number: '1-1' });
     await migration.up(trx);
