@@ -122,7 +122,7 @@ function DashboardBody({ rank, ai }) {
   return (
     <>
       <GoogleCharts positions={totals.positions} up={totals.up} down={totals.down} />
-      <AiAnswersExhibit total={ai.total} withAIO={ai.withAIO} withSources={ai.withSources} wavesCited={ai.wavesCited} />
+      <AiAnswersExhibit total={ai.total} checked={ai.checked} withAIO={ai.withAIO} withSources={ai.withSources} wavesCited={ai.wavesCited} />
       {rows.length > 0 && <KeywordList rows={rows} totals={totals} />}
       {leftOut.length > 0 && <LeftOutCard rows={leftOut} />}
     </>

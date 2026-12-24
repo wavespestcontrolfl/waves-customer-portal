@@ -172,7 +172,7 @@ it("draws an AI answer nobody read the sources of as an answer, never as one tha
   await renderDashboard({
     summary: { total: 1, checked: 1, onPageOne: 0 },
     rankings: [kw("termite control venice", "unranked")],
-    ai: { total: 12, withAIO: 10, withSources: 0, wavesCited: 0, quickWins: [] },
+    ai: { total: 12, checked: 12, withAIO: 10, withSources: 0, wavesCited: 0, quickWins: [] },
   });
   expect(chartParts("of 12 searches show an AI answer")).toEqual(["AI answer10", "No AI answer2"]);
   expect(screen.queryByText("Leaves us out")).not.toBeInTheDocument();
@@ -184,12 +184,12 @@ it("says who is named instead of Waves where the sources were read", async () =>
     summary: { total: 1, checked: 1, onPageOne: 0 },
     rankings: [kw("termite control venice", "unranked")],
     ai: {
-      total: 12, withAIO: 10, withSources: 4, wavesCited: 1,
+      total: 12, checked: 11, withAIO: 10, withSources: 4, wavesCited: 1,
       quickWins: [{ keyword: "termite control venice", city: "Venice", sources: [{ domain: "orkin.com" }] }],
     },
   });
   expect(chartParts("of 4 AI answers leave us out")).toEqual([
-    "Names Waves1", "Leaves us out3", "Not read6", "No AI answer2",
+    "Names Waves1", "Leaves us out3", "Not read6", "No AI answer1", "Not checked1",
   ]);
   const card = screen.getByRole("heading", { name: "Leaves us out" }).closest('[data-qa="seo-left-out"]');
   // The keyword names its town, so the town is not repeated under it.

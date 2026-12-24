@@ -15,9 +15,9 @@ export function clicksHeadline({ first, last, to, since }) {
 }
 
 // `named` and `leftOut` count the answers whose sources were read. With none read, the one fact known is
-// how many of the searches show an answer at all.
-export function aiAnswersHeadline({ named, leftOut, shown = 0, total = 0 }) {
-  if (named + leftOut === 0) return { figure: count(shown), line: `of ${count(total)} searches show an AI answer` };
+// how many of the searches that were checked show an answer at all.
+export function aiAnswersHeadline({ named, leftOut, shown = 0, checked = 0 }) {
+  if (named + leftOut === 0) return { figure: count(shown), line: `of ${count(checked)} searches show an AI answer` };
   if (leftOut > named) return { figure: count(leftOut), line: `of ${count(named + leftOut)} AI answers leave us out`, bad: true };
   return { figure: count(named), line: `of ${count(named + leftOut)} AI answers name Waves` };
 }

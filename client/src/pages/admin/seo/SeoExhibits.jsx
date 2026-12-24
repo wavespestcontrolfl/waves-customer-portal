@@ -13,17 +13,18 @@ const shortDay = (day) => formatETDateOnly(day, { month: "short", day: "numeric"
 const counted = (rows) => rows.map(([label, amount, color]) => ({ key: label, label, amount, color, value: count(amount) }));
 
 // Who an AI answer names is known only where its sources were read (`withSources`). An answer nobody
-// read the sources of counts as an answer, never as one that leaves us out.
-export function AiAnswersExhibit({ total = 0, withAIO = 0, withSources = 0, wavesCited = 0 }) {
+// read the sources of counts as an answer, never as one that leaves us out. A search no check has looked
+// at (`total` less `checked`) is "Not checked", never "No AI answer".
+export function AiAnswersExhibit({ total = 0, checked = 0, withAIO = 0, withSources = 0, wavesCited = 0 }) {
   if (total === 0 || withAIO === 0) return null;
   const leftOut = Math.max(0, withSources - wavesCited);
   const unread = Math.max(0, withAIO - withSources);
-  const none = ["No AI answer", Math.max(0, total - withAIO), TONE.soft];
+  const rest = [["No AI answer", Math.max(0, checked - withAIO), TONE.soft], total > checked && ["Not checked", total - checked, TONE.soft]];
   const rows = withSources > 0
-    ? [["Names Waves", wavesCited], ["Leaves us out", leftOut, TONE.bad], unread > 0 && ["Not read", unread, TONE.soft], none]
-    : [["AI answer", withAIO], none];
+    ? [["Names Waves", wavesCited], ["Leaves us out", leftOut, TONE.bad], unread > 0 && ["Not read", unread, TONE.soft], ...rest]
+    : [["AI answer", withAIO], ...rest];
   return (
-    <Exhibit label="AI answers" headline={aiAnswersHeadline({ named: wavesCited, leftOut, shown: withAIO, total })}>
+    <Exhibit label="AI answers" headline={aiAnswersHeadline({ named: wavesCited, leftOut, shown: withAIO, checked })}>
       <BarRows rows={counted(rows.filter(Boolean))} />
     </Exhibit>
   );

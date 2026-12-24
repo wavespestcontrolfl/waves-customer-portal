@@ -59,20 +59,21 @@ it("says so when website visits did not load, and stays out of the way when ther
   expect(container).toBeEmptyDOMElement();
 });
 
-it("counts an AI answer nobody read as an answer, never as one that leaves us out", () => {
+it("counts an AI answer nobody read as an answer, and a search nobody checked as not checked", () => {
   const rows = () => screen.getAllByRole("listitem").map((row) => row.textContent);
-  const { container, rerender } = render(<AiAnswersExhibit total={18} withAIO={0} withSources={0} wavesCited={0} />);
+  const { container, rerender } = render(<AiAnswersExhibit total={18} checked={18} withAIO={0} withSources={0} wavesCited={0} />);
   expect(container).toBeEmptyDOMElement();
-  // The weekly check saw twelve answers and read the sources of none.
-  rerender(<AiAnswersExhibit total={18} withAIO={12} withSources={0} wavesCited={0} />);
-  expect(screen.getByText("of 18 searches show an AI answer")).toBeInTheDocument();
-  expect(rows()).toEqual(["AI answer12", "No AI answer6"]);
+  // The weekly check looked at sixteen of the eighteen searches, saw twelve answers and read the sources of none.
+  rerender(<AiAnswersExhibit total={18} checked={16} withAIO={12} withSources={0} wavesCited={0} />);
+  expect(screen.getByText("of 16 searches show an AI answer")).toBeInTheDocument();
+  // The two it never looked at are not counted with the four pages that showed no answer.
+  expect(rows()).toEqual(["AI answer12", "No AI answer4", "Not checked2"]);
   // Six were read: four name Waves and two do not. The other six stay not read.
-  rerender(<AiAnswersExhibit total={18} withAIO={12} withSources={6} wavesCited={4} />);
+  rerender(<AiAnswersExhibit total={18} checked={16} withAIO={12} withSources={6} wavesCited={4} />);
   expect(screen.getByText("of 6 AI answers name Waves")).toBeInTheDocument();
-  expect(rows()).toEqual(["Names Waves4", "Leaves us out2", "Not read6", "No AI answer6"]);
-  // Every answer read: no empty "Not read" bar.
-  rerender(<AiAnswersExhibit total={18} withAIO={12} withSources={12} wavesCited={4} />);
+  expect(rows()).toEqual(["Names Waves4", "Leaves us out2", "Not read6", "No AI answer4", "Not checked2"]);
+  // Every search checked and every answer read: no empty "Not read" or "Not checked" bar.
+  rerender(<AiAnswersExhibit total={18} checked={18} withAIO={12} withSources={12} wavesCited={4} />);
   expect(rows()).toEqual(["Names Waves4", "Leaves us out8", "No AI answer6"]);
 });
 
