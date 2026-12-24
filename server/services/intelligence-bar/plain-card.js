@@ -267,7 +267,7 @@ WORDS.place_call = ({ preview, contract }) => preview.preview === true && {
 WORDS.enter_expense = ({ preview, contract }) => preview.preview === true && {
   title: `Record a ${preview.amount_text} expense?`,
   rows: [{ label: 'For', value: preview.description }, { label: 'Paid to', value: preview.vendor || null }, { label: 'Date', value: plainDay(preview.expense_date) },
-    { label: 'Category', value: `${preview.category}${preview.category_suggested ? ' (picked by Waves)' : ''}` }],
+    { label: 'Category', value: preview.category }],
   lines: contract.effects.filter((e) => /^(Paid with|Only |Counts in)/.test(e.label)).map((e) => e.label),
   warnings: contract.effects.filter((e) => /This adds another$/.test(e.label)).map((e) => plainDates(e.label)),
   button: 'Record expense', done: 'The expense is in the books.', not_done: 'Nothing was saved.', says: [],

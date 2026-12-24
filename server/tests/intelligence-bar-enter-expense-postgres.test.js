@@ -1,6 +1,6 @@
 /**
- * IB enter_expense through the real save handler on a real Postgres. Self-skips without DATABASE_URL. The category model is
- * faked. Synthetic expenses only, deleted afterwards.
+ * IB enter_expense through the real save handler on a real Postgres. Self-skips without DATABASE_URL. Synthetic
+ * expenses only, deleted afterwards.
  */
 jest.mock('../models/db', () => {
   const db = (table, ...args) => mockPg(table, ...args);
@@ -9,8 +9,6 @@ jest.mock('../models/db', () => {
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const mockSuggest = jest.fn();
-jest.mock('../services/expense-categorizer', () => ({ ...jest.requireActual('../services/expense-categorizer'), autoCategorizeExpense: (...a) => mockSuggest(...a) }));
 
 const knex = require('knex');
 const { randomUUID } = require('crypto');
@@ -24,7 +22,7 @@ postgres('enter_expense on real Postgres', () => {
   const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_ENTER_EXPENSE'];
   const saved = {};
   const vendor = `Fixture Vendor ${randomUUID().slice(0, 8)}`;
-  const input = { description: 'Fixture sprayer parts', amount: 1234.56, expense_date: '2025-03-31', vendor };
+  const input = { category: 'Tools & Equipment', description: 'Fixture sprayer parts', amount: 1234.56, expense_date: '2025-03-31', vendor };
   const run = (extra = {}) => require('../services/intelligence-bar/enter-expense-tools').executeEnterExpenseTool('enter_expense', { ...input, ...extra }, { isAdmin: true, technicianId: null });
   const confirm = (card, extra = {}) => run({ ...extra, confirmed: true, _verified_expense_version: card._version });
   const rows = () => mockPg('expenses').where({ vendor_name: vendor }).orderBy('created_at');
@@ -33,8 +31,6 @@ postgres('enter_expense on real Postgres', () => {
     process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
     for (const key of GATES) { saved[key] = process.env[key]; process.env[key] = 'true'; }
     mockPg = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
-    const { id } = await mockPg('expense_categories').where({ name: 'Tools & Equipment' }).first('id');
-    mockSuggest.mockResolvedValue({ categoryId: id });
   });
   afterEach(() => mockPg('expenses').where({ vendor_name: vendor }).del());
   afterAll(async () => {
@@ -60,6 +56,14 @@ postgres('enter_expense on real Postgres', () => {
     expect(await rows()).toHaveLength(1);
     expect((await run({ expense_date: '2025-04-05' })).lookalikes).toEqual([{ what: vendor, date: '2025-03-31' }]);
     expect((await run({ expense_date: '2025-04-06' })).lookalikes).toEqual([]);
+  });
+
+  test('two cards for the same expense confirmed at the same moment save it once', async () => {
+    const [one, two] = [await run(), await run()];
+    const answers = await Promise.all([confirm(one), confirm(two)]);
+    expect(answers.filter((a) => a.success)).toHaveLength(1);
+    expect(answers.find((a) => !a.success)).toMatchObject({ code: 'preview_changed' });
+    expect(await rows()).toHaveLength(1);
   });
 
   test('meals save at half deductible, and the categories the books compute are refused', async () => {

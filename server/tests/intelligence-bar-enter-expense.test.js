@@ -20,8 +20,8 @@ const { etDateString } = require('../utils/datetime-et');
 const OFFICE = { isAdmin: true, fullAccess: false, technicianId: 'staff-1' };
 const YEAR = etDateString().slice(0, 4);
 const TODAY = etDateString();
-const INPUT = { description: 'Sprayer parts', amount: 42.1, expense_date: TODAY, vendor: 'Example Hardware' };
-let categories; let existing; let inserted; let asked;
+const INPUT = { category: 'Tools & Equipment', description: 'Sprayer parts', amount: 42.1, expense_date: TODAY, vendor: 'Example Hardware' };
+let categories; let existing; let inserted; let asked; let lockFree; let locks;
 
 function fakeDb(table) {
   const q = {};
@@ -50,6 +50,8 @@ beforeEach(() => {
   ];
   mockSuggest.mockResolvedValue({ categoryId: 'cat-tools' });
   db.mockImplementation(fakeDb);
+  lockFree = true; locks = [];
+  db.transaction = async (work) => work({ raw: async (sql, keys) => { locks.push([sql, keys]); return { rows: [{ free: lockFree }] }; } });
 });
 afterAll(() => { delete process.env.GATE_IB_PLATFORM; delete process.env.GATE_IB_ENTER_EXPENSE; });
 
@@ -70,37 +72,35 @@ test('any office login, never a technician, only while its gate is on, never wit
   expect(inserted).toEqual([]);
 });
 
-test('the card shows every field and the category Waves picked; asking saves nothing', async () => {
+test('the card shows every field and the category; asking saves nothing', async () => {
   const card = await preview();
   expect(cardText(card)).toContain(`Records $42.10 paid to Example Hardware on ${TODAY}`);
   expect(cardText(card)).toContain('For: Sprayer parts');
-  expect(cardText(card)).toContain('Category: Tools & Equipment (picked by Waves)');
+  expect(cardText(card)).toContain('Category: Tools & Equipment');
   expect(cardText(card)).toContain('Paid with: business card');
   expect(cardText(card)).not.toMatch(/deductible|tax year|This adds another/);
   expect(contract(card)).toMatchObject({ notifies_customer: false, irreversible: true });
   const plain = plainCard({ toolName: 'enter_expense', params: INPUT, preview: card, contract: contract(card) });
   expect(plain).toMatchObject({ title: 'Record a $42.10 expense?', button: 'Record expense' });
-  expect(plain.rows).toEqual(expect.arrayContaining([{ label: 'For', value: 'Sprayer parts' }, { label: 'Paid to', value: 'Example Hardware' }, { label: 'Category', value: 'Tools & Equipment (picked by Waves)' }]));
+  expect(plain.rows).toEqual(expect.arrayContaining([{ label: 'For', value: 'Sprayer parts' }, { label: 'Paid to', value: 'Example Hardware' }, { label: 'Category', value: 'Tools & Equipment' }]));
   expect(plain.lines).toContain('Paid with: business card');
   expect(plain.warnings).toEqual(["This can't be undone."]);
   expect(inserted).toEqual([]);
 });
 
-test('Confirm saves exactly what the card showed, once, without asking for a category again', async () => {
+test('Confirm saves exactly what the card showed, once, without asking the categorizer', async () => {
   const card = await preview();
-  mockSuggest.mockResolvedValue({ categoryId: 'cat-meals' });
   expect(await confirm(card)).toMatchObject({ success: true, expense_id: 'exp-1', note: '$42.10 is in the books under Tools & Equipment.' });
-  expect(mockSuggest).toHaveBeenCalledTimes(1);
+  expect(mockSuggest).not.toHaveBeenCalled();
   expect(inserted).toEqual([expect.objectContaining({
     category_id: 'cat-tools', description: 'Sprayer parts', amount: 42.1, tax_deductible_amount: 42.1, expense_date: TODAY,
     vendor_name: 'Example Hardware', payment_method: 'card', tax_year: YEAR,
   })]);
 });
 
-test('a named category is used as is, and a half-deductible one says so', async () => {
+test('a half-deductible category says so, whatever case it was typed in', async () => {
   const input = { category: 'meals & entertainment', amount: 60, paid_by: 'owner_paid' };
   const card = await preview(input);
-  expect(mockSuggest).not.toHaveBeenCalled();
   expect(cardText(card)).toMatch(/Category: Meals & Entertainment$/m);
   expect(cardText(card)).toContain('Only $30.00 of it counts as tax deductible');
   expect(cardText(card)).toContain("Paid with: the owner's own money");
@@ -110,13 +110,22 @@ test('a named category is used as is, and a half-deductible one says so', async 
   expect(inserted[0]).toMatchObject({ category_id: 'cat-meals', tax_deductible_amount: 30, payment_method: 'owner_paid' });
 });
 
+test('with no category it answers with Waves’ pick instead of a card, and a second ask with that name makes one', async () => {
+  const first = await preview({ category: undefined });
+  expect(first).toMatchObject({ code: 'use_suggested_category', suggested_category: 'Tools & Equipment' });
+  expect(first.preview).toBeUndefined();
+  expect(mockSuggest).toHaveBeenCalledWith('Example Hardware', 'Sprayer parts', 42.1);
+  expect(await preview({ category: first.suggested_category })).toMatchObject({ preview: true, category: 'Tools & Equipment' });
+  expect(mockSuggest).toHaveBeenCalledTimes(1);
+});
+
 test('no category: an unknown name, no suggestion, and the ones the books work out are refused with the choices', async () => {
   const categoriesOffered = ['Tools & Equipment', 'Meals & Entertainment'];
   expect(await preview({ category: 'Snacks' })).toMatchObject({ code: 'category_needed', categories: categoriesOffered });
   mockSuggest.mockRejectedValueOnce(new Error('down'));
-  expect(await preview()).toMatchObject({ code: 'category_needed', categories: categoriesOffered });
+  expect(await preview({ category: '' })).toMatchObject({ code: 'category_needed', categories: categoriesOffered });
   mockSuggest.mockResolvedValueOnce({ categoryId: 'cat-pay' });
-  expect(await preview()).toMatchObject({ code: 'category_not_allowed', categories: categoriesOffered });
+  expect(await preview({ category: '' })).toMatchObject({ code: 'category_needed', categories: categoriesOffered });
   for (const category of ['Depreciation', 'Home Office', 'Payroll (counted from pay runs)']) expect(await preview({ category })).toMatchObject({ code: 'category_not_allowed' });
 });
 
@@ -146,12 +155,13 @@ test.each([
   ['too much', { amount: 10000000 }], ['an amount in words', { amount: '42' }], ['no date', { expense_date: undefined }],
   ['a day that does not exist', { expense_date: `${YEAR}-02-31` }], ['a future date', { expense_date: `${Number(YEAR) + 1}-01-01` }], ['another way to pay', { paid_by: 'bitcoin' }],
 ])('refused: %s', async (_name, extra) => {
-  expect(await preview(extra)).toMatchObject({ code: 'invalid_input' });
+  expect(await preview({ ...extra, category: undefined })).toMatchObject({ code: 'invalid_input' });
   expect(mockSuggest).not.toHaveBeenCalled();
 });
 
 test.each([
-  ['the category’s name', () => { categories[0].name = 'Tools'; }, 'preview_changed'],
+  ['the category’s name', () => { categories[0].name = 'Tools'; }, 'category_needed'],
+  ['which category has that name', () => { categories[0].id = 'cat-new'; }, 'preview_changed'],
   ['the category', () => { categories = categories.slice(1); }, 'category_needed'],
   ['a look-alike saved since', () => { existing = [{ id: 'e1', description: 'Parts', vendor_name: null, expense_date: TODAY }]; }, 'preview_changed'],
 ])('nothing is saved when %s changed after the card', async (_name, change, code) => {
@@ -167,6 +177,20 @@ test('nothing is saved when the approved fields are not the ones sent', async ()
     if (extra.expense_date !== TODAY) expect(await confirm(card, extra)).toMatchObject({ code: 'preview_changed' });
   }
   expect(inserted).toEqual([]);
+});
+
+test('a card for the same amount is refused while another is being saved', async () => {
+  const card = await preview();
+  lockFree = false;
+  expect(await confirm(card)).toMatchObject({ code: 'preview_changed', preview_changed: true });
+  expect(inserted).toEqual([]);
+  expect(locks).toEqual([[expect.stringContaining('pg_try_advisory_xact_lock'), ['ib.enter_expense', '42.1']]]);
+});
+
+test('losing the lock’s connection after the save does not hide that it was saved', async () => {
+  const card = await preview();
+  db.transaction = async (work) => { await work({ raw: async () => ({ rows: [{ free: true }] }) }); throw new Error('connection lost'); };
+  expect(await confirm(card)).toMatchObject({ success: true });
 });
 
 test('a refused save says it was not saved; a lost answer says it may have been', async () => {
