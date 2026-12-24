@@ -94,9 +94,8 @@ const RAIN_OK_KEYS = new Set([
   // are closed boxes).
   'rodent_trapping', 'rodent_trapping_sanitation', 'rodent_bait_setup',
   'trap_only_retainer_monthly', 'trap_only_retainer_standard', 'trap_only_retainer_plus', 'wildlife_trapping',
-  // Termite bait stations: in-ground installs, checks and cartridge swaps.
-  'termite_bait', 'termite_installation_setup', 'termite_active_annual', 'termite_active_bait_quarterly',
-  'termite_monitoring', 'termite_cartridge_replacement',
+  // Not here: termite bait stations (installs, checks, cartridge swaps). They were from 2026-11-01 until owner 2026-12-24:
+  // "termite bait station, you don't have to worry about wind. Rain you do." job-card.js WIND_FREE_KEYS has the wind half.
   // Trunk injection (reschedule-rules.js tree_injection needs no rain-free hours).
   'palm_injection', 'palm_injection_semiannual',
   // Bora-Care in an attic or crawl space, mud dauber nests scraped under the eaves, misting-system tank refills

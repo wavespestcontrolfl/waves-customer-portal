@@ -381,6 +381,21 @@ describe('inside work gets no wind or rain caution', () => {
     expect(reason).toContain('rain 95%');
   });
 
+  // Owner 2026-12-24: "termite trenching, you have to worry about rain. Wind you really don't need to"; bait stations the same.
+  test.each(['termite_trenching', 'termite_liquid', 'termite_bait', 'termite_monitoring'])('%s keeps rain and drops wind', (serviceKey) => {
+    const { verdict: v, reason } = stormy(tekko, [{ name: 'Termite Service', serviceKey }]);
+    expect(v).toBe('caution');
+    expect(reason).toContain('rain 95%');
+    expect(reason).not.toContain('wind');
+  });
+
+  test('a slab pre-treat, and trenching beside a pest visit using the same product, keep wind', () => {
+    const trench = { name: 'Termite Trenching', serviceKey: 'termite_trenching' };
+    expect(stormy(tekko, [{ name: 'Slab Pre-Treat Termite Service', serviceKey: 'termite_slab_pretreat' }]).reason).toContain('wind 22 mph');
+    expect(stormy(tekko, [trench, quarterly]).reason).toContain('wind 22 mph');
+    expect(stormy(tekko, [trench, flea]).reason).not.toContain('wind');
+  });
+
   test('one outdoor service that uses the product keeps the caution; no known service keeps it too', () => {
     expect(stormy(tekko, [flea, quarterly]).verdict).toBe('caution');
     expect(stormy(tekko, []).verdict).toBe('caution');

@@ -848,6 +848,13 @@ function paragraphForVisit(facts) {
 // services rain-fit.js classes rain-OK (cockroach, flea, bed bug, rodent, inspections ...). Any other service, one with
 // no known work included, keeps its cautions.
 const weatherExempt = (service) => require('./scheduling/rain-fit').rainClassOf(service) === 'ok';
+// Outside work where rain matters and wind does not (owner 2026-12-24): termite bait stations, and trench-and-rod termite
+// work, which goes into the soil. A slab pre-treat sprays open ground, so it keeps its label's wind line.
+const WIND_FREE_KEYS = new Set([
+  'termite_bait', 'termite_installation_setup', 'termite_active_annual', 'termite_active_bait_quarterly', 'termite_monitoring',
+  'termite_cartridge_replacement', 'termite_liquid', 'termite_trenching',
+]);
+const windExempt = (service) => WIND_FREE_KEYS.has(service?.serviceKey) || weatherExempt(service);
 
 // The Waves rain rule of a product (owner 2026-10-26, D2 = A), for a tank spray whose label
 // has no rain rule: the weather rebooker's own classifier and table (reschedule-rules.js serviceSensitivity), the
@@ -876,13 +883,16 @@ function lineService(line, facts) {
 
 // The rain rules' inputs, on the card and in the tank search alike: each product's Waves rule and the services whose
 // lines name it (a label line for one kind of job, Cyper TC's termite wind line, reads the same services, by name).
-// exempt: every one of those services is weatherExempt, so one outdoor service using the product keeps
-// its cautions. Exempt drops the wind and rain checks; a temperature limit is still judged.
+// exempt: the checks dropped because every one of those services is exempt from them, so one outdoor service using the
+// product keeps its cautions. A temperature limit is always judged.
 function rainRulesFor(products, servicesOf) {
   return {
     waves: Object.fromEntries(products.map((p) => [p.id, wavesRainRule(servicesOf(p))])),
     services: Object.fromEntries(products.map((p) => [p.id, servicesOf(p).map((s) => s?.name ?? s)])),
-    exempt: Object.fromEntries(products.map((p) => [p.id, servicesOf(p).length > 0 && servicesOf(p).every(weatherExempt)])),
+    exempt: Object.fromEntries(products.map((p) => {
+      const every = (test) => servicesOf(p).length > 0 && servicesOf(p).every(test);
+      return [p.id, { wind: every(windExempt), rain: every(weatherExempt) }];
+    })),
   };
 }
 
@@ -1096,7 +1106,7 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
       dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: (pct) => `rain ${pct}% within ${dry} h — label advises ${dry} h to dry` }),
       limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: (pct) => `rain ${pct}% inside ${limits.rainFreeHours} h` }),
       waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: (pct) => `rain ${pct}% inside ${waves.hours} h — Waves rule` }),
-    ].filter((c) => c && (c.kind === 'temperature' || !rainRules.exempt?.[product.id]));
+    ].filter((c) => c && !rainRules.exempt?.[product.id]?.[c.kind]);
   };
 
   const judge = (productId, checks, review) => {
