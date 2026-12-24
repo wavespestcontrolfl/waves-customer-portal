@@ -24,6 +24,7 @@ const { openAddressCards, stampSettled } = require('./address-ask-confirm');
 
 const HOUSE_CARD = 'on_file_house_number_conflict';
 const UNIT_CARD = 'missing_unit_number';
+const VISIT_PLACE = ['property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'];
 const FILE_FIELDS = { line1: 'address_line1', line2: 'address_line2', city: 'city', zip: 'zip' };
 
 const refuse = (message, statusCode, code) => Object.assign(new Error(message), { statusCode, code, isOperational: true });
@@ -137,52 +138,62 @@ async function previewAddressChange(cardId, conn = db) {
 }
 
 /** One booked visit, or a whole series, restamped with the saved home's new address (the Update Details mechanism). */
-async function restampVisit({ anchor, propertyId, matching, actorId }) {
+async function restampVisit({ anchor, propertyId, listed, actorId }) {
   const { planAppointmentAddress, lockAppointmentAddress, applyAppointmentAddress } = require('./appointment-address');
   const { dateOnly } = require('./visit-groups');
   const live = (row) => !require('./visit-context/statuses').JOIN_INELIGIBLE_STATUSES.includes(row.status);
+  // Still where the confirm card listed it: a visit someone moved meanwhile stays where they put it.
+  const asListed = (row) => listed.has(row.id) && VISIT_PLACE.every((key) => text(row[key]) === text(listed.get(row.id)[key]));
   let plan = await planAppointmentAddress(db, anchor.id, propertyId, 'series');
   // One visit of the series was moved to another home on purpose: leave it there.
-  const wholeSeries = plan.rows.every((row) => !live(row) || matching.has(row.id) || dateOnly(row.scheduled_date) < etDateString());
+  const wholeSeries = plan.rows.every((row) => !live(row) || asListed(row) || dateOnly(row.scheduled_date) < etDateString());
   if (!wholeSeries) plan = await planAppointmentAddress(db, anchor.id, propertyId, 'visit');
   return db.transaction(async (trx) => {
     await require('./scheduling/occupancy').acquireOccupancyLocks(trx, plan.rows.map((row) => dateOnly(row.scheduled_date)));
     await require('./scheduling/tech-day-lock').lockTechDays(trx, plan.rows.map((row) => ({ techId: row.technician_id, date: dateOnly(row.scheduled_date) })));
     await require('../utils/customer-comms-lock').lockCustomerComms(trx, plan.anchor.customer_id);
     await lockAppointmentAddress(trx, plan);
+    const now = await trx('scheduled_services').whereIn('id', plan.rows.map((row) => row.id)).orderBy('id').forUpdate().select('*');
+    if (now.some((row) => (row.id === anchor.id || (live(row) && listed.has(row.id))) && !asListed(row))) throw changed();
     return applyAppointmentAddress(trx, plan, actorId);
   });
 }
 
+/** The open boards and the pre-visit notes follow a moved visit. */
+async function announceMoved(ids, actorId) {
+  if (!ids.length) return;
+  const { emitDispatchJobUpdate, flushDispatchQualityDates } = require('./dispatch-assignment');
+  const qualityDates = new Set();
+  await Promise.allSettled(ids.map((jobId) => emitDispatchJobUpdate({ jobId, actorId, qualityDates })));
+  await Promise.allSettled([flushDispatchQualityDates(qualityDates), require('./appointment-address').refreshAppointmentAddressBriefs(db, ids)]);
+}
+
 async function restampVisits({ visits, propertyId, actorId }) {
-  const matching = new Set(visits.map((row) => row.id));
+  const listed = new Map(visits.map((row) => [row.id, row]));
   const done = new Set();
   const left = [];
   for (const anchor of visits) {
     if (done.has(anchor.id)) continue;
     try {
-      for (const id of await restampVisit({ anchor, propertyId, matching, actorId })) done.add(id);
+      for (const id of await restampVisit({ anchor, propertyId, listed, actorId })) done.add(id);
     } catch (err) {
       // Code only: a refusal or a knex message can carry an address.
       logger.warn(`[address-pick] visit ${anchor.id} kept its old address: ${err.code || err.name}`);
       left.push(visitLine(anchor));
     }
   }
-  if (done.size) {
-    const { emitDispatchJobUpdate, flushDispatchQualityDates } = require('./dispatch-assignment');
-    const qualityDates = new Set();
-    await Promise.allSettled([...done].map((jobId) => emitDispatchJobUpdate({ jobId, actorId, qualityDates })));
-    await Promise.allSettled([
-      flushDispatchQualityDates(qualityDates),
-      require('./appointment-address').refreshAppointmentAddressBriefs(db, [...done]),
-    ]);
-  }
+  await announceMoved([...done], actorId);
   return { moved: visits.filter((row) => done.has(row.id)).map(visitLine), left };
 }
 
 /** No saved home to copy from: a visit with no address of its own follows the customer; one with its own copy does not. */
-function withoutSavedHome(visits) {
+async function withoutSavedHome(visits, actorId) {
   const own = (row) => Boolean(text(row.service_address_line1));
+  const following = visits.filter((row) => !own(row)).map((row) => row.id);
+  // The old house's pin and route place would outrank the customer's new address.
+  await db('scheduled_services').whereIn('id', following).whereNull('service_address_line1')
+    .update({ lat: null, lng: null, zone: null, route_order: null, updated_at: new Date() });
+  await announceMoved(following, actorId);
   return { moved: visits.filter((row) => !own(row)).map(visitLine), left: visits.filter(own).map(visitLine) };
 }
 
@@ -229,7 +240,7 @@ async function changeAddress({ cardId, where, seen, choice, address: typed, from
   const { visits } = await visitsAtSavedAddress(db, customerId);
   await saveCustomerAddress({ customerId, from, address, actorId });
   const primary = await db('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first('id');
-  const { moved, left } = await (primary ? restampVisits({ visits, propertyId: primary.id, actorId }) : withoutSavedHome(visits));
+  const { moved, left } = await (primary ? restampVisits({ visits, propertyId: primary.id, actorId }) : withoutSavedHome(visits, actorId));
   // The address is saved. A card that changed meanwhile stays open for its own look.
   const closed = await db.transaction(async (trx) => {
     await lockCall(trx, cardId);
