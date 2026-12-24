@@ -757,6 +757,35 @@ describe('FastCompleteSheet added product method', () => {
     expect(productIn(body, 'alpine')).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150, areaUnit: 'linear_ft' });
   });
 
+  test('an outside spray added before the How row is set gets its amount for the home when the tech picks Perimeter spray', async () => {
+    const base = makeRequest({ products: CATALOG.map((product) => (product.id === 'onslaught' ? { ...product, epa_reg_number: '1021-2574' } : product)) });
+    const request = vi.fn(async (path, options) => {
+      if (path.endsWith('/home-feet')) return { feet: JSON.parse(options.body).feet };
+      const data = await base(path, options);
+      return path.split('?')[0].endsWith('/pest-recap/context') ? { ...data, dosageHints: { linearFtPerimeter: 240 }, propertySizedAutofill: true } : data;
+    });
+    await openSheet(request);
+    const editor = addProduct('Onslaught Fastcap');
+    fireEvent.click(within(editor).getByRole('button', { name: 'Done' }));
+    const tile = () => screen.getByRole('button', { name: /^Onslaught Fastcap/ }).textContent;
+    expect(tile()).toContain('How much?');
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    expect(tile()).toContain('1 fl oz');
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Spot treatment' }));
+    expect(tile()).toContain('How much?');
+
+    // A size the tech taps is saved for the home, and is what the spray is sized for from then on.
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Feet around the home' })).getByRole('button', { name: '400 ft' }));
+    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+    expect(request.mock.calls.filter(([path]) => path.endsWith('/home-feet')).map(([, options]) => JSON.parse(options.body))).toEqual([{ feet: 400 }]);
+    const sized = tile();
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Spot treatment' }));
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    expect(tile()).toBe(sized);
+    expect(sized).not.toContain('1 fl oz');
+  });
+
   test('a rate typed for one way of going down is cleared when the tech picks another', async () => {
     // Tekko Pro has no rule around the home, so its rate is blank there for
     // the tech to read off the label. A rate typed for spot work must not

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { pestFeetInUse, pestTankPatches, withOutsideSpray } from './fast-complete-dosage';
+import { pestFeetInUse, pestTankPatches, productSizingBadge, sizedForMethod, withOutsideSpray } from './fast-complete-dosage';
 import { nestRateFor, outsideSprayFor, outsideSprayMix, tracedSprayFill } from './outside-spray-rules';
 import { pickedFeetByStop } from './pest-tanks';
 import { resolveRatePrefill } from './product-rate-prefill';
@@ -80,11 +80,34 @@ describe('the quick sheet', () => {
     pickedFeetByStop.set('v1', HOME);
     expect(withOutsideSpray(row(), ctx({ feetUnknown: true }), 'perimeter_spray').plannedGallons).toBe(2);
   });
+  it('the line above the buttons names the size the amounts are for', () => {
+    const sized = withOutsideSpray(row(), ctx({ linearFtPerimeter: HOME }), 'perimeter_spray');
+    const at = (feet, dosageHints) => productSizingBadge({ houseMix: true, rows: [{ ...sized, ...pestTankPatches([sized], feet).d }], dosageHints });
+    expect(at(HOME, { linearFtPerimeter: HOME })).toMatchObject({ text: 'Auto · 240 ft around' });
+    expect(at(400, { linearFtPerimeter: HOME })).toMatchObject({ text: 'Picked · 400 ft around', size: '400 ft around' });
+    expect(at(400, {})).toMatchObject({ text: 'Picked · 400 ft around', unknown: false });
+    expect(at(HOME, {})).toMatchObject({ unknown: true });
+  });
   it('leaves spot work, a visit card rate and a lane alone', () => {
     const hints = ctx({ linearFtPerimeter: HOME });
     for (const [item, method] of [[row(), 'spot_treatment'], [row({ mixRate: '0.4' }), 'perimeter_spray'], [row({ rateInput: '0.4' }), 'perimeter_spray'], [row({ lane: 'mosquito' }), 'perimeter_spray']]) {
       expect(withOutsideSpray(item, hints, method)).toBe(item);
     }
+  });
+  it('follows the way it goes down: sized around the home, taken back for spot work, and an entered amount always stays', () => {
+    const hints = ctx({ linearFtPerimeter: HOME });
+    const spot = row({ added: true });
+    const around = sizedForMethod(spot, hints, 'perimeter_spray');
+    expect(around).toMatchObject({ takesFeet: true, plannedGallons: 2 });
+    expect(sizedForMethod(around, hints, 'perimeter_spray')).toBe(around);
+    const back = sizedForMethod(around, hints, 'spot_treatment');
+    expect(back).toMatchObject({ takesFeet: false, totalAmount: '', plannedGallons: null, rateInput: null });
+    expect(sizedForMethod(back, hints, 'perimeter_spray')).toEqual({ ...back, ...around });
+    const typed = { ...spot, totalAmount: '3' };
+    expect(sizedForMethod(typed, hints, 'perimeter_spray')).toBe(typed);
+    expect(sizedForMethod({ ...around, totalAmount: '3', rateInput: null, rateAutoSized: false }, hints, 'spot_treatment')).toMatchObject({ takesFeet: false, totalAmount: '3' });
+    // A row the visit opened with, not one the technician added, is left alone.
+    expect(sizedForMethod(row(), hints, 'perimeter_spray').takesFeet).toBeUndefined();
   });
   it('Temprid FX on a nest or fire ant visit is spot work at 0.54 per gallon', () => {
     const temprid = row({ product: spray('Temprid FX', '101563-165') });

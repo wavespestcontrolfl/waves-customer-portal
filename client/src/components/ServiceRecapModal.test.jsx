@@ -166,7 +166,7 @@ describe('ServiceRecapModal application rates', () => {
 
     const input = screen.getByLabelText('Application rate for Adjourn SC');
     expect(input.value).toBe('0.5');
-    expect(screen.getByText('fl oz/gal')).toBeTruthy();
+    expect(screen.getByText('fl_oz/gal')).toBeTruthy();
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 

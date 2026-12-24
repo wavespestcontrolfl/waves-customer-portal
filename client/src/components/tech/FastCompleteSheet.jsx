@@ -85,7 +85,7 @@ import {
 import {
   applyPropertySizedPestRows, applyPropertySizedSpecialtyRows,
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
-  withOutsideSpray,
+  sizedForMethod, withOutsideSpray,
 } from '../../lib/fast-complete-dosage';
 import {
   PestTankGallons, ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
@@ -945,9 +945,14 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     () => new Map(ctx.commonProducts.map((common) => [String(common.productId), common])),
     [ctx.commonProducts],
   );
-  const updateRow = useCallback((productId, patch) => {
-    setRows((prev) => prev.map((row) => (row.productId === productId ? mergeRowPatch(row, patch) : row)));
-  }, []);
+  // `visitMethod` is the How row's pick, which a row follows until it has its own.
+  const updateRow = useCallback((productId, patch, visitMethod = DEFAULT_METHOD) => {
+    setRows((prev) => prev.map((row) => {
+      if (row.productId !== productId) return row;
+      const next = mergeRowPatch(row, patch);
+      return 'methodInput' in patch ? sizedForMethod(next, ctx, rowMethod(next, visitMethod)) : next;
+    }));
+  }, [ctx]);
   const sizedRow = useCallback((row, visitMethod) => withOutsideSpray(row, ctx, rowMethod(row, visitMethod)), [ctx]);
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
@@ -993,9 +998,13 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setEditingId(null);
   }, []);
   // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
-  const clearFollowingRates = useCallback(() => {
-    setRows((prev) => prev.map((row) => (followsVisitMethod(row) && !row.rateAutoSized ? { ...row, rateInput: null, rateUnitOverride: null } : row)));
-  }, []);
+  const followVisitMethod = useCallback((visitMethod) => {
+    setRows((prev) => prev.map((row) => {
+      if (!followsVisitMethod(row)) return row;
+      const kept = row.rateAutoSized ? row : { ...row, rateInput: null, rateUnitOverride: null };
+      return sizedForMethod(kept, ctx, rowMethod(kept, visitMethod));
+    }));
+  }, [ctx]);
   // A voice fill: rows it adds (without opening their editors) and the patches
   // it makes to rows already there; a product already on the sheet is not added twice.
   const applyFill = useCallback((added, patches) => {
@@ -1011,7 +1020,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   }, []);
   return {
     rows, editingId, setEditingId, updateRow, addProduct, addProtocolPickerProduct,
-    autoAddBaitRow, scaleRows, removeRow, clearFollowingRates, applyFill, applyStock,
+    autoAddBaitRow, scaleRows, removeRow, followVisitMethod, applyFill, applyStock,
   };
 }
 
@@ -1030,7 +1039,7 @@ const VOICE_SHEET_OPS = {
 
 function FastCompleteForm({ service, request, ctx, submission, locked, photos, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled, onVoiceBusy, onWrapChecking }) {
   const products = useProductRows(ctx, service?.serviceType);
-  const { rows, addProduct, clearFollowingRates } = products;
+  const { rows, addProduct, followVisitMethod } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
@@ -1051,8 +1060,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
 
   const chooseMethod = useCallback((next) => {
     setField('method', next);
-    clearFollowingRates();
-  }, [setField, clearFollowingRates]);
+    followVisitMethod(next);
+  }, [setField, followVisitMethod]);
   // The tech's own How tap: voice fill never replaces it, even the default way.
   const pickMethod = useCallback((next) => {
     chooseMethod(next);
@@ -3048,7 +3057,7 @@ function ProductsSection({
           locked={locked}
           quickAmounts={quickAmounts}
           suggestedDose={suggestedDoseForRow(editing, dosageCtx)}
-          onChange={(patch) => updateRow(editing.productId, patch)}
+          onChange={(patch) => updateRow(editing.productId, patch, method)}
           onRemove={removeEditing}
           onDone={closeEditor}
         />
@@ -3060,7 +3069,7 @@ function ProductsSection({
           rate={rowRate(row, method)}
           quickAmounts={quickAmounts}
           suggestedDose={suggestedDoseForRow(row, dosageCtx)}
-          onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)))}
+          onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)), method)}
         />
       ))}
       <OtherProductButton {...other} popover={popover} />

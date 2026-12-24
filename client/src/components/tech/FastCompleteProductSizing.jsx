@@ -4,8 +4,9 @@
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
 import React, { useState } from 'react';
-import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
-import { gallonsText, pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
+import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote, sizedForMethod,
+} from '../../lib/fast-complete-dosage';
+import { gallonsText, pestHomeSize, pickedFeetByStop, pickerFeet } from '../../lib/pest-tanks';
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
@@ -87,7 +88,7 @@ export function TopchoiceLimitNotice({ note }) {
 }
 
 /** The feet buttons. A tap sizes this visit's sprays and, with `onSave`, is kept for the home (owner 2026-12-24). */
-export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale, onSave = null }) {
+export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale, onSave = null, visitId = null }) {
   const [kept, setKept] = useState(null); // null, 'saved' or 'failed'
   if (!Array.isArray(rows) || !rows.length) return null;
   const home = pestHomeSize(dosageHints);
@@ -95,6 +96,8 @@ export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale, onSav
   const inUse = pestFeetInUse(rows, home.feet, band);
   const pick = (feet) => {
     onScale(pestTankPatches(rows, feet, band));
+    // The next spray added on this visit is sized for the same home.
+    if (visitId) pickedFeetByStop.set(visitId, feet);
     // This home's own size is already on file, or only a guess: it is saved when it puts back a size saved just now.
     if (!onSave || (home.known && feet === home.feet && !kept)) return;
     onSave(feet).then(() => setKept('saved'), () => setKept('failed'));
@@ -143,7 +146,7 @@ export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
     <>
       <ProductSizingBadge badge={badge} />
       {(dosageCtx?.houseMix || takesFeet(rows)) && (
-        <PestHomeSizeSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} onSave={dosageCtx.saveHomeFeet} />
+        <PestHomeSizeSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} onSave={dosageCtx.saveHomeFeet} visitId={dosageCtx.visitId} />
       )}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
@@ -169,6 +172,7 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
     propertySizedAutofill: ctx.propertySizedAutofill === true,
     topchoiceYearly: ctx.topchoiceYearly,
     saveHomeFeet: ctx.saveHomeFeet || null,
+    visitId: ctx.visit?.id || null,
   };
 }
 
@@ -182,9 +186,7 @@ export function autoSizedRateUnit(row, typed, fallbackUnit) {
 export function mergeRowPatch(row, change) {
   if (!change) return row;
   // Sprayed another way, the amount for the feet around the home no longer holds.
-  if (row?.takesFeet && 'methodInput' in change && change.methodInput !== 'perimeter_spray') {
-    return { ...row, takesFeet: false, plannedGallons: null, totalAmount: '', rateInput: null, rateUnitOverride: null, rateAutoSized: false, mixRate: undefined, ...change };
-  }
+  if (row?.takesFeet && change.methodInput && change.methodInput !== 'perimeter_spray') return { ...sizedForMethod(row, null, change.methodInput), ...change };
   // An amount typed over the worked-out one no longer belongs to those gallons.
   const patch = 'totalAmount' in change || 'amountUnit' in change ? { sprayedGallons: '', gallonsOther: false, ...change } : change;
   if ('rateInput' in patch) {
