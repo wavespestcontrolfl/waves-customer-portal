@@ -24939,7 +24939,7 @@ router.put('/:id/status', async (req, res, next) => {
           actorType: 'admin',
           actorId: req.technicianId,
         });
-        enRouteResult = result;
+        enRouteResult = req.ibEnRouteResult = result; // the req copy is read only by markEnRouteFromBar
         await recordTrackTransitionResultFailure({
           jobId: svc.id,
           action: 'mark_en_route',
@@ -32023,13 +32023,14 @@ module.exports.mapAddonRow = mapAddonRow;
 // The Intelligence Bar's mark_en_route: the Schedule page's own status handler, as registered above, for an office login.
 module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor }) {
   const { route } = router.stack.find((layer) => layer.route?.path === '/:id/status' && layer.route.methods.put);
+  const req = { params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor };
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,
       status(code) { this.statusCode = code; return this; },
-      json(json) { resolve({ status: this.statusCode, json }); return this; },
+      json(json) { resolve({ status: this.statusCode, json, messageOutcome: req.ibEnRouteResult?.smsOutcome || null }); return this; },
     };
-    Promise.resolve(route.stack.at(-1).handle({ params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor }, res, reject)).catch(reject);
+    Promise.resolve(route.stack.at(-1).handle(req, res, reject)).catch(reject);
   });
 };
 // Same handler as POST / — see createScheduleBooking above.

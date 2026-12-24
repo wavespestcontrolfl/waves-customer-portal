@@ -10,8 +10,8 @@
  * platform path only, dark behind GATE_IB_EN_ROUTE. Narrower than the page: today's visits only.
  *
  *   unconfirmed -> a PREVIEW: nothing is written or sent. `_version` pins the visit, the technician and the message setting.
- *   confirmed   -> re-derives the preview, refuses with preview_changed on any drift, then runs the handler once and reads the
- *                  visit back, so the answer says whether the message went out.
+ *   confirmed   -> re-derives the preview, refuses with preview_changed on any drift, then runs the handler once. The answer
+ *                  uses the sender's own outcome for the message and reads every visit at the stop back.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -60,17 +60,28 @@ async function visitRefusal(visit) {
   return null;
 }
 
-// The customer's own answer to on-the-way messages (Settings), read as the sender reads it.
+// The customer's own answer to on-the-way messages (Settings), read as the sender reads it (twilio.js sendTechEnRoute).
 async function messageSetting(visit) {
   if (visit.track_sms_sent_at && etDateString(new Date(visit.track_sms_sent_at)) === etDateString()) return 'already_sent';
   const prefs = await require('../twilio')._visitPrefsFor(visit.customer_id, visit.id, 'en_route');
-  return prefs?.tech_en_route ? 'on' : 'off';
+  if (!prefs?.tech_en_route) return 'off';
+  if (prefs.sms_enabled) return 'on';
+  // Texts are off: the sender still reaches a customer who chose email or the app.
+  const reminders = require('../appointment-reminders');
+  const channels = await reminders.resolveChannelPrefsRow(visit.customer_id, prefs);
+  return reminders.apptChannel(channels?.en_route_channel) === 'sms' ? 'off' : 'on';
 }
 
+// The other open visits grouped with this one, and whether the page moves each along (visit-groups.js fanOutLiveTransition):
+// same technician and place, and not a booking still waiting for the office's approval.
 async function sameStop(visit) {
   if (!visit.visit_id) return [];
-  const rows = await db('scheduled_services').where({ visit_id: visit.visit_id }).whereNot('id', visit.id).whereIn('status', OPEN_STATUSES).orderBy('id').select('id', 'service_type');
-  return rows.map((row) => ({ id: row.id, service: row.service_type }));
+  const { isPendingOutboundReviewBooking } = require('../call-booking-source-actions');
+  const rows = await db('scheduled_services').where({ visit_id: visit.visit_id }).whereNot('id', visit.id).whereIn('status', OPEN_STATUSES).orderBy('id')
+    .select('id', 'service_type', 'status', 'source_action', 'customer_confirmed', 'technician_id', 'customer_id', 'property_id', 'scheduled_date');
+  const same = (row) => ['technician_id', 'customer_id', 'property_id'].every((key) => String(row[key] || '') === String(visit[key] || ''))
+    && dateOnlyString(row.scheduled_date) === dateOnlyString(visit.scheduled_date);
+  return rows.map((row) => ({ id: row.id, service: row.service_type, moves: same(row) && !isPendingOutboundReviewBooking(row) }));
 }
 
 // The page asks before driving off from another customer's visit still marked On site.
@@ -82,13 +93,19 @@ async function openStopElsewhere(visit) {
   return other ? { id: other.id, customer: nameOf(other) } : null;
 }
 
+// The page's one-time app introduction email, sent on a new recurring customer's first En route when its own switch is on.
+async function sendsAppIntro(visit) {
+  const intro = require('../recurring-app-intro-email');
+  return intro.isEnabled() && (await intro.appIntroEligibility(visit)).eligible === true;
+}
+
 async function buildPlan(input) {
   const id = String(input.appointment_id || '').trim();
   if (!UUID_RE.test(id)) return refusal('Find the visit first, then pass its appointment_id.', 'invalid_input');
   const visit = await loadVisit(id);
   const refused = await visitRefusal(visit);
   if (refused) return refused;
-  const [message, stop, open] = await Promise.all([messageSetting(visit), sameStop(visit), openStopElsewhere(visit)]);
+  const [message, stop, open, intro] = await Promise.all([messageSetting(visit), sameStop(visit), openStopElsewhere(visit), sendsAppIntro(visit)]);
   return {
     preview: true,
     tool: 'mark_en_route',
@@ -98,16 +115,18 @@ async function buildPlan(input) {
     technician: visit.tech_name || null,
     starts: visit.window_start ? String(visit.window_start).slice(0, 5) : null,
     message,
-    also_at_this_stop: stop.map((row) => row.service),
+    also_at_this_stop: stop.filter((row) => row.moves).map((row) => row.service),
+    stays_behind: stop.filter((row) => !row.moves).map((row) => row.service),
     still_on_site: open?.customer || null,
-    _version: { id: visit.id, customer: visit.customer_id, technician: visit.technician_id || null, status: visit.status, day: dateOnlyString(visit.scheduled_date), start: visit.window_start || null, service: visit.service_type, message, stop: stop.map((row) => row.id), open: open?.id || null },
+    app_intro_email: intro,
+    _version: { id: visit.id, customer: visit.customer_id, technician: visit.technician_id || null, status: visit.status, day: dateOnlyString(visit.scheduled_date), start: visit.window_start || null, service: visit.service_type, message, stop: stop.map((row) => [row.id, row.moves]), open: open?.id || null, intro },
     note: 'PREVIEW ONLY: nothing was changed and nothing was sent.',
   };
 }
 
 const MESSAGE_LINES = {
   on: (p) => `Tells ${p.customer_name} now that ${p.technician || 'their Waves technician'} is on the way, with a live tracking link. It can’t be unsent.`,
-  off: (p) => `${p.customer_name} has on-the-way messages turned off, so the usual text won’t go to them.`,
+  off: (p) => `${p.customer_name} has on-the-way messages turned off, so the usual message won’t go to them.`,
   already_sent: (p) => `${p.customer_name} already got today’s on-the-way message, so it isn’t sent again.`,
 };
 
@@ -115,26 +134,43 @@ function cardLines(preview) {
   if (preview?.preview !== true) return [];
   const lines = [
     ['comms', MESSAGE_LINES[preview.message](preview)],
+    ['comms', preview.app_intro_email && 'This is their first visit: they may also get the one-time email introducing the app.'],
     ['operational', `Marks today’s ${preview.service || 'visit'} for ${preview.customer_name} En route${preview.starts ? ` (starts ${preview.starts})` : ''}.`],
     ['operational', preview.technician ? `Technician: ${preview.technician}` : 'No technician is assigned to this visit.'],
     ['operational', preview.also_at_this_stop.length > 0 && `Also marks the other visits at this stop: ${preview.also_at_this_stop.join(', ')}`],
+    ['operational', preview.stays_behind.length > 0 && `Not moved, needs its own approval or assignment first: ${preview.stays_behind.join(', ')}`],
     ['operational', preview.still_on_site && `${preview.still_on_site} is still marked On site for this technician and not closed yet.`],
   ];
   return lines.filter(([, text]) => text).map(([kind, text]) => ({ kind, text }));
 }
 
-// What the visit says after the handler ran: the handler answers success before it knows about the message.
-async function readBack(plan) {
+// The visits the card said would move along but that did not.
+async function leftBehind(plan) {
+  const ids = plan._version.stop.filter(([, moves]) => moves).map(([id]) => id);
+  if (!ids.length) return [];
+  const rows = await db('scheduled_services').whereIn('id', ids).orderBy('id').select('id', 'service_type', 'status');
+  return rows.filter((row) => row.status !== 'en_route').map((row) => row.service_type);
+}
+
+// messageOutcome is the sender's own (track-transitions.js smsOutcome). track_sms_sent_at is no proof: a stop is stamped even
+// when the customer's settings stopped the message.
+function messageResult(plan, visit, messageOutcome) {
+  if (visit.track_state !== 'en_route') return { message_sent: false, warning: 'The live tracker did not start and the customer was not told. Tell them yourself.' };
+  if (messageOutcome === 'sent') return { message_sent: true, note: `Marked En route, and ${plan.customer_name} was told.` };
+  if (plan.message !== 'on') return { message_sent: false, note: `Marked En route. ${MESSAGE_LINES[plan.message](plan)}` };
+  return messageOutcome === 'suppressed'
+    ? { message_sent: false, warning: `${plan.customer_name} was not told: their settings or contact details stopped the message.` }
+    : { message_sent: false, warning: `The message to ${plan.customer_name} is not confirmed as sent. Check their messages.` };
+}
+
+// The handler answers success before it knows about the message or the rest of the stop.
+async function readBack(plan, messageOutcome) {
   const visit = await loadVisit(plan.appointment_id);
   if (visit?.status !== 'en_route') return { failed: true, code: 'not_marked', error: 'The visit was not marked En route.' };
-  const marked = { success: true, appointment_id: visit.id, customer_name: plan.customer_name };
-  if (visit.track_state !== 'en_route') {
-    return { ...marked, message_sent: false, warning: 'The visit is marked En route, but the live tracker did not start and the customer was not told. Tell them yourself.' };
-  }
-  if (plan.message !== 'on') return { ...marked, message_sent: false, note: `Marked En route. ${MESSAGE_LINES[plan.message](plan)}` };
-  return visit.track_sms_sent_at
-    ? { ...marked, message_sent: true, note: `Marked En route, and ${plan.customer_name} was told.` }
-    : { ...marked, message_sent: false, warning: `Marked En route, but the message to ${plan.customer_name} is not confirmed as sent. Check their messages.` };
+  const message = messageResult(plan, visit, messageOutcome);
+  const behind = await leftBehind(plan);
+  const warning = [message.warning && `Marked En route, but: ${message.warning}`, behind.length > 0 && `Not moved with it: ${behind.join(', ')}.`].filter(Boolean).join(' ');
+  return { success: true, appointment_id: visit.id, customer_name: plan.customer_name, ...message, ...(warning ? { warning } : {}) };
 }
 
 async function commit(input, actionContext) {
@@ -145,13 +181,15 @@ async function commit(input, actionContext) {
   if (JSON.stringify(plan._version) !== JSON.stringify(pinned)) {
     return refusal('The visit changed after the card was shown, so nothing was changed or sent. Ask again for a fresh card.', 'preview_changed', { preview_changed: true });
   }
+  let messageOutcome = null;
   try {
     const result = await require('../../routes/admin-schedule').markEnRouteFromBar({ visitId: plan.appointment_id, actor: actionContext.technicianId || null });
     if (result.status !== 200) return { failed: true, code: 'not_marked', error: `Nothing was changed: ${result.json?.error || 'the visit could not be marked En route'}` };
+    messageOutcome = result.messageOutcome;
   } catch (err) {
     logger.error(`[intelligence-bar:en-route] handler threw (${err.code || err.name || 'error'})`);
   }
-  return readBack(plan).catch(() => ({ outcome_unknown: true, code: 'execution_interrupted', error: 'The visit may or may not be marked En route, and the customer may have been told. Check the schedule before trying again.' }));
+  return readBack(plan, messageOutcome).catch(() => ({ outcome_unknown: true, code: 'execution_interrupted', error: 'The visit may or may not be marked En route, and the customer may have been told. Check the schedule before trying again.' }));
 }
 
 async function executeEnRouteTool(toolName, input = {}, actionContext = {}) {

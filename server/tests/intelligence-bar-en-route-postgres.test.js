@@ -25,7 +25,7 @@ postgres('mark_en_route on real Postgres', () => {
     await db.destroy();
   });
 
-  async function seed({ prefs = { tech_en_route: true }, visit = {} } = {}) {
+  async function seed({ prefs = { tech_en_route: true, sms_enabled: true }, visit = {} } = {}) {
     const f = { customerId: randomUUID(), id: randomUUID() };
     made.push(f.customerId);
     await db('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Enroute', phone: '+12025550196', email: `${f.customerId}@example.invalid` });
@@ -63,6 +63,26 @@ postgres('mark_en_route on real Postgres', () => {
     send.mockResolvedValue({ success: false });
     expect(await run(f, card)).toMatchObject({ success: true, message_sent: false, warning: expect.stringMatching(/not confirmed as sent/) });
     expect((await read(f)).status).toBe('en_route');
+  });
+
+  test('a grouped stop: a message the settings stop is not reported as sent, and a mate waiting for approval stays', async () => {
+    const f = await seed();
+    const visitId = randomUUID();
+    await db('service_visits').insert({ id: visitId, customer_id: f.customerId, scheduled_date: today, status: 'open', created_by: 'dispatch', stop_base_key: `ibtest:${visitId}` });
+    const common = { customer_id: f.customerId, scheduled_date: today, window_start: '09:00', window_end: '10:00', visit_id: visitId };
+    const [mate, waiting] = [randomUUID(), randomUUID()];
+    await db('scheduled_services').insert([
+      { ...common, id: mate, service_type: 'Lawn Care', status: 'confirmed' },
+      { ...common, id: waiting, service_type: 'Mosquito', status: 'pending', customer_confirmed: false, source_action: require('../services/call-booking-source-actions').VOICE_AGENT_BOOKING_SOURCE_ACTION },
+    ]);
+    await db('scheduled_services').where({ id: f.id }).update({ visit_id: visitId });
+    send.mockResolvedValue(undefined); // the sender's answer when settings stop it
+    const card = await run(f);
+    expect(card).toMatchObject({ also_at_this_stop: ['Lawn Care'], stays_behind: ['Mosquito'] });
+    expect(await run(f, card)).toMatchObject({ success: true, message_sent: false, warning: expect.stringMatching(/was not told/) });
+    expect((await read(f)).track_sms_sent_at).toBeTruthy();
+    expect((await read({ id: mate })).status).toBe('en_route');
+    expect((await read({ id: waiting })).status).toBe('pending');
   });
 
   test('a customer with these messages turned off is shown so on the card', async () => {
