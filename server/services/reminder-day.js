@@ -131,22 +131,26 @@ async function stillHolds(plan, now, helpers) {
 async function closeCovered(plan, helpers, servedPhones) {
   const { sent } = TIERS[plan.tier];
   for (const m of plan.covered) {
-    const closed = await db('appointment_reminders').where({ id: m.r.id, customer_id: plan.customerId, [sent]: false })
-      .where('appointment_time', m.r.appointment_time)
-      .update({ [sent]: true, [`${sent}_at`]: plan.coveredAt, ...(plan.tier === '24h' ? { reminder_72h_sent: true } : {}) });
-    // People named for that one visit still hear about it, as they do after the list text. Not when it moved meanwhile: the
-    // visit's own reminder, at its new hour, tells them.
-    if (closed) await helpers.dispatchVisitOnlyLeg({ kind: plan.tier, customerId: plan.customerId, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...servedPhones] });
+    const open = () => db('appointment_reminders').where({ id: m.r.id, customer_id: plan.customerId, [sent]: false, appointment_time: m.r.appointment_time });
+    // People named for that one visit still hear about it, as they do after the list text: before the close, so a crash in
+    // between tells them on the next pass (each at most once per visit and hour). Not when it moved meanwhile: the visit's
+    // own reminder, at its new hour, tells them.
+    await helpers.dispatchVisitOnlyLeg({ kind: plan.tier, customerId: plan.customerId, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...servedPhones],
+      stillOwnsClaim: async () => Boolean(await open().first('id')) });
+    await open().update({ [sent]: true, [`${sent}_at`]: plan.coveredAt, ...(plan.tier === '24h' ? { reminder_72h_sent: true } : {}) });
   }
 }
 
 // What a visit that speaks for itself alone gets from leadOf: nothing lent, nothing stamped, nothing to close.
 const ALONE = { lend: null, link: null, pageLine: null, coveredIds: [], stillHolds: async () => true, stamp: () => {}, settle: async () => {} };
 
+// A text a phone company really took: a muted template or a gated send is also reported as sent, with no message id.
+const REAL_TEXT = "provider_message_id ~ '^(SM|MM)'";
+
 async function auditRowExists(plan) {
   try {
     return Boolean(await db('messaging_audit_log').where({ appointment_id: String(plan.lead.r.scheduled_service_id), purpose: TIERS[plan.tier].purpose })
-      .whereNotNull('sent_at').whereRaw("metadata->'day_reminder'->>'covered_at' = ?", [plan.coveredAt.toISOString()]).first('id'));
+      .whereNotNull('sent_at').whereRaw(REAL_TEXT).whereRaw("metadata->'day_reminder'->>'covered_at' = ?", [plan.coveredAt.toISOString()]).first('id'));
   } catch (err) {
     logger.error(`[reminder-day] ${plan.tier} audit row unreadable for customer ${plan.customerId}: ${err.message}`);
     return false;
@@ -162,8 +166,9 @@ async function repairDelivered(tier, groups, now, helpers) {
   await digest().reconcilePriorDeliveredDigests({ groups, tier, now, handledSet: repaired });
   if (repaired.size) {
     const { rows } = await db.raw(`UPDATE appointment_reminders r SET ${sent}_at = (a.metadata->'day_reminder'->>'covered_at')::timestamptz${tier === '24h' ? ', reminder_72h_sent = true' : ''}
-      FROM messaging_audit_log a WHERE r.id = ANY(?) AND a.customer_id = r.customer_id AND a.purpose = ? AND a.sent_at >= ?
-        AND jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata->'digest_service_ids', r.scheduled_service_id::text)
+      FROM messaging_audit_log a WHERE r.id = ANY(?) AND a.id = (SELECT id FROM messaging_audit_log x WHERE x.customer_id = r.customer_id AND x.purpose = ?
+        AND x.sent_at >= ? AND x.${REAL_TEXT} AND jsonb_exists(x.metadata->'digest_service_ids', r.scheduled_service_id::text) ORDER BY x.sent_at DESC LIMIT 1)
+        AND jsonb_exists(a.metadata, 'day_reminder')
       RETURNING r.customer_id, r.scheduled_service_id, a.metadata->'digest_members' AS members`,
     [[...repaired], purpose, new Date(now.getTime() - 5 * 24 * HOUR)]);
     for (const row of rows) {
@@ -266,21 +271,25 @@ async function planReminderDays(rows, now, helpers) {
   return plans;
 }
 
+async function dayStillListed({ customer_id: customerId, day }) {
+  return dayMayBeListed(await db('customers').where({ id: customerId }).first(), await loadDayVisits(db, customerId, day));
+}
+
 /**
- * Before the scan reads its rows: a first stop that left the day after its text gives the visits it stood for their
- * reminder back, once (only closes stamped by that text). Never throws. Gate off: nothing.
+ * Before the scan reads its rows: a first stop that left the day after its text, or a day its page may no longer list (a
+ * service contact, a payer or a grouped stop came since), gives the visits it stood for their reminder back, once (only
+ * closes stamped by that text). Never throws. Gate off: nothing.
  */
 async function reopenLostDays(now) {
   if (!live()) return;
   try {
-    const lost = await db('messaging_audit_log as a').join('scheduled_services as s', db.raw('s.id::text'), 'a.appointment_id')
+    const told = await db('messaging_audit_log as a').join('scheduled_services as s', db.raw('s.id::text'), 'a.appointment_id')
       .whereIn('a.purpose', Object.values(TIERS).map((t) => t.purpose))
       .where('a.sent_at', '>=', new Date(now.getTime() - 5 * 24 * HOUR))
       .whereRaw("jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata, 'digest_members')")
-      .where((q) => q.whereIn('s.status', RETAINED_HISTORY_STATUSES)
-        .orWhereRaw("to_char(s.scheduled_date, 'YYYY-MM-DD') <> a.metadata->'day_reminder'->>'day'"))
-      .select('a.purpose', 'a.appointment_id', 'a.metadata');
-    for (const row of lost) {
+      .select('a.purpose', 'a.appointment_id', 'a.metadata', 's.customer_id', 's.status', db.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
+    for (const row of told) {
+      if (!RETAINED_HISTORY_STATUSES.includes(row.status) && row.day === row.metadata.day_reminder.day && await dayStillListed(row)) continue;
       const [tier, { sent }] = Object.entries(TIERS).find(([, t]) => t.purpose === row.purpose);
       const query = db('appointment_reminders').where({ cancelled: false, [sent]: true })
         .whereIn('scheduled_service_id', row.metadata.digest_service_ids.filter((id) => id !== row.appointment_id))
@@ -289,7 +298,7 @@ async function reopenLostDays(now) {
       else query.whereRaw("(appointment_time AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(addETDays(now, 1))]);
       // updated_at moves past the text's sent_at, so the crash repair does not close them again.
       const reopened = await query.update({ [sent]: false, [`${sent}_at`]: null, updated_at: new Date() });
-      if (reopened) logger.info(`[reminder-day] ${tier}: the first stop left the day, ${reopened} reminder(s) reopened`);
+      if (reopened) logger.info(`[reminder-day] ${tier}: the first stop left the day or its page lists it no more, ${reopened} reminder(s) reopened`);
     }
   } catch (err) {
     logger.warn(`[reminder-day] reopen pass skipped: ${err.message}`);

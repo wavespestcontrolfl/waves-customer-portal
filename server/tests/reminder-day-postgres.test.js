@@ -45,6 +45,7 @@ postgres('one reminder for a customer\'s day', () => {
   const made = { customers: [], rows: [], payers: [] };
   const savedEnv = {};
   let auditDown;
+  let muted; // reported as sent, no phone company message id: a disabled template or a gated send
   let refuse; // (input) => a sendCustomerMessage result that is not a send, or null
 
   beforeAll(() => {
@@ -58,6 +59,7 @@ postgres('one reminder for a customer\'s day', () => {
     jest.clearAllMocks();
     refuse = () => null;
     auditDown = false;
+    muted = false;
     GATES.forEach((g) => { process.env[g] = 'true'; });
     process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = 'true';
     sendCustomerMessage.mockImplementation(async (input) => {
@@ -67,9 +69,9 @@ postgres('one reminder for a customer\'s day', () => {
       const refused = refuse(input);
       if (refused) return refused;
       if (auditDown) return { sent: true, providerMessageId: 'SMunlogged', deliveryOutcome: 'accepted', auditLogId: null };
-      const providerOutcome = { provider: 'twilio', providerMessageId: `SM${randomUUID().replace(/-/g, '')}`, sentAt: new Date().toISOString() };
+      const providerOutcome = { provider: 'twilio', providerMessageId: muted ? 'template-disabled' : `SM${randomUUID().replace(/-/g, '')}`, sentAt: new Date().toISOString() };
       await require('../services/messaging/audit').persistAudit({ input, segmentMeta: {}, providerOutcome });
-      return { sent: true, providerMessageId: providerOutcome.providerMessageId, deliveryOutcome: 'accepted' };
+      return { sent: true, providerMessageId: providerOutcome.providerMessageId, deliveryOutcome: muted ? 'not_sent' : 'accepted' };
     });
   });
   afterEach(async () => {
@@ -230,11 +232,18 @@ postgres('one reminder for a customer\'s day', () => {
 
   test('a service contact added after the text: the list goes away', async () => {
     const c = await makeCustomer(['own_home', 'family_home']);
-    const [a] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
     await scan();
     expect(await list(a)).toHaveLength(2);
     await mockPg('customers').where({ id: c.id }).update({ service_contact_name: 'Casey Tenant', service_contact_phone: '+19415550199' });
     expect(await list(a)).toBeUndefined();
+    // The text named the first visit only and its page is closed now, so the other visit speaks for itself, once.
+    expect(about()).toEqual([a.id]);
+    await scan('12:15');
+    const after = about();
+    expect(after.slice(1)).toContain(b.id);
+    await scan('12:30');
+    expect(about()).toEqual(after);
   });
 
   test('a visit added or moved after the text still gets its own', async () => {
@@ -385,13 +394,15 @@ postgres('one reminder for a customer\'s day', () => {
     const recipients = require('../services/call-visit-recipient');
     const spies = [jest.spyOn(recipients, 'anyGateLive').mockReturnValue(true), jest.spyOn(recipients, 'dispatchModeForContacts').mockReturnValue('all'),
       jest.spyOn(recipients, 'notifyVisitRecipients').mockResolvedValue(true), jest.spyOn(recipients, 'notifyGroupedSiblingAdminOnSite').mockResolvedValue()];
-    return { told: () => spies[2].mock.calls.map(([o]) => o.scheduledServiceId), last: () => spies[2].mock.calls.at(-1)[0], restore: () => spies.forEach((x) => x.mockRestore()) };
+    return { notify: spies[2], told: () => spies[2].mock.calls.map(([o]) => o.scheduledServiceId), last: () => spies[2].mock.calls.at(-1)[0], restore: () => spies.forEach((x) => x.mockRestore()) };
   };
 
-  test('people named for a covered visit are told once it is closed, not when it moved while the text went out', async () => {
+  test('people named for a covered visit are told before it is closed, not when it moved while the text went out', async () => {
     const c = await makeCustomer(['own_home', 'family_home', 'family_home']);
     const [a, b, e] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00'), await visit(c, 2, '10:00')];
     const legs = visitOnly();
+    const closedWhenTold = [];
+    legs.notify.mockImplementation(async (o) => { closedWhenTold.push([o.scheduledServiceId, await sentFlag({ id: o.scheduledServiceId })]); return true; });
     const send = sendCustomerMessage.getMockImplementation();
     sendCustomerMessage.mockImplementation(async (input) => {
       const result = await send(input);
@@ -402,6 +413,9 @@ postgres('one reminder for a customer\'s day', () => {
     const told = legs.told();
     legs.restore();
     expect(told).toContain(e.id);
+    // Told first, closed after: a crash in between tells them on the next pass.
+    expect(closedWhenTold).toContainEqual([e.id, false]);
+    expect(await sentFlag(e)).toBe(true);
     expect(told).not.toContain(b.id);
     expect(await sentFlag(b)).toBe(false);
   });
@@ -450,6 +464,27 @@ postgres('one reminder for a customer\'s day', () => {
     auditDown = true;
     await scan();
     expect(about()).toEqual([a.id, b.id]);
+  });
+
+  test('a text that was muted, not delivered, closes nobody else', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    muted = true;
+    await scan();
+    expect(about()).toEqual([a.id, b.id]);
+  });
+
+  test('a covered visit with two day texts behind it is repaired from the latest one', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    await scan();
+    const { id, ...audit } = await mockPg('messaging_audit_log').where({ customer_id: c.id, purpose: 'appointment_reminder_24h' }).whereRaw("jsonb_exists(metadata, 'digest_members')").first();
+    const older = new Date(new Date(audit.sent_at).getTime() - 86400000);
+    await mockPg('messaging_audit_log').insert({ ...audit, provider_message_id: `SM${id.replace(/-/g, '')}`, sent_at: older, metadata: JSON.stringify({ ...audit.metadata, day_reminder: { ...audit.metadata.day_reminder, covered_at: older.toISOString() } }) });
+    await mockPg('appointment_reminders').where({ scheduled_service_id: b.id }).update({ reminder_24h_sent: false, reminder_24h_sent_at: null });
+    await scan('12:15');
+    const row = await mockPg('appointment_reminders').where({ scheduled_service_id: b.id }).first();
+    expect(row.reminder_24h_sent_at.toISOString()).toBe(audit.metadata.day_reminder.covered_at);
   });
 
   test('pest first, lawn later: the text and the page still say how to get ready for the lawn visit', async () => {
