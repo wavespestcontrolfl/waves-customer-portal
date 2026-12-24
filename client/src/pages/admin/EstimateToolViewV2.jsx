@@ -47,9 +47,10 @@ import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
+import AddressAskContent from "../../components/admin/AddressAskContent";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
-import { ADDRESS_ASK_FOOTER, addressAskQuery } from "../../lib/addressAsks";
+import { addressAskQuery } from "../../lib/addressAsks";
 import { describeTurfProvenance } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
@@ -7090,9 +7091,8 @@ function EstimateToolViewV2({
               {openAddressNotice && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
                   <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
-                  <strong>{openAddressNotice.heading}</strong>
-                  {` — ${openAddressNotice.message} ${ADDRESS_ASK_FOOTER}`}
-                  {openAddressNotice.kind === "unit" ? " This lookup may be the whole building, not the unit." : ""}
+                  <AddressAskContent notice={openAddressNotice} customerId={addressNoticeCustomerId} serviceAddress={form.address}
+                    onAnswer={(next) => setOpenAddressNotice((now) => (now === openAddressNotice ? next : now))} />
                 </div>
               )}
               {/* Gated on the DATA, not on existingCustomerMatch — the

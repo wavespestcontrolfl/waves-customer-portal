@@ -23,6 +23,9 @@ vi.mock("../../hooks/useVisiblePageRefresh", () => ({
   },
 }));
 
+// The week above the drafts reads its own route and has its own tests.
+vi.mock("../../components/admin/PriceMatchWeek", () => ({ default: () => null }));
+
 import PriceMatchPage from "./PriceMatchPage";
 
 function draft(id, subject) {
