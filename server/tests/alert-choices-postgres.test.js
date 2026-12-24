@@ -166,6 +166,25 @@ describeDb('alert choices', () => {
     expect(await levelIn(ann, OFFICE, 'sms_reply')).toBe('list');
   });
 
+  test('a read waits for a save still being written, then shows what it left', async () => {
+    const viewer = { role: 'admin' };
+    const id = 'customer_missed_call';
+    const shown = (settings) => settings.lanes.flatMap((l) => l.sections).flatMap((s) => s.alerts).find((a) => a.id === id).level;
+    await saveAlertChoice(ann, viewer, { id, level: 'ring' });
+    const slow = await db.transaction();
+    let read;
+    try {
+      await slow.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin_push_prefs:${ann}`]);
+      await slow('notification_preferences').where({ admin_user_id: ann, trigger_key: id }).update({ level: 'off', bell_enabled: false, push_enabled: false });
+      read = readAlertSettings(ann, viewer);
+      expect(await Promise.race([read.then(() => 'answered'), new Promise((r) => { setTimeout(r, 300, 'waiting'); })])).toBe('waiting');
+      await slow.commit();
+    } finally {
+      if (!slow.isCompleted()) await slow.rollback();
+    }
+    expect(shown(await read)).toBe('off');
+  });
+
   test('a technician sets only its own lane; owner alerts stay with the owner', async () => {
     const { lanes } = await readAlertSettings(tom, TECH);
     expect(lanes.map((lane) => lane.name)).toEqual(['Tech']);

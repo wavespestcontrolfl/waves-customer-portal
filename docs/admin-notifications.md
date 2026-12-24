@@ -664,7 +664,8 @@ invoices, unsent drafts, untouched leads, the email digest, the Monday review, t
 that closed because the customer booked. **List** writes the row already read, so it waits in the bell with no dot, count,
 sound or banner: visits left open or not closed out, truck kit, restock asks, job applications, a report or completion text
 that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`). An accepted estimate always rings
-(`estimate_accepted`: bell row plus one banner with the Win sound, no banner from 9:00 PM to 7:00 AM Eastern), and so does a
+(`estimate_accepted`: bell row plus one banner with the Win sound, no banner from 9:00 PM to 7:00 AM Eastern; one accepted
+overnight and still unread gets its banner at 8:00 AM, `sendOvernightBanners`), and so does a
 one-tap purchase (`one_tap_purchase_completed`).
 
 One alert instead of several (owner 2026-12-24):
@@ -678,7 +679,8 @@ One alert instead of several (owner 2026-12-24):
 
 A technician's own number (owner 2026-12-24): `tech-line-call-alerts.js`, on the 2-minute missed-call sweep, sends one push per
 call nobody answered (`tech_line_call`, or `tech_line_voicemail` when the caller left a message). No card: the call is already
-listed in Messages. Nothing on the technician's day off, for a stranger who hung up within 15 seconds, or for an admin who
+listed in Messages. Nothing on the technician's day off, for a stranger who hung up within 15 seconds or whom the
+office's own alert keeps quiet (silent voicemail, a likely robocall), or for an admin who
 holds a number (the office alert covers them).
 
 Two alerts that close themselves (owner 2026-12-24): a parked Auto Pay charge (`autopay-sca-parked:`) closes once its month
