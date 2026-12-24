@@ -74,7 +74,7 @@ const ALLOWLIST = [
   {
     file: 'services/spoken-alerts.js',
     snippet: "const query = db('sms_log as s')",
-    reason: 'speakableTexts: inbound-only (s.direction inbound), and a send reservation is always an outbound row. Only the message id and a topic code are kept; it presents rows to nobody.',
+    reason: 'speakableTexts: inbound-only (s.direction inbound), and a send reservation is always an outbound row. Only the message id and a topic code are kept; the text itself goes to the phone of the technician on that route, to be read out.',
   },
   {
     file: 'services/alert-call-button.js',

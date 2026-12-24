@@ -595,6 +595,21 @@ first. Each row whose `metadata.area` is one of the nine Areas also shows one Ar
 `order: 'needs-you-first'` and the bell keeps that order (no day groups). The paging cursor is `<rank>~<timestamp>~<id>`. A cursor of
 the other order (a two-part one, from a panel left open across a deploy) restarts at page 1 with `restart: true`, and the bell replaces its list. The unread count and the Recently done list do not change. See `docs/gates-and-env.md`.
 
+## Spoken alerts in the glasses (owner 2026-12-21)
+
+`server/services/spoken-alerts.js` decides what Waves says when the truck parks: texts and missed calls from that day's
+customers, at most 3 notes about the house, and an earlier report still open. `spoken-alert-words.js` writes the sentences,
+`spoken-alert-push.js` sends them and takes the phone's receipts.
+
+- It is its own push, sent after the text's own alert and never part of it: `interruption-level` passive with
+  `content-available`, no sound, one collapse id (`waves-spoken`). The screen shows counts only ("1 text, 2 house notes").
+- Only to an iPhone that signed up with `speaks: true`, only while that person's switch is on (Today > More > Alert settings,
+  `notification_preferences` key `spoken_alert`, off without a row, read at every send).
+- `speak`: `{ v: 1, id, sentAt (ms), exp (s), atStop, offAt? (s), items: [{ ids, say, more? }] }`. `id` is the `spoken_alerts` row,
+  `exp` is 90 s after the trip-end's own time (or after the text came in), `atStop` is true only at a stop he has just reached.
+- An item is sent again at the next engine off until a receipt says it was heard. The open Waves Admin page carries the receipts
+  (`client/src/native/wavesAdminPush.js`). Rows, logs and receipts hold ids and codes, never a word of what was said.
+
 ## 6. What is enforced today
 
 | Rule | Where | State |

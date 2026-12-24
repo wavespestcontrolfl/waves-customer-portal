@@ -15,11 +15,16 @@ jest.mock('../services/service-report/visit-promises', () => ({
   ...jest.requireActual('../services/service-report/visit-promises'), openVisitPromises: jest.fn(async () => []),
 }));
 
+// Apple is mocked: nothing is sent.
+jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns'), send: jest.fn(async () => ({ ok: true })) }));
+
 const knex = require('knex');
 const { randomUUID } = require('crypto');
 const logger = require('../services/logger');
 const { openVisitPromises } = require('../services/service-report/visit-promises');
+const apns = require('../services/apns');
 const spokenAlerts = require('../services/spoken-alerts');
+const spokenPush = require('../services/spoken-alert-push');
 const { withoutIds } = require('./helpers/without-ids');
 
 const describeDb = SKIP ? describe.skip : describe;
@@ -43,6 +48,7 @@ describeDb('spoken alerts dry run', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     openVisitPromises.mockResolvedValue([]);
+    apns.send.mockResolvedValue({ ok: true });
     sequence = 0;
     trx = await database.transaction();
     mockPg = trx;
@@ -280,7 +286,7 @@ describeDb('spoken alerts dry run', () => {
       expect(seen).toBe(2);
       const said = (await rows().where({ technician_id: tech.id })).filter((row) => row.outcome === 'dry_run');
       expect(said).toHaveLength(1);
-      expect(said[0].items).toEqual([{ id: `text:${sid}`, code: 'way_in' }]);
+      expect(said[0].items).toEqual([{ id: `text:${sid}`, code: 'way_in', customer }]);
     } finally {
       if (holder && !holder.isCompleted()) await holder.rollback();
       await database('spoken_alerts').where({ technician_id: tech.id }).delete();
@@ -306,7 +312,7 @@ describeDb('spoken alerts dry run', () => {
     await engineOff(await logTrip('trip-end', -2, 'trip-3', 0));
     const outcome = Object.fromEntries((await rows()).map((row) => [row.trigger_ref, row.outcome]));
     expect(outcome).toEqual({ 'trip-1': 'expired', 'trip-2': 'expired', 'trip-3': 'dry_run' });
-    expect((await rows()).find((row) => row.trigger_ref === 'trip-3').items).toEqual([{ id: `text:${sid}`, code: 'way_in' }]);
+    expect((await rows()).find((row) => row.trigger_ref === 'trip-3').items).toEqual([{ id: `text:${sid}`, code: 'way_in', customer }]);
   });
 
   test('a missed call from a route customer: now when parked, at the next engine off when driving, once', async () => {
@@ -430,6 +436,188 @@ describeDb('spoken alerts dry run', () => {
     expect(ids(await byTrip('trip-1'))).toEqual([`text:${mine}`, `text:${elsewhere}`, `call:${call}`, `house:pet:${here}`, `house:way_in:${here}`]);
     await engineOff(await logTrip('trip-end', -2, 'trip-2'));
     expect(await byTrip('trip-2')).toMatchObject({ dropped: 0, items: [{ id: report, code: 'open' }] });
+  });
+
+  describe('speech on', () => {
+    async function addPhone({ data = {}, signedInFor = 3600 } = {}) {
+      await trx('technicians').where({ id: tech.id }).update({ role: 'technician', active: true });
+      const { auth_token_version: version } = await trx('technicians').where({ id: tech.id }).first('auth_token_version');
+      await trx('push_subscriptions').insert({
+        admin_user_id: tech.id, role: 'technician', platform: 'ios', device_token: randomUUID().replace(/-/g, '').repeat(2), active: true, staff_token_version: version,
+        subscription_data: JSON.stringify({ topic: apns.STAFF_APP_BUNDLE_ID, environment: 'production', speaks: true, session_exp: Math.floor(Date.now() / 1000) + signedInFor, ...data }),
+      });
+    }
+    const pushes = () => apns.send.mock.calls.map(([, notification]) => notification);
+    const receipt = (id, outcome, heard = [], extra = {}) => spokenPush.saveReceipts(tech.id, [{ id, outcome, heard, seconds: 2, appStarted: false, ...extra }]);
+
+    test('off by default, a phone that cannot speak, and a sign-in that ended: a dry run and no push', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await text(await addText(customer, 'The gate is open'));
+      await spokenPush.setOn(tech.id, false);
+      await text(await addText(customer, 'The gate is still open'));
+      await spokenPush.setOn(tech.id, true);
+      await trx('push_subscriptions').where({ admin_user_id: tech.id }).delete();
+      await addPhone({ data: { speaks: undefined } });
+      await addPhone({ signedInFor: -60 });
+      await text(await addText(customer, 'The gate is open now'));
+      expect((await rows()).map((row) => row.outcome)).toEqual(['dry_run', 'dry_run', 'dry_run']);
+      expect(apns.send).not.toHaveBeenCalled();
+    });
+
+    test('its own quiet push: the sentences in speak, only counts on the screen, no word in the row or the log', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addPrefs(customer, { pet_count: 2 });
+      const visit = await addVisit(customer, { arrived_at: at(-20) });
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const sids = [await addText(customer, 'Hello, are you close?', { seconds: -300 }), await addText(customer, 'The gate code is 4821', { seconds: -200 })];
+      await engineOff(await logTrip('trip-end', -5));
+
+      const [row] = await rows();
+      expect(row).toMatchObject({ outcome: 'sent', sent_at: NOW, scheduled_service_id: visit });
+      expect(pushes()).toEqual([{
+        title: 'Waves', body: '2 texts, 1 house note', url: '/admin/today', tag: 'waves-spoken', silent: true, expiresAt: at(85).toISOString(),
+        speak: {
+          v: 1, id: row.id, sentAt: NOW.getTime(), exp: at(85).getTime() / 1000, atStop: true, offAt: at(-5).getTime() / 1000,
+          items: [
+            { ids: sids.map((sid) => `text:${sid}`), say: `${SECRET} sent 2 texts. The last is about the gate.`,
+              more: `${SECRET} wrote: Hello, are you close? Next text: The gate code is 4821` },
+            { ids: [`house:pet:${customer}`], say: 'Pets: 2 pets.' },
+          ],
+        },
+      }]);
+      expect(withoutIds(JSON.stringify(row) + logged())).not.toMatch(/4821|Zanzibar|gate|pets/i);
+    });
+
+    test('a later text at a stop is no stop signal: the phone asks its own sensor', async () => {
+      const customer = await addCustomer('+12025550101', { secondary_phone: '+12025550155' });
+      await addVisit(customer, { arrived_at: at(-700) });
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await text(await addText(null, 'We are locked out', { from: '+12025550155' }));
+      const [{ speak }] = pushes();
+      expect(speak).toMatchObject({ atStop: false, exp: at(90).getTime() / 1000, items: [{ say: `Someone at ${SECRET}'s home texted about getting in.` }] });
+      expect(speak).not.toHaveProperty('offAt');
+    });
+
+    test('an engine off away from any arrival is not a stop', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await addText(customer, 'The gate is open');
+      await engineOff(await logTrip('trip-end', -5));
+      expect(pushes()[0].speak.atStop).toBe(false);
+    });
+
+    test('said again at the next engine off until the phone says it was heard; on its way counts as heard', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const id = `text:${await addText(customer, 'The gate is open')}`;
+      const off = async (seconds, name) => { await engineOff(trip('trip-end', seconds - 5, name), at(seconds)); return byTrip(name); };
+      const first = await off(0, 'trip-1');
+      expect(await off(30, 'trip-2')).toMatchObject({ outcome: 'nothing_to_say' });
+      await receipt(first.id, 'driving');
+      const again = await off(40, 'trip-3');
+      expect(ids(again)).toEqual([id]);
+      expect(ids(await off(200, 'trip-4'))).toEqual([id]);
+      await receipt(again.id, 'spoken', [id, 'text:SM-not-in-this-row'], { appStarted: true });
+      expect(await byTrip('trip-3')).toMatchObject({ outcome: 'spoken', heard: [id], spoken_at: at(42), app_started: true });
+      expect(await off(400, 'trip-5')).toMatchObject({ outcome: 'nothing_to_say' });
+      expect(apns.send).toHaveBeenCalledTimes(3);
+    });
+
+    test('a receipt: only for his own alert, only a known answer, and spoken is never taken back', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const id = `text:${await addText(customer, 'The gate is open')}`;
+      await text(id.slice(5));
+      const [{ id: rowId }] = await rows();
+      const other = await addTech(null);
+      await spokenPush.saveReceipts(other.id, [{ id: rowId, outcome: 'spoken', heard: [id], seconds: 1 }]);
+      await receipt(rowId, 'The gate is open');
+      await receipt('not-an-id', 'spoken');
+      await spokenPush.saveReceipts(tech.id, 'nonsense');
+      expect(await rows()).toMatchObject([{ outcome: 'sent', heard: null }]);
+      await receipt(rowId, 'spoken', [id], { seconds: 9999 });
+      await receipt(rowId, 'no_glasses');
+      expect(await rows()).toMatchObject([{ outcome: 'spoken', heard: [id], spoken_at: null }]);
+    });
+
+    test('Apple refuses: not_sent, and the text is said at the next engine off', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      apns.send.mockResolvedValueOnce({ ok: false, failed: true, reason: 'x' });
+      const sid = await addText(customer, 'The gate is open');
+      await text(sid);
+      expect(await rows()).toMatchObject([{ outcome: 'not_sent' }]);
+      await engineOff(trip('trip-end', -5, 'trip-2'));
+      expect(await byTrip('trip-2')).toMatchObject({ outcome: 'sent', items: [{ id: `text:${sid}` }] });
+    });
+
+    test('the settings card: his own alerts of today with names, and Not useful', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await text(await addText(customer, 'The gate is open'));
+      const [{ id }] = await rows();
+      await spokenPush.markNotUseful(tech.id, id, true);
+      expect(await spokenPush.speechSettings(tech.id)).toEqual({
+        available: true, on: true,
+        today: [{ id, at: NOW, outcome: 'sent', notUseful: true, items: [{ kind: 'text', code: 'way_in', name: `${SECRET} Synthetic` }] }],
+      });
+      const other = await addTech(null);
+      expect(await spokenPush.markNotUseful(other.id, id, false)).toBe(0);
+      expect(await spokenPush.speechSettings(other.id)).toEqual({ available: false, on: false, today: [] });
+    });
+  });
+
+  test('two customers on the route with one first name are said in full', async () => {
+    const [one, two] = [await addCustomer('+12025550101', { last_name: 'Alder' }), await addCustomer('+12025550102', { last_name: 'Birch' })];
+    await addVisit(one);
+    await addVisit(two);
+    await trx('technicians').where({ id: tech.id }).update({ role: 'technician', active: true });
+    await trx('push_subscriptions').insert({
+      admin_user_id: tech.id, role: 'technician', platform: 'ios', device_token: 'a1'.repeat(32), active: true,
+      staff_token_version: (await trx('technicians').where({ id: tech.id }).first('auth_token_version')).auth_token_version,
+      subscription_data: JSON.stringify({ topic: apns.STAFF_APP_BUNDLE_ID, environment: 'production', speaks: true, session_exp: Math.floor(Date.now() / 1000) + 3600 }),
+    });
+    await spokenPush.setOn(tech.id, true);
+    await addMissedCall(two, { phone: '+12025550102' });
+    await engineOff(await logTrip('trip-end', -5));
+    expect(apns.send.mock.calls[0][1].speak.items[0].say).toBe(`You missed a call from ${SECRET} Birch.`);
+  });
+
+  test('no report reminder while the visit is being sent, or once he answered its card for this arrival', async () => {
+    const here = await addCustomer('+12025550101');
+    await addVisit(here, { arrived_at: at(-20) });
+    const visits = [];
+    for (const phone of ['+12025550102', '+12025550103', '+12025550104']) visits.push(await addVisit(await addCustomer(phone), { arrived_at: at(-3000), status: 'on_site' }));
+    const [sending, answered, waiting] = visits;
+    await trx('staged_service_completions').insert({
+      scheduled_service_id: sending, technician_id: tech.id, service_line: 'pest', status: 'pending', payload_json: '{}', send_after: at(60),
+    });
+    const card = (visit, extra) => trx('tech_notifications').insert({
+      technician_id: tech.id, type: 'truck_left_stop', message: 'QA', payload: '{}', dedupe_key: `truck_left_stop:${visit}:x`, created_at: at(-2000), ...extra,
+    });
+    await card(answered, { dismissed_at: at(-1000) });
+    await card(waiting, {});
+    await engineOff(await logTrip('trip-end', -5));
+    expect(ids(await byTrip('trip-1'))).toEqual([`report:${waiting}`]);
   });
 
   test('a finished day is silent, with a house on file and an open missed call', async () => {

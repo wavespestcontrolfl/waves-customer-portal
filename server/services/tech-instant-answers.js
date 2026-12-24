@@ -272,6 +272,7 @@ const WAY_IN_WORDS = /\b(?:gates?|gated|doors?|doorbell|bell|knock|keys?|unlock(
 const PET_WORDS = /\b(?:dogs?|cats?|pupp(?:y|ies)|kittens?|birds?|chickens?|horses?|rabbits?|tortoises?|turtles?|\d+ pets?)\b/i;
 function spokenFact(value, about = /./) {
   const safe = redactAccessCodes(String(value || '')).replace(PHONE_RE, '[redacted]')
+    .replace(/\b1 pet\(s\)/g, '1 pet').replace(/\bpet\(s\)/g, 'pets')
     .split(/[\n;]+|(?<=[.!?])\s+/).map((part) => part.replace(/\s+/g, ' ').trim())
     .filter((part) => part && about.test(part) && !NOT_SPOKEN.test(part)).join('. ').replace(/([.!?])\. /g, '$1 ');
   if (safe.length <= SPOKEN_FACT_CHARS) return safe;
