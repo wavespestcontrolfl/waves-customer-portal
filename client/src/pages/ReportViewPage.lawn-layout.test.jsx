@@ -781,8 +781,7 @@ describe('the plain-words story on the page (owner 2026-12-24)', () => {
     expect(next()).toHaveTextContent('We’ll check the sedge again');
     expect(text(container)).not.toContain('Recheck the driveway strip.');
     cleanup();
-    payload.protocol = {};
-    const second = renderReport(payload, '', 'tok-story-followup');
+    const second = renderReport({ ...clone(payload), protocol: {} }, '', 'tok-story-followup');
     await waitForReport();
     expect(second.container.querySelector('[data-story-section="nextVisit"]')).toHaveTextContent('Recheck the driveway strip.');
   });
