@@ -422,10 +422,8 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     answered(answer());
     await runStationPlacement(NOON);
     await visit(await home({ latitude: 27.5 }));
-    mockConnection = new Proxy(trx, { apply(target, self, args) {
-      if (/^services\b/.test(String(args[0]))) throw new Error('catalog down');
-      return Reflect.apply(target, self, args);
-    } });
+    const down = () => { throw new Error('catalog down'); };
+    mockConnection = new Proxy(trx, { get: (target, key) => (['schema', 'transaction', 'savepoint'].includes(key) ? down() : target[key]) });
     await runStationPlacement(NOON);
     expect(await plans()).toMatchObject([{ status: 'planned' }]);
     expect(google.posts).toHaveLength(1);
