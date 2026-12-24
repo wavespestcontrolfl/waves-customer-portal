@@ -300,6 +300,32 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       expect(await check(brand)).toBeUndefined(); // the $80 is an old price of the $95 item
     });
 
+    test('one item number read as sold out is sold out under both products', async () => {
+      const brand = await product('Plumdrex Four', 80, { vendor_sku: 'PX-4' });
+      await product('Plumdrex Five', 80, { vendor_sku: 'PX-4', availability: 'Out of stock', last_checked_at: new Date('2026-12-21T12:00:00Z') });
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      const [snapshot] = await knex('price_snapshots').insert({ product_id: id, vendor_id: ids.amazon, price: 80, captured_at: new Date('2026-12-22T12:00:00Z') }).returning('id');
+      await knex('vendor_pricing').where({ product_id: id }).update({ latest_snapshot_id: snapshot.id ?? snapshot }); // the newer price does not say it is back
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
+      expect(await check(brand)).toBeUndefined();
+    });
+
+    test('a name with two different sizes is not compared, and ".125 gal" is a pint', async () => {
+      const two = await product('Plumdrex Six', 80);
+      const pint = await product('Plumdrex Seven', 80);
+      await invoice(next(), '2026-12-10', [[`${two} 16 oz or 32 oz`, 1, 100], [`${pint} .125 gal`, 1, 100]]);
+      expect(await check(two)).toBeUndefined();
+      expect(await check(pint)).toMatchObject({ overpaidInWindow: 20 });
+      const coded = await product('Plumdrex Eight', 80);
+      await invoice(next(), '2026-12-10', [[`${coded} 2L 16 oz.`, 1, 100]]); // "2L" is the formulation
+      expect(await check(coded)).toMatchObject({ overpaidInWindow: 20 });
+      const tube = await product('Plumdrex Nine', 90);
+      await knex('vendor_pricing').whereIn('product_id', knex('products_catalog').where({ name: tube }).select('id')).update({ quantity: '30 g' });
+      await invoice(next(), '2024-05-10', [[`${tube} 30 g`, 1, 85]]);
+      await invoice(next(), '2026-12-10', [[`${tube} 30 g`, 1, 100]]);
+      expect(await check(tube)).toMatchObject({ overpaidInWindow: 10, first: { price: 85, on: '2024-05-10' } });
+    });
+
     test('a generic saved as its own product competes, and says buy only when it may', async () => {
       const brand = await product('Zorvex Uniform', 100);
       const generic = await product('Quillmark Uniform', 80);

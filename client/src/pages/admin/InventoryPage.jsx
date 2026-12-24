@@ -27,7 +27,7 @@ import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLog
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
-import { ItemAskList } from "./InventoryItemAsks";
+import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
@@ -280,6 +280,8 @@ const allowedTab = (requested, isAdminRole) => {
   const tab = RETIRED_TABS[requested] || requested;
   return ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
 };
+// An ask opens the new-product form through these (InventoryItemAsks.jsx useAskToAdd); another tab drops them.
+const ASK_LINK = ["new", "name", "item_ask", "ask"];
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -305,7 +307,7 @@ export default function InventoryPage() {
       if (normalizedTab === tab || !confirmLeaveIfGuarded()) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
-      next.delete("ask");
+      ASK_LINK.forEach((key) => next.delete(key));
       navigate({ pathname: location.pathname, search: `?${next.toString()}`, hash: location.hash });
     },
     [isAdminRole, location.hash, location.pathname, navigate, searchParams, tab],
@@ -320,6 +322,7 @@ export default function InventoryPage() {
   const [toast, setToast] = useState("");
   const [productFilter, setProductFilter] = useState("all");
   const [showAddForm, setShowAddForm] = useState(false);
+  const ask = useAskToAdd({ canAuthor: isAdminRole, setShowAddForm, onSelectTab: setTab });
 
   const loadStats = useCallback(() => {
     const sequence = ++statsSequence.current;
@@ -382,6 +385,7 @@ export default function InventoryPage() {
           onUpdate={loadStats}
           initialSearch={searchParams.get("search") || ""}
           initialProductId={searchParams.get("productId")}
+          ask={ask}
           showToast={showToast}
           filter={productFilter}
           onFilterChange={setProductFilter}
@@ -397,11 +401,7 @@ export default function InventoryPage() {
         <ProtocolsTab
           showToast={showToast}
           initialServiceLine={searchParams.get("serviceLine") || "all"}
-          initialAction={
-            searchParams.get("add")
-              ? "add"
-              : searchParams.get("highlight") || ""
-          }
+          initialAction={searchParams.get("add") ? "add" : searchParams.get("highlight") || ""}
         />
       )}
       {tab === "forecast" && (
@@ -1530,13 +1530,14 @@ export function ProductsTab({
   onUpdate,
   initialSearch = "",
   initialProductId = null,
+  ask = NO_ASK, // the technician ask this new product answers
   showToast,
   filter = "all",
   onFilterChange,
   onSelectTab,
   showAddForm,
   setShowAddForm,
-  stats = null,
+  stats,
   // Product create/edit/delete is owner-only (server 403s techs) — hide
   // the authoring affordances rather than rendering doomed forms.
   canAuthor = false,
@@ -1577,7 +1578,7 @@ export function ProductsTab({
   // The values the open edit row started from (saveEdit sends only changes).
   const editStart = useRef({});
   const [vendors, setVendors] = useState([]);
-  const [newProduct, setNewProduct] = useState(NEW_PRODUCT);
+  const [newProduct, setNewProduct] = useState({ ...NEW_PRODUCT, name: ask.name });
   const [saving, setSaving] = useState(false);
   const hasName = (form) => {
     if (!form.name.trim()) showToast("Product name required");
@@ -1587,11 +1588,12 @@ export function ProductsTab({
     if (!hasName(newProduct)) return;
     setSaving(true);
     try {
-      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify(newProduct) });
+      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify({ ...newProduct, ...ask.fields }) });
       showToast("Product added");
       setNewProduct(NEW_PRODUCT);
       setShowAddForm(false);
       reload();
+      ask.backToList();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
     } finally {
@@ -1627,9 +1629,7 @@ export function ProductsTab({
   }, [query, page, filter, initialProductId]);
   useEffect(() => {
     let current = true;
-    void load().catch(() => {
-      if (current) setLoading(false);
-    });
+    void load().catch(() => { if (current) setLoading(false); });
     return () => {
       current = false;
       loadSequence.current += 1;
@@ -1756,7 +1756,7 @@ export function ProductsTab({
       {canAuthor && showAddForm && (
         <Card className="mb-4">
           <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
-            onCancel={() => setShowAddForm(false)} onSave={addProduct} />
+            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct} />
         </Card>
       )}
       <div className="inv-products-table-wrap">
