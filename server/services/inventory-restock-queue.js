@@ -26,6 +26,7 @@ function whereActiveRestock(query, hasOrders) {
     .orWhereRaw(`(prr.status = 'cancelled' AND NULLIF(vo.evidence->>'revokedAt', '') IS NULL AND ${maybePlacedSql('vo')})`));
 }
 
+const { productRateUnit } = require('./inventory-units');
 const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
 const { loadVendorListings, orderLinkFields } = require('./vendor-order-links');
 const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./procurement/live-restock-request');
@@ -269,7 +270,7 @@ async function decorateOrderProducts(products, viewer) {
       name: product.display_name || product.name,
       inventoryOnHand: onHand,
       inventoryUnit: product.inventory_unit || null,
-      rateUnit: product.rate_unit || product.default_unit || null,
+      rateUnit: productRateUnit(product),
       low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
       orderSize,
       onList: onListLabel(requests, viewer),

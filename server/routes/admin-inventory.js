@@ -17,6 +17,7 @@ const { buildWaveGuardInventoryForecast, forecastForTechnician, DEFAULT_FORECAST
 const { passwordWriteAction, vendorCredentialKey, encryptedPasswordRaw } = require('../services/vendor-credentials');
 const {
   normalizeInventoryUnit,
+  productRateUnit,
   unitDefinition,
 } = require('../services/inventory-units');
 const { applyInventoryUnitFix, looksLiquidProduct } = require('../services/inventory-unit-review');
@@ -724,9 +725,7 @@ function mapProduct(product, vendorPricing = []) {
     costPerUnit: product.cost_per_unit != null ? parseFloat(product.cost_per_unit) : null,
     costUnit: product.cost_unit || null,
     unitSizeOz: product.unit_size_oz || null,
-    unitType: product.unit_type || null,
-    // The unit its rate is measured in: a dry product rated in ounces shows its stock in ounces.
-    rateUnit: product.rate_unit || product.default_unit || null,
+    unitType: product.unit_type || null, rateUnit: productRateUnit(product),
     monthlyCost: product.monthly_cost_estimate || null,
     inventoryOnHand,
     inventoryUnit: product.inventory_unit || null,
