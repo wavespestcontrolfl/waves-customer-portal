@@ -27,6 +27,13 @@ export const friendName = (r) =>
 
 export const promoterName = (r) => (r.promoter_first ? `${r.promoter_first} ${r.promoter_last}` : "--");
 
+// An overlay's opener takes focus before it opens: WebKit does not always focus a tapped button, and the overlay
+// hands focus back to whatever held it.
+export const opening = (open) => (event) => {
+  event.currentTarget.focus({ preventScroll: true });
+  open();
+};
+
 export const ROW = "border-b border-hairline border-zinc-200 px-4 py-3 last:border-b-0 [overflow-wrap:anywhere]";
 
 export const LINK = "inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] underline [overflow-wrap:anywhere] u-focus-ring";
