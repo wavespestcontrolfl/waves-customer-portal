@@ -106,6 +106,12 @@ const unitOnFile = (product) => normalizeInventoryUnit(product.inventory_unit) |
 // Weight for a product kept by volume, or the other way round, on file or on the package.
 const unitFits = (product, unit) => !packageMeasureClash(product, unit) && (!unitOnFile(product) || describeInventoryConversion(1, unit, unitOnFile(product)).convertible);
 
+// A first count decides how the product is kept, and "oz" alone does not say weight or fluid.
+function unclearOunces(product, said) {
+  const unit = said === 'container' ? unitOnFile(product) : said;
+  return Boolean(unit) && !product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous';
+}
+
 function containerAmount(count, product, { amount, size }) {
   const unit = unitOnFile(product);
   // "4 x 30 g", "4 tubes / 30 g" and "2 x 1 gal jugs" are a box of several: "two" of it could be boxes or jugs.
@@ -126,7 +132,6 @@ const UNCLEAR = {
 };
 // What to ask when the unit he said cannot be this product's.
 function unitQuestion(count, product, unit, counted) {
-  if (!product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous') return 'Is that by weight or fluid ounces?';
   // "Dylox 10G" is a formulation: a bare G or L is an amount only for a product counted that way.
   if (/^[gl]$/.test(unit) && unit !== unitOnFile(product) && /\d\s*[gl]\b/i.test(count.said)) return `Is "${unit.toUpperCase()}" ${unit === 'g' ? 'grams' : 'liters'}, or part of the product's name? Say the amount with the unit in full.`;
   return unitFits(product, unit) ? null : `${unitLabel(unit)} doesn't fit this product.${counted} How much is that?`;
@@ -139,6 +144,7 @@ function countedAmount(count, product) {
   // An empty shelf needs no unit, and a product counted in pieces needs none either.
   const unit = said.unit || (!said.words && (said.amount === 0 || product.inventory_unit === 'each') ? normalizeInventoryUnit(product.inventory_unit) : null);
   if (!unit) return { problem: question(count, `${said.amount} of what?${counted}`) };
+  if (unclearOunces(product, unit)) return { problem: question(count, 'Is that by weight or fluid ounces?') };
   if (unit === 'container') return containerAmount(count, product, said);
   const ask = unitQuestion(count, product, unit, counted);
   if (ask) return { problem: question(count, ask) };

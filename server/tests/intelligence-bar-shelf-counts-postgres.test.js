@@ -140,7 +140,7 @@ jest.setTimeout(60000);
     ['no more than 2 jugs of zorvex', ['2 jugs of zorvex'], ['no', 'more', 'than']],
     ['we got 2 jugs of zorvex', ['2 jugs of zorvex'], ['got']],
     ['zorvex forty two ounces', ['two ounces'], ['forty', 'two', 'ounces']],
-    ['zorvex a jug and a half', ['zorvex a jug'], ['half']],
+    ['zorvex a jug and a half', ['zorvex a jug'], ['zorvex', 'a', 'jug', 'and']],
     ['zorvex two gallons and a quart', ['zorvex two gallons'], ['quart']],
     ['zorvex 3 jugs, no wait, zorvex 2 jugs', ['zorvex 2 jugs'], ['zorvex', '3', 'jugs', 'no', 'wait']],
   ])('around the counts of "%s" %j is left', (text, quotes, left) => {
@@ -296,6 +296,10 @@ jest.setTimeout(60000);
     ['Zorvex 2 jugs and half a bag of Fernbrook', ['Zorvex 2 jugs and half', 'a bag of Fernbrook'], true],
     ['Zorvex 2 jugs and half a bag of Fernbrook', ['Zorvex 2 jugs and half', 'bag of Fernbrook'], true],
     ['Zorvex 2 jugs and half a bag of Fernbrook', ['Zorvex 2 jugs', 'half a bag of Fernbrook'], false],
+    ['Zorvex, a jug and a half. Fernbrook, two bags', ['Zorvex, a jug', 'and a half. Fernbrook, two bags'], true],
+    ['Zorvex, a jug and a half. Fernbrook, two bags', ['Zorvex, a jug', 'Fernbrook, two bags'], true],
+    ['Zorvex, a jug and three quarters', ['Zorvex, a jug'], true],
+    ['Zorvex, a jug and a half. Fernbrook, two bags', ['Zorvex, a jug and a half', 'Fernbrook, two bags'], false],
     ['Zorvex 2 50 pound bags of Fernbrook', ['Zorvex 2', '50 pound bags of Fernbrook'], true],
     ['Zorvex 2 jugs and a bag of Fernbrook', ['Zorvex 2 jugs', 'a bag of Fernbrook'], false],
     ['traps 12, Fernbrook 3 bags', ['traps 12', 'Fernbrook 3 bags'], false],
@@ -305,6 +309,9 @@ jest.setTimeout(60000);
   });
   test("a number in another name of the product never hides a counted one, and pieces are never packs", async () => {
     expect(readAmount('In2Mix 25 sachets and 5 sachets', ['In2Care In2Mix Sachets', 'In2Mix 25 refills'])).toEqual({ ask: 'several' });
+    expect(readAmount('In2Mix 25 refills and 5 refills', ['In2Care In2Mix Sachets', 'In2Mix 25 refills'])).toEqual({ ask: 'several' });
+    await db('products_catalog').where({ id: ids.fresh }).update({ container_size: '20 oz' });
+    expect((await preview({ said: 'plimsoll dust, two bags' })).needs_answer[0].ask).toMatch(/weight or fluid ounces/);
     await db('products_catalog').where({ id: ids.fresh }).update({ container_size: '4 tubes', inventory_unit: 'each' });
     expect((await preview({ said: 'plimsoll dust, two tubes' })).needs_answer[0].ask).toMatch(/isn't clear on file/);
     expect((await preview({ said: 'plimsoll dust, 6 pieces' })).lines[0]).toMatchObject({ after: 6 });

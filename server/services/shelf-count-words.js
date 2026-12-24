@@ -74,7 +74,11 @@ function withoutNameNumbers(text, names) {
   const strengths = new RegExp(`\\b${N}\\s*(?:%|percent\\b|(?:${CODES}|se|me|sp|tg|f)\\b)`, 'g');
   // A plain number that runs into another one ("Mefenoxam 2 1/2 gallons") could be the name's or the amount's: it stays, on its own.
   // So does one with a container behind it: an alias's "25 refills" never takes the 25 out of "25 sachets".
-  const counts = (after) => MORE_NUMBER_RE.test(after) || OWN_COUNT_WORDS.has(after.match(/^\s*([a-z]+)/)?.[1]);
+  // Nor does it when the same thing is counted again: "25 refills and 5 refills".
+  const counts = (after) => {
+    const [, thing, rest] = after.match(/^\s*([a-z]+)(.*)/s) || [];
+    return MORE_NUMBER_RE.test(after) || OWN_COUNT_WORDS.has(thing) || (Boolean(thing) && new RegExp(`\\b${thing.replace(/s$/, '')}s?\\b`).test(rest));
+  };
   const drop = (number) => (all, at, whole) => (/^[\d.]+$/.test(number) && counts(whole.slice(at + all.length)) ? `${number} ; ` : ' ');
   // "6.2 G" in a name is a formulation, so "Dylox 6.2G" is never 6.2 grams.
   const grades = (lower(names.join(' ; ')).match(/\d+(?:\.\d+)?\s*[gl]\b/g) || []).map((grade) => new RegExp(`(?<![\\w./])${grade.replace('.', '\\.').replace(/\s*([gl])$/, '\\s*$1')}\\b`, 'g'));
@@ -143,6 +147,8 @@ const JOINING = new Set('and also then next now please thanks thank you ok okay 
 // A quote may not end inside an amount: "2 jugs and half" beside "a bag", or "2" beside "50 pound bags".
 const NUMBER_END_RE = new RegExp(`^(?:\\d.*|half|quarters?|thirds?|hundred|dozen|couple|minus|${[...ONES, ...TENS].join('|')})$`);
 const AMOUNT_START_RE = new RegExp(`^(?:\\d.*|an?|of|half|quarters?|thirds?|hundred|dozen|couple|cases?|box(?:es)?|packs?|cartons?|pairs?|${UNIT_WORDS}|${[...ONES, ...TENS].join('|')})$`);
+// "A jug" quoted out of "a jug and a half": the half belongs to it, unless it starts the next count ("and half a bag").
+const CUT_HALF_RE = new RegExp(`^and (?:(?:an?|one|two|three|\\d+) )?(?:half|quarters?|thirds?|\\d+/\\d+)\\b(?! (?:an?\\b|of\\b|${UNIT_WORDS}))`);
 
 /**
  * What his message says beyond the quoted counts: { missing } is a quote he did not say, { words } the words around the counts
@@ -158,7 +164,7 @@ function aroundCounts(text, quotes) {
     if (at < 0) return { missing: quote };
     words.forEach((_, k) => used.add(at + k));
     const [before, after] = [at, at + words.length];
-    if ([before, after].some((edge) => NUMBER_END_RE.test(said[edge - 1] || '') && AMOUNT_START_RE.test(said[edge] || ''))) return { words: said.slice(Math.max(0, before - 1), after + 1) };
+    if ([before, after].some((edge) => NUMBER_END_RE.test(said[edge - 1] || '') && AMOUNT_START_RE.test(said[edge] || '')) || CUT_HALF_RE.test(said.slice(after).join(' '))) return { words: said.slice(Math.max(0, before - 1), after + 1) };
     if (/\b(?:none|empty|out|no|zero|0)\b/.test(words.join(' '))) ends.push(at + words.length);
   }
   for (const end of ends) {
