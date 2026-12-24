@@ -463,6 +463,8 @@ const SCOPE_SNAPSHOT = {
     'schedule_sms',
     // mark_en_route carries appointment_id: the visit is that customer's own.
     'mark_en_route',
+    // split_visit carries appointment_id: the visit is that customer's own.
+    'split_visit',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).
     'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft',
     // resolve_dispatch_alert carries alert_id or job_id: inside a customer-specific task validateRecordTarget binds it to the alert's own visit (alertVisitBinding), so only that customer's alert passes.
