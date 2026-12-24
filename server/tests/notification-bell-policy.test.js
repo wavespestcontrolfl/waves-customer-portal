@@ -154,7 +154,7 @@ describe('NotificationService.create under the bell policy', () => {
       'job_application', 'New job application', 'Applicant',
       { metadata: { triggerKey: 'new_job_application' } },
     );
-    expect(listed).toEqual({ id: 'n3', listed: true });
+    expect(listed).toEqual({ id: 'n3' });
     expect(notifications.insert).toHaveBeenLastCalledWith(expect.objectContaining({ read_at: expect.any(Date) }));
 
     // …while new_lead (allowlisted category) rings.

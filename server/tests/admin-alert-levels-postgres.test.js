@@ -23,6 +23,7 @@ describeDb('quiet and off admin alerts', () => {
   const stored = (id) => db('notifications').where({ id }).first();
   afterAll(async () => {
     await db('notifications').whereIn('id', ids).del();
+    await db('notification_preferences').where({ admin_user_id: admin }).del();
     await db('technicians').where({ id: admin }).del();
     await db.destroy();
   });
@@ -58,6 +59,9 @@ describeDb('quiet and off admin alerts', () => {
     ids.push(row.id);
     expect(result.bellWritten).toBe(true);
     expect(row).toMatchObject({ read_at: expect.any(Date), done_at: null });
+    // Bell off and phone on in Settings: no row to be quiet about, and still no phone.
+    await db('notification_preferences').insert({ admin_user_id: admin, trigger_key: 'new_job_application', bell_enabled: false, push_enabled: true });
+    await triggerNotification('new_job_application', { applicationId: randomUUID(), name: 'QA' });
     expect(sendToAdminUsers).not.toHaveBeenCalled();
   });
 
