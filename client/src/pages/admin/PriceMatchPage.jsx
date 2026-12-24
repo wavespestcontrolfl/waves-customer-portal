@@ -124,8 +124,7 @@ export default function PriceMatchPage() {
   const foregroundRead = useRef(0);
   const loadDrafts = useCallback(async ({ background = false } = {}) => {
     const seq = ++loadSeqRef.current;
-    if (!background) foregroundRead.current = seq;
-    if (!background) { setLoading(true); setReadError(null); }
+    if (!background) { foregroundRead.current = seq; setLoading(true); setReadError(null); }
     try {
       const data = await adminFetch(`/admin/price-match/drafts?status=${filter}`);
       if (seq !== loadSeqRef.current) return; // superseded by a newer load
