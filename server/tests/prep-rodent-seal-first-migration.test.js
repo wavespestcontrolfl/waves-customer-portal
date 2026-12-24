@@ -1,5 +1,7 @@
 /** 20261224220000: prep.rodent says seal first, traps the same day, a final check about a week later (owner 2026-12-24). */
 const migration = require('../models/migrations/20261224220000_prep_rodent_seal_first');
+const followUp = require('../models/migrations/20261224230000_prep_rodent_seal_first_when_both');
+const { TEMPLATES } = require('../models/migrations/20260924000007_prep_guide_content_v3_codex_r6');
 
 const { REPLACEMENTS, PREVIEW, MIGRATION_MARKER } = migration;
 const oldBlocks = () => REPLACEMENTS.map(([from]) => ({ type: 'paragraph', content: `Before. ${from} After "quotes".` }));
@@ -62,5 +64,33 @@ describe('prep.rodent seal-first copy', () => {
     const copy = [PREVIEW, ...REPLACEMENTS.map(([, to]) => to)].join('\n');
     expect(copy).toMatch(/seal the entry points first .* set traps the same day/);
     expect(copy).not.toMatch(/trap-first|comes first|too early|\$|per visit|\bsafe\b|unlimited/i);
+  });
+
+  // The guide the earlier migrations seed, and the one live before today: both must end with the promise tied to both services.
+  test.each([
+    ['the seeded guide', () => TEMPLATES.find((guide) => guide.key === 'prep.rodent').blocks],
+    ['the guide live before today', oldBlocks],
+  ])('%s ends seal first, and promises same-day traps only with both services', async (_name, blocks) => {
+    const db = seed(blocks());
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await migration.up(fakeKnex(db));
+    db.email_template_versions.filter((v) => v.id === 'v-new').forEach((v) => Object.assign(v, { id: 'v-first' }));
+    if (db.email_templates[0].active_version_id === 'v-new') db.email_templates[0].active_version_id = 'v-first';
+    const before = db.email_templates[0].active_version_id;
+    await followUp.up(fakeKnex(db));
+    const made = db.email_template_versions.find((v) => v.id === 'v-new');
+    expect(db.email_templates[0].active_version_id).toBe('v-new');
+    expect(made.preview_text).toBe(followUp.PREVIEW);
+    expect(made.blocks).toMatch(/includes both sealing and trapping, we seal the entry points first .* set traps the same day/);
+    expect(made.blocks).not.toMatch(/includes sealing, we|trap-first|comes first|too early|trapping phase|Once trapping is quiet/i);
+    expect(db.email_template_versions.filter((v) => v.status === 'active')).toHaveLength(1);
+
+    await followUp.down(fakeKnex(db));
+    expect(db.email_templates[0].active_version_id).toBe(before);
+    warn.mockRestore();
+  });
+
+  test('the follow-up leaves a guide with neither wording alone', () => {
+    expect(followUp.rewrite([{ type: 'paragraph', content: 'Our own words.' }])).toBeNull();
   });
 });

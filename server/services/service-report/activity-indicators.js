@@ -39,7 +39,8 @@ const SCHEMA_VERSION = 2;
 // in #5116 so a visit may carry no advice. A v3 snapshot still renders its
 // persisted pointer text; the version is what tells fixtures and audits which
 // copy produced a row (codex r7 P2 on #5116).
-const COPY_MAP_VERSION = 4;
+// Copy map v5: the exclusion recommendation is seal first, traps the same day (owner 2026-12-24).
+const COPY_MAP_VERSION = 5;
 // Summary template v5: every gauge lane accepts the tech-reviewed AI report
 // copy as the body (bodySource 'technician_report'), not just rodent
 // trapping — cockroach, bed bug, the termite family, bait stations, and
@@ -450,7 +451,9 @@ const CUSTOMER_VALUE_LABELS = {
   // banned-copy list below).
   exclusion_recommendation: {
     'Not needed at this time': 'No exclusion work is needed at this time.',
-    'Recommended after activity stops': 'Exclusion repairs are recommended to reduce rodent access, with traps set for any rodents still inside.',
+    'Recommended — seal first and trap the same day': 'Exclusion repairs are recommended to reduce rodent access, with traps in place for any rodents still inside.',
+    // Retired 2026-12-24 (seal first): kept for reports and drafts that already carry it.
+    'Recommended after activity stops': 'Exclusion repairs are recommended to reduce rodent access once trapping activity stops.',
     'Quote provided — awaiting approval': 'An exclusion quote has been provided and is awaiting your approval.',
     'Approved — scheduling': 'Exclusion work is approved and will be scheduled.',
     'Completed previously': 'Exclusion repairs were completed previously.',
@@ -1147,7 +1150,8 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
     const value = values[field.key];
     if (value == null || value === '') continue;
     if (field.type === 'select' && Array.isArray(field.options) && field.options.length) {
-      if (!field.options.includes(String(value))) {
+      // A retired choice is no longer offered, but a phone still on the old screen may send it.
+      if (![...field.options, ...(field.retiredOptions || [])].includes(String(value))) {
         errors.push(`Invalid value for ${field.key}: ${value}`);
       }
     }

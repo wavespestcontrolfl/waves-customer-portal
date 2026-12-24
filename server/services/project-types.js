@@ -535,9 +535,9 @@ const PROJECT_TYPES = {
         'Trim vegetation off roofline', 'Seal or secure food sources', 'Keep trash bins closed',
       ] },
       { key: 'exclusion_recommendation', detail: true, label: 'Exclusion', type: 'select', section: 'Recommendations', options: [
-        'Not needed at this time', 'Recommended after activity stops',
+        'Not needed at this time', 'Recommended — seal first and trap the same day',
         'Quote provided — awaiting approval', 'Approved — scheduling', 'Completed previously',
-      ] },
+      ], retiredOptions: ['Recommended after activity stops'] },
       // Combo-key modules (owner spec §3): the rodent_trapping_* combo keys
       // share this base checklist plus these OPTIONAL sections — fill them
       // when the visit included exclusion or sanitation work, skip them on a
