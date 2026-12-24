@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
+import useSwipeDownToClose from '../../hooks/useSwipeDownToClose';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
 
@@ -12,11 +13,13 @@ const PHONE_SAFE_BOTTOM_LAST = 'max-md:portrait:last:pb-[140px]';
 
 // Right-side panel for focused tasks, including customer messaging.
 // Same focus-trap strategy as Dialog — swap root for Radix if needed.
-export function Sheet({ open, onClose, children, width = 'md', className, ariaLabel = 'Details', layer = 120, keepMounted = false }) {
+// swipeToClose is only for sheets that hold nothing unsaved: a pull down closes one without asking.
+export function Sheet({ open, onClose, children, width = 'md', className, ariaLabel = 'Details', layer = 120, keepMounted = false, swipeToClose = false }) {
   const panelRef = useModalFocus(open, onClose);
   const density = useUiDensity();
 
   useLockBodyScroll(Boolean(open));
+  useSwipeDownToClose(panelRef, Boolean(open && swipeToClose), onClose);
 
   if (!open && !keepMounted) return null;
 
@@ -59,6 +62,10 @@ export function Sheet({ open, onClose, children, width = 'md', className, ariaLa
           className
         )}
       >
+        {swipeToClose && (
+          // The stop menu's bar: it means this pulls down to close. Phones only.
+          <span aria-hidden="true" data-testid="sheet-swipe-bar" className="md:hidden mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-[var(--border-strong)]" />
+        )}
         {children}
       </div>
     </div>,

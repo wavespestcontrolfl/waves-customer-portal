@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TeamTab } from './staff/TeamTab';
+import { openPerson } from './staff/rosterTestKit';
 
 const ROSTER = {
   technicians: [{ id: 'tech-1', name: 'River Tech', role: 'technician', active: true, employment_status: 'active', pay_rate: 20 }],
@@ -33,6 +34,7 @@ function stubFetch(earnings) {
 }
 
 async function openEarnings() {
+  await openPerson('River Tech');
   const actions = await screen.findByRole('group', { name: 'Actions for River Tech' });
   fireEvent.click(within(actions).getByRole('button', { name: 'Earnings' }));
   return screen.findByRole('dialog', { name: 'Earnings for River Tech' });
