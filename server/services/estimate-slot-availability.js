@@ -2750,9 +2750,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
 
   const estimate = await db('estimates').where({ id: estimateId }).first();
   if (!estimate) {
-    const err = new Error('estimate not found');
-    err.code = 'ESTIMATE_NOT_FOUND';
-    throw err;
+    throw Object.assign(new Error('estimate not found'), { code: 'ESTIMATE_NOT_FOUND' });
   }
   if (BLOCKED_STATES_FOR_SLOTS.has(estimate.status)) {
     const err = new Error(`cannot load slots for estimate in state '${estimate.status}'`);
@@ -3348,6 +3346,7 @@ async function getSlotDebug(estimateId, userOpts = {}) {
   // Mirrors the live path's config read so this debug surface's dayEndHour
   // reflects what the customer is actually offered (Codex r1 P2 on #4663).
   await refreshCustomerBookingWindowConfig();
+
   const estimate = await db('estimates').where({ id: estimateId }).first();
   if (!estimate) {
     const err = new Error('estimate not found');

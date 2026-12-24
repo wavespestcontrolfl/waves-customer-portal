@@ -9,6 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
+import { etDateString } from "../../lib/timezone";
 
 vi.setConfig({ testTimeout: 30000 });
 vi.mock("../../components/admin/EstimateSendDialog", () => ({ useEstimateSend: () => vi.fn() }));
@@ -166,5 +167,19 @@ describe("what the calculate request carries", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Add light sanitation (up to 300 sq ft)" }));
     expect(screen.getByTestId("dead-animal-note")).toHaveTextContent(/larger area, untick this and use Rodent Sanitation/);
     expect((await generate()).options).toMatchObject({ deadAnimalAccess: "attic", deadAnimalSanitation: "light" });
+  });
+
+  it("sends today's date with the same-day fee ticked, and nothing once it is unticked", async () => {
+    renderNew();
+    fireEvent.click(await checkbox());
+    await lookUp();
+    fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "reachable" } });
+    expect((await generate()).options).not.toHaveProperty("deadAnimalSameDayDate");
+    const box = screen.getByRole("checkbox", { name: "Same-day visit: add the $75 fee" });
+    fireEvent.click(box);
+    expect(screen.getByTestId("dead-animal-same-day-note")).toHaveTextContent(/Only bookable for today/);
+    expect((await generate()).options.deadAnimalSameDayDate).toBe(etDateString());
+    fireEvent.click(box);
+    expect((await generate()).options).not.toHaveProperty("deadAnimalSameDayDate");
   });
 });
