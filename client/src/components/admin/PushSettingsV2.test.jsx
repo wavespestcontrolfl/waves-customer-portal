@@ -114,6 +114,17 @@ it('one switch turns everything off and back on, and nothing on the page explain
   await waitFor(() => expect(ensurePushSubscription).toHaveBeenCalledTimes(1));
 });
 
+it('asks the browser in the tap itself, before the save, and says why when it refuses', async () => {
+  ensurePushSubscription.mockRejectedValueOnce(new Error('Notifications are blocked in your browser.'));
+  global.fetch = vi.fn(async (_url, options) => (options.method === 'PUT' ? answer({ ok: true }) : answer({ ...settings(), on: false })));
+  render(<PushSettingsV2 />);
+  const all = await screen.findByRole('switch', { name: 'All notifications' });
+  fireEvent.click(all);
+  expect(ensurePushSubscription).toHaveBeenCalledTimes(1); // Safari asks only while the tap is being handled
+  expect(await screen.findByText('Notifications are blocked in your browser.')).toBeInTheDocument();
+  expect(all).toBeChecked();
+});
+
 it('inside Waves Admin, turning on signs up no browser', async () => {
   window.webkit = { messageHandlers: { wavesAdmin: { postMessage: vi.fn() } } };
   global.fetch = vi.fn(async (_url, options) => answer(options.method === 'PUT' ? { ok: true } : { ...settings(), on: false }));
