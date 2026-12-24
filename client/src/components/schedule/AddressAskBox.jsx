@@ -142,7 +142,11 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
   const canOpenCall = useCanAccessCalls();
   const [state, setState] = useState(IDLE);
   const [unit, setUnit] = useState('');
-  useEffect(() => { setState(IDLE); setUnit(''); }, [notice.cardId, notice.message]);
+  // Another question starts fresh. Reset while rendering, never in an effect: an effect runs after
+  // the box is on screen, and closes a card opened in between.
+  const question = `${notice.cardId}|${notice.message}`;
+  const [asked, setAsked] = useState(question);
+  if (asked !== question) { setAsked(question); setState(IDLE); setUnit(''); }
 
   const send = (choice, more = {}) => adminFetch(`/admin/triage/${notice.cardId}/address-pick`, {
     method: 'POST', body: JSON.stringify({ choice, seen: notice.message, ...where, ...more }),
