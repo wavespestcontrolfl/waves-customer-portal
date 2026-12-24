@@ -45,15 +45,21 @@ async function canInstall(conn, visitId) {
 const onFrame = (shape, frame) => resolveZoneRowsImageDrift([{ geometry_image: shape }], frame)[0].geometry_image;
 const sameSpot = (a, b) => ['lat', 'lng'].every((key) => roundCentre(a?.[key]) === roundCentre(b?.[key]));
 
-/** A map payload with `stationPhotos`: by program, the picture its saved stations were placed on, with each pin on it (`pins`). For every screen that draws them. */
+/**
+ * A map payload with `stationPhotos`: by program, the picture its saved stations were placed on, with each pin on it (`pins`).
+ * For every screen that draws them. The pins come from the stations as stored (`savedImage`): Google's map may have lost one
+ * that still stands on its own photo.
+ */
 async function withStationPhotos(payload) {
+  const saved = (payload.stations || []).map(({ savedImage, ...station }) => ({ station, shape: savedImage || station.geometryImage }));
   const stationPhotos = {};
-  for (const program of new Set((payload.stations || []).map((station) => station.program))) {
-    const saved = payload.stations.filter((station) => station.program === program);
-    const photo = photoHere(await photoBehind(saved.map((station) => station.geometryImage)).catch(() => null), payload.image);
-    if (photo) stationPhotos[program] = { ...photo, pins: Object.fromEntries(saved.map((station) => [station.id, station.geometryImage && onFrame(station.geometryImage, photo)])) };
+  for (const program of new Set(saved.map(({ station }) => station.program))) {
+    const own = saved.filter(({ station }) => station.program === program);
+    const photo = photoHere(await photoBehind(own.map(({ shape }) => shape)).catch(() => null), payload.image);
+    if (photo) stationPhotos[program] = { ...photo, pins: Object.fromEntries(own.map(({ station, shape }) => [station.id, shape && onFrame(shape, photo)])) };
   }
-  return { ...payload, stationPhotos };
+  const onPhoto = (station) => !!stationPhotos[station.program]?.pins[station.id];
+  return { ...payload, ...(payload.stations ? { stations: saved.map(({ station }) => (onPhoto(station) ? { ...station, staleMark: false } : station)) } : {}), stationPhotos };
 }
 
 /**

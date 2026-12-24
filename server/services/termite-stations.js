@@ -637,6 +637,7 @@ async function loadStationsForPropertyMap(db, customerId, imageContext) {
       label: row.label || null,
       geometryImage: row.geometry_image || null,
       staleMark: Boolean(active[i]?.geometry_image) && !row.geometry_image,
+      savedImage: active[i]?.geometry_image || null, // as stored; station-plan.js withStationPhotos uses it and takes it off
     })),
     nextStationNumber: nextStationNumberByProgram.termite,
     nextStationNumberByProgram,

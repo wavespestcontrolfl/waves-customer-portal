@@ -77,6 +77,21 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect(map.stationPhoto.pins.a.cy).toBeLessThan(0.5);
   });
 
+  test('saved pins stay on their photo after a small correction of the address, though Google\'s map lost them', async () => {
+    const pins = [spot(0.3, {}), { ...spot(0.6), cy: 0.95 }];
+    await trx('termite_stations').insert(pins.map((shape, i) => ({ customer_id: customerId, program: 'rodent', station_number: i + 1, geometry_image: JSON.stringify(shape) })));
+    const moved = { ...image, center: { lat: 27.44015, lng: -82.46 } };
+    const slice = await require('../services/termite-stations').loadStationsForPropertyMap(trx, customerId, moved);
+    expect(slice.stations.some((station) => station.staleMark)).toBe(true);
+    const map = await mapped({ stations: slice.stations, nextStationNumberByProgram: slice.nextStationNumberByProgram, image: moved });
+    expect(map.stations.map((station) => [map.stationPhoto.pins[station.id].cx, map.stationPhoto.pins[station.id].cy, station.staleMark])).toEqual([[0.3, 0.5, false], [0.6, 0.95, false]]);
+    expect(map.stations.some((station) => 'savedImage' in station)).toBe(false);
+    // Another home: neither the photo nor its pins.
+    const away = { ...image, center: { lat: 27.4405, lng: -82.46 } };
+    const other = await require('../services/termite-stations').loadStationsForPropertyMap(trx, customerId, away);
+    expect((await mapped({ stations: other.stations, nextStationNumberByProgram: other.nextStationNumberByProgram, image: away })).stationPhoto).toBeNull();
+  });
+
   test('the technician\'s arrangement replaces the plan and keeps its photo', async () => {
     const seen = [spot(0.3), spot(0.6)];
     expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2, 0.4, 0.8), seen })).toBe(true);
