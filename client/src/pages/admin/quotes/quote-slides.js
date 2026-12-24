@@ -120,10 +120,12 @@ function bookedOf({ booked, people, small }) {
 function askedOnline({ rows, bookedDays, windowDays }) {
   const people = sum(rows, (r) => r.people);
   const name = "Website";
-  if (!people) return { name, say: "No website requests yet", sub: `Last ${windowDays} days` };
+  const fresh = sum(rows, (r) => r.stillOpen || 0);
+  const note = fresh > 0 && `${count(fresh, "newer request")} not counted yet`;
+  if (!people) return { name, say: fresh ? "Too soon to tell" : "No website requests yet", sub: `Requests from the last ${windowDays} days, ${bookedDays} days after they came in`, note };
   const [best] = [...rows].filter((r) => !r.small).sort((a, b) => b.booked / b.people - a.booked / a.people);
   return {
-    name, say: best ? `${best.label}: ${pct(best.booked, best.people)}% book` : `${people} asked on the website`, sub: `New customers booked within ${bookedDays} days, by how they asked, last ${windowDays} days`, whole: 100,
+    name, say: best ? `${best.label}: ${pct(best.booked, best.people)}% book` : `${people} asked on the website`, sub: `New customers booked within ${bookedDays} days, by how they asked, last ${windowDays} days`, whole: 100, note,
     rows: rows.map((r) => ({ key: r.path, label: r.label, amount: pct(r.booked, r.people), color: r === best ? CHART_BAR : CHART_BAR_SOFT, value: bookedOf(r) })),
   };
 }
