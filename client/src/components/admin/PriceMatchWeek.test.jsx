@@ -35,6 +35,11 @@ it("shows two sizes of one product apart, and that SiteOne asks more now", async
   expect(screen.getAllByText(/SiteOne asks/)).toHaveLength(1);
 });
 
+it("says when SiteOne asks more than Mark's price, also when it is under what we last paid", async () => {
+  await show(week({ week: [finding({ priceNow: 90, overQuote: { price: 80, expiresOn: "2026-12-02", ended: true } })] }));
+  expect(screen.getByText("SiteOne asks $90.00 now, over Mark's $80.00")).toBeInTheDocument();
+});
+
 it("never offers to buy a generic we may only ask Mark to match", async () => {
   await show(week({ week: [finding()] }));
   expect(screen.getByText(/Approved generic: Quillmark SC, \$88\.00 at SiteOne/)).toBeInTheDocument();

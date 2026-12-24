@@ -70,7 +70,9 @@ function Finding({ finding, decide, busy }) {
     <Line name={nameWithSize(finding)} actions={busy ? null : findingActions(finding, decide)}>
       {yearlySaving > 0 && <Quiet>Could save about {dollars(yearlySaving)} a year</Quiet>}
       <Quiet>Paid {money(latest.price)} on {day(latest.on)}</Quiet>
-      {finding.priceNow > latest.price && <p className="text-ui-body text-alert-fg u-nums">SiteOne asks {money(finding.priceNow)} now</p>}
+      {(finding.priceNow > latest.price || finding.overQuote) && (
+        <p className="text-ui-body text-alert-fg u-nums">SiteOne asks {money(finding.priceNow)} now{finding.overQuote ? `, over Mark's ${money(finding.overQuote.price)}` : ""}</p>
+      )}
       {risePerUnit > 0 && <p className="text-ui-body text-alert-fg u-nums">Up from {money(lowest.price)} on {day(lowest.on)}</p>}
       {best && overpaidPerUnit > 0 && (
         <p className="text-ui-body font-medium u-nums">
