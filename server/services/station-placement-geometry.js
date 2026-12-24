@@ -386,9 +386,10 @@ function placeRodent(route, house, count, { outside = route, blocked = [], paved
   while (spots.length < count) {
     const named = best(candidates.filter((c) => clear(c.cell) >= RODENT_APART_FT), (c) => Math.min(clear(c.cell), 60) + c.worth + dist(c.cell.p, middle) * 0.3)?.cell;
     // Then the emptiest wall, up to 10 ft either way to where rats run: dense plants or a fence at the house.
-    const gap = best(open, clear);
-    const pick = named || (gap && best(open.filter((c) => dist(c.p, gap.p) <= SLIDE_FT), (c) => Math.min(clear(c), 20) - Math.min(15, nearest(c.p, cover)) - dist(c.p, gap.p) / 4));
-    if (!pick || clear(pick) < 4) break;
+    const room = open.filter((c) => clear(c) >= (spots.length ? RODENT_APART_FT : 0));
+    const gap = best(room, clear);
+    const pick = named || (gap && best(room.filter((c) => dist(c.p, gap.p) <= SLIDE_FT), (c) => Math.min(clear(c), 20) - Math.min(15, nearest(c.p, cover)) - dist(c.p, gap.p) / 4));
+    if (!pick) break;
     spots.push(pick);
   }
   return spots.map((spot) => spot.d).sort((a, b) => a - b);

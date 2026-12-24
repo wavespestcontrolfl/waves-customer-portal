@@ -55,7 +55,7 @@ test('rodent: the quoted number, on the house walls, 15 ft apart and 5 ft clear 
   spots.forEach((spot, i) => {
     expect(G.distanceToPolygonEdge(spot, HOUSE)).toBeLessThan(2);
     expect(apart(spot, { x: 0, y: 20 })).toBeGreaterThanOrEqual(4.9);
-    for (const other of spots.slice(i + 1)) expect(apart(spot, other)).toBeGreaterThan(10);
+    for (const other of spots.slice(i + 1)) expect(apart(spot, other)).toBeGreaterThanOrEqual(14.9);
   });
 });
 
@@ -69,7 +69,7 @@ test('no guess: a shared or hidden roof, a bad answer, no room or a home off the
     expect(place(program, {}, { answer: { roof: model([HOUSE[0], HOUSE[2], HOUSE[1], HOUSE[3]]) } })).toEqual({ blank: 'bad_answer' });
   }
   expect(readSpots(null, { frame, program: 'termite' })).toEqual({ blank: 'bad_answer' });
-  expect(place('rodent', {}, { quoted: 60 })).toEqual({ blank: 'no_room' });
+  for (const quoted of [16, 60]) expect(place('rodent', {}, { quoted })).toEqual({ blank: 'no_room' });
   expect(place('termite', {}, { answer: { roof: model(box(-30, -70, 30, 70)) } })).toEqual({ blank: 'off_the_map' });
 });
 
