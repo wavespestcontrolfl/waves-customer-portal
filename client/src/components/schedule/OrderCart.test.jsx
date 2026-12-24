@@ -195,6 +195,14 @@ describe('the order cart', () => {
     await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('/buy'))).toEqual([['/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: 'q1', totalCents: 10058 }) }]]));
   });
 
+  it('names what the branch does not have, above Buy', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    orders = { orderStores: ['s1'], sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 0, short: ['Synthetic spray'], totalCents: 10058 } } };
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByText('Not in stock at this branch: Synthetic spray. The store usually brings it from another branch, which takes a couple of days and may add a charge.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Buy from North Supply for $100.58' })).toBeTruthy();
+  });
+
   it.each([
     ['asked', {}, 'Checking price. This takes a few minutes.', false],
     ['stopped', { why: 'Not in stock', name: 'Synthetic spray' }, 'Not in stock: Synthetic spray', true],

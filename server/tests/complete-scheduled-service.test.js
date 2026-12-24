@@ -265,6 +265,9 @@ describe('customer-safe routine completion observations', () => {
     expect(shouldInsertNoActivityFinding({ ...visit, formObservations: [finding] })).toBe(false);
     expect(shouldInsertNoActivityFinding({ ...visit, observations: [finding] })).toBe(false);
     expect(shouldInsertNoActivityFinding(visit)).toBe(true);
+    // A re-service ask tapped "Treated" had activity; one checked and clear did not.
+    expect(shouldInsertNoActivityFinding({ ...visit, reserviceAsks: { answers: { a: { answer: 'treated' } } } })).toBe(false);
+    expect(shouldInsertNoActivityFinding({ ...visit, reserviceAsks: { answers: { a: { answer: 'checked_none' } } } })).toBe(true);
   });
 
   test.each(['Poor', 'Declining'])('rejects no visible plant stress with the typed %s landscape condition', async (landscapeCondition) => {
