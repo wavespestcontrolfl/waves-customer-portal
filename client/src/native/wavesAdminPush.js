@@ -27,13 +27,22 @@
 // event, detail = { keys }), asks the server which are handled, and has the
 // app take those down ('clearAlerts'). It starts when the token event says the
 // app can (`clearsAlerts`), so an older app is never asked.
+//
+// An app that says alerts in the glasses (`speaks`) keeps a receipt for each
+// one: spoken, or why not. The open page asks for them ('spokenReceipts',
+// answered by a 'wavesadmin:spokenreceipts' event, detail = { receipts }),
+// saves them on the server, and tells the app which it can forget
+// ('spokenReceiptsSaved').
 
 import { adminFetch } from '../lib/adminFetch';
 import { isWavesAdminApp } from './platform';
 
 const TOKEN_EVENT = 'wavesadmin:pushtoken';
 const SHOWN_EVENT = 'wavesadmin:shownalerts';
-const SHOWN_CHECK_MS = 30000;
+const RECEIPTS_EVENT = 'wavesadmin:spokenreceipts';
+// For the open settings page (SpokenAlertsCard): the server has new receipts.
+export const RECEIPTS_SAVED_EVENT = 'wavesadmin:spokenreceiptssaved';
+const ASK_EVERY_MS = 30000;
 const OPEN_EVENT = 'wavesadmin:openlink';
 // This iPhone's sign-up ({ token, reg }). Stored, so a sign-out after a page
 // reload still releases it.
@@ -82,27 +91,37 @@ function retryDelay(attempt) {
   });
 }
 
-// Takes handled alerts off this iPhone's screen while the page is open: now,
-// when the app comes back, and every 30 seconds. Returns a cleanup.
-function clearHandledInAppAlerts() {
-  const ask = () => { if (document.visibilityState === 'visible') postToApp({ type: 'shownAlerts' }); };
-  const onShown = async (event) => {
-    const keys = event?.detail?.keys;
-    if (!Array.isArray(keys) || !keys.length) return;
-    const response = await adminFetch('/admin/push/handled-alerts', { method: 'POST', body: { keys } }).catch(() => null);
-    const { handled } = (response?.ok && await response.json().catch(() => null)) || {};
-    if (handled?.length) postToApp({ type: 'clearAlerts', keys: handled });
-  };
-  window.addEventListener(SHOWN_EVENT, onShown);
+// Asks the app while the page is open: now, when the app comes back, and every
+// 30 seconds. `onAnswer` gets the event it answers with. Returns a cleanup.
+function askWhileOpen(type, answerEvent, onAnswer) {
+  const ask = () => { if (document.visibilityState === 'visible') postToApp({ type }); };
+  const answered = (event) => { void onAnswer(event?.detail || {}); };
+  window.addEventListener(answerEvent, answered);
   document.addEventListener('visibilitychange', ask);
-  const timer = setInterval(ask, SHOWN_CHECK_MS);
+  const timer = setInterval(ask, ASK_EVERY_MS);
   ask();
   return () => {
     clearInterval(timer);
     document.removeEventListener('visibilitychange', ask);
-    window.removeEventListener(SHOWN_EVENT, onShown);
+    window.removeEventListener(answerEvent, answered);
   };
 }
+
+// Takes handled alerts off this iPhone's screen.
+const clearHandledInAppAlerts = () => askWhileOpen('shownAlerts', SHOWN_EVENT, async ({ keys }) => {
+  if (!Array.isArray(keys) || !keys.length) return;
+  const response = await adminFetch('/admin/push/handled-alerts', { method: 'POST', body: { keys } }).catch(() => null);
+  const { handled } = (response?.ok && await response.json().catch(() => null)) || {};
+  if (handled?.length) postToApp({ type: 'clearAlerts', keys: handled });
+});
+
+const saveSpokenReceipts = () => askWhileOpen('spokenReceipts', RECEIPTS_EVENT, async ({ receipts }) => {
+  if (!Array.isArray(receipts) || !receipts.length) return;
+  const response = await adminFetch('/admin/push/spoken/receipts', { method: 'POST', body: { receipts } }).catch(() => null);
+  if (!response?.ok) return;
+  postToApp({ type: 'spokenReceiptsSaved', ids: receipts.map((receipt) => receipt.id) });
+  window.dispatchEvent(new Event(RECEIPTS_SAVED_EVENT));
+});
 
 // Returns a cleanup for sign-out and account switches.
 // The shell passes the renewal helpers because adminAuth itself imports
@@ -124,19 +143,21 @@ export function registerInAppPush({ subscribeAdminTokenRefresh, isSameStaffSessi
     // and the app holds registration while a customer has the phone.
     postToApp({ type: 'registerPush' });
   });
-  let stopClearing = () => {};
+  let stopAsking = [];
+  const stopAll = () => { stopAsking.forEach((stop) => stop()); stopAsking = []; };
   const onToken = (event) => {
-    const { token, environment, clearsAlerts } = event?.detail || {};
+    const { token, environment, clearsAlerts, speaks } = event?.detail || {};
     const auth = session;
     if (!token || !current(auth)) return;
     try { localStorage.setItem(SIGN_UP_KEY, JSON.stringify({ token, reg })); } catch { /* storage unavailable */ }
-    stopClearing();
-    if (clearsAlerts) stopClearing = clearHandledInAppAlerts();
+    stopAll();
+    if (clearsAlerts) stopAsking.push(clearHandledInAppAlerts());
+    if (speaks) stopAsking.push(saveSpokenReceipts());
     // Retried while this sign-in lasts: an offline launch registers once the
     // connection is back. A refusal (expired sign-in, bad input) stops.
     const signUp = async () => {
       for (let attempt = 1; current(auth); attempt += 1) {
-        const response = await adminFetch('/admin/push/native-subscribe', { method: 'POST', body: { token, environment, reg, ...(clearsAlerts ? { clearsAlerts } : {}) } }).catch(() => null);
+        const response = await adminFetch('/admin/push/native-subscribe', { method: 'POST', body: { token, environment, reg, ...(clearsAlerts ? { clearsAlerts } : {}), ...(speaks ? { speaks } : {}) } }).catch(() => null);
         if (response && (response.ok || (response.status < 500 && response.status !== 429))) return;
         await retryDelay(attempt);
       }
@@ -147,7 +168,7 @@ export function registerInAppPush({ subscribeAdminTokenRefresh, isSameStaffSessi
   postToApp({ type: 'registerPush' });
   return () => {
     stopRefresh();
-    stopClearing();
+    stopAll();
     window.removeEventListener(TOKEN_EVENT, onToken);
     // Ends this mount's sign-up retries; a newer mount keeps its own.
     if (mine === epoch) epoch += 1;

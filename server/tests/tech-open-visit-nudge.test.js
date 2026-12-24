@@ -383,7 +383,7 @@ describe('recipient, absence, and failure outcomes (Codex r1)', () => {
       read: false, dismissed_at: null, message: expect.stringContaining('1 visit from today still open.'),
     }));
     expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-b', expect.objectContaining({
-      title: '1 visit from today still open', url: '/tech',
+      title: '1 visit from today still open', url: '/admin/dispatch?tab=schedule&notices=1',
     }));
   });
 
@@ -1007,7 +1007,7 @@ describe('owner banner', () => {
     expect(r).toMatchObject({ sent: 1, skipped: 0 });
     expect(triggerNotification).not.toHaveBeenCalled();
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
-    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/tech' }));
+    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/admin/dispatch?tab=schedule&notices=1' }));
   });
 
   test('headlineText: the sentence the text and the banner share, for today and for carry-over only', () => {

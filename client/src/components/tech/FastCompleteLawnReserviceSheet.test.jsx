@@ -861,7 +861,7 @@ describe('the /complete body', () => {
     expect(body.products[1]).toMatchObject({ productId: 'talak', totalAmount: 0.5, amountUnit: 'fl_oz', applicationMethod: 'broadcast_spray' });
   });
 
-  test('after Complete the saved view lists no products, and Next stop closes the sheet', async () => {
+  test('after Complete, with nothing left to do, it goes straight to the next visit', async () => {
     const onCompleted = vi.fn();
     const request = makeRequest();
     await openSheet(request, { onCompleted });
@@ -874,8 +874,8 @@ describe('the /complete body', () => {
     fireEvent.click(completeButton());
     expect(await screen.findByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
     expect(screen.queryByText('Celsius WG · Dollarweed')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
-    expect(onCompleted).toHaveBeenCalled();
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();
   });
 });
 
@@ -963,7 +963,7 @@ describe('a visit already invoiced from the payment flow', () => {
     expect(body).not.toHaveProperty('invoiceAlreadySent');
   }, 20000);
 
-  test('Next stop hands the completion response to the page, so admin Dispatch can stage the payment prompt', async () => {
+  test('finishing hands the completion response to the page, so admin Dispatch can stage the payment prompt', async () => {
     const response = { success: true, invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 80, invoicePaymentActionRequired: true };
     const onCompleted = vi.fn();
     const request = makeRequest({ completeResponse: response });
@@ -976,8 +976,7 @@ describe('a visit already invoiced from the payment flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
     where('Celsius WG');
     await completeBody(request);
-    fireEvent.click(await screen.findByRole('button', { name: 'Next stop' }));
-    expect(onCompleted).toHaveBeenCalledWith(response);
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledWith(response));
   }, 20000);
 });
 
@@ -994,7 +993,7 @@ describe('the finished screen', () => {
     const request = makeRequest();
     await readyVisit(request);
     await completeBody(request);
-    expect(await screen.findByRole('button', { name: 'Next stop' })).toBeTruthy();
+    await screen.findByTestId('fast-complete-sent');
     expect(document.querySelectorAll('.tech-visit-card .tech-visit-status--warn')).toHaveLength(0);
   }, 20000);
 });

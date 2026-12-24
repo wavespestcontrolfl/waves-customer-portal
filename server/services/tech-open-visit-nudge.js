@@ -515,7 +515,7 @@ async function cardNudge(tech, visits, etDate, carryovers = null, { quiet = fals
     await PushService.sendToAdminUser(tech.id, {
       title: headline,
       body: clock.pushBody,
-      url: '/tech',
+      url: require('./field-links').NOTICES_URL,
       tag: `${NOTIFICATION_TYPE}-${etDate}`,
       techAlert: 'tech_evening',
       alertRef: await require('./shown-alerts').cardRefByKey(dedupeKeyFor(tech.id, etDate)),
