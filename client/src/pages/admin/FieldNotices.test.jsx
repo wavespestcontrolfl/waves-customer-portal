@@ -18,7 +18,7 @@ const answers = {};
 const VISIT = { id: "visit-9", date: "2026-12-22", status: "confirmed", customerName: "Jordan Example" };
 const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
 const moved = vi.fn();
-const openNotices = async () => fireEvent.click(await screen.findByRole("button", { name: /^\d+ notices?/ }));
+const openNotices = async () => fireEvent.click(await screen.findByRole("button", { name: /^Later \d+/ }));
 const show = (props, at = "/admin/dispatch", Cards = FieldNotices) => render(
   <MemoryRouter initialEntries={[at]}><Routes>
     <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
@@ -45,7 +45,6 @@ it("shows a text to the technician's line, a due truck check, a document to sign
   answers["/staff-documents/onboarding"] = { enabled: true, documents: [{ document_id: "d1", version_id: "v1", title: "Handbook" }] };
   answers["/timetracking/pending-signoff"] = { pending: true, weekStart: "2026-12-14", weekly: { week_start: "2026-12-14", total_shift_minutes: 2400 } };
   show();
-  await openNotices();
   expect(await screen.findByText("Gate is open")).toBeInTheDocument();
   expect(await screen.findByRole("link", { name: "Check" })).toHaveAttribute("href", "/admin/today/truck-check");
   expect(await screen.findByRole("link", { name: "Open" })).toBeInTheDocument();
@@ -133,21 +132,25 @@ it("opens the rain move options from a storm warning, and refreshes the schedule
   expect(moved).toHaveBeenCalledTimes(1);
 });
 
-it("keeps the alerts in one line until it is tapped, and counts the unfinished visits in it", async () => {
-  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
-    payload: { headline: "Text on your line", customer_name: "Jordan Example", body: "Gate is open", from: "+15555550100" } }] };
+it("shows a customer's text at once, above one line that folds what can wait and counts the unfinished visits in it", async () => {
+  const now = new Date().toISOString();
+  answers["/tech/notifications"] = { notifications: [
+    { id: "n2", type: "tech_line_sms", message: "Text", created_at: now, payload: { headline: "Text on your line", customer_name: "Jordan Example", body: "Gate is open", from: "+15555550100" } },
+    { id: "n3", type: "tech_clock_notice", message: "Your shift was closed at 5 PM", created_at: now, payload: { headline: "Shift closed" } }] };
   answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [{ id: "visit-7", status: "on_site",
     scheduledDate: "2026-12-20", windowStart: "09:00:00", customerName: "Riley Example", serviceType: "Pest" }] };
   show();
-  const line = await screen.findByRole("button", { name: "2 notices" });
+  const line = await screen.findByRole("button", { name: "Later 2" });
   expect(line).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByText("Gate is open")).toBeNull();
+  expect(screen.getByText("Gate is open").compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.queryByText("Your shift was closed at 5 PM")).toBeNull();
   expect(screen.queryByText("Riley Example")).toBeNull();
   fireEvent.click(line);
-  expect(screen.getByText("Gate is open")).toBeInTheDocument();
+  expect(line.compareDocumentPosition(screen.getByText("Your shift was closed at 5 PM"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(screen.getByText("Riley Example")).toBeInTheDocument();
   fireEvent.click(line);
-  expect(screen.queryByText("Gate is open")).toBeNull();
+  expect(screen.queryByText("Your shift was closed at 5 PM")).toBeNull();
+  expect(screen.getByText("Gate is open")).toBeInTheDocument();
   expect(fetch.mock.calls.filter(([url]) => /\/(read|dismiss)$/.test(String(url)))).toEqual([]);
 });
 
@@ -156,7 +159,7 @@ it("never folds a leave-now or no-arrival alert away", async () => {
     created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
   show();
   expect(await screen.findByText("Jordan Example")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /notice/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Later/ })).toBeNull();
 });
 
 it("shows this month's score and reviews in one line that opens the scoreboard", async () => {

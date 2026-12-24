@@ -100,8 +100,24 @@ async function packetHasPublishableSummary(packetId, database = db) {
   return publishableSummaryItems(items).length > 0;
 }
 
+function summaryService(item) {
+  const notes = typeof item.structured_notes === 'string' ? JSON.parse(item.structured_notes) : item.structured_notes;
+  return {
+    id: item.id, serviceType: item.service_type,
+    outcome: notes?.visitOutcome || 'completed',
+    reportUrl: /^[a-f0-9]{32}$/.test(item.report_view_token || '')
+      ? `/report/${item.report_view_token}` : null,
+  };
+}
+
 /** Explicit customer projection. Notes, addresses and billing tokens stay out. */
 async function getVisitCompletionSummary(token, database = db) {
+  const linkedDay = VISIT_SUMMARY_TOKEN_RE.test(String(token || ''))
+    ? await require('./linked-day-messages').readList(token, database, publishableSummaryItems) : null;
+  if (linkedDay) {
+    const { items, ...list } = linkedDay;
+    return { ...list, services: items.map((item) => ({ ...summaryService(item), address: item.address })) };
+  }
   if (!VISIT_SUMMARY_TOKEN_RE.test(String(token || ''))) return null;
   // The projection runs in one transaction that holds the visit row FOR
   // SHARE from the authorization read to the response data: a revocation
@@ -132,15 +148,7 @@ async function getVisitCompletionSummary(token, database = db) {
   if (!visible.length) return null;
   return {
     serviceDate: VisitGroups.dateOnly(visit.scheduled_date),
-    services: visible.map((item) => {
-      const notes = typeof item.structured_notes === 'string' ? JSON.parse(item.structured_notes) : item.structured_notes;
-      return {
-        id: item.id, serviceType: item.service_type,
-        outcome: notes?.visitOutcome || 'completed',
-        reportUrl: /^[a-f0-9]{32}$/.test(item.report_view_token || '')
-          ? `/report/${item.report_view_token}` : null,
-      };
-    }),
+    services: visible.map(summaryService),
   };
 }
 
@@ -1342,7 +1350,7 @@ async function deliverVisitCompletionSummary(packetId, token, database = db) {
   return { state: pending || stampOwed ? 'delivery_pending' : unknown ? 'delivery_review' : 'delivered' };
 }
 
-module.exports = { summarySmsRecipient, VISIT_SUMMARY_TOKEN_RE, planSummaryBillingLink, summaryLinkTextStarted, ensureVisitSummaryToken, packetHasPublishableSummary, getVisitCompletionSummary,
+module.exports = { summarySmsRecipient, VISIT_SUMMARY_TOKEN_RE, planSummaryBillingLink, summaryLinkTextStarted, ensureVisitSummaryToken, packetHasPublishableSummary, publishableSummaryItems, getVisitCompletionSummary,
   deliverVisitCompletionSummary, reconcileSummaryEmailBounce, reconcileSummaryEmailRecovery, summaryRetryAuthorized,
   recheckDeferredSummarySms, beginDeferredSummarySms, finalizeDeferredSummarySms, terminalDeferredSummarySms,
   retrySummaryThroughHandoff, parkVisitReviewOutreach, resumeVisitReviewOutreach, visitSummaryUncertainForRecord,

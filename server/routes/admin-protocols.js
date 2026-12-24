@@ -40,6 +40,7 @@ const {
   normalizeOptionList,
 } = require('../services/waveguard-plan-engine');
 const { matchServiceProtocol, followupVisitMatch } = require('../services/protocol-matcher');
+const { cardKeyFor, CARD_COLUMNS } = require('../services/reservice-pest-card');
 const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
@@ -1004,10 +1005,11 @@ async function matchForBookedVisit(req, protocols, serviceType) {
       .first(
         'scheduled_services.id',
         'scheduled_services.followup_source_service_id', 'scheduled_services.recurring_parent_id', 'scheduled_services.recurring_ongoing',
+        'scheduled_services.service_type', ...CARD_COLUMNS.map((column) => `scheduled_services.${column}`),
         db.raw('COALESCE(scheduled_services.service_key_snapshot, services.service_key) as service_key'),
       )
     : null;
-  const match = matchServiceProtocol(protocols, serviceType, { serviceKey: visit?.service_key || null, month: req.query.month || null });
+  const match = matchServiceProtocol(protocols, serviceType, { serviceKey: visit ? cardKeyFor(visit, visit.service_key) : null, month: req.query.month || null });
   return followupVisitMatch(match, visit?.followup_source_service_id != null || await isLaterPackageVisit(db, visit, { protocols }));
 }
 

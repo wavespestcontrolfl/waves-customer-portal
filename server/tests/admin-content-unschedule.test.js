@@ -20,7 +20,6 @@ jest.mock('../services/content/blog-writer', () => ({}));
 jest.mock('../config/models', () => ({}));
 jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: () => [] }));
 jest.mock('../services/content/autonomous-review-queue', () => ({}));
-jest.mock('../services/content/internal-link-review-queue', () => ({}));
 jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));
 jest.mock('../services/content-astro/astro-publisher', () => ({ publishAstro: jest.fn(), generatePlannedImage: jest.fn() }));
 

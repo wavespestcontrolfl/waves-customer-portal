@@ -95,7 +95,7 @@ describe('vehicle roach services have their own cards', () => {
 
 describe('a label rate per gallon is bound to its spray volume', () => {
   const tekko = { id: 'tekko', name: 'Tekko Pro IGR', default_rate: '1', default_unit: 'fl_oz/gal', label_verified_at: '2026-07-12', epa_reg_number: '53883-335' };
-  const metaOf = (visit) => Object.values(visit.lineMeta).find((meta) => meta.labelRatePerGallon);
+  const metaOf = (visit) => Object.values(visit.lineMeta).find((meta) => meta.labelRatePerGallon && meta.catalogProductHints[0] === 'Tekko Pro IGR');
 
   test('the Tekko Pro lines state 1 gallon per 1,000 sq ft: the home card, both vehicle cards and the flea card', () => {
     for (const visit of [visitNo(1), visitNo(4), visitNo(5)]) {

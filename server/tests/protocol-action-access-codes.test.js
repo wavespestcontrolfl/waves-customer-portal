@@ -13,6 +13,8 @@
 // complete-scheduled-service-application-limits.test.js.
 process.env.JWT_SECRET = 'completion-service-test-secret';
 
+// No job of these visits waits with the customer's other linked jobs (linked-day-hold.js).
+jest.mock('../services/linked-day-hold', () => ({ ...jest.requireActual('../services/linked-day-hold'), heldReply: jest.fn(async () => null), dayToHold: jest.fn(async () => null), hold: jest.fn(async () => {}) }));
 jest.mock('../models/db', () => {
   const db = jest.fn();
   db.raw = jest.fn((sql) => sql);

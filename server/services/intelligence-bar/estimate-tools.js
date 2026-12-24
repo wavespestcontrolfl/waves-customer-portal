@@ -44,6 +44,7 @@ const { withNewTermiteBaitOffer, soldQuarterlyBait } = require('../pricing-engin
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
+const { cardBackups } = require('../../utils/protocol-backup-product');
 const { storedKeyOrder } = require('./pending-actions');
 const { GET_ESTIMATE_DETAIL_TOOL, getEstimateDetail } = require('./estimate-detail');
 const { readSyncedPricingLaborRate, resolveConfiguredLaborRate } = require('../labor-rate');
@@ -855,10 +856,13 @@ function protocolProductGroups(serviceKey, lawnTrack) {
     if (names.length) groups.push(names);
   };
   addGroup(protocol.requiredProducts);
-  for (const visit of Array.isArray(protocol.visits) ? protocol.visits : []) {
+  // A re-service card is not part of the plan being quoted, and a backup product covers its first choice's step.
+  for (const visit of (Array.isArray(protocol.visits) ? protocol.visits : []).filter((item) => !item?.reserviceCard)) {
+    const backups = cardBackups(visit);
     for (const treatment of Object.values(visit?.lineMeta || {})) {
-      if (treatment?.treatmentApplied === false) continue;
-      addGroup(treatment?.catalogProductHints);
+      if (treatment?.treatmentApplied === false || treatment?.backupFor) continue;
+      const hints = treatment?.catalogProductHints || [];
+      addGroup([...hints, ...backups.filter((backup) => hints.includes(backup.backupFor)).map((backup) => backup.name)]);
     }
   }
   const seen = new Set();
@@ -1676,6 +1680,17 @@ function optionalOperatorAdjustmentField(adjustment) {
   return adjustment ? { operatorPriceAdjustment: adjustment } : {};
 }
 
+// The engine input that gets SAVED carries the pest curve it was priced with: public/accept replays treat an UNSTAMPED
+// saved input as legacy v1, so its bi-monthly/monthly pest tiers would silently reprice on the retired curve (codex #2966
+// r3 P1). The compute_estimate answer carries no stamp: it is passed back unchanged to the draft, whose forbidden-key wall
+// refuses `version`.
+function withPestCurve(engineInput, estimate) {
+  const pest = engineInput?.services?.pest;
+  const version = (estimate.lineItems || []).find((line) => line?.service === 'pest_control')?.pricingVersion;
+  if (!version || !pest || typeof pest !== 'object' || pest.version) return engineInput;
+  return { ...engineInput, services: { ...engineInput.services, pest: { ...pest, version } } };
+}
+
 async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}) {
   // The sanctioned operator adjustment rides its own param — pull it out
   // BEFORE the forbidden-input scan so the discount wall on engine inputs
@@ -1818,24 +1833,12 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
   const verifiedMarginLines = pricedLines.filter((line) => line.collected_margin != null);
   const belowTargetLines = verifiedMarginLines.filter((line) => line.margin_floor_ok === false);
 
-  // Stamp the pest curve this result was actually priced with into the
-  // replayable engine input: public/accept replays treat UNSTAMPED saved
-  // inputs as legacy v1, so an unstamped agent draft would silently reprice
-  // its bi-monthly/monthly pest tiers on the retired curve (codex #2966 r3
-  // P1). `version` is not a pricing input — it passes the forbidden-key wall.
-  const pricedPestVersion = (estimate.lineItems || [])
-    .find((line) => line?.service === 'pest_control')?.pricingVersion || null;
-  if (pricedPestVersion && engineInput?.services?.pest && typeof engineInput.services.pest === 'object'
-    && !engineInput.services.pest.version) {
-    engineInput.services.pest.version = pricedPestVersion;
-  }
-
   // Capture the synced engine rate that generateEstimate actually priced with.
   const loadedLaborRate = readSyncedPricingLaborRate()
     ?? await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
 
   return {
-    engine_input: engineInput,
+    engine_input: includeRawEngineResult ? withPestCurve(engineInput, estimate) : engineInput,
     monthly_total: Math.round(monthlyTotal * 100) / 100,
     annual_total: Math.round(annualTotal * 100) / 100,
     onetime_total: Math.round(oneTimeTotal * 100) / 100,

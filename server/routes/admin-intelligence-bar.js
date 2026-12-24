@@ -1085,6 +1085,17 @@ const PINNED_DISPLAY_BUILDERS = {
   hold_newsletter: (params, preview) => (preview?.preview === true && preview.tool === 'hold_newsletter'
     ? { newsletter: preview.subject, scheduled: preview.scheduled }
     : null),
+  // open_blog_preview / publish_blog_post: the card names the post and what it does to the website; the rest rides the contract.
+  open_blog_preview: (params, preview) => (preview?.preview === true && preview.tool === 'open_blog_preview'
+    ? { post: preview.title, goes_live: 'no' }
+    : null),
+  publish_blog_post: (params, preview) => (preview?.preview === true && preview.tool === 'publish_blog_post'
+    ? { post: preview.title, goes_live: 'yes' }
+    : null),
+  // post_to_social: the card names the pages; the exact words ride the contract.
+  post_to_social: (params, preview) => (preview?.preview === true && preview.tool === 'post_to_social'
+    ? { pages: preview.places }
+    : null),
   // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
   send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
     ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
@@ -1228,6 +1239,11 @@ const VERIFIED_VERSION_PARAMS = {
   buy_store_order: '_verified_store_order_version',
   // hold_newsletter binds the issue, its subject, its time and what follows.
   hold_newsletter: '_verified_newsletter_hold_version',
+  // open_blog_preview / publish_blog_post bind the post, its text, its publishing state and the commit that goes live.
+  open_blog_preview: '_verified_blog_publish_version',
+  publish_blog_post: '_verified_blog_publish_version',
+  // post_to_social binds the text, the link, its title and every page.
+  post_to_social: '_verified_social_post_version',
   cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
@@ -3179,6 +3195,7 @@ FIELD CAPABILITIES (READ-ONLY):
 - Knowledge base: pest ID, treatment guidance, SWFL-specific advice
 - Weather: current conditions, spray/no-spray recommendation
 - Lawn & irrigation context (get_lawn_stop_context): grass type, irrigation numbers on file, county fertilizer blackout, and last application date for any product (e.g. "when was Celsius last applied?")
+- Mix sheet (get_mix_sheet): what the stop's Job tab says to put down. For "what do I mix here?" read this first, word for word, with its warnings. A product it says to skip is skipped.
 - Chemical mix coach (get_mix_coach): morning tank loads, partial top-offs, LESCO spreader settings, palm canopy, bed granular, soil drench, and WALES mixing order. Always read its server-computed \`speak\` numbers verbatim — never do mental mix math.
 
 RESPONSE STYLE:
@@ -3861,6 +3878,8 @@ RULES:
 - Staff logins: staff_login (when it is in your tools) adds a technician, changes the email someone signs in with, or turns a login off or back on, always on a confirmation card. An email address must be TYPED by the operator in the message that asks for it: if it was spoken, ask them to type the request. Never spell, guess or look one up. Pay, office access, PINs, Google sign-in and the owner's login are on the Staff page.
 - Ordering supplies: price_store_order then buy_store_order (when they are in your tools), each on its own confirmation card. The first asks the store for its total and buys nothing; the second buys at that total. Never say something was ordered when it was only priced or approved, and never pick a store or a branch. create_restock_request adds a product to the cart.
 - Newsletters: hold_newsletter (when it is in your tools) stops a scheduled issue from going out, on its own confirmation card. You can never send, schedule or resume a newsletter; that is done on the Newsletter page. Never pick between issues.
+- Blog posts: open_blog_preview then publish_blog_post (when they are in your tools), each on its own confirmation card. The first opens a preview and nothing goes live; the second puts that preview on the public website. Never say a post is live when only its preview was opened or it was just approved, and never pick a post. Writing, scheduling and taking a post down stay on the Blog page.
+- Social posts: post_to_social (when it is in your tools) posts publicly on the pages the operator named, on its own confirmation card. Pass their words exactly; if they asked you to write it, show them the text first. Never pick the pages. Pictures, videos and Instagram stay on the Social page.
 - New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
@@ -3911,10 +3930,12 @@ WHAT YOU CAN DO (read only):
 - Read the technician's own route, the stop details for a customer on that route, and the service history of that customer.
 - Look up a product's label facts and a treatment protocol.
 - Check a customer's status on the route: plan tier, whether the account is active, and the last service.
+- Read the saved mix sheet of a stop on the route word for word, and how much of a product is on hand.
 - Search the field knowledge base, check weather conditions for spraying, and read the technician's truck kit.
 
 WHAT YOU CANNOT DO:
 - You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
+- You cannot report a problem yourself. When something is wrong (a broken tool, a low product, a customer issue, a wrong step), tell the technician to tap Office and say it there. Never say it was reported.
 - You cannot read customers who are not on the technician's current route, other technicians' work, prices, billing, text or call history, or email. If asked, say this portal cannot do it and the office can.
 
 ${PLAIN_ANSWERS}
@@ -3987,7 +4008,8 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
 
 // A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
 // limit it ends here, with nothing proposed. True = answered.
-const spokenLimitReply = (activeTask, historyBase = []) => ({ response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+const LIMIT_REACHED = 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.';
+const spokenLimitReply = (activeTask, historyBase = [], response = LIMIT_REACHED) => ({ response, spokenLimit: true,
   toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
 async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
   if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
@@ -4002,7 +4024,8 @@ async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
 function stoppedTask(err, activeTask, proposals, failureTurn) {
   if (!err?.notSent) return { state: 'outcome_unknown' };
   const state = proposals.length ? 'awaiting_approval' : 'responded';
-  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase), taskState: state } };
+  const why = err.code === 'SPOKEN_LIMIT' ? LIMIT_REACHED : 'This one was not finished from the glasses. Ask it here.'; // our own error, or a call that is only for the phone
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase, why), taskState: state } };
 }
 
 const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);

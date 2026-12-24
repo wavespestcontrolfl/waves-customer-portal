@@ -29,6 +29,22 @@ const storeOrder = ({ priced = null, expected }) => ({
   expect: () => expected,
 });
 
+// One blog post. The website's repository is a stand-in: the content checks and the commit belong to blog-astro-pipeline.test.js.
+const blogPost = (row, standIn, expected) => ({
+  gates: ['GATE_IB_BLOG_PUBLISH'], env: { GITHUB_TOKEN: 'stub', ASTRO_REQUIRE_CODEX_REVIEW: 'false', ASTRO_REQUIRE_BRAND_ISOLATION: 'false' },
+  seed: async (cast) => {
+    const id = uuid();
+    const s = { post: { id, title: `Fixture Post ${id.slice(0, 8)}`, slug: `fixture-${id}`, content: 'Fixture text', status: 'draft', ...row } };
+    await cast.db('blog_posts').insert(s.post);
+    const spies = standIn(cast.db);
+    cast.onRetire(async (db) => { spies.forEach((spy) => spy.mockRestore()); await db('blog_posts').where({ id }).del(); });
+    return s;
+  },
+  input: (s) => ({ post: s.post.title }),
+  read: (h, s) => h.db('blog_posts').where({ id: s.post.id }).first('status', 'astro_status', 'astro_pr_number', 'publish_claimed_at'),
+  expect: () => expected,
+});
+
 module.exports = {
   request_standard_payout: payOut('standard'),
   request_instant_payout: payOut('instant'),
@@ -65,6 +81,43 @@ module.exports = {
     },
     read: (h, s) => h.db('newsletter_sends').where({ id: s.send.id }).first('status', 'scheduled_for', 'proof_approved_at', 'sent_at'),
     expect: () => ({ status: 'draft', scheduled_for: null, proof_approved_at: null, sent_at: null }),
+  },
+  open_blog_preview: {
+    ...blogPost({}, (db) => [jest.spyOn(require('../../../services/content-astro/astro-publisher'), 'publishAstro').mockImplementation(async (id) => {
+      await db('blog_posts').where({ id }).update({ astro_status: 'pr_open', astro_pr_number: 71 });
+      return { pr_number: 71, preview_url: 'https://preview.example.invalid' };
+    })], { status: 'draft', astro_status: 'pr_open', astro_pr_number: 71, publish_claimed_at: null }),
+    ask: () => 'Make a preview of the fixture post',
+  },
+  publish_blog_post: {
+    ...blogPost({ astro_status: 'pr_open', astro_pr_number: 71, astro_branch_name: 'content/fixture', astro_live_url: 'https://site.example.invalid/fixture' }, () => {
+      const gh = require('../../../services/content-astro/github-client');
+      return [
+        jest.spyOn(gh, 'getPr').mockResolvedValue({ number: 71, state: 'open', merged: false, head: { sha: 'a'.repeat(40), ref: 'content/fixture' } }),
+        jest.spyOn(gh, 'getFile').mockResolvedValue({ content: '---\ndomains:\n  - wavespestcontrol.com\n---\nText' }),
+        jest.spyOn(gh, 'mergePr').mockResolvedValue({ sha: 'b'.repeat(40) }),
+      ];
+    }, { status: 'published', astro_status: 'merged', astro_pr_number: 71 }),
+    ask: () => 'Make the fixture post live',
+  },
+  post_to_social: {
+    gates: ['GATE_IB_SOCIAL_POST'], ask: (s) => `Post on Facebook: ${s.text}`, input: (s) => ({ text: s.text, places: ['facebook'] }),
+    // The page itself is a stand-in: what is posted, and what is kept, is publishToAll's own row.
+    seed: async (cast) => {
+      const s = { text: `Fixture words ${uuid().slice(0, 8)}` };
+      const social = require('../../../services/social-media');
+      const spies = [
+        jest.spyOn(social, 'assertSocialPublishingReady').mockResolvedValue({ ready: true }),
+        jest.spyOn(social, 'publishToAll').mockImplementation(async ({ title, customContent, channels }) => {
+          await cast.db('social_media_posts').insert({ title, source_type: 'manual', status: 'published', published_content: JSON.stringify(customContent) });
+          return { success: true, platforms: channels.map((platform) => ({ platform, success: true })) };
+        }),
+      ];
+      cast.onRetire(async (db) => { spies.forEach((spy) => spy.mockRestore()); await db('social_media_posts').where({ title: s.text }).del(); });
+      return s;
+    },
+    read: async (h, s) => ({ posts: await h.db('social_media_posts').where({ title: s.text }).select('status', 'published_content') }),
+    expect: (s) => ({ posts: [{ status: 'published', published_content: { facebook: s.text } }] }),
   },
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },

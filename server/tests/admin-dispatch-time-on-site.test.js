@@ -1176,7 +1176,7 @@ describe('PATCH /:serviceId/time-on-site — behavioral', () => {
     // property-preferences advisory lock ahead of them all: sod-record writers
     // take that lock first, and it reads no visit state.
     expect(source).toMatch(/const persistRecord = async \(trx\) => \{\s*\n(?:\s*\/\/[^\n]*\n)*(?:\s*const sodNoProductClaim = await require\('\.\/lawn-sod-sheet'\)\.lockSodRecordForNoProduct\(trx, \{[\s\S]*?\n\s*\}\);\s*\n)?(?:\s*\/\/[^\n]*\n)*(?:\s*if \(systemQuietCloseout\) \{[\s\S]*?\n\s*\}\s*\n)?(?:\s*\/\/[^\n]*\n)*(?:\s*if \(issuedInvoiceCloseout\) \{[\s\S]*?\n\s*\}\s*\n)?(?:\s*\/\/[^\n]*\n)*\s*if \(propertyHistoryEnabled && canLinkLawnAssessmentRecord\) \{\s*await require\('\.\/lawn-assessment'\)\.lockCustomerBaseline\(svc\.customer_id, trx\);\s*\}\s*(?:\s*\/\/[^\n]*\n)*\s*if \(completionPricingPlan\) \{\s*await require\('\.\.\/services\/completion-pricing'\)\.lockCompletionPricingEstimate\(trx, completionPricingPlan\);\s*\}\s*(?:\s*\/\/[^\n]*\n)*\s*const snapshotCustomerRow = await trx\('customers'\)[^;]*;\s*if \(completionPricingPlan\) \{\s*await require\('\.\.\/services\/completion-pricing'\)\.lockCompletionPricingParent\(trx, completionPricingPlan\);\s*\}\s*const lockedSvcRow = await trx\('scheduled_services'\)\.where\(\{ id: svc\.id \}\)\.forUpdate\(\)\.first\(\);/);
-    expect(source).toMatch(/else await withTrackedServicePhotoTransaction\(\{\s*knex: db,\s*newlyUploadedObjects,\s*\}, persistRecord\);/);
+    expect(source).toMatch(/else await withTrackedServicePhotoTransaction\(\{\s*knex: db,\s*newlyUploadedObjects,?\s*\}, persistRecord\);/);
   });
 
   test('the finalization reconciles with the LOCKED row and preserves a mid-flight correction (codex P2 round 15)', () => {

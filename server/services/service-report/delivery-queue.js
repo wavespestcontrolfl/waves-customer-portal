@@ -454,7 +454,7 @@ async function processServiceReportDelivery(delivery, knex = db) {
     const result = await sendServiceReportV1Email(delivery.service_record_id, {
       token: delivery.report_token,
       reportUrl: delivery.report_url,
-      pdfUrl: delivery.pdf_url,
+      pdfUrl: delivery.pdf_url, contactsOnly: heldPayload.contacts_only === true,
       // Any FENCED delivery forces a fresh render, not just held ones (codex
       // P1 #3135 r3): a stored PDF carries no assessment or recommendation
       // version, so a cached object rendered from an older copy would sail

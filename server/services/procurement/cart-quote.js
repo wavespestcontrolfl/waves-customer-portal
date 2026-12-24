@@ -13,7 +13,7 @@ const db = require('../../models/db');
 const { gateEnvValue, techCartOrdersLive, officeCartOrdersLive } = require('../../config/feature-gates');
 const { restockMeta } = require('../inventory-restock-queue');
 const { SOURCE_TECH_CART } = require('./live-restock-request');
-const { isOtherBranch } = require('./siteone-branches');
+const { isOtherBranch, branchLabel } = require('./siteone-branches');
 const { whyWords, tellStopped } = require('./cart-stop');
 
 const QUOTE_MS = 2 * 3600 * 1000;
@@ -97,7 +97,7 @@ async function runQuotes({ conn = db, adapter, env = process.env, now = () => ne
   return answers;
 }
 
-/** What the office's cart shows for these lines: `{ id, state, count, totalCents, inStock, short, branchId, why, name }`, or null when there is nothing to show. */
+/** What the office's cart shows for these lines: `{ id, state, count, totalCents, inStock, short, branchId, branch, why, name }`, or null when there is nothing to show. */
 function quoteView(rows, { names, blocked = () => null, now = new Date() }) {
   const quote = liveQuote(rows, now);
   const stop = quote?.state === 'stopped' ? quote : rows.map((row) => restockMeta(row.metadata).stop).find(Boolean);
@@ -106,7 +106,7 @@ function quoteView(rows, { names, blocked = () => null, now = new Date() }) {
   const { id, state, count, totalCents = null, inStock = null, branchStoreId: branchId } = quote;
   const over = state === 'ready' ? blocked(totalCents) : null;
   const short = rows.filter((row) => restockMeta(row.metadata).quote.short).map((row) => names.get(row.id));
-  return { id, state, count, totalCents, inStock, short, branchId, ...about, ...(over ? { state: 'blocked', why: whyWords(over), name: null } : {}) };
+  return { id, state, count, totalCents, inStock, short, branchId, branch: branchLabel(branchId), ...about, ...(over ? { state: 'blocked', why: whyWords(over), name: null } : {}) };
 }
 
 module.exports = { askedQuote, liveQuote, waitingQuotes, runQuotes, quoteView };
