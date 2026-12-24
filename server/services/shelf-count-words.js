@@ -75,4 +75,29 @@ function readAmount(text, names) {
   return Number(numbers[0]) === 0 ? { amount: 0, unit: null, size: null } : { ask: 'unit', amount: Number(numbers[0]) };
 }
 
-module.exports = { AMOUNT_RE, ANALYSIS_RE, readAmount, strengthsIn };
+const COUNTED_RE = new RegExp(`^(?:\\d|(?:${[...ONES, ...TENS].join('|')}|hundred|dozen|couple|half|quarters?)$)`);
+const LINKS = new Set(['and', 'a', 'an', 'of', 'plus']);
+/** The words, each with whether a comma or a full stop stands before it. */
+function spoken(text) {
+  const found = STEPS.slice(0, 5).reduce((said, [pattern, to]) => said.replace(pattern, to), lower(text)).match(/\d+(?:\.\d+)?(?:\/\d+)?[a-z]*|[a-z0-9]+|[,;.!?\n]/g) || [];
+  return found.map((word, i) => ({ word, apart: i > 0 && word !== 'and' && /^\W$/.test(found[i - 1]) })).filter(({ word }) => /\w/.test(word));
+}
+/**
+ * Do his words hold this quote, and all of its amount? "two ounces" is not a quote of "forty two ounces", nor "a jug" of
+ * "a jug and a half". `others` are the quotes of his other counts: a number that belongs to one of them is no part of this one.
+ */
+function quotedIn(text, quote, others = []) {
+  const said = spoken(text);
+  const places = (words) => said.map((_, i) => [i, i + words.length]).filter(([i]) => words.length && words.every(({ word }, k) => said[i + k]?.word === word));
+  const taken = others.flatMap((other) => places(spoken(other)));
+  const cut = (from, step) => {
+    let i = from;
+    const joined = () => said[i] && !said[step > 0 ? i : i + 1]?.apart && !taken.some(([a, b]) => i >= a && i < b);
+    while (joined() && LINKS.has(said[i].word)) i += step;
+    return Boolean(joined() && COUNTED_RE.test(said[i].word));
+  };
+  return places(spoken(quote)).some(([start, end]) => !cut(start - 1, -1) && !cut(end, 1));
+}
+const sameWords = (a, b) => spoken(a).map(({ word }) => word).join(' ') === spoken(b).map(({ word }) => word).join(' ');
+
+module.exports = { AMOUNT_RE, ANALYSIS_RE, quotedIn, readAmount, sameWords, strengthsIn };

@@ -3,7 +3,7 @@
  * instead of guessed, and that the counts save together or not at all. Synthetic products only.
  */
 const { randomUUID } = require('crypto');
-const { readAmount } = require('../services/shelf-count-words');
+const { quotedIn, readAmount } = require('../services/shelf-count-words');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.setTimeout(60000);
 
@@ -150,6 +150,31 @@ jest.setTimeout(60000);
     await db('products_catalog').where({ id: ids.feed }).update({ low_stock_threshold: 25 });
     const card = await preview({ said: 'fernbrook 10 lb' });
     expect(tools.cardLines(card).map((line) => line.text)).toContain('Fernbrook 91-0-13 PolyMix: Stock will be at or below the low-stock threshold.');
+  });
+
+  test('his answer to a question replaces the amount, or finishes it with the unit', async () => {
+    const reply = async (said, said_amount) => { const card = await preview({ said, said_amount }); return card.lines?.[0]?.after ?? card.needs_answer[0].ask; };
+    expect(await reply('zorvex 3', '3 gallons')).toBe(384);
+    expect(await reply('zorvex 3', 'gallons')).toBe(384);
+    expect(await reply('zorvex 2 jugs, 40 oz', '232 fluid ounces')).toBe(232);
+    expect(await reply('zorvex 2 lb', '2 gallons')).toBe(256);
+    expect(await reply('zorvex 3', '4')).toMatch(/^4 of what/);
+    // An older amount never replaces a newer one.
+    const card = await preview({ said: 'zorvex 2 gallons', said_amount: 'zorvex 40 oz' });
+    jest.spyOn(require('../services/intelligence-bar/threads'), 'recentOperatorTurns').mockResolvedValue(['zorvex 40 oz']);
+    expect(await tools.groundedInWords({ preview: card, prompt: 'zorvex 2 gallons', actorId: null, threadId: 't', threadSeq: 3 })).toMatchObject({ failed: true });
+  });
+
+  test.each([
+    ['Zorvex 1½ gallons', 'Zorvex 1 gallons', false], ['Zorvex 1½ gallons', 'zorvex 1 1/2 gallons', true], ['zorvex, 1 1/2 gallons', '1/2 gallons', false], ['zorvex forty two ounces', 'two ounces', false],
+    ['zorvex a jug and a half', 'zorvex a jug', false], ['zorvex 3 gallons and 2 quarts', 'zorvex 3 gallons', false], ['1,200 lb of fernbrook', '200 lb of fernbrook', false], ['zorvex, 2 jugs. Fernbrook, two bags', 'fernbrook two bags', true],
+    ['zorvex 40, fernbrook 2 bags', 'fernbrook 2 bags', true], ['three quarters of a gallon of zorvex', 'a gallon of zorvex', false],
+  ])('in "%s", "%s" is a whole quote: %s', (text, quote, whole) => {
+    expect(quotedIn(text, quote)).toBe(whole);
+  });
+  test("a number beside the quote is fine when it belongs to another count's quote", () => {
+    expect(quotedIn('2 jugs of zorvex and 3 bags of fernbrook', '2 jugs of zorvex')).toBe(false);
+    expect(quotedIn('2 jugs of zorvex and 3 bags of fernbrook', '2 jugs of zorvex', ['3 bags of fernbrook'])).toBe(true);
   });
 
   test.each([

@@ -14,7 +14,7 @@ const inventory = require('../inventory-operations');
 const { parsePackIntoUnit, unitLabel } = require('../inventory-order-sizes');
 const { parseMultipackItemCount, parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
-const { AMOUNT_RE, ANALYSIS_RE, readAmount, strengthsIn } = require('../shelf-count-words');
+const { AMOUNT_RE, ANALYSIS_RE, quotedIn, readAmount, sameWords, strengthsIn } = require('../shelf-count-words');
 
 const MAX_COUNTS = 40;
 
@@ -113,8 +113,16 @@ function containerAmount(count, product, { amount, size }) {
   return { setTotal: Number((amount * pack.amount).toFixed(4)), unit, entered: `${amount} × ${pack.label}` };
 }
 
+// His later answer is the amount. One that only names the unit ("gallons") finishes the number he gave first.
+function saidAmount({ said, said_amount: reply }, names) {
+  const first = readAmount(said, names);
+  if (!reply) return first;
+  const answer = readAmount(reply, names);
+  return answer.ask === 'none' && first.amount !== undefined ? readAmount(`${first.amount} ${reply}`, names) : answer;
+}
+
 function countedAmount(count, product) {
-  const said = readAmount(`${count.said} ; ${count.said_amount || ''}`, product.names);
+  const said = saidAmount(count, product.names);
   const counted = product.inventory_unit ? ` ${product.name} is counted in ${unitLabel(product.inventory_unit)}.` : '';
   if (said.ask === 'none') return { problem: question(count, 'How much is there?') };
   if (said.ask === 'several') return { problem: question(count, 'Those words hold more than one amount. How much is there in total?') };
@@ -173,41 +181,42 @@ async function previewCounts(input) {
     return { error: needsAnswer.length ? 'No count was saved: each one needs an answer first.' : 'Every count already matches what is on file, so there is nothing to save.',
       code: needsAnswer.length ? 'needs_answer' : 'nothing_to_save', needs_answer: needsAnswer, already_right: same };
   }
-  return { preview: true, tool: 'save_shelf_counts', lines: lines.map(({ version, ...line }) => line), needs_answer: needsAnswer, already_right: same,
+  return { preview: true, tool: 'save_shelf_counts', lines: lines.map(({ version, ...line }) => line), needs_answer: needsAnswer, already_right: same, quotes: asked.flatMap((count) => [count.said, count.said_amount]).filter(Boolean),
     _version: lines.map(({ product_id, setTotal, unit, entered, version }) => ({ product_id, setTotal, unit, entered, version })),
     note: 'PREVIEW ONLY: nothing is saved yet. Ask every needs_answer question; those counts are not on the card.' };
 }
 
-const plain = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
-const holds = (text, words) => ` ${text} `.includes(` ${plain(words)} `);
-
 // The words of a line that are not the operator's, or that do not belong to it. A pick comes from another message than the count.
 // An amount on its own names its product, or is a whole message and the only one: two amounts can never trade places.
-function notTheirs(line, lines, texts) {
+// A later amount comes from a newer message than its count (texts are newest first).
+function notTheirs(line, { lines, quotes = [] }, texts) {
+  const others = quotes.filter((quote) => ![line.said, line.said_amount].includes(quote));
+  const holds = (text, words) => quotedIn(text, words, others);
   if (!texts.some((text) => holds(text, line.said))) return line.said;
   const replied = texts.some((text, i) => holds(text, line.said_pick) && texts.some((other, j) => i !== j && holds(other, line.said)));
   if (line.said_pick && !replied) return line.said_pick;
   if (!line.said_amount) return null;
   const alone = lines.filter((other) => other.said_amount).length === 1;
-  const theirs = texts.some((text) => holds(text, line.said_amount) && (line.amount_names_product || (alone && text === plain(line.said_amount))));
+  const theirs = texts.some((text, i) => holds(text, line.said_amount) && (line.amount_names_product || (alone && sameWords(text, line.said_amount)))
+    && texts.slice(i + 1).some((older) => holds(older, line.said)));
   return theirs ? null : line.said_amount;
 }
 
 // The operator's own words must hold every line: this message, or an earlier one of theirs on this conversation.
 async function groundedInWords({ preview, prompt, actorId, threadId, threadSeq }) {
-  const missing = (texts) => preview.lines.map((line) => notTheirs(line, preview.lines, texts)).find(Boolean);
-  let texts = [plain(prompt)];
+  const missing = (texts) => preview.lines.map((line) => notTheirs(line, preview, texts)).find(Boolean);
+  let texts = [String(prompt || '')];
   // Earlier counts are read again only to finish them: this message must hold part of one.
   const words = preview.lines.flatMap((line) => [line.said, line.said_amount, line.said_pick]).filter(Boolean);
-  if (!words.some((part) => holds(texts[0], part))) return refused(words[0]);
+  if (!words.some((part) => quotedIn(texts[0], part, preview.quotes))) return refused(words[0]);
   if (missing(texts) && Number.isInteger(threadSeq)) {
     const turns = await require('./threads').recentOperatorTurns(actorId, threadId, { limit: 5, maxAgeMinutes: 30, maxSeq: threadSeq });
-    texts = [...texts, ...turns.map(plain)];
+    texts = [...texts, ...turns.map(String)];
   }
   const absent = missing(texts);
   return absent ? refused(absent) : {};
 }
-const refused = (words) => ({ failed: true, modelResult: { error: `"${words}" is not in the operator's own words for that count, so no count was saved. Copy their exact words, each amount with its product; if they did not say it, ask.`, code: 'target_clarification_required' } });
+const refused = (words) => ({ failed: true, modelResult: { error: `"${words}" is not in the operator's own words for that count, or cuts its amount short, so no count was saved. Copy their exact words with the whole amount, each amount with its product; if they did not say it, ask.`, code: 'target_clarification_required' } });
 
 async function saveCounts(input, context) {
   const approved = input._verified_shelf_version;
