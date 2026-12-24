@@ -141,6 +141,15 @@ describe('findings that read the same are listed once', () => {
     expect(buildPublicLawnReport(row).findings.map((f) => f.name)).toContain(box.label);
   });
 
+  test.each([['main', 'Broadleaf weeds'], ['another', 'Matted area']])('hiding %s finding never calls a lawn healthy over a severity stored in old words', (_which, hide) => {
+    const contract = contractOf([{ name: 'Broadleaf weeds', confidence: 'high', severity: 'severe' }]);
+    contract.diagnosis.findings.push({ name: 'Matted area', confidence: 'low', severity: 'mild' }, { name: 'Yellowing turf', confidence: 'high', severity: 'high' });
+    const row = rowOf(contract, { overall_score: 20 });
+    const before = buildPublicLawnReport(row).overall_status;
+    const hidden = { ...row, staff_edits: { released: { hidden_findings: [hide] } } };
+    expect(buildPublicLawnReport(hidden).overall_status).toBe(before);
+  });
+
   test('nor do the summary and main finding, when the main finding has no usable confidence', () => {
     const contract = contractOf(FOUR);
     contract.customer_summary = 'Chinch bugs are damaging the front lawn.';

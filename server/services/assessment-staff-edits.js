@@ -128,7 +128,8 @@ function lawnReportInForce(diagnostic = {}) {
   // The stored score was derived from every finding the model reported. With
   // one hidden, the findings left are scored by the same rule, and hiding a
   // finding never makes the status line worse than the one stored.
-  const rescored = deriveOverallScore(contract, null);
+  // Scored in the builder's terms: a severity stored in older words still counts.
+  const rescored = deriveOverallScore({ ...contract, diagnosis: buildDiagnosis(storedFindings(contract)) }, null);
   return { contract, overallScore: rescored == null || storedScore == null ? rescored : Math.max(Number(storedScore), rescored) };
 }
 
