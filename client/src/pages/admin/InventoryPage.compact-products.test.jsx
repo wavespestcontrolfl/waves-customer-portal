@@ -10,7 +10,7 @@ vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 
 const reply = (data) => ({ ok: true, json: async () => data });
 const STATS = {
-  products: { total: 12, priced: 9, needsPrice: 3, lowStock: 2 },
+  products: { total: 12, priced: 9, needsPrice: 3, inStock: 5, lowStock: 2 },
   vendors: { total: 4 },
   approvals: { pending: 2 },
   restockRequests: { open: 1 },
@@ -98,6 +98,16 @@ afterEach(() => {
 });
 
 describe('Inventory compact layout and products controls', () => {
+  it.each(['admin', 'technician'])('lists only what is in stock from the In Stock tab between All and Low Stock (%s)', async (role) => {
+    mount('tab=products', role);
+    const inStock = await screen.findByRole('button', { name: 'In Stock 5' });
+    expect(inStock.previousElementSibling).toHaveAccessibleName('All 12');
+    expect(inStock.nextElementSibling).toHaveAccessibleName('Low Stock 2');
+    fireEvent.click(inStock);
+    expect(inStock).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('&stock=in'))).toBe(true));
+  });
+
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => String(url).includes('/inventory/stats')

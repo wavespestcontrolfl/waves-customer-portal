@@ -26,6 +26,21 @@ const { BrowserRouter } = await import(routerPath);
 createRoot(document.getElementById('root')).render(React.createElement(BrowserRouter, null, React.createElement(Page)));
 </script></body></html>`;
 
+const autopilotRun = {
+  id: "run-1", action_type: "refresh_existing_blog", status: "pending_review", target_keyword: "synthetic termite swarm", target_url: "https://live.invalid/termites",
+  city: "Sarasota", service: "termite", skip_reason: "named_competitor_review", score: 82, updated_at: "2026-12-01T15:00:00Z",
+  run: {
+    id: "engine-1", outcome: "completed_pending_review", astro_pr_url: "https://preview.invalid/pr", quality_gate_result: { ok: false },
+    gate_summary: { quality_score: 64, quality_min_score: 70, quality_ok: false, hard_failures: ["synthetic_check"], comparison_ok: false, comparison_findings: [{ severity: "P0", code: "SYNTHETIC", message: "Synthetic finding." }] },
+    seo_completion: { available: true, p0: 0, p1: 1, p2: 2, faq_count: 3, findings: [], recommended_links: [] },
+  },
+  draft: { title: "Synthetic termite swarm guide", body_preview: "Synthetic draft.", meta_description: "Synthetic meta." },
+  review_actions: { can_requeue: true, can_approve_named_competitor: true, can_dismiss: true },
+};
+const autopilotLink = {
+  id: "link-1", anchor_text: "synthetic termite help", anchor_type: "partial", status: "patch_candidate", target_url: "/termite-control/", source_url: "/blog/synthetic/",
+  topical_relevance_score: 0.82, updated_at: "2026-12-01T15:00:00Z", link_context_before: "Synthetic sentence.", review_actions: { can_requeue: true, can_verify_now: true, can_dismiss: true },
+};
 const post = {
   id: "post-17",
   title: "Synthetic termite guide for Sarasota homes",
@@ -109,6 +124,20 @@ function bodyFor(url, method) {
   if (url.pathname === "/api/admin/content/blog/post-17" && method === "GET")
     return { post };
   if (url.pathname === "/api/admin/content/blog/missing") return {};
+  if (url.pathname === "/api/admin/content/autonomous/review")
+    return { items: [autopilotRun, { ...autopilotRun, id: "run-2", target_keyword: "synthetic ant trails", run: {} }], counts: { pending: 2, pending_review: 1, done: 8, skipped: 3 }, total: 2 };
+  if (url.pathname.startsWith("/api/admin/content/autonomous/review/")) return { item: autopilotRun };
+  if (url.pathname === "/api/admin/content/internal-links") return { items: [autopilotLink], counts: { patch_candidate: 1, pr_open: 2, merged: 3, verified: 4 } };
+  if (url.pathname.startsWith("/api/admin/content/internal-links/")) return { item: autopilotLink };
+  if (url.pathname === "/api/admin/content/autonomous/impact")
+    return {
+      items: [{
+        id: "impact-1", title: "Synthetic ant guide", page_url: "https://live.invalid/ants", verdict: "improved", bucket: "synthetic", deployed_at: "2026-11-02T15:00:00Z",
+        target_queries: [{ query: "synthetic ants", before_position: 14, after_position: 6, position_delta: 8, clicks: 21, impressions: 400 }],
+        baseline: { position: 15 }, latest_window: { position: 7, clicks: 30, impressions: 500, days: 21 }, estimated_lift_position: 4, estimated_lift_clicks_pct: 12,
+      }],
+      totals: { tracked: 1, verdicts: { improved: 1, regressed: 0 }, window_clicks: 30 },
+    };
   if (url.pathname === "/api/admin/usage/track") return { ok: true };
   return null;
 }
@@ -462,6 +491,24 @@ async function main() {
       await page.goto(`${server.baseUrl}/qa-blog?post=missing`, { waitUntil: "domcontentloaded" });
       await page.getByRole("alert").waitFor();
       await capture("load-error");
+      await page.goto(`${server.baseUrl}/qa-blog?tab=posts`, { waitUntil: "domcontentloaded" });
+
+      // On a phone the detail opens over the list; both share a desktop screen.
+      await page.goto(`${server.baseUrl}/qa-blog?tab=autopilot`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: /synthetic ant trails/ }).waitFor();
+      await capture("autopilot-content");
+      const views = page.getByRole("navigation", { name: "Autopilot view" });
+      for (const [view, row] of [["Review", /synthetic termite swarm/], ["Links", /synthetic termite help/]]) {
+        await views.getByRole("button", { name: view, exact: true }).click();
+        await page.getByRole("button", { name: row }).first().click();
+        await page.getByRole("button", { name: "Requeue" }).waitFor();
+        const dismiss = await page.getByRole("button", { name: "Dismiss" }).boundingBox();
+        assert.ok(dismiss.x + dismiss.width <= width, `Dismiss is off screen in ${view} at ${width}`);
+        await capture(`autopilot-${view.toLowerCase()}`);
+      }
+      await views.getByRole("button", { name: "Impact", exact: true }).click();
+      await page.getByText("Synthetic ant guide").waitFor();
+      await capture("autopilot-impact");
       await page.goto(`${server.baseUrl}/qa-blog?tab=posts`, { waitUntil: "domcontentloaded" });
 
       // Audit remains available by deep link only.

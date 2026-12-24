@@ -139,6 +139,7 @@ export function ProductStock({ product }) {
 function productFilters(products, canAuthor) {
   return [
     { key: "all", label: "Products", value: products.total },
+    { key: "in_stock", label: "In Stock", value: products.inStock },
     { key: "low_stock", label: "Low Stock", value: products.lowStock, alert: products.lowStock > 0 },
     ...(canAuthor ? [
       { key: "priced", label: "Priced", value: products.priced },
@@ -247,7 +248,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
   useLayoutEffect(() => {
     start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }, [search, filter]);
-  const [all, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
+  const [all, inStock, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
   const hasActiveFilter = filter !== "all" || Boolean(search);
   const renderTab = ({ key, label, value, alert }) => (
     <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
@@ -272,6 +273,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
         </div>
         <div className="inv-tabs-row u-scroll-strip">
           {renderTab({ ...all, label: "All" })}
+          {renderTab(inStock)}
           {renderTab(low)}
           {stats && queueShortcuts(stats, canAuthor).map(({ tab, label, value }) => (
             <button key={tab} type="button" onClick={() => onSelectTab?.(tab)} className="inv-tab-btn inv-tab-shortcut u-focus-ring">
