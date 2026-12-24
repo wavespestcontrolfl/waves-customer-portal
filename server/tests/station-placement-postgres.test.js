@@ -14,9 +14,14 @@ jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), 
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const mockAlerts = [];
+let mockAlertsDown = false;
 jest.mock('../services/admin-alert-compose', () => {
   const actual = jest.requireActual('../services/admin-alert-compose');
-  return { ...actual, raiseAdminAlert: async (category, spec, opts) => { mockAlerts.push({ ...actual.composeAdminAlert(spec), opts }); } };
+  return { ...actual, raiseAdminAlert: async (category, spec, opts) => {
+    if (mockAlertsDown) return null;
+    mockAlerts.push({ ...actual.composeAdminAlert(spec), opts });
+    return { id: 'alert' };
+  } };
 });
 const mockSaved = jest.fn(async () => {});
 jest.mock('../services/station-map-photo', () => ({ ...jest.requireActual('../services/station-map-photo'), saveStationPhoto: (...a) => mockSaved(...a) }));
@@ -59,6 +64,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     trx = await database.transaction();
     mockConnection = trx;
     mockAlerts.length = 0;
+    mockAlertsDown = false;
     mockLedger.mockClear();
     mockSaved.mockReset().mockResolvedValue();
     process.env.GEMINI_API_KEY = 'test-key';
@@ -234,7 +240,8 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     await trx('scheduled_services').where({ id: b }).update({ status: 'cancelled' });
     answered(answer({ home: 'hidden' }));
     await runStationPlacement(NOON);
-    expect((await plans()).map((p) => [p.status, p.reason, p.spots])).toEqual([['blank', 'roof_hidden', null], ['unused', null, null]]);
+    const byVisit = Object.fromEntries((await plans()).map((p) => [p.scheduled_service_id, [p.status, p.reason, p.spots]]));
+    expect(byVisit).toEqual({ [a]: ['blank', 'roof_hidden', null], [b]: ['unused', null, null] });
     expect(mockAlerts.map((alert) => alert.metadata.subject.id)).toEqual([a]);
   });
 
@@ -269,6 +276,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     await trx('scheduled_services').where({ id: rodent }).update({ service_id: services.termite_bait.id, service_type: services.termite_bait.name });
     await runStationPlacement(NOON);
     expect(await trx('station_placement_plans').where({ program: 'termite' })).toMatchObject([{ scheduled_service_id: rodent, status: 'planned' }]);
+    expect(await trx('station_placement_plans').where({ program: 'rodent' })).toMatchObject([{ status: 'unused' }]);
     expect(google.posts).toHaveLength(1);
   });
 
@@ -340,6 +348,20 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(google.posts).toHaveLength(1);
   });
 
+  test('an office alert that could not be saved is sent on a later run, once', async () => {
+    await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer({ home: 'hidden' }));
+    mockAlertsDown = true;
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'blank', reason: 'roof_hidden' }]);
+    expect(mockAlerts).toEqual([]);
+    mockAlertsDown = false;
+    await runStationPlacement(NOON);
+    await runStationPlacement(NOON);
+    expect(mockAlerts).toHaveLength(1);
+  });
+
   test('a wide paved stretch with no soil is flagged to the office', async () => {
     await visit(await home(), {}, 'termite_bait');
     await runStationPlacement(NOON);
@@ -351,6 +373,9 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     const { readSpots } = require('../services/station-placement-read');
     const [{ photo }] = await plans();
     expect(readSpots(answer({ areas: [{ kind: 'water', points: box(200, 200, 270, 800) }] }), { frame: photo, program: 'termite' })).toMatchObject({ gap: null });
+    // A longer stretch along water does not hide the paved one.
+    const both = [{ kind: 'water', points: box(200, 200, 270, 800) }, { kind: 'driveway', points: box(390, 600, 640, 1000) }];
+    expect(readSpots(answer({ areas: both }), { frame: photo, program: 'termite' }).gap).toMatchObject({ side: 'south' });
   });
 
   test('a visit that changed while the answer was out gets no plan and no alert', async () => {

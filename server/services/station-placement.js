@@ -148,24 +148,41 @@ const REASONS = {
   too_many: 'The home needs more stations than a map holds',
   no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up',
 };
-const noticeKey = (visit, program) => `station-placement:${visit.id}:${program}`;
-async function tellOffice(visit, program, action, why, doneWhen) {
+const noticeKey = (visitId, program) => `station-placement:${visitId}:${program}`;
+async function raiseNotice(visit, program, { action, why, doneWhen }) {
   const name = String(visit.first_name || '').trim().slice(0, 14).trim() || 'Customer';
-  await raiseAdminAlert('schedule', {
+  return raiseAdminAlert('schedule', {
     area: 'Schedule', action: `${name}: ${action}`, why, severity: 'needs-you', who: 'person', doneWhen,
     link: `/admin/customers?customerId=${encodeURIComponent(visit.customer_id)}`,
     subject: { type: 'visit', id: String(visit.id) },
-  }, { bell: true, dedupeKey: noticeKey(visit, program), dedupeOpenOnly: true, refreshOnDedupe: true, metadata: { customerId: visit.customer_id, scheduledServiceId: visit.id } });
+  }, { bell: true, dedupeKey: noticeKey(visit.id, program), dedupeOpenOnly: true, refreshOnDedupe: true, metadata: { customerId: visit.customer_id, scheduledServiceId: visit.id } });
 }
+
+// A notice is written on the plan's row with the plan, and cleared once the alert is saved: a failed one is tried next run.
+async function sendNotices() {
+  await each(await db(TABLE).whereNotNull('notice').select('*'), async (row) => {
+    const visit = await openVisits().where('ss.id', row.scheduled_service_id).first();
+    if (!visit || await raiseNotice(visit, row.program, row.notice)) await settle(row.id, { notice: null });
+  });
+}
+
 // The notice no longer fits: the plan changed, or the visit is not the install any more.
-const closeNotice = (visit, program) => NotificationService._private.openToCloser(db('notifications').where({ recipient_type: 'admin' }), 'station-placement')
-  .whereRaw("metadata->>'dedupeKey' = ?", [noticeKey(visit, program)])
+const closeNotice = (row) => NotificationService._private.openToCloser(db('notifications').where({ recipient_type: 'admin' }), 'station-placement')
+  .whereRaw("metadata->>'dedupeKey' = ?", [noticeKey(row.scheduled_service_id, row.program)])
   .update(NotificationService._private.doneColumns({ by: 'station-placement', resolution: 'The station plan changed', at: new Date(), keepExisting: true, conn: db }));
-const leftBlank = async (row, visit, reason, patch = {}) => {
-  await settle(row.id, { status: 'blank', reason, ...patch });
-  await tellOffice(visit, row.program, `${row.program} station map is blank`,
-    `${REASONS[reason] || 'The photo could not be read'}, so the technician places the stations on the install visit.`, 'stations_placed');
-};
+
+async function setAside(row) {
+  await settle(row.id, { status: 'unused', notice: null });
+  await closeNotice(row);
+}
+
+const leftBlank = (row, reason, patch = {}) => settle(row.id, {
+  status: 'blank', reason, ...patch,
+  notice: JSON.stringify({
+    action: `${row.program} station map is blank`, doneWhen: 'stations_placed',
+    why: `${REASONS[reason] || 'The photo could not be read'}, so the technician places the stations on the install visit.`,
+  }),
+});
 
 // ── Asking ────────────────────────────────────────────────────────────────
 
@@ -179,7 +196,7 @@ async function monthCents(now) {
 async function tryLater(row, visit, now, err) {
   logger.warn(`[station-placement] visit ${visit.id} not asked: ${err.message}`);
   if (dateOnlyString(visit.scheduled_date) > etDateString(addETDays(now, 1))) return db(TABLE).where({ id: row.id, status: 'claimed' }).del();
-  return leftBlank(row, visit, 'no_photo', { cost_cents: 0 });
+  return leftBlank(row, 'no_photo', { cost_cents: 0 });
 }
 
 /** True when a call went out. */
@@ -191,21 +208,21 @@ async function askAbout(visit, program, now) {
     scheduled_service_id: visit.id, program, home: homeOf(visit), status: 'claimed', cost_cents: most, rates: JSON.stringify(rates), quoted_count: await quotedCount(visit, program),
   }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
   if (!row) return false;
-  if (capped) { await leftBlank(row, visit, 'month_cap', { cost_cents: 0 }); return false; }
+  if (capped) { await leftBlank(row, 'month_cap', { cost_cents: 0 }); return false; }
   const county = resolveRestrictionCounty({ zip: visit.zip, city: visit.service_address_city });
   let read;
   try {
     read = !row.home ? null : await buildRead({ lat: Number(visit.home_lat), lng: Number(visit.home_lng), county });
     if (read) await saveStationPhoto(read.frame.photo, read.mapPhoto);
   } catch (err) { await tryLater(row, visit, now, err); return false; }
-  if (!read) { await leftBlank(row, visit, 'no_photo', { cost_cents: 0 }); return false; }
+  if (!read) { await leftBlank(row, 'no_photo', { cost_cents: 0 }); return false; }
   try {
     const batchName = await submitGeminiBatch(rates.model, read.request, { name: 'station-placement', key: row.id });
     await settle(row.id, { status: 'submitted', batch_name: batchName, photo: JSON.stringify(read.frame) });
   } catch (err) {
     // Refused before any work = free, so it may be asked again. Anything else may have been billed: never sent twice.
     if (err.status >= 400 && err.status < 500) { await tryLater(row, visit, now, err); return false; }
-    await leftBlank(row, visit, 'no_answer');
+    await leftBlank(row, 'no_answer');
   }
   return true;
 }
@@ -243,40 +260,42 @@ async function collect(row, now) {
   // Moved, rebooked, on hold, called off or switched while the answer was out: it is kept for the home, and nobody is told.
   const visit = await installOf(row, now);
   if (visit) await publish(row, visit);
-  else await settle(row.id, { status: 'unused' });
+  else await setAside(row);
 }
 
 async function publish(row, visit) {
-  if (!row.answer) { await leftBlank(row, visit, 'no_answer'); return; }
+  if (!row.answer) { await leftBlank(row, 'no_answer'); return; }
   const quoted = await quotedCount(visit, row.program);
   const { spots, gap, blank } = readSpots(row.answer.said, { frame: row.photo, program: row.program, quoted });
-  if (blank) { await leftBlank(row, visit, blank, { spots: null, quoted_count: quoted }); return; }
-  await settle(row.id, { status: 'planned', reason: null, spots: JSON.stringify(spots), quoted_count: quoted });
+  if (blank) { await leftBlank(row, blank, { spots: null, quoted_count: quoted }); return; }
+  const over = quoted && spots.length > quoted;
   const notes = [
-    quoted && spots.length > quoted && `The map plans ${spots.length} ${row.program} stations and the estimate has ${quoted}, so bring extra; the price does not change.`,
+    over && `The map plans ${spots.length} ${row.program} stations and the estimate has ${quoted}, so bring extra; the price does not change.`,
     gap && `There is no soil for ${gap.feet} ft on the ${gap.side} side, so a drilled station may be needed there.`,
   ].filter(Boolean);
-  if (!notes.length) await closeNotice(visit, row.program);
-  else await tellOffice(visit, row.program, quoted && spots.length > quoted ? 'more stations than quoted' : 'wide gap between stations', notes.join(' '), 'install_finished');
+  const notice = notes.length ? JSON.stringify({ action: over ? 'more stations than quoted' : 'wide gap between stations', why: notes.join(' '), doneWhen: 'install_finished' }) : null;
+  await settle(row.id, { status: 'planned', reason: null, spots: JSON.stringify(spots), quoted_count: quoted, notice });
+  if (!notice) await closeNotice(row);
 }
 
 const roomThisMonth = async (now) => (await monthCents(now)) + (await termsOfCall()).most <= MONTH_CAP_CENTS;
 
-/**
- * Whether the visit has its row already. It is set aside when it was read for another home (the address changed), when the visit
- * is not the install any more, or when the month's limit left it blank and has room again. A new quoted number places the
- * stations again.
- */
+/** Sets aside the plans of open visits that are not the install they were made for: another home, program or earlier visit, on hold, or stations already in. */
+async function setAsideWrong(now) {
+  const rows = await db(`${TABLE} as p`).join('scheduled_services as ss', 'ss.id', 'p.scheduled_service_id')
+    .whereIn('p.status', ['planned', 'blank']).whereIn('ss.status', ['pending', 'confirmed']).select('p.*');
+  await each(rows, async (row) => { if (!(await installOf(row, now))) await setAside(row); });
+}
+
+/** Whether the visit has its row already. A new quoted number places the stations again; one the month's limit left blank is asked about once there is room. */
 async function hasRow(visit, program, now) {
   const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
-  if (!own || !['planned', 'blank'].includes(own.status)) return !!own;
-  if (own.home !== homeOf(visit) || !(await isInstall(visit, program, now)) || (own.reason === 'month_cap' && await roomThisMonth(now))) {
-    await settle(own.id, { status: 'unused' });
-    await closeNotice(visit, program);
+  if (own?.reason === 'month_cap' && await roomThisMonth(now)) {
+    await setAside(own);
     return false;
   }
-  if (own.answer && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
-  return true;
+  if (own?.answer && ['planned', 'blank'].includes(own.status) && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
+  return !!own;
 }
 
 /** Uses the answer already paid for at this home, whichever visit or program it was asked for. False when none was. */
@@ -304,6 +323,7 @@ async function runStationPlacement(now = new Date()) {
   const { hour } = etParts(now);
   if (hour < OPEN_HOURS[0] || hour >= OPEN_HOURS[1] || !geminiBatchKey()) return { skipped: true };
   await each(await db(TABLE).whereIn('status', ['claimed', 'submitted']).select('*'), (row) => collect(row, now));
+  await setAsideWrong(now);
   let asked = 0;
   await each(await upcomingVisits(now), async (visit) => {
     if (asked >= PER_RUN) return;
@@ -311,6 +331,7 @@ async function runStationPlacement(now = new Date()) {
     if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
     if (await askAbout(visit, program, now)) asked += 1;
   });
+  await sendNotices();
   return { asked };
 }
 
