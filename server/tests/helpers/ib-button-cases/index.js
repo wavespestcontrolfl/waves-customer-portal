@@ -26,4 +26,6 @@ module.exports = {
   ...require('./outside'),
   ...require('./owner-only'),
   ...require('./estimates'),
+  ...require('./quotes'),
+  ...require('./plans'),
 };

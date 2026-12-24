@@ -211,7 +211,7 @@ The trust boundary is unconditional (`GATE_IB_UI_CONFIRM` is retired and ignored
   2. **Register it in `server/services/intelligence-bar/write-gates.js`** (missing registration = trust-boundary breach) and update `server/tests/intelligence-bar-write-gate-contract.test.js`.
   3. Show every commit effect in the preview (recipient, amount, date — no hidden fields) and run the **exact same** eligibility checks in the **exact same order** as the authoritative writer (#6266, #6318 P1).
   4. Never add a write tool to `tech-tools` (tech contexts stay strictly read-only).
-  5. Add its case in `server/tests/helpers/ib-button-cases/` (real `/query` → saved card → `/confirm-action` → rows read back). `intelligence-bar-every-button-db.test.js` fails without one; `fixtures/ib-buttons-without-a-case.json` only shrinks.
+  5. Add its case in `server/tests/helpers/ib-button-cases/` (real `/query` → saved card → `/confirm-action` → rows read back). `intelligence-bar-every-button-db.test.js` fails without one.
   6. Keep card life at 10 minutes unless the tool qualifies for `LONG_TTL_TOOL_NAMES` with a commit-time pin and snapshot test update.
 
 ## Adding a new tool / tool module

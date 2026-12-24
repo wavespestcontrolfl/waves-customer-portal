@@ -1818,14 +1818,16 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
   const verifiedMarginLines = pricedLines.filter((line) => line.collected_margin != null);
   const belowTargetLines = verifiedMarginLines.filter((line) => line.margin_floor_ok === false);
 
-  // Stamp the pest curve this result was actually priced with into the
-  // replayable engine input: public/accept replays treat UNSTAMPED saved
-  // inputs as legacy v1, so an unstamped agent draft would silently reprice
-  // its bi-monthly/monthly pest tiers on the retired curve (codex #2966 r3
-  // P1). `version` is not a pricing input — it passes the forbidden-key wall.
+  // Stamp the pest curve this result was actually priced with into the engine
+  // input that gets SAVED: public/accept replays treat UNSTAMPED saved inputs
+  // as legacy v1, so an unstamped draft would silently reprice its
+  // bi-monthly/monthly pest tiers on the retired curve (codex #2966 r3 P1).
+  // The compute_estimate answer carries no stamp: it is passed back unchanged
+  // to the draft, whose forbidden-key wall refuses `version`.
   const pricedPestVersion = (estimate.lineItems || [])
     .find((line) => line?.service === 'pest_control')?.pricingVersion || null;
-  if (pricedPestVersion && engineInput?.services?.pest && typeof engineInput.services.pest === 'object'
+  if (includeRawEngineResult && pricedPestVersion
+    && engineInput?.services?.pest && typeof engineInput.services.pest === 'object'
     && !engineInput.services.pest.version) {
     engineInput.services.pest.version = pricedPestVersion;
   }

@@ -32,19 +32,14 @@ jest.mock('../services/messaging/providers/twilio-sms', () => ({
 
 const { UI_GATED_WRITE_TOOL_NAMES, CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES } = require('../services/intelligence-bar/write-gates');
 const CASES = require('./helpers/ib-button-cases');
-const NOT_YET = require('./fixtures/ib-buttons-without-a-case.json');
 
 const toolOf = (key) => key.split(' (')[0];
 const WRITE_TOOLS = [...UI_GATED_WRITE_TOOL_NAMES, ...CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES].sort();
 
 describe('every write button has a case', () => {
-  test('a write tool has a case, or is on the list of buttons still to cover', () => {
-    expect(WRITE_TOOLS.filter((name) => !CASES[name] && !NOT_YET.includes(name))).toEqual([]);
-  });
-  test('the list of buttons still to cover only names real tools without a case, and only shrinks', () => {
-    expect(NOT_YET.filter((name) => CASES[name] || !WRITE_TOOLS.includes(name))).toEqual([]);
+  test('each write tool has a case, and each case names a real write tool', () => {
+    expect(WRITE_TOOLS.filter((name) => !CASES[name])).toEqual([]);
     expect(Object.keys(CASES).filter((name) => !WRITE_TOOLS.includes(toolOf(name)))).toEqual([]);
-    expect(NOT_YET.length).toBeLessThanOrEqual(11);
   });
 });
 
@@ -131,9 +126,13 @@ suite('every write button works from card to saved row (scripted model)', () => 
       expect(after).toMatchObject(c.expect(s));
       expect(after).not.toEqual(before);
       for (let i = 0; i < 50 && emails() < (c.emails || 0); i += 1) await new Promise((r) => setTimeout(r, 100));
-      // The same card cannot run twice: the texts, emails and Stripe writes are exactly the declared ones, once.
+      // The same card cannot run twice: the rows and outside calls stay as they were, and the texts, emails and Stripe
+      // writes are exactly the declared ones, once.
+      const asked = mockOutside.asked.length;
       expect((await h.confirm(actor, turn.card)).status).toBe(409);
       expect(await h.settle({ expect: c.sends || 0 })).toBe(c.sends || 0);
+      expect(await c.read(h, s)).toEqual(after);
+      expect(mockOutside.asked.length).toBe(asked);
       expect(emails()).toBe(c.emails || 0);
       expect(mockStripe.writes()).toEqual(c.stripe ? c.stripe(s) : []);
     } finally {
