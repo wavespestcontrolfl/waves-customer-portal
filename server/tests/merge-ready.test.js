@@ -195,17 +195,29 @@ describe('a new commit after the pass', () => {
 
 describe('posting', () => {
   // The real script against a stand-in `gh`: what does it stamp, and on which commit?
-  const post = ({ event, pulls, comments = [], early = [], runs = green }) => {
+  // `others`: open PRs this event is not about, with green tests. `later` is what Codex says once their stamp is posted.
+  const post = ({ event, pulls, comments = [], early = [], runs = green, others = [] }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-ready-post-'));
     const file = (name, text, mode) => { fs.writeFileSync(path.join(dir, name), text, { mode }); return path.join(dir, name); };
     const threads = { pageInfo: { hasNextPage: false }, nodes: [] };
     const withIds = (list, word) => ({ nodes: list.map((c, i) => ({ id: `${word}${i}`, ...c })) });
     const page = { ...pull(), comments: withIds(comments, 'late'), early: withIds(early, 'early'), state: 'OPEN', baseRefName: 'main', reviewThreads: threads };
-    file('data.json', JSON.stringify({ pulls, runs, page: [{ data: { repository: { pullRequest: page } } }] }));
+    const reply = (pullRequest) => [{ data: { repository: { pullRequest } } }];
+    const listed = others.map(({ sha, stamp }) => ({ headRefOid: sha, commits: { nodes: [{ commit: { status: stamp ? { context: { state: stamp } } : null } }] } }));
+    const pageOf = (sha, said) => { const p = pull({ head: sha, ...said }); return reply({ ...p, early: { nodes: [] }, comments: withIds(p.comments.nodes, 'other'), reviewThreads: { ...threads, ...p.reviewThreads } }); };
+    file('data.json', JSON.stringify({
+      pulls, runs, page: reply(page), open: { data: { repository: { pullRequests: { nodes: listed } } } },
+      others: others.map((o) => ({ runs: green, ...o, pull: { number: o.number, state: 'open', base: { ref: 'main' }, head: { sha: o.sha } }, page: pageOf(o.sha, o.said), later: pageOf(o.sha, o.later || o.said) })),
+    }));
     file('gh', `#!/usr/bin/env node
       const fs = require('fs'); const a = process.argv.slice(2).join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
+      const other = d.others.find((o) => a.endsWith('pr=' + o.number) || a.includes(o.sha));
+      const stamped = other && fs.existsSync(__dirname + '/posted') && fs.readFileSync(__dirname + '/posted', 'utf8').includes(other.sha);
       if (a.includes('/statuses/')) fs.appendFileSync(__dirname + '/posted', a + '\\n');
-      const out = a.includes('graphql') ? d.page : a.includes('/runs?') ? { workflow_runs: d.runs } : a.includes('/commits/') ? d.pulls : d.pulls[0];
+      const read = other ? { page: stamped ? other.later : other.page, runs: other.runs, pulls: [other.pull] } : d;
+      const out = a.includes('pullRequests(') ? d.open : a.includes('graphql') ? read.page
+        : a.includes('status=success') ? { workflow_runs: d.others.map((o) => ({ head_sha: o.sha })) }
+        : a.includes('/runs?') ? { workflow_runs: read.runs } : a.includes('/commits/') ? read.pulls : d.pulls[0];
       console.log(JSON.stringify(out));`, 0o755);
     file('git', '#!/bin/sh\necho main\n', 0o755);
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/merge-ready'), '--post'], {
@@ -243,6 +255,30 @@ describe('posting', () => {
   test('a pass recorded in the first comment of a long PR is found', () => {
     const early = [summary(HEAD, 10, { status: 'completed', has_any_findings: false })];
     expect(post({ event: { workflow_run: finished }, pulls: [open()], early })).toMatch(/state=success/);
+  });
+
+  describe('other PRs that wait for a machine', () => {
+    const READY = 'c'.repeat(40);
+    const own = { event: { issue: { number: 1 } }, pulls: [open()] }; // the PR this check is about has no review yet
+    const ready = { number: 2, sha: READY, said: { comments: [request(1), clean(READY, 5)] } };
+    const stamps = (others) => post({ ...own, others }).split('\n').map((l) => l.match(/statuses\/(\w)\w+ -f state=(\w+)/).slice(1).join(' '));
+
+    test('are stamped too when both halves passed, after this PR has its own answer', () => {
+      expect(stamps([ready])).toEqual(['a pending', 'c success']);
+    });
+
+    test.each([
+      ['Codex has not passed it', { said: { comments: [request(1)] } }],
+      ['a newer test run failed', { runs: [tests('success', 1), tests('failure', 2, 'completed', 12)] }],
+      ['it has its stamp', { stamp: 'SUCCESS' }],
+    ])('are left alone when %s', (_why, change) => {
+      expect(stamps([{ ...ready, ...change }])).toEqual(['a pending']);
+    });
+
+    test('lose the stamp again when Codex leaves a note in the same moment', () => {
+      const later = { comments: ready.said.comments, reviews: [review(READY, 9, 1)], threads: [note(READY, 9, 2)] };
+      expect(stamps([{ ...ready, later }])).toEqual(['a pending', 'c success', 'c failure']);
+    });
   });
 
   test('nothing is stamped for an older commit, a closed PR or a PR into another branch', () => {

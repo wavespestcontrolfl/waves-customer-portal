@@ -6,6 +6,8 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 **When it is checked.** When Codex comments, when a `tests` run starts or ends, and when someone comments `/ready`. Use `/ready` after resolving Codex notes, because GitHub sends no signal for that. The check never starts tests.
 
+**On a busy night.** A PR's own check can wait 45 minutes for a GitHub machine. So every check, whichever PR started it, also stamps the other open PRs that have passed both halves.
+
 **What counts as passed**
 
 | Half | Passes when |

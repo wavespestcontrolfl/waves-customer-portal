@@ -21,6 +21,9 @@ const QUERY = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){re
   reviews(last:100){pageInfo{hasPreviousPage} nodes{submittedAt commit{oid} comments{totalCount} ${AUTHOR}}}
   reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path
     comments(first:1){nodes{createdAt body ${AUTHOR} originalCommit{oid}}}}}}}}`;
+const OPEN_QUERY = `query($owner:String!,$name:String!,$main:String!,$stamp:String!){repository(owner:$owner,name:$name){
+  pullRequests(states:OPEN,baseRefName:$main,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
+    headRefOid commits(last:1){nodes{commit{status{context(name:$stamp){state}}}}}}}}}`;
 
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 const api = (...args) => JSON.parse(run('gh', ['api', ...args]));
@@ -85,13 +88,46 @@ function answerFor(number, sha, eventRun) {
   }
 }
 
+function answerOn({ sha, numbers }, eventRun) {
+  const answers = numbers.map((n) => answerFor(n, sha, eventRun)).filter(Boolean);
+  // The status belongs to the commit, so when two PRs share one, a refusal of either holds both.
+  return answers.find((a) => a.state !== 'success') || answers[0];
+}
+
+/** Final commits of open PRs into main that have green tests and no green stamp yet. */
+function unstamped(main) {
+  const [owner, name] = REPO.split('/');
+  const runs = api(`repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&status=success&per_page=100`).workflow_runs;
+  const green = new Set(runs.map((r) => r.head_sha));
+  const pulls = api('graphql', '-f', `query=${OPEN_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `main=${main}`, '-f', `stamp=${config.statusContext}`)
+    .data.repository.pullRequests.nodes;
+  const waiting = pulls.filter((p) => green.has(p.headRefOid) && p.commits.nodes[0].commit.status?.context?.state !== 'SUCCESS');
+  return new Set(waiting.map((p) => p.headRefOid));
+}
+
+/**
+ * On a full night a PR's own check waits 45 minutes for a machine, while some PR's check runs every minute. So each
+ * check also stamps the other PRs that are ready. It posts only a pass, then looks again: that PR's own check can say
+ * no in the same moment, and the last word must never be the older answer.
+ */
+function stampOthers(event, ownSha) {
+  for (const sha of unstamped(event.repository.default_branch)) {
+    if (sha === ownSha) continue;
+    const commit = subject({ ...event, workflow_run: { head_sha: sha } });
+    const answer = answerOn(commit);
+    if (answer?.state !== 'success') continue;
+    post(sha, answer);
+    const again = answerOn(commit);
+    if (again && again.state !== 'success') post(sha, again);
+  }
+}
+
 function postAll() {
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const { sha, numbers } = subject(event);
-  const answers = numbers.map((n) => answerFor(n, sha, event.workflow_run)).filter(Boolean);
-  // The status belongs to the commit, so when two PRs share one, a refusal of either holds both.
-  const answer = answers.find((a) => a.state !== 'success') || answers[0];
-  if (answer) post(sha, answer);
+  const own = subject(event);
+  const answer = answerOn(own, event.workflow_run);
+  if (answer) post(own.sha, answer);
+  stampOthers(event, own.sha);
 }
 
 if (require.main === module) {
