@@ -123,7 +123,7 @@ const {
   parseWdoFeeAmount,
   loadLinkedWdoVisit,
 } = require('../services/wdo-inspection-fee');
-const { wdoReportHoldLive, isEnabled } = require('../config/feature-gates');
+const { wdoReportHoldLive, wdoAutoLookupLive, isEnabled } = require('../config/feature-gates');
 const { invoiceWithdrawnFromCustomer } = require('../services/invoice-helpers');
 const { isReportHeld, REPORT_UNSHARED_SQL, reportLinkShared } = require('../services/project-report-hold');
 
@@ -1492,7 +1492,8 @@ router.get('/types', async (_req, res) => {
       linkedCreationOnly: PROJECT_CREATION_LINKED_ONLY_TYPES.has(key),
     };
   }
-  res.json({ types, keys: PROJECT_TYPE_KEYS, appointmentManaged: Array.from(managed) });
+  // wdoAutoLookup: the WDO form looks up the property and its past treatments by itself when it opens.
+  res.json({ types, keys: PROJECT_TYPE_KEYS, appointmentManaged: Array.from(managed), wdoAutoLookup: wdoAutoLookupLive() });
 });
 
 // ---------------------------------------------------------------------------

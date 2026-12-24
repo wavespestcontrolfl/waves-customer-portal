@@ -2038,6 +2038,22 @@ describe('admin projects routes', () => {
     });
   });
 
+  test('GET /types tells the WDO form to look its property up by itself only while the switch is on', async () => {
+    const before = process.env.GATE_WDO_AUTO_LOOKUP;
+    try {
+      await withServer(async (baseUrl) => {
+        for (const [value, expected] of [[undefined, false], ['1', false], ['true', true]]) {
+          if (value === undefined) delete process.env.GATE_WDO_AUTO_LOOKUP; else process.env.GATE_WDO_AUTO_LOOKUP = value;
+          const res = await fetch(`${baseUrl}/admin/projects/types`, { headers: { Authorization: 'Bearer tech-1' } });
+          expect(res.status).toBe(200);
+          expect((await res.json()).wdoAutoLookup).toBe(expected);
+        }
+      });
+    } finally {
+      if (before === undefined) delete process.env.GATE_WDO_AUTO_LOOKUP; else process.env.GATE_WDO_AUTO_LOOKUP = before;
+    }
+  });
+
   // Applicator identity + Poison Control preview fields (Codex P1,
   // 2026-09-26) — GET /:id must carry the SAME resolved values as the
   // public report, computed via the shared resolveProjectReportPreviewFields.
