@@ -285,18 +285,17 @@ router.get('/', async (req, res, next) => {
         q = q.where(function () {
           this.where('google_reviews.dismissed', false)
             .orWhereNull('google_reviews.dismissed')
-            // Stamped rows pass regardless of dismissal: the removal
-            // alert links to the DEFAULT view, and a review dismissed
-            // before Google removed it is still removal evidence — the
-            // dismissed exclusion must not hide it there.
+            // Stamped rows pass regardless of dismissal: a review dismissed
+            // before Google removed it is still removal evidence, so All and
+            // Replied keep it. (Open leaves every stamped row out, below.)
             .orWhereNotNull('google_reviews.missing_since');
         });
       }
       if (location && location !== 'all') q = q.where('google_reviews.location_id', location);
       if (rating) q = q.where('google_reviews.star_rating', parseInt(rating));
-      // Dedicated removed-from-Google filter — makes every stamped review
-      // reachable regardless of the result cap on the default view (a large
-      // profile wipe stays fully inspectable).
+      // Dedicated removed-from-Google filter: every stamped review is
+      // reachable here, however many there are (a large profile wipe stays
+      // fully inspectable).
       if (missing === 'true') q = q.whereNotNull('google_reviews.missing_since');
       if (responded === 'true') q = q.modify(whereHasRealReply);
       // Open lists what can still be answered. A review Google removed cannot be, so it is left to the Removed
