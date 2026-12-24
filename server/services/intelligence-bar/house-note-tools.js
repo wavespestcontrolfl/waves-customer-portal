@@ -43,7 +43,7 @@ function holdsCode(words) {
   if (SECRET_SAID.test(said) || SAID_TWICE.test(said) || (WAY_IN.test(said) && KEY_OR_MIXED.test(said))) return true;
   if (digitRuns(said.replace(BETWEEN_DIGITS, ' ')).some((run) => run.length >= 3)) return true;
   const { redactFreeTextAccessCodes } = require('../technician-visit-scope'); // what a visit screen masks is a code here too
-  const shown = words.replace(NO_CODE, ' ');
+  const shown = words.replace(NO_CODE, ' ').replace(MEASURES, ' ');
   return redactFreeTextAccessCodes(shown) !== shown;
 }
 

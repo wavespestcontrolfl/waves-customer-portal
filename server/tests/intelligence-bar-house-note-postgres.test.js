@@ -84,7 +84,7 @@ jest.setTimeout(30000);
     expect([(await run(words)).code, (await run(words, true)).code]).toEqual(['a_code', 'a_code']);
     expect(await stored()).toBeUndefined();
   });
-  test.each(['The lockbox is on the left side', 'No code needed, the gate is open', 'Two dogs, one bites', 'Knock at the side door after 10', 'Use the 2nd door after 10am', 'Gate #4 is ours', 'The gate is 3.5 feet wide', 'A 100 pound dog, friendly', 'Double gate on the left', 'Knock twice at the front door', 'No code is needed, the gate is open', 'The gate code is not needed', '1200 square feet of lawn, built in 1998', 'Home between 10 and 12', 'Come after 10:30 am, 2 dogs and 3 cats', 'The gate sticks on the 12th post'])('no code: %s', async (words) => {
+  test.each(['The lockbox is on the left side', 'No code needed, the gate is open', 'Two dogs, one bites', 'Knock at the side door after 10', 'Use the 2nd door after 10am', 'Gate #4 is ours', 'The gate is 3.5 feet wide', 'A 100 pound dog, friendly', 'Double gate on the left', 'Knock twice at the front door', 'No code is needed, the gate is open', 'The gate code is not needed', '1200 square feet of lawn, built in 1998', 'Home between 10 and 12', 'The gate is 100 feet from the street', 'Come after 10:30 am, 2 dogs and 3 cats', 'The gate sticks on the 12th post'])('no code: %s', async (words) => {
     expect((await run(words)).preview).toBe(true);
   });
 
