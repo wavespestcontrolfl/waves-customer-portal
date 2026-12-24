@@ -17,7 +17,7 @@ jest.mock('../models/db', () => {
       whereILike: (col, pat) => { filters.ilike = pat; return q; },
       whereIn: (col, vals) => { filters.in = vals; return q; },
       whereRaw: (sql, binds) => { filters.raw = [sql, binds]; (filters.raws = filters.raws || []).push([sql, binds]); return q; },
-      join: () => q, whereNot: () => q, forUpdate: () => q,
+      join: () => q, whereNot: () => q, whereNull: () => q, forUpdate: () => q,
       first: async () => {
         if (table === 'expenses' && filters.id) return mockState.existingExpenseIds?.includes(filters.id) ? { id: filters.id } : null;
         if (table === 'expenses') { mockState.lastDuplicateFilter = { ...filters }; return mockState.duplicate; }
@@ -303,4 +303,40 @@ test.each(['02/31/2026', 'February 31, 2026', 'September 30, 2026'])('a classifi
   noPdf();
   await processVendorInvoice({ id: 'e34', gmail_id: 'g', from_address: 'billing@acme-cloud.example', subject: 'Receipt' }, { extracted: { payment_status: 'paid', invoice_amount: '$10.06', invoice_date: d } });
   expect(inserted().expense_date).not.toMatch(/^2026-0(3-03|9-30)$/);
+});
+
+describe('a SiteOne email with several invoices in one PDF', () => {
+  const email = {
+    id: 'e-combined', gmail_id: 'g', from_address: 'siteoneus@billtrust.com', subject: 'Acct No. 0000000: Your Invoices From SiteOne Landscape Supply, LLC are Attached',
+    body_html: '<td>900000001-001</td><td>$10.00</td><td>900000002-001</td><td>$20.00</td>',
+  };
+  const invoices = [{ invoice_number: '900000001-001', total: 10, line_items: [] }, { invoice_number: '900000002-001', total: 20, line_items: [] }];
+  const paid = { extracted: { payment_status: 'paid', invoice_amount: '30.00', invoice_date: '2026-01-15' } };
+  const stored = () => mockWrites.find(([t, , row]) => t === 'email_attachments' && row.extracted_data)?.[2].extracted_data;
+
+  test('each invoice is stored apart, and no expense is booked even when the classifier says paid', async () => {
+    extraction({ invoices });
+    await processVendorInvoice(email, paid);
+    expect(mockCreate.mock.calls[0][0].messages[0].content[1].text).toContain('SEVERAL separate invoices');
+    expect(JSON.parse(stored()).invoices.map((one) => [one.invoice_number, one.total])).toEqual([['900000001-001', 10], ['900000002-001', 20]]);
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({ auto_action: 'invoice_detected:several_invoices' })]);
+  });
+
+  test.each([['names one invoice', '<td>900000001-001</td><td>$10.00</td>'], ['names none', '<p>See attached</p>'], ['is empty', null]])('a body that %s still books no expense', async (_label, body) => {
+    extraction(invoices[0]);
+    await processVendorInvoice({ ...email, body_html: body }, paid);
+    expect(inserted()).toBeUndefined();
+  });
+
+  test.each([
+    ['one merged invoice', () => extraction(invoices[0])],
+    ['a list holding something that is not an invoice', () => extraction({ invoices: [invoices[0], 'x'] })],
+    ['a failed read', () => noPdf()],
+  ])('%s stores nothing, so the sweep alerts, and still books no expense', async (_label, reply) => {
+    reply();
+    await processVendorInvoice(email, paid);
+    expect(stored()).toBeUndefined();
+    expect(inserted()).toBeUndefined();
+  });
 });

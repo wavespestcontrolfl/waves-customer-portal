@@ -311,7 +311,7 @@ describe('the engine service table', () => {
   // The office tool's own defaults for these six lines (EstimateToolViewV2 options).
   const OFFICE_DEFAULTS = {
     pestFreq: 4, mosquitoProgram: 'monthly12', termiteBaitSystem: 'trelona', termiteMonitoringTier: 'basic',
-    termiteScope: 'bait_monitoring_no_warranty', termiteOwnership: 'own',
+    termiteScope: 'bait_monitoring_no_warranty', termiteOwnership: 'own', termitePlan: 'annual_monitoring',
   };
 
   test.each(Object.keys(ENGINE_SERVICES))('%s equals what the translator emits with the office defaults', (key) => {

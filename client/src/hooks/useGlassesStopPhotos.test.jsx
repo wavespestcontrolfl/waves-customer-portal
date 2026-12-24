@@ -8,7 +8,7 @@ import VisitPhotoReview from '../components/tech/VisitPhotoReview';
 import { isDraftOfStopPhoto, uploadStopPhotos } from '../lib/glasses-stop-photos';
 import { activeGlassesVisit, useGlassesActiveStop } from './useGlassesStopPhotos';
 
-vi.mock('../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token' }));
+vi.mock('../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token', getAdminUser: () => ({ id: 'staff-1' }) }));
 
 let queue, visits, uploads, posted, answerUpload;
 const send = (detail, name = 'wavesadmin:glasses') => window.dispatchEvent(new CustomEvent(name, { detail }));
@@ -120,7 +120,7 @@ describe('top bar', () => {
 
 describe('active visit', () => {
   const stop = (...statuses) => {
-    const services = statuses.map((status, i) => ({ id: `visit-${i}`, status, customerName: 'Test Customer' }));
+    const services = statuses.map((status, i) => ({ id: `visit-${i}`, status, customerName: 'Test Customer', customerId: 'home-a' }));
     return { services, primary: services[0] };
   };
   const Route = (props) => { useGlassesActiveStop(props.stop, { loading: !props.ready }); return null; };
@@ -136,6 +136,7 @@ describe('active visit', () => {
   it('starts and ends with the visit; a route that is loading ends nothing', async () => {
     const view = render(<Route stop={stop('on_site')} ready />);
     await waitFor(() => expect(sent()).toEqual(['visit-0']));
+    expect(posted.find((msg) => msg.type === 'glassesSetActiveStop')).toMatchObject({ staffId: 'staff-1', customerId: 'home-a' });
     view.rerender(<Route stop={null} ready={false} />);
     await act(async () => {});
     expect(sent()).toEqual(['visit-0']);

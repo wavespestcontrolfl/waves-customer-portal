@@ -24,7 +24,7 @@ final class NativeBridge {
         "glassesStatus", "glassesPair", "glassesSpeak", "glassesStopSpeaking",
         "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
         "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
-        "glassesSetInCase", "glassesSetActiveStop", "glassesSetPhotoWindow", "glassesClearLastSeen",
+        "glassesSetInCase", "glassesSetActiveStop", "glassesSetPhotoWindow", "glassesClearLastSeen", "glassesAllowNotes",
         "glassesConsumeVoiceCommand",
         "glassesQueueList", "glassesQueueRead", "glassesQueueMarkStatus", "glassesQueueDelete",
     ]
@@ -108,6 +108,9 @@ final class NativeBridge {
                 do { try await glasses.startRegistration(); reply(["status": "ok", "action": type]) }
                 catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
             }
+        case "glassesAllowNotes":
+            glasses.houseNotes.microphone.ask()
+            reply(["status": "ok", "action": type])
         case "glassesSpeak":
             let privateOnly = (body["privateOnly"] as? Bool) ?? true
             let ok = glasses.speak((body["text"] as? String) ?? "", privateOnly: privateOnly)
@@ -230,7 +233,10 @@ final class NativeBridge {
             glasses.setInTruckCase((body["inCase"] as? Bool) ?? true)
             var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
         case "glassesSetActiveStop":
-            glasses.setActiveStop(id: body["stopId"] as? String, label: body["stopLabel"] as? String)
+            glasses.setActiveStop(
+                id: body["stopId"] as? String, label: body["stopLabel"] as? String,
+                staffId: body["staffId"] as? String, customerId: body["customerId"] as? String
+            )
             reply(["status": "ok", "action": type])
         case "glassesSetPhotoWindow":
             glasses.photoWindowOpen = (body["open"] as? Bool) ?? false

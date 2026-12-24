@@ -1482,8 +1482,39 @@ describe('admin estimate persistence', () => {
     })).rejects.toMatchObject({
       statusCode: 409,
       message: expect.stringContaining('Archive or delete'),
+      // Names the estimate, so the editor can ask staff whether to replace it.
+      code: 'LEAD_ESTIMATE_REPLACEABLE',
+      metadata: { estimateId: 'estimate-active', status: 'sent' },
     });
 
+    expect(updates).toEqual([]);
+    expect(inserts).toEqual([]);
+  });
+
+  test.each([
+    ['accepted', { status: 'accepted' }],
+    ['price-locked', { status: 'viewed', price_locked_at: '2026-05-14T15:00:00.000Z' }],
+    ['scheduled to send', { status: 'scheduled' }],
+    ['being sent', { status: 'sending' }],
+    ['in a multi-property group', { status: 'sent', estimate_group_id: 'group-1' }],
+    ['a commercial proposal', { status: 'sent', estimate_data: { proposal: { enabled: false } } }],
+    ['a new-home estimate', { status: 'sent', estimate_data: { move: { moveId: 'move-1' } } }],
+  ])('never offers or performs a replacement when the linked estimate is %s', async (_label, fields) => {
+    const { database, updates, inserts } = makeDatabase({
+      lead: { id: 'lead-1', status: 'estimate_sent', phone: '9415550101', estimate_id: 'estimate-active' },
+      estimate: { id: 'estimate-active', archived_at: null, customer_phone: '(941) 555-0101', ...fields },
+    });
+
+    const refusal = await createOrReuseAdminEstimate({
+      database,
+      body: baseBody,
+      technicianId: 'tech-1',
+      replaceEstimateId: 'estimate-active',
+      now: () => new Date('2026-05-15T12:00:00.000Z'),
+    }).catch((err) => err);
+
+    expect(refusal).toMatchObject({ statusCode: 409, message: expect.stringContaining('Archive or delete') });
+    expect(refusal.code).toBeUndefined();
     expect(updates).toEqual([]);
     expect(inserts).toEqual([]);
   });

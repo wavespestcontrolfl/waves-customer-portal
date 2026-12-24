@@ -711,6 +711,14 @@
     "approval": null,
     "scope": "record"
   },
+  "trace_message": {
+    "module": "comms-tools.js",
+    "domain": "comms",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_dataforseo_balance": {
     "module": "dataforseo-ops-tools.js",
     "domain": "dataforseo-ops",
@@ -1654,6 +1662,14 @@
     "role": "admin",
     "approval": null,
     "scope": "broad"
+  },
+  "explain_alert": {
+    "module": "needs-me-tools.js",
+    "domain": "ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
   },
   "offer_choices": {
     "module": "choice-tools.js",
