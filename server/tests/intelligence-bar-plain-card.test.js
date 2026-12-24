@@ -75,6 +75,22 @@ test('canceling a plan says who is told, and says nobody only when nobody is', (
   expect(said(quiet)).toMatch(/No message goes to Sam/);
 });
 
+test('canceling a prepaid plan shows the refund, and that the office still has to pay it', () => {
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'prepay: ended now — refund $210.00 recorded as an office task (not automatic)' }] });
+  const card = plainCard({ toolName: 'cancel_plan', preview: { preview: true, customer_name: 'Sam Rivera', send_confirmation: false }, contract });
+  expect(card.rows).toEqual([{ label: 'Prepaid year', value: 'ended now, refund $210.00 recorded as an office task (not automatic)' }]);
+});
+
+test('a dollar amount the contract files under another kind is still shown', () => {
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'deposit: $50.00 stays on the account' }] });
+  expect(plainCard({ toolName: 'reschedule_appointment', ...PREVIEWS.reschedule_appointment, contract }).rows).toEqual([{ label: 'Deposit', value: '$50.00 stays on the account' }]);
+});
+
+test.each([['morning', '8 AM'], ['afternoon', '12 PM'], ['9 AM', '9 AM'], ['14', '2 PM'], ['13:00-14:00', '1 PM']])('a visit moved to "%s" shows %s', (asked, shown) => {
+  const { params, preview } = PREVIEWS.reschedule_appointment;
+  expect(plainCard({ toolName: 'reschedule_appointment', params: { ...params, new_time_window: asked }, preview, contract: contractOf() }).to).toBe(`Wed, Dec 30, ${shown}`);
+});
+
 test('money facts are never dropped from a tool with its own words', () => {
   const contract = contractOf({ effects: [{ kind: 'billing', label: 'late fee: $15.00' }] });
   expect(plainCard({ toolName: 'reschedule_appointment', ...PREVIEWS.reschedule_appointment, contract }).rows).toContainEqual({ label: 'Late fee', value: '$15.00' });

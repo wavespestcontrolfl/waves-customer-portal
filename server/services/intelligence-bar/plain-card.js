@@ -29,9 +29,12 @@ function plainDay(value) {
   return (Math.abs(at.getTime() - Date.now()) > 300 * 86400000 ? DAY_YEAR : DAY).format(at);
 }
 
-/** The time a visit starts: '14:30-15:30' -> '2:30 PM', '09:00 AM - 11:00 AM' -> '9 AM'. */
+/**
+ * The time a visit starts: '14:30-15:30' -> '2:30 PM', '09:00 AM - 11:00 AM' -> '9 AM'. What an operator may ask for
+ * ('morning', '9 AM', '14') is read by the scheduler's own parser, so the card shows the time that will be booked.
+ */
 function plainTime(value) {
-  const found = String(value || '').match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+  const found = String(require('./tools').parseTimeWindowStart(value).start || value || '').match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
   if (!found) return null;
   const hour = Number(found[1]);
   const half = found[3] ? found[3].toUpperCase() : (hour < 12 ? 'AM' : 'PM');
@@ -146,7 +149,7 @@ const WORDS = {
     const tells = preview.send_confirmation === true;
     return {
       title: `Cancel ${whose(preview.customer_name)} plan?`,
-      rows: [['Covers', 'scope'], ['Ends', 'effective'], ['Visits taken off', 'visits to pull'], ['First one off', 'next visit cancelled'], ['Plan level', 'tier'], ['Still owed', 'open balance']]
+      rows: [['Covers', 'scope'], ['Ends', 'effective'], ['Visits taken off', 'visits to pull'], ['First one off', 'next visit cancelled'], ['Plan level', 'tier'], ['Prepaid year', 'prepay'], ['Still owed', 'open balance']]
         .map(([name, key]) => ({ label: name, value: factOf(contract, key) })).filter((row) => row.value && row.value !== '0'),
       lines: [!tells && `No message goes to ${who}.`],
       warnings: [tells && `${who} gets a message saying the plan is canceled (${factOf(contract, 'send confirmation') || 'text or email'}).`],
@@ -238,7 +241,7 @@ function factsOf(contract, alreadySaid) {
   const spoken = [...alreadySaid, ...contract.effects.filter((e) => isSentence(e.label)).map((e) => e.label)].join('\n');
   return contract.effects.filter((e) => !isSentence(e.label) && e.label.includes(': '))
     .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: noIds(e.label.slice(e.label.indexOf(': ') + 2)).trim() }))
-    .filter(({ key, value }) => !PLUMBING.test(key) && !EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && spoken.includes(value)))
+    .filter(({ key, value }) => !PLUMBING.test(key) && !EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))
     // The same words twice (a cut copy ends in an ellipsis) are said once.
     .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }
@@ -299,7 +302,7 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
   const { says, ...said } = words || commonWords(about);
   const rest = unsaid(contract, says);
   // A tool's own words that did not cover the money get the contract's money facts as well.
-  const money = words && !says.includes('money') ? factsOf(contract, [JSON.stringify(said)]).filter((f) => f.kind === 'billing' && !(says.includes('price') && /^price/i.test(f.key))) : [];
+  const money = words && !says.includes('money') ? factsOf(contract, [JSON.stringify(said)]).filter((f) => (f.kind === 'billing' || /\$\d/.test(f.value)) && !(says.includes('price') && /^price/i.test(f.key))) : [];
   const card = {
     ...said,
     rows: [...(said.rows || []).filter((row) => row && row.value != null), ...money.map(asRow)],

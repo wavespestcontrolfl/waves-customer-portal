@@ -18,7 +18,7 @@
  * All approval hosts use the same controls and follow the active staff theme.
  */
 import { Button } from "../ui/Button";
-import { Countdown, NO_ANSWER, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
+import { Countdown, NO_ANSWER, NO_OUTCOME, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
 import { useEffect, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -75,7 +75,7 @@ function receiptMessage(body, state, fallbackError) {
   const direct = body.warning || body.result?.warning || body.result?.error || body.result?.message;
   if (direct) return direct;
   if (state === undefined && body.outcome === "awaiting_approval") return fallbackError || null;
-  if (state === "unknown") return "The outcome is not established. Check status before taking further action.";
+  if (state === "unknown") return NO_OUTCOME;
   if (state === "failed") return NO_ANSWER;
   return null;
 }
@@ -474,7 +474,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
         const receiptResult = receiptBody?.result;
         const savedReceipt = status === 'confirmed' && receiptResult?.verification?.persisted === true ? receiptResult.receipt : null;
         const detail = errorById[action.id] || action.resolvedWarning || receiptResult?.warning || receiptResult?.error || receiptResult?.message
-          || (status === 'unknown' ? 'The outcome is not established. Check status before taking further action.' : null);
+          || (status === 'unknown' ? NO_OUTCOME : null);
         // Codex #4715 r3 P1: prefer the neutral flag showReceipt stored
         // alongside errorById (same body, same tick); an action resolved
         // via props (resolvedStatus/resolvedWarning/action.receipt) never

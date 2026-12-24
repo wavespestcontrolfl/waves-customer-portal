@@ -55,6 +55,12 @@ it('an unknown outcome offers only a check', async () => {
   expect(screen.queryByRole('button', { name: 'Move anyway' })).toBeNull();
 });
 
+it('an unknown outcome keeps the server\'s own way to check', async () => {
+  await tap({ success: false, outcome: 'outcome_unknown', result: { warning: 'Gmail did not confirm it. Look in the sent thread first.' } });
+  expect(await screen.findByText('Gmail did not confirm it. Look in the sent thread first.')).toBeVisible();
+  expect(screen.getByText("Check before you try again, so it doesn't happen twice.")).toBeVisible();
+});
+
 it('a card that cancels something does not put "Cancel" beside its button', () => {
   render(<PendingActionsCard actions={[{ ...action, contract: { ...contract, plain: { ...plain, button: 'Cancel visit' } } }]} />);
   expect(screen.getByRole('button', { name: 'Go back' })).toBeVisible();

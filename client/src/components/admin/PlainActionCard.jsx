@@ -73,16 +73,17 @@ export function SavedRecord({ receipt }) {
 // What happened, then why, then what to do. A missing reason is said to be missing, never filled in.
 const NO_REASON = "The bar was not told why.";
 export const NO_ANSWER = "The action could not be completed";
+export const NO_OUTCOME = "The outcome is not established. Check status before taking further action.";
 const ASK_AGAIN = "Ask again to get a new card.";
 const saysNextStep = (text) => /\b(ask|try|check|open|use|call|pick|choose)\b/i.test(text || "");
 
 function resultWords(plain, status, said) {
-  const detail = said === NO_ANSWER ? null : said; // the card's own filler is not a reason
+  const detail = [NO_ANSWER, NO_OUTCOME].includes(said) ? null : said; // the card's own filler is not a reason
   if (status === "confirmed") return { title: `Done. ${plain.done}`, lines: [detail] };
   if (status === "failed") return { title: plain.not_done, lines: [detail || NO_REASON, saysNextStep(detail) ? null : ASK_AGAIN], alert: true };
   if (status === "partial") return { title: "Partly done.", lines: [detail || NO_REASON, saysNextStep(detail) ? null : "Check the record before you try again."], alert: true };
   if (status === "accepted") return { title: "Sent.", lines: ["We don't know yet if it was delivered.", detail] };
-  if (status === "unknown") return { title: "I don't know if that saved.", lines: ["The answer never came back. Check before you try again, so it doesn't happen twice."], alert: true };
+  if (status === "unknown") return { title: "I don't know if that saved.", lines: [detail || "The answer never came back.", "Check before you try again, so it doesn't happen twice."], alert: true };
   if (status === "cancelled") return { title: "Canceled. Nothing changed.", lines: [detail] };
   return null;
 }
