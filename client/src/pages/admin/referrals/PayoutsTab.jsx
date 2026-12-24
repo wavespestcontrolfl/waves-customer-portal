@@ -11,7 +11,7 @@ function PayoutRow({ payout: p, approving, error, onApprove }) {
         <div className={p.requires_1099 ? "text-warn-fg" : "text-ink-secondary"}>1099: {p.requires_1099 ? "Yes" : "--"}</div>
       </div>
       {p.status === "pending" && (
-        <Button className="shrink-0" onClick={() => onApprove(p.id)} disabled={approving}>{approving ? "Approving..." : "Approve"}</Button>
+        <Button className="shrink-0" onClick={() => onApprove(p)} disabled={approving}>{approving ? "Approving..." : "Approve"}</Button>
       )}
     </div>
     {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
