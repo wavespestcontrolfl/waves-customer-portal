@@ -424,7 +424,11 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
   const serviceIds = [...new Set(jobs.map((job) => job.service_id).filter(Boolean))];
   const serviceNames = [...new Set(jobs
     .filter((job) => !job.service_id && job.service_type)
-    .flatMap((job) => [String(job.service_type).trim(), counterpartServiceName(job.service_type)])
+    .flatMap((job) => {
+      // The label as typed, then both catalog spellings of a renamed service whatever the label's case.
+      const other = counterpartServiceName(job.service_type);
+      return [String(job.service_type).trim(), other, counterpartServiceName(other)];
+    })
     .filter(Boolean))];
   const nameKey = (name) => String(name || '').trim().toLowerCase();
 

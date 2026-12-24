@@ -84,7 +84,7 @@ describe('both names keep working', () => {
   });
 
   // No service_id on the visit: the closeout rules come from the catalog row its name points at.
-  test.each([[OLD, NEW], [NEW, NEW], [NEW, OLD]])('a visit named "%s" gets the closeout rules of the row named "%s"', async (visitName, rowName) => {
+  test.each([[OLD, NEW], [NEW, NEW], [NEW, OLD], [OLD.toLowerCase(), NEW], [NEW.toUpperCase(), NEW], [NEW.toLowerCase(), OLD]])('a visit named "%s" gets the closeout rules of the row named "%s"', async (visitName, rowName) => {
     const row = { id: 'svc-1', ...seed.SERVICE, ...seed.CLOSEOUT, name: rowName };
     const knex = () => {
       let names = [];
