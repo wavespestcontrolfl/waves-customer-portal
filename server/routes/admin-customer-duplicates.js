@@ -34,6 +34,7 @@ const {
   countActivityRows, activityColumnsFor, UNDO_MERGE_DISMISSAL_REASON, movedPrefUndoRefusals,
   predictWinnerBackfills,
 } = require('../services/customer-dedupe');
+const { recordNotDuplicate } = require('../services/duplicate-answers');
 
 const router = express.Router();
 router.use(adminAuthenticate, requireAdmin);
@@ -730,7 +731,6 @@ router.post('/dismiss', async (req, res) => {
   if (!UUID_RE.test(idA) || !UUID_RE.test(idB) || idA === idB) {
     return res.status(400).json({ error: 'customerIdA and customerIdB must be distinct customer UUIDs' });
   }
-  const [a, b] = idA < idB ? [idA, idB] : [idB, idA];
   // The undo-merge sentinel is system metadata that rides in this same
   // column (Codex round 3 P2): an operator typing that exact word as their
   // reason would record a "not a duplicate" verdict findDuplicateGroups
@@ -741,29 +741,7 @@ router.post('/dismiss', async (req, res) => {
     return res.status(400).json({ error: `"${reasonText}" is a reserved system reason — describe why these are different people instead` });
   }
   try {
-    // Under the pair's adjudication lock: a confirmed-card merge of this
-    // pair re-decides eligibility under the same lock, so a verdict here
-    // and a merge there cannot interleave (customer-dedupe.js).
-    await db.transaction(async (trx) => {
-      await acquirePairAdjudicationLock(trx, a, b);
-      // MERGE, not ignore (Codex round 1 P1): revertMerge stamps this same
-      // row with the UNDO_MERGE_DISMISSAL_REASON sentinel, which
-      // findDuplicateGroups treats as non-hiding by default specifically so
-      // the pair stays reviewable here. An .ignore() would leave that
-      // sentinel in place forever — the operator's explicit "not a
-      // duplicate" verdict must replace it (and any prior verdict's stale
-      // reason/timestamp) so the pair is actually excluded from the queue
-      // going forward, the ordinary dismissal contract.
-      await trx('customer_duplicate_dismissals')
-        .insert({
-          customer_id_a: a,
-          customer_id_b: b,
-          reason: reasonText ? reasonText.slice(0, 500) : null,
-          created_by: performedBy(req),
-        })
-        .onConflict(['customer_id_a', 'customer_id_b'])
-        .merge(['reason', 'created_by']);
-    });
+    await recordNotDuplicate({ idA, idB, reason: reasonText ? reasonText.slice(0, 500) : null, by: performedBy(req) });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[admin-customer-duplicates] dismiss failed: ${err.message}`);
