@@ -13,7 +13,7 @@
 const { toE164 } = require('../utils/phone');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { excludeAssessmentBookings } = require('./assessment-booking');
-const { TERMINAL_UNBOOKED_STATUSES, parseEstimateDataSafe } = require('./accepted-unscheduled-estimates');
+const { TERMINAL_UNBOOKED_STATUSES, findBookedSinceSentIds, parseEstimateDataSafe } = require('./accepted-unscheduled-estimates');
 const { CALL_OUTCOMES } = require('../../shared/estimate-call-today.cjs');
 
 // Only a call the customer ANSWERED counts. call_log.status and bridged_at describe the STAFF
@@ -77,20 +77,21 @@ const STAFF_FOLLOW_UP_ENTRY_POINTS = ['admin_estimate_follow_up', 'admin_estimat
 
 /**
  * What staff already did about each estimate, for the page's "is this handled" rules (owner 2026-12-23): the newest
- * follow-up text staff sent from it, and whether its own visit is booked. A booked visit is one that names the
+ * follow-up text staff sent from it, whether its customer booked since it went out (off every call list), and whether
+ * its own visit is booked. A booked visit is one that names the
  * estimate (either link), is on the calendar or done, and is not a Waves Assessment, which sells nothing. A pending
  * visit with no time is not booked: accepting a quote creates one, and it still needs scheduling.
  *
  * @param {Function} database  knex-like handle
  * @param {Array<{id: string, estimate_data?: object|string}>} estimates  estimates rows
- * @returns {Promise<Map<string, {lastStaffFollowUpAt: Date|string|null, visitBooked: boolean}>>} by estimate id
+ * @returns {Promise<Map<string, {lastStaffFollowUpAt: Date|string|null, visitBooked: boolean, bookedSinceSent: boolean}>>} by estimate id
  */
 async function handledByEstimateId(database, estimates) {
-  const out = new Map(estimates.map((e) => [e.id, { lastStaffFollowUpAt: null, visitBooked: false }]));
+  const out = new Map(estimates.map((e) => [e.id, { lastStaffFollowUpAt: null, visitBooked: false, bookedSinceSent: false }]));
   if (!out.size) return out;
   const ids = [...out.keys()].map(String);
   const estimateByVisitId = new Map(estimates.map((e) => [parseEstimateDataSafe(e.estimate_data)?.scheduled_service_id, e.id]).filter(([visitId]) => visitId));
-  const [texts, visits] = await Promise.all([
+  const [texts, visits, bookedSinceSent] = await Promise.all([
     database('messaging_audit_log')
       .where({ channel: 'sms' })
       .whereIn('estimate_id', ids)
@@ -109,7 +110,9 @@ async function handledByEstimateId(database, estimates) {
       'ss',
       'sv',
     ).select('ss.id', 'ss.source_estimate_id'),
+    findBookedSinceSentIds(database, estimates),
   ]);
+  for (const id of bookedSinceSent) out.get(id).bookedSinceSent = true;
   for (const text of texts) out.get(text.estimate_id).lastStaffFollowUpAt = text.last_sent_at;
   for (const visit of visits) {
     for (const id of [visit.source_estimate_id, estimateByVisitId.get(visit.id)]) {
@@ -261,7 +264,7 @@ function estimateListQuery(database, { status, sentOnly = false, sources = null,
  *   three values read in batches (short_codes, call_log, activity_log), and the self-serve rule's answer for the row
  *   (services/self-serve-estimates.js)
  */
-function callTodayFields(row, { lastClickedAt = null, lastCalledAt = null, lastCallOutcome = null, callOutcomeUnknown = false, stillDeciding = null, undeliveredSelfServe = false, bookedSinceSent } = {}) {
+function callTodayFields(row, { lastClickedAt = null, lastCalledAt = null, lastCallOutcome = null, callOutcomeUnknown = false, stillDeciding = null, undeliveredSelfServe = false } = {}) {
   const hasBeenSent = !!row.sent_at;
   return {
     status: row.status,
@@ -284,8 +287,6 @@ function callTodayFields(row, { lastClickedAt = null, lastCalledAt = null, lastC
     // list: the zero-follow-up contract (services/self-serve-estimates.js). The caller passes the
     // rule's answer.
     undeliveredSelfServe: Boolean(undeliveredSelfServe),
-    // The customer booked since the quote went out (findBookedSinceSentIds): off every call list.
-    bookedSinceSent: Boolean(bookedSinceSent),
   };
 }
 

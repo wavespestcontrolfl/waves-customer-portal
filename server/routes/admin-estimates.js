@@ -5224,7 +5224,6 @@ router.get('/', async (req, res, next) => {
       lastCallOutcomeById,
       stillDecidingById,
       handledById,
-      bookedSinceSentIds,
     ] = await Promise.all([
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
@@ -5250,8 +5249,6 @@ router.get('/', async (req, res, next) => {
       stillDecidingByEstimateId(db, ids).catch(noneOnFailedRead('call-list still-deciding')),
       // On a failed read nothing reads as handled, so every row and its Follow up stay.
       handledByEstimateId(db, estimates).catch(noneOnFailedRead('handled')),
-      // A failed read keeps every row on its call list.
-      require('../services/accepted-unscheduled-estimates').findBookedSinceSentIds(db, estimates).catch(noneOnFailedRead('booked since sent')),
     ]);
 
     res.json({
@@ -5326,7 +5323,6 @@ router.get('/', async (req, res, next) => {
             callOutcomeUnknown: !lastCallOutcomeById,
             stillDeciding: stillDecidingById.get(e.id),
             undeliveredSelfServe: require('../services/self-serve-estimates').isUndeliveredSelfServe(e.source, estData),
-            bookedSinceSent: bookedSinceSentIds.has(e.id),
           }),
           source: e.source || 'manual',
           serviceInterest,

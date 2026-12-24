@@ -158,6 +158,7 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       expect((await findBookedSinceSentIds(mockTrx, await rows())).size).toBe(0);
       await visit(id, { created_at: hours(-1) });
       expect([...await findBookedSinceSentIds(mockTrx, await rows())]).toEqual([open]);
+      expect((await handledByEstimateId(mockTrx, await rows())).get(open).bookedSinceSent).toBe(true); // what the page reads
     });
 
     test('a visit made from the quote counts whoever it is under', async () => {

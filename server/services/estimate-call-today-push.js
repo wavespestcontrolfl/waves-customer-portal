@@ -86,14 +86,13 @@ async function countCallToday(nowMs) {
       return new Map();
     }),
   ]);
-  return rows.filter((row) => isCallTodayEstimate(
+  return rows.filter((row) => !booked.has(row.id) && isCallTodayEstimate(
     callTodayFields(row, {
       lastClickedAt: clicked.get(row.id),
       lastCalledAt: called.get(row.id),
       lastCallOutcome: outcomes.get(row.id),
       stillDeciding: deciding.get(row.id),
       undeliveredSelfServe: row.undelivered_self_serve,
-      bookedSinceSent: booked.has(row.id),
     }),
     nowMs,
   )).length;
