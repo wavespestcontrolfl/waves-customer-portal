@@ -319,6 +319,11 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       const coded = await product('Plumdrex Eight', 80);
       await invoice(next(), '2026-12-10', [[`${coded} 2L 16 oz.`, 1, 100]]); // "2L" is the formulation
       expect(await check(coded)).toMatchObject({ overpaidInWindow: 20 });
+      const tube = await product('Plumdrex Nine', 90);
+      await knex('vendor_pricing').whereIn('product_id', knex('products_catalog').where({ name: tube }).select('id')).update({ quantity: '30 g' });
+      await invoice(next(), '2024-05-10', [[`${tube} 30 g`, 1, 85]]);
+      await invoice(next(), '2026-12-10', [[`${tube} 30 g`, 1, 100]]);
+      expect(await check(tube)).toMatchObject({ overpaidInWindow: 10, first: { price: 85, on: '2024-05-10' } });
     });
 
     test('a generic saved as its own product competes, and says buy only when it may', async () => {

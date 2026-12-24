@@ -5,7 +5,7 @@
 // a rep's price sheet is saved with saveBid. Readings only: nothing here changes a catalog price, a cost or a
 // customer price, buys anything or writes to a vendor.
 const dbModule = require('../../models/db');
-const { loadItems, itemKey, ouncesIn } = require('./invoice-check');
+const { loadItems, itemKey, sizesIn, ouncesIn, isOneContainer } = require('./invoice-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
 const TABLE = 'siteone_price_readings';
@@ -76,17 +76,25 @@ async function siteOneItemNumbers(conn) {
 // SiteOne marks restricted items "(QGCY)" or "(Agency)" on one page and not on another.
 const nameKey = (title) => itemKey(String(title || '').replace(/\((?:QGCY|Agency)\)/gi, ''));
 
-// Finds what we bought under a listing: by its name on our invoices, else by the item number saved on our own SiteOne row.
-// That number can be another item's (Certainty's row holds Sertay's), so the names must at least begin alike and state no other size.
+// Two names of one thing: they begin alike, neither is a pack or states two sizes, and their sizes do not differ.
 const SAME_START = 12;
-const otherSize = (a, b) => ouncesIn(a) != null && ouncesIn(b) != null && ouncesIn(a) !== ouncesIn(b);
+const isSingle = (title) => sizesIn(title).length < 2 && isOneContainer({ title, uom: null, ounces: ouncesIn(title) });
+function sameThing(a, b) {
+  const [size, other] = [ouncesIn(a), ouncesIn(b)];
+  return nameKey(a).slice(0, SAME_START) === nameKey(b).slice(0, SAME_START) && isSingle(a) && isSingle(b)
+    && (size == null || other == null || size === other);
+}
+
+// Finds what we bought under a listing: by its name on our invoices, else by the item number saved on our own SiteOne row.
+// That number can be another item's (Certainty's row holds Sertay's) or cover two sizes, so exactly one item must fit.
 function boughtFinder(items, numbers) {
   const byName = new Map(items.flatMap((item) => item.titles.map((title) => [nameKey(title), item])));
-  const byNumber = new Map(items.flatMap((item) => (numbers.get(item.productId) || []).map((number) => [number, item])));
   return (reading) => {
-    const name = nameKey(reading.title);
-    const item = byName.get(name) || byNumber.get(reading.item_number);
-    return item?.titles.some((title) => nameKey(title).slice(0, SAME_START) === name.slice(0, SAME_START) && !otherSize(title, reading.title)) ? item : null;
+    const named = byName.get(nameKey(reading.title));
+    if (named || !reading.title) return named || null;
+    const fits = items.filter((item) => (numbers.get(item.productId) || []).includes(reading.item_number)
+      && item.titles.some((title) => sameThing(title, reading.title)));
+    return fits.length === 1 ? fits[0] : null;
   };
 }
 
@@ -97,7 +105,7 @@ function boughtFinder(items, numbers) {
 async function itemsToRead({ conn = dbModule, now = new Date() } = {}) {
   const today = etDateString(now);
   const [{ items }, account, quotes, numbers] = await Promise.all([
-    loadItems({ conn, now }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
+    loadItems({ conn, now, eachSize: true }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
   ]);
   const quoted = [...quotes.values()].filter((quote) => quote.status === 'priced');
   const known = new Map([...account.values(), ...quoted].map((row) => [nameKey(row.title), row.item_number]));
@@ -108,15 +116,17 @@ async function itemsToRead({ conn = dbModule, now = new Date() } = {}) {
 
 const sameUnit = (a, b) => !a || !b || a === b;
 
-// How far today's price is above an earlier one: null when it is not, or when the two cannot be the same thing.
-function above(price, earlier) {
+// How far a price read on a day is above an earlier one ({ price, on }): null when it is not, when the two cannot be the
+// same thing, or when it was read first.
+function above(price, readOn, before) {
+  const earlier = before?.on <= readOn ? before.price : null;
   if (!price || !earlier || price <= earlier * (1 + MIN_MOVE_PCT) || earlier < price * (1 - WRONG_ITEM_PCT)) return null;
   return cents(price - earlier);
 }
 
 function quoteOf(row, today) {
   if (!row || row.status !== 'priced') return null;
-  return { price: cents(row.price), number: row.quote_number, expiresOn: row.expires_on, ended: Boolean(row.expires_on && row.expires_on < today), uom: row.uom };
+  return { price: cents(row.price), on: row.read_on, number: row.quote_number, expiresOn: row.expires_on, ended: Boolean(row.expires_on && row.expires_on < today), uom: row.uom };
 }
 
 const NOT_BOUGHT = { name: null, productId: null, first: null, latest: null, best: null, boughtInYear: 0 };
@@ -129,7 +139,7 @@ function watchLine(reading, { item, quote, today, soon }) {
   const price = reading.price > 0 ? cents(reading.price) : null;
   const paid = item && sameUnit(item.uom, reading.uom) ? item : NOT_BOUGHT;
   const sheet = quote && sameUnit(quote.uom, reading.uom) ? quote : null;
-  const up = { quote: above(price, sheet?.price), first: above(price, paid.first?.price), last: above(price, paid.latest?.price) };
+  const up = { quote: above(price, reading.read_on, sheet), first: above(price, reading.read_on, paid.first), last: above(price, reading.read_on, paid.latest) };
   const { first, latest: last, best, boughtInYear, productId } = paid;
   return {
     itemNumber: reading.item_number, name: item?.name || reading.title, productId, first, last, best, boughtInYear,
@@ -151,7 +161,7 @@ function endingSoon(quotes, lines, { bought, today, soon }) {
 async function runPriceWatch({ conn = dbModule, now = new Date() } = {}) {
   const today = etDateString(now);
   const [{ items }, account, quotes, numbers] = await Promise.all([
-    loadItems({ conn, now }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
+    loadItems({ conn, now, eachSize: true }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
   ]);
   const bought = boughtFinder(items, numbers);
   const oldest = etDateString(addETDays(now, -READING_MAX_AGE_DAYS));

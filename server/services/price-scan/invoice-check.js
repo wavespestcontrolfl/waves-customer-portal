@@ -140,7 +140,7 @@ const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null
 
 function isCurrent(row, newest) {
   if (!row.vendor_sku) return true;
-  const { price, stock } = newest.get(itemOf(row));
+  const { price, stock } = newest.get(itemOf(row)) || { price: amountOf(row), stock: row }; // approved between the two reads
   return price === amountOf(row) && canOrder(stock);
 }
 
@@ -227,17 +227,24 @@ function bestFor(product, rows, generics, scoreVendorRows) {
   };
 }
 
-// Ounces in the one size an item's name states ("1 Gallon (128 fl oz)" is one), or null when it states none or two.
-// A bare "2L" or "0.5 G" is a formulation code, not a size.
-function ouncesIn(title) {
+// The different sizes an item's name states, in ounces ("1 Gallon (128 fl oz)" is one).
+// A bare "2L" or "0.5 G" is a formulation code, not a size; "30 g" is one.
+const isCode = (number, unit) => /^l$/i.test(unit) || (/^g$/i.test(unit) && parseSizeNumber(number) < 10);
+function sizesIn(title) {
   const sizes = [];
   for (const [, number, first, second] of sizeClaimMatches(title)) {
     const unit = sizeUnit(`${first} ${second || ''}`.trim()) || sizeUnit(first);
-    if (!unit || first.length === 1) continue;
+    if (!unit || isCode(number, first)) continue;
     const ounces = ['oz', 'fl_oz'].map((to) => convertInventoryQuantity(parseSizeNumber(number), unit, to)).find((oz) => oz != null);
-    if (!(ounces > 0)) return null;
+    if (!(ounces > 0)) return [];
     if (!sizes.some((size) => sizesAgree(ounces, size))) sizes.push(cents(ounces));
   }
+  return sizes;
+}
+
+// The one size a name states, or null when it states none or two.
+function ouncesIn(title) {
+  const sizes = sizesIn(title);
   return sizes.length === 1 ? sizes[0] : null;
 }
 
@@ -346,16 +353,25 @@ function groupLines(lines, lookup) {
   return groups;
 }
 
+// A product's lines apart by size and by the brand's or a generic's listing; a case or a pack only goes with its own name.
+function bySizes(lines) {
+  const sizes = new Map();
+  for (const line of lines) {
+    const key = `${line.generic}|${isOneContainer(line) ? line.ounces : `${itemKey(line.title)} ${line.uom}`}`;
+    sizes.set(key, [...(sizes.get(key) || []), line]);
+  }
+  return [...sizes.values()];
+}
+
 async function loadGenerics(conn) {
   return conn('approved_product_generics')
     .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active').orderBy('product_name');
 }
 
-/** Every item bought in the last year against the best and the past, with the lines behind it. */
-async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows } = {}) {
+/** Every item bought in the last year against the best and the past, with the lines behind it. `eachSize`: one item a size bought. */
+async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows, eachSize = false } = {}) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
-  // The year before the savings started stays loaded: later savings are measured against the last price paid then.
-  const since = new Date(Math.min(yearBefore(now), yearBefore(new Date(`${SAVED_FROM}T12:00:00Z`))));
+  const since = new Date(0); // every invoice: the first price paid, and the last one before the savings started
   const [{ lines: allLines, skipped }, catalog, prices, listingKeys, generics] = await Promise.all([
     loadSiteOneLines(conn, { now, since }), loadMatchCatalog(conn), loadPrices(conn, now), loadListingKeys(conn, now), loadGenerics(conn),
   ]);
@@ -369,7 +385,10 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
     const bought = group.lines.filter((l) => l.paidOn >= yearStart);
     if (!bought.length) return [];
     const best = group.product ? bestFor(group.product, pricesOf(group.product, prices, generics, catalog), generics, score) : null;
-    return [summarizeItem(key, bought, { best, product: group.product, fromDay, history: group.lines })];
+    const summary = (part, history) => summarizeItem(key, part, { best, product: group.product, fromDay, history });
+    const parts = eachSize ? bySizes(bought) : [bought];
+    if (parts.length === 1) return [summary(bought, group.lines)];
+    return parts.map((part) => summary(part, group.lines)).map((item) => ({ ...item, name: item.title }));
   });
   return { items, lines, skipped, saved, fromDay };
 }
@@ -413,4 +432,4 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
   }
 }
 
-module.exports = { runInvoiceCheck, loadItems, itemKey, ouncesIn, invoiceSpendByProduct, loadSiteOneLines, listingKey };
+module.exports = { runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey };

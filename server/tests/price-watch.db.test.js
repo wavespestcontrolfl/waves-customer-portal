@@ -85,6 +85,39 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
     expect(await watch()).toMatchObject({ read: 1, wentUp: [], notRead: ['Zorvex Pro', QUILL] });
   });
 
+  test('a pack, or a listing with two sizes, is not the single bottle we bought', async () => {
+    for (const title of ['Zorvex Pro Insect Growth Regulator 1 pt. Bottle 2-Pack', 'Zorvex Pro Insect Growth Regulator 16 oz or 32 oz']) {
+      await knex('siteone_price_readings').del();
+      await read({ 'ZX-1': found(title, 66) });
+      expect(await watch()).toMatchObject({ read: 1, wentUp: [], notRead: ['Zorvex Pro', QUILL] });
+    }
+  });
+
+  test('two sizes of one product are each watched against their own price', async () => {
+    const quart = 'Zorvex Pro Insect Growth Regulator 1 qt. Bottle';
+    await invoice('200000003-001', '2026-12-20', [[quart, 1, 90]]);
+    try {
+      await read({ 'ZX-1': found(ZORVEX, 64), 'ZX-2': found(quart, 99) });
+      const { wentUp, notRead } = await watch();
+      expect(wentUp.map((l) => [l.itemNumber, l.name, l.last.price, l.up.last])).toEqual([['ZX-1', ZORVEX, 60, 4], ['ZX-2', quart, 90, 9]]);
+      expect(notRead).toEqual([QUILL]);
+      // Our item number with a name that fits both sizes says nothing.
+      await knex('siteone_price_readings').del();
+      await read({ 'ZX-1': found('Zorvex Pro Insect Growth Regulator', 64) });
+      expect(await watch()).toMatchObject({ wentUp: [], notRead: expect.arrayContaining([ZORVEX, quart]) });
+    } finally {
+      const added = await knex('emails').where('subject', 'like', '%200000003-001').select('id');
+      await knex('email_attachments').whereIn('email_id', added.map((e) => e.id)).del();
+      await knex('emails').whereIn('id', added.map((e) => e.id)).del();
+    }
+  });
+
+  test('a price read before we bought, or before the sheet, says nothing about a rise since', async () => {
+    await saveBid({ number: '9000004', createdOn: '2026-12-08', expiresOn: '2027-03-08', lines: [line(1, 'ZX-1', ZORVEX, 58)] }, { conn: knex });
+    await read({ 'ZX-1': found(ZORVEX, 64) }, new Date('2026-12-05T15:00:00Z'));
+    expect((await watch()).wentUp[0].up).toEqual({ quote: null, first: 14, last: null });
+  });
+
   test('the first price paid stays the first, also after a year', async () => {
     await read({ 'ZX-1': found(ZORVEX, 60) });
     const later = await runPriceWatch({ conn: knex, now: new Date('2027-07-20T15:00:00Z') });
