@@ -25,6 +25,7 @@ const {
   costLineWithBlockWeight,
   countUnitsCompatible,
   normalizeQuantityToOz,
+  packPriceChange,
   parsePackCount,
   parsePackSize,
   unitPriceBreakdown,
@@ -2169,11 +2170,18 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
       .join('products_catalog as pc', 'pc.id', 'pae.product_id')
       .join('vendors as v', 'v.id', 'pae.vendor_id')
       .leftJoin('price_snapshots as ps', 'ps.id', 'pae.snapshot_id')
+      .leftJoin('vendor_pricing as saved', { 'saved.product_id': 'pae.product_id', 'saved.vendor_id': 'pae.vendor_id' })
       .where('pae.approval_status', req.query.status || 'pending')
       .select(
         'pae.*',
         'pc.name as product_name',
+        'pc.category',
+        'pc.subcategory',
+        'pc.formulation',
         'v.name as vendor_name',
+        SAVED_PRICE_COLUMNS,
+        'ps.quantity',
+        'ps.source_url',
         'ps.source_type',
         'ps.price_confidence',
         'ps.captured_at',
@@ -2194,6 +2202,11 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
         changePercent: row.change_percent != null ? Number(row.change_percent) : null,
         approvalStatus: row.approval_status,
         approvalReason: row.approval_reason,
+        category: row.category,
+        // Approving applies the snapshot's pack too, so the person deciding sees it.
+        pack: row.quantity,
+        ...comparedWithSaved(row, { price: row.new_price_amount, quantity: row.quantity }, { ...row, name: row.product_name }),
+        sourceUrl: row.source_url,
         sourceType: row.source_type,
         confidence: row.price_confidence != null ? Number(row.price_confidence) : null,
         capturedAt: row.captured_at,
@@ -2486,6 +2499,26 @@ router.put('/:productId/pricing', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The price saved now for the same product and vendor, which an approval replaces, and how the
+// new one compares with it per unit. The query joins vendor_pricing as `saved`.
+const SAVED_PRICE_COLUMNS = {
+  saved_price: 'saved.price', saved_quantity: 'saved.quantity',
+  saved_unit_price: 'saved.normalized_unit_price', saved_unit: 'saved.unit_normalized',
+};
+function comparedWithSaved(row, offered, product) {
+  const price = numberOrNull(row.saved_price);
+  if (!(price > 0)) return { savedPrice: null, savedPack: null, unitChange: null };
+  return {
+    savedPrice: price,
+    savedPack: row.saved_quantity,
+    unitChange: packPriceChange(
+      { price, quantity: row.saved_quantity, referencePerOz: storedUnitCostPerOz(row.saved_unit_price, row.saved_unit) },
+      offered,
+      { isLiquid: looksLiquidProduct(product) },
+    ),
+  };
+}
+
 // =========================================================================
 // GET /approvals — pending price approvals queue
 // =========================================================================
@@ -2497,8 +2530,9 @@ router.get('/approvals', async (req, res, next) => {
     let query = db('price_approvals')
       .join('products_catalog', 'price_approvals.product_id', 'products_catalog.id')
       .join('vendors', 'price_approvals.vendor_id', 'vendors.id')
-      .select('price_approvals.*', 'products_catalog.name as product_name',
-        'products_catalog.category', 'vendors.name as vendor_name')
+      .leftJoin('vendor_pricing as saved', { 'saved.product_id': 'price_approvals.product_id', 'saved.vendor_id': 'price_approvals.vendor_id' })
+      .select('price_approvals.*', 'products_catalog.name as product_name', 'products_catalog.category',
+        'products_catalog.subcategory', 'products_catalog.formulation', 'vendors.name as vendor_name', SAVED_PRICE_COLUMNS)
       .orderBy('price_approvals.created_at', 'desc');
 
     if (status !== 'all') query = query.where('price_approvals.status', status);
@@ -2507,7 +2541,14 @@ router.get('/approvals', async (req, res, next) => {
     const [{ count: total }] = await db('price_approvals')
       .where(status !== 'all' ? { status } : {}).count('* as count');
 
-    res.json({ approvals, total: parseInt(total), page: parseInt(page) });
+    res.json({
+      approvals: approvals.map((row) => ({
+        ...row,
+        ...comparedWithSaved(row, { price: row.new_price, quantity: row.new_quantity }, { ...row, name: row.product_name }),
+      })),
+      total: parseInt(total),
+      page: parseInt(page),
+    });
   } catch (err) { next(err); }
 });
 
@@ -2975,6 +3016,11 @@ router.get('/stats', async (req, res, next) => {
       db.raw("COUNT(*) FILTER (WHERE status = 'approved') as approved"),
       db.raw("COUNT(*) FILTER (WHERE status = 'rejected') as rejected"),
     ))[0]);
+    // Vendor price updates wait on the same screen, from their own table. If either read
+    // fails the total is unknown, never the smaller number.
+    const vendorUpdates = await countOrNull('vendor price updates', async () => (
+      (await db('price_approval_events').where({ approval_status: 'pending' }).count('* as count'))[0].count
+    ));
     // The badge counts what the Order tab's active queue lists: admins see the
     // whole active queue; technicians see only their own active asks.
     const restockOpen = await countOrNull('restock', () => (
@@ -3010,7 +3056,7 @@ router.get('/stats', async (req, res, next) => {
         lowStock: parseInt(productStats.low_stock || 0),
         avgPrice: productStats.avg_price,
       },
-      approvals: approvalStats ? { pending: parseInt(approvalStats.pending || 0), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
+      approvals: approvalStats && vendorUpdates != null ? { pending: parseInt(approvalStats.pending || 0) + parseInt(vendorUpdates), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
       restockRequests: { open: restockOpen },
     });
   } catch (err) { next(err); }

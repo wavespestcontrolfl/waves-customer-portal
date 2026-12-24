@@ -2249,14 +2249,15 @@ async function bellForUnsettledCharge(req, invoice, err) {
   throw err;
 }
 
-router.post('/:id/charge-card', async (req, res, next) => {
+// Named so the Intelligence Bar's charge_saved_card card (chargeSavedCardFromBar, below) runs this very handler.
+async function chargeCardHandler(req, res) {
   try {
     const { paymentMethodId, expectedTotal } = req.body || {};
     if (!paymentMethodId) return res.status(400).json({ error: 'paymentMethodId required' });
     const techCharge = await technicianCardOnFileInvoice(req);
     if (!techCharge.ok) return res.status(404).json({ error: 'Invoice not found' });
     // A technician charges only the total it was quoted, and only a card.
-    if (techCharge.invoice && (expectedTotal == null || expectedTotal === '')) {
+    if (techCharge.invoice && [undefined, null, ''].includes(expectedTotal)) {
       return res.status(400).json({ error: 'expectedTotal required' });
     }
     const chargeRefusal = techCharge.invoice ? await technicianSavedCardRefusal(techCharge.invoice, paymentMethodId) : null;
@@ -2299,6 +2300,7 @@ router.post('/:id/charge-card', async (req, res, next) => {
         : {
           expectedTotal,
           operatorOverride: true,
+          assertBeforeMoneyMoves: req.ibAssertBeforeMoneyMoves,
           overrideTrail: {
             actorId: req.technicianId || null, ip: req.ip, userAgent: req.get('user-agent') || null,
             route: 'admin_invoice_charge_card', invoiceId: req.params.id,
@@ -2340,7 +2342,8 @@ router.post('/:id/charge-card', async (req, res, next) => {
     }
     res.status(400).json({ error: err.message });
   }
-});
+}
+router.post('/:id/charge-card', chargeCardHandler);
 
 // POST /:id/void — void invoice
 // Named so the Intelligence Bar's void_invoice card (voidInvoiceFromBar, below) runs this very handler.
@@ -4458,6 +4461,12 @@ function recordPaymentFromBar({ invoiceId, body, actor, approvedPayment }) {
   }));
 }
 
+// charge_saved_card: the body the Card on file sheet posts, the quoted total bound in. The bar offers it to the owner login only.
+// assertBeforeMoneyMoves re-checks what the card showed inside the charge's transaction; the page passes none.
+function chargeSavedCardFromBar({ invoiceId, paymentMethodId, expectedTotal, actor, assertBeforeMoneyMoves }) {
+  return runInvoiceHandler(chargeCardHandler, barRequest(invoiceId, { paymentMethodId, expectedTotal }, actor, { techRole: 'admin', ibAssertBeforeMoneyMoves: assertBeforeMoneyMoves }));
+}
+
 // apply_account_credit: approvedCredit is { dueCents, balanceCents, paymentPlanId, closeout } as the card showed them. The bar offers it to the owner login only.
 function applyCreditFromBar({ invoiceId, actor, approvedCredit }) {
   // The page's own handler, as registered above.
@@ -4553,6 +4562,7 @@ module.exports.unarchiveInvoiceFromBar = unarchiveInvoiceFromBar;
 module.exports.unvoidInvoiceFromBar = unvoidInvoiceFromBar;
 module.exports.sendInvoiceFromBar = sendInvoiceFromBar;
 module.exports.recordPaymentFromBar = recordPaymentFromBar;
+module.exports.chargeSavedCardFromBar = chargeSavedCardFromBar;
 module.exports.applyCreditFromBar = applyCreditFromBar;
 module.exports.voidInvoiceFromBar = voidInvoiceFromBar;
 module.exports.followupControlFromBar = followupControlFromBar;

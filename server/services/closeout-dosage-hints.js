@@ -6,6 +6,7 @@ const { resolveCatalogProductForName } = require('./completion-product-defaults'
 const { fetchStarterFootprint } = require('./exclusion-starter-footprint');
 const { cropBounds, buildMetricFrame } = require('./roof-imagery-geometry');
 const { buildBoraCareDosageHints } = require('./boracare-closeout');
+const { pestBandForVisit } = require('./pest-band-sprayer');
 
 const FOOTPRINT_LOOKUP_TIMEOUT_MS = 2500;
 const SARASOTA_CITIES_RE = /\b(sarasota|venice|osprey|nokomis|north\s*port|siesta\s*key|englewood|longboat\s*key)\b/i;
@@ -372,12 +373,12 @@ function buildDosageHints({ areas, estimateDims, estimateSizing = {}, lookupDims
 async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], deps = {} } = {}) {
   try {
     if (!db || !svc?.customer_id) return null;
-    const ctx = await resolveVisitContext(db, svc);
+    const [ctx, pestBand] = await Promise.all([resolveVisitContext(db, svc), pestBandForVisit(svc, db)]);
     if (!ctx || ctx.ambiguous) {
       return {
         homeSqft: null, homeSqftSource: null, mosquitoAreaSqft: null, mosquitoAreaEstimated: false,
         lawnSqft: null, lawnSqftEstimated: false, propertyType: 'unknown',
-        stationBait: resolveStationBait({ profile, propertyType: 'unknown', catalog }),
+        stationBait: resolveStationBait({ profile, propertyType: 'unknown', catalog }), pestBand,
       };
     }
     const { customer, property, scope, isPrimary, address } = ctx;
@@ -389,7 +390,7 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
       isPrimary ? db('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft').catch(() => null) : Promise.resolve(null),
     ]);
     const footprintDims = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
-    return buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc });
+    return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand };
   } catch { return null; }
 }
 

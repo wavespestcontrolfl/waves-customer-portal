@@ -1,6 +1,6 @@
 const { siteoneBranches, branchName, usualBranch, branchEnvs, isOtherBranch } = require('../services/procurement/siteone-branches');
 
-const SARASOTA = '9|Sarasota|Sarasota,9|http://127.0.0.1:9223';
+const SARASOTA = '9|Sarasota|Sarasota,9';
 const env = { SITEONE_BRANCHES: `238|Lakewood Ranch;${SARASOTA}`, SITEONE_APPROVED_STORE_ID: '238', SITEONE_APPROVED_PICKUP: 'Lakewood Ranch,238', SITEONE_CDP_URL: 'http://127.0.0.1:9222' };
 
 test('the list is read in order; one branch, a repeat, or a value that cannot be read offers no choice', () => {
@@ -14,12 +14,12 @@ test("a technician starts on their own store's branch, else the first one", () =
   expect(usualBranch('SiteOne Sarasota', {})).toBeNull();
 });
 
-test('each branch buys with its own store, pickup words and Chrome; one without its own Chrome is left out', () => {
+test('each branch buys with its own store and pickup words on the one login; one without pickup words is left out', () => {
   const [own, other, ...rest] = branchEnvs(env);
   expect(own).toBe(env);
   expect(rest).toEqual([]);
-  expect(other).toMatchObject({ SITEONE_APPROVED_STORE_ID: '9', SITEONE_APPROVED_PICKUP: 'Sarasota,9', SITEONE_CDP_URL: 'http://127.0.0.1:9223' });
-  for (const missing of ['9|Sarasota', '9|Sarasota|Sarasota', '9|Sarasota|Sarasota|http://127.0.0.1:9222']) expect(branchEnvs({ ...env, SITEONE_BRANCHES: `238|Lakewood Ranch;${missing}` })).toHaveLength(1);
+  expect(other).toMatchObject({ SITEONE_APPROVED_STORE_ID: '9', SITEONE_APPROVED_PICKUP: 'Sarasota,9', SITEONE_CDP_URL: env.SITEONE_CDP_URL });
+  expect(branchEnvs({ ...env, SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota' })).toHaveLength(1);
 });
 
 test("an order goes only to its own branch; one with no branch only to the Mac's own", () => {

@@ -84,6 +84,8 @@ beforeAll(() => {
   process.env.GATE_IB_SEND_ESTIMATE = 'true';
   process.env.GATE_IB_LEAD_CONVERT = 'true';
   process.env.GATE_IB_VOID_INVOICE = 'true';
+  process.env.GATE_IB_REFUND_PAYMENT = 'true';
+  process.env.GATE_IB_CHARGE_SAVED_CARD = 'true';
   process.env.GATE_IB_APPLY_CREDIT = 'true';
   process.env.GATE_IB_PREPAY_SWITCH = 'true';
   process.env.GATE_IB_SCHEDULE_SMS = 'true';
@@ -115,6 +117,8 @@ afterAll(() => {
   delete process.env.GATE_IB_SEND_ESTIMATE;
   delete process.env.GATE_IB_LEAD_CONVERT;
   delete process.env.GATE_IB_VOID_INVOICE;
+  delete process.env.GATE_IB_REFUND_PAYMENT;
+  delete process.env.GATE_IB_CHARGE_SAVED_CARD;
   delete process.env.GATE_IB_APPLY_CREDIT;
   delete process.env.GATE_IB_PREPAY_SWITCH;
   delete process.env.GATE_IB_SCHEDULE_SMS;
@@ -216,6 +220,8 @@ const WRITE_TWO_STEP = [
   'send_invoice',
   'record_payment',
   'void_invoice',
+  'refund_payment',
+  'charge_saved_card',
   'apply_account_credit',
   'switch_visit_to_annual_prepay',
   'schedule_sms',
@@ -862,6 +868,18 @@ const UNCONFIRMED_CALLS = [
       invoices: [{ id: '00000000-0000-0000-0000-00000000f102', invoice_number: 'WPC-2099-0102', status: 'sent', customer_id: 'cust-1', payer_id: null, total: '129.00', credit_applied: '0', updated_at: '2026-10-01T00:00:00Z' }],
       customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }],
     }],
+    // refund_payment reads the payment and the customer; intelligence-bar-refund-payment.test.js covers the card. Its preview writes nothing.
+    ['refund-tools', 'executeRefundTool', 'refund_payment', { customer_id: '00000000-0000-0000-0000-00000000f301', full_refund: true }, {
+      payments: [{ id: '00000000-0000-0000-0000-00000000f302', customer_id: '00000000-0000-0000-0000-00000000f301', processor: 'stripe', stripe_payment_intent_id: 'pi_test', status: 'paid', amount: '129.00', payment_date: '2026-10-01', metadata: {} }],
+      customers: [{ id: '00000000-0000-0000-0000-00000000f301', first_name: 'Pat', last_name: 'Tester' }],
+    }],
+    // charge_saved_card reads the invoice, the saved method, holds and plans; intelligence-bar-charge-saved-card.test.js covers the card.
+    ['charge-card-tools', 'executeChargeCardTool', 'charge_saved_card', { invoice_id: '00000000-0000-0000-0000-00000000f401' }, {
+      invoices: [{ id: '00000000-0000-0000-0000-00000000f401', invoice_number: 'WPC-2026-0401', customer_id: '00000000-0000-0000-0000-00000000f301', status: 'sent', total: '129.00' }],
+      payment_methods: [{ id: '00000000-0000-0000-0000-00000000f402', customer_id: '00000000-0000-0000-0000-00000000f301', method_type: 'card', card_brand: 'Visa', last_four: '4242', stripe_payment_method_id: 'pm_test' }],
+      customers: [{ id: '00000000-0000-0000-0000-00000000f301', first_name: 'Pat', last_name: 'Tester' }],
+      collections_flags: [], payment_plans: [],
+    }],
     // apply_account_credit reads the invoice, the credit balance and the visit; intelligence-bar-apply-credit.test.js covers the card.
     ['apply-credit-tools', 'executeApplyCreditTool', 'apply_account_credit', { invoice_id: '00000000-0000-0000-0000-00000000f501' }, {
       invoices: [{ id: '00000000-0000-0000-0000-00000000f501', invoice_number: 'WPC-2026-0501', customer_id: '00000000-0000-0000-0000-00000000f301', status: 'sent', total: '129.00' }],
@@ -1218,8 +1236,10 @@ const UNCONFIRMED_CALLS = [
       ] : [];
     // create_invoice's totals come from the invoice service's mirror of create() and its payer lookup; both are covered by
     // their own suites, so this recorder (no tax or payer tables) answers a residential self-pay customer.
-    const createInvoiceSpies = toolName === 'create_invoice'
-      ? [
+    const createInvoiceSpies = toolName === 'charge_saved_card'
+      // The quote reads Stripe for the card's funding; the total itself is covered by its own suites.
+      ? [jest.spyOn(require('../services/stripe'), 'quoteInvoiceSavedCardCharge').mockResolvedValue({ base: 129, surcharge: 0, total: 129, projectedCreditApplied: 0, coveredByCredit: false })]
+      : toolName === 'create_invoice' ? [
         jest.spyOn(require('../services/invoice'), 'previewInvoiceTotals').mockResolvedValue({ subtotal: 85, tax_rate: 0, tax_amount: 0, total: 85 }),
         jest.spyOn(require('../services/payer'), 'resolveForInvoice').mockResolvedValue({ payerId: null }),
       ] : [];
@@ -1341,7 +1361,7 @@ const UNCONFIRMED_CALLS = [
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
     const ownerContext = toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
-      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'apply_account_credit'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
+      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'refund_payment', 'charge_saved_card', 'apply_account_credit'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     try { result = await executor(toolName, input, ownerContext); } finally {
       pricingSync?.mockRestore();
       closeoutStatus?.mockRestore();
@@ -1499,6 +1519,8 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // confirmed run settles an invoice (it sends no receipt).
     // propose_admin_edit (_sideEffects): its confirmed run replays a PUT or PATCH to a reviewed admin endpoint.
     // void_invoice (_sideEffects): its confirmed run voids an invoice (live smoke must not).
+    // refund_payment (_sideEffects): its confirmed run refunds a payment (live smoke must not).
+    // charge_saved_card (_sideEffects): its confirmed run charges a saved card (live smoke must not).
     // apply_account_credit (_sideEffects): its confirmed run uses a customer's credit (live smoke must not).
     // switch_visit_to_annual_prepay (_sideEffects): its confirmed run voids the per-application draft and mints a prepay invoice.
     // schedule_sms (_sideEffects): its confirmed run queues a customer text (live smoke must not).
@@ -1512,6 +1534,6 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // resolve_dispatch_alert / unblock_sender (_sideEffects): their confirmed runs resolve an Action Queue card / remove a blocklist entry and its Gmail filter.
     // link_customer_family / unlink_customer_family (_sideEffects): their confirmed runs change a Same family link.
     // The invoice reminder and payment-plan tools (_sideEffects): their confirmed runs change reminders, send, schedule or create a plan.
-    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'apply_account_credit', 'switch_visit_to_annual_prepay', 'schedule_sms', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
+    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'switch_visit_to_annual_prepay', 'schedule_sms', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
   });
 });

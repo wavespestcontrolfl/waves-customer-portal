@@ -20,6 +20,7 @@
 const eligibility = require('../auto-dispatch/eligibility');
 const toldVisits = require('../auto-dispatch/told-visits');
 const { loadProofreaderHoldIds } = require('../auto-dispatch/proofreader-hold-lock');
+const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
 const visitHold = require('../visit-hold');
 const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('../call-booking-source-actions');
 const { tryLockCustomerComms } = require('../../utils/customer-comms-lock');
@@ -183,15 +184,16 @@ async function assertNoProofreaderHold(trx, entries) {
 
 async function assertSameDayToldShiftAllowed(trx, entries, now) {
   const ids = entries.map((e) => e.row.id);
-  let reminders;
+  let sentIds;
   let facts;
   try {
-    reminders = await trx('appointment_reminders').whereIn('scheduled_service_id', ids).where({ reminder_24h_sent: true }).select('scheduled_service_id');
+    // Same read as the planner: a sibling placeholder row is stored as sent, so its partner row decides.
+    sentIds = await loadSentReminder24hIds(trx, ids);
     facts = await toldVisits.loadPromiseFacts(trx, ids, now);
   } catch {
     throw codedRefusal('promise_check_failed', 'Could not verify same-day told promises before automated move');
   }
-  const sent24 = new Set((reminders || []).map((r) => String(r.scheduled_service_id)));
+  const sent24 = new Set([...sentIds].map(String));
   for (const entry of entries) {
     const { row, toDate, toMin } = entry;
     if (sent24.has(String(row.id))) throw codedRefusal('reminder_24h_sent', `Visit ${row.id} already sent its 24h reminder`);

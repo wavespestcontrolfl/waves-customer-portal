@@ -38,6 +38,9 @@ function parseSafeLocalTestDb(urlStr) {
   const auditHoldId = crypto.randomUUID();
   const auditShadowId = crypto.randomUUID();
   const bypassRescheduleId = crypto.randomUUID();
+  const houseId = crypto.randomUUID();
+  const houseOwnerVisitId = crypto.randomUUID();
+  const houseSpareVisitId = crypto.randomUUID();
 
   beforeAll(async () => {
     db = knex({ client: 'pg', connection: parseSafeLocalTestDb(process.env.DATABASE_URL), pool: { min: 1, max: 4 } });
@@ -143,6 +146,9 @@ function parseSafeLocalTestDb(urlStr) {
 
   afterAll(async () => {
     if (db) {
+      await db('appointment_reminders').where({ customer_id: houseId }).del().catch(() => {});
+      await db('scheduled_services').where({ customer_id: houseId }).del().catch(() => {});
+      await db('customers').where({ id: houseId }).del().catch(() => {});
       await db('reschedule_log').where({ id: bypassRescheduleId }).del().catch(() => {});
       await db('auto_dispatch_audit_logs').whereIn('id', [auditHoldId, auditShadowId]).del().catch(() => {});
       await db('auto_dispatch_runs').whereIn('id', [applyRunId, shadowRunId]).del().catch(() => {});
@@ -233,5 +239,36 @@ function parseSafeLocalTestDb(urlStr) {
         reason: 'proofreader-held visit',
       }),
     ]));
+  });
+
+  test('a house with two services at one time: day_replan may move the pair until the shared 24h reminder is really sent', async () => {
+    const now = new Date('2026-12-15T15:00:00Z');
+    const slot = new Date('2026-12-30T15:00:00Z'); // 10:00 ET
+    await db('customers').insert({
+      id: houseId, first_name: `House_${suffix}`, last_name: 'Test', phone: `941556${String(Math.floor(1000 + Math.random() * 8999))}`, active: true,
+    });
+    const visit = (id, serviceType) => ({
+      id, customer_id: houseId, scheduled_date: '2026-12-30', window_start: '10:00:00', window_end: '11:00:00', status: 'confirmed', service_type: serviceType, is_recurring: false,
+    });
+    await db('scheduled_services').insert([visit(houseOwnerVisitId, 'Lawn Care Service'), visit(houseSpareVisitId, 'Quarterly Pest Control Service')]);
+    await db('appointment_reminders').insert([
+      { scheduled_service_id: houseOwnerVisitId, customer_id: houseId, appointment_time: slot, source: 'cron' },
+      { scheduled_service_id: houseSpareVisitId, customer_id: houseId, appointment_time: slot, source: 'cron', reminder_72h_sent: true, reminder_24h_sent: true, suppressed_by_sibling: true },
+    ]);
+    const movePair = () => db.transaction((trx) => assertAutomatedVisitMovesAllowed(
+      trx, [houseOwnerVisitId, houseSpareVisitId].map((id) => ({ id, date: '2026-12-30', windowStart: '11:00' })), { initiatedBy: 'day_replan', now },
+    ));
+    const moveSpare = () => db.transaction((trx) => assertAutomatedVisitMovesAllowed(
+      trx, [{ id: houseSpareVisitId, date: '2026-12-30', windowStart: '11:00' }], { initiatedBy: 'day_replan', now },
+    ));
+
+    await expect(movePair()).resolves.toMatchObject({ checked: true, changed: 2 });
+
+    await db('appointment_reminders').where({ scheduled_service_id: houseOwnerVisitId }).update({ reminder_24h_sent: true });
+    await expect(moveSpare()).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'reminder_24h_sent' });
+
+    // No partner that can still send: the spare row's own flag counts.
+    await db('appointment_reminders').where({ scheduled_service_id: houseOwnerVisitId }).update({ reminder_24h_sent: false, cancelled: true });
+    await expect(moveSpare()).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'reminder_24h_sent' });
   });
 });

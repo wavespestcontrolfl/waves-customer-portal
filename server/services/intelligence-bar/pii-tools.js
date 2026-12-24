@@ -47,6 +47,10 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'convert_lead',
   // void_invoice previews name the customer and the invoice.
   'void_invoice',
+  // refund_payment previews name the customer and the payment.
+  'refund_payment',
+  // charge_saved_card previews name the customer and the saved method.
+  'charge_saved_card',
   // apply_account_credit previews name the customer and their credit balance.
   'apply_account_credit',
   // switch_visit_to_annual_prepay previews name the customer, the visit and the invoices.

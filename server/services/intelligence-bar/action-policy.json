@@ -2343,6 +2343,22 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "refund_payment": {
+    "module": "refund-tools.js",
+    "domain": "customers",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "charge_saved_card": {
+    "module": "charge-card-tools.js",
+    "domain": "customers",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "apply_account_credit": {
     "module": "apply-credit-tools.js",
     "domain": "customers",
