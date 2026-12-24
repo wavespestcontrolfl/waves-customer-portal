@@ -35,7 +35,6 @@ import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailabi
 import { getAdminUser } from "../../lib/adminAuth";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
-import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
@@ -139,11 +138,9 @@ function adminDestination(params) {
   return null;
 }
 
-// Above Schedule: an admin fills open hours, and a technician sees their time clock, their score and what waits on them, one line each.
+// Above Schedule: a technician sees their time clock, their score and what waits on them, one line each.
 function AboveTab({ role, tab, ...field }) {
-  if (tab !== TABS.SCHEDULE) return null;
-  if (role === "admin") return <FillOpenHoursPanel />;
-  if (role !== "technician") return null;
+  if (tab !== TABS.SCHEDULE || role !== "technician") return null;
   return <Suspense fallback={null}><FieldNotices {...field} /></Suspense>;
 }
 

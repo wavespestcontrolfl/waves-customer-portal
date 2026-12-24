@@ -13651,30 +13651,6 @@
       "status": "unmapped"
     },
     {
-      "id": "514abffa13e01e80f469305f",
-      "module": "FillOpenHoursPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/FillOpenHoursPanel.jsx",
-        "line": 42,
-        "handler": "FillOpenHoursPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/open-hours-fill",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "3imHAh1bUvXBpBq8rM1sQS6le4tAcef2BKwTbDdxMqE",
-      "evidence": [
-        "server/tests/open-hours-board.test.js",
-        "client/src/components/admin/FillOpenHoursPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Fill Open Hours board lazy-load read on /admin/dashboard (GET /admin/schedule/open-hours-fill, admin-only, no writes, no customer comms). Verified by server/tests/open-hours-board.test.js and client/src/components/admin/FillOpenHoursPanel.test.jsx.",
-        "reason": "Read-only admin UI schedule gap panel; Intelligence Bar already has schedule-gap reading tools and no mutation or customer send occurs here."
-      }
-    },
-    {
       "id": "514cd0a0fba93788a94cfcb3",
       "module": "shared admin",
       "ui": {
@@ -14891,30 +14867,6 @@
       "exception": {
         "review": "docs/design/admin-wiki-reader-ui-acceptance-2026-09-10.md#intelligence-bar-census",
         "reason": "The existing bearer-authenticated article GET moved from the inline reader into KnowledgeReader with the same articleId interpolation and response projection. Error and retry state introduce no write; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "581c2083f39f5150232c3bd0",
-      "module": "FillOpenHoursPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/FillOpenHoursPanel.jsx",
-        "line": 41,
-        "handler": "FillOpenHoursPanel"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/schedule/open-hours-fill/refresh",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "BBGXRLlS5Nk7d1Yrb3GlwVHfs_XlRmw5p0iHaKE6zZE",
-      "evidence": [
-        "server/tests/open-hours-board.test.js",
-        "client/src/components/admin/FillOpenHoursPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Fill Open Hours manual same-day refresh button (POST /admin/schedule/open-hours-fill/refresh, admin-only, read-only DB re-scan with zero mutations and zero customer comms). Verified by server/tests/open-hours-board.test.js and client/src/components/admin/FillOpenHoursPanel.test.jsx.",
-        "reason": "Same-day UI re-read after cancellations; performs zero database writes and zero customer communications."
       }
     },
     {
