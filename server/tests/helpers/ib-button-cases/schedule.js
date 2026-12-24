@@ -111,6 +111,19 @@ module.exports = {
     read: (h, s) => h.db('scheduled_services').where({ id: s.visit.id }).first('status', 'track_state'),
     expect: () => ({ status: 'en_route', track_state: 'en_route' }),
   }),
+  split_visit: onCustomer('separate the lawn service from the pest visit', {
+    gates: ['GATE_IB_SPLIT_VISIT'],
+    seed: async (cast) => {
+      const s = await booked(cast);
+      s.stop = await cast.visitGroup(s.customer.id, { scheduled_date: DAY() });
+      s.lawn = await cast.visit(s.customer.id, { scheduled_date: DAY(), window_start: '09:00', window_end: '10:00', service_type: 'Lawn Care', property_id: s.home.id, technician_id: s.tech.id });
+      await cast.db('scheduled_services').whereIn('id', [s.visit.id, s.lawn.id]).update({ visit_id: s.stop.id });
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.lawn.id }),
+    read: async (h, s) => ({ shared: Number((await h.db('scheduled_services').where({ visit_id: s.stop.id }).count('id as n').first()).n), stop: (await h.db('service_visits').where({ id: s.stop.id }).first()).status }),
+    expect: () => ({ shared: 0, stop: 'dissolved' }),
+  }),
   reprice_future_visits: onCustomer('make the pest visits $159 from now on', {
     gates: ['GATE_IB_REPRICE_VISITS'],
     seed: (cast) => booked(cast),
