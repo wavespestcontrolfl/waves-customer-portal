@@ -272,7 +272,24 @@ test('"next" with a long name of the service is the next one, whichever is open;
 });
 
 test('a name inside the message is not who gets it', async () => {
-  expect(await check('text him that Jane Doe is on the way', { action: 'text_customer', person: 'Jane Doe', message: 'Jane Doe is on the way' }, { screen: 'tom' })).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+  for (const message of ['Jane Doe is on the way', 'is on the way']) expect(await check('text him that Jane Doe is on the way', { action: 'text_customer', person: 'Jane Doe', message }, { screen: 'tom' })).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+});
+
+test('a time to send it is not part of the message, even when the model says so', async () => {
+  const message = "at 5 tonight that we're confirmed for tomorrow";
+  expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+});
+
+test('the open customer lives where he says, or it is somebody else', async () => {
+  const cancel = (street) => check(`cancel her visit in ${street}`, { action: 'cancel_visit', open_record: true, street }, { screen: 'mary1' });
+  expect(await cancel('Bradenton')).toMatchObject({ kind: 'full_bar', reason: 'street_not_matched' });
+  expect((await cancel('Sarasota')).toolUse.input.appointment_id).toBe('mary1-pest');
+});
+
+test('a service he names must be the booked one', async () => {
+  const cancel = (service) => check(`cancel Robert Fielding's ${service} visit`, { action: 'cancel_visit', person: 'Robert Fielding', service });
+  expect((await cancel('lawn aeration')).kind).not.toBe('action');
+  for (const service of ['lawn', 'lawn care', 'lawn treatment']) expect((await cancel(service)).toolUse.input.appointment_id).toBe('robert-lawn');
 });
 
 test('Alex Adam or Alex Adams: a question, whichever the model wrote', async () => {
@@ -286,7 +303,7 @@ test('a message keeps the point of a number', async () => {
   expect((await check('text Jane Doe .5 inches of water is enough', { action: 'text_customer', person: 'Jane Doe', message: '.5 inches of water is enough' })).toolUse.input.message).toBe('.5 inches of water is enough');
 });
 
-test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes', 'pets can go outside in 30 minutes', 'the spray is pet safe once it dries', 'You can return indoors 30 minutes after treatment', "it's safe once it dries", 'the spray is EPA-approved', "we're ten minutes out, the dog can go out in an hour"])('what the label decides goes to the usual path: %s', async (message) => {
+test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes', 'pets can go outside in 30 minutes', 'the spray is pet safe once it dries', 'You can return indoors 30 minutes after treatment', "it's safe once it dries", 'the spray is EPA-approved', 'the treatment is non-toxic', "we're ten minutes out, the dog can go out in an hour"])('what the label decides goes to the usual path: %s', async (message) => {
   expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'label_facts_first' });
 });
 

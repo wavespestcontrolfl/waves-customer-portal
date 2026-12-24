@@ -21,7 +21,7 @@ const AFTER_THAT = new Set('was is will would should looks look sounds works one
 // "Text her the invoice", "text Jane Doe her gate code": something to send, not the words to send.
 const A_THING = /^(?:her|his|their)\b|^(?:the|a|an|my|our)(?: \w+){1,2}$/;
 // "Ask her if the dog is inside", "when I am done", "about the invoice": told to Waves, not to the customer.
-const TOLD_TO_WAVES = /^(?:(?:ask|tell|remind|let|thank|warn|wish|give|invite|see|check|find out) (?:her|him|them|if|whether|when|what|where|which|how|about|for)|(?:something|anything)(?: \w+){0,2} (?:about|for|to|like|saying)|if|whether|about|when|once|after|before|as soon as|later)\b/;
+const TOLD_TO_WAVES = /^(?:(?:ask|tell|remind|let|thank|warn|wish|give|invite|see|check|find out) (?:her|him|them|if|whether|when|what|where|which|how|about|for)|(?:something|anything)(?: \w+){0,2} (?:about|for|to|like|saying)|if|whether|about|when|once|after|before|as soon as|later|(?:at|on|in|by|around|tonight|tomorrow|today|this|next|first)(?: \w+){0,5} that)\b/;
 const notAMessage = (text) => A_THING.test(text) || TOLD_TO_WAVES.test(text);
 // The request has an order. "I need", "can you" stand before its verb, and after the person only these lead to a message:
 // "text Jane Doe I can be there at 3" says "I can" to the customer.

@@ -23,7 +23,7 @@ const { unknownWords, saysWhere, streetType } = require('./voice-known-words');
 const { holdsCode } = require('./house-note-tools');
 const { replyClaimsUngroundedLabelTiming } = require('../sms-label-facts');
 const { isReService } = require('../re-service');
-const { reentrySafetyClaimFinding } = require('../content/content-guardrails');
+const { customerCopyViolations } = require('../service-report/technician-report-copy');
 const { placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
@@ -138,7 +138,7 @@ function withoutHisWords(fields, words) {
   const [, afterName] = fields.person && norm(fields.message).startsWith(`${norm(fields.person)} `) ? fields.message.split(new RegExp(`^${norm(fields.person).replace(/ /g, '\\W+')}\\W+`, 'i')) : []; // the model may put the name in with them
   const request = withoutSaid(afterName || fields.message, words);
   // "Text him that Jane Doe is on the way": Jane is in the message, and somebody else gets it.
-  return afterName && /\b(?:him|her|them|that|says?|saying)\b/.test(norm(request).split(norm(fields.person))[0]) ? null : request;
+  return request && fields.person && /\b(?:him|her|them)\b|\b(?:that|says?|saying) $/.test(norm(request).split(norm(fields.person))[0]) ? null : request;
 }
 
 async function customerOnScreen(fields, words, screen, find) {
@@ -146,8 +146,12 @@ async function customerOnScreen(fields, words, screen, find) {
   if (!fields.open_record && !fields.person) return ask('no_person', `Do you mean ${screen.name}, the customer on your screen?`, [`Yes, ${screen.name}`]);
   // The model can miss a name he did say: then it is not the one on his screen.
   const said = ` ${norm(words)} `;
-  const another = (await find.allCustomers()).some((c) => String(c.id) !== String(screen.customerId) && norm(nameOf(c)).includes(' ') && said.includes(` ${norm(nameOf(c))} `));
-  return another ? bar('another_person_named') : { customer: { id: screen.customerId, name: screen.name } };
+  const everyone = await find.allCustomers();
+  if (everyone.some((c) => String(c.id) !== String(screen.customerId) && norm(nameOf(c)).includes(' ') && said.includes(` ${norm(nameOf(c))} `))) return bar('another_person_named');
+  const open = everyone.find((c) => String(c.id) === String(screen.customerId));
+  if (!open) return bar('person_not_found');
+  // "Her visit in Bradenton" with the Mary Smith of Sarasota open: another one.
+  return norm(fields.street).split(' ').every((word) => !word || saysWhere(word, { city: open.city, address: open.address_line1 })) ? asCustomer(open) : bar('street_not_matched');
 }
 
 async function findCustomer(fields, words, screen, find) {
@@ -198,16 +202,17 @@ function visitNotFollowed(action, words) {
 
 // The same kind of service (pest, lawn, mosquito); a service with no kind of its own is matched by its name.
 const CALLBACK = /\b(?:call ?backs?|re ?services?|re ?treat(?:ment)?s?|warranty)\b/;
-// How often, and what makes a visit another one than the regular one
-const howOften = (service) => norm(service).replace(/\b(bi|semi) (?=[a-z])/g, '$1').match(/\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time|follow ?up|initial|first|inspection|estimate|free|extra)\b/g) || [];
+const ANY_SERVICE = new Set('control care treatment treatments service services visit visits appointment appt stop job program plan rate price spray spraying regular'.split(' '));
+const KIND_SAID = new Set('pest pests bug bugs lawn lawns grass yard mosquito mosquitoes mosquitos termite termites rodent rodents'.split(' '));
+/** Every word he says about the service must be the visit's own ("monthly" is not bi-monthly, "aeration" no lawn care), and of the same kind. */
 function sameService(visit, service) {
+  const [said, booked] = [service, visit.service_type].map((text) => norm(text).replace(/\b(bi|semi) (?=[a-z])/g, '$1'));
+  const [asked, callback] = [CALLBACK.test(said), visit.is_callback === true || isReService({ serviceType: visit.service_type })];
+  if (asked !== callback && (asked || /\bregular\b/.test(said))) return false; // a callback is not her regular visit, and the other way around
   const { tag } = classifyAppointmentType(service);
-  // A callback is not her regular visit, and the other way around.
-  const [asked, callback] = [CALLBACK.test(norm(service)), visit.is_callback === true || isReService({ serviceType: visit.service_type })];
-  if (asked !== callback && (asked || /\bregular\b/i.test(service))) return false;
-  if (asked) return norm(service).replace(CALLBACK, ' ').replace(/\b(?:control|care|treatment|service|visit)\b/g, ' ').split(' ').every((word) => norm(visit.service_type).includes(word));
-  if (!howOften(service).every((word) => howOften(visit.service_type).includes(word))) return false; // her monthly visit is not the bi-monthly one
-  return tag === 'general' ? norm(visit.service_type).includes(norm(service)) : classifyAppointmentType(visit.service_type).tag === tag;
+  const kinds = asked || tag === 'general' ? ANY_SERVICE : KIND_SAID;
+  return said.replace(CALLBACK, ' ').split(' ').every((word) => !word || ANY_SERVICE.has(word) || kinds.has(word) || booked.split(' ').includes(word))
+    && (asked || tag === 'general' || classifyAppointmentType(visit.service_type).tag === tag);
 }
 
 const visitText = (v) => `${v.service_type}, ${longDay(v.date)}${v.time ? ` at ${clockText(v.time)}` : ''}`;
@@ -367,13 +372,13 @@ const A_CODE = /\b(?:codes?|pin|password|combo|combination|keypad|lockbox)\b/;
 // around his own that need no place on the card.
 const knownWords = (fields, { customer }) => [fields.person, `${norm(fields.person)}s`, customer.city, ...norm(fields.street).split(' ').filter((word) => onlyWhere(word, customer))].join(' ');
 
-// What a text may say about a treatment is the label's matter: the check of the texting AI (sms-label-facts.js) reads it, and today's
-// path has the facts. It holds any time at all, so when we arrive and "keep the dog inside" with no time are taken out first.
+// What a text may say about a treatment is the label's matter: our own checks of customer copy and of the texting AI read it, and
+// today's path has the facts. They hold any time at all, so when we arrive and "keep the dog inside" with no time are taken out first.
 const A_WHILE = '(?:(?:about|maybe|like|another|only|just) )*(?:\\w+(?:[- ]\\w+)?|half an) (?:minutes?|mins?|hours?)';
 const NOT_THE_LABEL = new RegExp([`(?:['’](?:m|re|s)|\\b(?:am|are|is|be|running)) ${A_WHILE} (?:out|late|behind|away|early)\\b(?! of)`, `\\b(?:late|behind)(?: by)? ${A_WHILE}\\b`,
   `\\b(?:i|we)(?:['’](?:ll|m|re)| will| can| am| are)(?: be)?(?: there| over| back| at \\w+ \\w+| on (?:my|our) way)?,? (?:in|within) ${A_WHILE}\\b`,
   '\\b(?:put|keep|have|get|lock) (?:the|your) \\w+ (?:in|inside|up|away)(?= please|[.,!?]|$)'].join('|'), 'gi');
-const needsTheLabel = (message) => Boolean(reentrySafetyClaimFinding(message)) || replyClaimsUngroundedLabelTiming(message.replace(NOT_THE_LABEL, ' '), '');
+const needsTheLabel = (message) => customerCopyViolations(message.replace(NOT_THE_LABEL, ' ')).length > 0 || replyClaimsUngroundedLabelTiming(message.replace(NOT_THE_LABEL, ' '), '');
 // "When is MY next stop at Tom's": another technician's visit is no answer.
 const HIS_OWN = /\b(?:my|i)\b/;
 
