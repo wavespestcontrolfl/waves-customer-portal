@@ -11865,8 +11865,8 @@ export function StationMarkingStep({
       <div style={{ position: "relative", borderRadius: 10, overflow: "hidden", border: `1px solid ${hairline}` }}>
         <svg
           ref={svgRef}
-          tabIndex={0}
-          aria-label={`${programUi.title} editor`}
+          tabIndex={0} aria-label={`${programUi.title} editor`}
+          data-in-use={[addMode, armedMoveKey, selected].some(Boolean)}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
           style={{ display: "block", width: "100%", touchAction: "none", cursor: disabled ? "default" : dragPreview ? "grabbing" : "crosshair" }}
           onPointerDown={handlePointerDown}
