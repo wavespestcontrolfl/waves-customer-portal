@@ -16,8 +16,7 @@
 /* The tile stays white in dark mode, for the product photos, so its icon keeps the light mode's blue. */
 .slide-picture > svg { color: #065a8c; }
 .slide-words { display: grid; flex: 1; gap: 6px; min-width: 0; }
-.slide-name { font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-.slide-name:not(.text-warn-fg) { color: var(--text-primary); }
+.slide-name { font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--text-primary); overflow-wrap: anywhere; }
 .slide-link { position: relative; display: inline-block; color: var(--waves-ocean); text-decoration: none; }
 .slide-link::after { content: ''; position: absolute; inset: -12px 0; }
 .slide-action > * { width: 100%; }

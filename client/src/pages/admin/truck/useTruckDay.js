@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import useDispatchReadiness from '../../../components/schedule/useDispatchReadiness';
 import useVisiblePageRefresh from '../../../hooks/useVisiblePageRefresh';
-import { formatETDateOnly, isETToday } from '../../../lib/timezone';
+import { isETToday } from '../../../lib/timezone';
 import { adminFetch } from '../../../utils/admin-fetch';
 import { buildTruckRows } from './truckDay';
 
@@ -20,9 +20,10 @@ function useSettledChecks(visits) {
   }, [visits]);
 }
 
-/** The day's visits, their checks and the truck read, as one row per technician. The server picks the day: today, or the next one with visits. */
+/** The day's visits, their checks and the truck read, as one row per technician. The server picks the day (today, or the next one with visits) until someone picks another. */
 export default function useTruckDay() {
   const [state, setState] = useState({ date: null, services: null, checked: null, truckDay: null, error: '' });
+  const [picked, setPicked] = useState(null);
   const [rechecks, recheck] = useReducer((n) => n + 1, 0);
   const asked = useRef(0);
 
@@ -30,7 +31,7 @@ export default function useTruckDay() {
     asked.current += 1;
     const request = asked.current;
     try {
-      const truckDay = await adminFetch('/tech/truck-day');
+      const truckDay = await adminFetch(`/tech/truck-day${picked ? `?date=${picked}` : ''}`);
       const { date } = truckDay;
       const day = await adminFetch(`/admin/schedule?date=${date}`);
       if (request !== asked.current) return;
@@ -40,13 +41,14 @@ export default function useTruckDay() {
     } catch (err) {
       if (request === asked.current) setState((had) => ({ ...had, error: err.message || 'Not loaded. Try again.' }));
     }
-  }, []);
+  }, [picked]);
   useEffect(() => { void load(); }, [load]);
   useVisiblePageRefresh(load, { intervalMs: REFRESH_MS });
 
   const visits = useSettledChecks(useDispatchReadiness({ services: state.checked, date: state.date, active: Boolean(state.checked), refreshKey: rechecks }));
   const rows = useMemo(() => (state.services ? buildTruckRows({ services: state.services, visits, truckDay: state.truckDay }) : null), [state.services, state.truckDay, visits]);
-  // Said on the page only when it is not today's route.
-  const dayName = state.date && !isETToday(state.date) ? formatETDateOnly(state.date, { weekday: 'long', month: 'short', day: 'numeric' }) : null;
-  return { rows, dayName, error: state.error, reload: load, recheck };
+  // Another day's things never stand under the day just picked.
+  const day = picked || state.date;
+  const ready = !picked || state.date === picked;
+  return { rows: ready ? rows : null, day, later: Boolean(day) && !isETToday(day), pickDay: setPicked, error: state.error, reload: load, recheck };
 }

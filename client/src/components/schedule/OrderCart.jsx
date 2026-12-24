@@ -12,7 +12,6 @@ import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
 import TechCart from './TechCart';
-import SlideRow, { Slide } from './SlideRow';
 import { useStockOrders } from './StockOrders';
 import './OrderCart.css';
 
@@ -75,16 +74,10 @@ const groupOf = ({ forVisits, services }) => {
 };
 const GROUPS = ['Needed for visits', 'Running low', 'Not in a protocol'];
 
-function LowList({ title, slides, children }) {
-  if (slides) return <SlideRow title={title}>{children}</SlideRow>;
-  return <><h3 className="order-cart-title">{title}</h3><ul className="m-0 list-none p-0">{children}</ul></>;
-}
-
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
 // also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
 // product in Inventory, where "Don't restock" keeps it out of Running low.
-// `slides`: one at a time, with only how much to buy under the name (the Truck page).
-export function LowGroup({ alone, slides = false, stockOrders }) {
+export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   // The list shown is the last one worked out; ask again until the newer one the server is working on is in.
   useEffect(() => {
@@ -100,19 +93,17 @@ export function LowGroup({ alone, slides = false, stockOrders }) {
   const groups = GROUPS.map((title) => [title, waiting.filter((item) => groupOf(item) === title)]);
   return groups.filter(([, items]) => items.length).map(([title, items]) => (
     <section key={title} aria-label={title} className="order-cart-store">
-      <LowList title={title} slides={slides}>{items.map((item) => {
+      <h3 className="order-cart-title">{title}</h3>
+      <ul className="m-0 list-none p-0">{items.map((item) => {
         const state = stockOrders.stateOf(item);
-        const buy = `Buy ${item.count} \u00d7 ${item.order.orderSize.label}`;
-        const facts = { name: item.name, error: state.error, url: `/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}` };
-        const button = <Button variant="primary" loading={state.busy} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>;
-        if (slides) return <Slide key={item.productId} {...facts} picture={<ProductPhoto url={item.order.photoUrl} size={96} />} note={buy}>{button}</Slide>;
         return (
-          <ProductRow key={item.productId} {...facts} photo={<ProductPhoto url={item.order.photoUrl} size={64} />}
-            note={<>{item.note}<br />{buy}{item.services && servicesText(item.services) && <><br />{servicesText(item.services)}</>}</>}>
-            {button}
+          <ProductRow key={item.productId} photo={<ProductPhoto url={item.order.photoUrl} size={64} />} name={item.name} error={state.error}
+            url={`/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}`}
+            note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}{item.services && servicesText(item.services) && <><br />{servicesText(item.services)}</>}</>}>
+            <Button variant="primary" loading={state.busy} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
           </ProductRow>
         );
-      })}</LowList>
+      })}</ul>
     </section>
   ));
 }

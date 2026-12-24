@@ -33,7 +33,6 @@ describe('TruckPage', () => {
       '/tech/truck-day': { date: etDateString(), trucks: [truck('t1', 'Truck A'), truck('t2', 'Truck B')], gas: { t1: { percent: 22, readAt: new Date().toISOString() } }, missingGateCodes: ['1'], pickups: [{ name: 'SiteOne', website: null }] },
       '/admin/staff-chat/threads': { enabled: true, threads: [{ technicianId: 't1' }] },
       '/admin/inventory/order-cart': { readAt: 'a', lines: [] },
-      '/admin/inventory/order-cart/low': { readAt: 'a', low: [] },
       '/admin/inventory/tech-cart': { readAt: 'a', lines: [] },
     };
     adminFetch.mockImplementation(async (path) => { if (answers[path]) return answers[path]; throw new Error(`Unexpected ${path}`); });
@@ -54,7 +53,7 @@ describe('TruckPage', () => {
     expect(screen.getByText('Get gas (22% left)')).toBeTruthy();
     expect(screen.getByText('Stop at SiteOne')).toBeTruthy();
     // One at a time, gas and the store first.
-    expect(screen.getAllByRole('list')[0].getAttribute('aria-label')).toBe('On the way');
+    expect(screen.getAllByRole('list')[0].getAttribute('aria-label')).toBe('Errands');
     expect(screen.getByText('1 of 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('button', { name: /Alex, Truck B.*Ready/ })).toBeTruthy();
@@ -84,17 +83,21 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual(['/admin/inventory/tech-cart', `/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
   });
 
-  it('one truck out is open already, on the next day with visits, with what is running low above its load', async () => {
-    const date = '2099-01-02';
-    answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] } };
-    answers['/admin/inventory/order-cart/low'].low = [{ productId: 'p9', name: 'Lawn bag', note: 'Out of stock', forVisits: false, count: 1, order }];
+  it('one truck out is open already; a low product is said once, and another day has its own things', async () => {
+    const [date, other] = ['2099-01-02', '2099-01-03'];
+    answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] },
+      [`/admin/schedule?date=${other}`]: { services: [visit('2', 't1', 'Sam')] }, [`/tech/truck-day?date=${other}`]: { date: other, trucks: [], gas: {}, missingGateCodes: [] } };
     mount('admin');
-    expect(await screen.findByText('Friday, Jan 2')).toBeTruthy();
-    const load = await screen.findByText('Product A (0.6 oz)');
-    const low = await screen.findByRole('region', { name: 'Running low' });
-    expect(load.compareDocumentPosition(low) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Add Product A' })).toBeTruthy();
+    expect(screen.getAllByText('Product A (0.6 oz)')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
-    expect(screen.queryByText('On the way')).toBeNull();
+    expect(screen.queryByText('Load')).toBeNull();
+    expect(screen.queryByText('Errands')).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'Saturday, January 3, 2099' }));
+    expect(screen.queryByText('Product A (0.6 oz)')).toBeNull();
+    expect(await screen.findByText('Load')).toBeTruthy();
+    expect(screen.queryByText('Low')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add Product A' })).toBeNull();
   });
 
   it('leaves out what has no reading, and says so when nothing loads', async () => {

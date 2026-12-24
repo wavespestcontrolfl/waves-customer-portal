@@ -44,3 +44,11 @@ product to buy says only how much; the cart keeps the full lines. This replaces 
 
 Then: "it should be one at a time ... The gas and the SiteOne should be in the top. Then it should be the products order." A slide fills
 the row, with "2 of 12" beside the title. On the way leads the page, then the products to order, Missing, Bring and Load.
+
+## Same day: any day, and one Low list
+
+The page has Schedule's day strip, from today on. Everything below it is for the picked day. Titles are one word: Errands, Low,
+Missing, Bring, Load. Low is what that day's visits are low on: out, not enough for the visit, or not enough for the week's booked
+visits. The same product is never also under Load, and one already in the cart shows its count on every day. The office's list of
+everything low, needed or not, is off this page; the cart still has it. Errands show with the next route only, because gas and
+orders waiting are true now, not on a later day.

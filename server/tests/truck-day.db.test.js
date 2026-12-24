@@ -180,6 +180,16 @@ postgres('truck day', () => {
     expect(await stores()).toEqual([`SiteOne ${tag}`]);
   });
 
+  test('a later day has its own visits, without the gas and pickups of the next route; a past day is the next route', async () => {
+    const later = etDateString(addETDays(now, 3));
+    await visit(sam, { neighborhoodId: await community() });
+    const ahead = await visit(sam, { neighborhoodId: await community(), date: later });
+    bouncie.getVehicles.mockResolvedValue([{ imei: '900000000000001', fuelLevel: 20, lastUpdated: now.toISOString() }]);
+    const read = (day) => truckDay({ technicianId: sam, conn: trx, now, day });
+    expect(await read(later)).toMatchObject({ date: later, gas: {}, pickups: [], missingGateCodes: [ahead.id] });
+    expect(await read(etDateString(addETDays(now, -1)))).toMatchObject({ date: etDateString(now) });
+  });
+
   test('gas shows only a recent, real reading, and a tracker failure leaves the page working', async () => {
     const at = (over) => _test.gasOf({ fuelLevel: 50, lastUpdated: now.toISOString(), ...over }, now);
     expect(at({})).toEqual({ percent: 50, readAt: now.toISOString() });

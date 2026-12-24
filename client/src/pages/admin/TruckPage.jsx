@@ -1,15 +1,17 @@
 // admin-ui-standard: v1
-// What each truck needs for the day (owner 2026-12-23), as the Truck tab of Schedule: the way there first, then what is running low, what to bring
-// and what to load. A technician sees their own truck; the office sees every one and opens one. With one truck out there is nothing to pick, so it is open.
+// What each truck needs for a day (owner 2026-12-24), as the Truck tab of Schedule: errands, what is low, what to bring and what to load.
+// A technician sees their own truck; the office sees every one and opens one. With one truck out there is nothing to pick, so it is open.
 import { useEffect } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { useStaffChatRead } from '../../components/admin/StaffChat';
-import OrderCart, { LowGroup } from '../../components/schedule/OrderCart';
-import { StockOrdersProvider, useStockOrders } from '../../components/schedule/StockOrders';
-import { ActionFeedback, Button, Card, CardBody, UiSurface, buttonStyles } from '../../components/ui';
+import MobileDayStrip from '../../components/schedule/MobileDayStrip';
+import OrderCart from '../../components/schedule/OrderCart';
+import { StockOrdersProvider } from '../../components/schedule/StockOrders';
+import { ActionFeedback, Button, UiSurface, buttonStyles } from '../../components/ui';
 import useIsMobile from '../../hooks/useIsMobile';
 import { getAdminUser } from '../../lib/adminAuth';
-import { OnTheWay, TechnicianLow, TruckList, TruckNeeds, truckName } from './truck/TruckViews';
+import { etDateString } from '../../lib/timezone';
+import { TruckFirst, TruckList, TruckNeeds, truckName } from './truck/TruckViews';
 import useTruckDay from './truck/useTruckDay';
 
 function withParams(params, changes) {
@@ -25,23 +27,13 @@ function useMessageLink(enabled) {
   return (technicianId) => (ids.has(technicianId) ? `/admin/communications#tab=sms&staff=${encodeURIComponent(technicianId)}` : null);
 }
 
-function OfficeLow() {
-  const stockOrders = useStockOrders();
-  return <Card><CardBody><LowGroup alone slides stockOrders={stockOrders} /></CardBody></Card>;
-}
-
-// Whose truck, and the day when it is not today. `brief`: the list beside it says the day already.
-function TruckTitle({ row, dayName, brief, messageHref, onBack }) {
+function TruckTitle({ row, messageHref, onBack }) {
   const name = truckName(row);
-  const day = !brief && row.stops.length > 0 && dayName;
-  if (!name && !day) return null;
+  if (!name) return null;
   return (
     <div className="flex items-center gap-3">
       {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
-      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-        {name && <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{name}</h2>}
-        {day && <span className="text-ink-secondary">{day}</span>}
-      </div>
+      <h2 className="m-0 min-w-0 flex-1 break-words text-18 font-medium text-zinc-900">{name}</h2>
       {messageHref && <a href={messageHref} className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'no-underline' })} aria-label={`Message ${row.name}`}>Message</a>}
     </div>
   );
@@ -50,30 +42,32 @@ function TruckTitle({ row, dayName, brief, messageHref, onBack }) {
 // The truck the office is looking at: the one opened, the only one, or on a wide screen the first.
 const officeRow = (rows, openId, wide) => rows.find((row) => row.technicianId === openId) || (wide || rows.length === 1 ? rows[0] : null) || null;
 
-function OfficeTrucks({ rows, openId, onOpen, wide, dayName }) {
+function OfficeTrucks({ rows, openId, onOpen, wide, later }) {
   const messageLink = useMessageLink(true);
   const row = officeRow(rows, openId, wide);
-  const list = rows.length ? <TruckList rows={rows} selectedId={row?.technicianId} onSelect={onOpen} dayName={dayName} /> : <div className="text-ink-secondary">No trucks out today.</div>;
-  const title = row && <TruckTitle row={row} dayName={dayName} brief={wide} messageHref={messageLink(row.technicianId)} onBack={wide || rows.length === 1 ? null : () => onOpen(null)} />;
-  const way = row && <OnTheWay row={row} />;
-  const needs = row && <TruckNeeds row={row} isAdmin dayName={dayName} />;
-  if (!wide) return <div className="space-y-4">{title}{way}<OfficeLow />{needs || list}</div>;
+  const only = rows.length === 1;
+  if (!rows.length) return <div className="text-ink-secondary">No stops.</div>;
+  const list = !only && <TruckList rows={rows} selectedId={row?.technicianId} onSelect={onOpen} />;
+  if (!row) return list;
+  const title = <TruckTitle row={row} messageHref={messageLink(row.technicianId)} onBack={wide || only ? null : () => onOpen(null)} />;
+  const first = <TruckFirst row={row} isAdmin />;
+  const needs = <TruckNeeds row={row} isAdmin later={later} />;
+  if (!wide) return <div className="space-y-4">{title}{first}{needs}</div>;
   return (
     <div className="grid grid-cols-2 items-start gap-6">
-      <div className="space-y-4">{way}<OfficeLow />{list}</div>
-      <div className="space-y-4">{title}{needs}</div>
+      <div className="space-y-4">{list}{title}{first}</div>
+      <div className="space-y-4">{needs}</div>
     </div>
   );
 }
 
-function TechnicianTruck({ row, dayName }) {
-  if (!row) return <div className="text-ink-secondary">No stops today.</div>;
+function TechnicianTruck({ row, later }) {
+  if (!row) return <div className="text-ink-secondary">No stops.</div>;
   return (
     <div className="space-y-4">
-      <TruckTitle row={{ ...row, name: null }} dayName={dayName} />
-      <OnTheWay row={row} />
-      <TechnicianLow row={row} />
-      <TruckNeeds row={row} isAdmin={false} dayName={dayName} />
+      <TruckTitle row={{ ...row, name: null }} />
+      <TruckFirst row={row} />
+      <TruckNeeds row={row} later={later} />
     </div>
   );
 }
@@ -88,16 +82,17 @@ export default function TruckPage({ renderHubHeader }) {
   const isAdmin = role === 'admin';
   const wide = !useIsMobile(1024);
   const [params, setParams] = useSearchParams();
-  const { rows, dayName, error, reload, recheck } = useTruckDay();
+  const { rows, day, later, pickDay, error, reload, recheck } = useTruckDay();
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
 
   return (
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
       {renderHubHeader({})}
       <StockOrdersProvider isAdmin={isAdmin} onStale={recheck}>
+        {day && <MobileDayStrip date={day} min={etDateString()} onSelect={pickDay} />}
         <LoadState rows={rows} error={error} reload={reload} />
-        {rows && isAdmin && <OfficeTrucks rows={rows} openId={params.get('tech')} onOpen={(tech) => change({ tech })} wide={wide} dayName={dayName} />}
-        {rows && !isAdmin && <TechnicianTruck row={rows[0]} dayName={dayName} />}
+        {rows && isAdmin && <OfficeTrucks rows={rows} openId={params.get('tech')} onOpen={(tech) => change({ tech })} wide={wide} later={later} />}
+        {rows && !isAdmin && <TechnicianTruck row={rows[0]} later={later} />}
         <OrderCart />
       </StockOrdersProvider>
     </UiSurface>

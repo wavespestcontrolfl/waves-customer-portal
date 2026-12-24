@@ -25,23 +25,24 @@ export function StateTag({ state, short, long = false }) {
 const Section = ({ title, children }) => <Card><CardBody><SlideRow title={title}>{children}</SlideRow></CardBody></Card>;
 
 // The page says names, not sentences (owner 2026-12-24): an amount goes in parentheses after its name.
-const withAmount = (product) => [product.name, amountText(product) && `(${amountText(product)})`].filter(Boolean).join(' ');
+const withAmount = (product) => [product.name, amountText(product) && `(${amountText(product).replace(/ /g, '\u00a0')})`].filter(Boolean).join(' ');
 
-// What a technician's own visits are low on, with its order button. The office has the whole list instead (OrderCart's LowGroup).
-function LowTile({ item, stockOrders }) {
+// What the day's visits are low on: out, not enough for them, or not enough for the week's. Once each, and not again under Load.
+function LowSlide({ item, name, isAdmin, stockOrders }) {
   const state = stockOrders.stateOf(item);
   return (
-    <Slide picture={<ProductPicture productId={item.productId} />} name={item.name} error={state.error}
+    <Slide picture={<ProductPicture productId={item.productId} />} name={name} error={state.error}
+      url={isAdmin ? `/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}` : null}
       bar={<SegmentBar filled={segmentsLeft(item.share)} />} note={state.order?.request ? null : state.order?.onList}>
       <OrderControl item={item} state={state} stockOrders={stockOrders} />
     </Slide>
   );
 }
 
-export function TechnicianLow({ row }) {
+function Low({ row, isAdmin }) {
   const stockOrders = useStockOrders();
-  if (!row.stock.length) return null;
-  return <Section title="Running low">{row.stock.map((item) => <LowTile key={item.productId} item={item} stockOrders={stockOrders} />)}</Section>;
+  const uses = new Map(row.products.map((product) => [product.productId, product]));
+  return <Section title="Low">{row.stock.map((item) => <LowSlide key={item.productId} item={item} name={withAmount(uses.get(item.productId) || { name: item.name })} isAdmin={isAdmin} stockOrders={stockOrders} />)}</Section>;
 }
 
 const customerText = (customer) => customer?.customerPhone
@@ -56,8 +57,6 @@ function GateTile({ stop, isAdmin }) {
     </Slide>
   );
 }
-
-const noStops = (dayName) => (dayName ? `No stops ${dayName}.` : 'No stops left today.');
 
 // What stands in for a picture we do not have yet.
 const GEAR_ICONS = { flashlight: Flashlight, headlamp: Flashlight, gloves: Hand, milwaukee_batteries: BatteryCharging, backpack_sprayer: SprayCan, mist_blower: SprayCan, bg_sprayer: SprayCan, lawn_spray_gun: SprayCan };
@@ -79,36 +78,38 @@ const gearPicture = ({ key, photo }) => {
   return url ? <ProductPhoto url={url} size={96} /> : <Icon of={GEAR_ICONS[key] || Wrench} />;
 };
 // The evening before, a battery is something to charge.
-const gearName = ({ key, name }, dayName) => (dayName && CHARGED.has(key) ? `Charge the ${name}` : name);
+const gearName = ({ key, name }, later) => (later && CHARGED.has(key) ? `Charge the ${name}` : name);
 
-// First on the page (owner 2026-12-24): gas when it is low, and a store with an order waiting.
-export function OnTheWay({ row }) {
-  return row.errands.length > 0 && <Section title="On the way">{row.errands.map((errand) => <ErrandTile key={errand.key} errand={errand} />)}</Section>;
+// Gas when it is low and a store with an order waiting, then what the day is low on (owner 2026-12-24).
+export function TruckFirst({ row, isAdmin }) {
+  return (
+    <>
+      {row.errands.length > 0 && <Section title="Errands">{row.errands.map((errand) => <ErrandTile key={errand.key} errand={errand} />)}</Section>}
+      {row.stock.length > 0 && <Low row={row} isAdmin={isAdmin} />}
+    </>
+  );
 }
 
-// Under On the way and what is running low: what is missing, what to bring and what to load.
-export function TruckNeeds({ row, isAdmin, dayName }) {
-  const short = new Set(row.stock.filter((item) => item.status === 'hold').map((item) => item.productId));
+// Then what is missing, what to bring and what to load.
+export function TruckNeeds({ row, isAdmin, later }) {
+  const low = new Set(row.stock.map((item) => item.productId));
+  const load = row.products.filter((product) => !low.has(product.productId));
   return (
-    <div className="space-y-4">
-      {!row.stops.length && <div className="text-ink-secondary">{noStops(dayName)}</div>}
+    <>
+      {!row.stops.length && <div className="text-ink-secondary">No stops.</div>}
       {row.tools.length + row.gates.length > 0 && (
         <Section title="Missing">
           {row.tools.map((tool) => <Slide key={tool} picture={<Icon of={Wrench} />} name={tool} />)}
           {row.gates.map((stop) => <GateTile key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
-      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, dayName)} />)}</Section>}
-      {row.products.length > 0 && (
-        <Section title="Load">
-          {row.products.map((product) => <Slide key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} short={short.has(product.productId)} />)}
-        </Section>
-      )}
-    </div>
+      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} />)}</Section>}
+      {load.length > 0 && <Section title="Load">{load.map((product) => <Slide key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} />)}</Section>}
+    </>
   );
 }
 
-export function TruckList({ rows, selectedId, onSelect, dayName }) {
+export function TruckList({ rows, selectedId, onSelect }) {
   return (
     <Card className="overflow-hidden">
       <ul className="m-0 list-none p-0" aria-label="Trucks">
@@ -119,7 +120,7 @@ export function TruckList({ rows, selectedId, onSelect, dayName }) {
               <span className="flex items-start justify-between gap-3">
                 <span className="min-w-0">
                   <span className="block break-words font-semibold text-zinc-900">{truckName(row)}</span>
-                  {(dayName || !row.stops.length) && <span className="block text-ink-secondary">{row.stops.length ? dayName : 'No stops left'}</span>}
+                  {!row.stops.length && <span className="block text-ink-secondary">No stops</span>}
                 </span>
                 <StateTag state={row.state} short={row.short} long />
               </span>

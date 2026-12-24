@@ -122,15 +122,20 @@ const pickups = (conn) => readPickups(conn).catch((err) => {
   return [];
 });
 
-/** `technicianId`: only that technician's truck and visits. Null (the office): every truck. */
-async function truckDay({ technicianId = null, now = new Date(), conn = db } = {}) {
-  const date = await routeDate({ technicianId, now, conn });
+/**
+ * `technicianId`: only that technician's truck and visits. Null (the office): every truck. `day`: a day to look ahead at; a past one,
+ * or none, is the next route. Gas and orders to pick up are true now, so they go with the next route only.
+ */
+async function truckDay({ technicianId = null, day = null, now = new Date(), conn = db } = {}) {
+  const next = await routeDate({ technicianId, now, conn });
+  const date = day && day >= etDateString(now) ? day : next;
+  const isNext = date === next;
   const [trucks, visits] = await Promise.all([
     truckKit.trucksOverview(conn, { technicianId }),
     openVisits(conn, technicianId).where({ scheduled_date: date }),
   ]);
   const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
-  const [gas, missingGateCodes, photos, waiting] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn), gearPhotos(conn), pickups(conn)]);
+  const [gas, missingGateCodes, photos, waiting] = await Promise.all([isNext ? gasByTechnician(holders, { conn, now }) : {}, visitsMissingGateCode(visits, conn), gearPhotos(conn), isNext ? pickups(conn) : []]);
   return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: photos, pickups: waiting };
 }
 
