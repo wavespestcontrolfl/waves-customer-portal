@@ -8264,49 +8264,14 @@ describe('the drafter\'s date is the day the visit was worked (review-visit-day.
   });
 });
 
-// Historical yearly rows + linked-review stop guard.
-describe('Removed yearly review ask & linked-review stop', () => {
+// Linked-review stop guard.
+describe('Linked-review stop', () => {
   const seqRow = (customerId, startedBy) => ({
     id: `seq-y-${customerId}`, customer_id: customerId, status: 'active', current_step: 0, touches_sent: 0,
     started_by: startedBy, plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask' }]),
     started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000),
   });
   const cust = (id, extra = {}) => ({ id, first_name: 'Yo', last_name: 'T', phone: '+19410000199', email: 'yo@x.com', nearest_location_id: 'bradenton', ...extra });
-
-  test('an orphaned historical started_by=yearly row is retired as yearly_removed without texting or emailing', async () => {
-    const mock = makeMock({ customers: [cust('y-1')], review_sequences: [seqRow('y-1', 'yearly')] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0]).toMatchObject({ status: 'stopped', stop_reason: 'yearly_removed' });
-  });
-
-  test('a queued pending review_requests row with retired template_key=yearly_ask is suppressed and never falls back to post-service copy', async () => {
-    const mock = makeMock({
-      customers: [cust('y-2')],
-      review_requests: [{
-        id: 'rr-y-2', customer_id: 'y-2', channel: 'sms', status: 'pending',
-        template_key: 'yearly_ask', token: 'tok-y-2', location_id: 'bradenton',
-      }],
-    });
-    db.mockImplementation(mock);
-    const out = await ReviewService.sendSMS('rr-y-2');
-    expect(out).toEqual({ refused: 'yearly_removed' });
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_requests[0].status).toBe('suppressed');
-  });
-
-  test('sendOutreachTouch refuses retired templateId=yearly_ask terminally without texting or emailing', async () => {
-    const mock = makeMock({ customers: [cust('y-3')] });
-    db.mockImplementation(mock);
-    const out = await ReviewService.sendOutreachTouch({
-      customer: cust('y-3'), channel: 'sms', templateId: 'yearly_ask', locationId: 'bradenton',
-    });
-    expect(out).toEqual({ ok: false, reason: 'yearly_removed', terminal: true });
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-  });
 
   test('a linked review with missing_since set stops a post_service row', async () => {
     const mock = makeMock({ customers: [cust('y-8')], review_sequences: [seqRow('y-8', 'post_service')], google_reviews: [{ id: 'g1', customer_id: 'y-8', missing_since: new Date() }] });

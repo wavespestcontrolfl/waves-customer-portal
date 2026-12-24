@@ -44,11 +44,9 @@ actually need.
 | `referral_nudge` | A $25-off pitch — marketing content. |
 | Hardcoded lawn-program-overview body in `server/routes/admin-service-outlines.js` | Sent against an estimate; audience can be `lead`. |
 
-Two code paths already apply the rule conditionally and are correct as
+One code path already applies the rule conditionally and is correct as
 written: `server/services/document-contract-delivery.js` prints the line only
-when `smsPurpose` is a marketing purpose, and
-`server/services/outbound-voicemail-sms.js` sets its `optout_clause` only when
-there is no `customerId` — i.e. only for a stranger.
+when `smsPurpose` is a marketing purpose.
 
 ## Inactive rows that keep the line if they are ever reactivated
 
