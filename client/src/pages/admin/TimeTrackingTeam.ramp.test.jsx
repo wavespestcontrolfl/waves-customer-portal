@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../components/AddressAutocomplete', () => ({ default: () => null }));
 
 import { TeamTab } from './staff/TeamTab';
+import { openPerson, personButton } from './staff/rosterTestKit';
 
 const BASE_TECH = {
   id: 'tech-1',
@@ -57,17 +58,18 @@ describe('TeamTab Month-1 ramp buffer', () => {
 
   it('shows +min/stop ramp summary when > 0 and omits it at 0', async () => {
     setup({ ...BASE_TECH, ramp_extra_minutes: 20 });
-    expect(await screen.findByText('+20 min/stop ramp')).toBeInTheDocument();
+    await openPerson();
+    expect(screen.getByText('20 min per stop')).toBeInTheDocument();
 
     cleanup();
     setup({ ...BASE_TECH, ramp_extra_minutes: 0 });
-    await screen.findByText('Alex NewTech');
-    expect(screen.queryByText(/min\/stop ramp/)).not.toBeInTheDocument();
+    await openPerson('Alex NewTech');
+    expect(screen.queryByText(/min per stop/)).not.toBeInTheDocument();
   });
 
   it('loads ramp_extra_minutes, validates 0..60 bounds, and sends rampExtraMinutes on save', async () => {
     const { writes } = setup({ ...BASE_TECH, ramp_extra_minutes: 15 });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
 
     const input = screen.getByLabelText('Extra minutes per stop (ramp)');
     expect(input).toHaveValue(15);

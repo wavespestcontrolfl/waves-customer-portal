@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TeamTab } from './staff/TeamTab';
+import { openPerson, personButton } from './staff/rosterTestKit';
 
 const json = (body, ok = true, status = ok ? 200 : 409) => ({ ok, status, json: vi.fn(async () => body) });
 
@@ -63,7 +64,7 @@ describe('TeamTab Hired button (Google press)', () => {
   it('a row with no hire_action (no usable Google address): no Hired button', async () => {
     stubApi({ technicians: [PROSPECTIVE, SETTLED] });
     render(<TeamTab showToast={vi.fn()} />);
-    expect(await screen.findByText('Placeholder One')).toBeInTheDocument();
+    await openPerson('Placeholder One');
     expect(screen.queryByRole('button', { name: 'Hired' })).not.toBeInTheDocument();
   });
 
@@ -73,15 +74,16 @@ describe('TeamTab Hired button (Google press)', () => {
     // (staff-hire-packet-postgres asserts the server side).
     stubApi({ technicians: [PROSPECTIVE, SETTLED] });
     render(<TeamTab showToast={vi.fn()} />);
-    expect(await screen.findByText('Placeholder One')).toBeInTheDocument();
+    await openPerson('Placeholder One');
     expect(screen.queryByRole('button', { name: 'Hired' })).not.toBeInTheDocument();
   });
 
   it('shows Hired only on the row the server offered it on', async () => {
     stubApi();
     render(<TeamTab showToast={vi.fn()} />);
-    await screen.findByText('Placeholder One');
-    expect(screen.getAllByRole('button', { name: 'Hired' })).toHaveLength(1);
+    await openPerson('Settled Tech');
+    expect(screen.queryByRole('button', { name: 'Hired' })).not.toBeInTheDocument();
+    expect(await personButton('Hired', 'Placeholder One')).toBeInTheDocument();
   });
 
   it('opens a prefilled dialog that names the Google address, requires email and first day, then hires and refreshes', async () => {
@@ -91,7 +93,7 @@ describe('TeamTab Hired button (Google press)', () => {
       onPost: async () => json({ hired: true, emailed: null, login: 'google' }),
     });
     render(<TeamTab showToast={showToast} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
+    fireEvent.click(await personButton('Hired'));
 
     const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
     expect(dialog).toHaveTextContent('They sign in with Google as new.hire@company.test.');
@@ -145,20 +147,28 @@ describe('TeamTab Hired button (Google press)', () => {
       ],
     });
     render(<TeamTab showToast={vi.fn()} />);
-    await screen.findByText('Google Hire');
-    expect(screen.getByText('Signs in with Google')).toBeInTheDocument();
-    expect(screen.getByText('No sign-in. Link a Google address.')).toBeInTheDocument();
-    expect(screen.getByText('No sign-in. Link a company Google address.')).toBeInTheDocument();
-    expect(screen.getByText('No sign-in. Staff Google sign-in is off or not set up.')).toBeInTheDocument();
-    expect(screen.getByText('Google-only account. Turn it on from the edit form, or clear its Google sign-in first.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Hired' })).not.toBeInTheDocument();
+    await openPerson('Google Hire');
+    expect(screen.getByText('Google Hire').closest('tr')).not.toHaveTextContent('No sign-in');
+    expect(screen.queryByText(/^No sign-in\. /)).not.toBeInTheDocument();
+    for (const [name, words] of [
+      ['Unlinked Hire', 'No sign-in. Link a Google address.'],
+      ['Outside Hire', 'No sign-in. Link a company Google address.'],
+      ['Off Hire', 'No sign-in. Staff Google sign-in is off or not set up.'],
+      ['Returning Hire', 'Google-only account. Turn it on from the edit form, or clear its Google sign-in first.'],
+    ]) {
+      await openPerson(name);
+      expect(screen.getByText(words)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Hired' })).not.toBeInTheDocument();
+    }
+    // The row itself says it too, so nobody has to open it to find out.
+    expect(screen.getByText('Unlinked Hire').closest('tr')).toHaveTextContent('No sign-in');
   });
 
   it('keeps the dialog open and shows the server reason when the hire is refused', async () => {
     const showToast = vi.fn();
     stubApi({ onPost: async () => json({ error: 'Email already in use' }, false, 409) });
     render(<TeamTab showToast={showToast} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
+    fireEvent.click(await personButton('Hired'));
     const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
     fireEvent.change(within(dialog).getByLabelText(/^Email/), { target: { value: 'taken@example.test' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Hire' }));
@@ -171,7 +181,7 @@ describe('TeamTab Hired button (Google press)', () => {
   it('Cancel closes the dialog without sending anything', async () => {
     const fetchMock = stubApi();
     render(<TeamTab showToast={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
+    fireEvent.click(await personButton('Hired'));
     const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -185,7 +195,7 @@ describe('TeamTab Hired button (Google press)', () => {
     try {
       stubApi({ technicians: [{ ...LINKED, email: null }] });
       render(<TeamTab showToast={vi.fn()} />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
+      fireEvent.click(await personButton('Hired'));
       const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Hire' }));
       expect(scrolled).toContain(within(dialog).getByRole('alert'));
@@ -197,7 +207,7 @@ describe('TeamTab Hired button (Google press)', () => {
   it('the return key in a filled field hires nobody: only a tap on Hire sends', async () => {
     const fetchMock = stubApi();
     render(<TeamTab showToast={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
+    fireEvent.click(await personButton('Hired'));
     const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
     // Every required field is filled. A phone's return key submits a form from the field it is in.
     fireEvent.submit(within(dialog).getByLabelText(/^Email/));

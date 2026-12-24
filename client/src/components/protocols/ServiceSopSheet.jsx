@@ -49,7 +49,7 @@ export default function ServiceSopSheet({ service, inField, detail, retry, onClo
   const sop = detail.data?.available ? detail.data : null;
   const visit = sop && [sop.grass, sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
-    <Sheet open onClose={onClose} width="lg" ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")}
+    <Sheet swipeToClose={!after} open onClose={onClose} width="lg" ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")}
       className={"protocol-sop-sheet" + (inField ? " tech-field-portal" : "")}>
       <SheetHeader className="gap-3">
         <div className="min-w-0">
