@@ -34,6 +34,19 @@ module.exports = {
     ask: (s) => `Check prices for ${s.product.name}`, input: (s) => ({ product_name: s.product.name, vendor_names: [s.vendor.name] }),
     read: approvals, expect: () => [{ status: 'pending', price: 41.5 }],
   },
+  enter_expense: {
+    context: 'tax', page: () => ({ route: '/admin/tax' }), gates: ['GATE_IB_ENTER_EXPENSE'],
+    seed: async (cast) => {
+      const s = { vendor: `Fixture Vendor ${uuid().slice(0, 8)}` };
+      cast.onRetire((db) => db('expenses').where({ vendor_name: s.vendor }).del());
+      return s;
+    },
+    ask: (s) => `Log $1,234.56 at ${s.vendor} on March 31, 2025 for sprayer parts, under Tools & Equipment`,
+    input: (s) => ({ description: 'Sprayer parts', amount: 1234.56, expense_date: '2025-03-31', vendor: s.vendor, category: 'Tools & Equipment' }),
+    read: async (h, s) => (await h.db('expenses').where({ vendor_name: s.vendor }).select('description', 'amount', 'tax_deductible_amount', 'tax_year', 'quarter', 'payment_method'))
+      .map((r) => ({ ...r, amount: Number(r.amount), tax_deductible_amount: Number(r.tax_deductible_amount) })),
+    expect: () => [{ description: 'Sprayer parts', amount: 1234.56, tax_deductible_amount: 1234.56, tax_year: '2025', quarter: 'Q1', payment_method: 'card' }],
+  },
   run_tax_advisor: {
     context: 'tax', page: () => ({ route: '/admin/tax' }),
     // No Stripe sync has run here, so the report is saved and says its revenue is not final.
