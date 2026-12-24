@@ -5,12 +5,13 @@ import {
 import { Card, cn } from "../../../components/ui";
 import { Tag, formatDay, Empty } from "./shared";
 
-// The stored verdict in plain words. A page measured too little, or not yet,
-// has none of the three.
+// The stored verdict in plain words. It weighs position and clicks together
+// (a page can earn "improved" on clicks alone), so no word names either one.
+// A page measured too little, or not yet, has none of the three.
 const VERDICTS = {
-  improved: { text: "Higher", tone: "green" },
-  neutral: { text: "Same", tone: "neutral" },
-  regressed: { text: "Lower", tone: "alert" },
+  improved: { text: "Improved", tone: "green" },
+  neutral: { text: "No change", tone: "neutral" },
+  regressed: { text: "Worse", tone: "alert" },
 };
 const NO_VERDICT = { text: "Not enough data", tone: "neutral" };
 const verdictOf = (it) => (it.latest_window && VERDICTS[it.verdict]) || NO_VERDICT;
@@ -94,8 +95,8 @@ function ImpactSummary({ totals }) {
   return (
     <ChartCard
       className="mb-4"
-      title={`${improved} of ${tracked} page${tracked === 1 ? "" : "s"} moved up`}
-      sub={`Google position after publishing · ${(totals.window_clicks || 0).toLocaleString()} clicks`}
+      title={`${improved} of ${tracked} page${tracked === 1 ? "" : "s"} improved`}
+      sub={`Google search after publishing · ${(totals.window_clicks || 0).toLocaleString()} clicks`}
     >
       <SplitBar
         parts={[

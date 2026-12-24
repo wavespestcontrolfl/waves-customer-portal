@@ -338,12 +338,21 @@ describe('impact at a glance', () => {
     impact({ items: [page('a', 'improved')],
       totals: { tracked: 170, verdicts: { improved: 100, neutral: 9, regressed: 3, insufficient_data: 27 }, window_clicks: 1234 } });
     const { container } = await open();
-    expect(await screen.findByText('100 of 170 pages moved up')).toBeTruthy();
+    expect(await screen.findByText('100 of 170 pages improved')).toBeTruthy();
     expect(screen.getByText(/1,234 clicks/)).toBeTruthy();
     // Every page tracked is in one of the four parts: 170 - 100 - 9 - 3 = 58.
     expect([...container.querySelectorAll('li')].map((node) => node.textContent.replace(/\s+/g, ' ').trim()))
-      .toEqual(['Higher 100', 'Same 9', 'Lower 3', 'Not enough data 58']);
+      .toEqual(['Improved 100', 'No change 9', 'Worse 3', 'Not enough data 58']);
     expect(container.textContent).not.toMatch(/Articles tracked|Regressed|measured windows|Proof of ranking/);
+  });
+
+  // The stored verdict weighs position and clicks together: a page can earn
+  // "improved" on clicks while its position fell. No word may claim a position move.
+  it('names the overall verdict, never a move in Google position', async () => {
+    impact({ items: [page('a', 'improved')], totals: { tracked: 1, verdicts: { improved: 1 } } });
+    const { container } = await open();
+    expect(await screen.findByText('1 of 1 page improved')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/moved up|Higher|Lower|Google position/);
   });
 
   it('a page says its verdict in plain words: no stored code, hour, bucket or footnote', async () => {
@@ -352,8 +361,8 @@ describe('impact at a glance', () => {
     const { container } = await open();
     await screen.findByText('Example page a');
     const verdictOf = (id) => within(screen.getByText(`Example page ${id}`).closest('[data-qa="impact-page"]'))
-      .getByText(/^(Higher|Same|Lower|Not enough data)$/).textContent;
-    expect(['a', 'b', 'c', 'd', 'e'].map(verdictOf)).toEqual(['Higher', 'Not enough data', 'Not enough data', 'Lower', 'Same']);
+      .getByText(/^(Improved|No change|Worse|Not enough data)$/).textContent;
+    expect(['a', 'b', 'c', 'd', 'e'].map(verdictOf)).toEqual(['Improved', 'Not enough data', 'Not enough data', 'Worse', 'No change']);
     expect(screen.getAllByText('Live Nov 2, 2026')).toHaveLength(5);
     expect(screen.getAllByText(/Against similar pages: \+1.2 pos · \+30% clicks/)).toHaveLength(4);
     expect(container.textContent).not.toMatch(/insufficient_data|awaiting data|measuring|no query data|striking|Control-adjusted|Search Console|AM|PM/);
@@ -371,7 +380,7 @@ describe('impact at a glance', () => {
     impact({ items: [], totals: { tracked: 0, verdicts: {} } });
     const { container } = await open();
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
-    expect(container.textContent).not.toMatch(/No published|tracked yet|moved up/);
+    expect(container.textContent).not.toMatch(/No published|tracked yet|improved/);
   });
 });
 
