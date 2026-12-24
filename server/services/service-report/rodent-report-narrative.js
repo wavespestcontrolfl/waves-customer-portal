@@ -1264,7 +1264,7 @@ function setupWordingProblems(text, facts) {
 // recorded applications (codex P2 r16): the echo guard only knows the
 // visit's own products, so an unrecorded brand or active ingredient
 // ("Termidor", "fipronil") needs its own lexicon ban.
-const PRODUCT_LEXICON_RE = /\b(termidor|taurus|alpine|gentrol|talstar|temprid|advion|maxforce|vendetta|contrac|ditrac|essentria|cyzmic|onslaught|tekko|nyguard|precor|altosid|premise|termador|bora-?care|timbor|suspend\s+(?:sc|polyzone)|demand\s+cs|fipronil|bifenthrin|imidacloprid|deltamethrin|cyfluthrin|permethrin|cypermethrin|lambda-?cyhalothrin|hydramethylnon|indoxacarb|abamectin|dinotefuran|hydroprene|pyriproxyfen|novaluron|noviflumuron|hexaflumuron|chlorfenapyr|thiamethoxam)\b/i;
+const PRODUCT_LEXICON_RE = /\b(termidor|taurus|navigator\s+sc|alpine|gentrol|talstar|temprid|advion|maxforce|vendetta|contrac|ditrac|essentria|cyzmic|onslaught|tekko|nyguard|precor|altosid|premise|termador|bora-?care|timbor|suspend\s+(?:sc|polyzone)|demand\s+cs|fipronil|bifenthrin|imidacloprid|deltamethrin|cyfluthrin|permethrin|cypermethrin|lambda-?cyhalothrin|hydramethylnon|indoxacarb|abamectin|dinotefuran|hydroprene|pyriproxyfen|novaluron|noviflumuron|hexaflumuron|chlorfenapyr|thiamethoxam)\b/i;
 
 function inventedProductIdentifiers(text, facts) {
   const match = String(text).match(new RegExp(PRODUCT_LEXICON_RE.source, 'i'));
