@@ -18,7 +18,7 @@ import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, descri
 import { extractPhotoExif } from "../../lib/photo-exif";
 import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
 import LawnSideBySideSlots from "./LawnSideBySideSlots";
-import { LAWN_QUICK_SLOTS, assignMissingRequiredZones, lawnPhotoReadiness } from "./lawnPhotoRequirement";
+import { LAWN_QUICK_SLOTS, assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness } from "./lawnPhotoRequirement";
 import useAutoLawnComparison from "./useAutoLawnComparison";
 import { adminFetch } from "../../utils/admin-fetch";
 
@@ -26,6 +26,7 @@ import { adminFetch } from "../../utils/admin-fetch";
 // with Problem spot kept optional (3-photo cap).
 const QUICK_PHOTO_CAP = 3;
 const QUICK_SLOTS = LAWN_QUICK_SLOTS;
+const OPTIONAL_SLOTS = LAWN_QUICK_SLOTS.map((slot) => ({ ...slot, required: false }));
 
 function mergeConfirmedResult(base, savedAssessment, visitAssessment) {
   return {
@@ -300,6 +301,8 @@ function LawnAssessmentCompletionBlock({
   // the same step as the in-flow button, with the same disabled rules. The full
   // completion form passes neither and is unchanged.
   compact = false,
+  // A one-time lawn service: no photo slot is required (owner 2026-12-24).
+  photosOptional = false,
   onProgress,
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.
@@ -565,9 +568,10 @@ function LawnAssessmentCompletionBlock({
 
   const hasResult = !!result?.assessment?.id;
   const confirmed = !!confirmedId;
-  const { photosReady, missingPhotoLabel } = lawnPhotoReadiness(photos, { compact, hasResult });
+  const { photosReady, missingPhotoLabel } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional });
   const autoCompare = useAutoLawnComparison({
-    active: { compact, hasResult, confirmed, photosReady, confirming, disabled },
+    // It starts by itself only once Front and Close-up are both in, so one optional photo never cuts the second short.
+    active: { compact, hasResult, confirmed, photosReady: photosReady && hasRequiredLawnPhotos(photos), confirming, disabled },
     service, photos,
     postAssess: (captured) => ensureTechAssessment(captured, true),
     onResolved: (response, captured) => applyAssessmentResponse(response, captured),
@@ -582,8 +586,8 @@ function LawnAssessmentCompletionBlock({
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
   }));
   useEffect(() => {
-    onProgress?.({ photos: photos.length, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
-  }, [photos.length, hasResult, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
+    onProgress?.({ photos: photos.length + readsInFlight, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
+  }, [photos.length, readsInFlight, hasResult, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
   // The lawn sheet (compact, with the shot list) shows lawn length as one more
   // row under the photo slots; everywhere else it stays beside the photo button.
   const showQuickSlots = compact || shotList;
@@ -649,7 +653,7 @@ function LawnAssessmentCompletionBlock({
           {/* Required Front + Close-up side-by-side slots and optional Problem spot (owner 2026-12-18). */}
           {showQuickSlots && (
             <LawnSideBySideSlots
-              slots={QUICK_SLOTS} photos={photos} photoCap={photoCap}
+              slots={photosOptional ? OPTIONAL_SLOTS : QUICK_SLOTS} photos={photos} photoCap={photoCap}
               lastVisitPhotos={lastVisitPhotos} baselineFrontPhoto={baselineFrontPhoto}
               troubleAnchor={troubleAnchor} readingShots={readingShots}
               disabled={disabled} confirming={confirming}

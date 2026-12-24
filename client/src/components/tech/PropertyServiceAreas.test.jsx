@@ -149,14 +149,20 @@ describe('property area review', () => {
     await waitFor(() => expect(onMeasurements).toHaveBeenCalledWith(expect.objectContaining({ propertyId: 'property-1' })));
     expect(view.container).toBeEmptyDOMElement();
   });
-  it.each([
-    ['no lawn area', null],
-    ['a lookup estimate only', { sqft: 4200, source: 'imagery', reviewedAt: null }],
-  ])('still shows the card on a lawn completion with %s', async (_label, lawn) => {
-    adminFetch.mockResolvedValue({ ...measurements(), areas: { ...measurements().areas, lawn } });
+  it('never asks a lawn completion for the area treated: with no lawn area it offers the estimate and the review', async () => {
+    adminFetch.mockResolvedValue({ ...measurements(), areas: { ...measurements().areas, lawn: null } });
     render(<PropertyServiceAreas serviceId="visit-1" serviceLine="lawn" onVisitAreaChange={vi.fn()} />);
-    expect(await screen.findByLabelText('Area treated today (sq ft)')).toHaveValue(null);
+    expect(await screen.findByText('Not recorded')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Get area estimate' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Review areas' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Area treated today (sq ft)')).toBeNull();
+  });
+  it('shows nothing on a lawn completion once the satellite estimated the lawn', async () => {
+    adminFetch.mockResolvedValue({ ...measurements(), areas: { ...measurements().areas, lawn: { sqft: 18500, source: 'imagery', reviewedAt: null } } });
+    const onMeasurements = vi.fn();
+    render(<PropertyServiceAreas serviceId="visit-1" serviceLine="lawn" onVisitAreaChange={vi.fn()} onMeasurements={onMeasurements} />);
+    await waitFor(() => expect(onMeasurements).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true })));
+    expect(screen.queryByText('Property areas')).toBeNull();
   });
   it('keeps a typed lawn area visible on a recorded lawn so it can be cleared', async () => {
     adminFetch.mockResolvedValue({ ...measurements(), areas: { ...measurements().areas, lawn: { sqft: 5750, source: 'recorded', reviewedAt: null } } });

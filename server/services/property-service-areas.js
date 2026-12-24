@@ -345,7 +345,9 @@ async function snapshotVisitArea(input, service, req, knex = db, { treatmentEvid
   // tech set for this visit (explicitVisitArea, or a value that differs from
   // the reviewed default); it never freezes
   // the default as if it had been treated.
-  if (!treatmentEvidence && input.explicitVisitArea !== true && defaultSqft === input.treatedSqft) return null;
+  // A lawn with nothing recorded is sent at its estimate, which is a default too.
+  const isDefault = defaultSqft === input.treatedSqft || (kind === 'lawn' && defaultSqft === null);
+  if (!treatmentEvidence && input.explicitVisitArea !== true && isDefault) return null;
   return { propertyId: property.id, kind, treatedSqft: input.treatedSqft,
     propertyAreaSqft: measured?.sqft ?? null, measurementSource: measured?.source ?? null,
     reviewedAt: measured?.reviewedAt ?? null };

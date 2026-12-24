@@ -1591,7 +1591,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
     } : null;
     return {
       visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure, structured,
-      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, serviceKey: facts.serviceKey, lawnSqft: gate.profileLawnSqft }, dbh),
+      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, lawnSqft: gate.profileLawnSqft || gate.lawnSqft }, dbh),
       carrierGalPer1000: planProtocolDefaultCarrier(plan),
       mixingOrder: plan.mixingOrder || [], bermudaMixingOrder: plan.bermudaMixingOrder || [],
       mixRequired: requiredNotes(planned.filter((item) => !item.bermudaStep)),
@@ -2398,12 +2398,9 @@ function stockTiles(merged) {
 
 // The plan's stock blocks repeat what a red stock issue already names.
 const STOCK_BLOCKS = new Set(['inventory_depleted', 'inventory_insufficient_stock']);
-function planIssues({ blocks, lawnGrass, planReason, stockHeld }) {
+function planIssues({ blocks, planReason, stockHeld }) {
   const label = planReason || (blocks.some((block) => !(stockHeld && STOCK_BLOCKS.has(block.code))) ? 'Plan blocked' : null);
-  return [
-    label && { kind: 'plan', status: 'hold', label },
-    lawnGrass?.state === 'confirm' && { kind: 'grass', status: 'unknown', label: `Confirm grass type: ${lawnGrass.grassLabel}` },
-  ].filter(Boolean);
+  return label ? [{ kind: 'plan', status: 'hold', label }] : [];
 }
 
 function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = null, sprayCheck, tank, isToday, now }) {
@@ -2428,7 +2425,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
     return areaRate != null || !perGallonRate(line.product);
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
-  issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
+  issues.push(...planIssues({ blocks, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
   return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected) };
 }
 
