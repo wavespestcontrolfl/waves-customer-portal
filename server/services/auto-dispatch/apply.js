@@ -1387,7 +1387,8 @@ function buildSingleMoveSpec(service, best, fresh, config) {
   };
   options.seriesPolicy = 'single';
   options.keepStatus = true;
-  if (config.rainTermOutdoorCheck === true) options.lockSourceDate = true;
+  // The guard reads both days (a same-house partner, an hour the office shared): neither may change before the commit.
+  options.lockSourceDate = true;
   applyPlaceInRouteOptions(options, service, best, config);
   return { newWindow, options, techChanged };
 }

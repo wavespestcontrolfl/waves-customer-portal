@@ -90,8 +90,8 @@ const { lockTechDays } = require('./scheduling/tech-day-lock');
 
 // Single-move occupancy lock: acquires the destination date lock on every timed
 // move (unless REBOOKER_NULL_END_OCCUPANCY=off skips a null-end gate) and on
-// every untimed date change; when options.lockSourceDate is set (rain-term
-// same-house guard), acquires both source and destination locks in sorted order.
+// every untimed date change; when options.lockSourceDate is set (every
+// auto-dispatch move), acquires both source and destination locks in sorted order.
 async function acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr, windowStart, occupancyGateEnd) {
   if (!newDateStr) return;
   const srcDate = dateOnly(originalDate);
@@ -3316,6 +3316,7 @@ class SmartRebooker {
         suppressTechNotice: options.suppressTechNotice === true,
         report: followUpReport,
         shiftLive: automaticShiftLive(initiatedBy),
+        holdOfficeHour: isNightWriter(initiatedBy),
       });
       if (shifted > 0) {
         logger.info(`[rebooker] shifted ${shifted} call-created follow-up visit(s) with parent ${serviceId} (-> ${newDateStr})`);

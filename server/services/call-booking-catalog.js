@@ -1703,13 +1703,21 @@ async function planCallFollowUpShift({ conn, parentServiceId, fromDate, toDate }
     // write none). Booking-time evidence only: the catalog interval is
     // editable and says nothing about where this child was put.
     .whereRaw(PACKAGE_CHILD_NOT_MOVED_SQL, [PACKAGE_FOLLOWUP_SOURCE_ACTION])
-    .select('id', 'technician_id', 'window_start', 'window_end', 'estimated_duration_minutes', 'recurring_dispatch_due_date',
+    .select('id', 'customer_id', 'technician_id', 'window_start', 'window_end', 'estimated_duration_minutes', 'recurring_dispatch_due_date',
       conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"),
       conn.raw("to_char(scheduled_date + (?::date - ?::date), 'YYYY-MM-DD') as new_day", [toStr, fromStr]));
 }
 
 // Why a follow-up kept its date when its parent moved (the admin card's words; no reason = its slot is booked).
-const KEPT_DATE_WHY = { changed: 'changed meanwhile', added: 'added meanwhile', shift: "outside the technician's shift" };
+const KEPT_DATE_WHY = { changed: 'changed meanwhile', added: 'added meanwhile', shift: "outside the technician's shift", office_hour: 'the office put two visits in its hour' };
+
+// The rule of an automatic move that keeps this child on its day, or null: the office gave its hour to two customers
+// (eligibility.js sharesOfficeMadeHour, owner 2026-12-24), or the new day is outside its technician's shift.
+async function childHoldReason(trx, k, { shiftLive, holdOfficeHour }) {
+  if (holdOfficeHour && await require('./auto-dispatch/eligibility').sharesOfficeMadeHour(trx, { ...k, scheduled_date: k.day })) return 'office_hour';
+  if (shiftLive && await require('./technician-eligibility').shiftLostByDayChange(trx, k.technician_id, k, k.day, k.new_day)) return 'shift';
+  return null;
+}
 
 // The block a child occupies on its destination day, for the canonical
 // occupancy probe: stored end, else start + duration (60 default), null
@@ -1751,7 +1759,10 @@ function followUpProbeEnd(windowStart, windowEnd, estimatedDurationMinutes) {
 // hours are the same every day and only today's follow a clock-in, so that is
 // a child that leaves today or lands on it. A child the shift did not hold
 // where it was is the office's placement and moves as before.
-async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate, toDate, occupancyHeld = false, plan = null, report = null, shiftLive = false, noticeActorId = null, suppressTechNotice = false }) {
+//
+// options.holdOfficeHour (a night tool's move): a child in an hour the office gave two customers keeps its date and is
+// reported (reason 'office_hour'). Its own days are locked too, so the hour cannot change before the commit.
+async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate, toDate, occupancyHeld = false, plan = null, report = null, shiftLive = false, holdOfficeHour = false, noticeActorId = null, suppressTechNotice = false }) {
   const fromStr = callBookingDateOnly(fromDate);
   const toStr = callBookingDateOnly(toDate);
   if (!parentServiceId || !fromStr || !toStr || fromStr === toStr) return 0;
@@ -1772,7 +1783,7 @@ async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate
     const { acquireOccupancyLocks, findConflictingVisits } = require('./scheduling/occupancy');
     // Rung 1 for every destination day, before the tech-day fence (rung 3)
     // and every row lock below.
-    if (!occupancyHeld) await acquireOccupancyLocks(trx, [...new Set(kids.map((k) => k.new_day))]);
+    if (!occupancyHeld) await acquireOccupancyLocks(trx, [...new Set(kids.flatMap((k) => (holdOfficeHour ? [k.day, k.new_day] : [k.new_day])))]);
     const { lockTechDays } = require('./scheduling/tech-day-lock');
     await lockTechDays(trx, kids.flatMap((k) => [
       { techId: k.technician_id, date: k.day },
@@ -1810,8 +1821,9 @@ async function shiftCallFollowUpsForParentMove({ conn, parentServiceId, fromDate
         skipped.push({ id: planned.id, day: planned.day, newDay: planned.new_day, reason: 'changed' });
         continue;
       }
-      if (shiftLive && await require('./technician-eligibility').shiftLostByDayChange(trx, k.technician_id, k, k.day, k.new_day)) {
-        skipped.push({ id: k.id, day: k.day, newDay: k.new_day, reason: 'shift' });
+      const held = await childHoldReason(trx, k, { shiftLive, holdOfficeHour });
+      if (held) {
+        skipped.push({ id: k.id, day: k.day, newDay: k.new_day, reason: held });
         continue;
       }
       // Canonical occupancy check on the destination block (a windowless

@@ -212,7 +212,7 @@ function normalizeForRouteSim(splitBase, ordered) {
   };
 }
 const blockedIntervalHitsHour = (blockedIntervals, hour) => (blockedIntervals || []).some((b) => b && Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.startMin < (hour + 2) * 60 && b.endMin > hour * 60);
-function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [] } = {}) {
+function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [], maxPairMiles } = {}) {
   if (!blockedIntervalHitsHour(blockedIntervals, hour)) return true;
   const hourRows = splitBase.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
   if (!hourRows.length) return true;
@@ -225,16 +225,18 @@ function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [] } = {
     origin,
     departureMin: hour * 60,
     blockedIntervals,
+    maxPairMiles,
     allowEqualHourPermutations: true,
   }).fits === true);
 }
-function verifyCorrectedDaySharedHours(ordered, { blockedIntervals = [] } = {}, candidateHours) {
+// `maxPairMiles` null: every rule but the distance cap.
+function verifyCorrectedDaySharedHours(ordered, { blockedIntervals = [] } = {}, candidateHours, maxPairMiles = undefined) {
   if (!candidateHours?.size || !ordered.length) return new Set();
   if (ordered.some((s) => s && (rawRowDurationUs(s) > US_PER_DAY || Number(s.slotWidthMin) > 1440))) return new Set();
   const splitBase = splitConflictingPhysicalStops(collapsePhysicalStopsBounded(ordered));
   const { visitSplitStops } = normalizeForRouteSim(splitBase, ordered);
-  const [visitOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(collapsePhysicalStopsBounded(visitSplitStops))), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase)), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
-  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h) && hourFitsBlockedIntervals(splitBase, h, { blockedIntervals })));
+  const [visitOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(collapsePhysicalStopsBounded(visitSplitStops)), { maxPairMiles }), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase), { maxPairMiles }), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
+  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h) && hourFitsBlockedIntervals(splitBase, h, { blockedIntervals, maxPairMiles })));
 }
 const verifiedSharedHoursInMemory = (ordered, dayMeta = null, candidateHours = null) => verifyCorrectedDaySharedHours(ordered, { blockedIntervals: dayMeta?.blockedIntervals || [] }, candidateHours);
 function sideFields(r, locked, stopKey, s) { const out = { [`date_${s}`]: fmtDate(r.scheduled_date), [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null }; for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col]; return out; }
@@ -383,6 +385,11 @@ function findScheduledOverlaps(stops = [], opts = {}) {
   for (const dateStr of sortedDates) collectDateOverlaps(dateStr, byDate.get(dateStr), out, opts, { sortedDates, spillByDate, maxDate });
   return out.sort((x, y) => fmtDate(x.scheduled_date).localeCompare(fmtDate(y.scheduled_date)) || String(x.start_a || '').localeCompare(String(y.start_a || '')) || String(x.start_b || '').localeCompare(String(y.start_b || '')) || String(x.id_a || '').localeCompare(String(y.id_a || '')) || String(x.id_b || '').localeCompare(String(y.id_b || '')));
 }
+// Does the row's hour break the distance cap only, every other rule of this check kept?
+async function onlyTooFarApart(conn, row, hour) {
+  const day = await sharedWindows.loadTechDayForSharedCheck(conn, { dateStr: fmtDate(row.scheduled_date), techId: row.tech_id_a });
+  return verifyCorrectedDaySharedHours(currentOrder(day.stops), day, new Set([hour]), null).has(hour);
+}
 // A pair the office put in one hour is no fault while the day fits, even over the distance cap (owner 2026-12-24).
 async function clearFittingOfficePairs(conn, rows) {
   const out = [];
@@ -390,8 +397,9 @@ async function clearFittingOfficePairs(conn, rows) {
     const startUs = parseTimeUs(r.start_a);
     const farCandidate = r.physical_hour_ok === false && r.tech_id_a != null && String(r.tech_id_a) === String(r.tech_id_b)
       && startUs != null && startUs === parseTimeUs(r.start_b) && startUs % US_PER_HOUR === 0;
-    const pair = farCandidate ? await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date)).catch(() => null) : null;
-    out.push(pair?.fits ? { ...r, physical_hour_ok: true } : r);
+    const fits = farCandidate && await onlyTooFarApart(conn, r, startUs / US_PER_HOUR)
+      .then(async (far) => far && (await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date))).fits).catch(() => false);
+    out.push(fits ? { ...r, physical_hour_ok: true } : r);
   }
   return out;
 }

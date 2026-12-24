@@ -188,6 +188,23 @@ describe('a far pair in one hour', () => {
     expect(await farPairVerdict(fakeDb({ visits: homes, log: night }), homes[0], DAY)).toEqual({ office: false, fits: false });
   });
 
+  test('the nightly email drops an office pair for its distance only, never an hour that holds a third property', async () => {
+    const { findScheduledOverlaps, verifyDbSharedOverlapCandidates } = require('../services/auto-dispatch/nightly-audit-overlaps');
+    const faults = async (stops) => {
+      jest.spyOn(shared, 'loadTechDayForSharedCheck').mockResolvedValue({ stops, blockedIntervals: [] });
+      jest.spyOn(shared, 'verifyTechDaySharedHours').mockResolvedValue({ fits: true });
+      const db = fakeDb({ visits: stops, log: [move('a', 9, 'admin')] });
+      const rows = await verifyDbSharedOverlapCandidates(db, findScheduledOverlaps(stops, { deferRouteCheck: true }));
+      return rows.filter((r) => r.physical_hour_ok === false).length;
+    };
+    const place = (line1) => ({ service_address_line1: line1, service_address_city: 'Bradenton', service_address_zip: '34205' });
+    const pair = [visit('a', 9, place('1 Test Ln')), visit('b', 9, { ...FAR, ...place('2 Test Ln') })];
+    expect(await faults(pair)).toBe(0);
+    // One customer's two properties with one fallback address are two stops, so the hour holds three.
+    const homes = ['p1', 'p2'].map((property_id, i) => visit(i ? 'a2' : 'a', 9, { customer_id: 'one', property_id, ...place('1 Test Ln') }));
+    expect(await faults([...homes, pair[1]])).toBeGreaterThan(0);
+  });
+
   test('the night tools made is a conflict they may clear', async () => {
     const conflict = await conflictOf({ log: [move('a', 9, 'auto_dispatch'), move('b', 9, 'day_replan')], fits: true });
     expect(conflict).toMatchObject({ kind: 'overlap', with: ['b'] });
