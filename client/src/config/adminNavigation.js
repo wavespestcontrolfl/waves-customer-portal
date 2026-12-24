@@ -71,15 +71,13 @@ export const ADMIN_NAV_ITEMS = {
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // Only a technician's menu lists it, for the time clock: Schedule holds the rest (owner 2026-12-23).
+  // No menu lists it: Schedule holds the time clock too (owner 2026-12-24). The page stays for arrival alerts, visit
+  // links, alert settings and opening with no signal.
   today: {
     id: "today",
     path: "/admin/today",
     label: "Today",
-    // The menus name what is still only there.
-    workspaceLabel: "Time clock",
-    moreLabel: "Time clock and truck check",
-    technicianMenu: true,
+    hiddenFromMenu: true,
     icon: CalendarCheck,
     keywords: ["route", "field", "visits", "my day"],
   },
@@ -422,14 +420,13 @@ function materializeItem(itemId, surface) {
     label:
       surface === "mobileTab" && item.mobileTabLabel
         ? item.mobileTabLabel
-        : (surface === "more" && item.moreLabel) || item.label,
+        : item.label,
     icon:
       surface === "mobileTab" && item.mobileTabIcon
         ? item.mobileTabIcon
         : item.icon,
     adminOnly: Boolean(item.adminOnly),
     technicianTab: Boolean(item.technicianTab),
-    technicianMenu: Boolean(item.technicianMenu),
     flag: item.flag || null,
     anyFlag: item.anyFlag || null,
     keywords: item.keywords || [],
@@ -468,7 +465,6 @@ export const ADMIN_WORKSPACE_DESTINATIONS = Object.values(ADMIN_NAV_ITEMS)
   .filter(({ id, hiddenFromMenu }) => id !== "more" && !hiddenFromMenu)
   .map((item) => ({
     ...item,
-    label: item.workspaceLabel || item.label,
     path: item.workspacePath || item.path,
   }));
 
@@ -480,7 +476,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard", "today"],
+    itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard"],
     section: "Daily",
   },
   {
@@ -519,7 +515,7 @@ const WORKSPACE_GROUPS = [
 // are System links. Group ids are saved on each device, so they stay as they are.
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
-  { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
+  { id: "fieldOps", label: "Field", icon: Wrench, itemIds: [...FIELD_OPS_ITEM_IDS] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
   { id: "team", label: "Company", icon: Users, itemIds: ["staff", "contracts"] },
 ];
@@ -549,8 +545,7 @@ export function isAdminNavItemEnabled(item, flags = {}) {
 }
 
 function isItemVisibleForRole(item, role, flags = {}) {
-  return Boolean(item) && (!item.adminOnly || role === "admin")
-    && (!item.technicianMenu || role === "technician") && isAdminNavItemEnabled(item, flags);
+  return Boolean(item) && (!item.adminOnly || role === "admin") && isAdminNavItemEnabled(item, flags);
 }
 
 export function getAdminWorkspaceGroups(role, flags = {}) {

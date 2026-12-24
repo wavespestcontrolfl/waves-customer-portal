@@ -770,10 +770,18 @@ function useScheduleCustomer(isAdminRole) {
   };
 }
 
+// The time clock above the route follows a stop as it is started or finished here.
+function useReportToday(data, onToday) {
+  useEffect(() => {
+    if (data?.date === etDateString() && Array.isArray(data.services)) onToday?.(data.services);
+  }, [data, onToday]);
+}
+
 export default function DispatchPageV2({
   activeTab: requestedTab = "board",
   calendarRef,
   setOpenCreateHandler,
+  onToday,
 } = {}) {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1178,6 +1186,8 @@ export default function DispatchPageV2({
   useLayoutEffect(() => {
     fetchSchedule(date);
   }, [date, fetchSchedule]);
+
+  useReportToday(data, onToday);
 
   const refreshScheduleSilently = useCallback(() => {
     void fetchSchedule(displayedDateRef.current, { silent: true });

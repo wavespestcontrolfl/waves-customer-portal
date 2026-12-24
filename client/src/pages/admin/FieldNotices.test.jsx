@@ -88,11 +88,36 @@ it("lists the technician's open visits from earlier days, each with a way to fin
   expect(await screen.findByText("/admin/dispatch?tab=schedule&date=2026-12-20&completeService=visit-7&completeSheet=1")).toBeInTheDocument();
 });
 
-it("takes no space when nothing waits", async () => {
+it("shows only the time clock when nothing waits", async () => {
   const { container } = show();
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   await new Promise((r) => setTimeout(r, 50));
-  expect(container.querySelector(".tf-landing-notices")).toBeEmptyDOMElement();
+  const line = container.querySelector(".tf-landing-notices");
+  expect(line.children).toHaveLength(1);
+  expect(line.firstElementChild).toBe(screen.getByRole("region", { name: "Time clock" }));
+});
+
+it("follows the technician's own stops with the clock, not a teammate's", async () => {
+  answers["/timetracking/status"] = { clockedIn: false, truckTracksMe: true, todaySummary: { shiftMinutes: 0 } };
+  const onSite = (technicianId) => [{ id: "visit-1", status: "on_site", technicianId }];
+  const { unmount } = show({ today: onSite("tech-2") });
+  await screen.findByText("Off the clock");
+  expect(screen.queryByRole("button", { name: "Start shift" })).toBeNull();
+  unmount();
+  show({ today: onSite("tech-1") });
+  expect(await screen.findByRole("button", { name: "Start shift" })).toBeInTheDocument();
+});
+
+it("hands today's visits up from its own read, and says so when that read fails", async () => {
+  const onToday = vi.fn();
+  answers["/admin/schedule?date="] = { services: [{ id: "visit-1" }], unfinishedPriorVisits: [] };
+  const { unmount } = show({ onToday });
+  await waitFor(() => expect(onToday).toHaveBeenCalledWith([{ id: "visit-1" }]));
+  unmount();
+  onToday.mockClear();
+  fetch.mockImplementation(async () => { throw new TypeError("offline"); });
+  show({ onToday });
+  await waitFor(() => expect(onToday).toHaveBeenCalledWith(null));
 });
 
 // A storm warning is never folded away, so this one needs no tap to reach it.
