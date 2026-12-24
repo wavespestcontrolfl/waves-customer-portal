@@ -282,9 +282,11 @@ export function pestGallonsPatches(rows, tank, change) {
     const perGallon = Number(typedRate ? row.rateInput : row.mixRate) || PER_GALLON[spec.key];
     const gallons = gallonsOf({ ...row, ...change }) || row.plannedGallons;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+    // Too little for a spoon (the surfactant in ¼ gal): the exact amount, never a 0 that would hold Complete.
+    const flOz = amountFor(perGallon, gallons) || Math.round(perGallon * gallons * 1000) / 1000;
     patches[row.productId] = {
       ...change,
-      totalAmount: formatMixAmountForUnit(amountFor(perGallon, gallons), amountUnit),
+      totalAmount: formatMixAmountForUnit(flOz, amountUnit),
       amountUnit,
       amountPicked,
       ...(!typedRate && spec.key !== 'surfactant' && { rateInput: String(perGallon), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),

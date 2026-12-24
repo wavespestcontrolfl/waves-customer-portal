@@ -128,6 +128,10 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
     expect(pestGallonsPatches(rows, 'crosscheck', { sprayedGallons: '', gallonsOther: true }).c1.totalAmount).toBe('1.25');
     const stronger = rows.map((row) => (row.productId === 't1' ? { ...row, rateInput: '0.8', rateUnitOverride: 'fl_oz/gal', rateAutoSized: false } : row));
     expect(pestGallonsPatches(stronger, 'taurus', { sprayedGallons: 1 }).t1).toEqual({ sprayedGallons: 1, totalAmount: '0.792', amountUnit: 'fl_oz', amountPicked: true });
+    for (const amountUnit of ['fl_oz', 'tsp']) {
+      const small = rows.map((row) => ({ ...row, amountUnit }));
+      expect(Number(pestGallonsPatches(small, 'crosscheck', { sprayedGallons: 0.25 }).s1.totalAmount)).toBeCloseTo(amountUnit === 'tsp' ? 0.096 : 0.016, 2);
+    }
     // A rate typed in bare oz is no strength per gallon: the known one stands, with its unit.
     const bare = stronger.map((row) => ({ ...row, rateUnitOverride: null }));
     expect(pestGallonsPatches(bare, 'taurus', { sprayedGallons: 2 }).t1).toMatchObject({ totalAmount: '0.792', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
