@@ -82,10 +82,10 @@ describe("Referrals page: failed reads are not empty lists", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Queue" }, { timeout: 15000 }));
     expect(await screen.findByText(/Could not load the referral queue/)).toBeInTheDocument();
-    expect(screen.queryByText("No pending referrals")).toBeNull();
+    expect(screen.queryByText("Referral queue (0)")).toBeNull();
     failing.delete("queue");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("No pending referrals")).toBeInTheDocument();
+    expect(await screen.findByText("Referral queue (0)")).toBeInTheDocument();
   }, 30000);
 
   it("a failed inbound read shows an error, not a hidden inbound section", async () => {
