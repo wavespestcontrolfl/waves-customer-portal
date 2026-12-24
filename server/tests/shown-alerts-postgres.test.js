@@ -117,7 +117,7 @@ describeDb('handled alerts leave the iPhone screen', () => {
     };
     const reply = (c, over = {}) => db('sms_log').insert({ direction: 'outbound', from_phone: '+19412975749', to_phone: c.phone, customer_id: c.customer, message_body: 'QA',
       message_type: 'manual', status: 'delivered', twilio_sid: `SM${randomUUID().replace(/-/g, '')}`, metadata: JSON.stringify({ human_authored: true }), created_at: minutesAgo(5), ...over });
-    const [texted, called, automatic, earlier, other, held] = [await card(), await card(), await card(), await card(), await card(), await card()];
+    const [texted, called, automatic, earlier, other, held, outreach] = [await card(), await card(), await card(), await card(), await card(), await card(), await card()];
     customers.push(randomUUID());
     await db('customers').insert({ id: customers.at(-1), first_name: 'Pat', last_name: 'Placeholder', phone: other.phone });
     try {
@@ -129,10 +129,14 @@ describeDb('handled alerts leave the iPhone screen', () => {
         twilio_call_sid: `CA${randomUUID().replace(/-/g, '')}`, created_at: minutesAgo(40), duration_seconds: 900,
         metadata: JSON.stringify({ conference_path: { hold: { open: false, voicemail_at: minutesAgo(35).toISOString(), voicemail_reason: 'timeout' } } }) });
       await reply(automatic, { message_type: 'review_request', metadata: '{}' });
+      // The office approved a message of its own, with no inbound text behind it.
+      await reply(outreach, { message_type: 'ai_approved' });
+      await db('message_drafts').insert({ customer_id: outreach.customer, status: 'pending', intent: 'click_followup', sent_at: minutesAgo(5) });
       await reply(earlier, { created_at: minutesAgo(45) });
       await reply(other, { customer_id: customers.at(-1) });
-      expect((await handledAlerts(tech, [texted, called, automatic, earlier, other, held].map((c) => c.key))).sort()).toEqual([texted.key, called.key].sort());
+      expect((await handledAlerts(tech, [texted, called, automatic, earlier, other, held, outreach].map((c) => c.key))).sort()).toEqual([texted.key, called.key].sort());
     } finally {
+      await db('message_drafts').whereIn('customer_id', customers).del();
       await db('sms_log').whereIn('to_phone', phones).del();
       await db('call_log').whereIn('from_phone', phones).del();
     }

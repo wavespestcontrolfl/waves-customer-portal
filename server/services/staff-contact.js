@@ -104,6 +104,11 @@ const connectedCallSelects = (conn, table = 'call_log') => [
 // with IS NOT TRUE. No bare question mark in any of them: a knex raw would
 // read it as a binding.
 const operatorReplySql = (table = 'sms_log') => `(${operatorSentSql(table)} OR ${table}.message_type IN (${STAFF_APPROVED_SMS_TYPES.map((t) => `'${t}'`).join(', ')}))`;
+// Not a send of a proactive draft (one with no inbound text behind it): outreach, never an answer.
+const withoutProactiveDraftSql = (table = 'sms_log') => `NOT EXISTS (SELECT 1 FROM message_drafts AS mdx WHERE mdx.sms_log_id IS NULL
+  AND (mdx.customer_id = ${table}.customer_id OR (mdx.customer_id IS NULL AND ${table}.customer_id IS NULL
+    AND RIGHT(regexp_replace(COALESCE(mdx.flags->>'phone', mdx.flags->>'toPhone', ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(${table}.to_phone, ''), '[^0-9]', '', 'g'), 10)))
+  AND mdx.sent_at BETWEEN ${table}.created_at - interval '2 minutes' AND ${table}.created_at + interval '2 minutes')`;
 const smsDeliveredSql = (table = 'sms_log') => `(${table}.status = 'delivered' OR (${table}.status = 'sent' AND COALESCE(${table}.metadata->>'providerAccepted', '') = 'true'
   AND (${table}.from_phone = 'push' OR COALESCE(${table}.metadata->>'channel', '') = 'push')))`;
 const personCallBackSql = (table = 'call_log') => `(${table}.source IN (${STAFF_CALL_SOURCES.map((s) => `'${s}'`).join(', ')})
@@ -123,5 +128,5 @@ module.exports = {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, SHORT_HUMAN_RECORDING_MIN_SECONDS,
   operatorReply, personCallBack, connectedOutboundCall, smsDelivered,
   operatorSentSql, smsContactSelects, callContactSelects, connectedCallSelects,
-  operatorReplySql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql,
+  operatorReplySql, withoutProactiveDraftSql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql,
 };

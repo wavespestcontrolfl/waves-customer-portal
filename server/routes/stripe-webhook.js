@@ -8650,6 +8650,8 @@ async function handleDisputeCreated(dispute) {
 
 // How a dispute ended, with nothing left to do: kept in the Feed, never rings (owner 2026-12-24).
 const DISPUTE_OUTCOME_META = Object.freeze({ feed: 'activity', quiet: true });
+// A partial dispute whose money came back is settled too; a lost one still needs a person, so it rings.
+const PARTIAL_DISPUTE_META = Object.freeze({ won: DISPUTE_OUTCOME_META, warning_closed: DISPUTE_OUTCOME_META });
 
 /**
  * charge.dispute.closed — Dispute resolved (won, lost, or warning closed).
@@ -8789,7 +8791,7 @@ async function handleDisputeClosed(dispute) {
             'dispute',
             `PARTIAL combined dispute ${status}: $${amount}`,
             `Partial dispute ${dispute.id} on combined charge ${chargeId} closed as ${status}. ${status === 'lost' ? 'Shares were never auto-attributed — reconcile manually in /admin/revenue.' : 'The disputed amount was restored; its reconciliation case was auto-resolved.'}`,
-            { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue' },
+            { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue', metadata: PARTIAL_DISPUTE_META[status] },
           );
         } catch { /* non-critical */ }
         return;
@@ -9265,7 +9267,7 @@ async function handleDisputeClosed(dispute) {
               'dispute',
               `PARTIAL combined dispute ${status} (pre-settlement): $${amount}`,
               `Partial dispute ${dispute.id} on unsettled combined PI ${dispute.payment_intent} closed as ${status}. ${status === 'lost' ? 'Reconcile manually in /admin/revenue.' : 'The disputed amount was restored; its reconciliation case was auto-resolved.'}`,
-              { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue' },
+              { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue', metadata: PARTIAL_DISPUTE_META[status] },
             );
           } catch { /* non-critical */ }
           return;

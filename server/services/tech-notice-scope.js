@@ -55,7 +55,7 @@ const LEFT_STOP_WAITING_SQL = "(tech_notifications.type = 'truck_left_stop' AND 
 // A text on the technician's own line goes by itself once a person answered that number after it, from the technician's
 // line or the office: a text on its way, a call that reached them, or their call a person took (owner 2026-12-24).
 // People can share a phone, so a reply to another customer on the number is not an answer.
-const { operatorReplySql, personCallBackSql } = require('./staff-contact');
+const { operatorReplySql, withoutProactiveDraftSql, personCallBackSql } = require('./staff-contact');
 const { HOLD_VOICEMAIL_AT_SQL } = require('./admin-alert-contact-witnesses');
 const { callEndedAtSql } = require('./sms-pending-conversations');
 const { phoneIdentitySql } = require('./sms-response-policy');
@@ -66,7 +66,7 @@ const callAfterText = (endedAt) => `cl.status = 'completed' AND cl.created_at > 
 const personLeftAt = `COALESCE(${HOLD_VOICEMAIL_AT_SQL}, ${callEndedAtSql('cl')})`;
 const TEXT_ANSWERED_SQL = "(tech_notifications.type = 'tech_line_sms' AND ("
   + "EXISTS (SELECT 1 FROM sms_log os WHERE os.direction = 'outbound' AND os.status IN ('sent', 'delivered')"
-  + ` AND os.created_at > tech_notifications.created_at AND ${operatorReplySql('os')} AND ${sameSender('os', 'to_phone')})`
+  + ` AND os.created_at > tech_notifications.created_at AND ${operatorReplySql('os')} AND ${withoutProactiveDraftSql('os')} AND ${sameSender('os', 'to_phone')})`
   + ` OR EXISTS (SELECT 1 FROM call_log cl WHERE cl.direction = 'outbound' AND ${callAfterText(callEndedAtSql('cl'))} AND ${personCallBackSql('cl')} AND ${sameSender('cl', 'to_phone')})`
   + ` OR EXISTS (SELECT 1 FROM call_log cl WHERE cl.direction = 'inbound' AND cl.answered_by = 'human' AND ${callAfterText(personLeftAt)} AND ${sameSender('cl', 'from_phone')})))`;
 
