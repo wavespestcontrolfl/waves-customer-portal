@@ -33,7 +33,7 @@ function OfficeDetail({ ask, busy, onDecline }) {
       <StaffChatPhotos photos={ask.photos} />
       {ask.onFile && <div>Similar in {HOME[ask.kind]}: {ask.onFile.name}.{ask.onFile.hidden && " Technicians cannot see it."}</div>}
       {ask.status === "open" && (
-        <div><Button variant="secondary" disabled={busy} onClick={onDecline}>Not buying</Button></div>
+        <div><Button variant="ghost" disabled={busy} onClick={onDecline}>Not buying</Button></div>
       )}
     </div>
   );

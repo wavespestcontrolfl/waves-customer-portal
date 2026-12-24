@@ -189,7 +189,7 @@ function AskForm({ typed, onCancel, onSent }) {
 
 // Always there; the next step when a search finds nothing.
 function NotListedButton({ noHits, onClick }) {
-  return <Button variant={noHits ? "primary" : "secondary"} className="mt-3 w-full" onClick={onClick}>Not listed? Ask for it</Button>;
+  return <Button variant={noHits ? "primary" : "ghost"} className="mt-3 w-full" onClick={onClick}>Not listed? Ask for it</Button>;
 }
 
 export function OrderAddCard({ usual, canAuthor, refreshKey, onAdded, showToast }) {
