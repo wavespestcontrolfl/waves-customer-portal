@@ -117,14 +117,23 @@ async function savePlan(conn, { visitId, entries, seen }) {
 
 /** The sheet's planned stations: every entry new, and the sheet saw no station on record. */
 const isPlanCompletion = ({ visitOutcome, entries, stationRosterSeen }) => visitOutcome === 'completed' && Array.isArray(stationRosterSeen) && !stationRosterSeen.length
-  && entries.length > 0 && entries.every((entry) => entry?.id == null && entry?.shape != null && entry.retire !== true);
+  && entries.length > 0 && entries.every((entry) => entry?.id == null && entry?.shape != null && entry.status === 'ok' && entry.retire !== true);
 
 /** The visit's activity score. An install's zero is the form's default, not a reading: it is not kept, so it never enters the home's trend. */
 const scoreToKeep = (score, completion) => (score === 0 && isPlanCompletion({ ...completion, entries: completion.entries || [] }) ? null : score);
 
-/** The visit's frozen report copy, in an install's words when its planned stations went in: the technician's reviewed report, unless that one covers the pest visit too (`finishedWith`). */
-const installCopy = (snapshot, completion, reviewed) => (snapshot?.todaysResult && isPlanCompletion({ ...completion, entries: completion.entries || [] })
-  ? require('./service-report/activity-indicators').asStationInstall(snapshot, completion.body?.finishedWith ? null : reviewed) : snapshot);
+/**
+ * The visit's frozen report copy (activity-indicators.js buildTypedReportSnapshot `facts`). When its planned stations went in it
+ * is in an install's words, with the number that went in, and the reviewed report is the customer's only where it fits them
+ * (never one that covers the pest visit too, `finishedWith`).
+ */
+function reportSnapshot(facts, completion) {
+  const { buildTypedReportSnapshot, asStationInstall } = require('./service-report/activity-indicators');
+  const entries = completion.entries || [];
+  if (!isPlanCompletion({ ...completion, entries })) return buildTypedReportSnapshot(facts);
+  const built = buildTypedReportSnapshot({ ...facts, values: { ...facts.values, stations_checked: String(entries.length) }, technicianReportBody: null });
+  return asStationInstall(built, completion.body?.finishedWith ? null : facts.technicianReportBody);
+}
 
 /** Whether the completion's best-effort sync after the commit still has these to write. An install's planned stations went in with the visit's own transaction: a second write could bring back one moved since. */
 const syncsAfterCommit = (completion) => Array.isArray(completion.entries) && completion.entries.length > 0 && !isPlanCompletion(completion);
@@ -143,7 +152,4 @@ async function plannedCount(conn, { visitId, program }) {
   return plan?.spots?.length || 0;
 }
 
-/** Whether the visit put its stations in from its plan: the report's map then says installed, not inspected. */
-const installedOn = async (conn, visitId) => !!visitId && !!(await conn(TABLE).where({ scheduled_service_id: visitId, status: 'recorded' }).first('id').catch(() => null));
-
-module.exports = { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, installCopy, scoreToKeep, syncsAfterCommit, installedOn, withStationPhotos, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+module.exports = { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, reportSnapshot, scoreToKeep, syncsAfterCommit, withStationPhotos, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };

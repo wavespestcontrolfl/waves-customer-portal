@@ -1886,10 +1886,6 @@ function baitStationSentence(projectType, values = {}) {
 
 // The visit that put its planned stations in (station-plan.js) checked none: the built snapshot's own copy says installed.
 const IN_PLACE = { termite_bait_station: 'Your termite bait stations are in place.', rodent_bait_station: 'Your rodent bait stations are in place.' };
-const NOTHING_FOUND_YET = {
-  'No termite activity was observed in the accessible bait stations today.': IN_PLACE.termite_bait_station,
-  'No bait consumption or visible rodent evidence was observed today.': IN_PLACE.rodent_bait_station,
-};
 // Defaults of the station form: a station minutes old has no activity to report. A real finding stays.
 const NOTHING = ['0', 'None', 'None observed', 'None — bait intact'];
 const CHECK_FIELDS = ['stations_inaccessible', 'stations_with_activity', 'termite_activity', 'bait_consumption'];
@@ -1916,7 +1912,7 @@ function asStationInstall(snapshot, reviewed = null) {
     findings: snapshot.findings.filter((item) => !CHECK_FIELDS.includes(item.fieldKey) || !NOTHING.includes(String(item.value))).map((item) => (item.fieldKey === 'stations_checked' ? { ...item, customerLabel: 'Stations installed' } : item)),
     todaysResult: {
       ...snapshot.todaysResult,
-      headline: snapshot.activity ? NOTHING_FOUND_YET[headline] || headline : IN_PLACE[snapshot.type],
+      headline: snapshot.activity ? headline : IN_PLACE[snapshot.type],
       body: String(body || '').replace(/^We (?:inspected|checked(?: and serviced)?) (?=\d+ (?:termite|exterior rodent) bait station)/, 'We installed '),
       ...(own ? { body: reviewed, bodySource: 'technician_report' } : {}),
     },

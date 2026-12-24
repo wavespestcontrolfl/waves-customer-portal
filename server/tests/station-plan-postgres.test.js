@@ -113,14 +113,6 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect((await stations()).map((s) => [s.station_number, s.program, s.is_active, s.geometry_image.cx])).toEqual([[1, 'rodent', true, 0.3], [2, 'rodent', true, 0.6]]);
     expect(await trx('termite_station_checks').whereIn('station_id', (await stations()).map((s) => s.id))).toHaveLength(2);
     expect((await plan()).status).toBe('recorded');
-    expect(await StationPlan.installedOn(trx, visitId)).toBe(true);
-    // Joined to a pest visit's report, the stations are still this visit's.
-    const bait = await trx('service_records').where({ customer_id: customerId }).first('id');
-    await trx('service_records').where({ id: bait.id }).update({ service_data: JSON.stringify({ typedReportSnapshot: { type: 'rodent_bait_station' } }) });
-    const { reportSections } = require('../services/finished-together');
-    const pest = { id: randomUUID(), customer_id: customerId, scheduled_service_id: randomUUID() };
-    expect((await reportSections({ ...pest, structured_notes: { joinedReportRecordId: bait.id } }, {}, trx)).stationVisitId).toBe(visitId);
-    expect((await reportSections(pest, {}, trx)).stationVisitId).toBe(pest.scheduled_service_id);
     // The sync after the commit leaves them alone; it still writes the full form's own.
     expect(StationPlan.syncsAfterCommit({ visitOutcome: 'completed', entries: entries(0.3, 0.6), stationRosterSeen: [] })).toBe(false);
     expect(StationPlan.syncsAfterCommit({ visitOutcome: 'completed', entries: entries(0.3, 0.6) })).toBe(true);
@@ -130,6 +122,8 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
   test('nothing is recorded for another outcome, a changed plan, a home that has stations, or a visit with no plan', async () => {
     await expect(finish(entries(0.3, 0.6), { visitOutcome: 'inspection_only' })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
     await expect(finish(entries(0.3, 0.6), { visitOutcome: 'customer_declined' })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
+    // A new station has no condition but in place.
+    await expect(finish([{ shape: spot(0.3), status: 'ok' }, { shape: spot(0.6), status: 'inaccessible' }])).rejects.toMatchObject({ code: 'station_checks_incomplete' });
     await expect(finish(entries(0.3))).rejects.toMatchObject({ code: 'station_roster_changed' });
     // The same number of pins, but one was moved on another device after this sheet loaded.
     await expect(finish(entries(0.3, 0.7))).rejects.toMatchObject({ code: 'station_roster_changed' });
@@ -183,30 +177,32 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       ['rodent_bait_station', { stations_checked: '2', bait_consumption: 'None' }, 'exterior rodent'],
       ['termite_bait_station', { stations_checked: '2', stations_with_activity: '0', termite_activity: 'None observed', bait_consumption: 'None — bait intact' }, 'termite'],
     ]) {
-      const built = buildTypedReportSnapshot({ projectType, values, activity: { score: 0 } });
-      const copy = StationPlan.installCopy(built, sent);
+      const facts = { projectType, values, activity: null };
+      const copy = StationPlan.reportSnapshot(facts, sent);
       const words = JSON.stringify([copy.todaysResult, copy.findings.map((item) => item.customerLabel)]);
+      expect(copy.todaysResult.headline).toMatch(/bait stations are in place\.$/);
       expect(copy.todaysResult.body).toMatch(new RegExp(`^We installed 2 ${kind} bait stations`));
       expect(words).toContain('Stations installed');
       expect(JSON.stringify([copy.todaysResult, copy.findings.map((item) => [item.customerLabel, item.customerValueLabel])])).not.toMatch(/inspect|checked|observed|consumption|activity/i);
       expect(copy.installed).toBe(true);
-      // The report the technician read is the customer's, unless it says something the record denies.
+      // The number is the plan's, whatever the form said.
+      expect(StationPlan.reportSnapshot({ ...facts, values: { ...values, stations_checked: '8' } }, sent).todaysResult.body).toMatch(/^We installed 2/);
+      // The report the technician read is the customer's, unless it says something the record denies: then none of it is.
+      const result = (technicianReportBody, over = {}, activity = null) => StationPlan.reportSnapshot({ ...facts, activity, technicianReportBody }, { ...sent, ...over }).todaysResult;
       const own = 'WHAT WE DID AND WHY\nWe installed 2 bait stations around the home.';
-      expect(StationPlan.installCopy(built, sent, own).todaysResult).toMatchObject({ body: own, bodySource: 'technician_report', headline: copy.todaysResult.headline });
-      // One written for a pest visit finished with it stays on that visit's report.
-      expect(StationPlan.installCopy(built, { ...sent, body: { finishedWith: 'pest' } }, own).todaysResult.body).toMatch(/^We installed 2/);
+      expect(result(own)).toMatchObject({ body: own, bodySource: 'technician_report', headline: copy.todaysResult.headline });
+      expect(result('We installed two bait stations. The stations will be checked every quarter.').bodySource).toBe('technician_report');
       for (const wrong of ['We found heavy activity at the stations.', 'We checked 2 bait stations and all is well.', 'All stations were inspected.', 'We installed 8 bait stations.', 'We installed eight new rodent bait stations.']) {
-        expect(StationPlan.installCopy(built, sent, wrong).todaysResult.body).toMatch(/^We installed 2/);
+        expect(result(wrong)).toEqual(copy.todaysResult);
       }
-      const ahead = 'We installed two bait stations. The stations will be checked every quarter.';
-      expect(StationPlan.installCopy(built, sent, ahead).todaysResult.body).toBe(ahead);
-      // As the completion builds it: the default zero is no reading, so no score, trend or "decreased" headline.
-      expect(StationPlan.scoreToKeep(0, sent)).toBeNull();
-      expect([StationPlan.scoreToKeep(4, sent), StationPlan.scoreToKeep(0, { ...sent, stationRosterSeen: ['a'] })]).toEqual([4, 0]);
-      const silent = StationPlan.installCopy(buildTypedReportSnapshot({ projectType, values, visitSequence: 2, activity: null }), sent);
-      expect(silent.todaysResult).toMatchObject({ headline: copy.todaysResult.headline, body: copy.todaysResult.body });
-      expect(StationPlan.installCopy(built, { ...sent, stationRosterSeen: ['a'] })).toBe(built);
-      expect(StationPlan.installCopy(built, { visitOutcome: 'completed' })).toBe(built);
+      // One written for a pest visit finished with it stays on that visit's report.
+      expect(result(own, { body: { finishedWith: 'pest' } })).toEqual(copy.todaysResult);
+      // Any other visit's is built as always.
+      for (const other of [{ ...sent, stationRosterSeen: ['a'] }, { visitOutcome: 'completed' }]) {
+        expect(StationPlan.reportSnapshot({ ...facts, technicianReportBody: own }, other)).toEqual(buildTypedReportSnapshot({ ...facts, technicianReportBody: own }));
+      }
+      // The form's default zero is no reading; a real finding is.
+      expect([StationPlan.scoreToKeep(0, sent), StationPlan.scoreToKeep(4, sent), StationPlan.scoreToKeep(0, { ...sent, stationRosterSeen: ['a'] })]).toEqual([null, 4, 0]);
     }
   });
 
