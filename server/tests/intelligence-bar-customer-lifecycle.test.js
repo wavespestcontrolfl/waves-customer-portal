@@ -496,7 +496,7 @@ describe('merge_customers', () => {
     // executor's DB-dependent refusal probes (billing-mode history,
     // multi-property siblings) — never a count of its own (codex #4348 r7
     // P2 shared those probes; moving/effects/fingerprint stay the engine's).
-    expect([...new Set(db.mock.calls.map((c) => c[0]))].sort()).toEqual(['customers', 'invoices', 'notification_prefs', 'scheduled_services']);
+    expect([...new Set(db.mock.calls.map((c) => c[0]))].sort()).toEqual(['automation_enrollments', 'customers', 'invoices', 'notification_prefs', 'scheduled_services']);
     expect(db.__qb.count).not.toHaveBeenCalled(); // no local counting
   });
 

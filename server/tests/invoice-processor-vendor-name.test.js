@@ -265,7 +265,7 @@ test('the copy check compares the text and HTML bodies separately', async () => 
   expect(md5).toHaveLength(3);
   expect(md5.some((sql) => /snippet/.test(sql))).toBe(true);
   expect(md5.some((sql) => /body_text/.test(sql) && !/body_html/.test(sql))).toBe(true);
-  expect(md5.some((sql) => /body_html/.test(sql) && !/body_text/.test(sql))).toBe(true);
+  expect(md5.some((sql) => /md5\(coalesce\(e\.body_html/.test(sql) && !/md5\(coalesce\(e\.body_text/.test(sql))).toBe(true);
 });
 
 test('a non-string classifier date is no date (no 1970 instant)', async () => {

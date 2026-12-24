@@ -22,7 +22,9 @@
  * ONE EXCEPTION to the quiet default (GATE_FIRST_STOP_RUN_TEXT, first-stop-run.js): for the on-the-way and
  * arrived texts only (`trackText`), a home that is quiet by default may speak for a back-to-back run of the
  * customer's homes. A toggle the customer chose for the home, or turned off on their own row, always wins,
- * and a run that cannot be read leaves the home quiet.
+ * and a run that cannot be read leaves the home quiet. The 72-hour and 24-hour reminders have the same exception for a
+ * customer's whole day (GATE_DAY_REMINDER_FIRST_STOP, reminder-day.js), and only the sender of that one text asks for it
+ * (`lend`): every other reader keeps the quiet answer.
  *
  * Failure posture: a property lookup that FAILS (not "no property") answers
  * the customer row in shadow mode (today's behavior, logged) and THROWS under
@@ -207,6 +209,15 @@ async function withRunText({ customerId, scheduledServiceId, trackText, row, cus
   }
 }
 
+const REMINDER_TOGGLE = Object.freeze({ '72h': 'service_reminder_72h', '24h': 'service_reminder_24h' });
+
+// The toggles with one reminder switched on for a home that is quiet only by default and speaks for its day. Pure.
+function withLentReminder(toggles, { lend, row, customerPrefs }) {
+  const column = REMINDER_TOGGLE[lend];
+  if (!column || toggles[column] !== false || row?.[column] === false || customerPrefs?.[column] === false) return toggles;
+  return require('../config/feature-gates').dayReminderFirstStopLive?.() ? { ...toggles, [column]: true } : toggles;
+}
+
 /**
  * Resolve the appointment toggles that apply to ONE visit.
  *
@@ -217,12 +228,13 @@ async function withRunText({ customerId, scheduledServiceId, trackText, row, cus
  *   (null/undefined = no row: table defaults)
  * @param {string} args.source — the sender seam, for the shadow log
  * @param {'en_route'|'arrived'|null} args.trackText — set when the answer is for that tracker text (withRunText)
+ * @param {'72h'|'24h'|null} args.lend — set only by the sender of a day's one reminder (withLentReminder)
  * @returns {{ prefs: object, property: object|null, propertyDecided: boolean,
  *   propertyToggles: object|null }} `prefs` is the row to READ toggles from:
  *   the customer row (unchanged object) or, under enforcement for a non-
  *   primary saved property, a copy with the six columns overlaid.
  */
-async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, prefs = null, source = 'unknown', trackText }, knex = db) {
+async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, prefs = null, source = 'unknown', trackText, lend }, knex = db) {
   const unchanged = { prefs, property: null, propertyDecided: false, propertyToggles: null };
   if (!appPropertyScopeEnabled() || !scheduledServiceId || !customerId) return unchanged;
   const enforced = propertyTextsEnforced();
@@ -244,13 +256,13 @@ async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, 
   await recordDecision({ customerId, property, scheduledServiceId, source, customer, effective, row, enforced });
   if (!enforced) return { ...unchanged, property, propertyToggles: effective };
   const toggles = await withRunText({ customerId, scheduledServiceId, trackText, row, customerPrefs: prefs, toggles: overlayPropertyPrefs(property, row, prefs) }, knex);
-  return { prefs: toggles, property, propertyDecided: true, propertyToggles: effective };
+  return { prefs: withLentReminder(toggles, { lend, row, customerPrefs: prefs }), property, propertyDecided: true, propertyToggles: effective };
 }
 
 // Convenience for the senders that hold a prefs row and a visit id: the row
 // to read toggles from. Same failure posture as resolveAppointmentPrefs.
-async function prefsForVisit(prefs, customerId, scheduledServiceId, source, knex = db, { trackText = null } = {}) {
-  const resolved = await resolveAppointmentPrefs({ customerId, scheduledServiceId, prefs, source, trackText }, knex);
+async function prefsForVisit(prefs, customerId, scheduledServiceId, source, knex = db, { trackText = null, lend = null } = {}) {
+  const resolved = await resolveAppointmentPrefs({ customerId, scheduledServiceId, prefs, source, trackText, lend }, knex);
   return resolved.prefs;
 }
 

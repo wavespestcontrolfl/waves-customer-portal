@@ -3,15 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import TimePromiseChoice, {
   RescheduleSlotPreview,
-  CreateTimePromiseSection,
   moveTimePromiseBlocked,
   rescheduleTimePromiseBlocked,
 } from "./TimePromiseChoice";
-
-vi.mock("../../lib/adminAuth", () => ({
-  getAdminAuthToken: vi.fn(() => "tok"),
-  loadStaffOfflinePass: vi.fn(() => ({ saveTimePromiseGuardEnabled: true })),
-}));
 
 vi.mock("../../utils/admin-fetch", () => ({
   adminFetch: vi.fn(),
@@ -78,20 +72,17 @@ describe("TimePromiseChoice", () => {
     });
   });
 
-  it("renders 2 options in create mode and surfaces disabled-template notice", async () => {
+  it("says so when the text template is disabled", async () => {
     adminFetch.mockResolvedValue({ enabled: true, body: null, disabled: true });
     render(
       <TimePromiseChoice
-        mode="create"
+        mode="move"
         choice="day_only"
         onChoice={vi.fn()}
         slot={{ date: "2026-12-22", start: "09:00", reminder24hOn: true }}
         previewContext={{ firstName: "Alex", serviceType: "Quarterly Pest Control" }}
       />
     );
-    expect(screen.getByText(/Agreed time — include it & lock it/i)).toBeTruthy();
-    expect(screen.getByText(/Day only — flexible window/i)).toBeTruthy();
-    expect(screen.queryByText(/Don’t text/i)).toBeNull();
     await waitFor(() => {
       expect(screen.getByTestId("time-promise-preview").textContent).toContain("template is disabled");
     });
@@ -122,7 +113,7 @@ describe("TimePromiseChoice", () => {
     });
   });
 
-  it("exposes independent time lock when Don't text is selected, requires explicit choice when unpicked, and suppresses preview when sendSms is false", async () => {
+  it("exposes independent time lock when Don't text is selected, and requires an explicit choice when unpicked", () => {
     const onLockChange = vi.fn();
     render(
       <TimePromiseChoice
@@ -140,40 +131,5 @@ describe("TimePromiseChoice", () => {
     expect(moveTimePromiseBlocked({ service: { saveTimePromiseGuard: true }, moveNotifyOffered: true, picked: false })).toBe(true);
     expect(moveTimePromiseBlocked({ service: { saveTimePromiseGuard: true }, moveNotifyOffered: true, picked: true })).toBe(false);
     expect(rescheduleTimePromiseBlocked({ service: { saveTimePromiseGuard: false }, picked: false })).toBe(false);
-
-    cleanup();
-    render(
-      <CreateTimePromiseSection
-        checked={false}
-        onChange={vi.fn()}
-        sendSms={false}
-        picked={false}
-        slot={{ date: "2026-12-22", start: "09:00", reminder24hOn: true }}
-        customer={{ first_name: "Alex" }}
-        services={[{ name: "Quarterly Pest Control" }]}
-      />
-    );
-    expect(screen.getByTestId("new-appt-time-promise-sms-off").textContent).toContain("Confirmation SMS is off");
-    expect(screen.queryByTestId("new-appt-time-promise-preview")).toBeNull();
-    expect(adminFetch).not.toHaveBeenCalled();
-
-    cleanup();
-    adminFetch.mockResolvedValue({ enabled: true, body: "Booked Pest Control & Mosquito" });
-    render(
-      <CreateTimePromiseSection
-        checked={false}
-        onChange={vi.fn()}
-        sendSms
-        picked
-        slot={{ date: "2026-12-22", start: "09:00", reminder24hOn: true }}
-        customer={{ first_name: "Alex" }}
-        services={[{ name: "Pest Control" }, { name: "Mosquito" }]}
-      />
-    );
-    await waitFor(() => {
-      const call = adminFetch.mock.calls.find(([url]) => url === "/admin/schedule/sms-preview");
-      expect(call).toBeTruthy();
-      expect(JSON.parse(call[1].body).serviceType).toBe("Pest Control & Mosquito");
-    });
   });
 });

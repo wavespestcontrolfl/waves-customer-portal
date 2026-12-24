@@ -170,12 +170,12 @@ const sideOf = (p, house) => {
   const [dx, dy] = [p.x - middle(house.map((q) => q.x)), p.y - middle(house.map((q) => q.y))];
   return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : (dy > 0 ? 'south' : 'north');
 };
-function spotsFor(program, { house, by, door, cover, count }) {
+function spotsFor(program, { house, by, door, cover, count, quoted }) {
   const [cages, patios, paved, water] = ['cage', 'patio', 'driveway', 'water'].map(by);
   if (program === 'termite') {
     const route = G.routeAround(house, cages, G.TERMITE_OFFSET_FT, { patios, water });
     const hard = [...paved, ...patios];
-    const spots = G.placeTermite(route, house, hard);
+    const spots = G.placeTermite(route, house, hard, quoted);
     const gap = G.longestPaved(route, hard);
     return { points: spots.map((d) => G.pointAt(route, d)), gap: gap?.feet > DRILL_FT ? { feet: gap.feet, side: sideOf(gap.mid, house) } : null };
   }
@@ -212,7 +212,7 @@ function readSpots(answer, { frame, program, quoted = null }) {
   const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
   if ([house, ...by('cage')].flat().some((p) => Math.max(Math.abs(p.x), Math.abs(p.y)) > G.ROOM_FT)) return { blank: 'off_the_map' };
-  const { points, gap } = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) });
+  const { points, gap } = spotsFor(program, { house, by, count, quoted, door: answer.door.map(feet), cover: answer.cover.map(feet) });
   const spots = points.map((point) => pinAt(frame, point));
   if (!spots.length || (program === 'rodent' && spots.length < count)) return { blank: 'no_room' };
   if (spots.length > MAX_ACTIVE_STATIONS) return { blank: 'too_many' };
