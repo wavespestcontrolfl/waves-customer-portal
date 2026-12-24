@@ -17,6 +17,12 @@ describe('a spoken send time', () => {
     ['the first of May at 5 pm', ['2027-05-01T17:00']],
   ])('%s', (words, values) => expect(send(words)).toEqual({ values, missing: null }));
 
+  test('everyday words around a day and time do not get in the way', () => {
+    for (const words of ['Hey, can you please schedule this text for Monday at 8 a.m.', 'okay, let\'s send it to the customer on Monday at 8 am', 'I want this message to go out Monday at 8 in the morning', 'move the appointment to Monday at 8 am eastern time, thanks', 'um, how about Monday around 8']) {
+      expect(send(words).values).toEqual(['2026-12-28T08:00']);
+    }
+  });
+
   test('two different days, or a six that could be morning or evening, are both offered', () => {
     expect(send('Send this tomorrow at Monday at 8 a.m.').values).toEqual(['2026-12-25T08:00', '2026-12-28T08:00']);
     expect(send('Monday at 6').values).toEqual(['2026-12-28T06:00', '2026-12-28T18:00']);
@@ -42,7 +48,7 @@ describe('a spoken send time', () => {
   test.each(['in two weeks and one day at 8 am', 'in a week and a half at 8 am', 'in one and a half weeks at 8 am', 'in two or three days at 8 am',
     'one and a half weeks from now at 8 am', 'two or three days from now at 8 am', 'in two weeks on Friday at 8 am', 'two days from Friday at 8 am', 'last March 5th at 8 am',
     'tomorrow at 8.30 am', 'tomorrow at 8 am or Monday at 25 pm', 'tomorrow at 8 am or Monday at 8.30', 'December 30th or 31st at 8 am', 'Monday at 8 am or 9 30 5',
-    'Christmas at 5 pm', "New Year's Eve at 5 pm", 'first of May at 5 pm', 'Mondays at 5 pm', 'tomorrow at 3 pm not 8 am', 'tomorrow at 3 pm instead of 8 am', "tomorrow at 3 pm, don't do 8 am", 'Tues at 5 pm'])(
+    'Christmas at 5 pm', "New Year's Eve at 5 pm", 'first of May at 5 pm', 'Mondays at 5 pm', 'the third of next May at 8 am', 'Friday the week after at 8 am', 'every Friday at 8 am', 'a fortnight Friday at 8 am', 'tomorrow at 3 pm not 8 am', 'tomorrow at 3 pm instead of 8 am', "tomorrow at 3 pm, don't do 8 am", 'Tues at 5 pm'])(
     '%s fills in nothing', (words) => expect(send(words).values).toEqual([]));
 
   test('a time the clocks skip in spring is asked for again', () => {
@@ -84,6 +90,7 @@ describe('a spoken date', () => {
 
   test('a day only partly read fills in nothing', () => {
     expect(date('December 3rd or 4th').values).toEqual([]);
+    expect(date('Dec 3 25').values).toEqual([]);
     expect(date('Monday at 8 am').values).toEqual(['2026-12-28']);
   });
 

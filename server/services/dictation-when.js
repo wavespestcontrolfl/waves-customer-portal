@@ -16,12 +16,12 @@ const NEXT_SAID = /\b(?:next|(?:up)?coming)\b/;
 const LAST_SAID = /\b(?:last|previous|prior|past) (?:the )?(?:\d|january|february|march|april|may|june|july|august|september|october|november|december)/;
 // A length of time counted from today: "in 2 weeks", "3 days ago". Not the end of "2 or 3 days ago" or "1.5 weeks ago".
 const COUNTED = /(?<![\d.]|\d (?:or|to|and) )\b(?:(?:in )?(a|\d{1,3}) (day|week)s? (ago|from (?:now|today))|in (a|\d{1,3}) (day|week)s?)\b/g;
-// A length of time still there once the days are read changes them: "in 2 weeks and 1 day", "in a week and a half".
-const LENGTH_LEFT = /\b(?:(?:day|week|month|year|hour|minute)s?|fortnight|half)\b/;
-// A day named some other way. Left unread, its clock time would land on today: "Christmas at 5 pm", "first of May".
-const DAY_LEFT = /\b(?:christmas|xmas|new years?|thanksgiving|easter|halloween|hanukkah|valentines?|(?:labor|memorial|veterans|independence|mothers?|fathers?)|holidays?|eve|(?:mon|tues|wednes|thurs|fri|satur|sun)days|mon|tues?|wed|thur?s?|fri|sat|sun|[a-z]+(?:st|nd|rd|th) of)\b/;
-// "3 pm, not 8 am": which of the values is meant is not read. ("No, Monday" is a change of mind: both are offered.)
-const RULED_OUT = /\b(?:not|never|except|unless|without|avoid|instead|rather)\b|n't\b/;
+// The words that may stand around a day and time without changing them. Anything else left once those are read ("not",
+// "half", "Christmas", "of next May", a stray number) could change them, so nothing is filled in.
+const AROUND = new Set(("hey hi hello ok okay so um uh well please thanks thank can could would will you we i i'd i'll i'm us want like need to let let's me my go ahead and just then "
+  + "send sent sending schedule scheduled set make move change switch put start starting do be is it it's its this that these the a an them him her out text texts message messages "
+  + "reminder email visit appointment service job call customer customers one for at on in or no yes yeah actually sorry wait how about around exactly sharp eastern time date coming upcoming "
+  + "morning afternoon use pick choose enter select say").split(' '));
 const MAX_CHOICES = 4;
 
 const unique = (list) => [...new Set(list)];
@@ -63,30 +63,31 @@ function withPast(date, said, { today, min, max }) {
 // One day's own words, with the "last" or "upcoming" in front of it.
 const ownWords = (folded, day) => /(?:[a-z]+ (?:the )?)?$/.exec(folded.slice(0, day.index))[0] + folded.slice(day.index, day.end);
 
-// A number said that is part of no day or clock time read: "8.30", "December 3rd or 4th". Part of an answer is no answer.
-const numberLeft = (rest, times) => /\d/.test(times.reduce((left, { index, end }) => left.slice(0, index) + ' '.repeat(end - index) + left.slice(end), rest));
+// True when a word is left that is part of no day or clock time read and is not a plain one. "Last" belongs to its date.
+function wordLeft(folded, rest, times) {
+  const left = times.reduce((words, { index, end }) => words.slice(0, index) + ' '.repeat(end - index) + words.slice(end), rest);
+  return (LAST_SAID.test(folded) ? left.replace(/\b(?:last|previous|prior|past)\b/, '') : left).split(/\s+/).some((word) => word && !AROUND.has(word));
+}
 
-// Words that name no day, or change one in a way not read here, give `days: null`. `unclear`: they change a time too.
+// Words that name no day, or change one in a way not read here, give `days: null`.
 function readDays(said, kind, { now, min, max }) {
   const folded = plainDays(said, now);
   const { days, unsupported, rest } = daysIn(folded, now);
   const counted = said.search(COUNTED) >= 0 && days.length > 1; // "in 2 weeks on Friday" is neither day
   const pastTime = kind !== 'date' && LAST_SAID.test(folded);
-  const leftOver = kind === 'date' && numberLeft(rest, timesIn(rest).times);
-  const pastLeft = /\b(?:last|previous|prior|past)\b/.test(rest) && !LAST_SAID.test(folded);
-  const unclear = RULED_OUT.test(folded) || LENGTH_LEFT.test(rest);
-  if (unclear || unsupported || counted || pastTime || pastLeft || leftOver || DAY_LEFT.test(rest) || days.some((day) => !day.readings.length)) return { days: null, unclear, rest };
+  if (unsupported || counted || pastTime || days.some((day) => !day.readings.length)) return { days: null, folded, rest };
   const today = etDateString(now);
   const read = (day) => (kind === 'date' ? day.readings.flatMap((date) => withPast(date, ownWords(folded, day), { today, min, max })) : day.readings);
-  return { days: days.map((day) => ({ index: day.index, readings: read(day) })), rest };
+  return { days: days.map((day) => ({ index: day.index, readings: read(day) })), folded, rest };
 }
 
-function readClock(rest) {
-  const alone = /^\d{1,2}(?: (?:15|30|45))?$/.test(rest.trim());
+// `unread` = a word left over that could change the day or the time.
+function readClock({ folded, rest }, kind) {
+  const alone = kind !== 'date' && /^\d{1,2}(?: (?:15|30|45))?$/.test(rest.trim());
   const said = alone ? `at ${rest.trim()}` : rest;
   const { times, unsupported } = timesIn(said);
   const read = times.map((time) => ({ index: time.index, readings: time.readings.filter((at) => /^\d\d:\d\d$/.test(at)) }));
-  return unsupported || numberLeft(said, times) || read.some((time) => !time.readings.length) ? [] : read;
+  return { times: unsupported || read.some((time) => !time.readings.length) ? [] : read, unread: wordLeft(folded, said, times) };
 }
 
 // A clock time with no day keeps the day already in the box, else means today.
@@ -136,11 +137,11 @@ function readWhen(words, { kind, min = '', max = '', current = '', future = fals
     return answer(kept, values.length && !kept.length ? 'range' : missing);
   };
   const readings = (list) => unique((list || []).flatMap((said) => said.readings));
-  if (kind === 'date') return ranged(readings(day.days), 'day');
-  const times = readClock(day.rest);
+  const { times, unread } = readClock(day, kind);
+  if (kind === 'date') return ranged(unread ? [] : readings(day.days), 'day');
   if (!times.length) return { values: [], missing: 'time' };
-  if (kind === 'time') return ranged(day.unclear ? [] : readings(times), 'time');
-  const { values, missing } = readMoments(day.days, times, { current, future, now });
+  if (kind === 'time') return ranged(unread ? [] : readings(times), 'time');
+  const { values, missing } = readMoments(unread ? null : day.days, times, { current, future, now });
   return missing ? { values, missing } : ranged(values, 'day');
 }
 
