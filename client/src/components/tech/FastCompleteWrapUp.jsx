@@ -210,8 +210,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
 
   const runCheck = async () => {
     // The review and follow-up bars have their own mics: what was just said has to land before it is sent.
-    if (isDictationPending()) return 'Finish dictating before you complete.';
-    const early = wrapUpEarlyProblem(latest.current);
+    const early = isDictationPending() ? 'Finish dictating before you complete.' : wrapUpEarlyProblem(latest.current);
     if (early) return early;
     const schedulerStateKnown = typeof review.previewRef.current?.schedulerEnabled === 'boolean';
     if (previewRecheckWanted({ ...latest.current, schedulerStateKnown })) {
