@@ -108,10 +108,6 @@ function askSummary(ask, canAuthor) {
   return [`${ask.quantity}`, who, day(ask.createdAt), canAuthor && `${ask.added ? "now" : "not"} in ${HOME[ask.kind]}`].filter(Boolean).join(" \u00b7 ");
 }
 
-function onFileText({ onFile, kind }) {
-  return `Similar in ${HOME[kind]}: ${onFile.name}.${onFile.hidden ? " Technicians cannot see it." : ""}`;
-}
-
 const addLink = (ask) => {
   const params = new URLSearchParams({ tab: ask.kind === "equipment" ? "assets" : "products", new: "1", name: ask.name, item_ask: ask.id });
   return `/admin/${ask.kind === "equipment" ? "equipment" : "inventory"}?${params}`;
@@ -134,7 +130,7 @@ function OfficeDetail({ ask, busy, onAdd, onDecline }) {
     <div className="col-span-full grid gap-2 py-2 text-ink-secondary">
       {ask.reason && <div>{ask.reason}</div>}
       <StaffChatPhotos photos={ask.photos} />
-      {ask.onFile && <div>{onFileText(ask)}</div>}
+      {ask.onFile && <div>Similar in {HOME[ask.kind]}: {ask.onFile.name}.{ask.onFile.hidden && " Technicians cannot see it."}</div>}
       {ask.status === "open" && (
         <div className="flex gap-2">
           {!ask.added && <Button variant="secondary" disabled={busy} onClick={onAdd}>Add to {HOME[ask.kind]}</Button>}

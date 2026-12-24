@@ -97,16 +97,13 @@ async function createAsk({ login, body, files = [] }) {
 async function alreadyOnFile(ask) {
   const words = ask.name.split(' ').filter((word) => word.length > 1).slice(0, 6).map((word) => `%${word.replace(/[\\%_]/g, '\\$&')}%`);
   if (!words.length) return null;
-  if (ask.kind === 'equipment') {
-    const query = db('equipment').whereNotIn('status', ['retired', 'sold', 'lost']);
-    words.forEach((word) => query.whereRaw("concat_ws(' ', name, make, model) ILIKE ?", [word]));
-    const row = await query.orderBy('name').first('name');
-    return row ? { name: row.name, hidden: false } : null;
-  }
-  const query = db('products_catalog').where((q) => q.where({ active: true }).orWhereNull('active'));
-  words.forEach((word) => query.whereRaw("concat_ws(' ', name, display_name, common_name) ILIKE ?", [word]));
-  const row = await query.orderBy('name').first('name', 'tech_selectable');
-  return row ? { name: row.name, hidden: row.tech_selectable !== true } : null;
+  const isTool = ask.kind === 'equipment';
+  const query = isTool ? db('equipment').whereNotIn('status', ['retired', 'sold', 'lost'])
+    : db('products_catalog').where((q) => q.where({ active: true }).orWhereNull('active'));
+  const columns = isTool ? 'name, make, model' : 'name, display_name, common_name';
+  words.forEach((word) => query.whereRaw(`concat_ws(' ', ${columns}) ILIKE ?`, [word]));
+  const row = await query.orderBy('name').first();
+  return row ? { name: row.name, hidden: !isTool && row.tech_selectable !== true } : null;
 }
 
 async function shape(row, isAdmin) {
