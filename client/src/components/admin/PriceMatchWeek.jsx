@@ -47,7 +47,7 @@ function findingActions(finding, decide) {
   const { best, overpaidPerUnit } = finding;
   const cheaper = Boolean(best) && overpaidPerUnit > 0;
   const base = {
-    key: finding.key, name: finding.name, seenPrice: finding.latest.price,
+    key: finding.key, name: finding.name, itemNumber: finding.itemNumber, seenPrice: finding.latest.price,
     wantedPrice: cheaper ? best.price : finding.lowest?.price, wantedFrom: cheaper ? best.vendor : null,
   };
   const choices = [["open", "Add to my list for Mark"], ["bought", "I bought the cheaper one"], ["skipped", "Skip"]];
@@ -92,7 +92,7 @@ function riseFrom({ up, quote, last, first }) {
 function Rise({ line, decide, busy }) {
   const before = riseFrom(line);
   const choice = {
-    key: line.productId || `item:${line.itemNumber}`, name: line.name, itemNumber: line.itemNumber,
+    key: line.key || `item:${line.itemNumber}`, name: line.name, itemNumber: line.itemNumber,
     seenPrice: line.price, wantedPrice: before.price, wantedFrom: "SiteOne", status: "open",
   };
   return (
