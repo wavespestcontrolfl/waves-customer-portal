@@ -24,7 +24,6 @@ export default function SmsSendTiming({ timing, customAt, onTiming, onCustomAt }
         <Input
           type="datetime-local"
           aria-label="Scheduled send time (Eastern)"
-          data-voice-future="true"
           value={customAt}
           onChange={(e) => onCustomAt(e.target.value)}
           className={cn(BOX, "mb-3")}

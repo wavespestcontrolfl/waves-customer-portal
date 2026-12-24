@@ -7,17 +7,17 @@ import { readSpokenWhen } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
 import { hostFor, useHoldActions } from "../../hooks/useHoldActions";
-import { SPOKEN_WHEN_EVENT, matchOptions, pickerKind, setPickerValue, whenLabel } from "../../lib/voicePick";
+import { SPOKEN_WHEN_EVENT, matchOptions, setPickerValue, takesVoicePick, whenLabel } from "../../lib/voicePick";
 import { boxArea, insideArea } from "../../lib/rideWithBox";
 import { MicGlyph } from "../tech/DictationButton";
 import DictationTalkBar, { talkBarPhase } from "../tech/DictationTalkBar";
 
-// A small mic inside every staff date box, time box and long dropdown, so a person can say "Monday at 8" and not
-// spin a wheel (owner 2026-12-24). It shows without a tap on the box, because on a phone that tap opens the
+// A small mic inside every long staff dropdown, so a person can say the choice and not scroll a list. Date and time
+// boxes have none (owner 2026-12-24). It shows without a tap on the box, because on a phone that tap opens the
 // system's own picker. Words only fill the box: they never press a button. FocusedBoxMic mounts this once.
 
-const PICKERS = 'input[type="date"], input[type="time"], input[type="datetime-local"], select';
 const MIC = 28;
+const ARROW = 30; // the dropdown's arrow keeps the right edge
 const RESCAN_MS = 1000; // layout shifts nothing else announces
 const SETTLE_MS = 120;
 const RESULT_MS = 5000;
@@ -43,17 +43,15 @@ function track(el) {
   return { el, anchor, spot: boxArea(el), id: Math.random().toString(36).slice(2) };
 }
 
-function placeMic({ el, spot }, kind) {
+function placeMic({ el, spot }) {
   const rect = el.getBoundingClientRect();
-  // A dropdown's arrow, and the calendar a computer draws in a date box, keep the right edge.
-  const edge = kind === "choice" || window.matchMedia?.("(pointer: fine)").matches ? 30 : 6;
-  const { top, left } = insideArea(spot.area, { top: rect.top + (rect.height - MIC) / 2, left: rect.right - MIC - edge });
+  const { top, left } = insideArea(spot.area, { top: rect.top + (rect.height - MIC) / 2, left: rect.right - MIC - ARROW });
   return { top: Math.round(top), left: Math.round(left) };
 }
 
 const sameMics = (a, b) => a.length === b.length && a.every((mic, i) => mic.id === b[i].id && mic.top === b[i].top && mic.left === b[i].left);
 
-// Every picker on the page that takes the mic, with its place. Scrolling needs nothing: each mic sits in its box's own area.
+// Every dropdown on the page that takes the mic, with its place. Scrolling needs nothing: each mic sits in its box's own area.
 function usePickers() {
   const [mics, setMics] = useState([]);
   useEffect(() => {
@@ -61,14 +59,14 @@ function usePickers() {
     const areas = new Set();
     const drop = (entry) => { entry.anchor.remove(); tracked.delete(entry.el); };
     const scan = () => {
-      const kinds = new Map([...document.querySelectorAll(PICKERS)].map((el) => [el, pickerKind(el)]).filter(([, kind]) => kind));
+      const boxes = new Set([...document.querySelectorAll("select")].filter(takesVoicePick));
       for (const entry of [...tracked.values()]) {
-        if (!kinds.has(entry.el) || entry.anchor.previousSibling !== entry.el) drop(entry);
+        if (!boxes.has(entry.el) || entry.anchor.previousSibling !== entry.el) drop(entry);
       }
-      const next = [...kinds].map(([el, kind]) => {
+      const next = [...boxes].map((el) => {
         if (!tracked.has(el)) { tracked.set(el, track(el)); areas.add(tracked.get(el).spot); }
         const entry = tracked.get(el);
-        return { id: entry.id, el, kind, anchor: entry.anchor, ...placeMic(entry, kind) };
+        return { id: entry.id, el, anchor: entry.anchor, ...placeMic(entry) };
       });
       setMics((now) => (sameMics(now, next) ? now : next));
     };
@@ -98,10 +96,6 @@ function boxName(el) {
 const optionLabel = (option) => (option.label || option.textContent).trim();
 
 function fillWhen(el, value) {
-  if (el.tagName !== "SELECT") {
-    const before = el.value;
-    return setPickerValue(el, value) ? () => setPickerValue(el, before) : null;
-  }
   const event = new CustomEvent(SPOKEN_WHEN_EVENT, { detail: { value, undo: null } });
   el.dispatchEvent(event);
   return event.detail.undo;
@@ -114,28 +108,21 @@ function fillOption(el, value) {
 
 const optionChoices = (options) => options.map((option) => ({ label: optionLabel(option), fill: (el) => fillOption(el, option.value) }));
 
-async function readTime(words, el, kind) {
-  const asked = {
-    kind, min: el.min || "", max: el.max || "", current: el.tagName === "SELECT" ? "" : el.value,
-    future: el.tagName === "SELECT" || el.dataset.voiceFuture === "true",
-  };
+async function readTime(words) {
+  const asked = { kind: "datetime", min: "", max: "", current: "", future: true };
   const read = await readSpokenWhen(words, asked, readToken());
   if (!read) return { ask: "error" };
   return { ask: read.missing, choices: read.values.map((value) => ({ label: whenLabel(value), fill: (box) => fillWhen(box, value) })) };
 }
 
-/** What the words mean for this box: { choices, sure } or { ask }. `sure` fills with no further tap. */
-async function readWords(words, el, kind) {
-  if (kind === "choice") {
-    const strict = el.dataset.voicePick === "when";
-    const choices = optionChoices(matchOptions(words, el, { strict }));
-    if (!strict) return choices.length ? { choices, sure: false } : { ask: "choice" };
-    const when = await readTime(words, el, "datetime");
-    if (when.choices?.length) return { ...when, sure: when.choices.length === 1 };
-    return choices.length === 1 ? { choices, sure: true } : when;
-  }
-  const when = await readTime(words, el, kind);
-  return { ...when, sure: when.choices?.length === 1 };
+/** What the words mean for this dropdown: { choices, sure } or { ask }. `sure` fills with no further tap. */
+async function readWords(words, el) {
+  const strict = el.dataset.voicePick === "when";
+  const choices = optionChoices(matchOptions(words, el, { strict }));
+  if (!strict) return choices.length ? { choices, sure: false } : { ask: "choice" };
+  const when = await readTime(words);
+  if (when.choices?.length) return { ...when, sure: when.choices.length === 1 };
+  return choices.length === 1 ? { choices, sure: true } : when;
 }
 
 function ResultCard({ result, onChoose, onUndo, onClose }) {
@@ -187,12 +174,12 @@ export default function VoicePickers() {
   const [reading, setReading] = useState(false);
 
   const onTranscript = useCallback(async (text) => {
-    const { el, kind } = sessionRef.current || {};
+    const { el } = sessionRef.current || {};
     if (!el || !text) return;
     const run = ++runRef.current;
     const heard = text.trim();
     setReading(true);
-    const read = await readWords(heard, el, kind).catch(() => ({ ask: "error" }));
+    const read = await readWords(heard, el).catch(() => ({ ask: "error" }));
     if (run !== runRef.current) return;
     setReading(false);
     if (!el.isConnected) setResult({ el: document.body, heard, text: ASK.gone });
@@ -216,7 +203,7 @@ export default function VoicePickers() {
 
   const start = (mic) => {
     if (busy) return;
-    sessionRef.current = { el: mic.el, kind: mic.kind };
+    sessionRef.current = { el: mic.el };
     setSession(sessionRef.current);
     setResult(null);
     dict.toggle();
@@ -230,7 +217,7 @@ export default function VoicePickers() {
           type="button"
           data-focused-box-mic="true"
           className="ui-mic voice-pick-mic u-focus-ring"
-          aria-label={`Say ${boxName(mic.el) || (mic.kind === "choice" ? "a choice" : "a time")}`}
+          aria-label={`Say ${boxName(mic.el) || "a choice"}`}
           aria-pressed={busy && session?.el === mic.el}
           disabled={busy}
           style={{ top: mic.top, left: mic.left, "--mic-size": `${MIC}px` }}
