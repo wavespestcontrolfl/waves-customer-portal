@@ -91,11 +91,13 @@ beforeAll(() => {
   // Stands in for `codex exec`: writes a verdict to the file the hook names. A diff that holds MARKER gets
   // FAKE_CODEX_MARKED_VERDICT, so one push can carry a clean commit and a blocked one. FAKE_CODEX_FIRST is a
   // shell line it runs first: a case uses it to move the base while an audit is in progress.
+  // FAKE_CODEX_WOKEN: a Stop hook of the pusher's machine wakes the real CLI, and its second answer replaces the first.
   fs.writeFileSync(path.join(fakeBin, 'codex'), [
     '#!/usr/bin/env bash',
     'if [ -n "${FAKE_CODEX_ARGS_LOG:-}" ]; then printf \'%s\\n\' "$*" >> "$FAKE_CODEX_ARGS_LOG"; fi',
-    'out=""',
+    'out=""; hooks=on',
     'while [ "$#" -gt 0 ]; do',
+    '  if [ "$1" = "--disable" ] && [ "$2" = "hooks" ]; then hooks=off; fi',
     '  if [ "$1" = "--output-last-message" ]; then out="$2"; shift; fi',
     '  shift',
     'done',
@@ -104,6 +106,7 @@ beforeAll(() => {
     '[ -z "${FAKE_CODEX_FIRST:-}" ] || eval "$FAKE_CODEX_FIRST"',
     'verdict="$FAKE_CODEX_VERDICT"',
     `case "$prompt" in *${MARKER}*) verdict="\${FAKE_CODEX_MARKED_VERDICT:-$FAKE_CODEX_VERDICT}" ;; esac`,
+    'if [ "$hooks" = on ] && [ -n "${FAKE_CODEX_WOKEN:-}" ]; then verdict="$FAKE_CODEX_WOKEN"; fi',
     'printf \'%s\' "$verdict" > "$out"',
     '',
   ].join('\n'), { mode: 0o755 });
@@ -180,6 +183,14 @@ describe('pre-push round log', () => {
 
   test('a P0 still blocks the push with exit 1, and the line records the counts and that exit', () => {
     const run = runHook({ env: { FAKE_CODEX_VERDICT: BLOCKING } });
+    expect(run.stderr).toContain('blocking push');
+    expect(run.status).toBe(1);
+    expect(rounds()).toEqual([expect.objectContaining({ outcome: 'audited', p0: 1, p1: 2, exit: 1 })]);
+  }, 120000);
+
+  // Dec 15 to 24, 2026: a "you have unpushed commits" Stop hook woke the audit, and its empty second answer hid the P0s.
+  test("a hook on the pusher's machine cannot replace the audit's findings with a second answer", () => {
+    const run = runHook({ env: { FAKE_CODEX_VERDICT: BLOCKING, FAKE_CODEX_WOKEN: CLEAN } });
     expect(run.stderr).toContain('blocking push');
     expect(run.status).toBe(1);
     expect(rounds()).toEqual([expect.objectContaining({ outcome: 'audited', p0: 1, p1: 2, exit: 1 })]);
