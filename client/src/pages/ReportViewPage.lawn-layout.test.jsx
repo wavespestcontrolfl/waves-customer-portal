@@ -736,6 +736,7 @@ describe('the plain-words story on the page (owner 2026-12-24)', () => {
   const story = () => {
     const payload = clone(spotOn);
     delete payload.reportV2.banner;
+    payload.dynamicContext.reentry.targets.forEach((target) => { target.durationMin = 30; });
     payload.protocol = { structuredObservationsProvenance: 'completion_form_snapshot', structuredObservations: [
       'Sedge growth was observed; the species has not been confirmed. Location: Throughout inspected lawn. Extent: Scattered patches.',
     ] };
@@ -770,20 +771,20 @@ describe('the plain-words story on the page (owner 2026-12-24)', () => {
     expect(text(second.container)).not.toContain('What we found and what we did');
   });
 
-  it('next visit names the findings, but a scheduled follow-up keeps its own reason', async () => {
+  it('next visit names the recorded findings; with none, the saved next-visit line stays', async () => {
     const payload = story();
-    payload.reportV2.followUp = null;
+    payload.reportV2.followUp = { scheduled: true, reason: 'Recheck the driveway strip.' };
+    payload.reportV2.lead.next = 'Recheck the driveway strip.';
     const { container } = renderReport(payload, '', 'tok-story-next');
     await waitForReport();
     const next = () => container.querySelector('[data-story-section="nextVisit"]');
     expect(next()).toHaveTextContent('We’ll check the sedge again');
+    expect(text(container)).not.toContain('Recheck the driveway strip.');
     cleanup();
-    payload.reportV2.followUp = { scheduled: true, reason: 'Recheck the driveway strip after the second treatment.' };
-    payload.reportV2.lead.next = 'Recheck the driveway strip after the second treatment.';
+    payload.protocol = {};
     const second = renderReport(payload, '', 'tok-story-followup');
     await waitForReport();
-    expect(second.container.querySelector('[data-story-section="nextVisit"]')).toHaveTextContent('Recheck the driveway strip after the second treatment.');
-    expect(text(second.container)).not.toContain('We’ll check the sedge again');
+    expect(second.container.querySelector('[data-story-section="nextVisit"]')).toHaveTextContent('Recheck the driveway strip.');
   });
 
   it('a visit with no findings says so plainly', async () => {
