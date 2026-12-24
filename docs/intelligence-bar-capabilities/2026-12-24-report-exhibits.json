@@ -4,7 +4,7 @@
     "module": "seo",
     "ui": {
       "file": "client/src/pages/admin/seo/SeoExhibits.jsx",
-      "line": 58,
+      "line": 45,
       "handler": "GoogleClicksExhibit"
     },
     "operation": {
