@@ -1,0 +1,109 @@
+// admin-ui-standard: v1
+// Two of the Overview's slider cards (owner 2026-12-24): the customers each marketing channel won, and profit after the
+// owner's pay. Pure: no React, no fetches. The slide shape is in SliderCard.jsx.
+import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
+import { formatETDateOnly } from "../../../lib/timezone";
+import { blankSlide, money, percent } from "./key-numbers";
+
+const FEW = 5; // plan customers a channel needs before its average means anything
+const plans = (channel) => channel.planCustomers || 0;
+const spendOf = (channel) => channel.allInSpend ?? channel.adSpend ?? 0;
+const channelRow = (channel, amount, value, color) => ({
+  key: channel.sourceKey || channel.source, label: `${channel.source} (${plans(channel)})`, amount: Math.max(0, amount), value, color,
+});
+
+function channelsLeftOut(channels) {
+  const count = channels.filter((c) => plans(c) > 0 && plans(c) < FEW).length;
+  return count > 0 && `${count} ${count === 1 ? "channel" : "channels"} under ${FEW} customers left out`;
+}
+
+function profitByChannel(channels) {
+  const rows = channels.filter((c) => plans(c) >= FEW).sort((a, b) => b.profitAfterCost - a.profitAfterCost);
+  const top = rows[0];
+  return {
+    name: "Profit", say: top?.profitAfterCost > 0 ? `${top.source} leads` : "No channel has made a profit yet", sub: "First-year profit by channel, last 90 days",
+    rows: rows.map((c) => channelRow(c, c.profitAfterCost, money(c.profitAfterCost))), note: channelsLeftOut(channels),
+  };
+}
+
+function valueByChannel(channels, { blendedLtv: ltv, blendedLtvCac: times }) {
+  const each = (c) => c.planLifetimeValue / plans(c);
+  const rows = channels.filter((c) => plans(c) >= FEW && c.planLifetimeValue != null).sort((a, b) => each(b) - each(a));
+  return {
+    name: "LTV", say: ltv == null ? "No paid customers yet" : `${money(ltv)} a customer${times == null ? "" : `, ${times}x the cost`}`, sub: "First-year profit per plan customer, last 90 days",
+    rows: rows.map((c) => channelRow(c, each(c), money(each(c)))), note: channelsLeftOut(channels),
+  };
+}
+
+// Money that won nobody leads the list: it has no cost per customer, and it is the one to see.
+function costByChannel(channels, { blendedCac: cost }) {
+  const wasted = channels.filter((c) => spendOf(c) > 0 && plans(c) === 0).sort((a, b) => spendOf(b) - spendOf(a));
+  const paid = channels.filter((c) => c.costPerPlanCustomer != null && plans(c) >= FEW).sort((a, b) => b.costPerPlanCustomer - a.costPerPlanCustomer);
+  return {
+    name: "Cost", say: cost == null ? "No paid customers yet" : `${money(cost)} to win a customer`, sub: "Marketing cost per plan customer, last 90 days",
+    rows: [
+      ...wasted.map((c) => channelRow(c, 0, `${money(spendOf(c))} spent, none won`)),
+      ...paid.map((c) => channelRow(c, c.costPerPlanCustomer, `${c.partialCost ? "At least " : ""}${money(c.costPerPlanCustomer)}`)),
+    ],
+    note: channelsLeftOut(channels.filter((c) => c.costPerPlanCustomer != null)),
+  };
+}
+
+function newByChannel(channels) {
+  const won = channels.filter((c) => plans(c) > 0).sort((a, b) => plans(b) - plans(a));
+  const total = won.reduce((sum, c) => sum + plans(c), 0);
+  return {
+    name: "New", say: `${total} plan ${total === 1 ? "customer" : "customers"} won`, sub: "New plan customers by channel, last 90 days",
+    rows: won.map((c) => ({ ...channelRow(c, plans(c), String(plans(c))), label: c.source })),
+  };
+}
+
+export function customerSlides({ capAlloc: feed }, errors) {
+  if (!feed?.headline) return [blankSlide("Profit", feed, errors.capAlloc)];
+  const channels = feed.channels || [];
+  return [profitByChannel(channels), valueByChannel(channels, feed.headline), costByChannel(channels, feed.headline), newByChannel(channels)];
+}
+
+const SPEND_LABELS = [
+  ["fieldPay", "Your field pay"], ["officePay", "Your office pay"], ["jobs", "Materials and crew"], ["office", "Office costs"], ["other", "Everything else"],
+];
+const monthName = (month) => formatETDateOnly(month, { month: "long", year: "numeric" });
+
+function profitWords({ ownerProfitPct: pct, ownerPayCounted }) {
+  if (!ownerPayCounted) return `${percent(pct)} before your pay`;
+  return pct < 0 ? `You lost ${percent(-pct)} after your pay` : `You kept ${percent(pct)} after your pay`;
+}
+
+function columnColor({ ownerProfitPct, ownerPayCounted }) {
+  if (ownerProfitPct < 0) return CHART_ALERT;
+  return ownerPayCounted ? CHART_BAR : CHART_BAR_SOFT;
+}
+
+function costSlide({ spend, revenue, month }) {
+  const sub = `Where each $100 went, ${monthName(month)}`;
+  if (!spend || !(revenue > 0)) return { name: "Costs", say: "No costs recorded yet", sub };
+  const row = (key, label, color) => ({ key, label, amount: Math.max(0, spend[key]), value: money((spend[key] / revenue) * 100), color });
+  const costs = SPEND_LABELS.filter(([key]) => spend[key] > 0).map(([key, label]) => row(key, label, CHART_BAR_SOFT)).sort((a, b) => b.amount - a.amount);
+  return {
+    name: "Costs", sub, say: costs.length ? `${costs[0].label} ${/costs$|and crew$/.test(costs[0].label) ? "take" : "takes"} the most` : "No costs recorded yet",
+    rows: [...costs, row("profit", "Profit", spend.profit < 0 ? CHART_ALERT : CHART_BAR)],
+  };
+}
+
+// A month stored without the owner's own pay overstates the profit, so it is pale and says so.
+export function profitSlides({ buyerView }, errors) {
+  const months = (buyerView?.series || []).filter((m) => m.ownerProfitPct != null);
+  const latest = months.at(-1);
+  if (!latest) return [blankSlide("Month", buyerView, errors.buyerView)];
+  return [
+    {
+      name: "Month", say: profitWords(latest), tone: latest.ownerProfitPct < 0 ? "bad" : undefined, sub: `Profit by month, through ${monthName(latest.month)}`,
+      columns: months.map((m) => ({
+        key: m.month, name: monthName(m.month), label: formatETDateOnly(m.month, { month: "narrow" }), value: percent(m.ownerProfitPct), text: percent(m.ownerProfitPct),
+        sub: m.ownerPayCounted ? "after your pay" : "before your pay", bars: [{ from: 0, to: m.ownerProfitPct, color: columnColor(m) }],
+      })),
+      legend: months.some((m) => !m.ownerPayCounted) ? [["After your pay", CHART_BAR], ["Before your pay", CHART_BAR_SOFT]] : undefined,
+    },
+    costSlide(latest),
+  ];
+}
