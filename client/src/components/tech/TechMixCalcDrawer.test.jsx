@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import TechMixCalcDrawer from './TechMixCalcDrawer';
+import TechProductMixTab from './TechProductMixTab';
 import { formatFieldAmount, calcBagBreakdown, computeSiteMix } from '../../lib/product-use-rates';
 
 vi.mock('../../lib/adminAuth', () => ({ getAdminAuthToken: () => 'test-token' }));
@@ -118,6 +119,8 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
 
     // Selecting a shrub-height (per_shrub_ft) site must ignore inactive DBH input and compute dose
     fireEvent.change(screen.getByLabelText('Inventory product'), { target: { value: 'p-zylam' } });
+    expect(screen.queryByText(/^Add /)).toBeNull(); // a shrub rate on a lawn visit waits for a pick
+    fireEvent.change(screen.getByLabelText('Use site'), { target: { value: 'shrub' } });
     expect(screen.getByText(/Add 1 fl oz/i)).toBeTruthy();
 
     // Searching for another product after selecting must resolve against filtered options, not stale selection
@@ -204,5 +207,17 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
     expect(screen.queryByText(/Merit 2F 0\.1–0\.2 fl oz/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Soil drench rates' }));
     expect(screen.getByText(/Merit 2F 0\.1–0\.2 fl oz/i)).toBeTruthy();
+  });
+
+  it("opens no rate from another service, and shows one only when it is picked", async () => {
+    render(<TechProductMixTab serviceLine="pest" />);
+    fireEvent.change(await screen.findByLabelText('Search chemical'), { target: { value: 'Strobe' } });
+    const picker = await screen.findByLabelText('Use site');
+    expect(picker.value).toBe('');
+    expect(screen.getByText(/No rate on file for this kind of visit/)).toBeTruthy();
+    expect(screen.queryByText(/^Add /)).toBeNull();
+    fireEvent.change(picker, { target: { value: 'turf_handheld_spot' } });
+    expect(await screen.findByText(/^Add /)).toBeTruthy();
+    expect(screen.getByText(/outside this visit's pest service line/)).toBeTruthy();
   });
 });

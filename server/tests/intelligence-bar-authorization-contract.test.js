@@ -393,13 +393,15 @@ test('create_appointment overlap line without a name stays short and plain', () 
   expect(c.effects.map((e) => e.label)).toContain('Another visit is at this time. Both stay on the calendar.');
 });
 
-test('dynamic legacy jobs disclose launch, spend, variable writes, and internal comms explicitly', () => {
+test('dynamic legacy jobs disclose launch, spend and variable writes explicitly', () => {
   const price = buildContract({ toolName: 'run_price_lookup', params: { product: 'Termidor' }, displayParams: { product: 'Termidor' } });
   expect(price.effects.map((e) => e.label)).toContainEqual(expect.stringMatching(/paid web-search/));
   expect(price.effects.map((e) => e.label)).toContainEqual(expect.stringMatching(/price_approvals/));
   const tax = buildContract({ toolName: 'run_tax_advisor', params: {}, displayParams: {} });
-  expect(tax.effects.length).toBeGreaterThanOrEqual(2);
-  expect(tax.effects.find((e) => e.kind === 'comms').label).toMatch(/internal alert, not a customer message/);
+  expect(tax.effects.map((e) => [e.kind, e.label])).toEqual([
+    ['operational', expect.stringMatching(/updates alerts for upcoming filings.*clears duplicate alerts.*past due is included only while an extended date/)],
+    ['operational', expect.stringMatching(/no AI or search charge, no message/)],
+  ]);
 });
 
 test('reschedule_appointment: pinned visit identity/state becomes a before/after effect and binds the hash', () => {

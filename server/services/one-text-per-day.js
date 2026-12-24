@@ -45,6 +45,12 @@
  *    stands for the same set as of its delivery. A visit added later, a visit assigned to a different
  *    technician, or a failed label lookup is not named, so it sends its own. A proof without the list
  *    covers nothing.
+ *  - A RUN OF HOMES (GATE_FIRST_STOP_RUN_TEXT, first-stop-run.js): one customer's homes back to back get one text,
+ *    from the first stop tapped (the standard text; the tracker page it links to lists the homes). The proof then also
+ *    records `named_run` ({ visit id: "<property>@<start>" }) for the visits at the homes still ahead. A visit
+ *    at another home is covered only while its home and start are the recorded ones and the sender is still in
+ *    its run: a visit moved, or cut off by another customer's stop, sends by its own rules. The sender being
+ *    skipped or cancelled afterwards does not untell the homes its text named.
  *  - "Could not read" is never "already told": every read or write error fails OPEN toward the
  *    customer being informed (the text goes out as with the gate off).
  */
@@ -52,7 +58,8 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const auditLog = require('./audit-log');
-const { oneTextPerCustomerDayLive } = require('../config/feature-gates');
+const { oneTextPerCustomerDayLive, firstStopRunTextLive } = require('../config/feature-gates');
+const { loadRun, homesAhead, homeStamp } = require('./first-stop-run');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 
 const TRACK_TEXTS = {
@@ -65,6 +72,18 @@ const TRACK_PURPOSES = ['tech_en_route', 'tech_arrived'];
 // A visit that can still be worked: its status, with a legacy NULL counted as live (as the scheduling paths do).
 const LIVE_LABEL_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 const COVERED_BY_DAY = Object.freeze({ success: false, suppressed: true, reason: 'covered_by_day' });
+const COVERED_BY_RUN = Object.freeze({ ...COVERED_BY_DAY, coveredByRun: true });
+// A delivered text told the customer only through a provider id that was NOT reported undelivered: the proof
+// stands while at least one of its ids (one per contact) has no bounce, or while its on-the-way email landed
+// (an email leg has no bounce callback here; the SMS bouncing does not untell the email). Decided at READ time from the recorded
+// bounce row and from the failed status the callback stores on sms_log and the conversation message first, so
+// neither the bounce/proof order nor a bounce row that could not be written matters. Binds: [BOUNCED_ACTION].
+const PROOF_STANDS_SQL = `(jsonb_array_length(COALESCE(al.metadata->'provider_message_ids', '[]'::jsonb)) = 0
+      OR al.metadata->>'email_delivered' = 'true'
+      OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(al.metadata->'provider_message_ids') AS p(sid)
+        WHERE NOT EXISTS (SELECT 1 FROM audit_log b WHERE b.action = ? AND b.metadata->>'sid' = p.sid)
+          AND NOT EXISTS (SELECT 1 FROM sms_log s WHERE s.twilio_sid = p.sid AND s.status IN ('failed', 'undelivered'))
+          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.twilio_sid = p.sid AND m.delivery_status IN ('failed', 'undelivered'))))`;
 
 // ET calendar day of a row: an explicit `day` (YYYY-MM-DD) wins, else the ET day
 // of its appointment instant. Never reads a pg DATE as a Date (UTC midnight).
@@ -92,7 +111,7 @@ function sameTextDay(a, b, { sameTechnician = false } = {}) {
 async function loadRef(conn, svc, fence) {
   const query = conn('scheduled_services').where({ id: svc.id });
   if (fence) query.where(fence);
-  const ref = await query.first('id', 'customer_id', 'property_id', 'technician_id', 'service_type', conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"));
+  const ref = await query.first('id', 'customer_id', 'property_id', 'technician_id', 'service_type', conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"), conn.raw("to_char(window_start, 'HH24:MI') as start"));
   const same = ref && String(ref.customer_id) === String(svc.customer_id) && String(ref.property_id) === String(svc.property_id);
   return same ? ref : null;
 }
@@ -111,43 +130,40 @@ async function stampTrackGuard(kind, fence) {
 // it is read from the recorded delivery (the person is the one the text named, which for an
 // arrival can be the one who actually arrived, not the scheduled one). The sibling is consulted
 // only to see that it still exists and is not in a retained-history status.
-async function deliveredSibling(conn, ref, kind, technicianId) {
+// `run`: the visit's current run of homes, when it is in one: a text sent from another home of it covers too.
+async function deliveredSibling(conn, ref, kind, technicianId, run = null) {
+  const stamp = homeStamp(ref.property_id, ref.start);
   const rows = await conn('audit_log as al')
     .join('scheduled_services as sib', 'sib.id', 'al.resource_id')
     .where('al.action', DELIVERED_ACTION)
     .whereRaw("al.metadata->>'kind' = ?", [kind])
     .whereRaw("al.metadata->>'day' = ?", [ref.day])
     .whereRaw("al.metadata->>'customer_id' = ?", [String(ref.customer_id)])
-    .whereRaw("al.metadata->>'property_id' = ?", [String(ref.property_id)])
+    .whereRaw("(al.metadata->>'property_id' = ? OR al.metadata->'named_run'->>? = ?)", [String(ref.property_id), String(ref.id), run ? stamp : ''])
     .whereNot('sib.id', ref.id)
     // THE rule: named = covered. Only a visit whose id the delivered text named is covered by it. A proof
     // written without the list covers nothing.
     .whereRaw("al.metadata->'named_service_ids' @> ?::jsonb", [JSON.stringify([String(ref.id)])])
     // A visit that did not happen (cancelled, skipped, no-show, awaiting re-placement) told the customer
     // nothing about THIS service: the canonical non-performed list. A completed visit still covers.
+    // (The homes a run's text named stay told: `inRun` below.)
     .where(function liveOrLegacyNullStatus() {
       this.whereNull('sib.status').orWhereNotIn('sib.status', RETAINED_HISTORY_STATUSES);
+      if (run) this.orWhereRaw("al.metadata->'named_run'->>? = ?", [String(ref.id), stamp]);
     })
-    // A delivered text told the customer only through a provider id that was NOT reported undelivered: the proof
-    // covers while at least one of its ids (one per contact) has no bounce, or while its on-the-way email landed
-    // (an email leg has no bounce callback here; the SMS bouncing does not untell the email). Decided at READ time from the recorded
-    // bounce row and from the failed status the callback stores on sms_log and the conversation message first, so
-    // neither the bounce/proof order nor a bounce row that could not be written matters.
-    .whereRaw(`(jsonb_array_length(COALESCE(al.metadata->'provider_message_ids', '[]'::jsonb)) = 0
-      OR al.metadata->>'email_delivered' = 'true'
-      OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(al.metadata->'provider_message_ids') AS p(sid)
-        WHERE NOT EXISTS (SELECT 1 FROM audit_log b WHERE b.action = ? AND b.metadata->>'sid' = p.sid)
-          AND NOT EXISTS (SELECT 1 FROM sms_log s WHERE s.twilio_sid = p.sid AND s.status IN ('failed', 'undelivered'))
-          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.twilio_sid = p.sid AND m.delivery_status IN ('failed', 'undelivered'))))`, [BOUNCED_ACTION])
-    .select('sib.id',
+    .whereRaw(PROOF_STANDS_SQL, [BOUNCED_ACTION])
+    .select('sib.id', 'sib.status',
+      conn.raw("al.metadata->'named_run'->>? as named_stamp", [String(ref.id)]),
       conn.raw("al.metadata->>'customer_id' as customer_id"),
       conn.raw("al.metadata->>'property_id' as property_id"),
       conn.raw("al.metadata->>'day' as day"),
       conn.raw("al.metadata->>'technician_id' as delivered_technician_id"));
-  return rows.find((r) => sameTextDay(ref, r) && String(r.delivered_technician_id || '') === String(technicianId || '')) || null;
+  const inRun = (r) => Boolean(run && r.named_stamp === stamp && run.tellers.includes(String(r.id)));
+  const sameHome = (r) => sameTextDay(ref, r) && !RETAINED_HISTORY_STATUSES.includes(r.status);
+  return rows.find((r) => (sameHome(r) || inRun(r)) && String(r.delivered_technician_id || '') === String(technicianId || '')) || null;
 }
 
-async function recordTrackOutcome(ref, kind, covering, technicianId, { critical = false, providerIds = [], namedIds = [], emailDelivered = false } = {}) {
+async function recordTrackOutcome(ref, kind, covering, technicianId, { critical = false, providerIds = [], namedIds = [], namedRun = null, emailDelivered = false } = {}) {
   await auditLog.recordAuditEvent({
     critical,
     actor_type: 'system',
@@ -159,6 +175,7 @@ async function recordTrackOutcome(ref, kind, covering, technicianId, { critical 
       technician_id: technicianId || null,
       ...(providerIds.length ? { provider_message_ids: providerIds } : {}),
       ...(namedIds.length ? { named_service_ids: namedIds } : {}),
+      ...(namedRun ? { named_run: namedRun } : {}),
       ...(emailDelivered ? { email_delivered: true } : {}),
       ...(covering ? { covered_by_scheduled_service_id: covering.id } : {}),
     },
@@ -166,11 +183,11 @@ async function recordTrackOutcome(ref, kind, covering, technicianId, { critical 
 }
 
 // The delivered proof: a critical write, retried once. Never throws: the text is already out.
-async function recordDeliveryProof(ref, kind, technicianId, { providerIds, namedIds, emailDelivered = false }) {
+async function recordDeliveryProof(ref, kind, technicianId, { providerIds, namedIds, namedRun = null, emailDelivered = false }) {
   let last = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      await recordTrackOutcome(ref, kind, null, technicianId, { critical: true, providerIds, namedIds, emailDelivered });
+      await recordTrackOutcome(ref, kind, null, technicianId, { critical: true, providerIds, namedIds, namedRun, emailDelivered });
       return true;
     } catch (err) {
       last = err;
@@ -189,8 +206,8 @@ async function standDown(ref, covering, kind, named, fence) {
   } catch (err) {
     logger.error(`[one-text-per-day] ${kind} covered stamp failed for ${ref.id}: ${err.message}`);
   }
-  logger.info(`[one-text-per-day] ${kind} text for ${ref.id} covered by ${covering.id} (delivered text, same customer, address, technician, day)`);
-  return COVERED_BY_DAY;
+  logger.info(`[one-text-per-day] ${kind} text for ${ref.id} covered by ${covering.id} (delivered text, same customer, technician, day)`);
+  return String(covering.property_id) === String(ref.property_id) ? COVERED_BY_DAY : COVERED_BY_RUN;
 }
 
 /**
@@ -217,20 +234,80 @@ async function sendTrackTextOnce(svc, kind, sendFn, { fence = null, technicianId
   if (!applies) return sendFn();
   let ref = null;
   let named = null;
+  let run = null;
   try {
     ref = await loadRef(db, svc, fence);
-    named = ref ? (technicianId || ref.technician_id) : null;
-    const covering = ref ? await deliveredSibling(db, ref, kind, named) : null;
-    if (covering) return await standDown(ref, covering, kind, named, fence);
+    if (ref) {
+      named = technicianId || ref.technician_id;
+      run = await currentRun(ref, kind);
+      const covering = await deliveredSibling(db, ref, kind, named, run);
+      if (covering) return await standDown(ref, covering, kind, named, fence);
+    }
   } catch (err) {
     logger.error(`[one-text-per-day] ${kind} once-per-day check failed for ${svc.id} (sent as usual): ${err.message}`);
     ref = null;
   }
-  const scope = ref ? await namedScope(ref, kind, named) : null;
-  const result = await (scope && scope.label ? sendFn({ serviceLabel: scope.label }) : sendFn());
-  if (ref && result && result.success === true) await proveIfCurrent(svc, fence, ref, kind, named, result, idsDelivered(kind, result, scope.ids, ref));
+  if (!ref) return sendFn();
+  const scope = { ...(await namedScope(ref, kind, named)), namedRun: await runScope(ref, run, kind) };
+  const result = await (scope.label ? sendFn({ serviceLabel: scope.label }) : sendFn());
+  if (result && result.success === true) await proveIfCurrent(svc, fence, ref, kind, named, result, namedByDelivery(kind, result, scope, ref));
   return result;
 }
+
+// The run of homes this visit is in now, or null (gate off, one home, or a failed read: today's rules then).
+async function currentRun(ref, kind) {
+  if (!firstStopRunTextLive?.()) return null;
+  try {
+    return await loadRun(db, ref.id, kind);
+  } catch (err) {
+    logger.error(`[one-text-per-day] ${kind} run of homes unreadable for ${ref.id} (judged alone): ${err.message}`);
+    return null;
+  }
+}
+
+// What the run's one text stands for besides the sender's home (first-stop-run.js homesAhead): { visit id: stamp }.
+async function runScope(ref, run, kind) {
+  if (!run) return null;
+  try {
+    const told = await db('audit_log').whereIn('resource_id', run.tellers)
+      .whereIn('action', [DELIVERED_ACTION, `track.one_text_per_day.${kind}`])
+      .whereRaw("metadata->>'kind' = ?", [kind]).whereRaw("metadata->>'day' = ?", [ref.day]).select('resource_id');
+    return homesAhead(run, ref.id, new Set(told.map((r) => String(r.resource_id))));
+  } catch (err) {
+    logger.warn(`[one-text-per-day] ${kind} homes ahead unreadable for ${ref.id} (stands for its own home only): ${err.message}`);
+    return null;
+  }
+}
+
+/**
+ * Did a delivered text (one not reported undelivered) of any of `visitIds` already tell this customer, that day?
+ * A home that is quiet by default speaks for its run only while this is false. Throws on a failed read.
+ */
+async function toldByAnyOf(conn, { visitIds, customerId, day, kind }) {
+  if (!visitIds.length) return false;
+  const row = await conn('audit_log as al').whereIn('al.resource_id', visitIds).where('al.action', DELIVERED_ACTION)
+    .whereRaw("al.metadata->>'kind' = ?", [kind]).whereRaw("al.metadata->>'day' = ?", [day])
+    .whereRaw("al.metadata->>'customer_id' = ?", [customerId])
+    .whereRaw(PROOF_STANDS_SQL, [BOUNCED_ACTION]).first('al.id');
+  return Boolean(row);
+}
+
+/** Read only: would this visit's text stand down now, because a delivered text already covers it? Throws on a failed read. */
+async function alreadyCovered(svc, kind) {
+  if (!svc || !svc.property_id || !oneTextPerCustomerDayLive()) return false;
+  const ref = await loadRef(db, svc, null);
+  return Boolean(ref && await deliveredSibling(db, ref, kind, ref.technician_id, await currentRun(ref, kind)));
+}
+
+// What the DELIVERED message stands for: its own home's visits (idsDelivered), and the run's homes ahead. The
+// arrived EMAIL names one visit, so an arrival told by email alone stands for no other home.
+function namedByDelivery(kind, result, { ids, namedRun }, ref) {
+  const namedIds = idsDelivered(kind, result, ids, ref);
+  if (!namedRun || (kind === 'arrived' && !textAccepted(result))) return { namedIds };
+  return { namedIds: [...new Set([...namedIds, ...Object.keys(namedRun)])], namedRun };
+}
+
+const textAccepted = (result) => Array.isArray(result && result.results) && result.results.some((r) => r && r.sent);
 
 // The visits the DELIVERED message named. An arrived text's merged label reaches only the text (SMS or
 // app push) template; the arrived EMAIL never carries it and names the sender's own visit. So when the
@@ -238,8 +315,7 @@ async function sendTrackTextOnce(svc, kind, sendFn, { fence = null, technicianId
 // only the sender is covered and the other visits send their own. The on-the-way text and email name no
 // service (tech, ETA, track link), so either channel stands for the whole scope.
 function idsDelivered(kind, result, scopeIds, ref) {
-  const textAccepted = Array.isArray(result && result.results) && result.results.some((r) => r && r.sent);
-  return kind === 'arrived' && !textAccepted ? [String(ref.id)] : scopeIds;
+  return kind === 'arrived' && !textAccepted(result) ? [String(ref.id)] : scopeIds;
 }
 
 // The provider ids (Twilio SIDs) of the texts a sender result accepted, kept on the proof so a later
@@ -258,14 +334,14 @@ function emailCovers(kind, result) {
 // The proof is written only if the visit STILL matches the attempt's complete fence after the provider
 // call: a visit force-rescheduled or re-armed meanwhile sent a text about an abandoned snapshot, which
 // must not stand down another visit (the text went out and records no proof: the fail-open direction).
-async function proveIfCurrent(svc, fence, ref, kind, named, result, namedIds) {
+async function proveIfCurrent(svc, fence, ref, kind, named, result, delivered) {
   let current = null;
   try {
     current = await loadRef(db, svc, fence);
   } catch (err) {
     logger.error(`[one-text-per-day] ${kind} post-send fence read failed for ${svc.id} (no proof recorded): ${err.message}`);
   }
-  if (current) await recordDeliveryProof(ref, kind, named, { providerIds: acceptedProviderIds(result), namedIds, emailDelivered: emailCovers(kind, result) });
+  if (current) await recordDeliveryProof(ref, kind, named, { providerIds: acceptedProviderIds(result), ...delivered, emailDelivered: emailCovers(kind, result) });
 }
 
 // Join distinct service labels list-style ("A, B & C"), the shape the reminder labels use.
@@ -377,5 +453,7 @@ module.exports = {
   dayOf,
   joinLabels,
   sendTrackTextOnce,
+  toldByAnyOf,
+  alreadyCovered,
   recordBouncedTrackText,
 };

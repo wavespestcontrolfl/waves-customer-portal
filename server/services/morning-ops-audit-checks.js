@@ -28,6 +28,7 @@ const {
 const {
   loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
 } = require('./morning-ops-audit-gap-checks');
+const { runAlertAuditChecks } = require('./morning-ops-alert-audit');
 const { loadLsaSimulationLines } = require('./ads/lsa-simulation');
 
 const MATT_WATCH_START = '2027-01-04';
@@ -824,6 +825,19 @@ async function checkMattLaunchWatch(conn, nowDate) {
   return { items };
 }
 
+// The job form opens a product with no unit in weight ounces, wrong for a liquid or a bag (owner 2026-12-24, Delta Dust).
+async function loadNoUnitLines(conn) {
+  const res = await conn.raw(`
+    SELECT name FROM products_catalog
+    WHERE active = true AND tech_selectable = true AND COALESCE(category, '') <> 'supplies'
+      AND NULLIF(TRIM(rate_unit), '') IS NULL AND NULLIF(TRIM(default_unit), '') IS NULL
+    ORDER BY name
+  `);
+  const names = (res?.rows || []).map((row) => row.name);
+  if (names.length === 0) return [];
+  return [`No unit set: ${names.length} active product(s) open in oz on the job form (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', ...' : ''}).`];
+}
+
 async function loadChemAndStockLines(conn, today) {
   const lines = [];
   const negRes = await conn.raw(`
@@ -831,6 +845,7 @@ async function loadChemAndStockLines(conn, today) {
   `);
   const negCnt = num(negRes?.rows?.[0]?.cnt);
   if (negCnt > 0) lines.push(`Negative stock: ${negCnt} active product(s) below 0.`);
+  lines.push(...await loadNoUnitLines(conn));
   const chemRes = await conn.raw(`
     SELECT COUNT(DISTINCT sr.id)::int AS total,
            COUNT(DISTINCT sp.service_record_id)::int AS logged
@@ -930,6 +945,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),
+    ...await runAlertAuditChecks(conn, nowDate, runCheck),
     await runCheck('matt_launch_watch', 'Matt launch watch (Jan 4–31)', () => checkMattLaunchWatch(conn, nowDate)),
   ];
   if (isFriday) {

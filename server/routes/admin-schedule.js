@@ -1880,9 +1880,18 @@ async function attachPrepaidYearEnds(rows) {
   } catch (err) { logger.warn(`[admin-schedule] prepaid year read failed (${err.code || err.name || 'error'})`); }
 }
 
+// The day list's small "Linked" tag (services/linked-day-jobs.js). A failed read shows no tag.
+async function attachLinkedJobs(rows) {
+  try {
+    const linked = await require('../services/linked-day-jobs').linkedVisitIds(db, rows.map((row) => dateOnlyString(row.scheduledDate)));
+    for (const row of rows) if (linked.has(String(row.id))) row.linkedJobs = true;
+  } catch (err) { logger.warn(`[admin-schedule] linked jobs read failed (${err.code || err.name || 'error'})`); }
+}
+
 async function attachScheduleFeedExtras(req, rows) {
   await attachOfficeToldFields(req, rows);
   await attachPrepaidYearEnds(rows);
+  await attachLinkedJobs(rows);
   await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
 }
 

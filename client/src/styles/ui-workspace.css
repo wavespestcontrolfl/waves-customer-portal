@@ -293,6 +293,8 @@ button.ui-mic.voice-pick-mic::after { content: ""; position: absolute; inset: -8
 /* The talk bar takes the buttons' place, clear of the last line of a draft. */
 .ui-talk-composer--hearing .ask-bar__tools { visibility: hidden; min-height: 64px; box-sizing: border-box; }
 .ui-talk-composer .ask-bar__input { resize: none; }
+/* An email is longer than a text: its box opens to five lines. */
+.ui-talk-composer--email.ask-bar--active .ask-bar__input { min-height: 152px !important; }
 .ui-talk-composer__overlay { position: absolute; inset: 0; z-index: 2; display: flex; align-items: stretch; }
 .ui-talk-composer__overlay--docked { position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 2; }
 .ui-talk-bar {

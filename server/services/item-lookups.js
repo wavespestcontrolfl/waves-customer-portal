@@ -3,7 +3,7 @@
  *
  * - A lookup writes only its own row. The product, its EPA number and its label link are written by the admin's Save.
  * - The server keeps what it read, and Save takes the number and label from there, never from the browser.
- * - No price is looked up or written here.
+ * - No price is looked up or written here. The slow half, web pages and store prices, is item-lookup-finds.js.
  */
 const db = require('../models/db');
 const { epaFacts, findEpaRegistrationByName } = require('./epa-product-label');
@@ -42,12 +42,31 @@ async function searchEpa(name, registration) {
   return { reason: candidates.length ? null : found.reason || found.status, candidates };
 }
 
-// Products already on file with a candidate's number: another size of the same thing, or the same thing under another name.
-async function onFileByRegistration(candidates) {
+// "Fipronil 9.1% + Other 0.5%", or with commas as the form writes it, as a comparable key, whatever the order. null when any part has no plain strength.
+const activeKey = (name, percent) => `${name.toLowerCase().replace(/[^a-z0-9]/g, '')}@${Number(percent)}`;
+function activesOfText(text) {
+  const parts = String(text || '').split(/ \+ |, /).map((part) => /^([^%]*[^%\s])\s+(\d+(?:\.\d+)?)%$/.exec(part.trim()));
+  return parts.every(Boolean) ? parts.map(([, name, percent]) => activeKey(name, percent)).sort().join('+') : null;
+}
+function activesOfRecord({ ingredients, partial }) {
+  if (partial || !ingredients.length || ingredients.some((row) => !row.percent)) return null;
+  return ingredients.map((row) => activeKey(row.name, row.percent)).sort().join('+');
+}
+
+// What is on file for each candidate: `onFile`, products with its number (another size, or the same thing under another name),
+// and `sameActive`, other products with the same active ingredients at the same strength. The second is only a hint that one
+// may be a generic of the other: the uses on their labels are not compared.
+async function withOnFile(candidates) {
   const rows = candidates.length ? await db('products_catalog')
-    .where((q) => q.where({ active: true }).orWhereNull('active'))
-    .whereIn('epa_reg_number', candidates.map((c) => c.registration)).orderBy('name').select('name', 'epa_reg_number') : [];
-  return (registration) => rows.filter((row) => row.epa_reg_number === registration).map((row) => row.name);
+    .where((q) => q.where({ active: true }).orWhereNull('active')).orderBy('name').select('name', 'epa_reg_number', 'active_ingredient') : [];
+  return candidates.map((candidate) => {
+    const actives = activesOfRecord(candidate);
+    const same = (row) => row.epa_reg_number === candidate.registration;
+    return {
+      ...candidate, onFile: rows.filter(same).map((row) => row.name),
+      sameActive: actives ? rows.filter((row) => !same(row) && activesOfText(row.active_ingredient) === actives).map((row) => row.name) : [],
+    };
+  });
 }
 
 async function startLookup({ body, adminId }) {
@@ -58,8 +77,7 @@ async function startLookup({ body, adminId }) {
   const findings = await searchEpa(name, registration);
   const [row] = await db('item_lookups')
     .insert({ kind: 'product', name, findings: JSON.stringify(findings), asked_by: adminId || null }).returning('id');
-  const onFile = await onFileByRegistration(findings.candidates);
-  return { id: row.id, name, reason: findings.reason, candidates: findings.candidates.map((c) => ({ ...c, onFile: onFile(c.registration) })) };
+  return { id: row.id, name, reason: findings.reason, candidates: await withOnFile(findings.candidates) };
 }
 
 // The catalog fields a Save takes from its lookup. No lookup: nothing. A lookup that failed (epaUnknown) or has no picked

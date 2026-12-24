@@ -25,6 +25,7 @@ import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
+import { LeadSpeedChart } from "./quotes/QuoteCharts";
 import {
   ActionFeedback,
   Badge,
@@ -66,6 +67,10 @@ const DRAFT_HOLD_LABELS = {
   open_parcel_basis_unconfirmed_footprint: "Confirm bed area",
   low_confidence_turf_requires_field_verification: "Confirm lawn area",
   zero_turf_verified: "No turf verified",
+  termite_bait_county_photo_disagree: "Check station count",
+  termite_bait_photo_unavailable: "Check station count",
+  termite_bait_cage_unconfirmed: "Check station count",
+  termite_bait_length_unusual: "Check station count",
 };
 
 function leadDraftSummaryText(preview) {
@@ -1511,10 +1516,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       compact: ["identity", "status"],
       full: ALL_LEAD_TABLE_COLUMNS,
     }[columnMode];
-    const renderedColumns = LEAD_TABLE_COLUMNS.filter((column) =>
-      renderedColumnIds.includes(column.id),
-    );
     const renderedColumnSet = new Set(renderedColumnIds);
+    const renderedColumns = LEAD_TABLE_COLUMNS.filter((column) => renderedColumnSet.has(column.id));
     const renderedColumnWidth = renderedColumns.reduce(
       (sum, column) => sum + column.width,
       0,
@@ -1533,6 +1536,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             onShowAllLeads={showAllLeads}
             onClearFilters={clearFilters}
           />
+          <LeadSpeedChart />
           <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
             {{
               loading: "Loading leads…",

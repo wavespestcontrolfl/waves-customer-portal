@@ -83,17 +83,16 @@ describe('ServiceRecapModal never offers or records mL', () => {
     expect(JSON.stringify(body)).not.toMatch(ML_TEXT);
   });
 
-  test('a perimeter spray labeled in mL starts at the 4 oz house default, never its mL band', async () => {
+  test('a perimeter spray labeled in mL with no rule of its own shows no rate, never its mL band', async () => {
     const request = makeRequest();
     render(<ServiceRecapModal service={{ id: 'svc-1' }} request={request} onClose={() => {}} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Example Insecticide SC' }));
-    expect(screen.getByLabelText('Application rate for Example Insecticide SC')).toHaveValue(4);
-    expect(screen.getByText('oz')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Application rate for Example Insecticide SC')).toBeNull();
     expect(document.body.textContent).not.toMatch(ML_TEXT);
 
     const body = await submittedBody(request);
-    expect(productIn(body, 12)).toMatchObject({ rate_confirmed: true, application_rate: 4, rate_unit: 'oz' });
+    expect(productIn(body, 12)).not.toHaveProperty('application_rate');
     expect(JSON.stringify(body)).not.toMatch(ML_TEXT);
   });
 
