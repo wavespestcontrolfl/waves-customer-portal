@@ -11781,4 +11781,6 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 
 **Intelligence Bar complete a visit (`GATE_IB_COMPLETE_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/dispatch/:serviceId/complete` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `completeScheduledService` for an admin. The new gate is read only by the Intelligence Bar.
 
+**Intelligence Bar enter an expense (`GATE_IB_ENTER_EXPENSE`, owner 2026-12-24): no public route changes.** `POST /api/admin/tax/expenses` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for an admin. The new gate is read only by the Intelligence Bar.
+
 **Intelligence Bar place a call (`GATE_IB_PLACE_CALL`, owner 2026-12-24): no public route changes.** `POST /api/admin/communications/call` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for an admin. The new gate is read only by the Intelligence Bar.
