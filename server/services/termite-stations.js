@@ -335,6 +335,25 @@ function lockStationRoster(trx, customerId, program) {
   return trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`termite_stations:${customerId}:${normalizeProgram(program)}`]);
 }
 
+// Moves are judged by where every station ENDS, not by payload order: station A may
+// take the spot station B leaves in the same save, and two may swap. When every
+// destination is free of the others, of a new pin and of a station that stays, the
+// movers' old spots are vacated up front; otherwise nothing changes here and the
+// one-by-one occupancy check below refuses the clash.
+function vacateMovedPositions(entries, activeById, activeByPosition) {
+  const moves = entries.filter((entry) => entry?.id != null && entry.shape != null && activeById.has(String(entry.id)));
+  const movers = new Set(moves.map((entry) => activeById.get(String(entry.id))));
+  const keyOf = (entry) => positionKey(sanitizeStationShape(entry.shape));
+  const taken = new Set(entries.filter((entry) => entry?.id == null && entry?.shape != null).map(keyOf));
+  for (const entry of moves) {
+    const key = keyOf(entry);
+    const occupant = activeByPosition.get(key);
+    if (!key || taken.has(key) || (occupant && !movers.has(occupant))) return;
+    taken.add(key);
+  }
+  for (const [key, station] of [...activeByPosition]) if (movers.has(station)) activeByPosition.delete(key);
+}
+
 async function upsertStationsForCustomer(trx, { customerId, entries = [], program = 'termite' } = {}) {
   const summary = {
     created: 0, moved: 0, retired: 0, deduped: 0, skipped: [], stationIdByIndex: new Map(),
@@ -429,14 +448,12 @@ async function upsertStationsForCustomer(trx, { customerId, entries = [], progra
     // NEW pin in the same hole (in this same payload) is a replacement,
     // not a replay, and must insert a fresh row
     const retiredKey = positionKey(station.geometry_image);
-    if (retiredKey && activeByPosition.get(retiredKey) === station) {
-      activeByPosition.delete(retiredKey);
-    }
+    if (retiredKey && activeByPosition.get(retiredKey) === station) activeByPosition.delete(retiredKey);
     activeById.delete(String(station.id));
     activeCount -= 1;
     summary.retired += 1;
   }
-
+  vacateMovedPositions(entries, activeById, activeByPosition);
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i] || {};
     const hasId = entry.id != null && String(entry.id).trim() !== '';

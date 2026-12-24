@@ -56,6 +56,12 @@ function catByKey(categories, key) {
   return (categories || []).find((c) => c.key === key) || null;
 }
 
+// The named categories the photo read flagged (watch or needs attention). The report no longer lists the
+// category rows, so a card is the only place the customer reads these sentences.
+function flaggedOf(categories, ...keys) {
+  return (categories || []).filter((c) => c && keys.includes(c.key) && ['watch', 'needs_attention'].includes(c.status));
+}
+
 // Visual-category status (strong/healthy/watch/needs_attention/tracking) → card status.
 function cardStatusFor(catStatus) {
   if (catStatus === 'needs_attention') return 'needs_attention';
@@ -139,7 +145,8 @@ function buildTreeShrubInsightCards({
       status: 'watch',
       confidence: 'area_estimated',
       headline: 'The beds may be staying a little wet',
-      whatWeSaw: 'Wet-bed clues with the weekly water running above what the planting needs.',
+      whatWeSaw: ['Wet-bed clues with the weekly water running above what the planting needs.',
+        ...flaggedOf(categories, 'water_heat_mechanical_stress').map((c) => c.customerExplanation)].join(' '),
       whyItMatters: 'Staying too wet can drive leaf spot and root stress in landscape beds.',
       wavesAction: 'Documented the moisture and noted it for the next visit.',
       customerAction: 'Ease back on irrigation in that area and let us know if it stays soggy.',
@@ -176,20 +183,18 @@ function buildTreeShrubInsightCards({
   }
 
   // ── Color & vigor recovery ─────────────────────────────────────────────────────
-  const color = catByKey(categories, 'leaf_color_vigor');
-  const foliage = catByKey(categories, 'foliage_fullness');
-  const weak = [color, foliage].filter((c) => c && c.status === 'needs_attention');
+  const weak = flaggedOf(categories, 'foliage_fullness', 'leaf_color_vigor');
   if (weak.length) {
     cards.push({
       category: 'color_vigor',
       status: 'watch',
       confidence: 'ai_supported',
       headline: 'Some thin or off-color foliage',
-      whatWeSaw: 'Fullness and color are down in places, mostly where the plants are most stressed.',
+      whatWeSaw: weak.map((c) => c.customerExplanation).join(' '),
       whyItMatters: 'Plants weaken when they can’t recover between stresses.',
       wavesAction: has('fertilizer') || has('supplement') || has('systemic')
-        ? 'Fed the plants to support color and new growth, and adjusted the program accordingly.'
-        : 'Adjusted the program toward color and density recovery.',
+        ? 'Fed the plants to support color and new growth.'
+        : 'Documented the areas for comparison next visit.',
       nextVisitPlan: 'Recheck fullness and color next visit.',
     });
   }

@@ -201,7 +201,7 @@ function buildLawnInsightCards({ categories = [], water = {}, mowing = null, gra
   if (weed && (weed.status === 'watch' || weed.status === 'needs_attention')) {
     cards.push({
       category: 'weeds', status: weed.status, confidence: 'ai_supported',
-      headline: weed.status === 'needs_attention' ? 'Weed pressure is climbing' : 'A little weed activity to keep ahead of',
+      headline: weed.status === 'needs_attention' ? 'Noticeable weeds in the lawn' : 'A little weed activity to keep ahead of',
       whatWeSaw: 'Weeds competing with the turf in places.',
       whyItMatters: 'Weeds spread fastest when the turf is thin or stressed.',
       wavesAction: has('pre_emergent')
@@ -227,17 +227,16 @@ function buildLawnInsightCards({ categories = [], water = {}, mowing = null, gra
   }
 
   // ── Coverage / color recovery ──────────────────────────────────────────────────
-  const coverage = catByKey(categories, 'coverage');
-  const color = catByKey(categories, 'color_vigor');
-  const weakGrowth = [coverage, color].filter((c) => c && c.status === 'needs_attention');
+  // The report no longer lists the category rows, so this card is where the customer reads these sentences.
+  const weakGrowth = categories.filter((c) => ['coverage', 'color_vigor'].includes(c.key) && ['watch', 'needs_attention'].includes(c.status));
   if (weakGrowth.length) {
     cards.push({
       category: 'coverage', status: 'watch', confidence: 'ai_supported',
       headline: 'Some thinning and uneven color',
-      whatWeSaw: 'Coverage and color are down in places, mostly where the lawn is most stressed.',
+      whatWeSaw: weakGrowth.map((c) => c.customerExplanation).join(' '),
       whyItMatters: 'Turf weakens when it can’t recover between stresses.',
       wavesAction: has('fertilizer') || has('supplement')
-        ? 'Fed the lawn to support density and color recovery, and shifted the program accordingly.'
+        ? 'Fed the lawn to support density and color recovery.'
         : null,
       nextVisitPlan: 'Recheck density and color next visit.',
     });

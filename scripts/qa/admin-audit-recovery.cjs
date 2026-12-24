@@ -120,7 +120,7 @@ async function main() {
       assert.equal(await page.getByText('No posts found').count(), 0);
       await capture('blog-list-error');
       failPosts = false;
-      await page.getByRole('button', { name: 'Try again' }).click();
+      await page.getByRole('button', { name: 'Retry', exact: true }).click();
       await page.getByText('No posts found').waitFor();
       await page.goto(`${server.baseUrl}/qa-reschedule`);
       await page.getByRole('dialog', { name: 'Reschedule service' }).waitFor();

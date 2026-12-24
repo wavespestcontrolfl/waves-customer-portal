@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Badge, Button, Card, Select as UiSelect } from "../../components/ui";

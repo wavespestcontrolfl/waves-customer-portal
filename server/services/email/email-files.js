@@ -1,7 +1,7 @@
 // Files staff attach to an email: stored privately when picked, read back when the email goes out.
 const { randomUUID } = require('crypto');
 const multer = require('multer');
-const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 const config = require('../../config');
 const db = require('../../models/db');
 
@@ -48,7 +48,8 @@ async function chosenFiles({ fileIds }) {
   if (fileIds === undefined || fileIds === null) return {};
   if (!Array.isArray(fileIds) || fileIds.length > MAX_FILES || !fileIds.every((id) => UUID_RE.test(id))) return { error: `An email can carry up to ${MAX_FILES} files.` };
   if (!fileIds.length) return {};
-  const rows = await db('email_files').whereIn('id', fileIds).select('id', 'name', 'size');
+  // Choosing a file starts its KEEP_DAYS again, in one step with the check that it is still here (see deleteOldFiles).
+  const rows = await db('email_files').whereIn('id', fileIds).update({ created_at: db.fn.now() }).returning(['id', 'name', 'size']);
   const files = [...new Set(fileIds)].map((id) => rows.find((row) => row.id === id.toLowerCase()));
   if (files.includes(undefined)) return { error: 'An attached file is no longer here. Remove it and attach it again.' };
   if (totalSize(files) > MAX_BYTES) return { error: TOO_LARGE };
@@ -75,4 +76,35 @@ async function loadFiles(files, conn = db) {
   }
 }
 
-module.exports = { MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };
+// The nightly cleanup: a sent email keeps its attachments in Gmail, so a stored copy is only for a draft or a
+// scheduled email. It goes KEEP_DAYS after it was uploaded or last chosen for an email, or after a scheduled email
+// that carried it was last touched.
+const KEEP_DAYS = 30;
+async function deleteOldFiles(limit = 200) {
+  const cutoff = db.raw(`now() - interval '${KEEP_DAYS} days'`);
+  const rows = await db('email_files as f').where('f.created_at', '<', cutoff)
+    .whereNotExists(db('scheduled_emails as s').select(db.raw('1')).whereRaw("s.files @> jsonb_build_array(jsonb_build_object('id', f.id))")
+      .where((q) => q.whereNotIn('s.status', ['sent', 'cancelled']).orWhere('s.updated_at', '>=', cutoff)))
+    .orderBy('f.created_at').limit(limit).select('f.id', 'f.s3_key');
+  return deleteStored(rows, (q) => q.where('created_at', '<', cutoff));
+}
+
+async function deleteStored(rows, stillDue = (q) => q) {
+  let deleted = 0, failed = 0;
+  for (const row of rows) {
+    try {
+      deleted += await db.transaction(async (trx) => {
+        // The row goes first, and only if nobody chose it since the list was read; an email choosing it now waits
+        // for this to finish, then finds it gone. If storage refuses, the row comes back for the next night.
+        const gone = await stillDue(trx('email_files').where({ id: row.id })).del();
+        if (gone) await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: row.s3_key }));
+        return gone;
+      });
+    } catch { failed += 1; }
+  }
+  if (failed) throw new Error(`${failed} of ${rows.length} email file(s) could not be deleted`);
+  return deleted;
+}
+const deleteFiles = async (ids) => deleteStored(await db('email_files').whereIn('id', ids).select('id', 's3_key'));
+
+module.exports = { deleteOldFiles, deleteFiles, UUID_RE, MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };

@@ -3006,6 +3006,33 @@ describe('Agent Estimate round-7 hardening', () => {
     expect(writes).toEqual([]);
   });
 
+  test('guard: an unchanged card still saves when its stored inputs come back in another key order (jsonb)', async () => {
+    const { database, writes } = makeDatabase();
+    mockDb.mockImplementation(database);
+    mockTransactionDb = database;
+    mockGenerateEstimate.mockReturnValue(LAWN_TREE_ENGINE_RESULT);
+    // Two services with no protocol or inventory row, and two unverified facts: each is one lane reason, in key order.
+    const proposed = {
+      ...INPUT,
+      engineInputs: { ...INPUT.engineInputs, services: { treeShrub: {}, lawn: {} } },
+      propertyFacts: { yearBuilt: { value: 1999 }, stories: { value: 1 } },
+    };
+    const stored = {
+      ...INPUT,
+      propertyFacts: { stories: { value: 1 }, yearBuilt: { value: 1999 } },
+      engineInputs: { services: { lawn: {}, treeShrub: {} }, lotSqFt: 8000, homeSqFt: 2000, lotSizeMeasured: true },
+    };
+    expect(stored).toEqual(proposed);
+    const card = await executeEstimateTool('create_agent_estimate_draft', proposed);
+    expect(card.lane_reasons.filter((reason) => /does not cover/.test(reason)).length).toBeGreaterThan(1);
+    const approvedPreviewFingerprint = agentEstimatePreviewFingerprint(card);
+    const preflight = await executeEstimateTool('create_agent_estimate_draft', stored);
+    expect(agentEstimatePreviewFingerprint(preflight)).toBe(approvedPreviewFingerprint);
+    const result = await executeEstimateTool('create_agent_estimate_draft', stored, { confirmed: true, approvedPreviewFingerprint });
+    expect(result).toEqual(expect.objectContaining({ success: true }));
+    expect(writes.find((write) => write.table === 'estimates')).toBeTruthy();
+  });
+
   test('confirmed persistence accepts an unchanged preview fingerprinted from the safe preview', async () => {
     const { database, writes } = makeDatabase();
     mockDb.mockImplementation(database);

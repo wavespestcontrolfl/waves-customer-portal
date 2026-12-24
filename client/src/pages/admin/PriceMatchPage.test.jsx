@@ -149,12 +149,12 @@ it("clears a recovered poll error without hiding an action failure", async () =>
   failRead = true;
   await act(async () => refresh.callback());
   expect(screen.getByText("Synthetic read failure")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
   failRead = false;
   await act(async () => refresh.callback());
   expect(screen.queryByText("Synthetic read failure")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByText("Synthetic scan failure")).toBeInTheDocument();
 });
 

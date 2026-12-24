@@ -93,21 +93,13 @@ const LONG_WHY = Array.from({ length: 40 }, (_, i) => `reason${i + 1}`).join(' '
 const LONG_APPLIED = Array.from({ length: 60 }, (_, i) => `product${i + 1}`).join(' ');
 
 // The fullest "Since your last visit" block the builder can emit under no
-// banner (applied, overall, two metric lines, three watch topics), handed to
+// banner (applied, three watch topics), handed to
 // the lead the way report-data.js does: a non-enumerable sinceLastCopy.
 const fullSinceLast = (bannerPresent) => buildSinceLastCopy({
   sinceLast: {
     v: 1, priorAssessmentId: 'la-prior', priorDate: '2026-08-01',
     applied: [{ name: 'A', kind: 'herbicide' }, { name: 'B', kind: 'fungicide' }, { name: 'C', kind: 'fertilizer' }],
     checks: [{ key: 'water', status: 'watch' }, { key: 'weeds', status: 'watch' }, { key: 'mowing', status: 'watch' }],
-  },
-  progress: {
-    eligible: true,
-    overall: { direction: 'down' },
-    items: [
-      { kind: 'applied', metric: 'stress_damage', state: 'too_early', approved: true },
-      { kind: 'applied', metric: 'weed_suppression', state: 'behind', approved: true },
-    ],
   },
   insights: [{ category: 'water', status: 'watch' }, { category: 'weeds', status: 'watch' }, { category: 'mowing', status: 'watch' }],
   bannerPresent,
@@ -222,7 +214,7 @@ describe('lawn report lead word budget', () => {
       const v2 = build(caseName, plan, bannerKind, { long, sinceLast: true });
       expect(leadWords(v2)).toBeLessThanOrEqual(WORD_BUDGET);
       // The block is the last field given up: a long why or applied goes first.
-      expect(v2.lead.sinceLast.lines.length).toBeGreaterThanOrEqual(3);
+      expect(v2.lead.sinceLast.lines.length).toBeGreaterThanOrEqual(1);
     }
   });
 

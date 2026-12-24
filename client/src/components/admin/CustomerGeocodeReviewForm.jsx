@@ -211,7 +211,7 @@ export default function CustomerGeocodeReviewForm({
           Mark saved address outside service area
         </Button>
         {!hasCompletePin(record.customer) && (
-          <Button variant="primary" className="shrink-0" onClick={() => onResolve({ revision: record.revision, action: "retry" })} disabled={saving || conflicted || unavailable || addressChanged}>Retry saved address</Button>
+          <Button variant="primary" className="shrink-0" onClick={() => onResolve({ revision: record.revision, action: "retry" })} disabled={saving || conflicted || unavailable || addressChanged}>Retry</Button>
         )}
         <Button variant="ghost" className="shrink-0" onClick={onCancel} disabled={cancelDisabled}>Cancel</Button>
       </div>

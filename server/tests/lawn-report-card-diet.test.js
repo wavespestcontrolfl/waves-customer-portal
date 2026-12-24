@@ -123,3 +123,25 @@ describe('coverage card tag', () => {
     expect(on.find((c) => c.headline === 'Water coverage is the main thing to watch').kind).toBe('coverage_watch');
   });
 });
+
+describe('thin turf and color keep their words after the category rows left the report (owner 2026-12-22)', () => {
+  const { buildVisualDiagnosisCategories } = require('../services/service-report/lawn-visual-diagnosis');
+  const cardsFor = (scores) => buildLawnInsightCards({
+    categories: buildVisualDiagnosisCategories({
+      scores: { turfDensity: 90, colorHealth: 90, weedSuppression: 95, stressDamage: 95, fungusControl: 95, ...scores },
+    }),
+  });
+
+  test('the watch level gets a card with the same sentences', () => {
+    expect(cardOf(cardsFor({ turfDensity: 60, colorHealth: 60 }), 'coverage')).toMatchObject({
+      status: 'watch',
+      whatWeSaw: 'Some thinning or patchiness starting to show. Color is a little uneven or off in places.',
+      wavesAction: null,
+    });
+  });
+
+  test('only the flagged part is described, and a healthy lawn gets no card', () => {
+    expect(cardOf(cardsFor({ colorHealth: 40 }), 'coverage').whatWeSaw).toBe('Yellowing or off-color areas that need support.');
+    expect(cardOf(cardsFor({}), 'coverage')).toBeUndefined();
+  });
+});

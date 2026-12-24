@@ -125,7 +125,7 @@ describe('ZoneMarkingStep', () => {
     );
     fireEvent.click(screen.getByText('+'));
     expect(onSetMark).toHaveBeenCalledWith('Perimeter', { type: 'circle', cx: 0.4, cy: 0.4, r: 0.085 });
-    fireEvent.click(screen.getByText('Remove mark'));
+    fireEvent.click(screen.getByText('Remove'));
     expect(onClearMark).toHaveBeenCalledWith('Perimeter');
   });
 
@@ -156,7 +156,7 @@ describe('ZoneMarkingStep', () => {
     );
     fireEvent.click(screen.getByText('+'));
     fireEvent.click(screen.getByText('-'));
-    fireEvent.click(screen.getByText('Remove mark'));
+    fireEvent.click(screen.getByText('Remove'));
     expect(onSetMark).not.toHaveBeenCalled();
     expect(onClearMark).not.toHaveBeenCalled();
   });

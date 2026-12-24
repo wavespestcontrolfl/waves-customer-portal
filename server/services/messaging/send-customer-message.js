@@ -833,16 +833,6 @@ async function sendCustomerMessageCore(input) {
     || (['lead', 'customer'].includes(input.audience)
       && ['conversational', 'card_request'].includes(input.purpose)
       && input.entryPoint === 'admin_communications_manual_sms')
-    // The estimate page's "text me the packet" send (estimate-public.js
-    // POST /:token/service-details/send, B01): a bearer-token page whose
-    // recipient can be a stranger's wrong number, so the phone lock (the STOP /
-    // wrong-number writers' own lockSmsPhone) is held through the provider
-    // request, and for a customer-backed estimate the customer-comms lock too
-    // (the sms_enabled writer's lock, taken first). Suppression and consent
-    // reload under them and fail closed. A lead has no customer row: phone only.
-    || (['lead', 'customer'].includes(input.audience) && input.purpose === 'estimate_followup'
-      && input.entryPoint === 'estimate_service_details_send'
-      && input.metadata?.original_message_type === 'estimate_service_details')
     // The Auto Pay setup link (autopay-setup-link.js) when its caller pins the recipient it
     // showed on a confirm card: a bearer link to the customer's payment page, so the
     // customer-comms + phone locks and the customer row are held through the provider

@@ -113,9 +113,9 @@ describe('AdsGapRulePanel', () => {
     });
     render(<AdsGapRulePanel />);
     const input = await filledForm();
-    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.change(input, { target: { value: '99' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('weekday_limit must be 1 to 30', {}, { timeout: 4000 })).toBeInTheDocument();
     const put = calls.find((c) => c.method === 'PUT');
     expect(put.body).toEqual({ weekday_limit: 99 });
@@ -129,7 +129,7 @@ describe('AdsGapRulePanel', () => {
     render(<AdsGapRulePanel />);
     await filledForm();
     fireEvent.change(screen.getByLabelText('Sunday limit'), { target: { value: '3' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2));
     expect(calls.find((c) => c.method === 'PUT').body).toEqual({ sunday_limit: 3 });
   });
@@ -161,7 +161,7 @@ describe('AdsGapRulePanel', () => {
     await waitFor(() => expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2));
     expect(screen.getByLabelText('Weekday limit')).toHaveValue(11);
     expect(screen.getByLabelText('Saturday limit')).toHaveValue(5);
-    expect(screen.getByRole('button', { name: 'Save settings' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('states the full budget for a keep-on hold and shows server errors inline', async () => {

@@ -111,7 +111,7 @@ describe('cards a call verdict cannot settle', () => {
 });
 
 describe('promised reschedule link review', () => {
-  it('reloads a changed card after a stale Mark handled action and retries with the refreshed version', async () => {
+  it('reloads a changed card after a stale Done action and retries with the refreshed version', async () => {
     const stale = { ...ordinary, id: 'promise', first_name: 'Promise', last_name: 'Card',
       reason_code: 'reschedule_link_promise', feedback_verdict: null };
     const refreshed = { ...stale, first_name: 'Updated', updated_at: '2026-09-13T04:01:00.000Z' };
@@ -132,7 +132,7 @@ describe('promised reschedule link review', () => {
 
     render(<TriageInboxTabV2 />);
     const staleCard = (await screen.findByText('Promise Card')).closest('.py-4');
-    fireEvent.click(within(staleCard).getByRole('button', { name: /mark handled/i }));
+    fireEvent.click(within(staleCard).getByRole('button', { name: /^done$/i }));
     await waitFor(() => expect(listLoads).toBe(2));
     expect(screen.getByText('Updated Card')).toBeInTheDocument();
     expect(screen.getByText(/review the refreshed card before marking it handled/i)).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe('promised reschedule link review', () => {
     });
 
     const updatedCard = screen.getByText('Updated Card').closest('.py-4');
-    fireEvent.click(within(updatedCard).getByRole('button', { name: /mark handled/i }));
+    fireEvent.click(within(updatedCard).getByRole('button', { name: /^done$/i }));
     await waitFor(() => expect(resolveAttempts).toBe(2));
     expect(adminFetch).toHaveBeenCalledWith('/admin/triage/promise/resolve', {
       method: 'PUT', body: JSON.stringify({ expected_updated_at: refreshed.updated_at }),

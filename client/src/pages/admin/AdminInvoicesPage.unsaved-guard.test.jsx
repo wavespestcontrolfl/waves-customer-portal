@@ -81,6 +81,7 @@ async function openEditForm() {
   await screen.findByText("#WPC-TEST-0001");
   const row = document.querySelector('button[aria-controls="invoice-detail-inv-draft-1"]');
   if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
+  fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
   fireEvent.click(await screen.findByRole("button", { name: "Edit", exact: true }));
   const notes = await screen.findByLabelText("Notes (optional)");
   await vi.waitFor(() => expect(notes).toHaveValue("Loaded notes"));

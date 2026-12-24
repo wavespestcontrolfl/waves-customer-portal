@@ -40,7 +40,12 @@ describe('startMethodFor', () => {
     expect(startMethodFor(granular, 'granular_broadcast')).toBe('granular_broadcast');
     expect(startMethodFor(granular, 'spot_treatment')).toBe('spot_treatment');
     expect(startMethodFor(granular, 'soil_drench')).toBe('soil_drench');
-    expect(startMethodFor(granular, undefined)).toBeUndefined();
     expect(startMethodFor(liquid, 'broadcast_spray')).toBe('broadcast_spray');
+  });
+
+  test('with no method, only a product with one way to go down starts on it', () => {
+    expect(startMethodFor(granular, undefined)).toBe('granular_broadcast');
+    expect(startMethodFor({ name: 'Test Liquid Feed', category: 'fertilizer', formulation: 'liquid' }, '')).toBe('broadcast_spray');
+    expect(startMethodFor(liquid, undefined)).toBeUndefined();
   });
 });

@@ -7,19 +7,18 @@
 // primitives rather than importing them, matching how pestV2 is structured.
 //
 // Positioning: Waves MONITORS landscape plant health and watches for issues before
-// they become bigger problems. So the hero leads with overall landscape plant
-// health + a peace-of-mind line, then the five photo-diagnosis categories, then
-// findings organized by plant group.
+// they become bigger problems. So the hero leads with what we found + a
+// peace-of-mind line, then the findings, then findings organized by plant group.
 //
 // Honest-copy guards (presentation-side mirror of the server guards):
-//   - A null/undefined score renders "Tracking", never 0.
+//   - No score, rating or grade of any kind (owner 2026-12-22).
 //   - Pest/disease rows say "signals", never "infestation"/"diseased".
 //   - Charts hide themselves when inputs are missing, rather than drawing empty.
 
-import { useRef, useState, useEffect, createContext, useContext } from 'react';
+import { outsideSlider } from '../../../lib/lawn-slider';
+import { createContext, useContext } from 'react';
 import { COLORS, FONTS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
-import { usePrintRequested } from '../usePrintRequested';
 
 export const PrintContext = createContext(false);
 function usePrint() { return useContext(PrintContext); }
@@ -33,8 +32,7 @@ const BORDER = CUSTOMER_SURFACE.border;
 const CARD = COLORS.white;
 const TAN = '#F2EEE0';
 
-// ── Status system — one vocabulary for the overall score + 5 diagnosis bars +
-// insight cards + plant groups. Customer-safe words only. ───────────────────────
+// ── Status system — one vocabulary for the insight cards + plant groups. Customer-safe words only. ───────────────────────
 export const STATUS = {
   strong: { label: 'Strong', color: COLORS.glassNavy },
   healthy: { label: 'Healthy', color: COLORS.glassNavy },
@@ -49,121 +47,7 @@ export const STATUS = {
 };
 export function statusMeta(key) { return STATUS[key] || STATUS.tracking; }
 
-// null / undefined / '' → UNKNOWN (NaN), never 0 (the Number(null) === 0 trap).
-export function toScore(value) {
-  if (value === null || value === undefined || value === '') return NaN;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : NaN;
-}
-// 0-100 → status band (85/70/55, matches the server scoreStatus). NaN → tracking.
-export function scoreStatus(value) {
-  const n = toScore(value);
-  if (!Number.isFinite(n)) return 'tracking';
-  if (n >= 85) return 'strong';
-  if (n >= 70) return 'healthy';
-  if (n >= 55) return 'watch';
-  return 'needs_attention';
-}
-const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
-
-// Print (the PDF/static render via PrintContext, or the live page's @media
-// print pass via beforeprint) and reduced motion skip the animations and
-// render the final frame immediately.
-function useSettled() {
-  const print = usePrint();
-  const printing = usePrintRequested();
-  return print || printing || (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-}
-
-function useMounted(delay = 40) {
-  const reduce = useSettled();
-  const [m, setM] = useState(reduce);
-  useEffect(() => {
-    if (reduce) return undefined;
-    const t = setTimeout(() => setM(true), delay);
-    return () => clearTimeout(t);
-  }, [reduce, delay]);
-  return reduce || m;
-}
-
-
-// Scroll-triggered variant: flips true when the element scans into view, so
-// gauges fill as the customer reaches them (owner ask 2026-07-09). Print and
-// reduced-motion render the final frame immediately.
-function useInViewOnce(threshold = 0.35) {
-  const reduce = useSettled();
-  const ref = useRef(null);
-  const [inView, setInView] = useState(reduce);
-  useEffect(() => {
-    if (reduce || inView) return undefined;
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') { setInView(true); return undefined; }
-    const obs = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) { setInView(true); obs.disconnect(); }
-    }, { threshold });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [reduce, inView, threshold]);
-  return [ref, reduce || inView];
-}
-
-// Counts the displayed number up in step with the ring draw-in; snaps straight
-// to the final value for print / reduced motion.
-function useCountUp(target, run, duration = 900) {
-  const reduce = useSettled();
-  const [shown, setShown] = useState(reduce ? target : 0);
-  useEffect(() => {
-    if (!Number.isFinite(target)) return undefined;
-    if (reduce || !run) { setShown(reduce ? target : 0); return undefined; }
-    let raf;
-    const t0 = performance.now();
-    const tick = (t) => {
-      const p = Math.min(1, (t - t0) / duration);
-      setShown(target * (1 - Math.pow(1 - p, 3)));
-      if (p < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, run, reduce, duration]);
-  // Settled reads the target directly: the print flush commits synchronously
-  // and must not wait on the effect above to copy it into state.
-  return reduce ? target : shown;
-}
-
 // ── Primitives ──────────────────────────────────────────────────────────────────
-export function ScoreRing({ value, size = 120, stroke = 10, status }) {
-  const [ringRef, ringInView] = useInViewOnce(0.4);
-  const printing = usePrintRequested();
-  const n = toScore(value);
-  const known = Number.isFinite(n);
-  const shown = useCountUp(known ? Math.round(n) : 0, known && ringInView);
-  const meta = statusMeta(status || (known ? scoreStatus(n) : 'tracking'));
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const pct = known ? clamp(n) / 100 : 0;
-  const offset = c * (1 - pct);
-  return (
-    <svg ref={ringRef} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img"
-         aria-label={known ? `Score ${Math.round(n)} of 100` : 'Not yet scored'}>
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={BORDER} strokeWidth={stroke} />
-      {known && (
-        <circle
-          cx={size / 2} cy={size / 2} r={r} fill="none"
-          stroke={meta.color} strokeWidth={stroke} strokeLinecap="round"
-          strokeDasharray={c} strokeDashoffset={ringInView ? offset : c}
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-          style={{ transition: printing ? 'none' : 'stroke-dashoffset 0.9s cubic-bezier(0.4,0,0.2,1)' }}
-        />
-      )}
-      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle"
-            style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: known ? TEXT : MUTED }}
-            fontSize={size * 0.3}>
-        {known ? Math.round(shown) : '—'}
-      </text>
-    </svg>
-  );
-}
-
 // Watch / Attention / Urgent pills pulse their dot (owner 2026-07-21) so the
 // states that need eyes read as live. Reduced-motion users get a steady dot.
 const PULSE_STATUSES = new Set(['watch', 'needs_attention', 'urgent']);
@@ -245,10 +129,9 @@ function TechParagraphCard({ text }) {
 // ── 1. Tree & Shrub Health Snapshot (hero) ──────────────────────────────────────
 export function TreeShrubSnapshotHero({ snapshot = {}, techParagraph }) {
   const {
-    overallScore, statusHeadline, scoreExplanation, peaceOfMind, todaysFocus = [],
+    statusHeadline, peaceOfMind, todaysFocus = [],
     watching = [], wavesNext, customerAction, noActionNeeded, nextVisit,
   } = snapshot;
-  const status = snapshot.status || scoreStatus(overallScore);
   const hasNextVisit = nextVisit && nextVisit.label && nextVisit.label !== 'Invalid Date';
   const nextVisitText = hasNextVisit
     ? (nextVisit.source === 'estimated'
@@ -257,26 +140,20 @@ export function TreeShrubSnapshotHero({ snapshot = {}, techParagraph }) {
     : null;
   return (
     <Card style={{ background: TAN }}>
-      <div className="report-template-column" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-        <div style={{ flex: 'none' }}>
-          <ScoreRing value={overallScore} status={status} size={116} />
-        </div>
-        <div style={{ flex: 1, minWidth: 220 }}>
+      <div style={{ minWidth: 0 }}>
+        {statusHeadline ? (
           <div data-gt="eyebrow" style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: '0.08em', color: MUTED, fontWeight: 700, marginBottom: 4 }}>
-            Overall Landscape Plant Health
+            What we found today
           </div>
-          <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontSize: 20, fontWeight: 500, lineHeight: 1.2, color: TEXT, margin: '0 0 8px' }}>
-            {statusHeadline || statusMeta(status).label}
-          </h2>
-          {scoreExplanation ? (
-            <p style={{ fontSize: 16, color: BODY, lineHeight: 1.5, margin: '0 0 6px' }}>{scoreExplanation}</p>
-          ) : null}
-          {todaysFocus.length ? (
-            <div style={{ fontSize: 14, color: MUTED, lineHeight: 1.5 }}>
-              <strong style={{ color: BODY }}>Today&apos;s focus:</strong> {todaysFocus.join(' · ')}
-            </div>
-          ) : null}
-        </div>
+        ) : null}
+        <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontSize: 20, fontWeight: 500, lineHeight: 1.2, color: TEXT, margin: '0 0 8px' }}>
+          {statusHeadline || 'What we found today'}
+        </h2>
+        {todaysFocus.length ? (
+          <div style={{ fontSize: 14, color: MUTED, lineHeight: 1.5 }}>
+            <strong style={{ color: BODY }}>Today&apos;s focus:</strong> {todaysFocus.join(' · ')}
+          </div>
+        ) : null}
       </div>
 
       {/* Peace of mind — the reassurance line that frames the whole report. */}
@@ -330,10 +207,10 @@ const INSIGHT_CONFIDENCE = {
   monitoring: 'Monitoring on future visits',
 };
 
-export function TreeShrubInsightCards({ insights = [], limit = 3 }) {
+// Every finding prints: no other part of the report lists the ones past the third (owner 2026-12-22).
+export function TreeShrubInsightCards({ insights = [] }) {
   const top = [...insights.filter(Boolean)]
-    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))
-    .slice(0, limit);
+    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
   if (!top.length) return null;
   return (
     <Card>
@@ -356,80 +233,6 @@ export function TreeShrubInsightCards({ insights = [], limit = 3 }) {
               </div>
               {it.confidence && INSIGHT_CONFIDENCE[it.confidence] ? (
                 <div style={{ marginTop: 8, fontSize: 14, color: MUTED, fontStyle: 'italic' }}>{INSIGHT_CONFIDENCE[it.confidence]}</div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-    </Card>
-  );
-}
-
-// ── 3. Five-category photo diagnosis (horizontal bars) ──────────────────────────
-const CATEGORY_DETAIL = {
-  foliage_fullness: {
-    measures: 'How full and dense the plants look — thick canopy with few thin or bare areas scores high.',
-    affects: 'Thinning usually traces back to shade, pests, over-pruning, or stress. Full foliage is the foundation the rest of the plant builds on.',
-  },
-  leaf_color_vigor: {
-    measures: 'How vibrant and even the leaf color looks. Yellowing, bronzing, pale new growth, or scorch lowers it.',
-    affects: 'Color responds to nutrients, iron, water, and heat — and shifts with the season, so we read it against the time of year before flagging anything.',
-  },
-  pest_activity: {
-    measures: 'Visible pest-pressure SIGNALS on the foliage — chewing, stippling, webbing, scale-like bumps, sooty mold, or distorted growth.',
-    affects: 'These are signals to monitor, not a diagnosis. Your technician checks the cause on site before treating — we never diagnose pests from a photo alone.',
-  },
-  disease_leaf_spot: {
-    measures: 'Visible leaf-spot or disease-like SIGNALS — spotting clusters, blight-like patterns, mildew-like residue, or blackened foliage.',
-    affects: 'These are early symptoms to watch, not a confirmed disease. We document and recheck before any treatment, so we never diagnose disease from a photo alone.',
-  },
-  water_heat_mechanical_stress: {
-    measures: 'Whether the plants look stressed by water, heat, pruning, or the surroundings — wilt, crispy margins, scorch, over-pruning, or storm/mechanical damage.',
-    affects: 'Both water extremes hurt, and over-pruning or broken branches add stress. In landscape beds, uneven coverage often shows as dry stress even when the area got rain.',
-  },
-};
-
-export function TreeShrubVisualDiagnosisBars({ categories = [] }) {
-  const print = usePrint();
-  const [barsRef, mounted] = useInViewOnce(0.25);
-  const cats = categories.filter(Boolean);
-  if (!cats.length) return null;
-  return (
-    <Card>
-      <CardTitle sub="Five diagnostic categories scored from today’s field photos with AI-assisted image analysis and verified by your technician. Tap a row for details.">Plant Health Analysis</CardTitle>
-      <div ref={barsRef} style={{ display: 'grid', gap: 8 }}>
-        {cats.map((c, i) => {
-          const status = c.status || scoreStatus(c.score);
-          const meta = statusMeta(status);
-          const known = Number.isFinite(toScore(c.score));
-          const pct = known ? Math.max(4, Math.min(100, toScore(c.score))) : 0;
-          const detail = CATEGORY_DETAIL[c.key];
-          const sawValue = c.explanation || c.customerExplanation || (known ? null : 'Not clearly visible in today’s photos.');
-          return (
-            <div key={c.key} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 14px' }}>
-                <div style={{ flex: 'none' }}>
-                  <ScoreRing value={c.score} status={status} size={54} stroke={6} />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <div style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 15, color: TEXT, lineHeight: 1.15 }}>{c.label}</div>
-                    <StatusPill status={status} small />
-                  </div>
-                  <div style={{ marginTop: 10, height: 7, borderRadius: 999, background: '#F1EEE6', overflow: 'hidden' }}>
-                    {known ? <div style={{ width: mounted ? `${pct}%` : '0%', height: '100%', background: meta.color, borderRadius: 999, transition: `width 0.8s cubic-bezier(0.34,1.56,0.64,1) ${0.15 + i * 0.09}s` }} /> : null}
-                  </div>
-                </div>
-              </div>
-              {detail ? (
-                <details open={print} style={{ borderTop: `1px solid ${BORDER}`, padding: '9px 14px' }}>
-                  <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: MUTED, listStyle: 'none' }}>What this means</summary>
-                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-                    {sawValue ? <InsightLine label="What we saw" value={sawValue} strong /> : null}
-                    <InsightLine label="What this measures" value={detail.measures} />
-                    <InsightLine label="What affects it" value={detail.affects} />
-                  </div>
-                </details>
               ) : null}
             </div>
           );
@@ -551,7 +354,7 @@ export function TreeShrubTreatmentCard({ treatment = {} }) {
 // ── 6. Photos with AI/tech captions ─────────────────────────────────────────────
 export function TreeShrubPhotoCards({ photos = [], summary = null }) {
   const print = usePrint();
-  const pics = (photos || []).filter((p) => p && p.url);
+  const pics = outsideSlider(photos);
   if (!pics.length && !summary) return null;
   return (
     <Card>
@@ -570,97 +373,5 @@ export function TreeShrubPhotoCards({ photos = [], summary = null }) {
       </div>
       {summary ? <p style={{ margin: '14px 0 0', fontSize: 14, color: BODY, lineHeight: 1.55 }}>{summary}</p> : null}
     </Card>
-  );
-}
-
-// ── 7. Trends across visits ─────────────────────────────────────────────────────
-function TrendChart({ title, sub, points = [], accent = COLORS.glassNavy, compact = false }) {
-  const mounted = useMounted();
-  const [active, setActive] = useState(null);
-  const pts = (points || []).map((p) => ({ label: p.label, value: toScore(p.value) })).filter((p) => Number.isFinite(p.value));
-  if (pts.length < 2) return null;
-  const W = 300;
-  const H = compact ? 96 : 132;
-  const padX = 12; const padTop = 16; const padBottom = 22;
-  const lo = 0; const hi = 100;
-  const x = (i) => padX + (i * (W - 2 * padX)) / (pts.length - 1);
-  const y = (v) => padTop + (1 - (v - lo) / (hi - lo)) * (H - padTop - padBottom);
-  const last = pts[pts.length - 1];
-  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
-  const baseY = H - padBottom;
-  const area = `${line} L${x(pts.length - 1).toFixed(1)},${baseY} L${x(0).toFixed(1)},${baseY} Z`;
-  const activePt = active != null ? pts[active] : null;
-  const labelX = (i) => Math.max(padX + 14, Math.min(W - padX - 14, x(i)));
-  return (
-    <Card style={compact ? { marginBottom: 0, padding: 16 } : undefined}>
-      <CardTitle sub={compact ? undefined : sub}>{title}</CardTitle>
-      {compact ? <div style={{ fontSize: 14, color: MUTED, marginTop: -8, marginBottom: 8 }}>{sub}</div> : null}
-      {/* role="group", NOT "img": an img role makes every descendant
-          presentational, which would strip the keyboard-focusable point
-          buttons back out of the accessibility tree — the same fix the lawn
-          TrendChart received in #2824 r2 (T&S audit 2026-07-18 P2). */}
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="group" aria-label={`${title} trend`} onMouseLeave={() => setActive(null)} style={{ touchAction: 'pan-y' }}>
-        <path d={area} fill={accent} fillOpacity={0.1} opacity={mounted ? 1 : 0} style={{ transition: 'opacity 0.6s ease 0.25s' }} />
-        <path d={line} fill="none" stroke={accent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
-          pathLength="1" strokeDasharray="1" strokeDashoffset={mounted ? 0 : 1}
-          style={{ transition: 'stroke-dashoffset 1s cubic-bezier(0.4,0,0.2,1)' }} />
-        {pts.map((p, i) => (
-          <g key={i}>
-            <circle cx={x(i)} cy={y(p.value)} r={active === i ? 6 : (i === pts.length - 1 ? 4.5 : 3)}
-              fill={active === i || i === pts.length - 1 ? accent : CARD} stroke={accent} strokeWidth="2" style={{ transition: 'r 0.15s ease' }} />
-            {/* generous transparent hit target for hover/tap/keyboard */}
-            <circle cx={x(i)} cy={y(p.value)} r="13" fill="transparent" style={{ cursor: 'pointer' }}
-              role="button" tabIndex={0} aria-label={`${p.label}: ${Math.round(p.value)}`}
-              onMouseEnter={() => setActive(i)} onClick={() => setActive((a) => (a === i ? null : i))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setActive((a) => (a === i ? null : i));
-                }
-              }} />
-          </g>
-        ))}
-        {activePt ? (
-          <text x={labelX(active)} y={y(activePt.value) - 11} textAnchor="middle" style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{Math.round(activePt.value)}</text>
-        ) : (
-          <text x={x(pts.length - 1)} y={y(last.value) - 9} textAnchor="end" style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{Math.round(last.value)}</text>
-        )}
-        {pts.map((p, i) => (
-          <text key={i} x={x(i)} y={H - 6} textAnchor="middle" style={{ fontFamily: FONTS.body, fill: active === i ? TEXT : MUTED, fontWeight: active === i ? 700 : 400 }} fontSize="14">{p.label}</text>
-        ))}
-      </svg>
-    </Card>
-  );
-}
-const lastVal = (pts = []) => { const f = [...pts].reverse().find((p) => Number.isFinite(toScore(p.value))); return f ? toScore(f.value) : NaN; };
-function scoreAccent(v) { return statusMeta(scoreStatus(v)).color; }
-
-export function TreeShrubTrends({ trends = {} }) {
-  const { overall, foliage, color, pest, water } = trends;
-  const hasOverall = (overall || []).filter((p) => Number.isFinite(toScore(p.value))).length >= 2;
-  const minis = [
-    foliage && { key: 'foliage', title: 'Foliage Fullness', sub: 'higher is better', points: foliage },
-    color && { key: 'color', title: 'Leaf Color & Vigor', sub: 'higher is better', points: color },
-    // the series is the INVERTED pest_activity cleanliness score (higher =
-    // cleaner) — titled "Pest Pressure" it read as rising pests being good;
-    // named honestly like lawn's "Weed control" (audit 2026-07-16)
-    pest && { key: 'pest', title: 'Pest Cleanliness', sub: 'higher is better', points: pest },
-    water && { key: 'water', title: 'Water / Heat Stress', sub: 'higher is better', points: water },
-  ].filter(Boolean).filter((m) => (m.points || []).filter((p) => Number.isFinite(toScore(p.value))).length >= 2);
-  if (!hasOverall && !minis.length) return null;
-  return (
-    <>
-      {hasOverall ? (
-        <TrendChart title="Plant Health Trend" sub="Your overall landscape score across recent visits."
-          points={overall} accent={scoreAccent(lastVal(overall))} />
-      ) : null}
-      {minis.length ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginBottom: 16 }}>
-          {minis.map((m) => (
-            <TrendChart key={m.key} compact title={m.title} sub={m.sub} points={m.points} accent={scoreAccent(lastVal(m.points))} />
-          ))}
-        </div>
-      ) : null}
-    </>
   );
 }

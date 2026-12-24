@@ -1,5 +1,7 @@
 # Tech foundation scope
 
+> **Historical (September 2026).** The separate Tech look described here no longer applies to new work. Technicians now use the same layout and shared components as the office, with outdoor contrast and 48px targets. Follow the [admin UI contract](admin-ui-consistency-contract.md#draft-and-role-ownership) and the [December 22 decision](decisions/2026-12-22-office-and-technician-views-match.md). The `tech-visit-*` classes remain in use on the completion sheets.
+
 The owner-approved September 7 design-system audit and September 8 continuation define this Tech proof: share primitive behavior and accessibility where practical, retain deliberate surface tokens and touch density, and keep the Today / Visit / Complete workflow separate from the admin record layout.
 
 This is a deliberate migration of the recap and photo compositions, not a rule for unrelated legacy Tech files:

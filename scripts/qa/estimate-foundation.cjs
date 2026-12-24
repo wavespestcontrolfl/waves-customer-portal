@@ -129,7 +129,7 @@ async function main() {
           assert.equal(pendingGenerate.height, beforeGenerate.height, 'Generate height must remain stable while pending');
           state.pendingGenerate = { label: 'Generate Estimate', width: pendingGenerate.width, height: pendingGenerate.height };
         } finally { releaseCalculation(); }
-        const save = page.getByRole('button', { name: 'Save draft', exact: true });
+        const save = page.getByRole('button', { name: 'Save', exact: true });
         await save.waitFor();
         await screenshot('review', page.locator('#estimate-review'));
         const beforeSave = await save.boundingBox();
@@ -303,6 +303,7 @@ async function main() {
           'GET /api/admin/pricing-config/rodent_waveguard',
           'GET /api/admin/pricing-config/termite_annual_plan',
           'GET /api/admin/pricing-config/termite_rental',
+          'GET /api/admin/pricing-config/ts_material_rates',
           `GET /api/admin/customers/${source.customerId}/properties`,
           `GET /api/admin/estimates/customer-spend/${source.customerId}`,
           `GET /api/admin/estimates/${source.id}/edit-source`,

@@ -51,7 +51,7 @@ const TAX_ROW = 'Tax (taxable lines)';
 // $116.30 a month, 12 months, 7%.
 const TAX_AT_7 = '$97.69';
 const savedTaxRate = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   return puts[0].proposal.taxRate;
 };
@@ -165,7 +165,7 @@ it('with no building use picked, a row the operator adds starts not taxable and 
   expect(screen.getByText('Pick before saving. It sets which rows carry sales tax.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Add line item' }));
   expect(lineSwitches()).toEqual(['false', 'false']);
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText(/Pick the building use before saving/)).toBeInTheDocument();
   expect(puts).toHaveLength(0);
   // Picking answers the message.
@@ -184,7 +184,7 @@ it('Residential turns every row off and Business puts each back; the pick saves 
   expect(screen.queryByText(TAX_ROW)).not.toBeInTheDocument();
   fireEvent.change(useSelect(), { target: { value: 'nonresidential' } });
   expect(lineSwitches()).toEqual(['true', 'true']);
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0].proposal.buildingUse).toBe('nonresidential');
   // The added line has no description, so only the saved line saves; the kept flag never does.

@@ -1,0 +1,125 @@
+'use strict';
+
+/**
+ * "Prepay next year?" on the last visit of a prepaid year (owner 2026-12-23: tell the tech, because
+ * no visit follows it to ask on). The tech or the office taps Yes, No or Unsure; the answer is kept
+ * on the term and rewrites the office's own year-end bell (prepay-year-end-bell.js), which closes
+ * itself once next year is settled.
+ *
+ * It texts and emails nobody, charges nothing, and changes no coverage, billing mode or renewal
+ * decision. Termite annual plans (annual_plan_version set) keep their own notices and are never asked.
+ */
+const db = require('../models/db');
+const YearEndBell = require('./prepay-year-end-bell');
+const { technicianCurrentVisitFilter, TECH_DEAD_ASSIGNMENT_STATUSES } = require('./technician-visit-scope');
+const { ANNUAL_PREPAY_DISCOUNT_PCT } = require('./pricing-engine/constants');
+const { etDateString } = require('../utils/datetime-et');
+
+const ANSWERS = Object.freeze(['yes', 'no', 'unsure']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const cents = (value) => Math.round(value * 100) / 100;
+const refuse = (status, code, message) => Object.assign(new Error(message), { status, code, isOperational: true });
+
+const DEAD = TECH_DEAD_ASSIGNMENT_STATUSES.map(() => '?').join(', ');
+
+// The visits among `visitIds` that are the last of a prepaid year still waiting on a decision. "Last" = no later
+// live visit on the same term, and either every paid visit is on the calendar or the year ends within the bell's
+// 30 days (a term whose visits are not all booked yet has no last visit to speak of).
+function lastVisitTerms(conn, visitIds, today) {
+  return conn('scheduled_services as s')
+    .join('annual_prepay_terms as t', 't.id', 's.annual_prepay_term_id')
+    .join('customers as c', 'c.id', 't.customer_id')
+    .whereIn('s.id', visitIds)
+    .whereRaw('s.customer_id = t.customer_id')
+    .whereNotIn('s.status', TECH_DEAD_ASSIGNMENT_STATUSES)
+    .whereIn('t.status', ['active', 'renewal_pending'])
+    .whereNull('t.renewal_decision')
+    .whereNull('t.annual_plan_version')
+    .whereRaw('t.term_end >= ?::date - ?::int', [today, YearEndBell.LATE_RAISE_DAYS])
+    .where('c.billing_mode', 'annual_prepay')
+    .whereNull('c.deleted_at')
+    .whereRaw(`not exists (select 1 from scheduled_services n where n.annual_prepay_term_id = t.id
+      and n.status not in (${DEAD}) and (n.scheduled_date, n.id) > (s.scheduled_date, s.id))`, TECH_DEAD_ASSIGNMENT_STATUSES)
+    .whereRaw(`(t.term_end <= ?::date + ?::int or t.coverage_visit_count <= (select count(*) from scheduled_services v
+      where v.annual_prepay_term_id = t.id and v.status not in (${DEAD})))`,
+    [today, YearEndBell.TERM_END_LEAD_DAYS, ...TECH_DEAD_ASSIGNMENT_STATUSES])
+    .select(
+      's.id as visit_id', 't.id', 't.customer_id', 't.coverage_service_type', 't.coverage_visit_count', 't.next_year_answer',
+      conn.raw('coalesce(s.recurring_parent_id, s.id) as root_id'),
+      conn.raw("to_char(t.term_end, 'YYYY-MM-DD') as term_end"), 'c.property_type',
+    );
+}
+
+// Drops the years whose next year is already sold, paid or only invoiced: there is nothing left to ask.
+async function openAsks(conn, visitIds, today = etDateString()) {
+  const ids = [...new Set((visitIds || []).filter((id) => UUID_RE.test(String(id))))];
+  const rows = ids.length ? await lastVisitTerms(conn, ids, today) : [];
+  if (!rows.length) return [];
+  const others = await conn('annual_prepay_terms')
+    .whereIn('customer_id', rows.map((row) => row.customer_id))
+    .whereNull('annual_plan_version')
+    .whereNot('status', 'cancelled')
+    .select('id', 'customer_id', 'coverage_service_type', conn.raw("to_char(term_start, 'YYYY-MM-DD') as term_start"));
+  return rows.filter((row) => !others.some((o) => o.customer_id === row.customer_id && YearEndBell.isNextYearOf(o, row)));
+}
+
+// Next year's prepay = visits x visit price, minus the pay-up-front discount (owner 2026-10-26). Null, and the office
+// quotes it, unless every visit the plan would book next carries one known price and the invoice adds no tax or payer.
+async function nextYearPrice(conn, ask) {
+  const visits = Number(ask.coverage_visit_count);
+  if (!(visits > 0) || ['commercial', 'business'].includes(String(ask.property_type || '').toLowerCase())) return null;
+  const payer = await require('./payer').resolveForInvoice({ database: conn, customerId: ask.customer_id, throwOnError: true });
+  if (payer?.payerId) return null;
+  const next = await require('../routes/admin-schedule').seriesNextOccurrencePrices(conn, ask.root_id);
+  const prices = [...new Set((next?.prices || []).map(Number))];
+  if (!next || next.unverified || prices.length !== 1 || !(prices[0] > 0)) return null;
+  const full = cents(prices[0] * visits);
+  const price = cents(full * (1 - ANNUAL_PREPAY_DISCOUNT_PCT));
+  return { price, saves: cents(full - price) };
+}
+
+/** { visitId -> last day of the prepaid year } for the day feed. No amounts: the visit's own box reads those. */
+async function yearEndsByVisit(conn, visitIds) {
+  const asks = await openAsks(conn, visitIds);
+  return new Map(asks.filter((ask) => !ask.next_year_answer).map((ask) => [String(ask.visit_id), ask.term_end]));
+}
+
+async function askForVisit(req, visitId, conn) {
+  if (!UUID_RE.test(String(visitId))) return null;
+  const visit = await conn('scheduled_services').where({ 'scheduled_services.id': visitId })
+    .modify((q) => technicianCurrentVisitFilter(req, q)).first('scheduled_services.id');
+  return visit ? { ask: (await openAsks(conn, [visit.id]))[0] || null } : null;
+}
+
+/** The box for one visit the caller may read: null when there is no such visit, { ask: null } when nothing is asked. */
+async function readAsk(req, visitId, conn = db) {
+  const found = await askForVisit(req, visitId, conn);
+  if (!found?.ask) return found;
+  const { ask } = found;
+  const amounts = await nextYearPrice(conn, ask).catch(() => null);
+  return { ask: { yearEnds: ask.term_end, answer: ask.next_year_answer || null, price: amounts?.price ?? null, saves: amounts?.saves ?? null } };
+}
+
+/** One tap. The answer and the office's bell land together or not at all. */
+async function answerAsk(req, visitId, answer, conn = db) {
+  if (!ANSWERS.includes(answer)) throw refuse(400, 'bad_answer', 'Choose Yes, No or Unsure.');
+  const first = await askForVisit(req, visitId, conn);
+  if (!first) return null;
+  // Read before the transaction: it walks the plan's calendar, and a failed read must not abort the save.
+  const consequence = first.ask ? await YearEndBell.consequenceOrCheck(conn, first.ask.id) : null;
+  await conn.transaction(async (trx) => {
+    if (first.ask) await trx('annual_prepay_terms').where({ id: first.ask.id }).forUpdate().first('id');
+    const ask = (await askForVisit(req, visitId, trx))?.ask;
+    if (!ask || ask.id !== first.ask?.id) throw refuse(409, 'not_open', 'Next year is already settled. Refresh the visit.');
+    if (ask.next_year_answer === answer) return;
+    const answeredAt = new Date();
+    await trx('annual_prepay_terms').where({ id: ask.id }).update({
+      next_year_answer: answer, next_year_answered_at: answeredAt, next_year_answered_by: req.technicianId || null,
+      next_year_answer_visit_id: visitId, updated_at: answeredAt,
+    });
+    await YearEndBell.raiseAnswered(trx, ask.id, consequence);
+  });
+  return readAsk(req, visitId, conn);
+}
+
+module.exports = { readAsk, answerAsk, yearEndsByVisit };

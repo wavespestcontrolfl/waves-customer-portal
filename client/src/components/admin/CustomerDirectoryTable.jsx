@@ -2,14 +2,13 @@
 import "./customer-directory.css";
 import CallBridgeLink from "./CallBridgeLink";
 import CustomerHealthGrade from "./CustomerHealthGrade";
+import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
-import { Children, Fragment, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, MessageSquare, MoreHorizontal, Phone, ShieldCheck, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, Mail, MessageSquare, MoreHorizontal, Phone, UserRound } from "lucide-react";
 import { Button, buttonStyles, Table, THead, TBody, TR, TH, TD } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
 import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
-
-const WAVEGUARD_TIERS = ["Bronze", "Silver", "Gold", "Platinum"];
 
 function formatCustomerName(customer) {
   return [customer.firstName, customer.lastName].filter(Boolean).join(" ") || "Unnamed customer";
@@ -30,14 +29,15 @@ function findDuplicateNames(customers) {
   return duplicates;
 }
 
-function splitAddressLocality(address) {
+// The phone row names the street and city only; the link still maps the full address.
+function splitStreetAndCity(address) {
   const parts = String(address || "").split(",").map((part) => part.trim());
   if (parts.length < 3 || parts.some((part) => !part)) return null;
   const stateZip = parts[parts.length - 1];
   if (!/^[A-Za-z]{2}\s+\d{5}(?:-\d{4})?$/.test(stateZip)) return null;
   return {
     street: parts.slice(0, -2).join(", "),
-    locality: `${parts[parts.length - 2]}, ${stateZip}`,
+    city: parts[parts.length - 2],
   };
 }
 
@@ -53,8 +53,8 @@ function resolveTier(tier) {
 
 function renderAddressContent(address, compact) {
   if (!compact) return address;
-  const parts = splitAddressLocality(address);
-  return parts ? <span><span>{parts.street}</span>{" "}<span className="directory-city">{parts.locality}</span></span> : <span>{address}</span>;
+  const parts = splitStreetAndCity(address);
+  return parts ? <span>{parts.street}<span className="directory-city">, {parts.city}</span></span> : <span>{address}</span>;
 }
 
 function renderAttention(overdueCount, compact) {
@@ -64,22 +64,18 @@ function renderAttention(overdueCount, compact) {
 }
 
 function ServiceDate({ date, compact }) {
-  const next = date ? formatETDateOnly(date, { month: "short", day: "numeric" }) : null;
-  if (!compact) return next || "Not scheduled";
-  return <span>{next ? `Next ${next}` : "Not scheduled"}</span>;
+  if (!date) return null;
+  const next = formatETDateOnly(date, { month: "short", day: "numeric" });
+  return compact ? <span>Next {next}</span> : next;
 }
 
 function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
   const address = customer.address;
   const maskedPhone = propertyId ? maskedPhoneLastFour(customer.phone) : null;
-  const tier = resolveTier(customer.tier);
   return <>
     {visible.has("property") && <TD id={propertyId} data-label="Property" className="customer-directory-property">
       {address ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer" aria-label={address} className="u-focus-ring">{renderAddressContent(address, compact)}</a> : "No address on file"}
       {maskedPhone && <span className="directory-phone"><Phone size={14} aria-hidden="true" />{maskedPhone}</span>}
-    </TD>}
-    {visible.has("tier") && <TD data-label="WaveGuard Tier">
-      {tier && (compact ? <><ShieldCheck size={16} aria-hidden="true" /><span>WaveGuard {tier}</span></> : tier)}
     </TD>}
     {visible.has("nextService") && <TD data-label="Next service">
       <ServiceDate date={customer.nextServiceDate} compact={compact} />
@@ -93,7 +89,6 @@ function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
 function DirectoryActions({ name, compact, descriptionId, children }) {
   // Avoid mounting the buttons and icons of every closed menu on a phone.
   const [visited, setVisited] = useState(false);
-  if (!Children.toArray(children).length) return null;
   return (
     <details onToggle={(event) => {
       if (event.currentTarget.open) setVisited(true);
@@ -116,7 +111,7 @@ function DirectoryActions({ name, compact, descriptionId, children }) {
   );
 }
 
-export default function CustomerDirectoryTable({ customers, onOpen, onDelete, canEdit, sortBy, sortDir, onSort, visibleColumns = ["customer", "property", "tier", "nextService", "attention", "actions"], compact = false }) {
+export default function CustomerDirectoryTable({ customers, onOpen, onEmail, canEdit, sortBy, sortDir, onSort, visibleColumns = ["customer", "property", "nextService", "attention", "actions"], compact = false }) {
   const root = useRef(null);
   const tableId = useId();
   const openCustomerSms = useCustomerSms();
@@ -127,7 +122,7 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, ca
     );
   };
   const visible = new Set(visibleColumns);
-  const visibleColumnCount = 2 + ["property", "tier", "nextService", "attention"].filter((column) => visible.has(column)).length;
+  const visibleColumnCount = 2 + ["property", "nextService", "attention"].filter((column) => visible.has(column)).length;
   const duplicateNames = compact && canEdit ? findDuplicateNames(customers) : null;
   useEffect(() => {
     let pointerTarget = null;
@@ -168,13 +163,13 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, ca
           <button type="button" onClick={() => onSort("lastName")} className="customer-directory-sort u-focus-ring">Customer{sortBy === "lastName" && (sortDir === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />)}</button>
         </TH>
         {visible.has("property") && <TH data-column="property">Property</TH>}
-        {visible.has("tier") && <TH data-column="tier">WaveGuard Tier</TH>}
         {visible.has("nextService") && <TH data-column="nextService">Next service</TH>}
         {visible.has("attention") && <TH data-column="attention">Attention</TH>}
         <TH data-column="actions"><span className="sr-only">Actions</span></TH>
       </TR></THead>
       <TBody>{customers.map((customer, at) => {
         const name = formatCustomerName(customer);
+        const firstName = customer.firstName?.trim() || name;
         const propertyId = visible.has("property") && duplicateNames?.has(normalizeCustomerName(name))
           ? `${tableId}-property-${at}` : undefined;
         const canMessage = Boolean(customer.phone && canMessageCustomer(customer, canEdit));
@@ -185,16 +180,18 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, ca
               <div className="flex items-center gap-2">
                 <button type="button" className="customer-directory-name u-focus-ring" aria-describedby={propertyId} onClick={() => onOpen(customer.id)} aria-label={`Open ${name} customer profile`}>{name}</button>
                 <CustomerHealthGrade score={customer.healthScore} />
+                <TierShield tier={resolveTier(customer.tier)} size={28} />
               </div>
               {customer.profileLabel && customer.profileLabel !== "Primary" && <span>{customer.profileLabel}</span>}
             </TD>
             <CustomerDirectoryCells customer={customer} visible={visible} compact={compact} propertyId={propertyId} />
             <TD className="customer-directory-actions">
               <DirectoryActions name={name} compact={compact} descriptionId={propertyId}>
-                {/* The call bridge is owner-only: no "Call via Waves" item for a technician. */}
-                {canEdit && <CallBridgeLink phone={customer.phone} customerName={name} customerIdHint={customer.id} aria-label={`Call ${name} via Waves`} styledButton stopPropagation={false} className={buttonStyles({ variant: "ghost", className: "ui-menu-action" })}><Phone size={16} />Call via Waves</CallBridgeLink>}
-                {canMessage && <Button variant="ghost" className="ui-menu-action" onClick={() => handleMessage(customer)}><MessageSquare size={16} />Messages</Button>}
-                {canEdit && <Button variant="ghost" className="ui-menu-action" onClick={() => onDelete(customer.id, name)}><Trash2 size={16} />Delete customer</Button>}
+                {/* The call bridge is owner-only: no call item for a technician. */}
+                {canEdit && <CallBridgeLink phone={customer.phone} customerName={name} customerIdHint={customer.id} aria-label={`Call ${name}`} styledButton stopPropagation={false} className={buttonStyles({ variant: "ghost", className: "ui-menu-action" })}><Phone size={16} className="shrink-0" /><span className="truncate">Call {firstName}</span></CallBridgeLink>}
+                {canMessage && <Button variant="ghost" className="ui-menu-action" aria-label={`Message ${name}`} onClick={() => handleMessage(customer)}><MessageSquare size={16} className="shrink-0" /><span className="truncate">Message {firstName}</span></Button>}
+                {canEdit && customer.email && <Button variant="ghost" className="ui-menu-action" aria-label={`Email ${name}`} onClick={() => onEmail(customer.email)}><Mail size={16} className="shrink-0" /><span className="truncate">Email {firstName}</span></Button>}
+                <Button variant="ghost" className="ui-menu-action" onClick={() => onOpen(customer.id)}><UserRound size={16} className="shrink-0" />Open profile</Button>
               </DirectoryActions>
             </TD>
           </TR>

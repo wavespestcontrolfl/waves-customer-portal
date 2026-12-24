@@ -35,6 +35,7 @@
 // /admin/dispatch/:id/lawn-reservice/fast-context (404 {enabled:false} when the
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -47,7 +48,8 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { rowsShowSpray } from '../../lib/spray-evidence';
-import FastCompleteWrapUp, { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import CloseoutExtras from './CloseoutExtras';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import {
   UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
@@ -60,8 +62,9 @@ import {
 import { gallonsDose, gallonsOf, inShownUnit, mixKeyOf, mixName, mixesOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
-  VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, fittingChoices, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
+  VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler, offersFullForm,
+  SEND_LABEL,
 } from './FastCompleteParts';
 import {
   NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
@@ -577,7 +580,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
 
   return (
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps}>
-      <SheetHeader bodyContact titleId={titleId} title={done ? 'Lawn re-service complete' : 'Complete lawn re-service'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onClose={close} />
+      <SheetHeader bodyContact titleId={titleId} title={done ? 'Lawn re-service complete' : 'Complete lawn re-service'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onWrapChecking={setWrapChecking} />
     </FastCompleteFrame>
   );
@@ -585,7 +588,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
 
 function SheetBody({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, voiceFillEnabled, onWrapChecking }) {
   const noteOutcome = useDictationOutcome('visit_note', { key: service?.id, submitted: submission.done, staged: submission.staged });
-  if (submission.done) return <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)} />;
+  if (submission.done) return <SavedView collects={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)} />;
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
   if (submission.restored) return <RecoveredCompletion submission={submission} />;
   const refusal = refusalWithoutContext(submission, ctx);
@@ -596,7 +599,7 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback tech-visit-loading">{ctx.loadError}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Try again</Button>
+          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
         </div>
       </div>
     );
@@ -700,7 +703,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <VisitPhotoReview visit={service} locked={locked} />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
-          <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
+          <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
           <ChoiceSection title="Treating for" columns={2}>
             {TURF_ISSUE_OPTIONS.map((label) => (
               <Chip disabled={locked} key={label} label={label} pressed={form.issues.has(label)} onClick={() => toggleIssue(label)} />
@@ -716,7 +719,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
               <Chip disabled={locked} key={label} label={label} pressed={form.condition === label} onClick={() => setField('condition', label)} />
             ))}
           </ChoiceSection>
-          <FastCompleteWrapUp wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
@@ -724,8 +727,8 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
-        label="Complete lawn re-service"
+        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker.coverProps}
       >
@@ -755,7 +758,7 @@ function CustomerRequest({ request }) {
 }
 
 // The last lawn visit's products as suggestions, then anything the tech adds.
-function ProductsSection({ ctx, form, products, locked, other, popover, search, heardLines = null }) {
+function ProductsSection({ ctx, form, products, locked, fullForm, other, popover, search, heardLines = null }) {
   const { rows, updateRow, activate, removeRow } = products;
   const editor = (row) => (
     <ProductEditor
@@ -770,6 +773,7 @@ function ProductsSection({ ctx, form, products, locked, other, popover, search, 
       quickAmounts={ctx.fastCompletePhase1 === true}
       onChange={(patch) => updateRow(row.productId, inShownUnit(row, patch))}
       onRemove={() => removeRow(row.productId)}
+      fullForm={fullForm}
     />
   );
   const mixCard = (mix) => {
@@ -843,23 +847,25 @@ function ProductTile({ row, locked, onClick }) {
   );
 }
 
+// `fullForm` ({ open, disabled }): leaving drops a dictated note still being taken, so the link waits for it.
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), then one section per fact the record needs: how it
 // went down, the rate, what it was for, the area and where.
-function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, quickAmounts = false, onChange, onRemove }) {
+function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, quickAmounts = false, onChange, onRemove, fullForm }) {
   const nameId = useId();
   const amountId = useId();
   const part = { row, locked, onChange };
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'last visit'].filter(Boolean).join(' · ')}</span>
       </div>
       <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       <RateSection {...part} rate={rate} />
-      <MethodSection {...part} methods={methods} footnote="Perimeter spray? Use Full form." />
+      <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />
       {targetIssues && <TargetsSection {...part} targetIssues={targetIssues} />}
       {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
       {sqft && <SqftSection {...part} />}

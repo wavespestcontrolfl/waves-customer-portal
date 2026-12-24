@@ -1,6 +1,7 @@
 'use strict';
 
 // Taurus SC (EPA 53883-279): the concentration of one application, 'high' (0.06%) or 'low' (0.03%).
+// Navigator SC and Termidor SC are the same product under other labels (COUNTED_PRODUCTS below), so the same rule reads them.
 //
 // One rule for the yearly label count (server/services/taurus-yearly-count.js, on a saved compliance-ledger
 // row) and the close-out warning (client/src/lib/taurus-yearly-limit.js, on a row being entered, or a reopened
@@ -23,6 +24,8 @@ const TAURUS_LOW_RATE_SINCE = '2026-11-20';
 // 1.6 fl oz per 4 gal: the house concentration and the house amount.
 const LOW_RATE_MAX_FL_OZ_PER_GAL = 0.4;
 const HOUSE_TAURUS_FL_OZ = 1.6;
+// Since 2026-12-23 Taurus has its own tank, still 0.4 fl oz per gal: the close-out opens on 0.292 fl oz (1¾ tsp) in ¾ gal (pest-default-mix.js).
+const HOUSE_TAURUS_TANK_FL_OZ = 0.292;
 const HIGH_DILUTION_PERCENT = 0.06;
 const TSP_PER_FL_OZ = 6;
 // Float slack for converted amounts (9.6 tsp is 1.5999999999999999 fl oz).
@@ -36,6 +39,18 @@ const STORED_DECIMALS = { amount: 3, rate: 3 };
 // (shared/rate-units.json: oz, fl_oz, ml, gal), at the factors of server/services/inventory-units.js, and the
 // close-out sheet's tsp. Any other unit (g, lb, each) is no fl oz amount.
 const FL_OZ_PER_UNIT = { oz: 1, fl_oz: 1, floz: 1, gal: 128, ml: 0.033814, tsp: 1 / TSP_PER_FL_OZ };
+
+// The products that share one yearly perimeter allowance at a home. All three are fipronil 9.1% SC (0.8 lb per gallon), and
+// their labels print the same table and the same 0.4 / 0.8 fl oz per gallon mix (labels read 2026-12-23: Taurus 53883-279,
+// Navigator 93182-23 page 18, Termidor SC 7969-210 Table 5). Termidor Foam and Termidor HE are other products.
+const COUNTED_PRODUCTS = [
+  { name: 'Taurus SC', brand: 'taurus', epa: '53883-279' },
+  { name: 'Navigator SC', brand: 'navigator', epa: '93182-23' },
+  { name: 'Termidor SC', brand: 'termidor', epa: '7969-210' },
+];
+// Read by both JavaScript and PostgreSQL, which spell the end of the word "SC" differently (\b and \M): each side adds its own.
+const COUNTED_NAME_SOURCE = `^\\s*(${COUNTED_PRODUCTS.map((p) => p.brand).join('|')})\\s*sc`;
+const COUNTED_EPA_SOURCE = `(^|[^0-9])(${COUNTED_PRODUCTS.map((p) => p.epa).join('|')})([^0-9]|$)`;
 
 const unitKey = (unit) => String(unit ?? '').trim().toLowerCase().replace(/[\s.]+/g, '_');
 const positive = (value) => {
@@ -72,8 +87,8 @@ function dilutionPercent(text) {
   return match ? positive(match[1]) : null;
 }
 
-/** Whether a fl oz amount is the 1.6 fl oz house mix. */
-const isHouseTaurusFlOz = (flOz) => Math.abs(flOz - HOUSE_TAURUS_FL_OZ) < FL_OZ_EPSILON;
+/** Whether a fl oz amount is the house mix: today's own tank, or the 1.6 fl oz of a draft from before it. */
+const isHouseTaurusFlOz = (flOz) => [HOUSE_TAURUS_FL_OZ, HOUSE_TAURUS_TANK_FL_OZ].some((house) => Math.abs(flOz - house) < FL_OZ_EPSILON);
 /** Whether an amount of product is more than the house mix, beyond the ledger's rounding of that column in its unit. */
 function aboveHouse(value, unit, { decimals, nullUnitIsFlOz = false }) {
   const flOz = flOzAmount(value, unit, { nullUnitIsFlOz });
@@ -106,6 +121,9 @@ function taurusConcentration({
 }
 
 module.exports = {
+  COUNTED_PRODUCTS,
+  COUNTED_NAME_SOURCE,
+  COUNTED_EPA_SOURCE,
   TAURUS_LOW_RATE_SINCE,
   LOW_RATE_MAX_FL_OZ_PER_GAL,
   HOUSE_TAURUS_FL_OZ,

@@ -166,7 +166,7 @@ function ReviewComposerSlot({ compactReview, meta, state, reviewHint, disabled, 
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
-        Customize review text
+        Customize
       </Button>
     </div>
   );

@@ -94,7 +94,7 @@ describe('AdsHealthCard', () => {
     expect(screen.getByText(/Google accepted 25 in the last 7 upload days/)).toBeInTheDocument();
     expect(screen.getByText('Change number 1')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: "Load" })).not.toBeInTheDocument();
   });
 
   it('shows each ad\'s approval status and marks only a disapproved ad as an alert', async () => {
@@ -139,9 +139,9 @@ describe('AdsHealthCard', () => {
     render(<AdsHealthCard />);
     expect(await screen.findByText('Change number 10')).toBeInTheDocument();
     expect(screen.queryByText('Change number 11')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Show all 12' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
     expect(screen.getByText('Change number 12')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: "Load" })).not.toBeInTheDocument();
   });
 
   it('says Google Ads is not connected', async () => {

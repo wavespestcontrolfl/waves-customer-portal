@@ -289,7 +289,7 @@ export default function KeywordPlannerCard({ fetchIdeas = defaultFetchIdeas }) {
                   disabled={loading}
                   onClick={handleLoadMore}
                 >
-                  {loadingMore ? "Loading..." : "Load next page"}
+                  {loadingMore ? "Loading..." : "Load"}
                 </Button>
               </div>
             )}

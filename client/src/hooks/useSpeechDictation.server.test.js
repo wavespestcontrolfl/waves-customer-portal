@@ -54,6 +54,8 @@ function stubServer({ available = true, clip = yes({ text: "Treated the lanai fo
 }
 const postsTo = (fn) => fn.mock.calls.filter(([url, o]) => String(url).split("?")[0].endsWith("/tech/dictation") && o?.method === "POST");
 const callsTo = (fn, suffix) => fn.mock.calls.filter(([url]) => String(url).split("?")[0].endsWith(suffix));
+// The hook sends no duration for a clip of 0 ms, and a fast machine can start and stop one in the same millisecond.
+const clockMovesOn = () => { const from = Date.now(); return waitFor(() => expect(Date.now()).toBeGreaterThan(from)); };
 
 beforeEach(() => {
   forgetServerDictation();
@@ -91,6 +93,7 @@ describe("useSpeechDictation with server dictation on", () => {
     expect(FakeRecorder.instances).toHaveLength(1);
     expect(FakeSpeechRecognition.instances).toHaveLength(0);
 
+    await clockMovesOn();
     await act(async () => { result.current.toggle(); });
     await waitFor(() => expect(onTranscript).toHaveBeenCalledWith("Treated the lanai for roaches."));
     expect(result.current.uploading).toBe(false);
@@ -111,6 +114,7 @@ describe("useSpeechDictation with server dictation on", () => {
     await waitFor(() => expect(result.current.mode).toBe("upload"));
     await act(async () => { result.current.toggle(); });
     await waitFor(() => expect(result.current.listening).toBe(true));
+    await clockMovesOn();
     await act(async () => { result.current.toggle(); });
     await waitFor(() => expect(postsTo(fetchMock)).toHaveLength(1));
     const [url, opts] = postsTo(fetchMock)[0];
@@ -688,6 +692,7 @@ describe("useSpeechDictation with server dictation off", () => {
 
     await act(async () => { result.current.toggle(); });
     await waitFor(() => expect(result.current.listening).toBe(true));
+    await clockMovesOn();
     await act(async () => { result.current.toggle(); });
     await waitFor(() => expect(postsTo(fetchMock)).toHaveLength(1));
 

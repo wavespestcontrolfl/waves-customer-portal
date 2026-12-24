@@ -380,7 +380,7 @@ describe('notices stay until seen', () => {
     const card = await findCard(/Heat Advisory/);
     expect(screen.getByTestId('weather-advisory-notice')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Quick Move' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument();
     setView(card, 1);
     await advance(1500);
     await advance(5 * MIN + 1000);

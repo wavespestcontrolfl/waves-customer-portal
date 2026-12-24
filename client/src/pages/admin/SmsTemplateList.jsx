@@ -1,5 +1,7 @@
 // admin-ui-standard: v1
-import { Badge, Button, Card, CardBody, SearchInput, Switch, cn } from "../../components/ui";
+import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { Badge, Button, Card, SearchInput, Switch, cn } from "../../components/ui";
 
 const plain = (value) => String(value || "").toLowerCase().replace(/[-_]+/g, " ");
 
@@ -14,13 +16,15 @@ export function matchesSearch(search, fields) {
   return plain(search).split(/\s+/).every((word) => text.includes(word));
 }
 
-function byCategory(templates) {
-  const groups = new Map();
-  for (const t of templates) {
-    if (!groups.has(t.category)) groups.set(t.category, []);
-    groups.get(t.category).push(t);
-  }
-  return [...groups];
+// The groups in the order a customer meets them. A category not listed here still shows, after these.
+const GROUP_ORDER = ["leads", "estimates", "appointments", "visits", "billing", "plans", "marketing", "hiring"];
+const SWITCHED_OFF = "Switched off";
+
+function byGroup(templates, groupOf) {
+  const others = [...new Set(templates.map(groupOf))].filter((name) => name !== SWITCHED_OFF).sort();
+  return [...new Set([...GROUP_ORDER.map(categoryLabel), ...others, SWITCHED_OFF])]
+    .map((name) => [name, templates.filter((t) => groupOf(t) === name)])
+    .filter(([, rows]) => rows.length);
 }
 
 function TemplateRow({ template: t, selected, unsaved, toggling, onSelect, onToggle }) {
@@ -50,27 +54,50 @@ function TemplateRow({ template: t, selected, unsaved, toggling, onSelect, onTog
   );
 }
 
+function TemplateGroup({ name, open, onOpenChange, children }) {
+  return (
+    <details
+      open={open}
+      onToggle={(e) => onOpenChange?.(name, e.currentTarget.open)}
+      className="group border-0 border-b border-solid border-zinc-200 last:border-b-0"
+    >
+      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-4 text-16 font-medium text-ink-primary u-focus-ring [&::-webkit-details-marker]:hidden">
+        {name}
+        <ChevronDown size={18} aria-hidden="true" className="shrink-0 text-ink-secondary group-open:rotate-180" />
+      </summary>
+      <ul className="divide-y divide-zinc-200 border-0 border-t border-solid border-zinc-200">{children}</ul>
+    </details>
+  );
+}
+
 export function SmsTemplateList({ templates, search, onSearch, selectedId, isUnsaved, togglingIds, onSelect, onToggle }) {
+  const [openGroups, setOpenGroups] = useState({});
+  // As the screen opened: a text switched off by mistake stays in place, one tap from being switched back on.
+  const [offAtOpen] = useState(() => new Set(templates.filter((t) => !t.is_active).map((t) => t.id)));
+  const groupOf = (t) => (offAtOpen.has(t.id) ? SWITCHED_OFF : categoryLabel(t.category));
+  const setGroupOpen = (name, open) => setOpenGroups((prev) => (Boolean(prev[name]) === open ? prev : { ...prev, [name]: open }));
+  const selected = templates.find((t) => t.id === selectedId);
+  const selectedGroup = selected && groupOf(selected);
+  // A template opened from a link or a problem opens its group too, so Back lands on its row.
+  useEffect(() => {
+    if (selectedGroup) setOpenGroups((prev) => ({ ...prev, [selectedGroup]: true }));
+  }, [selectedId, selectedGroup]);
+
+  const searching = Boolean(search.trim());
   const found = templates.filter((t) => matchesSearch(search, [t.name, t.category, t.template_key, t.body]));
   return (
     <div className="flex flex-col gap-3">
       <SearchInput aria-label="Search text templates" value={search} onChange={(e) => onSearch(e.target.value)} />
-      <div role="status" className="text-14 text-ink-secondary">
-        {search.trim() ? `${found.length} of ${templates.length}` : templates.length} text templates
-      </div>
-      {found.length ? null : (
-        <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
-          No text template matches this search.
-          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear search</Button>
-        </div>
-      )}
-      {byCategory(found).map(([category, rows]) => (
-        <section key={category} aria-label={categoryLabel(category)}>
-          <h3 className="mb-1 text-14 font-medium text-ink-primary">
-            {categoryLabel(category)} <span className="font-normal text-ink-tertiary">{rows.length}</span>
-          </h3>
-          <Card>
-            <ul className="divide-y divide-zinc-200">
+      {found.length ? (
+        <Card className="overflow-hidden">
+          {byGroup(found, groupOf).map(([name, rows]) => (
+            // A search opens every match without changing which groups were open before it.
+            <TemplateGroup
+              key={searching ? `search:${name}` : name}
+              name={name}
+              open={searching || Boolean(openGroups[name])}
+              onOpenChange={searching ? undefined : setGroupOpen}
+            >
               {rows.map((t) => (
                 <TemplateRow
                   key={t.id}
@@ -82,10 +109,15 @@ export function SmsTemplateList({ templates, search, onSearch, selectedId, isUns
                   onToggle={onToggle}
                 />
               ))}
-            </ul>
-          </Card>
-        </section>
-      ))}
+            </TemplateGroup>
+          ))}
+        </Card>
+      ) : (
+        <div role="status" className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
+          No text template matches this search.
+          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear</Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -107,41 +139,37 @@ function issueTime(value) {
   return date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-export function SmsTemplateIssues({ issues, onOpen, onRefresh }) {
+// Says what went wrong with the template, never that nothing was sent: some senders fall back to stock wording.
+function issueReason(meta) {
+  const missing = Array.isArray(meta.unresolved_placeholders) ? meta.unresolved_placeholders : [];
+  if (missing.length) return `Could not fill in the ${missing.map(plain).join(", ")}`;
+  if (meta.event_type === "missing_template") return "This template no longer exists";
+  if (meta.event_type === "missing_required_placeholder") return "The text is missing a part it needs";
+  return "The text could not be prepared";
+}
+
+export function SmsTemplateIssues({ issues, onOpen }) {
   return (
-    <Card>
-      <CardBody>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-14 font-medium text-ink-primary">Recent template issues</div>
-          <Button size="sm" onClick={onRefresh}>Refresh</Button>
-        </div>
-        <div className="flex flex-col gap-2">
+    <section aria-label="Needs fixing">
+      <h3 className="mb-1 text-14 font-medium text-ink-primary">Needs fixing</h3>
+      <Card>
+        <ul className="divide-y divide-zinc-200">
           {issues.map((issue) => {
             const meta = issueMetadata(issue);
-            const source = [meta.workflow, meta.entity_type, meta.entity_id].filter(Boolean).join(" · ");
             return (
-              <button
-                key={issue.id || `${meta.template_key}-${issue.created_at}`}
-                type="button"
-                onClick={() => onOpen(meta.template_key)}
-                className="w-full rounded-xs border-hairline border-zinc-200 bg-zinc-50 p-2 text-left transition-colors hover:bg-zinc-100"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="font-mono text-14 text-ink-primary">{meta.template_key || "unknown_template"}</span>
-                  <span className="text-14 text-ink-tertiary">{issueTime(issue.created_at)}</span>
-                </div>
-                <div className="mt-1 text-14 text-ink-secondary">
-                  {meta.event_type || "render_issue"}: {meta.reason || "Template could not render"}
-                </div>
-                {source ? <div className="mt-1 text-14 text-ink-tertiary">{source}</div> : null}
-                {meta.unresolved_placeholders?.length ? (
-                  <div className="mt-1 text-14 text-alert-fg">{meta.unresolved_placeholders.map((key) => `{${key}}`).join(", ")}</div>
-                ) : null}
-              </button>
+              <li key={issue.id} className="flex">
+                <button type="button" onClick={() => onOpen(meta.template_key)} className="min-h-14 min-w-0 flex-1 px-4 py-2 text-left">
+                  <span className="flex items-center justify-between gap-3 text-14 font-medium text-ink-primary">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{issue.template_name || categoryLabel(meta.template_key)}</span>
+                    <span className="shrink-0 font-normal text-ink-tertiary">{issueTime(issue.created_at)}</span>
+                  </span>
+                  <span className="mt-0.5 block text-14 text-alert-fg">{issueReason(meta)}</span>
+                </button>
+              </li>
             );
           })}
-        </div>
-      </CardBody>
-    </Card>
+        </ul>
+      </Card>
+    </section>
   );
 }

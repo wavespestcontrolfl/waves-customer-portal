@@ -63,8 +63,8 @@ test('trucksOverview: every live truck with holder, kit counts, open issues and 
   });
   const out = await truckKit.trucksOverview(conn);
   expect(out).toEqual([
-    { id: 'v1', name: 'Truck 1', asset_tag: 'VEH-1', technician_name: 'Synthetic tech', items: 2, keyed_items: 1, open_issues: [{ name: 'Duster', issue: 'damaged' }], last_check_at: '2026-10-01T12:00:00Z', due: true },
-    { id: 'v2', name: 'Truck 2', asset_tag: null, technician_name: null, items: 0, keyed_items: 0, open_issues: [], last_check_at: null, due: false },
+    { id: 'v1', name: 'Truck 1', asset_tag: 'VEH-1', technician_id: 't1', technician_name: 'Synthetic tech', items: 2, keyed_items: 1, open_issues: [{ name: 'Duster', issue: 'damaged' }], last_check_at: '2026-10-01T12:00:00Z', due: true },
+    { id: 'v2', name: 'Truck 2', asset_tag: null, technician_id: null, technician_name: null, items: 0, keyed_items: 0, open_issues: [], last_check_at: null, due: false },
   ]);
   expect(conn.calls.find(([t, m]) => t === 'equipment as v' && m === 'whereNotIn')).toEqual(['equipment as v', 'whereNotIn', 'v.status', ['retired', 'sold', 'lost']]);
 });

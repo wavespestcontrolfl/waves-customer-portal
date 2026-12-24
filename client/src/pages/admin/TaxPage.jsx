@@ -40,6 +40,7 @@ import {
 import LedgerInboxTab from "./tax/LedgerInboxTab";
 import TaxIncome from "./tax/TaxIncome";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
+import ProfitSteps from "./tax/ProfitSteps";
 import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
@@ -3586,7 +3587,7 @@ function ExportsTab() {
               loading={downloading === exp.type}
               className="min-w-11"
             >
-              {"Download CSV"}
+              {"Export"}
             </Button>{" "}
           </Card>
         ))}
@@ -5851,27 +5852,7 @@ export default function TaxPage() {
             }
           >
             {quickPnl ? (
-              <>
-                {[
-                  ["Revenue", quickPnl.revenue?.total, false, false],
-                  ["Cost of goods sold", quickPnl.cogs?.total, false, false],
-                  ["Gross profit", quickPnl.grossProfit, quickPnl.grossProfit < 0, false],
-                  ["Operating expenses", quickPnl.operatingExpenses?.total, false, false],
-                  ["Net income", quickPnl.netIncome, quickPnl.netIncome < 0, true],
-                ].map(([label, val, alert, isTotal]) => (
-                  <div
-                    key={label}
-                    className={isTotal ? "money-row money-row-total" : "money-row"}
-                  >
-                    <span className={isTotal ? "money-row-label" : "money-subline"}>
-                      {label}
-                    </span>
-                    <strong className={alert ? "money-row-value text-alert-fg" : "money-row-value"}>
-                      {fmtM(val)}
-                    </strong>
-                  </div>
-                ))}
-              </>
+              <div className="money-card-section-pad"><ProfitSteps pnl={quickPnl} formatMoney={fmtM} /></div>
             ) : (
               <div className="money-row">
                 <span className="money-subline">

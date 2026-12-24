@@ -226,7 +226,8 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
               ? (e) => onTimeUpdate(e.currentTarget.currentTime)
               : undefined
           }
-          style={{ width: "100%", height: "100%" }}
+          // Without a height on the wrapper, 100% is 0 in Chrome and the player would not show.
+          style={{ width: "100%", height: "100%", minHeight: 36 }}
         />
       )}
       {ready ? null : current.status === "loading" ? (

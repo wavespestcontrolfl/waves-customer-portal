@@ -735,7 +735,7 @@ function reconcileLawnReport({ data = {}, reportV2 = null, serviceLine = 'lawn' 
     if (snap) {
       const fields = {};
       let touched = false;
-      for (const f of ['statusHeadline', 'scoreExplanation', 'rootCause', 'mainWatch', 'wavesNext', 'customerAction']) {
+      for (const f of ['statusHeadline', 'rootCause', 'mainWatch', 'wavesNext', 'customerAction']) {
         const replaced = replaceDroughtHypothesis(snap[f], f === 'customerAction' ? creditedAftercareTask : undefined);
         if (replaced) { fields[f] = replaced; touched = true; }
       }

@@ -12,7 +12,6 @@ const FULL = {
   enabled: true,
   year: 2026,
   visits: { total: 9, byLine: [{ line: 'pest', count: 6 }, { line: 'lawn', count: 3 }, { line: 'mystery', count: 1 }] },
-  lawnScore: { first: 61, last: 78 },
   treatedFor: ['Ghost ants', 'Chinch bugs'],
   technicianFirstName: 'Jordan',
   photoUrl: 'https://signed.example/lawn.jpg?sig=1',
@@ -50,7 +49,8 @@ describe('YardWrappedCard render rules', () => {
     expect(screen.getByText('Pest control · 6')).toBeInTheDocument();
     expect(screen.getByText('Lawn care · 3')).toBeInTheDocument();
     expect(screen.queryByText(/mystery/i)).not.toBeInTheDocument();
-    expect(screen.getByText('61 to 78')).toBeInTheDocument();
+    // An answer from a server that still sends a lawn score (a page open across the deploy) shows none.
+    expect(screen.queryByText(/61|lawn score/i)).not.toBeInTheDocument();
     expect(screen.getByText('Ghost ants')).toBeInTheDocument();
     expect(screen.getByText('Chinch bugs')).toBeInTheDocument();
     expect(screen.getByText('Jordan')).toBeInTheDocument();
@@ -62,7 +62,6 @@ describe('YardWrappedCard render rules', () => {
   it('leaves out the lawn score, treated-for, technician and photo when the server sends none', async () => {
     render(<YardWrappedCard data={MIN} />);
     expect(await screen.findByTestId('yard-wrapped-visits')).toHaveTextContent('3 visits');
-    expect(screen.queryByText('Lawn score')).not.toBeInTheDocument();
     expect(screen.queryByText('What we treated for')).not.toBeInTheDocument();
     expect(screen.queryByText('Your technician')).not.toBeInTheDocument();
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
@@ -78,11 +77,11 @@ describe('customer copy rules', () => {
   it('no word of the card, share text or picture says safe, free, or gives a time figure', () => {
     const words = [
       ...Object.values(LINE_LABELS),
-      COPY.kicker, COPY.title(2026), COPY.visitsValue(9), COPY.visitsNote(2026), COPY.lawnLabel, COPY.lawnValue(61, 78),
-      COPY.lawnNote(2026), COPY.treatedLabel, COPY.technicianLabel, COPY.technicianNote(2026), COPY.photoAlt(2026), COPY.thanks(2026),
+      COPY.kicker, COPY.title(2026), COPY.visitsValue(9), COPY.visitsNote(2026),
+      COPY.treatedLabel, COPY.technicianLabel, COPY.technicianNote(2026), COPY.photoAlt(2026), COPY.thanks(2026),
       COPY.shareButton, COPY.copyButton, COPY.copiedStatus, COPY.copyFailedStatus, COPY.shareTitle(2026),
-      COPY.shareText({ year: 2026, businessName: 'Waves Pest Control, LLC', total: 9, lines: [{ label: 'Pest control', count: 6 }], lawnScore: { first: 61, last: 78 } }),
-      COPY.picture.kicker, COPY.picture.title(2026), COPY.picture.visitsWord(9), COPY.picture.lawn(61, 78),
+      COPY.shareText({ year: 2026, businessName: 'Waves Pest Control, LLC', total: 9, lines: [{ label: 'Pest control', count: 6 }] }),
+      COPY.picture.kicker, COPY.picture.title(2026), COPY.picture.visitsWord(9),
     ].join(' | ');
     expect(words).not.toMatch(/\bsafe|\bfree\b|\bminutes?\b|\bmins?\b|\bhours?\b|\bhrs?\b|guarantee|infest|toxic|poison/i);
   });
@@ -92,7 +91,7 @@ describe('sharing', () => {
   it('builds the share text with the registered company name and the website', () => {
     const share = buildShare(FULL);
     expect(share.title).toBe('My 2026 with Waves');
-    expect(share.text).toBe('My 2026 with Waves Pest Control, LLC: 9 visits (6 pest control, 3 lawn care). Lawn score 61 to 78.');
+    expect(share.text).toBe('My 2026 with Waves Pest Control, LLC: 9 visits (6 pest control, 3 lawn care).');
     expect(share.url).toBe('https://wavespestcontrol.com');
     expect(buildShare(MIN).text).toBe('My 2026 with Waves Pest Control, LLC: 3 visits (3 pest control).');
   });
@@ -167,7 +166,7 @@ describe('sharing', () => {
     const text = drawn.join(' | ');
     expect(text).toContain('Waves Pest Control, LLC');
     expect(text).toContain('9');
-    expect(text).toContain('Lawn score 61 to 78');
+    expect(text).not.toMatch(/lawn score/i);
     expect(text).not.toMatch(/Jane|Palm Way|Jordan|Ghost|http/);
   });
 });

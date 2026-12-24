@@ -2,7 +2,8 @@
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import React, { useEffect, useMemo, useRef } from "react";
 import { BackgroundHoldStrip } from "../tech/SameDrivewayParts";
-import { useBackgroundStagedHolds } from "../../pages/tech/sameDrivewayFlow";
+import { isActiveBackgroundHold, useDrivewaySheetBridge } from "../../pages/tech/sameDrivewayFlow";
+import "../tech/tech-field.css";
 
 function techKeyOf(svc) {
   return String(svc?.technicianId || svc?.technician_id || "").trim();
@@ -26,6 +27,8 @@ export function parseCompleteServiceDeepLink(searchParams) {
     id,
     targetDate,
     asComplete: searchParams.get("completeSheet") === "1",
+    // From "Finish Dana P.?": the truck's minutes at the stop, filled in as the time on site.
+    onSiteMinutes: /^\d{1,3}$/.test(searchParams.get("onSiteMinutes") || "") ? searchParams.get("onSiteMinutes") : undefined,
   };
 }
 
@@ -38,7 +41,8 @@ function isSamePremise(sPremise, targetPremise) {
 }
 
 function isOpenOnSiteCandidate(s, targetId) {
-  return Boolean(s && s.status === "on_site" && String(s.id ?? "") !== targetId);
+  // A closeout in its 60 seconds is finished: nothing to ask about.
+  return Boolean(s && s.status === "on_site" && String(s.id ?? "") !== targetId && !isActiveBackgroundHold(s.activeStagedHold));
 }
 
 export function findOtherOpenOnSiteStop(servicesOrData, targetService) {
@@ -76,7 +80,7 @@ export function shouldMarkCompletionStatusDone(response) {
 
 const TERMINAL_COMPLETE_STATUSES = new Set(["completed", "cancelled", "skipped", "no_show"]);
 
-function openResolvedCompleteService(svc, asComplete, handleComplete, completedVisitOwesCompletion) {
+function openResolvedCompleteService(svc, { asComplete, onSiteMinutes }, handleComplete, completedVisitOwesCompletion) {
   if (!svc) {
     showScheduleSaveNotice("That appointment isn't on this dispatch date — find it on the schedule to complete it.");
     return;
@@ -85,7 +89,7 @@ function openResolvedCompleteService(svc, asComplete, handleComplete, completedV
     showScheduleSaveNotice(`That visit is already ${svc.status} — nothing to complete.`);
     return;
   }
-  handleComplete(svc, { fullForm: !asComplete });
+  handleComplete(onSiteMinutes ? { ...svc, onSiteMinutes } : svc, { fullForm: !asComplete });
 }
 
 function isCompleteDeepLinkDataReady(parsed, loading, data) {
@@ -111,31 +115,58 @@ export function useCompleteServiceDeepLink({
     const next = new URLSearchParams(searchParams);
     next.delete("completeService");
     next.delete("completeSheet");
+    next.delete("onSiteMinutes");
     setSearchParams(next, { replace: true });
     const svc = (data.services || []).find((s) => String(s.id) === String(parsed.id));
-    openResolvedCompleteService(svc, parsed.asComplete, cbRef.current.handleComplete, cbRef.current.completedVisitOwesCompletion);
+    openResolvedCompleteService(svc, parsed, cbRef.current.handleComplete, cbRef.current.completedVisitOwesCompletion);
   }, [searchParams, setSearchParams, date, viewMode, data, loading]);
 }
 
-function wrapServicesAsStops(services) {
-  if (!Array.isArray(services) || !services.length) return [];
-  return services.some((s) => Array.isArray(s?.services)) ? services : [{ services }];
+// Each row on its own: the Schedule never walks from one service to the next at the same home, as Today does.
+const asStops = (services) => (Array.isArray(services) ? services : []).map((row) => ({ key: String(row.id), services: [row] }));
+
+function finishedName(row) {
+  const [first = "", ...rest] = String(row?.customerName || row?.customer_name || "").trim().split(/\s+/);
+  const last = rest.length ? ` ${rest[rest.length - 1][0].toUpperCase()}.` : "";
+  return `${first}${last}`;
 }
 
-export default function DispatchStagedHoldStrip({
-  services,
-  operatorId,
-  request,
-  onOpenService,
-  onCommitted,
-}) {
-  const stops = useMemo(() => wrapServicesAsStops(services), [services]);
-  const { holds } = useBackgroundStagedHolds({
-    request,
-    onCommitted,
-    stops,
-    operatorId,
+// The day as its held closeouts stand now, which the last read of the day may not know yet: a finished stop is done, and
+// one whose send failed or was taken back, here or on another phone, is open again.
+function settledRow(row, hold, sent) {
+  if (sent || hold?.status === "sent" || isActiveBackgroundHold(hold)) return { ...row, status: "completed" };
+  if (!row.activeStagedHold) return row;
+  return { ...row, activeStagedHold: hold ? { ...row.activeStagedHold, status: hold.status } : null };
+}
+
+// The Schedule's closeouts in their 60 seconds: the green strip, what a complete sheet needs to hand its closeout over
+// and close, and the day with them settled.
+export function useScheduleHolds({ services, operatorId, request, onOpenService, closeSheets, onRefresh }) {
+  const stops = useMemo(() => asStops(services), [services]);
+  const bridge = useDrivewaySheetBridge({
+    stops, operatorId, request, openServiceReport: onOpenService, clearActiveSheets: closeSheets, fetchSchedule: onRefresh,
   });
-  if (!holds?.length) return null;
-  return <BackgroundHoldStrip holds={holds} onOpenService={onOpenService} />;
+  const { holdsById, sentVisit } = bridge;
+  // `sentVisit` is a row of the day it went out from, so it counts only until the day is read again.
+  const day = useMemo(() => (services || []).map((row) => settledRow(row, holdsById[String(row.id)], row === sentVisit)), [services, holdsById, sentVisit]);
+
+  return {
+    sheetFields: bridge.fieldsFor,
+    day,
+    strip: {
+      holds: bridge.holds,
+      onOpenService: bridge.reopenHeldService,
+      onCancelHold: bridge.cancelHold,
+      cancellingId: bridge.cancellingId,
+      request,
+      onDone: bridge.clearHold,
+      // Someone else's closeout is theirs to take back.
+      canCancel: (hold) => techKeyOf(hold.serviceRow) === String(operatorId || ""),
+    },
+  };
+}
+
+export default function DispatchStagedHoldStrip(strip) {
+  if (!strip.holds?.length) return null;
+  return <div className="tech-field mb-3"><BackgroundHoldStrip {...strip} nameOf={(hold) => finishedName(hold.serviceRow)} /></div>;
 }

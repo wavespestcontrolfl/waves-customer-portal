@@ -43,6 +43,7 @@ const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-cata
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
+const { storedKeyOrder } = require('./pending-actions');
 const { GET_ESTIMATE_DETAIL_TOOL, getEstimateDetail } = require('./estimate-detail');
 const { readSyncedPricingLaborRate, resolveConfiguredLaborRate } = require('../labor-rate');
 
@@ -388,7 +389,7 @@ async function executeEstimateTool(toolName, input, actionContext = {}) {
       case 'get_waveguard_tiers': return await getWaveGuardTiers();
       case 'get_neighborhood_grass_profile': return await getNeighborhoodGrassProfile(input);
       case 'create_pending_estimate': return await createPendingEstimate(input);
-      case 'create_agent_estimate_draft': return await createAgentEstimateDraft(input, actionContext);
+      case 'create_agent_estimate_draft': return await createAgentEstimateDraft(storedKeyOrder(input), actionContext);
       case 'set_estimate_presentation': return await setEstimatePresentation(input, actionContext);
       case 'toggle_estimate_v2_view': return await toggleEstimateV2View(input);
       case 'toggle_show_one_time_option': return await toggleShowOneTimeOption(input);
@@ -3473,6 +3474,8 @@ async function persistNewAgentDraft(input, preview, actionContext, accountPricin
   return db.transaction(persist);
 }
 
+// `input` arrives through storedKeyOrder (executeEstimateTool): the review reasons are listed in the order of its keys
+// and are part of the approved fingerprint, while Confirm reads the input back from jsonb in another key order.
 async function createAgentEstimateDraft(input, actionContext = {}) {
   const leadResult = await loadAgentEstimateLead(input?.leadId);
   if (leadResult.error) return leadResult;

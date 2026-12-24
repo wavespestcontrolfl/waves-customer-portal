@@ -40,7 +40,7 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
     else onSave({ grass: picked, sqft: resized ? sqft : null });
   };
   return (
-    <form onSubmit={submit} style={{ display: "grid", gap: 12 }}>
+    <form onSubmit={submit} style={{ display: "grid", gap: 12, width: "100%" }}>
       <div style={fieldLabel}>
         <span>Grass type</span>
         <GrassChoices value={picked || lawnGrass.grassType} onPick={setPicked} D={D} />
@@ -68,12 +68,12 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
 function boxText({ state, title, grassType, grassLabel, lawnSqft }, officeSize) {
   if (state === "no_program") return [title, "Celsius and Blindside aren't labeled for Bahia. Enter the actual work."];
   if (state === "confirm") return [`Grass type: ${grassLabel}`, "From the estimate. Check it on site."];
-  if (state === "saved") return [`Grass type: ${grassLabel}`, `Lawn size: ${lawnSqft.toLocaleString("en-US")} sq ft`];
+  if (state === "saved") return [`${grassLabel} · ${lawnSqft.toLocaleString("en-US")} sq ft`, null];
   const waitsFor = grassType ? "it for the mix amounts" : `${lawnSqft ? "it" : "both"} before it can list products`;
   return [title, `The lawn plan needs ${waitsFor}.${officeSize && !lawnSqft ? " The office adds the lawn size." : ""}`];
 }
 
-// The two facts a lawn plan runs on, shown and saved at the top of the Job tab (owner 2026-12-21). `lawnGrass` is the
+// The two facts a lawn plan runs on, shown and saved at the top of the stop's screen (owner 2026-12-21). `lawnGrass` is the
 // server's reading (job-card-lawn-grass.js), absent on any other visit. `turf` is the turf-profile GET, empty until it
 // answers: it says whether this login may change the size (technicians may not: it prices the lawn) and which home the
 // grass type is confirmed for.
@@ -118,10 +118,10 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
   };
 
   return (
-    <section aria-label="Grass type and lawn size" style={{ display: "grid", gap: 12, border: `1px solid ${alarm ? D.red : D.border}`, borderRadius: 14, padding: 14, margin: "0 0 10px", fontSize: 14, lineHeight: 1.5, color: D.text, background: D.card }}>
+    <section aria-label="Grass type and lawn size" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, border: `1px solid ${alarm ? D.red : D.border}`, borderRadius: 14, padding: 14, margin: "0 0 10px", fontSize: 14, lineHeight: 1.5, color: D.text, background: D.card }}>
       {replaced === lawnGrass ? <><div role="status">Saved. Updating the job card…</div>{problem}</> : (
         <>
-          <div>
+          <div style={{ fontSize: 16 }}>
             <div style={{ fontWeight: 500, color: alarm ? D.red : D.heading }}>{heading}</div>
             <div style={{ color: D.muted }}>{detail}</div>
           </div>

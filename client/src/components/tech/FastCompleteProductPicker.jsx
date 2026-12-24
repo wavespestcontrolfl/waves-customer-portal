@@ -16,6 +16,7 @@ import { Button, SearchInput, cn } from '../ui';
 import {
   byName, categoryLabel, isOutOfStock, lawnProductGroup, productGroup, rankProducts, usualAmountText,
 } from '../../lib/fast-complete-products';
+import { ProductPhotoById } from '../ProductPhoto';
 
 const iconProps = {
   width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -69,6 +70,7 @@ function ProductOption({ product, common, onSheet, onPick, waitingNote = null })
       disabled={onSheet || waiting}
       onClick={() => { if (!waiting) onPick(product); }}
     >
+      <ProductPhotoById productId={product.id} size={40} />
       <span className="tech-product-option-text">
         <span className="tech-product-option-name">{product.name}</span>
         {' '}
@@ -254,7 +256,7 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
       {!results && lists.other.length > 0 && (
         <div className="tech-product-picker-foot">
           <Button type="button" variant="ghost" className="w-full" onClick={() => setShowOther((on) => !on)}>
-            {showOther ? 'Hide other products' : 'Show other products'}
+            {showOther ? 'Less' : 'More'}
           </Button>
         </div>
       )}

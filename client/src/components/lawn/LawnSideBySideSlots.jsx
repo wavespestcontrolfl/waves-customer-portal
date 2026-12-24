@@ -10,6 +10,8 @@ import { slotSatisfied } from "./lawnPhotoRequirement";
 
 import "./lawn-assessment-controls.css";
 
+// Same spot, same view: the photo slider compares Front across visits (owner 2026-12-22).
+const SAME_SPOT_HINT = "Stand where you stood last time. Keep some driveway in view.";
 const PILL_OUTLINE = "lawn-assessment-action lawn-assessment-outline";
 
 function formatShortDate(day) {
@@ -110,7 +112,6 @@ function SideBySidePair({ shot, prior, today, addDisabled, disabled, confirming,
             className="flex h-full min-h-[112px] w-full flex-col items-center justify-center gap-1 border-0 bg-zinc-50 p-2 text-14 font-medium text-zinc-900 disabled:opacity-50"
           >
             <span>+ Today</span>
-            <span className="text-14 font-normal text-zinc-500">{shot.required ? "Required" : "Optional"}</span>
           </button>
         )}
       </div>
@@ -149,7 +150,7 @@ export default function LawnSideBySideSlots({
                     {shot.label}
                     {added ? " (added)" : (shot.required ? " · Required" : " · Optional")}
                   </div>
-                  <div className="text-14 leading-snug text-zinc-500">{shot.instruction}</div>
+                  <div className="text-14 leading-snug text-zinc-500">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
                 </div>
                 <Button
                   variant="secondary"
@@ -158,7 +159,7 @@ export default function LawnSideBySideSlots({
                   disabled={addDisabled}
                   onClick={onAdd}
                 >
-                  {added ? "Add" : "Add"}
+                  Add
                 </Button>
               </header>
               <SideBySidePair

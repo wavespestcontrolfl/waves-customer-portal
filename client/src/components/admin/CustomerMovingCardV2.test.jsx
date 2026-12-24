@@ -40,7 +40,7 @@ beforeEach(() => {
 
 describe('moveStatusText', () => {
   it('says where the newest move stands in plain words', () => {
-    expect(moveStatusText(undefined)).toBe('No move yet');
+    expect(moveStatusText(undefined)).toBe('');
     expect(moveStatusText({ status: 'open', link_sent_at: null })).toBe('Link made');
     expect(moveStatusText({ status: 'open', link_sent_at: '2026-11-02T15:00:00Z', link_channel: 'email' })).toBe('Link sent Nov 2 by email');
     expect(moveStatusText({
@@ -175,7 +175,8 @@ describe('CustomerMovingCardV2', () => {
 
   it('loads with one read and sends nothing until a click', async () => {
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    expect(await screen.findByTestId('moving-status')).toHaveTextContent('No move yet');
+    expect(await screen.findByRole('link', { name: 'Text link' })).toBeInTheDocument();
+    expect(screen.queryByTestId('moving-status')).not.toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledTimes(1);
     expect(adminFetch.mock.calls[0][0]).toBe(`/admin/customers/${CUSTOMER}/moves`);
     expect(screen.getByRole('link', { name: 'Text link' })).toHaveAttribute('href', `/admin/communications?thread=${CUSTOMER}#tab=sms`);
@@ -249,7 +250,7 @@ describe('CustomerMovingCardV2', () => {
   it('Copy link falls back to a selectable box when the clipboard is blocked', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => { throw new Error('blocked'); }) } });
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
     expect(await screen.findByLabelText('Moving link')).toHaveValue('https://wvs.example/m/abc');
     expect(adminFetch).toHaveBeenCalledWith(`/admin/customers/${CUSTOMER}/moving-link`, { method: 'POST', body: '{}' });
   });
@@ -266,7 +267,7 @@ describe('CustomerMovingCardV2', () => {
       return origImpl(url, opts);
     });
     const { unmount } = render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
     unmount();
     resolveLink({ ok: true, status: 200, json: async () => ({ url: 'https://wvs.example/m/late' }) });
     await Promise.resolve();

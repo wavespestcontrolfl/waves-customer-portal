@@ -10,7 +10,6 @@ const { photo, answer, finding } = require('./helpers/lawn-visit-fixtures');
 
 const photos = [photo('YQ==', 'Front'), photo('Yg==')];
 const validAnswer = (overrides = {}) => answer({
-  scores: { turf_density: { determinable: true, value: 72 }, weed_coverage: { determinable: true, value: 15 }, color_health: { determinable: false, value: 1 } },
   ...overrides,
 });
 const ok = (json = validAnswer(), extra = {}) => ({
@@ -53,7 +52,6 @@ test('one numbered-photo chain uses the registered vision policy and validates t
   expect(result).toMatchObject({
     status: 'complete', provider: 'gemini', fallbackUsed: false, usage: { reasoning_tokens: 1500 },
     visionContext: { season: 'peak', month: 7, region: 'Southwest Florida' }, technicianNotesPresent: false,
-    scores: { turf_density: 72, weed_coverage: 15, color_health: null },
   });
   expect(result.contextHash).toBe(input.contextHash({ photos, photoZones: ['front', null], visionContext: context }));
 });
@@ -91,7 +89,7 @@ test('note-influenced prose stays in the internal raw answer, and the replay sna
   expect(result.contextHash).not.toBe(input.contextHash({ photos, photoZones: ['front', null], visionContext: result.visionContext }));
 });
 
-test('provider exhaustion preserves failures and produces unrated photos and NULL scores', async () => {
+test('provider exhaustion preserves failures and produces unrated photos', async () => {
   const failures = [
     { provider: 'gemini', reason: 'malformed_assessment', usage: { input_tokens: 2000, output_tokens: 500 } },
     { provider: 'openai', reason: 'openai_timeout' },
@@ -101,7 +99,7 @@ test('provider exhaustion preserves failures and produces unrated photos and NUL
   expect(result).toMatchObject({
     status: 'unavailable', reason: 'all_providers_failed', failures, provider: null, model: null,
     raw: null, usage: null, findings: [], severities: null, fallbackUsed: false,
-    scores: { turf_density: null, weed_coverage: null, color_health: null }, observations: UNAVAILABLE_OBSERVATIONS,
+    observations: UNAVAILABLE_OBSERVATIONS,
   });
   expect(result.photoQuality.map((q) => q.quality)).toEqual(['unrated', 'unrated']);
   expect(result.contextHash).toMatch(/^[0-9a-f]{64}$/);

@@ -430,7 +430,7 @@ it("a failed customer search says so with Try again, which reruns the same term"
   expect(await screen.findByText("Could not search customers")).toBeInTheDocument();
   expect(screen.queryByText("No customer matches.")).toBeNull();
   fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("button", { name: /Lee Example/ })).toBeEnabled();
   expect(screen.queryByText("Could not search customers")).toBeNull();
   expect(rawAdminFetch.mock.calls.filter(([p]) => p === SEARCH_EXAMPLE)).toHaveLength(2);
@@ -445,7 +445,7 @@ it("a search that finds no one says No customer matches, with no error", async (
   fireEvent.change(await screen.findByLabelText("Find a customer"), { target: { value: "Nobody" } });
   expect(await screen.findByText("No customer matches.")).toBeInTheDocument();
   expect(screen.queryByText("Could not search customers")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 it("a failure that answers after the term changed never shows over the new term's results", async () => {
@@ -841,11 +841,11 @@ it("a help list whose first read fails says it could not load, with Try again, n
   await screen.findByText("Synthetic Oaks");
   await waitFor(() => expect(within(panelOf("Possible duplicates")).getByText("Could not load this list.")).toBeInTheDocument());
   failing = false;
-  fireEvent.click(within(panelOf("Possible duplicates")).getByRole("button", { name: "Try again" }));
+  fireEvent.click(within(panelOf("Possible duplicates")).getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Possible duplicates (1)")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Unplaced" }));
   expect(await screen.findByText("Could not load this list.")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("button", { name: "Unplaced (2)" })).toBeInTheDocument();
   expect(screen.queryByText("Could not load this list.")).toBeNull();
 });

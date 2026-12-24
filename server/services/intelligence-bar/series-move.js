@@ -21,6 +21,7 @@
 const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
+const { stableStringify } = require('./pending-actions');
 
 // The options the board's staff move runs with (planVisitMoveForStaff), so the preview projects and
 // validates every landing window exactly as the move will.
@@ -121,7 +122,9 @@ async function planSeriesMove({ appointmentId, newDate, window }) {
   };
 }
 
-// Stable digest of a plan: what the card showed, compared again at Confirm.
+// Stable digest of a plan: what the card showed, compared again at Confirm. Keys are sorted at every level:
+// the card's plan comes back from ib_pending_actions.params (jsonb), which keeps its own key order. Array
+// order still counts.
 function seriesPlanFingerprint(plan) {
   const pick = {
     anchor_id: plan?.anchor_id, new_date: plan?.new_date, window: plan?.window || null,
@@ -129,7 +132,7 @@ function seriesPlanFingerprint(plan) {
     skipped_count: plan?.skipped_count, conflict_dates: plan?.conflict_dates, conflict_snapshot: plan?.conflict_snapshot,
     rewound_ids: plan?.rewound_ids,
   };
-  return crypto.createHash('sha256').update(JSON.stringify(pick)).digest('hex');
+  return crypto.createHash('sha256').update(stableStringify(pick)).digest('hex');
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;

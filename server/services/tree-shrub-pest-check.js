@@ -15,7 +15,7 @@ const INSECT_TYPE_KEYS = PEST_CHECK.insectTypes.map((type) => type.key);
 const LIFE_STAGE_KEYS = PEST_CHECK.lifeStages.map((stage) => stage.key);
 const INSECT_TYPE_BY_LABEL = new Map(PEST_CHECK.insectTypes.map((type) => [type.label, type.key]));
 const LIFE_STAGE_BY_LABEL = new Map(PEST_CHECK.lifeStages.map((stage) => [stage.label, stage.key]));
-const LIVE_FINDS_ONLY_PRODUCT = /\b(tristar|distance|dipel|conserve|mainspring|acelepryn(?!\s+xtra\b)|floramite|tritek)\b/i;
+const LIVE_FINDS_ONLY_PRODUCT = /\b(tristar|distance|dipel|conserve|mainspring|acelepryn(?!\s+xtra\b)|floramite|bifenamite|tritek)\b/i;
 const DISTANCE_PRODUCT = /\bdistance\s+igr\b/i;
 const SCALE_TARGETS = new Set(['armored_scale', 'soft_scale']);
 

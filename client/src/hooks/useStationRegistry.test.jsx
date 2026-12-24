@@ -10,7 +10,7 @@ const MAP = { available: true, stationsLoaded: true, stations: [row(3), row(1), 
 
 describe("registryOf", () => {
   it("keeps the program's stations in number order, pinned or not", () => {
-    expect(registryOf(MAP, "termite")).toEqual({ state: "ready", stations: [{ id: "s1", number: 1, pinned: true }, { id: "s3", number: 3, pinned: true }] });
+    expect(registryOf(MAP, "termite")).toMatchObject({ state: "ready", stations: [{ id: "s1", number: 1, pinned: true, shape: circle }, { id: "s3", number: 3, pinned: true }] });
     expect(registryOf({ ...MAP, stations: [row(1, { geometryImage: null })] }, "termite").stations[0].pinned).toBe(false);
   });
 
@@ -22,13 +22,15 @@ describe("registryOf", () => {
 });
 
 describe("registryHold", () => {
-  it("names what stops the sheet, with the Full form where only it helps", () => {
+  it("names what stops the sheet and what fixes it", () => {
     expect(registryHold({ state: "loading", stations: [] })).toBe("Loading the stations…");
-    expect(registryHold({ state: "failed", stations: [] })).toMatch(/Use the Full form/);
-    expect(registryHold({ state: "ready", stations: [] })).toMatch(/No stations are on record/);
-    expect(registryHold({ state: "ready", stations: [{ id: "a", number: 5, pinned: false }] })).toBe("Station 5 has no pin on the map. Use the Full form.");
-    expect(registryHold({ state: "ready", stations: [{ id: "a", number: 5, pinned: false }, { id: "b", number: 6, pinned: false }] })).toBe("2 stations have no pin on the map. Use the Full form.");
+    expect(registryHold({ state: "failed", stations: [] })).toMatch(/Load them again/);
+    expect(registryHold({ state: "ready", image: {}, stations: [] })).toMatch(/No stations on the map yet/);
+    expect(registryHold({ state: "ready", image: {}, stations: [{ id: "a", number: 5, pinned: false }] })).toBe("Station 5 has no pin on the map. Edit the map to place it.");
+    expect(registryHold({ state: "ready", image: {}, stations: [{ id: "a", number: 5, pinned: false }, { id: "b", number: 6, pinned: false }] })).toBe("2 stations have no pin on the map. Edit the map to place them.");
     expect(registryHold({ state: "ready", stations: [{ id: "a", number: 5, pinned: true }] })).toBe("");
+    // No image to place one on: the wording that makes the header offer the Full form.
+    expect(registryHold({ state: "ready", image: null, stations: [] })).toMatch(/^Couldn’t load a map.*Full form/);
   });
 });
 

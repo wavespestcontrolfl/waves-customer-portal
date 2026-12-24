@@ -86,12 +86,6 @@ function coVisitPair(a, b) {
 // (arrival-route.js groupRouteStops); a run of co-visit rows is one piece
 // (startCoVisitChain/advanceCoVisit, so two span-only rows sharing an hour
 // stay one hour); every other row is its own piece.
-// The planned work of a visit under way (driven to or being worked): time
-// on site can use it up, never the work of a visit not started.
-function workUnderWay(row) {
-  return UNDER_WAY.has(row.status) ? workDuration(row) : 0;
-}
-
 function stopPieces(members) {
   const pieces = [];
   const byVisit = new Map();
@@ -116,13 +110,12 @@ function stopPieces(members) {
       chain.state = advanceCoVisit(chain.state, row);
       chain.work = chain.state.coMerged;
       if (NOT_REACHED.has(m.status)) { chain.open = true; chain.ids.push(m.id); }
-      chain.startedWork += workUnderWay(row);
       chain.all.push(m.id);
     } else {
       const state = { ...startCoVisitChain(row), arrivalMin: 0 };
       state.clock = state.coMerged;
       const open = NOT_REACHED.has(m.status);
-      chain = { id: m.id, start: minutesOf(m.windowStart), work: state.coMerged, state, open, ids: open ? [m.id] : [], all: [m.id], startedWork: workUnderWay(row) };
+      chain = { id: m.id, start: minutesOf(m.windowStart), work: state.coMerged, state, open, ids: open ? [m.id] : [], all: [m.id] };
       pieces.push(chain);
     }
     prevLoose = m;
@@ -135,7 +128,6 @@ function stopPieces(members) {
     const rows = [...piece.rows].sort((x, y) => minutesOf(x.window_start) - minutesOf(y.window_start));
     const shared = rows.every((r) => String(r.window_start) === String(rows[0].window_start));
     let work = 0;
-    let underWayWork = 0;
     let ramp = 0;
     let startMin = -Infinity;
     let endMin = Infinity;
@@ -147,11 +139,9 @@ function stopPieces(members) {
       const base = baseWorkDuration(r);
       work += base;
       ramp = Math.max(ramp, normalizeRampMinutes(r.ramp_extra_minutes));
-      if (UNDER_WAY.has(r.status)) underWayWork += base;
     }
     piece.start = minutesOf(rows[0].window_start);
     piece.work = work + ramp;
-    piece.startedWork = underWayWork > 0 ? underWayWork + ramp : 0;
     piece.range = endMin >= startMin ? { startMin, endMin } : null;
     // No single arrival keeps every promise (09:00 and 13:00 members): run
     // each member as its own zero-drive piece, so the tech waits for 13:00.
@@ -159,7 +149,6 @@ function stopPieces(members) {
       piece.split = rows.map((r) => ({
         id: r.id, start: minutesOf(r.window_start), work: workDuration(r), range: null,
         open: NOT_REACHED.has(r.status), ids: NOT_REACHED.has(r.status) ? [r.id] : [], all: [r.id],
-        startedWork: workUnderWay(r),
       }));
     }
   }
@@ -216,113 +205,49 @@ function planRoute(stops, legs) {
   return { seq, legIn, piecesOf, membersOf, pieceOf, startMin: minutesOf(seq[0].window_start) };
 }
 
-// The last time a visit was touched: en route, check-in or check-out.
-function touchedAt(m) {
-  return Math.max(-Infinity, ...[m.enRouteAt, m.checkInTime, m.checkOutTime]
-    .filter(Boolean).map((t) => new Date(t).getTime()).filter(Number.isFinite));
-}
-
-// Reached stops, the one touched last first: the tech is at (or driving
-// to) the first. A stale on-site mark (an old check-in) never wins over
-// later work, and a later stop worked early does not pull the tech forward.
-// Without time stamps, day order decides.
-function touchOrder(stops) {
-  return stops.map((st, i) => {
-    const reached = st.members.filter((m) => !NOT_REACHED.has(m.status));
-    return { i, n: reached.length, t: Math.max(-Infinity, ...reached.map(touchedAt)) };
-  }).filter((x) => x.n).sort((a, b) => (b.t - a.t) || (b.i - a.i)).map((x) => x.i);
-}
-
-// The drive still ahead to an en-route stop: the leg from the stop touched
-// before it, less the minutes since the tech set off (all of it without an
-// en-route time; none once checked in). Null when that leg is unknown (no
-// stop to come from, or a stop without a pin): arrivals are then unknown.
-function driveLeft(here, from, now) {
-  const enRoute = here?.members.find((m) => m.status === 'en_route');
-  if (!enRoute || here.members.some((m) => m.checkInTime && UNDER_WAY.has(m.status))) return 0;
-  const leg = from ? legBetween(from, here) : null;
-  if (leg == null) return null;
-  const setOff = enRoute.enRouteAt ? new Date(enRoute.enRouteAt).getTime() : NaN;
-  const gone = Number.isFinite(setOff) ? Math.max(0, Math.floor((now.getTime() - setOff) / 60000)) : 0;
-  return Math.max(0, leg - gone);
-}
-
-// A visit group part-way through at the tech's stop: the work under way
-// runs at once, and each member not started keeps its own window (a 12:00
-// member still waits for 12:00). A co-visit chain shares one window, so it
-// stays whole.
-function remainingPieces(p) {
-  if (!p.rows || !(p.startedWork > 0) || p.startedWork >= p.work) return [p];
-  // p.startedWork already includes the physical stop's single ramp buffer, so
-  // remaining pending members add only their base work duration.
-  const later = p.rows.filter((r) => !UNDER_WAY.has(r.status)).map((r) => ({
-    id: r.id, start: minutesOf(r.window_start), work: baseWorkDuration(r), range: null, startedWork: 0,
-  }));
-  return [{ ...p, work: p.startedWork, range: null }, ...later];
-}
-
-// Today (owner 2026-11-01, "build clock"): the day restarts from now at the
-// stop the tech touched last (touchOrder). An en-route stop first takes the
-// rest of its drive (driveLeft). Everything there not finished yet runs
-// next, as one stop's pieces (a co-visit pair shares its hour): work under
-// way starts at once, less the minutes since check-in, and a later piece
-// there still waits for its own window. The tech is at that stop, so it is
-// not flagged. Then every other stop's unreached visits run in day order; a
-// reached visit elsewhere counts as done. After a leg that cannot be
-// measured, arrivals are unknown.
-function clockRoute(stops, now) {
-  const [at = -1, before = -1] = touchOrder(stops);
-  const here = stops[at] || null;
-  const drive = driveLeft(here, stops[before], now);
-  if (drive == null) return null;
-  const ahead = here ? here.members.filter((m) => NOT_REACHED.has(m.status) || UNDER_WAY.has(m.status)) : [];
-  const checkIns = ahead.filter((m) => UNDER_WAY.has(m.status) && m.checkInTime)
-    .map((m) => new Date(m.checkInTime).getTime()).filter(Number.isFinite);
-  let worked = checkIns.length ? Math.max(0, Math.floor((now.getTime() - Math.min(...checkIns)) / 60000)) : 0;
-  const seq = [];
-  const legIn = new Map();
-  const piecesOf = new Map();
-  // Work under way first, then the rest by start time.
-  const herePieces = stopPieces(ahead).flatMap(remainingPieces)
-    .sort((a, b) => (Number(b.startedWork > 0) - Number(a.startedWork > 0)) || (a.start - b.start));
-  herePieces.forEach((p, j) => {
-    const done = Math.min(p.startedWork, p.work, worked);
-    worked -= done;
-    if (p.work - done <= 0) return;
-    const row = seqRow(`${at}:${j}`, { ...p, work: p.work - done }, here);
-    seq.push(p.startedWork > 0 ? { ...row, arrivalRange: NO_WAIT } : row);
-  });
+// Today (owner 2026-12-23): a stop is late when the tech, leaving now, would
+// land past its 2-hour window: the clock plus the drive its line shows. Work
+// still open at earlier stops is not added. A stop the tech is driving to or
+// working, a stop whose drive cannot be measured and an elapsed reminder are
+// not flagged.
+function lateFromNow(stops, legs, now) {
   const { hour, minute } = etParts(now);
   const nowMin = hour * 60 + minute;
-  let prev = here;
-  for (const [i, st] of stops.entries()) {
-    const open = i === at ? [] : stopPieces(st.members.filter((m) => (
+  const late = new Map();
+  stops.forEach((st, i) => {
+    const leg = legs[i - 1];
+    if (leg == null || st.members.some((m) => UNDER_WAY.has(m.status))) return;
+    const missed = stopPieces(st.members.filter((m) => (
       NOT_REACHED.has(m.status) && (!m._reminderRef || minutesOf(m.windowEnd) > nowMin)
-    )));
-    if (!open.length) continue;
-    const leg = prev ? legBetween(prev, st) : 0;
-    if (leg == null) break;
-    piecesOf.set(st.legs[0].id, open.map((p, j) => ({ id: `${i}:${j}`, ids: p.ids })));
-    open.forEach((p, j) => {
-      if (j === 0) legIn.set(`${i}:${j}`, leg);
-      seq.push(seqRow(`${i}:${j}`, p, st));
+    ))).map((p) => ({ ids: p.ids, range: arrivalRangeOf(seqRow(p.id, p, st)) }))
+      .filter((p) => nowMin + leg > p.range.endMin)
+      .sort((a, b) => a.range.endMin - b.range.endMin);
+    if (!missed.length) return;
+    const [{ range }] = missed;
+    late.set(st.legs[0].id, {
+      min: nowMin + leg - range.endMin,
+      windowStart: hhmmOf(range.startMin),
+      windowEnd: hhmmOf(range.endMin),
+      ids: missed.flatMap((p) => p.ids),
     });
-    prev = st;
-  }
-  if (!seq.length) return null;
-  return { seq, legIn, piecesOf, startMin: nowMin + drive };
+  });
+  return late;
 }
 
-// Minutes past each stop's 2-hour arrival window, from the shared route
-// simulator (simulateArrivalRoute, reportLate): the clock carries every
-// earlier delay forward and waits for each window to open. `now` (today
-// only) runs the day from the clock instead of the booked plan.
+function arrivalRangeOf(row) {
+  return row.arrivalRange || effectiveWindowRange(row);
+}
+
+// Minutes past each stop's 2-hour arrival window. Today reads the clock
+// (lateFromNow). Any other day runs the booked plan through the shared route
+// simulator (simulateArrivalRoute, reportLate), which carries every earlier
+// delay forward and waits for each window to open.
 function lateByStop(stops, legs, now, unlocatedBlocks = []) {
-  const route = now ? clockRoute(stops, now) : planRoute(stops, legs);
+  if (now) return lateFromNow(stops, legs, now);
+  const route = planRoute(stops, legs);
   if (!route) return new Map();
   const { seq, legIn, piecesOf } = route;
-  const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
-  const sim = simulateArrivalRoute(RouteOptimizer, rangeFor, seq, {
+  const sim = simulateArrivalRoute(RouteOptimizer, arrivalRangeOf, seq, {
     startMin: route.startMin,
     origin: { lat: Number(seq[0].lat), lng: Number(seq[0].lng) },
     reportLate: true,
@@ -330,7 +255,7 @@ function lateByStop(stops, legs, now, unlocatedBlocks = []) {
     legMinutes: (_prev, stop) => legIn.get(stop.id) ?? 0,
   });
   const lateById = new Map((sim?.arrivals || []).map((a) => [a.id, a.lateMinutes]));
-  const rangeById = new Map(seq.map((row) => [row.id, rangeFor(row)]));
+  const rangeById = new Map(seq.map((row) => [row.id, arrivalRangeOf(row)]));
   // Per card: the largest lateness, the window it misses (the line names
   // it: a split visit's 13:00 member, or a visit group's shared range, is
   // not the card's own start + 2 h), and the unreached visits that carry it
@@ -351,11 +276,8 @@ function lateByStop(stops, legs, now, unlocatedBlocks = []) {
 // Visits the tech has not reached yet: only these can still run late.
 const NOT_REACHED = new Set(['pending', 'confirmed', 'rescheduled']);
 
-// Visits the tech is driving to or working now: their work is still ahead.
+// Visits the tech is driving to or working now.
 const UNDER_WAY = new Set(['en_route', 'on_site', 'in_progress']);
-
-// Work already started waits for no window and is never late.
-const NO_WAIT = { startMin: -Infinity, endMin: Infinity };
 
 function samePlace(a, b) {
   return hasGeo(a) && hasGeo(b) && a.lat === b.lat && a.lng === b.lng;
@@ -430,8 +352,8 @@ function buildStops(rows) {
  * past the customer's 2-hour arrival window (start + 120) the tech lands if
  * the previous stop ends as planned, else null, with that window as
  * `driveLateWindowStart` / `driveLateWindowEnd` ("HH:MM"). Pass `now` for
- * today's list: lateness then runs from the clock and the tech's progress,
- * not the booked plan. A leg that cannot be measured marks its stop's first
+ * today's list: lateness is then the clock plus this drive, not the booked
+ * plan. A leg that cannot be measured marks its stop's first
  * card `driveLegUnknown`.
  */
 function clearDriveFields(item) {

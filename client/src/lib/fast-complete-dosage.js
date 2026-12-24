@@ -2,31 +2,24 @@
 // When GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL is OFF: helpers return 1-tap
 // suggestion objects ({ amount, unit, label }) without auto-filling inputs.
 // When GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL is ON (owner 2026-12-08 "all rec",
-// reversing 2026-12-03 no-autofill rule): General Pest opens sized to 3/4/6/8
-// gal by home sq ft (stamping Taurus SC at 0.4 fl oz/gal = 0.03% and keeping
-// Crosscheck Plus <= 0.64 fl oz/gal), and Mosquito / Fire Ant / Tick open
+// reversing 2026-12-03 no-autofill rule): General Pest opens on the home's own Taurus tank and
+// Crosscheck tank (pest-tanks.js; Taurus SC stamped 0.4 fl oz/gal = 0.03%, Crosscheck Plus
+// 0.625 fl oz/gal), and Mosquito / Fire Ant / Tick open
 // pre-filled from verified/estimated treatable area while failing closed on
 // TopChoice EPA 432-1217 1x/12-month cap and never auto-filling bait station
 // cartridges. Every pre-filled input stays 1-tap editable.
 
 import { flOzAmount } from '@taurus-concentration';
 import { TSP_PER_FL_OZ } from './measure-units';
+import { gallonsOf } from './lawn-weed-gallons';
+import { isPerGallonUnit } from './product-rate-prefill';
+import { DEFAULT_HOME_FEET, PER_GALLON, amountFor, gallonsText, isTested, pestHomeSize, pestTanks, pickerFeet } from './pest-tanks';
 import palmFeedSizes from '../../../shared/palm-feed-sizes.json';
 
 const round1 = (value) => Math.round(value * 10) / 10;
 const roundQuarter = (value) => Math.max(0.5, Math.round(value * 4) / 4);
 const fmtNum = (value) => String(round1(value));
 const fmtSqft = (sqft) => `${Math.round(sqft).toLocaleString('en-US')} sq ft`;
-const fmtLinearFt = (ft) => `${Math.round(ft).toLocaleString('en-US')} ft perimeter`;
-
-// General Pest FlowZone tank tiers calibrated against 60d applied history and
-// EPA label caps (Taurus SC 0.4 fl oz/gal = 0.03%; Crosscheck Plus <= 0.64 fl oz/gal).
-export const PEST_TANK_TIERS = [
-  { gal: 3, maxSqft: 1799, maxLinearFt: 180, taurus: 1.2, crosscheck: 1.9, crosscheckRate: 0.63, surfactant: 0.2 },
-  { gal: 4, maxSqft: 2799, maxLinearFt: 240, taurus: 1.6, crosscheck: 2.5, crosscheckRate: 0.625, surfactant: 0.25 },
-  { gal: 6, maxSqft: 4199, maxLinearFt: 310, taurus: 2.4, crosscheck: 3.75, crosscheckRate: 0.625, surfactant: 0.375 },
-  { gal: 8, maxSqft: Infinity, maxLinearFt: Infinity, taurus: 3.2, crosscheck: 5.0, crosscheckRate: 0.625, surfactant: 0.5 },
-];
 
 const HOUSE_MIX_SPECS = [
   { key: 'taurus', match: /^taurus\s*sc\b/i, isTaurus: true },
@@ -34,14 +27,11 @@ const HOUSE_MIX_SPECS = [
   { key: 'surfactant', match: /^lesco\s*90\s*\/?\s*10\b/i },
 ];
 
+// Which house mix product a name is ('taurus', 'crosscheck', 'surfactant'), or null.
+export const houseMixKey = (name) => HOUSE_MIX_SPECS.find((spec) => spec.match.test(String(name || '').trim()))?.key || null;
+
 const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
 const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
-
-const HOUSE_FOUR_GAL = [
-  { match: /^taurus\s*sc\b/i, four: 1.6, six: 2.4, isTaurus: true },
-  { match: /^lesco\s*cross-?check\s*plus\b/i, four: 2.5, six: 3.75 },
-  { match: /^lesco\s*90\s*\/?\s*10\b/i, four: 0.25, six: 0.375 },
-];
 
 function mosquitoSuggestedDose(name, dosageHints) {
   const sqft = Number(dosageHints?.mosquitoAreaSqft);
@@ -150,40 +140,6 @@ const taurusAtStandardRate = ({ spec, row }) => (
   !spec.isTaurus || row.rateInput == null || Math.abs(Number(row.rateInput) - 0.4) < 0.01
 );
 
-const LEGACY_TANK_UNITS = new Set(['', 'fl_oz', 'oz', 'tsp']);
-const isLegacyTankUnit = (row) => LEGACY_TANK_UNITS.has(String(row?.amountUnit || '').trim().toLowerCase());
-
-export function largeHomePestChip(rows, homeSqft) {
-  const sqft = Number(homeSqft);
-  if (!(sqft > 3500) || !Array.isArray(rows) || !rows.length) return null;
-  const matched = HOUSE_FOUR_GAL.map((spec) => {
-    const row = rows.find((candidate) => spec.match.test(String(candidate?.name || '').trim()));
-    return row ? { spec, row } : null;
-  });
-  if (matched.some((item) => !item || !item.row.active || !isLegacyTankUnit(item.row) || !taurusAtStandardRate(item))) return null;
-
-  const isScaled = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.six) < 0.01);
-  const isBase = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.four) < 0.01);
-  if (!isScaled && !isBase) return null;
-
-  const targetScaled = !isScaled;
-  const patches = Object.fromEntries(
-    matched.map(({ spec, row }) => {
-      const targetOz = targetScaled ? spec.six : spec.four;
-      const totalAmount = String(row.amountUnit === 'tsp' ? Math.round(targetOz * TSP_PER_FL_OZ * 100) / 100 : targetOz);
-      const taurusPatch = spec.isTaurus ? { rateInput: targetScaled ? '0.4' : null, rateMethod: null } : {};
-      return [row.productId, { totalAmount, ...taurusPatch }];
-    }),
-  );
-  return {
-    isScaled,
-    label: isScaled
-      ? `Using 6 gal (1.5x · ${fmtSqft(sqft)}) — tap for 4 gal`
-      : `Scale to 6 gal mix (1.5x · ${fmtSqft(sqft)})`,
-    patches,
-  };
-}
-
 // The house amount for each palm size, the same as the visit card (server/services/tree-shrub-dose-plan.js).
 const palmTotal = (sizes) => palmFeedSizes.reduce((sum, size) => sum + (Number(sizes?.[size.key]) || 0), 0);
 
@@ -275,103 +231,95 @@ export function suggestedStationBaitDose(row, stationBait, servicedOrActiveCount
   };
 }
 
-export function pestTankTierForHomeSqft(homeSqft) {
-  const sqft = Number(homeSqft);
-  if (!(sqft > 0)) {
-    return { ...PEST_TANK_TIERS[1], known: false, homeSqft: null, linearFtPerimeter: null };
-  }
-  const rounded = Math.round(sqft);
-  const tier = PEST_TANK_TIERS.find((item) => rounded <= item.maxSqft) || PEST_TANK_TIERS[PEST_TANK_TIERS.length - 1];
-  return { ...tier, known: true, homeSqft: rounded, linearFtPerimeter: null };
-}
-
-export function pestTankTierForProperty(dosageHints) {
-  const sqft = Number(dosageHints?.homeSqft);
-  const linearFt = Number(dosageHints?.linearFtPerimeter);
-  const hasSqft = sqft > 0;
-  const hasLinear = linearFt > 0;
-  if (!hasSqft && !hasLinear) {
-    return { ...PEST_TANK_TIERS[1], known: false, homeSqft: null, linearFtPerimeter: null };
-  }
-  const roundedSqft = hasSqft ? Math.round(sqft) : null;
-  const roundedLinear = hasLinear ? Math.round(linearFt) : null;
-  const sqftTier = hasSqft ? (PEST_TANK_TIERS.find((item) => roundedSqft <= item.maxSqft) || PEST_TANK_TIERS[PEST_TANK_TIERS.length - 1]) : null;
-  const linearTier = hasLinear ? (PEST_TANK_TIERS.find((item) => roundedLinear <= item.maxLinearFt) || PEST_TANK_TIERS[PEST_TANK_TIERS.length - 1]) : null;
-  const chosen = sqftTier && linearTier
-    ? (linearTier.gal > sqftTier.gal ? linearTier : sqftTier)
-    : (sqftTier || linearTier);
-  return { ...chosen, known: true, homeSqft: roundedSqft, linearFtPerimeter: roundedLinear };
-}
-
 function formatMixAmountForUnit(flOz, amountUnit) {
-  if (amountUnit === 'tsp') return String(Math.round(flOz * TSP_PER_FL_OZ * 100) / 100);
-  return String(flOz);
+  return String(Math.round(flOz * (amountUnit === 'tsp' ? TSP_PER_FL_OZ : 1) * 1000) / 1000);
 }
 
-function tierRatePatchFor(spec, tier) {
-  if (spec.isTaurus) {
-    return tier.gal === 4
-      ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
-      : { rateInput: '0.4', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
-  }
-  if (spec.isCrosscheck) {
-    // Always preserve Crosscheck Plus's pest per-gallon dilution (0.625–0.63 fl_oz/gal)
-    // across all tiers including 4-gal, so General Pest reports never fall back to
-    // Crosscheck's 0.5 fl_oz/1k lawn turf catalog rate.
-    return { rateInput: String(tier.crosscheckRate), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
-  }
-  return {};
-}
+const houseMixRow = (rows, spec) => (Array.isArray(rows) ? rows : []).find((row) => row && spec.match.test(String(row.name || '').trim()));
 
-export function pestTankPatchesForGallons(rows, gal) {
-  const tier = PEST_TANK_TIERS.find((item) => item.gal === Number(gal));
-  if (!tier || !Array.isArray(rows) || !rows.length) return {};
+// Each product's amount for a home this many feet around. Taurus and Crosscheck also stamp their per-gallon rate WITH its unit
+// (perimeter_spray would fall back to a bare 'oz', and Crosscheck to the catalog's lawn rate) and as mixRate, the strength new
+// gallons are worked out from (spray-gallons.js), and every row writes amountUnit
+// beside the total, so a 'gal' unit picked earlier can never record a 128x overdose (EPA 53883-279 and 10404-120).
+export function pestTankPatches(rows, feet, band = null) {
+  const tanks = pestTanks(feet, band);
+  const perGallon = { ...PER_GALLON, ...(band && { crosscheck: band.crosscheckPerGal }) };
   const patches = {};
   for (const spec of HOUSE_MIX_SPECS) {
-    const row = rows.find((candidate) => candidate && spec.match.test(String(candidate.name || '').trim()));
+    const row = houseMixRow(rows, spec);
     if (!row) continue;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
-    const totalAmount = formatMixAmountForUnit(tier[spec.key], amountUnit);
-    // CRITICAL EPA 53883-279 & 10404-120 guard: 3/6/8-gal Taurus & Crosscheck rows stamp
-    // per-gallon rates WITH rateUnitOverride='fl_oz/gal' (so perimeter_spray never falls back
-    // to bare 'oz' or stale 4-gal 2.5 oz), AND ALWAYS write amountUnit alongside totalAmount
-    // so a previously selected 'gal' unit can never record a 128x overdose.
-    patches[row.productId] = { totalAmount, amountUnit, ...tierRatePatchFor(spec, tier) };
+    patches[row.productId] = {
+      totalAmount: formatMixAmountForUnit(tanks[spec.key], amountUnit),
+      amountUnit,
+      // The plan for this home. What was sprayed is only ever the technician's tap (owner 2026-12-24).
+      plannedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
+      sprayedGallons: '',
+      gallonsOther: false,
+      ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(perGallon[spec.key]), rateInput: String(perGallon[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
+    };
   }
   return patches;
 }
 
-export function detectCurrentPestTankGal(rows) {
-  if (!Array.isArray(rows) || !rows.length) return null;
-  const matched = HOUSE_MIX_SPECS
-    .map((spec) => {
-      const row = rows.find((candidate) => candidate?.active && spec.match.test(String(candidate.name || '').trim()));
-      return row ? { spec, row } : null;
-    })
-    .filter(Boolean);
-  if (!matched.length) return null;
-  if (matched.some((item) => !taurusAtStandardRate(item))) return null;
-  for (const tier of PEST_TANK_TIERS) {
-    if (matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - tier[spec.key]) < 0.02)) {
-      return tier.gal;
-    }
-  }
-  return null;
+/** The house-mix rows in one outside tank, switched off ones too: Taurus alone, or Crosscheck with its surfactant. */
+export function pestTankRows(rows, tank) {
+  return HOUSE_MIX_SPECS.filter((spec) => (spec.key === 'taurus') === (tank === 'taurus'))
+    .map((spec) => ({ spec, row: houseMixRow(rows, spec) }))
+    .filter(({ row }) => row?.plannedGallons);
 }
 
-export function applyPropertySizedPestRows(rows, dosageHints) {
-  if (!Array.isArray(rows) || !rows.length) return rows;
-  const tier = pestTankTierForProperty(dosageHints);
-  if (!tier.known) {
-    // Unknown home size keeps the 4-gal default totals, while still stamping
-    // Crosscheck's 0.625 fl_oz/gal pest dilution so it never leaks the lawn 0.5 rate.
-    return rows.map((row) => (
-      row && /^lesco\s*cross-?check\s*plus\b/i.test(String(row.name || '').trim())
-        ? { ...row, rateInput: '0.625', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }
-        : row
-    ));
+/**
+ * One tap for a whole tank: each product in it gets the amount those gallons took, a switched off one too, so it comes back on right.
+ * With none picked the planned amounts stand.
+ */
+export function pestGallonsPatches(rows, tank, change) {
+  const patches = {};
+  // A tap is the technician's own amount: a voice fill that differs asks, never replaces it.
+  const amountPicked = !!gallonsOf(change);
+  for (const { spec, row } of pestTankRows(rows, tank)) {
+    const typedRate = spec.key !== 'surfactant' && !row.rateAutoSized && isPerGallonUnit(row.rateUnitOverride) && Number(row.rateInput) > 0;
+    const perGallon = Number(typedRate ? row.rateInput : row.mixRate) || PER_GALLON[spec.key];
+    const gallons = gallonsOf({ ...row, ...change }) || row.plannedGallons;
+    const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+    // Too little for a spoon (the surfactant in ¼ gal): the exact amount, never a 0 that would hold Complete.
+    const flOz = amountFor(perGallon, gallons) || Math.round(perGallon * gallons * 1000) / 1000;
+    patches[row.productId] = {
+      ...change,
+      totalAmount: formatMixAmountForUnit(flOz, amountUnit),
+      amountUnit,
+      amountPicked,
+      ...(!typedRate && spec.key !== 'surfactant' && { rateInput: String(perGallon), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
+    };
   }
-  const patches = pestTankPatchesForGallons(rows, tier.gal);
+  return patches;
+}
+
+// The home size the rows' amounts belong to (this home's own first), or null when a technician changed one.
+export function pestFeetInUse(rows, homeFeet, band = null) {
+  const matched = HOUSE_MIX_SPECS.map((spec) => ({ spec, row: houseMixRow(rows, spec) })).filter(({ row }) => row?.active);
+  if (!matched.length || matched.some((item) => !taurusAtStandardRate(item))) return null;
+  return [homeFeet, ...pickerFeet(homeFeet)].find((feet) => {
+    const tanks = pestTanks(feet, band);
+    return matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - tanks[spec.key]) < 0.005);
+  }) ?? null;
+}
+
+// The feet the Job tab showed, else (with property sizing on) the home's own, else a typical home's at a tested sprayer's mix; with
+// none of them the rows stay as they are.
+export function applyPropertySizedPestRows(rows, { shownFeet = null, propertySizedAutofill = false, dosageHints = null } = {}) {
+  const band = dosageHints?.pestBand;
+  const feet = shownFeet || (propertySizedAutofill && pestHomeSize(dosageHints).feet) || (isTested(band) && DEFAULT_HOME_FEET);
+  if (!Array.isArray(rows)) return rows;
+  if (!feet) {
+    // The mix opens on a typical home's amounts (pest-default-mix.js): these are the gallons planned for them, and their strength.
+    const typical = pestTankPatches(rows, DEFAULT_HOME_FEET);
+    return rows.map((row) => {
+      const { plannedGallons, mixRate = row.mixRate } = typical[row.productId] || {};
+      return plannedGallons ? { ...row, plannedGallons, mixRate } : row;
+    });
+  }
+  const patches = pestTankPatches(rows, feet, band);
   return rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
 }
 
@@ -433,25 +381,27 @@ function specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topc
   return anyEntered ? { text: `Custom · ${label}`, unknown: false } : null;
 }
 
-function pestSizeParts(tier) {
-  return [
-    tier.homeSqft ? fmtSqft(tier.homeSqft) : null,
-    tier.linearFtPerimeter ? fmtLinearFt(tier.linearFtPerimeter) : null,
-  ].filter(Boolean).join(' · ');
+function tanksText(rows, feet, band) {
+  const { taurusGal, crosscheckGal } = pestTanks(feet, band);
+  const uses = (spec) => houseMixRow(rows, spec)?.active;
+  return HOUSE_MIX_SPECS.flatMap((spec) => {
+    if (spec.isTaurus && uses(spec)) return [`Taurus ${gallonsText(taurusGal)}`];
+    return spec.isCrosscheck && uses(spec) ? [`Crosscheck ${gallonsText(crosscheckGal)}`] : [];
+  }).join(', then ');
+}
+
+function pestSizingBadge(rows, dosageHints) {
+  const { known, feet, size } = pestHomeSize(dosageHints);
+  if (!known) return { text: 'Default · size unknown', unknown: true };
+  const inUse = pestFeetInUse(rows, feet, dosageHints?.pestBand);
+  if (!inUse) return { text: `Custom · ${size}`, tank: 'Custom', size, unknown: false };
+  const tank = tanksText(rows, inUse, dosageHints?.pestBand);
+  return { text: `${inUse === feet ? 'Auto' : 'Picked'} · ${tank} · ${size}`, tank, size, unknown: false };
 }
 
 export function productSizingBadge({
   houseMix = false, rows = [], dosageHints = null, programKey = null, visitReason = null, topchoiceYearly = null,
 } = {}) {
-  if (houseMix) {
-    const tier = pestTankTierForProperty(dosageHints);
-    if (!tier.known) return { text: 'Default · size unknown', unknown: true };
-    const sizeText = pestSizeParts(tier);
-    const size = sizeText.replace(' · ', ', ');
-    const currentGal = detectCurrentPestTankGal(rows);
-    return currentGal
-      ? { text: `Auto · ${currentGal} gal · ${sizeText}`, tank: `${currentGal} gal`, size, unknown: false }
-      : { text: `Custom · ${sizeText}`, tank: 'Custom', size, unknown: false };
-  }
+  if (houseMix) return pestSizingBadge(rows, dosageHints);
   return specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topchoiceYearly });
 }

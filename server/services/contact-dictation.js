@@ -16,9 +16,8 @@
  *   - detectContactDictationSignals(transcript): cheap regex gate — did the
  *     call dictate an email / street address at all?
  *   - CONTACT_DICTATION_TRANSCRIPTION_PROMPT: literal-transcript prompt for a
- *     SECOND full-call pass on a promptable STT model (gpt-4o-transcribe; the
- *     diarized primary model does not support prompts, so this pass is the
- *     only place transcription prompting actually applies on the OpenAI path).
+ *     SECOND full-call pass (call-contact-pass.js). Only its OpenAI leg takes a
+ *     prompt; Google's transcriber, which runs first, has no prompt parameter.
  *   - decodeDictatedContacts(): one structured Gemini call over both
  *     transcripts → { emails, addresses, names } candidates. Number words become
  *     digits HERE ("six three" → 63), never in the literal transcript.
@@ -235,7 +234,7 @@ function spellingCollapseSignals(transcript, { extracted = null, knownCustomer =
 }
 
 // ── Second-pass transcription prompt ─────────────────────────────────────────
-// Applied ONLY on promptable STT models (gpt-4o-transcribe). Deliberately
+// Applied ONLY on the contact pass's OpenAI leg. Deliberately
 // example-free: concrete streets/emails in a biasing prompt can seed values
 // into future transcripts. The literal transcript keeps number WORDS as
 // spoken — normalization to digits happens in the decoder, where the raw
@@ -474,10 +473,10 @@ const nameKey = (v) => String(v || '').toLowerCase().replace(/[^\p{L}]/gu, '');
 const SPOKEN_JOINER_RE = /^(?:apostrophe|hyphen|dash|space|['’])$/i;
 
 // The letters a spelling actually spells: runs of single-letter tokens, with
-// "S as in Sam" reduced to its letter. Words, and apostrophe words like "it's",
+// "S as in Sam" (or "S as a Sam", as Google writes it) reduced to its letter. Words, and apostrophe words like "it's",
 // are never single-letter tokens.
 function spelledLetterRuns(raw) {
-  const reduced = String(raw || '').replace(/\b([A-Za-z])\s+(?:as|like|for)\s+(?:in\s+)?[A-Za-z]+/gi, '$1');
+  const reduced = String(raw || '').replace(/\b([A-Za-z])\s+(?:as|like|for)\s+(?:in\s+|an?\s+)?[A-Za-z]+/gi, '$1');
   const runs = [];
   let run = '';
   for (const tok of reduced.split(/[\s,.\-]+/).filter(Boolean)) {

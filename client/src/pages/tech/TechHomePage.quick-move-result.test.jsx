@@ -75,7 +75,7 @@ const commits = () => fetchMock.mock.calls.filter(([path, init]) => String(path)
 async function openAndMove() {
   mount();
   await screen.findByText('Property brief for one');
-  fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }));
   await screen.findByText(/Today, 2:00 PM-3:00 PM/);
   fireEvent.click(screen.getByRole('button', { name: /^Move this stop/ }));
 }
@@ -145,7 +145,7 @@ describe('Tech Home Quick Move: reason reaches the route count', () => {
     optionsExtra = { extraReasonsEnabled: true };
     mount();
     await screen.findByText('Property brief for one');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     await screen.findByText(/Today, 2:00 PM-3:00 PM/);
     expect(optionCalls()).toEqual(['/api/tech/services/one/rain-out-options?reasonCode=weather_rain']);
 
@@ -184,7 +184,7 @@ describe('Tech Home Quick Move: rest of route waits for the list of the new reas
     optionsExtra = { extraReasonsEnabled: true };
     mount();
     await screen.findByText('Property brief for one');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     await screen.findByText(/Today, 2:00 PM-3:00 PM/);
     fireEvent.click(screen.getByRole('button', { name: /^Rest of route \(2 stops\)/ }));
     expect(moveButton()).toBeEnabled();
@@ -265,7 +265,7 @@ const picks = () => fetchMock.mock.calls.filter(([path, init]) => String(path).e
 async function openSheet() {
   mount();
   await screen.findByText('Property brief for one');
-  fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }));
   await screen.findByText(/Today, 2:00 PM-3:00 PM|Moving this visit/);
 }
 
@@ -326,7 +326,7 @@ describe('Tech Home Quick Move: let the customer pick a day', () => {
     expect(screen.getByText('Was Today, 9:00 AM-10:00 AM')).toHaveClass('tf-struck');
     expect(card).toHaveTextContent('Now Ames picks a day by Wed 8 PM');
     expect(card).toHaveTextContent("Off your route. If Ames doesn't pick, Auto-Dispatch books it.");
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByTestId('quick-move-handoff')).not.toBeInTheDocument();
   });
 
@@ -373,7 +373,7 @@ describe('Tech Home Quick Move: let the customer pick a day', () => {
     optionsRefusal = { status: 403, body: { error: 'Ask the office to move this visit.', code: 'move_not_allowed' } };
     mount();
     await screen.findByText('Property brief for one');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     expect(await screen.findByText('Ask the office to move this visit.')).toBeInTheDocument();
     expect(screen.queryByText(/pick a day/i)).not.toBeInTheDocument();
   });
@@ -388,7 +388,7 @@ describe('Tech Home Quick Move: let the customer pick a day', () => {
     };
     mount();
     await screen.findByText('Property brief for one');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     expect(await screen.findByText('Ask the office to move this visit.')).toBeInTheDocument();
     expect(screen.queryByText('auto_dispatch_held')).not.toBeInTheDocument();
     expect(screen.queryByText(/pick a day/i)).not.toBeInTheDocument();
@@ -404,7 +404,7 @@ describe('Tech Home Quick Move: stops a rest-of-route move would land outside th
   async function openSheet() {
     mount();
     await screen.findByText('Property brief for one');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     await screen.findByText(/Today, 2:00 PM-3:00 PM/);
   }
 

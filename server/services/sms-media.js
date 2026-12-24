@@ -266,12 +266,45 @@ async function resolveVerifiedOutboundAttachments(attachments = []) {
   return { media, mediaUrls };
 }
 
+// Twilio caps a single MMS at 5MB total across all media (not per file), so a
+// batch of otherwise-valid sub-5MB images can still be rejected at send.
+const MAX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
+
+/**
+ * The photos of a staff text, from the request body every staff send route
+ * takes (mediaAttachments from POST /attach). Answers { error, status }, or the
+ * verified media plus the metadata sendCustomerMessage needs to deliver it.
+ */
+async function resolveStaffTextMedia({ mediaUrls, mediaAttachments } = {}) {
+  const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
+  const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
+  if (hasRawMediaUrls && rawAttachments.length === 0) {
+    return { status: 400, error: 'Raw mediaUrls are not supported; upload attachments via /attach' };
+  }
+  const resolved = await resolveVerifiedOutboundAttachments(rawAttachments);
+  if (resolved.error) return { status: resolved.status || 400, error: resolved.error };
+  const { media, mediaUrls: verifiedUrls } = resolved;
+  const totalBytes = media.reduce((sum, m) => sum + m.size, 0);
+  if (totalBytes > MAX_TOTAL_MEDIA_BYTES) {
+    return { status: 413, error: `Attachments total ${(totalBytes / 1024 / 1024).toFixed(1)}MB, over Twilio's 5MB per-message limit` };
+  }
+  return {
+    media,
+    metadata: {
+      mediaUrls: verifiedUrls.length ? verifiedUrls : undefined,
+      allowMediaUrls: verifiedUrls.length > 0,
+      media,
+    },
+  };
+}
+
 module.exports = {
   extractTwilioMedia,
   uploadTwilioMedia,
   signMediaForClient,
   mediaFromOutboundAttachments,
   resolveVerifiedOutboundAttachments,
+  resolveStaffTextMedia,
   createAttachmentToken,
   isValidAttachmentToken,
   isSafeHttpsUrl,

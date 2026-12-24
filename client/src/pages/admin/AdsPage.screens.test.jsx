@@ -37,7 +37,7 @@ const ROUTE_FILL = {
 const SERVICE_LINES = {
   totalLeads: 14,
   byBucket: [{
-    bucket: "recurring", leads: 14, booked: 10, leadToBookRate: 71.4, bookToCompleteRate: 90,
+    bucket: "recurring", leads: 14, booked: 10, completed: 9, leadToBookRate: 71.4, bookToCompleteRate: 90,
     adSpend: 600, costPerLead: 42.86, costPerBookedJob: 60, completedRevenue: 2400,
     roas: 4, avgTicket: 267, grossMargin: 65, ltvToCAC: 14, verdict: "Strong return",
     services: ["General Pest"],
@@ -116,6 +116,6 @@ it("Call Bridge sub-view stays reachable via ?tab=call-bridge and renders stacke
   expect(await screen.findByText("Bridge Queue")).toBeInTheDocument();
   expect(screen.getByText("Pest Search")).toBeInTheDocument();
   expect(screen.getByText("Ready · 95%")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Back to Dashboard" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });

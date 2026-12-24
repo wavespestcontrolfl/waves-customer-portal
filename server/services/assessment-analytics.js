@@ -406,7 +406,8 @@ async function computeROI() {
       .orderBy('service_date', 'asc');
 
     const customerImprovements = {};
-    for (const a of improvements) {
+    // Visits since 2026-12-22 carry no score.
+    for (const a of improvements.filter((row) => row.overall_score != null)) {
       if (!customerImprovements[a.customer_id]) customerImprovements[a.customer_id] = [];
       customerImprovements[a.customer_id].push(a);
     }
@@ -415,7 +416,7 @@ async function computeROI() {
     for (const rows of Object.values(customerImprovements)) {
       // First and last on the customer's latest score scale only.
       const latestScale = scoreScaleOf(rows[rows.length - 1]);
-      const scores = rows.filter((a) => scoreScaleOf(a) === latestScale).map((a) => a.overall_score || 0);
+      const scores = rows.filter((a) => scoreScaleOf(a) === latestScale).map((a) => a.overall_score);
       if (scores.length < 2) continue;
       const delta = scores[scores.length - 1] - scores[0];
       if (delta >= 20) bigImprovers++;
@@ -555,7 +556,8 @@ async function computeNeighborhoodBenchmarks() {
     // here matches the one getCustomerBenchmark() builds on the read path —
     // otherwise legacy profile-less customers can't retrieve their benchmark.
     const segments = {};
-    for (const c of customers) {
+    // Visits since 2026-12-22 carry no score: nothing to rank, and no customer toward the minimum of 3.
+    for (const c of customers.filter((row) => row.overall_score != null)) {
       const zip = c.zip || 'unknown';
       const grass = c.grass_type || normalizeGrassType(c.lawn_type) || 'unknown';
       // One segment per score scale: a scale-2 overall never ranks in a scale-1 pool.
@@ -570,7 +572,7 @@ async function computeNeighborhoodBenchmarks() {
       }
 
       segments[key].customers.add(c.id);
-      if (c.overall_score != null) segments[key].scores.push(c.overall_score);
+      segments[key].scores.push(c.overall_score);
 
       // Track per-customer first/last for improvement calc
       if (!segments[key].improvements[c.id]) segments[key].improvements[c.id] = { first: null, last: null };
@@ -987,10 +989,12 @@ async function getLawnHealthSignal(customerId) {
       .limit(5)
       .select('overall_score', 'service_date');
 
-    if (assessments.length < 2) return { signal: 'neutral', score: 0, reason: 'insufficient_data' };
+    // Lawns are no longer scored (owner 2026-12-22): a latest visit without a score
+    // says nothing, and older scores must not stand in for it.
+    if (assessments.length < 2 || assessments.some((a) => a.overall_score == null)) return { signal: 'neutral', score: 0, reason: 'insufficient_data' };
 
     // Check trajectory
-    const scores = assessments.map(a => a.overall_score || 0).reverse(); // oldest first
+    const scores = assessments.map(a => a.overall_score).reverse(); // oldest first
     const recentDelta = scores[scores.length - 1] - scores[scores.length - 2];
     const overallDelta = scores[scores.length - 1] - scores[0];
 

@@ -50,10 +50,10 @@ it('retries a failed board load only when feedback=1 and disables retry while pe
   window.history.replaceState({}, '', '/admin/dispatch?tab=board&feedback=1');
   render(<DispatchBoardPage />);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(board.refresh).toHaveBeenCalledTimes(1);
   expect(screen.getByText('Retrying dispatch board…')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 
   await act(async () => finishRetry());
   expect(await screen.findByText('Dispatch board recovered')).toBeInTheDocument();
@@ -67,5 +67,5 @@ it.each([
   render(<DispatchBoardPage />);
 
   expect(screen.getByText('Failed to load dispatch board: HTTP 503')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 });

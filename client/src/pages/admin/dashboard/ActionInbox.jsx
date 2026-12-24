@@ -31,6 +31,7 @@ const CHECK_NAMES = new Map([
   ["leads_awaiting_contact", "people waiting for first contact"],
   ["estimates_expiring", "estimates expiring within 3 days"],
   ["estimate_drafts_unsent", "estimate drafts waiting to be sent"],
+  ["quiet_callers", "quiet callers with no quote yet"],
   ["at_risk_mrr", "recurring accounts with MRR at risk"],
   ["autopay_coverage_low", "autopay coverage"],
   ["leads_unattributed_7d", "leads missing a source"],

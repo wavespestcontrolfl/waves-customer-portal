@@ -65,7 +65,7 @@ it("shows a retryable error instead of zero metrics when a dashboard read fails"
   );
   expect(screen.queryByText("Source Coverage")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Source Coverage")).toBeInTheDocument();
   expect(screen.getAllByText("50.0%")).toHaveLength(2);
   expect(fetch).toHaveBeenCalledTimes(6);

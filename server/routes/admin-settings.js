@@ -273,7 +273,7 @@ router.post('/gates/:name/preview', adminAuthenticate, requireAdmin, gateFlipEna
       return res.status(400).json({ error: "value must be 'true' or 'false'.", code: 'invalid_value' });
     }
     const { executeOpsTool } = require('../services/intelligence-bar/ops-tools');
-    const result = await executeOpsTool('set_railway_gate', { gate_name: gate.name, value }, { allowBlackoutPreview: true });
+    const result = await executeOpsTool('set_railway_gate', { gate_name: gate.name, value }, { fromSettings: true, allowBlackoutPreview: true });
     if (result?.configured === false) return res.status(503).json({ error: result.message, code: 'railway_not_configured' });
     if (result?.already_set) return res.json({ alreadySet: true, message: result.message });
     if (!result?.preview) return res.status(400).json({ error: result?.error || 'The change could not be prepared.', code: result?.code || null });
@@ -365,7 +365,7 @@ router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnab
     }
     const { executeOpsTool, recordGateFlipAudit } = require('../services/intelligence-bar/ops-tools');
     const verified = Object.fromEntries(Object.entries(claim.action.params).filter(([k]) => k.startsWith('_verified_')));
-    const result = await executeOpsTool('set_railway_gate', { confirmed: true, ...verified }, { blackoutOverrideReason: blackoutCheck.overrideReason });
+    const result = await executeOpsTool('set_railway_gate', { confirmed: true, ...verified }, { fromSettings: true, blackoutOverrideReason: blackoutCheck.overrideReason });
     await PendingActions.recordResult(id, result);
     const outcome = await recordGateFlipAudit({
       via: 'settings_page',

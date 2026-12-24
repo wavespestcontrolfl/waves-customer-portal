@@ -1191,6 +1191,14 @@
     "approval": null,
     "scope": "scoped"
   },
+  "explain_switch": {
+    "module": "switch-tools.js",
+    "domain": "ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
   "get_scheduled_job_health": {
     "module": "job-health-tools.js",
     "domain": "job-health",
@@ -2335,6 +2343,22 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "mark_en_route": {
+    "module": "en-route-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "split_visit": {
+    "module": "split-visit-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "switch_visit_to_annual_prepay": {
     "module": "prepay-switch-tools.js",
     "domain": "schedule",
@@ -2342,6 +2366,54 @@
     "role": "admin",
     "approval": "ui_confirm",
     "scope": "record"
+  },
+  "refund_payment": {
+    "module": "refund-tools.js",
+    "domain": "customers",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "charge_saved_card": {
+    "module": "charge-card-tools.js",
+    "domain": "customers",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "apply_account_credit": {
+    "module": "apply-credit-tools.js",
+    "domain": "customers",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "change_invoice_amounts": {
+    "module": "invoice-amounts-tools.js",
+    "domain": "customers",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "send_payout": {
+    "module": "payout-tools.js",
+    "domain": "banking",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "cancel_payout": {
+    "module": "payout-tools.js",
+    "domain": "banking",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
   },
   "void_invoice": {
     "module": "void-invoice-tools.js",

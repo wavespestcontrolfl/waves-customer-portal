@@ -93,7 +93,7 @@ it("deep-links the 4 PPC tabs and call-bridge sub-view while preserving query an
   await waitFor(() =>
     expect(screen.getByText("Bridge Queue")).toBeInTheDocument(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Back to Dashboard" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(await screen.findByText("Existing PPC dashboard")).toBeInTheDocument();
 });
 

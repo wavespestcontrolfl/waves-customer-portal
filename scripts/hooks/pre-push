@@ -233,7 +233,8 @@ bounded_fetch() {
   set +m
   local st=0
   wait "$pid" || st=$?
-  kill -TERM -"$wd" 2>/dev/null
+  # KILL, not TERM: see the audit's watchdog below.
+  kill -KILL -"$wd" 2>/dev/null
   wait "$wd" 2>/dev/null
   return "$st"
 }
@@ -1229,7 +1230,9 @@ for i in "${!REF_SHAS[@]}"; do
   if [ -f "$TMPDIR_RUN/timed-out-$i" ]; then
     kill -KILL -"$CODEX_PID" 2>/dev/null
   fi
-  kill -TERM -"$WATCHDOG_PID" 2>/dev/null
+  # KILL, not TERM: bash 5 runs this script's EXIT trap in a child that gets TERM before it has reset its traps.
+  # The trap deletes $TMPDIR_RUN, so a fast verdict was gone before it was read ("codex produced NO OUTPUT").
+  kill -KILL -"$WATCHDOG_PID" 2>/dev/null
   wait "$WATCHDOG_PID" 2>/dev/null
 
   # Persist BEFORE any verdict/skip: the EXIT trap deletes $TMPDIR_RUN, and

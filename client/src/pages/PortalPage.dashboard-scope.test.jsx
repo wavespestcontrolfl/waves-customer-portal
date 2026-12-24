@@ -141,7 +141,7 @@ describe('Home under a saved-property selection', () => {
   // App property scope (PR 4): the lawn teaser shows under a SECONDARY house
   // only when the server resolved the lawn read to that house (echo).
   it('shows the lawn teaser under a secondary house when the lawn read echoes it', async () => {
-    api.getLawnHealth.mockResolvedValue({ hasLawnCare: true, scores: { overallScore: 80 }, initialScores: { overallScore: 60 }, photos: [], trend: [], propertyScope: { enabled: true, propertyId: 'pb', closed: false } });
+    api.getLawnHealth.mockResolvedValue({ hasLawnCare: true, scores: null, initialScores: null, latestVisit: { assessmentDate: '2026-12-10' }, photos: [], propertyScope: { enabled: true, propertyId: 'pb', closed: false } });
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     // The notice renders with the "lawn health" wording until the lawn read
     // resolves, so wait for the echoed scope to drop it rather than asserting
@@ -149,10 +149,11 @@ describe('Home under a saved-property selection', () => {
     await waitFor(() => expect(api.getLawnHealth).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByTestId('home-primary-facts-notice')).toHaveTextContent('Your protection score and local alerts'));
     expect(screen.getByTestId('home-primary-facts-notice')).not.toHaveTextContent('lawn health');
+    expect(screen.getByText('Last checked Dec 10, 2026')).toBeInTheDocument();
   });
   it('withholds the lawn teaser and re-reads the list when the lawn echo names ANOTHER house', async () => {
     const refresh = vi.fn();
-    api.getLawnHealth.mockResolvedValue({ hasLawnCare: true, scores: { overallScore: 80 }, initialScores: { overallScore: 60 }, photos: [], trend: [], propertyScope: { enabled: true, propertyId: 'pa', closed: false } });
+    api.getLawnHealth.mockResolvedValue({ hasLawnCare: true, scores: null, initialScores: null, latestVisit: { assessmentDate: '2026-12-10' }, photos: [], propertyScope: { enabled: true, propertyId: 'pa', closed: false } });
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} onSavedScopeUnavailable={refresh} />);
     await waitFor(() => expect(api.getLawnHealth).toHaveBeenCalled());
     await waitFor(() => expect(refresh).toHaveBeenCalled());

@@ -1,0 +1,244 @@
+import { describe, expect, test } from 'vitest';
+import {
+  epaOf, labelGallons, readTermiteNote, rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, withSoilMix,
+} from './termite-short-form';
+import { validateTypedFindings } from '../../../server/services/service-report/activity-indicators.js';
+import { customerCopyViolations } from '../../../server/services/service-report/technician-report-copy.js';
+import { INSPECTION_RESULTS, INSPECTION_TERMITES, inspectionFindings, readInspectionNote } from './termite-short-form';
+import { PROJECT_TYPES } from '../../../server/services/project-types.js';
+
+const TERMIDOR = { id: 'sc', name: 'Termidor SC', epa_reg_number: '7969-210', active_ingredient: 'Fipronil 9.1%' };
+const FOAM = { id: 'foam', name: 'Termidor Foam', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%' };
+const BORA = { id: 'bora', name: 'Bora-Care', epa_reg_number: '64405-1' };
+const row = (product, extra = {}) => ({ product, productId: product.id, name: product.name, info: termiteProductKind(product), totalAmount: '', amountUnit: 'fl_oz', gallons: '', strength: '', epa: '', ...extra });
+const NOTHING = { termite: '', evidence: [], areas: [] };
+const optionsOf = (key) => PROJECT_TYPES.termite_treatment.findingsFields.find((field) => field.key === key).options;
+
+describe('the record', () => {
+  test('a trench job: ounces, strength, EPA number and feet are worked out', () => {
+    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+    expect(termiteProducts(visit)).toEqual([{
+      productId: 'sc', applicationMethod: 'soil_drench', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal',
+      applicationArea: '', targets: [], areaValue: 160, areaUnit: 'linear_ft',
+    }]);
+    expect(termiteFindings(visit)).toEqual({
+      products_used: 'Termidor SC', epa_registration: '7969-210', gallons_or_amount: '64 gal', linear_feet_or_stations: '160 ft',
+      treatment_method: 'Trenching', foundation_type: 'Slab-on-grade', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep', percent_solution: '0.06%', posted_notice: 'Yes',
+    });
+  });
+
+  test('a stronger soil mix is recorded as mixed; other work and products keep their usual strength', () => {
+    const NAVIGATOR = { id: 'nav', name: 'Navigator SC', epa_reg_number: '93182-23' };
+    const at = (product, work, soilStrength) => {
+      const rows = [withSoilMix(row(product, { gallons: '10', soilStrength }), work)];
+      const visit = { work, rows, feet: '25', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+      return [termiteProducts(visit)[0].rate, termiteProducts(visit)[0].totalAmount, termiteFindings(visit).percent_solution];
+    };
+    expect(at(NAVIGATOR, 'trench', undefined)).toEqual([0.8, 8, '0.06%']);
+    expect(at(NAVIGATOR, 'trench', '0.09%')).toEqual([1.2, 12, '0.09%']);
+    expect(at(TERMIDOR, 'rod', '0.125%')).toEqual([1.6, 16, '0.125%']);
+    expect(at({ id: 'x', name: 'Gharda fipronil', epa_reg_number: '93182-23' }, 'trench', '0.125%')).toEqual([1.6, 16, '0.125%']);
+    for (const work of ['drill', 'foam', 'spot', 'wood']) expect(at(NAVIGATOR, work, '0.125%')).toEqual([0.8, 8, '0.06%']);
+    expect(at({ id: 'p', name: 'Talstar P' }, 'trench', '0.125%')).toEqual([1, 10, '0.06%']);
+  });
+
+  test('gallons are 4 per 10 ft for each foot of depth, and wait for the foundation and the depth', () => {
+    const visit = { work: 'trench', feet: '160', foundation: 'Slab-on-grade', depth: '1' };
+    expect(labelGallons(visit)).toBe(64);
+    expect(labelGallons({ ...visit, depth: '2', trenchDepth: '6' })).toBe(128);
+    for (const gap of [{ depth: '' }, { foundation: '' }, { feet: '' }, { work: 'drill' }]) expect(labelGallons({ ...visit, ...gap })).toBeNull();
+  });
+
+  test('two products each keep their own numbers, and foam in a trench job is recorded as foam', () => {
+    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '10' }), row(FOAM, { totalAmount: '20' })], feet: '25', notice: 'Yes', heard: NOTHING };
+    expect(termiteProducts(visit).map((p) => [p.applicationMethod, p.totalAmount, p.areaValue])).toEqual([['soil_drench', 8, 25], ['foam', 20, undefined]]);
+    expect(termiteFindings(visit)).toMatchObject({
+      percent_solution: '0.06% (Termidor SC); 0.005% (Termidor Foam)', epa_registration: '7969-210 (Termidor SC); 499-563 (Termidor Foam)',
+      gallons_or_amount: '10 gal; 20 fl oz Termidor Foam',
+    });
+  });
+
+  test('foam, drilled liquid, spot and wood work send no feet', () => {
+    const method = (work, rows, heard = NOTHING) => termiteFindings({ work, rows, feet: '99', notice: 'Not applicable', heard });
+    expect(method('foam', [row(FOAM, { totalAmount: '20' })])).toMatchObject({ treatment_method: 'Foam / void injection' });
+    expect(method('drill', [row(TERMIDOR, { gallons: '2' })])).toMatchObject({ treatment_method: 'Drill-and-inject' });
+    expect(method('spot', [row(TERMIDOR, { gallons: '2' })])).toMatchObject({ treatment_method: 'Spot treatment' });
+    expect(method('wood', [row(BORA, { totalAmount: '1', amountUnit: 'gal' })])).toMatchObject({ treatment_method: 'Wood treatment', percent_solution: '1:1 mix' });
+    for (const work of ['drill', 'foam', 'spot', 'wood']) expect(method(work, [row(FOAM, { totalAmount: '1' })])).not.toHaveProperty('linear_feet_or_stations');
+    const rod = method('rod', [row(TERMIDOR, { gallons: '2' })]);
+    expect(rod).toMatchObject({ treatment_method: 'Rodding', linear_feet_or_stations: '99 ft' });
+    expect(rod).not.toHaveProperty('trench_size');
+    for (const work of ['trench', 'rod', 'drill', 'foam', 'spot', 'wood']) expect(optionsOf('treatment_method')).toContain(method(work, [row(FOAM)]).treatment_method);
+  });
+
+  test('an unknown product has no strength or EPA number until the tech types it', () => {
+    const mystery = row({ id: 'x', name: 'New Termiticide' });
+    expect([strengthOf(mystery), epaOf(mystery), rowAmount(mystery)]).toEqual(['', '', null]);
+    const typed = { ...mystery, strength: ' 0.05% ', epa: '1-2', totalAmount: '3' };
+    expect([strengthOf(typed), epaOf(typed), rowAmount(typed)]).toEqual(['0.05%', '1-2', { totalAmount: 3, amountUnit: 'fl_oz' }]);
+  });
+});
+
+describe('the note', () => {
+  const read = (note) => readTermiteNote(note);
+
+  test('reads the type, evidence and treated areas a tech plainly states', () => {
+    expect(read('Trenched around the whole house for subterranean termites, foamed the wall void. Active mud tubes by the garage, wood damage in the attic.')).toEqual({
+      termite: 'Subterranean termites', evidence: ['Active shelter tubes', 'Wood damage observed'], areas: ['Foundation perimeter', 'Wall void'],
+    });
+    expect(read('Formosan subterranean. Rodded the foundation')).toMatchObject({ termite: 'Formosan subterranean termites', areas: ['Foundation perimeter'] });
+  });
+
+  test.each([
+    ['No drywood termites. Trenched the house.', ''],
+    ['Drywood was ruled out.', ''],
+    ['Possibly subterranean, hard to tell.', ''],
+    ['Not sure if drywood or subterranean.', ''],
+    ['Drywood in the attic and subterranean at the garage.', ''],
+    ['Trenched the house.', ''],
+    ['Not drywood, subterranean.', ''],
+    ['Not drywood but subterranean.', 'Subterranean termites'],
+    ['No activity, preventive treatment.', 'Unknown / preventive'],
+    ['Preventive treatment, no activity.', 'Unknown / preventive'],
+  ])('termite type from %j', (note, termite) => { expect(read(note).termite).toBe(termite); });
+
+  test('denied, unclear and only-seen mentions stay blank', () => {
+    expect(read('No live termites. Mud tubes by the garage. No wood damage.')).toMatchObject({ evidence: [], areas: [] });
+    expect(read('Treated the crawlspace. Did not treat the attic. Couldn’t get to the plumbing.').areas).toEqual(['Crawlspace']);
+    expect(read('Inactive tubes at the wall').evidence).toEqual(['Inactive shelter tubes']);
+    expect(read('')).toEqual(NOTHING);
+  });
+
+  test('a denial carries along a comma list, until the next statement', () => {
+    expect(read('No live termites, frass, or wood damage.').evidence).toEqual([]);
+    expect(read('No live termites, frass or wood damage seen.').evidence).toEqual([]);
+    expect(read('Did not treat the attic, garage, or crawlspace.').areas).toEqual([]);
+    expect(read('No live termites, found frass, treated the garage.')).toMatchObject({ evidence: ['Frass / pellets'], areas: ['Garage / slab edge'] });
+  });
+
+  test.each([
+    'Recommend treating the attic.', 'Recommended the attic be treated, garage too.', 'Attic should be treated.', 'Will treat the attic next visit.',
+    'Attic needs to be foamed.', 'Attic was previously treated.', 'Treated the attic last year.', 'Quoted attic to be sprayed.',
+  ])('advice, plans and earlier work are not this visit: %j', (extra) => {
+    expect(read(`Trenched the foundation. ${extra}`).areas).toEqual(['Foundation perimeter']);
+    expect(read(`Trenched the foundation, ${extra}`).areas).toEqual(['Foundation perimeter']);
+  });
+
+  test.each([
+    'inspected the attic', 'checked the attic', 'measured the attic', 'cleared debris from the attic', 'customer asked about the attic',
+    'found the attic clear', 'never treated the attic',
+  ])('another action beside a treatment is not a treated area: %j', (action) => {
+    for (const joined of [`Trenched the foundation, ${action}.`, `Trenched the foundation and ${action}.`, `Trenched the foundation, ${action}, garage.`]) {
+      expect(read(joined).areas, joined).toEqual(['Foundation perimeter']);
+    }
+  });
+
+  test('places listed after a treatment all count', () => {
+    expect(read('Treated the attic, the garage and back crawlspace, then foamed the wall void.').areas).toEqual(['Garage / slab edge', 'Wall void', 'Attic framing', 'Crawlspace']);
+    expect(read('Never treated the attic and garage.').areas).toEqual([]);
+    expect(read('Trenched the foundation after inspecting the attic.').areas).toEqual(['Foundation perimeter']);
+  });
+
+  test.each([
+    'Live termites last year.', 'Watch for swarmers next spring.', 'Checked for frass.', 'Customer reported swarmers.', 'Explained what frass looks like.',
+  ])('evidence only looked for, reported or from another day stays blank: %j', (note) => { expect(read(note).evidence).toEqual([]); });
+
+  test('what was found today counts beside a later plan', () => {
+    expect(read('Found live termites and will return next month. Previous treatment holes in the slab.').evidence).toEqual(['Live termites observed', 'Previous treatment evidence']);
+    expect(read('Treated for subterranean termites and scheduled a follow-up.').termite).toBe('Subterranean termites');
+    expect(read('Was treated for drywood last year.').termite).toBe('');
+  });
+
+  test('a preventive visit never sits beside live evidence, which the server refuses', () => {
+    expect(read('Preventive treatment, no activity seen.').evidence).toEqual(['Preventive treatment — no activity observed']);
+    expect(read('Preventive treatment, no activity inside. Live termites at the patio.').evidence).toEqual(['Live termites observed']);
+  });
+
+  test('what the tech taps off is not recorded', () => {
+    expect(readTermiteNote('Drywood termites. Foamed the wall void.', new Set(['Wall void', 'Drywood termites']))).toMatchObject({ termite: '', areas: [] });
+  });
+
+  test('every value it can read is one the typed form accepts', () => {
+    const all = read('Formosan. Live termites, active tubes, inactive tubes, wood damage, swarmers, frass, previous treatment. Treated the foundation, exterior perimeter, garage, slab penetrations, plumbing, expansion joints, wall void, attic, crawlspace, exposed wood.');
+    expect(all.evidence).toHaveLength(7);
+    expect(all.areas).toHaveLength(10);
+    for (const name of all.evidence) expect(optionsOf('termite_evidence')).toContain(name);
+    for (const name of all.areas) expect(optionsOf('areas_treated')).toContain(name);
+    expect(optionsOf('target_termite')).toEqual(expect.arrayContaining([all.termite, 'Unknown / preventive', 'Drywood termites', 'Subterranean termites']));
+  });
+});
+
+describe('termite inspection note and record', () => {
+  const looked = (note) => readInspectionNote(note).areas;
+
+  test('the places the tech looked, listed or named one by one', () => {
+    expect(looked('Walked the outside, the garage and under the sinks. No tubes or damage.')).toEqual(['Outside of the home', 'Garage', 'Plumbing']);
+    expect(looked('Checked the outside, garage and attic. Live subterranean termites on the back garage wall.')).toEqual(['Outside of the home', 'Garage', 'Attic']);
+    expect(looked('Went around the house, then inspected the crawl space and eaves.')).toEqual(['Outside of the home', 'Crawlspace', 'Eaves / soffits']);
+    expect(looked('Looked inside the garage.')).toEqual(['Garage']);
+    expect(looked('')).toEqual([]);
+  });
+
+  test.each([
+    'Couldn’t get into the attic.', 'Did not inspect the attic.', 'Attic was not checked.', 'Haven’t checked the attic.', 'Never checked the attic.',
+    'Recommend having the attic checked.', 'Will check the attic next visit.', 'Attic was inspected last year.', 'Customer saw swarmers in the attic.', 'Attic is decked over.',
+  ])('a place not looked at today stays blank: %j', (extra) => {
+    expect(looked(`Checked the garage. ${extra}`)).toEqual(['Garage']);
+    expect(looked(`Checked the garage, ${extra}`)).toEqual(['Garage']);
+  });
+
+  test('checked all but one place leaves that one out, and a chip tapped off is not recorded', () => {
+    expect(looked('Checked the garage but not the attic.')).toEqual(['Garage']);
+    expect(looked('Checked everything except the attic.')).toEqual([]);
+    expect(readInspectionNote('Checked the garage and attic.', new Set(['Attic'])).areas).toEqual(['Garage']);
+  });
+
+  test('what was found and what is recommended are quoted for the report, run together or not', () => {
+    const lines = { found: ['Live tubes on the back garage wall.'], advice: ['Recommend a liquid treatment.'] };
+    expect(readInspectionNote('Checked the garage. Live tubes on the back garage wall. Recommend a liquid treatment.')).toMatchObject(lines);
+    expect(readInspectionNote('live tubes on the back garage wall and I recommend a liquid treatment')).toMatchObject(lines);
+    expect(readInspectionNote('Live tubes on the back garage wall and we’d recommend a liquid treatment')).toMatchObject(lines);
+    // A "not" stays with its verb.
+    for (const no of ['I don’t recommend treating the attic', 'We do not really recommend treating the attic', 'Would not recommend treating the attic',
+      'We are not going to recommend treatment', 'We wouldn’t at this point in time recommend treatment', 'There is nothing to recommend', 'If tubes come back we recommend treatment', 'No tubes in the attic, I recommend a yearly check']) expect(readInspectionNote(`${no}.`).advice).toEqual([`${no}.`]);
+    expect(readInspectionNote('Annual inspections recommended. Mulch should be pulled back.').advice).toEqual(['Annual inspections recommended.', 'Mulch should be pulled back.']);
+    expect(readInspectionNote('Live tubes on the wall. Recommend treating.', new Set(['Recommend treating.']))).toMatchObject({ found: ['Live tubes on the wall.'], advice: [] });
+    const record = (result) => inspectionFindings({ result, termite: 'Drywood', checkedAll: 'Yes', notChecked: '', notice: 'Yes', heard: { areas: [], ...lines } });
+    expect(record('Active infestation')).toMatchObject({ infestation_extent: lines.found[0], treatment_recommendation: lines.advice[0] });
+    expect(record('No activity')).not.toHaveProperty('infestation_extent');
+    // Every line shown is sent, however long the note.
+    const found = Array.from({ length: 40 }, (_, i) => `Old tubes on stud ${i + 1} of the garage wall.`);
+    expect(inspectionFindings({ result: 'Old / inactive damage', termite: 'Drywood', checkedAll: 'Yes', notChecked: '', notice: 'Yes', heard: readInspectionNote(found.join(' ')) }).infestation_extent).toBe(found.join(' '));
+    expect(record('No activity')).toHaveProperty('treatment_recommendation');
+  });
+
+  test.each([
+    'Customer told me about termites last year.', 'Gate code 4545, tubes by the gate.', 'Recommend using the lockbox next time.', 'Termites are gone.', 'Recommend calling 9415550100.',
+  ])('never quoted on the report: %j', (note) => { expect(readInspectionNote(note)).toMatchObject({ found: [], advice: [] }); });
+
+  test('a line with a word the server refuses is left off, and the word is named', () => {
+    for (const [note, refused] of [
+      ['Active infestation in the garage wall.', 'infestation'], ['Recommend a non-toxic treatment.', 'toxic'], ['Recommend something safe for pets.', 'safe'], ['Termites are gone.', 'gone'],
+    ]) expect(readInspectionNote(note)).toMatchObject({ found: [], advice: [], refused });
+    expect(readInspectionNote('Old tubes on the wall. It was dangerous getting up there.')).toMatchObject({ found: ['Old tubes on the wall.'], refused: '' });
+  });
+
+  test('every line it quotes passes the server’s own customer-copy screen', () => {
+    for (const line of ['Live termites behind the water heater.', 'Damage to two studs.', 'Recommend trenching around the foundation.', 'Mulch should be pulled back.', 'Swarmers and wings on the lanai.']) {
+      const { found, advice } = readInspectionNote(line);
+      expect([...found, ...advice]).toEqual([line]);
+      expect(customerCopyViolations(line)).toEqual([]);
+    }
+  });
+
+  test('every result and termite type is one the typed form accepts', () => {
+    const accepted = (values) => validateTypedFindings({ type: 'termite_inspection', values, expectedType: 'termite_inspection', enforceRequired: true });
+    for (const { value: result } of INSPECTION_RESULTS) for (const { value: termite } of INSPECTION_TERMITES) {
+      expect(accepted(inspectionFindings({ result, termite, checkedAll: 'No', notChecked: 'Attic, decked over', notice: 'Yes', heard: { areas: ['Garage'], found: [], advice: [] } }))).toEqual({ ok: true, errors: [], missing: [] });
+    }
+    // A type tapped before the result changed to Nothing is dropped, and so is a stale reason.
+    expect(inspectionFindings({ result: 'No activity', termite: 'Drywood', checkedAll: 'Yes', notChecked: 'Attic', notice: 'Yes', heard: { areas: [], found: ['Old tubes.'], advice: [] } })).toEqual({
+      areas_not_inspected: 'None', termite_type: 'None observed', activity_status: 'No activity', inspection_notice_affixed: 'Yes',
+    });
+  });
+});

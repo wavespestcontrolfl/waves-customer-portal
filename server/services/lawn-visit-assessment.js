@@ -9,7 +9,7 @@ const {
 } = require('./lawn-visit-input');
 const { validateAssessmentJson, normalizeAssessment, emptyAnalysis } = require('./lawn-visit-result');
 const { withoutNoteInfluencedProse } = require('./lawn-visit-customer-copy');
-const { lawnAssessmentRefereeLive, gateEnvValue, lawnScoreScaleV2Live } = require('../config/feature-gates');
+const { lawnAssessmentRefereeLive, gateEnvValue } = require('../config/feature-gates');
 const { refereeVisit, skippedReferee } = require('./lawn-visit-referee');
 
 // Owner ruling 2026-12-15 ("neon"): when the primary Gemini model is a heavier
@@ -37,24 +37,23 @@ function fastFlashRetryOptions(policy) {
   };
 }
 
-function unavailableAnalysis(base, outcome, { photoCount, scale2, refereeOn }) {
+function unavailableAnalysis(base, outcome, { photoCount, refereeOn }) {
   logger.warn(`[lawn-visit-assessment] unavailable (${outcome.reason || 'error'})`);
   return {
     ...base, status: 'unavailable', reason: outcome.reason || 'error',
     provider: null, model: null, fallbackUsed: false, usage: null, raw: null,
     ...emptyAnalysis(photoCount),
-    ...(scale2 ? { scoreScale: 2 } : {}),
     ...(refereeOn ? { referee: skippedReferee('gemini_unavailable') } : {}),
   };
 }
 
-async function resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, scale2, timeoutMs, started }) {
+async function resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, timeoutMs, started }) {
   if (!refereeOn) return { assessed: outcome.json, referee: null };
   // A second opinion + name referee follow any Gemini answer (primary Neon or
   // Flash fallback); skip only when the OpenAI backup answered instead.
   if (outcome.provider !== 'gemini') return { assessed: outcome.json, referee: skippedReferee('gemini_fallback') };
   const { json: assessed, referee } = await refereeVisit({
-    policy, payload, geminiJson: outcome.json, visit: { photoCount: photos.length, images, context, lighting, scale2 },
+    policy, payload, geminiJson: outcome.json, visit: { photoCount: photos.length, images, context, lighting },
     deadline: timeoutMs != null ? started + Math.max(1000, timeoutMs) : null,
   });
   if (referee?.outcome === 'settled') referee.adjustedFindings = assessed.findings;
@@ -133,7 +132,7 @@ function buildVisitDispatchPayload({ prompt, photoCount, context, shotList, zone
   };
 }
 
-function completeVisitResult({ base, outcome, assessed, referee, photos, zones, context, shotList, lighting, scale2, refereeOn, started }) {
+function completeVisitResult({ base, outcome, assessed, referee, photos, zones, context, shotList, lighting, refereeOn, started }) {
   return {
     ...base,
     status: 'complete',
@@ -143,22 +142,22 @@ function completeVisitResult({ base, outcome, assessed, referee, photos, zones, 
     fallbackUsed: !!outcome.fallbackUsed,
     usage: outcome.usage || null,
     raw: outcome.json,
-    ...withoutNoteInfluencedProse(normalizeAssessment(assessed, photos.length, zones, { shotList, lighting, scale2 }), context.technicianNotes),
+    ...withoutNoteInfluencedProse(normalizeAssessment(assessed, photos.length, zones, { shotList, lighting }), context.technicianNotes),
     ...(refereeOn ? { referee, latencyMs: Date.now() - started } : {}),
   };
 }
 
-async function analyzeVisit({ photos = [], priorPhotos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), scale2 = lawnScoreScaleV2Live(), timeoutMs, skipReferee = false } = {}) {
+async function analyzeVisit({ photos = [], priorPhotos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), timeoutMs, skipReferee = false } = {}) {
   const { error, zones } = validateVisitPhotos(photos, { shotList });
   if (error) throw Object.assign(new Error(error), { code: 'INVALID_VISIT_PHOTOS', statusCode: 400 });
   const validPrior = priorComparisonImages(priorPhotos);
   const context = withPriorContext(visionContext, validPrior);
-  const prompt = promptFor({ shotList, lighting, scale2 });
+  const prompt = promptFor({ shotList, lighting });
   const started = Date.now();
   const refereeOn = !skipReferee && lawnAssessmentRefereeLive();
   const makeBase = (failures) => ({
     promptVersion: prompt.version,
-    contextHash: contextHash({ photos, photoZones: zones, priorPhotos: validPrior, visionContext: context, shotList, lighting, scale2 }),
+    contextHash: contextHash({ photos, photoZones: zones, priorPhotos: validPrior, visionContext: context, shotList, lighting }),
     visionContext: contextSnapshot(context),
     technicianNotesPresent: !!context.technicianNotes,
     latencyMs: Date.now() - started,
@@ -169,18 +168,18 @@ async function analyzeVisit({ photos = [], priorPhotos = [], visionContext = {},
     const policy = MODELS.TEXT_POLICIES.lawnVisitAssessment;
     const payload = buildVisitDispatchPayload({ prompt, photoCount: photos.length, context, shotList, zones, validPrior, images, thinkingLevel, timeoutMs });
     const outcome = await dispatchWithFallback(policy, payload, {
-      validate: (result) => validateAssessmentJson(result, photos.length, { lighting, scale2 }),
+      validate: (result) => validateAssessmentJson(result, photos.length, { lighting }),
       reserveFallbackBudget: true,
       ...fastFlashRetryOptions(policy),
     });
     const base = makeBase(outcome.failures);
-    if (!outcome.ok) return unavailableAnalysis(base, outcome, { photoCount: photos.length, scale2, refereeOn });
-    const { assessed, referee } = await resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, scale2, timeoutMs, started });
-    return completeVisitResult({ base, outcome, assessed, referee, photos, zones, context, shotList, lighting, scale2, refereeOn, started });
+    if (!outcome.ok) return unavailableAnalysis(base, outcome, { photoCount: photos.length, refereeOn });
+    const { assessed, referee } = await resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, timeoutMs, started });
+    return completeVisitResult({ base, outcome, assessed, referee, photos, zones, context, shotList, lighting, refereeOn, started });
   } catch (err) {
     const msg = String(err?.message || err);
     logger.warn(`[lawn-visit-assessment] unexpected AI error, preserving photos: ${msg}`);
-    return unavailableAnalysis(makeBase([{ error: msg }]), { reason: 'error' }, { photoCount: photos.length, scale2, refereeOn });
+    return unavailableAnalysis(makeBase([{ error: msg }]), { reason: 'error' }, { photoCount: photos.length, refereeOn });
   }
 }
 

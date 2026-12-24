@@ -77,7 +77,7 @@ describe('/admin/today field shell', () => {
     expect(screen.queryByRole('link', { name: 'Menu' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Waves Tech Today' })).not.toBeInTheDocument();
     // Field workspace content; the retired dark route UI is gone.
-    expect(await screen.findByRole('button', { name: 'Open visit' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Open' })).toBeInTheDocument();
     expect(document.querySelector('[data-legacy-field-shell]')).toBeNull();
   });
 
@@ -101,7 +101,7 @@ describe('/admin/today field shell', () => {
 
   it('opening a stop stays inside /admin/today', async () => {
     mount();
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Open visit' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open' }))[0]);
     await screen.findByText(/Property brief for/);
     const where = screen.getByTestId('where').textContent;
     expect(where).toMatch(/^\/admin\/today\?visit=/);
@@ -112,7 +112,7 @@ describe('/admin/today field shell', () => {
   it('keeps the visit selection on the tab row links', async () => {
     mount('/admin/today/tools?visit=row%3Atwo');
     expect(await screen.findByRole('link', { name: 'Today' })).toHaveAttribute('href', '/admin/today?visit=row%3Atwo');
-    expect(screen.getByRole('link', { name: 'Return to visit' })).toHaveAttribute('href', '/admin/today?visit=row%3Atwo');
+    expect(screen.getByRole('link', { name: 'Visit' })).toHaveAttribute('href', '/admin/today?visit=row%3Atwo');
     expect(screen.getByRole('link', { name: 'More' })).toHaveAttribute('href', '/admin/today/more?visit=row%3Atwo');
   });
 });

@@ -308,15 +308,17 @@ async function withText(page, rowsById, now = new Date(), role = 'admin') {
   if (!ids.length) return page;
   const text = new Map((await db('notifications').whereIn('id', ids).select('id', 'body', 'detail', 'metadata'))
     .map((r) => [String(r.id), r]));
-  return page.map((item) => {
-    if (item.kind !== 'alert') return item;
+  const alerts = page.filter((item) => item.kind === 'alert').map((item) => {
     const t = text.get(String(item.id)) || {};
     const row = { ...rowsById.get(String(item.id)), body: t.body ?? null, detail: t.detail ?? null };
     // The metadata read with the words: a thread row can be rewritten between the two reads.
     if (t.metadata) row.metadata = t.metadata;
-    // A technician reads the same copy as in the bell list: no billing texts, no call content.
-    return mapAlertRow(!role || role === 'admin' ? row : require('./notification-triggers').technicianRowCopy(row), now);
+    return row;
   });
+  // A technician reads the same copy as in the bell list: no card details, no call content.
+  const shown = !role || role === 'admin' ? alerts : await require('./notification-triggers').technicianRowCopies(alerts, db);
+  const byId = new Map(shown.map((row) => [String(row.id), row]));
+  return page.map((item) => (item.kind === 'alert' ? mapAlertRow(byId.get(String(item.id)), now) : item));
 }
 
 // The returned page's alert items with the id of the customer each is about (`customer: { id }`), read from the record

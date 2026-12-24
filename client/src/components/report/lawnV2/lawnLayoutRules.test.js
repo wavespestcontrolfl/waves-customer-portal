@@ -210,9 +210,9 @@ describe('watchingLine', () => {
     expect(watchingLine({ watching: v6 }, [card(1, 'watch'), card(2, 'watch'), card(3, 'healthy')])).toBeNull();
   });
 
-  it('keeps it when a watched finding is not among the cards shown', () => {
+  it('drops it for a watched finding past the third too: the block prints every finding', () => {
     const cards = [card(1, 'watch'), card(2, 'healthy'), card(3, 'healthy'), card(4, 'watch')];
-    expect(watchingLine({ watching: v6 }, cards)).toBe(v6);
+    expect(watchingLine({ watching: v6 }, cards)).toBeNull();
   });
 
   it('keeps a sentence that is not the v6 line (the rainfast note) even when the v6 line goes', () => {
@@ -428,11 +428,11 @@ describe('pageCarriesInstruction', () => {
     expect(pageCarriesInstruction(data, Date.now())).toBe(false);
   });
 
-  it('a finding outside the three the page prints does not count', () => {
+  it('a finding past the third counts too: the page prints every finding', () => {
     const data = base();
     data.reportV2.insights = [1, 2, 3].map((n) => ({ priority: n, status: 'healthy', category: 'weeds', customerAction: null }))
-      .concat([{ priority: 4, status: 'watch', category: 'coverage', customerAction: 'Hidden fourth.' }]);
-    expect(pageCarriesInstruction(data, Date.now())).toBe(false);
+      .concat([{ priority: 4, status: 'watch', category: 'coverage', customerAction: 'Shown fourth.' }]);
+    expect(pageCarriesInstruction(data, Date.now())).toBe(true);
   });
 });
 

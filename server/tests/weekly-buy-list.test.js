@@ -33,6 +33,26 @@ const group = (entries, over = {}) => ({ demand: new Map(entries), firstAt: '202
 const techs = new Map([['a', { name: 'Alex Sample', supplyStore: 'Synthetic Supply North' }], ['b', { name: 'Blake Sample', supplyStore: null }]]);
 const run = (groups, products, techMap = techs) => planGroups({ groups, products: new Map(products.map((p) => [p.id, p])), techs: techMap });
 
+describe('a low product outside the week', () => {
+  const low = (over) => require('../services/procurement/weekly-buy-list').lowItem({ product: plan(over), need: 200, short: 200, size: { isPack: true, amountPerUnit: 100, label: '100 fl oz' } });
+  test('a pack on the price row is priced; the catalog container stands in for the count, and for the price only at the same size', () => {
+    expect(low()).toMatchObject({ packs: 2, packLabel: '1 gal', estCostCents: 20000 });
+    expect(low({ pack: { pack: null, message: 'unreadable' } })).toMatchObject({ packs: 2, packLabel: '100 fl oz', estCostCents: null, plusShipping: false });
+    expect(low({ pack: { pack: null, message: 'unreadable' }, packLabel: '100 fl oz' })).toMatchObject({ packs: 2, estCostCents: 20000 });
+  });
+  test('a catalog container bought exactly at the low mark, with nothing short, still counts what it holds', () => {
+    const { lowItem } = require('../services/procurement/weekly-buy-list');
+    expect(lowItem({ product: plan({ pack: { pack: null, message: 'unreadable' } }), need: 0, short: 0, size: { isPack: true, amountPerUnit: 10, label: '10 oz' } })).toMatchObject({ packs: 1, shortQty: 0, buyQty: 10 });
+  });
+  test('a thing counted by the piece, exactly at its low mark, is bought once, with or without a price row by count', () => {
+    const { lowItem } = require('../services/procurement/weekly-buy-list');
+    const piece = { unit: 'each', pack: null, packLabel: null };
+    const atMark = (over) => lowItem({ product: plan({ ...piece, ...over }), need: 0, short: 0, size: { isPack: false, unit: 'each', amountPerUnit: 1, label: 'each' } });
+    expect(atMark({ countOrder: true })).toMatchObject({ packs: 1, shortQty: 0, buyQty: 1 });
+    expect(atMark({})).toMatchObject({ shortQty: 0, buyQty: 1 });
+  });
+});
+
 describe('the ET week', () => {
   const week = (iso) => weekBounds(new Date(iso));
   test('a Monday 7:00 AM run is the whole Monday to Saturday week', () => {
@@ -112,7 +132,7 @@ describe('demand per technician', () => {
       visits: [visit('q1', 'a', 'Quarterly Pest Control', '2026-12-07', { internal_only: true }), visit('q2', 'a', 'Quarterly Pest Control')],
       forecast: { products: [], serviceIds: [] }, mix: resolveHouseMix(catalog), kit: [],
     });
-    expect(groups.get('a').demand.get('cross')).toMatchObject({ qty: 2.5 }); // only q2
+    expect(groups.get('a').demand.get('cross')).toMatchObject({ qty: 1.25 }); // only q2
     expect(groups.get('a').unplanned).toBe(0);
     expect(require('../services/procurement/pest-house-mix').isPestHouseMixVisit({ service_type: 'Quarterly Pest Control', internal_only: true })).toBe(false);
   });
@@ -125,10 +145,10 @@ describe('demand per technician', () => {
     ];
     const pest = [visit('p1', 'a', 'Quarterly Pest Control'), visit('p2', 'a', 'Pest Control Re-service'), visit('p3', 'b', 'Quarterly Pest Control'), visit('p4', 'b', 'Cockroach Control')];
     const groups = deriveDemand({ visits: pest, forecast: { products: [], serviceIds: [] }, mix: resolveHouseMix(catalog), kit: [] });
-    expect(groups.get('a').demand.get('cross')).toMatchObject({ qty: 5, unit: 'fl_oz' });
-    expect(groups.get('a').demand.get('surf').qty).toBe(0.5);
-    expect(groups.get('a').demand.get('taurus').qty).toBeCloseTo((1.6 * 2) / 128, 10);
-    expect(groups.get('b').demand.get('cross').qty).toBe(2.5);
+    expect(groups.get('a').demand.get('cross')).toMatchObject({ qty: 2.5, unit: 'fl_oz' });
+    expect(groups.get('a').demand.get('surf').qty).toBe(0.25);
+    expect(groups.get('a').demand.get('taurus').qty).toBeCloseTo((0.292 * 2) / 128, 10);
+    expect(groups.get('b').demand.get('cross').qty).toBe(1.25);
     expect([...groups.get('a').demand.get('cross').reasons]).toEqual(['pest_mix']);
     // A roach job is not planned: it only shows as a count.
     expect(groups.get('b').unplanned).toBe(1);
@@ -171,8 +191,8 @@ describe('demand per technician', () => {
       visit('t3', 'b', 'Quarterly Pest Control', '2026-12-08', { taurus_ok: false }),
     ];
     const groups = deriveDemand({ visits: visitsTaurus, forecast: { products: [], serviceIds: [] }, mix, kit: [] });
-    expect(groups.get('a').demand.get('taurus').qty).toBe(1.6); // one visit of two
-    expect(groups.get('a').demand.get('cross').qty).toBe(5);
+    expect(groups.get('a').demand.get('taurus').qty).toBe(0.292); // one visit of two
+    expect(groups.get('a').demand.get('cross').qty).toBe(2.5);
     expect(groups.get('b').demand.has('taurus')).toBe(false);
     const out = planGroups({ groups, products: new Map(), techs }); // the note rides the plan loop, whatever the catalog holds
     expect(out.get('a').notes.join(' ')).toMatch(/Taurus SC is left out of 1 visit: the home reached the label's yearly limit, or its count is unavailable/);
@@ -189,7 +209,7 @@ describe('demand per technician', () => {
       ],
       forecast: { products: [], serviceIds: [] }, mix, kit: [],
     });
-    expect(groups.get('a').demand.get('cross').qty).toBe(2.5);
+    expect(groups.get('a').demand.get('cross').qty).toBe(1.25);
     expect(groups.get('a').unplanned).toBe(2);
   });
 
@@ -235,10 +255,10 @@ describe('demand per technician', () => {
     ];
     const groups = deriveDemand({ visits: visitsDay, forecast: { products: [], serviceIds: [] }, mix: resolveHouseMix([{ id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' }]), kit: [] });
     expect(['a', 'b', 'c'].map((k) => groups.get(k).firstAt)).toEqual(['2026-12-07T13:00:00', '2026-12-07T08:00:00', '2026-12-07T99']);
-    const out = run(groups, [plan({ id: 'cross', onHand: 2.5 })]);
-    expect(out.get('b').items).toEqual([]); // 08:00 takes the 2.5 fl oz
-    expect(out.get('a').items[0].shortQty).toBe(2.5);
-    expect(out.get('c').items[0].shortQty).toBe(2.5);
+    const out = run(groups, [plan({ id: 'cross', onHand: 1.25 })]);
+    expect(out.get('b').items).toEqual([]); // 08:00 takes the 1.25 fl oz
+    expect(out.get('a').items[0].shortQty).toBe(1.25);
+    expect(out.get('c').items[0].shortQty).toBe(1.25);
   });
 
   test('a house-mix product missing from the catalog is a warning on each list whose visits need the mix', () => {
@@ -716,7 +736,7 @@ describe('buildWeeklyBuyList read wiring', () => {
     expect(taurusModule.projectTaurusEligibility.mock.calls[0][0].map((v) => v.id)).toEqual(['q1', 'q2']);
     expect(list.warnings).toEqual(['Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.']);
     const taurus = list.technicians[0].items.find((i) => i.productId === 'taurus');
-    expect(taurus.needQty).toBe(1.6); // q1 fits, q2 does not
+    expect(taurus.needQty).toBe(0.292); // q1 fits, q2 does not
   });
 
   test('an order already placed or marked ordered is read once for the week and shown on the line', async () => {

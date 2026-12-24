@@ -601,6 +601,29 @@ describe('intelligence bar set_railway_gate', () => {
     expect(def.description).toMatch(/RAW variable value, not "on\/off"/);
   });
 
+  // Owner 2026-12-24: the bar never changes the switches that limit the bar itself.
+  test.each(['GATE_IB_OWNER_DIRECT', 'GATE_IB_GENERAL_EDIT', 'GATE_IB_MERGE_CUSTOMERS'])('%s: the bar is refused at preview and at confirm, before any network call', async (name) => {
+    configure();
+    for (const input of [{ value: 'true' }, { value: 'false' }, { confirmed: true, ...{
+      _verified_railway_gate_name: name, _verified_railway_gate_value: 'true', _verified_railway_service_id: 'svc-portal',
+      _verified_railway_environment_id: 'env-1', _verified_railway_gate_prior_kind: 'boolean', _verified_railway_gate_prior: 'false',
+    } }]) {
+      const result = await propose({ gate_name: name, ...input }, { fullAccess: true });
+      expect(result).toMatchObject({ code: 'by_owner_rule', rule: 'own_switch' });
+      expect(result.preview).toBeUndefined();
+    }
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('Settings → Features can still change a bar switch', async () => {
+    configure();
+    global.fetch
+      .mockResolvedValueOnce(ENVIRONMENT())
+      .mockResolvedValueOnce(variables({ GATE_IB_OWNER_DIRECT: 'false' }));
+    const result = await propose({ gate_name: 'GATE_IB_OWNER_DIRECT' }, { fromSettings: true });
+    expect(result).toMatchObject({ preview: true, gate: 'GATE_IB_OWNER_DIRECT', new_value: 'true' });
+  });
+
   test('unconfigured: configured:false, no error, no card, no network call', async () => {
     const result = await propose({});
     expect(result.configured).toBe(false);

@@ -88,7 +88,7 @@ const CONTEXT = {
 };
 
 const PREVIEW = {
-  scores: { foliageFullness: 80 },
+  signs: { foliageFullness: 'minor' },
   observations: 'Some thin foliage.',
   scoredCount: 2,
   photoCount: 2,
@@ -98,7 +98,6 @@ const PREVIEW = {
     { key: 'pest_activity', label: 'Pest-pressure signals', detail: 'Possible pest-pressure signals on foliage.', defaultAction: 'monitor' },
     { key: 'leaf_color_vigor', label: 'Leaf color & vigor', detail: 'Some off-color foliage.', defaultAction: 'monitor' },
   ],
-  suggestedCondition: 'Fair',
   status: 'complete',
 };
 
@@ -142,7 +141,7 @@ const addBothPhotos = async () => {
 const analyze = async () => fireEvent.click(await screen.findByRole('button', { name: 'Analyze photos' }));
 const editorFor = (name) => screen.getByRole('group', { name });
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
-const completeButton = () => screen.getByRole('button', { name: 'Complete tree & shrub' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const completeBody = async (request) => {
   fireEvent.click(completeButton());
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
@@ -304,7 +303,7 @@ describe('recoverable states', () => {
     render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} />);
     expect(await screen.findByText('Couldn’t load this visit’s products. Try again.')).toBeTruthy();
     expect(screen.queryByText('This visit needs the full form.')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: /^Merit 2F/ })).toBeTruthy();
   });
 
@@ -521,7 +520,7 @@ describe('photos and the photo read', () => {
     expect(screen.getByRole('button', { name: 'Reject Pest-pressure signals' }).getAttribute('aria-pressed')).toBe('true');
     const body = await completeBody(request);
     expect(body.treeShrubReview).toEqual({
-      scores: PREVIEW.scores,
+      signs: PREVIEW.signs,
       observations: 'Some thin foliage.',
       scoredCount: 2,
       signature: 'sig-1',
@@ -559,12 +558,12 @@ describe('photos and the photo read', () => {
     expect(within(editor).getByLabelText('How much?').value).toBe('3');
   });
 
-  test('a read that did not score every photo is not reviewable and sends no review', async () => {
+  test('a read that did not cover every photo is not reviewable and sends no review', async () => {
     const request = makeRequest({ preview: { ...PREVIEW, scoredCount: 1 } });
     await openSheet(request);
     await addBothPhotos();
     await analyze();
-    expect(await screen.findByText(/could not score these photos/)).toBeTruthy();
+    expect(await screen.findByText(/did not work on these photos/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reject Pest-pressure signals' })).toBeNull();
     const body = await completeBody(request);
     expect(body).not.toHaveProperty('treeShrubReview');
@@ -685,7 +684,7 @@ describe('blocked states', () => {
     render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onFullForm={() => {}} />);
     expect(await screen.findByText('This visit needs the full form.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Full form' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete tree & shrub' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('a visit that is not eligible needs the full form', async () => {

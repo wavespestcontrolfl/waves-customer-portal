@@ -127,7 +127,7 @@ function MoreVisits({ page, total, more, onMore }) {
         {more === 'failed' ? 'Could not load more. Try again.' : `Showing ${page * PAGE_SIZE} of ${total}`}
       </span>
       <Button type="button" density="comfortable" disabled={more === 'loading'} onClick={onMore}>
-        {more === 'loading' ? 'Loading…' : 'Show more'}
+        {more === 'loading' ? 'Loading…' : 'Load'}
       </Button>
     </div>
   );

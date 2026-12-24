@@ -94,23 +94,16 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   const adminBellsFor = (customerId) => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'customerId' = ?", [customerId]);
   const escalationsFor = (customerId) => db('ai_escalations').where({ customer_id: customerId });
   const outcomeOf = async (messageId) => (await db('messages').where({ id: messageId }).first('metadata')).metadata?.nightAi?.outcome || null;
-  // The AI step runs after the POST returned: wait for its outcome on the customer's message.
+  // The AI step runs after the POST returned: wait for its outcome on the customer's message and, when a reply was saved,
+  // for that reply's notice, which is written last (notifyCustomer). A push still on its way would land in the next test.
+  const noticeOf = async (messageId) => (await db('messages').whereRaw("metadata->>'answersMessageId' = ?", [messageId]).first('metadata'))?.metadata?.notice;
   async function settled(messageId) {
     for (let i = 0; i < 150; i += 1) {
       const outcome = await outcomeOf(messageId);
-      if (outcome) return outcome;
+      if (outcome && (!['answered', 'handoff'].includes(outcome) || await noticeOf(messageId))) return outcome;
       await pause(100);
     }
     throw new Error('the after-hours step did not finish');
-  }
-  // The AI answer's notice is written after its outcome (portal-messages-night-ai.js notifyCustomer): wait for it.
-  async function noticeWritten(customerId) {
-    for (let i = 0; i < 150; i += 1) {
-      const [ai] = await aiRows(customerId);
-      if (ai?.metadata?.notice) return ai;
-      await pause(100);
-    }
-    throw new Error('the AI answer notice was not written');
   }
   async function post(c, body, { hour = NIGHT, clientRequestId = null } = {}) {
     mockHour = hour;
@@ -229,7 +222,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
         .mockResolvedValueOnce(answer('Your next visit is in ten days, between 9:00 and 11:00 AM.'));
       const sent = await post(pat, 'When is my next visit?');
       expect(await settled(sent.id)).toBe('answered');
-      const ai = await noticeWritten(pat.id);
+      const [ai] = await aiRows(pat.id);
       const bell = await db('notifications').where({ recipient_type: 'customer', recipient_id: pat.id }).whereRaw("metadata->>'portalMessageId' = ?", [ai.id]).first();
       expect(bell).toMatchObject({ title: 'New message from Waves', link: '/?tab=messages' });
       expect(PushService.sendToCustomer).not.toHaveBeenCalled();

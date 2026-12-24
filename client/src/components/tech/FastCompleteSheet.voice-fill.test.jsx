@@ -107,7 +107,7 @@ function say() {
 }
 const voiceFillCalls = (request) => request.calls.filter((c) => c.path.endsWith('/voice-fill/clip'));
 const completeBodies = (request) => request.calls.filter((c) => c.path.endsWith('/complete')).map((c) => JSON.parse(c.options.body));
-const completeButton = () => screen.getByRole('button', { name: 'Complete re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 // The tech's ✓ on everything the fill set (one tap per product, visit taps too).
 const confirmAll = () => {
   for (const button of screen.queryAllByRole('button', { name: /^Confirm / })) fireEvent.click(button);
@@ -118,7 +118,7 @@ describe('FastCompleteSheet voice fill, gate off', () => {
     const request = makeRequest();
     await openSheet(request, {});
 
-    expect(screen.queryByRole('button', { name: 'Tell me what you did' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Talk: tell me what you did' })).toBeNull();
     expect(screen.queryByLabelText('Office note (not on the report)')).toBeNull();
     // Only the visit note's mic is there.
     expect(dictation.slots).toHaveLength(1);
@@ -138,14 +138,14 @@ describe('FastCompleteSheet voice fill, gate off', () => {
 
   test('the prop must be exactly true', async () => {
     await openSheet(makeRequest(), { voiceFillEnabled: 'yes' });
-    expect(screen.queryByRole('button', { name: 'Tell me what you did' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Talk: tell me what you did' })).toBeNull();
   });
 });
 
 describe('FastCompleteSheet voice fill, gate on', () => {
   test('shows the big mic and the office note', async () => {
     await openSheet(makeRequest());
-    expect(screen.getByRole('button', { name: 'Tell me what you did' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Talk: tell me what you did' })).toBeTruthy();
     expect(screen.getByLabelText('Office note (not on the report)')).toBeTruthy();
   });
 
@@ -177,7 +177,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(screen.getByText('Check what I couldn\'t fill.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
 
-    fireEvent.click(within(check).getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(within(check).getByRole('button', { name: '✓ Done' }));
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
     // Everything the fill set still waits on the tech's ✓, each with its words.
     const confirm = screen.getByRole('region', { name: 'Confirm what I filled' });
@@ -215,7 +215,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     say('Taurus six grams');
     const check = await screen.findByRole('region', { name: 'Check' });
     expect(within(check).getByText('Heard “Taurus six grams” — enter the amount for Taurus SC.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Taurus SC — 1.6 fl oz/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
   });
 
@@ -241,9 +241,9 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(completeButton().disabled).toBe(true);
     expect(screen.getByText('Check what I couldn\'t fill.')).toBeTruthy();
 
-    fireEvent.click(screen.getAllByRole('button', { name: '✓ Got it' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '✓ Done' })[0]);
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     // the visit values it filled still wait on their ✓
     expect(completeButton().disabled).toBe(true);
     confirmAll();
@@ -277,7 +277,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(screen.getByLabelText('Tell me about the visit').value).not.toContain('perimeter outside for ants and roaches, Taurus');
     expect(screen.getByLabelText('Office note (not on the report)').value).not.toContain('Taurus six ounces');
 
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     confirmAll();
     fireEvent.click(completeButton());
     await waitFor(() => expect(completeBodies(request)).toHaveLength(1));
@@ -307,7 +307,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     const request = makeRequest({ fillError: Object.assign(new Error('Request failed (404)'), { status: 404 }) });
     await openSheet(request);
     say('anything');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Tell me what you did' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Talk: tell me what you did' })).toBeNull());
     expect(screen.queryByText(/Couldn't fill/)).toBeNull();
     expect(screen.queryByLabelText('Office note (not on the report)')).toBeNull();
   });
@@ -413,11 +413,11 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     say('first');
     await screen.findByRole('region', { name: 'Confirm what I filled' });
     say('second');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Tell me what you did' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Talk: tell me what you did' })).toBeNull());
     expect(screen.getByRole('region', { name: 'Confirm what I filled' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Check' })).toBeTruthy();
     expect(screen.getByLabelText('Office note (not on the report)')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     confirmAll();
     expect(completeButton().disabled).toBe(false);
   });
@@ -490,12 +490,12 @@ describe('FastCompleteSheet voice fill, gate on', () => {
       dictation.slots.forEach((slot) => slot?.rerender());
     });
     for (const button of screen.getAllByRole('button', { name: /^Confirm / })) expect(button.disabled).toBe(true);
-    expect(screen.getByRole('button', { name: '✓ Got it' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: '✓ Done' }).disabled).toBe(true);
     React.act(() => {
       dictation.perSlot[0] = { listening: false };
       dictation.slots.forEach((slot) => slot?.rerender());
     });
-    expect(screen.getByRole('button', { name: '✓ Got it' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: '✓ Done' }).disabled).toBe(false);
   });
 
   test('✓ on an added product keeps its way against a later fill', async () => {
@@ -511,12 +511,12 @@ describe('FastCompleteSheet voice fill, gate on', () => {
 
   test('the voice mic waits while the note\'s mic is recording', async () => {
     await openSheet(makeRequest());
-    expect(screen.getByRole('button', { name: 'Tell me what you did' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Talk: tell me what you did' }).disabled).toBe(false);
     React.act(() => {
       dictation.perSlot[1] = { listening: true, mode: 'upload' };
       dictation.slots.forEach((slot) => slot?.rerender());
     });
-    expect(screen.getByRole('button', { name: 'Tell me what you did' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Talk: tell me what you did' }).disabled).toBe(true);
   });
 
   test('✓ on a spray product whose fill set only an amount leaves it following How', async () => {

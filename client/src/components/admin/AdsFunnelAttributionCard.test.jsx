@@ -59,7 +59,7 @@ describe("AdsFunnelAttributionCard", () => {
     expect(screen.getByText("Unattributed (web)").parentElement.querySelector("img")).toBeNull();
 
     failFunnel = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Acquisition funnel (30d)")).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load funnel/)).not.toBeInTheDocument();
   });

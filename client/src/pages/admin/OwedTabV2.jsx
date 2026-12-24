@@ -152,6 +152,9 @@ export function proofQuote(row) {
   return proof.kind === "person_contact" && proof.quote ? String(proof.quote).slice(0, 240) : null;
 }
 
+// Null for a customer whose profile this login cannot open (the server marks it).
+const profileHref = (row) => (row.customer_id && !row.profile_closed ? `/admin/customers?customerId=${encodeURIComponent(row.customer_id)}` : null);
+
 export function whoLabel(row) {
   const name = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(" ");
   if (name) return name;
@@ -210,7 +213,7 @@ function AutoClosedList({ hidden, rows, canReopen, busyId, onReopen, hasMore, lo
           </li>
         ))}
       </ul>
-      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>}
+      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>}
     </section>
   );
 }
@@ -276,7 +279,7 @@ function NothingOwed({ ready, count, query, onClear }) {
   return (
     <div className="flex flex-col items-start gap-2 text-ink-secondary">
       No open promise matches this search.
-      <Button variant="ghost" size="sm" onClick={onClear}>Clear search</Button>
+      <Button variant="ghost" size="sm" onClick={onClear}>Clear</Button>
     </div>
   );
 }
@@ -464,8 +467,8 @@ export default function OwedTabV2({ navigation }) {
               </div>
               <div className="text-ink-primary">{row.description}</div>
               <div className="text-ink-secondary flex flex-wrap items-center gap-x-2">
-                {row.customer_id ? (
-                  <AdminLink className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>{whoLabel(row)}</AdminLink>
+                {profileHref(row) ? (
+                  <AdminLink className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={profileHref(row)}>{whoLabel(row)}</AdminLink>
                 ) : (
                   <span className="font-mono u-nums">{whoLabel(row)}</span>
                 )}
@@ -475,11 +478,11 @@ export default function OwedTabV2({ navigation }) {
               {hint && (
                 <div className="text-ink-secondary">
                   Possibly kept: {humanize(hint.kind)}{hint.matched_at ? ` on ${fmtWhen(hint.matched_at)}` : ""}
-                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Mark done</span>
+                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Done</span>
                 </div>
               )}
               <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
-                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>}
+                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>}
                 {canOpenCall && <Button onClick={() => openCall(row)}>Open call</Button>}
                 {state.enabled && <Button variant="ghost" disabled={busyId === row.id} onClick={() => dismiss(row)}>Dismiss</Button>}
               </div>
@@ -488,7 +491,7 @@ export default function OwedTabV2({ navigation }) {
         })}
       </ul>
       {state.status === "ready" && state.hasMore && (
-        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>
+        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>
       )}
       <AutoClosedList hidden={anySet(party === "customer", query)} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, "reopen")}
         hasMore={Boolean(closed.next)} loadingMore={closed.loadingMore} onLoadMore={closed.loadMore} />

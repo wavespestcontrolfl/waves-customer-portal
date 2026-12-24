@@ -132,7 +132,7 @@ describe('TechSnapId', () => {
 
     // Snap another resets to the photo picker; Close collapses back to Identify.
     fireEvent.click(screen.getByRole('button', { name: 'Snap another' }));
-    expect(screen.getByRole('button', { name: /Take or Choose Photo/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Photo$/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close photo identifier' }));
     expect(screen.getByRole('button', { name: /Identify/i })).toBeInTheDocument();
@@ -180,7 +180,7 @@ describe('TechSnapId', () => {
     await Promise.resolve();
 
     fireEvent.click(screen.getByRole('button', { name: /Identify/i }));
-    expect(screen.getByRole('button', { name: /Take or Choose Photo/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Photo$/ })).toBeInTheDocument();
     expect(screen.queryByText('Ghost Ants')).not.toBeInTheDocument();
   });
 
@@ -220,11 +220,11 @@ describe('TechSnapId', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Identify/i }));
     fireEvent.change(screen.getByLabelText('Choose photo to identify'), { target: { files: [new File(['img'], 'bug.jpg', { type: 'image/jpeg' })] } });
     await screen.findByText('Ghost Ants');
-    expect(screen.queryAllByRole('button', { name: 'Save as example' })).toHaveLength(offered ? 1 : 0);
+    expect(screen.queryAllByRole('button', { name: 'Save example' })).toHaveLength(offered ? 1 : 0);
     if (!offered) return;
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ subjects: [{ value: 'ghost-ant', label: 'Ghost Ant', group: 'Ants' }], suggested: 'ghost-ant' }) })));
-    fireEvent.click(screen.getByRole('button', { name: 'Save as example' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save example' }));
     expect(await screen.findByLabelText(/What the photo shows/)).toHaveValue('ghost-ant');
-    expect(screen.getByRole('button', { name: 'Save photo' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 });

@@ -97,7 +97,7 @@ export function EditEntryDialog({ entry, onClose, onSave, onOpenApprovals }) {
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={!form.edit_reason || saving}>{saving ? "Saving…" : "Save changes"}</Button>
+            <Button type="submit" disabled={!form.edit_reason || saving}>{saving ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         </form>
       </Dialog>

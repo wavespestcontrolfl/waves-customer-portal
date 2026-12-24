@@ -5,6 +5,7 @@ import { ActionFeedback, Badge, Button, buttonStyles, Card, CardBody, Textarea, 
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
+import { useIsTechnicianLogin } from "../../hooks/useStaffCallAccess";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 
@@ -247,7 +248,7 @@ function MessageDetails({ item }) {
 }
 
 // How the customer was told about an answer saved in the portal.
-export function noticeLine(name, notice) {
+function noticeLine(name, notice) {
   if (Number(notice?.pushAccepted) > 0) return `Sent to ${name} in the portal. They got a notice in the Waves app.`;
   if (notice?.text === "sent") return `Sent to ${name} in the portal. We texted them your answer.`;
   // The text may or may not have gone out (a provider timeout, a stop mid-send): no second text goes.
@@ -264,7 +265,8 @@ export function noticeLine(name, notice) {
 // made for: Send again after a failure, with the same text, is one answer (the
 // server replays it); changed text gets a new id. The box is read-only while it
 // sends.
-function PortalReply({ item, answerByText, onSent, onCancel }) {
+// `onSending` tells the screen around it to leave this box open: its request id is what stops a second answer.
+export function PortalReply({ item, answerByText, onSent, onCancel, onSending }) {
   const [draft, setDraft] = useState("");
   // GATE_PORTAL_ANSWER_TEXT: the way this form shows, sent with the answer only when it is the text way (none = the
   // push way, so a server without the field still takes the answer). The server refuses a new answer whose way
@@ -274,6 +276,10 @@ function PortalReply({ item, answerByText, onSent, onCancel }) {
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const requestRef = useRef(null);
+  useEffect(() => {
+    onSending?.(sending);
+    return () => onSending?.(false);
+  }, [sending, onSending]);
 
   const send = async () => {
     const text = draft.trim();
@@ -360,12 +366,12 @@ function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply
           Reply by text
         </Button>
         <Button type="button" density="comfortable" variant="primary" disabled={busy} onClick={() => onHandled(item)}>
-          {busy ? "Saving…" : "Mark handled"}
+          {busy ? "Saving…" : "Done"}
         </Button>
         {item.kind === "booking" && item.estimateId && (
           <Link className={buttonStyles({ density: "comfortable", className: "no-underline" })} to={`/admin/estimates?estimateId=${encodeURIComponent(item.estimateId)}`}>Open the estimate</Link>
         )}
-        <Button type="button" density="comfortable" variant="primary" disabled={!hasCustomer} onClick={() => onOpenCustomer(item)}>
+        <Button type="button" density="comfortable" variant="primary" disabled={!hasCustomer || item.customer.profileClosed} onClick={() => onOpenCustomer(item)}>
           Open customer
         </Button>
       </div>
@@ -379,6 +385,8 @@ const olderTotal = (older) => older.chats + older.requests + (older.bookings || 
 const OLDER_FIELD = { chat: "chats", request: "requests", booking: "bookings", message: "messages" };
 
 function OlderLine({ older, cutoff, onClosed, children }) {
+  // Closing everything at once stays with an admin.
+  const isAdmin = !useIsTechnicianLogin();
   const total = olderTotal(older);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [closing, setClosing] = useState(false);
@@ -417,9 +425,9 @@ function OlderLine({ older, cutoff, onClosed, children }) {
               {older.bookings > 0 && <>{" "}and {plural(older.bookings, "booking not finished", "bookings not finished")}</>}
               {older.messages > 0 && <>{" "}and {plural(older.messages, "portal message", "portal messages")}</>}
             </span>
-            <Button type="button" density="comfortable" variant="ghost" className="w-full sm:w-auto" disabled={closing} onClick={closeThem}>
+            {isAdmin && <Button type="button" density="comfortable" variant="ghost" className="w-full sm:w-auto" disabled={closing} onClick={closeThem}>
               {closing ? "Closing…" : "Close all older"}
-            </Button>
+            </Button>}
           </div>
           {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
           {children}

@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LawnTrends, VisualDiagnosisCards, WaterIntakeBar } from './LawnReportV2';
+import { LawnTrends, WaterIntakeBar } from './LawnReportV2';
 
 afterEach(cleanup);
 
@@ -27,20 +27,9 @@ describe('the water target source line', () => {
   });
 });
 
-describe('the weed score card', () => {
-  it('prints the label the server sends, with the same status word', () => {
-    render(<VisualDiagnosisCards categories={[{ key: 'weed_pressure', label: 'Weed control', score: 90, status: 'strong', explanation: 'Very little weed activity visible today.' }]} />);
-    expect(screen.getByText('Weed control')).toBeInTheDocument();
-    expect(screen.queryByText('Weed Pressure')).toBeNull();
-    expect(screen.getByText('Strong')).toBeInTheDocument();
-  });
-});
-
 describe('stale charts', () => {
-  it('a payload without the stale charts draws no Water Gap or Mowing Height heading', () => {
-    render(<LawnTrends trends={{ overall: [{ label: 'Jul', value: 56 }, { label: 'Oct', value: 80 }] }} baselineScore={80} />);
-    expect(screen.queryByText('Water Gap')).toBeNull();
-    expect(screen.queryByText('Mowing Height')).toBeNull();
-    expect(screen.getByText('Lawn Health Trend')).toBeInTheDocument();
+  it('a payload without the water and mowing histories draws nothing, whatever score series it carries', () => {
+    const { container } = render(<LawnTrends trends={{ overall: [{ label: 'Jul', value: 56 }, { label: 'Oct', value: 80 }] }} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

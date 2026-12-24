@@ -1,5 +1,8 @@
 import { formatMeasuredRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
+import { lawnDoseForAsk } from "./lawn-doses";
+import { fillAmounts, pestTankPlan } from "./pest-tank-plan";
+import { tankFills } from "./pest-tanks";
 
 // What to put down for each product on a visit card, read from the visit's own published protocol rows
 // (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
@@ -57,14 +60,29 @@ export function visitProductRates(protocol, product, gallons = null) {
   });
 }
 
+// The outside tanks, in order, as the pest Job tab shows them (`picked`: the feet around the home chosen there), or undefined on any other visit.
+function outsideTanks(card, picked) {
+  const plan = pestTankPlan(card, picked);
+  if (!plan) return undefined;
+  const steps = plan.tanks.map(({ name, gallons, products, rinseFirst, note }) => ({
+    tank: name, sprayer: note, rinse_or_switch_tanks_first: rinseFirst, gallons, fills_gal: tankFills(gallons),
+    mix: products.map((row) => ({ product: row.product, where: row.where, amount_each_fill: fillAmounts(row, gallons) })),
+  }));
+  return { sized_from: picked ? `${picked} ft around, picked by the technician` : plan.size, steps, skip_today: plan.skip };
+}
+
+// Whether the Job tab already gives a protocol row's amount and warning, so the Protocol tab need not repeat them.
+export const isOnJobTab = (card, row) => (card.products || []).some((product) => String(product.id) === String(row.productId) && visitProductRates(card.protocol, product).length > 0);
+
 // The open visit's products and rates, sent with each question so Waves AI answers from the card on screen.
 // `pending`: the card is being read again, so its amounts belong to the old selection and none is sent.
-export function visitProtocolForAsk(card, pending = false) {
+export function visitProtocolForAsk(card, pending = false, pickedFeet = null) {
   if (pending || !card?.enabled) return null;
   const today = (product) => (product.addOnKey ? null : card.treeShrubPlan?.doses.find((dose) => dose.productId === String(product.id)));
   return {
     program: card.protocol?.procedure?.name || card.strip?.program || null,
     month: card.visit?.month || null,
+    outside_tanks: outsideTanks(card, pickedFeet),
     products: (card.products || []).map((product) => ({
       product: product.name,
       if_needed: Boolean(product.conditional),
@@ -73,6 +91,7 @@ export function visitProtocolForAsk(card, pending = false) {
       skip_today: today(product)?.skip || undefined,
       rates: visitProductRates(card.protocol, product),
       label_rate: product.governed?.rate,
+      ...lawnDoseForAsk(product),
       warnings: [product.amountNote, product.verdict !== "ok" && product.verdictReason].filter(Boolean),
     })),
   };

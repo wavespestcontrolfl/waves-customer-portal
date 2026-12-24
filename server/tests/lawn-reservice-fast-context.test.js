@@ -357,15 +357,16 @@ describe('methods, areas and lawn size', () => {
 
   test('the offered methods are exactly what /complete accepts for a lawn row, with its own sqft verdict', () => {
     const {
-      normalizeServiceReportApplicationMethod, requiresSqftForReportApplication, requiresLinearFtForReportApplication,
+      requiresSqftForReportApplication, requiresLinearFtForReportApplication,
     } = require('../services/complete-scheduled-service');
+    const { normalizeApplicationMethod } = require('../../shared/application-method.cjs');
     const choices = lawnMethodChoices();
     // The full completion form's method list (SchedulePage.jsx) minus perimeter
     // spray, the one that needs linear feet: every real method can be recorded.
     expect(choices.map((c) => c.value)).toEqual(['spot_treatment', 'broadcast_spray', 'granular_broadcast', 'soil_drench', 'foliar_spray', 'fog_ulv', 'pin_stream', 'bait_placement', 'station_check', 'trunk_injection']);
     expect(choices.filter((c) => c.common).map((c) => c.value)).toEqual(['spot_treatment', 'broadcast_spray', 'granular_broadcast']);
     for (const { value, requiresSqft } of choices) {
-      expect(normalizeServiceReportApplicationMethod(value)).toBe(value);
+      expect(normalizeApplicationMethod(value)).toBe(value);
       expect(requiresLinearFtForReportApplication(value)).toBe(false);
       expect(requiresSqft).toBe(requiresSqftForReportApplication(value, 'lawn'));
     }

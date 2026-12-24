@@ -59,7 +59,7 @@ it('brings a clip that failed with no signal back after the app is reopened, and
   online = true;
   render(<TechRecapCapture service={SERVICE} request={request} staffId={staffId} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('dead-zone.jpg · Spray — perimeter');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
   await waitFor(() => expect(request.mock.calls.some(([path]) => path.endsWith('/media-one/confirm'))).toBe(true));
   await waitFor(async () => expect(await getRecapClipDraft('service-one', 'tech-fixture')).toBeNull());

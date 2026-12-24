@@ -106,7 +106,7 @@ it('shows an unavailable state with retry on a failed read, and the plain empty 
   expect(await screen.findByRole('alert')).toHaveTextContent('Calendar unavailable: HTTP 503');
   expect(screen.queryByText(/posts this month/)).not.toBeInTheDocument();
   fail=false;
-  fireEvent.click(screen.getByRole('button',{name:'Try again'}));
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
   expect(await screen.findByText('0 posts this month')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

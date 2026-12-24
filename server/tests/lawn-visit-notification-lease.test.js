@@ -62,7 +62,6 @@ describe('sendAssessmentNotification lease check', () => {
       return true;
     });
     visitRuns.recordNotificationNotSent.mockResolvedValue(true);
-    jest.spyOn(LawnIntel, 'computeAssessmentScoreParts').mockResolvedValue({ overall: 72, deltaStr: '', tip: null });
   });
 
   test('a worker whose lease is gone never dispatches and reports the loss', async () => {

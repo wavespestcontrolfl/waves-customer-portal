@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Admin audit 2026-12-19 (Equipment, Assets tab): the edit dialog shows the
+// Admin audit 2026-12-19 (Equipment, Assets tab): the edit form shows the
 // row's own category and status, search comes before the truck filter, a phone
 // keeps the filter behind one Filters control, and a newer toast keeps its
 // full time on screen. Synthetic rows only.
@@ -19,6 +19,7 @@ const METER = {
   asset_tag: 'T-001', serial_number: 'SN-7781', assigned_vehicle_id: 'v1', assigned_vehicle_name: 'Synthetic truck',
 };
 const DUSTER = { id: 'e2', name: 'Synthetic duster', make: 'Sample', category: 'tool', status: 'active', assigned_vehicle_id: null };
+const TRUCK_2 = { ...TRUCK, id: 'v2', name: 'Synthetic pickup', asset_tag: 'VEH-002' };
 let rows;
 let listReads;
 
@@ -58,11 +59,11 @@ const cardOf = (name) => {
 };
 const openEdit = async (name) => {
   fireEvent.click(within(cardOf(name)).getByRole('button', { name: 'Edit' }));
-  return within(await screen.findByRole('dialog'));
+  return within(await screen.findByRole('group', { name }));
 };
 const names = () => [TRUCK, METER, DUSTER].filter((row) => screen.queryByRole('button', { name: new RegExp(`^${row.name}`) })).map((row) => row.name);
 
-describe('the edit dialog shows the row as it is stored', () => {
+describe('the edit form shows the row as it is stored', () => {
   it('shows a category and a status that the fixed lists do not name', async () => {
     mountAssets();
     await screen.findByText(METER.name);
@@ -78,7 +79,7 @@ describe('the edit dialog shows the row as it is stored', () => {
     expect(category).toHaveValue('tool');
     expect(within(category).getByRole('option', { name: 'electronics' })).toBeInTheDocument();
     // A status is set by a rule, not by use: another row's status is not offered.
-    expect(within(screen.getByRole('dialog')).queryByRole('option', { name: 'pending' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: DUSTER.name })).queryByRole('option', { name: 'pending' })).not.toBeInTheDocument();
   });
 });
 
@@ -102,6 +103,7 @@ describe('search', () => {
   });
 
   it('works together with the truck filter', async () => {
+    rows = [TRUCK, TRUCK_2, METER, DUSTER];
     mountAssets();
     await screen.findByText(METER.name);
     fireEvent.change(screen.getByLabelText('Truck'), { target: { value: 'none' } });
@@ -112,6 +114,7 @@ describe('search', () => {
 
   it('on a phone keeps the truck filter behind one Filters control', async () => {
     window.innerWidth = 390;
+    rows = [TRUCK, TRUCK_2, METER, DUSTER];
     mountAssets();
     await screen.findByText(METER.name);
     expect(screen.getByRole('searchbox', { name: 'Search equipment' })).toBeInTheDocument();
@@ -119,21 +122,30 @@ describe('search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
     fireEvent.change(screen.getByLabelText('Truck'), { target: { value: 'v1' } });
     expect(names()).toEqual([METER.name]);
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(names()).toEqual([TRUCK.name, METER.name, DUSTER.name]);
   });
 
   it('drops a truck filter when that truck leaves the list', async () => {
+    rows = [TRUCK, TRUCK_2, METER, DUSTER];
     mountAssets();
     await screen.findByText(METER.name);
     fireEvent.change(screen.getByLabelText('Truck'), { target: { value: 'v1' } });
     expect(names()).toEqual([METER.name]);
     // The truck is retired, then the list loads again after a save.
-    rows = [{ ...TRUCK, status: 'retired' }, METER, DUSTER];
+    rows = [{ ...TRUCK, status: 'retired' }, TRUCK_2, METER, DUSTER];
     const dialog = await openEdit(METER.name);
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(listReads).toBe(2));
-    await waitFor(() => expect(names()).toEqual([TRUCK.name, METER.name, DUSTER.name]));
+    await waitFor(() => expect(names()).toEqual([METER.name, DUSTER.name]));
+  });
+
+  it('one truck needs no truck filter, so a phone shows the search box alone', async () => {
+    window.innerWidth = 390;
+    mountAssets();
+    await screen.findByText(METER.name);
+    expect(screen.getByRole('searchbox', { name: 'Search equipment' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Filters' })).not.toBeInTheDocument();
   });
 });
 
@@ -157,7 +169,7 @@ describe('toast', () => {
       const dialog = await openEdit(METER.name);
       fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
       await screen.findByText('Equipment updated');
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByRole('group', { name: METER.name })).not.toBeInTheDocument());
     };
     await saveOnce();
     await act(async () => { vi.advanceTimersByTime(3000); });
@@ -170,20 +182,73 @@ describe('toast', () => {
   });
 });
 
-describe('the list groups by where a thing is', () => {
-  it('puts what needs attention first, with its reason, and shows no status anywhere else', async () => {
-    const tool = (id, name, more) => ({ ...METER, id, name, status: 'active', location: 'van', assigned_vehicle_id: null, current_hours: 0, next_service_hours: null, ...more });
+describe('the list reads like Inventory', () => {
+  const tool = (id, name, more) => ({ ...METER, id, name, make: '', model: '', status: 'active', location: 'van', assigned_vehicle_id: null, current_hours: 0, next_service_hours: null, ...more });
+  const listed = () => within(screen.getByRole('list')).getAllByRole('button').map((row) => {
+    const shown = row.cloneNode(true);
+    shown.querySelectorAll('[aria-hidden]').forEach((mark) => mark.remove());
+    return shown.textContent;
+  });
+  const show = (name) => fireEvent.click(within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name }));
+
+  it('puts what needs attention first, then trucks with their miles, then the rest', async () => {
     rows = [
-      tool('a', 'Synthetic reel', {}), tool('b', 'Synthetic spreader', { location: 'storage' }), tool('c', 'Synthetic pump', { current_hours: 95, next_service_hours: 100 }),
-      tool('d', 'Synthetic meter', { status: 'maintenance' }), tool('e', 'Synthetic probe', { status: 'lost', location: 'storage' }), tool('f', 'Synthetic old pump', { status: 'retired', current_hours: 95, next_service_hours: 100 }),
-      tool('g', 'Synthetic hose', { location: 'storage', assigned_vehicle_id: 'v1' }), tool('h', 'Synthetic late pump', { current_hours: 120, next_service_hours: 100 }),
+      tool('a', 'Synthetic reel'), tool('b', 'Synthetic spreader', { location: 'storage' }), tool('c', 'Synthetic pump', { current_hours: 95, next_service_hours: 100 }),
+      tool('d', 'Synthetic mister', { status: 'maintenance' }), tool('e', 'Synthetic probe', { status: 'lost', location: 'storage' }), tool('f', 'Synthetic old pump', { status: 'retired', current_hours: 95, next_service_hours: 100 }),
+      tool('h', 'Synthetic late pump', { current_hours: 1120, next_service_hours: 100 }), { ...TRUCK, current_miles: 61234 },
     ];
     mountAssets();
     await screen.findByText('Synthetic reel');
-    const groups = screen.getAllByRole('heading', { level: 3 }).map((title) => [title.textContent, within(title.nextSibling).getAllByRole('button').map((row) => row.querySelector('.text-ink-primary').textContent + (row.querySelector('.text-alert-fg') ? `: ${row.querySelector('.text-alert-fg').textContent}` : ''))]);
-    expect(groups).toEqual([
-      ['Needs attention', ['Synthetic pump: Service due in 5 hours', 'Synthetic meter: In repair', 'Synthetic probe: Lost', 'Synthetic late pump: Service overdue']],
-      ['On the van', ['Synthetic reel', 'Synthetic hose']], ['In storage', ['Synthetic spreader']], ['Retired or sold', ['Synthetic old pump']],
-    ]);
+    const attention = ['Synthetic pump95 hoursService due in 5 hours', 'Synthetic misterIn repair', 'Synthetic probeLost', 'Synthetic late pump1,120 hoursService overdue'];
+    expect(listed()).toEqual([...attention, `${TRUCK.name}61,234 miles`, 'Synthetic reel', 'Synthetic spreader']);
+    show('Attention 4');
+    expect(listed()).toEqual(attention);
+    show('Trucks');
+    expect(listed()).toEqual([`${TRUCK.name}61,234 miles`]);
+    show('Storage');
+    expect(listed()).toEqual(['Synthetic probeLost', 'Synthetic spreader']);
+    // Nothing is kept in the field, so there is no Field tab.
+    expect(screen.queryByRole('button', { name: 'Field' })).not.toBeInTheDocument();
+  });
+
+  it('keeps retired rows off the list until a search asks for them', async () => {
+    rows = [tool('a', 'Synthetic reel'), { ...TRUCK, name: 'Synthetic undecided truck', status: 'retired' }];
+    mountAssets();
+    await screen.findByText('Synthetic reel');
+    expect(listed()).toEqual(['Synthetic reel']);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search equipment' }), { target: { value: 'undecided' } });
+    expect(listed()).toEqual(['Synthetic undecided truckRetired']);
+  });
+
+  it('shows the make and model in the details, unless the name already says them', async () => {
+    rows = [tool('a', 'Sample Transit 250', { make: 'Sample', model: 'Transit 250' }), tool('b', 'Tank #1', { make: 'Sample', model: '42349' })];
+    mountAssets();
+    fireEvent.click(await screen.findByText('Sample Transit 250'));
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Tank #1'));
+    expect(screen.getByText('Model')).toBeInTheDocument();
+    expect(screen.getByText('Sample 42349')).toBeInTheDocument();
+  });
+
+  it("shows an item's picture, and its maker's letter when it has none", async () => {
+    rows = [tool('a', 'Synthetic reel', { photoUrl: 'https://signed.example/a' }), tool('b', 'Tank #1', { make: 'Sample' })];
+    mountAssets();
+    const row = (await screen.findByText('Synthetic reel')).closest('button');
+    expect(row.querySelector('img')).toHaveAttribute('src', 'https://signed.example/a');
+    expect(screen.getByText('Tank #1').closest('button')).toHaveTextContent(/^S/);
+  });
+
+  it('edits a truck in its place on the list, saves its miles, and keeps the form through a search', async () => {
+    rows = [{ ...TRUCK, current_miles: 61234 }, METER];
+    mountAssets();
+    await screen.findByText(TRUCK.name);
+    const form = await openEdit(TRUCK.name);
+    fireEvent.change(form.getByLabelText('Miles'), { target: { value: '62000' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search equipment' }), { target: { value: 'meter' } });
+    expect(form.getByLabelText('Miles')).toHaveValue(62000);
+    fireEvent.click(form.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(listReads).toBe(2));
+    const put = fetch.mock.calls.find(([, options]) => options?.method === 'PUT');
+    expect(JSON.parse(put[1].body).current_miles).toBe(62000);
   });
 });

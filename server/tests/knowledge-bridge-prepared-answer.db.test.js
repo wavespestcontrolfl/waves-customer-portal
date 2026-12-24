@@ -1,6 +1,6 @@
 // Report speed plan step 4 (owner 2026-11-19): the lawn recommendation answer made before the Complete tap.
 // Behavior: the completion's grounded run (generateAssessmentRecommendations on a linked assessment) makes no
-// model call when prepareAssessmentRecommendations already asked the same prompt (the same scores, products and
+// model call when prepareAssessmentRecommendations already asked the same prompt (the same observations, products and
 // reference pages), and it makes its own call in every other case.
 // Regression this guards: a prepared answer used for a visit whose saved rows differ from the planned ones, used
 // after a reference page it read was withdrawn, or shown before the visit's rows are saved; and a prepared answer
@@ -90,7 +90,7 @@ const deferred = () => { let resolve; const promise = new Promise((r) => { resol
   // The answers one assessment holds, oldest first.
   const held = (id) => [...KnowledgeBridge._test.preparedAnswers.get(id).values()];
 
-  test('the same scores and products: the grounded run makes no call and stores the prepared answer as grounded', async () => {
+  test('the same observations and products: the grounded run makes no call and stores the prepared answer as grounded', async () => {
     const assessment = await seedAssessment();
     // The prepared answer defers a fungicide: the grounded run must drop that line against the SAVED fungicide row.
     dispatch.mockResolvedValueOnce({ ok: true, json: answer('Prepared summary.', {
@@ -133,11 +133,11 @@ const deferred = () => { let resolve; const promise = new Promise((r) => { resol
     expect(KnowledgeBridge._test.preparedAnswers.has(assessment.id)).toBe(false);
   });
 
-  test('a score changed after the early call: the grounded run makes its own call', async () => {
+  test('an observation changed after the early call: the grounded run makes its own call', async () => {
     const assessment = await seedAssessment();
     answersWith('Prepared summary.', 'Completion summary.');
     await KnowledgeBridge.prepareAssessmentRecommendations(assessment.id, [FERTILIZER]);
-    await db.knex('lawn_assessments').where({ id: assessment.id }).update({ stress_damage: 40 });
+    await db.knex('lawn_assessments').where({ id: assessment.id }).update({ observations: 'Dry spots near the drive.' });
     await saveVisitRows(assessment.id, [FERTILIZER]);
 
     await KnowledgeBridge.generateAssessmentRecommendations(assessment.id);
@@ -328,11 +328,13 @@ const deferred = () => { let resolve; const promise = new Promise((r) => { resol
     expect(prompt([FERTILIZER, FUNGICIDE]).promptKey).toBe(saved.promptKey);
     expect(prompt([FERTILIZER, FUNGICIDE], { context: pages([PAGE_B, PAGE_A]) }).promptKey).toBe(saved.promptKey);
 
+    // A score is not part of the prompt (owner 2026-12-22: lawns are not scored).
+    expect(prompt([FUNGICIDE, FERTILIZER], { row: { ...assessment, weed_suppression: 81, stress_damage: null } }).promptKey).toBe(saved.promptKey);
+
     const others = [
       prompt([FERTILIZER]),
       prompt([]),
       prompt([FUNGICIDE, { ...FERTILIZER, product_category: null }]),
-      prompt([FUNGICIDE, FERTILIZER], { row: { ...assessment, weed_suppression: 81 } }),
       prompt([FUNGICIDE, FERTILIZER], { row: { ...assessment, observations: 'Dry spots near the drive.' } }),
       prompt([FUNGICIDE, FERTILIZER], { context: pages([PAGE_A]) }),
       prompt([FUNGICIDE, FERTILIZER], { context: pages([PAGE_A, { ...PAGE_B, content: 'Feed in November.' }]) }),

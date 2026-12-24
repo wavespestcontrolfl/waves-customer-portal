@@ -46,7 +46,7 @@ test('a refused load says the report fields did not load, and Try again brings t
   expect(screen.getByText('Fields: none')).toBeInTheDocument();
 
   answer = () => reply({ types });
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Fields: wdo_inspection')).toBeInTheDocument();
   expect(screen.queryByText(NOTICE)).toBeNull();
 });
@@ -93,5 +93,5 @@ test("over Today's report overlay the notice stands on its own card with a full-
   render(<Screen card />);
   const notice = await screen.findByRole('alert');
   expect(notice.closest('.ui-card')).not.toBeNull();
-  expect(screen.getByRole('button', { name: 'Try again' })).toHaveClass('ui-control-touch');
+  expect(screen.getByRole('button', { name: 'Retry' })).toHaveClass('ui-control-touch');
 });

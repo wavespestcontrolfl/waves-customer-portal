@@ -110,7 +110,7 @@ function TriggerList({ triggers, unlinked }) {
       {found.length ? null : (
         <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
           No automation matches this search.
-          <Button variant="ghost" size="sm" onClick={() => setSearch("")}>Clear search</Button>
+          <Button variant="ghost" size="sm" onClick={() => setSearch("")}>Clear</Button>
         </div>
       )}
       {found.map((event) => <Trigger key={event.event_key} event={event} />)}

@@ -3,6 +3,8 @@ const psl = require('psl');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { PUBLIC_PORTAL_DOMAINS } = require('../bid-desk/detector');
+const { whereCustomerAddress } = require('./email-customer-link');
+const { STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
 const { WAVES_OWNED_EMAIL_DOMAINS } = require('../../utils/internal-email-recipients');
 
 const SHARED_EMAIL_DOMAINS = new Set([
@@ -278,8 +280,8 @@ async function isProtectedFromAutoBlock(email, fromAddress, domain, { failClosed
   })) return true;
   // Don't block known good domains
   if (await db('vendor_email_domains').where('domain', domain).first()) return true;
-  // Don't block customer emails (stored casing may differ)
-  if (await db('customers').whereRaw('LOWER(email) = ?', [fromAddress]).first()) return true;
+  // Don't block anyone on a customer's file, second contacts included
+  if (await whereCustomerAddress(db('customers'), fromAddress).first()) return true;
   // Don't block live leads either — a prospect whose first email tripped
   // the classifier must stay reachable while the lead is OPEN. Closed leads
   // (lost/disqualified/duplicate/unresponsive) get no exemption.
@@ -289,6 +291,18 @@ async function isProtectedFromAutoBlock(email, fromAddress, domain, { failClosed
     .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
     .first();
   return !!isLead;
+}
+
+// One wrong verdict must not cost a real person all their later mail (owner 2026-12-23): a sender is blocked on
+// their second trashed spam email, or at once when a person marked it as spam. A forged email counts for nothing,
+// because the block would land on the person it pretends to be.
+async function hasEarnedBlock(email, fromAddress, domain) {
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  if (!hasAlignedAuth(email.authentication_results, domain)) return false;
+  const trashed = await db('emails').whereRaw('LOWER(from_address) = ?', [fromAddress])
+    .whereIn('auto_action', ['spam_trashed_blocking', 'spam_trashed_block_pending', 'spam_trashed_after_quarantine'])
+    .select('id', 'authentication_results', db.raw("extracted_data->>'staff_label' AS staff_label"));
+  return trashed.some((row) => (row.id === email.id ? row.staff_label === 'true' : hasAlignedAuth(row.authentication_results, domain)));
 }
 
 async function blockSpamSender(email) {
@@ -308,6 +322,8 @@ async function blockSpamSender(email) {
     await db('blocked_email_senders').where({ id: existing.id }).increment('blocked_count', 1);
     return;
   }
+
+  if (!(await hasEarnedBlock(email, fromAddress, domain))) return;
 
   // Auto-spam decisions block the exact sender. Domain-wide blocks stay manual
   // because one bad shared-domain sender should not trash unrelated customers.
@@ -587,7 +603,7 @@ async function manualBlockSender({ email_address, domain, reason } = {}) {
 // remove the Gmail filter when one is on file, THEN delete the blocklist row.
 // A filter that cannot be removed keeps the row (the sender is still
 // trash-routed, never report an unblock that did not happen).
-async function removeBlockRecord(conn, blocked, id) {
+async function removeBlockRecord(conn, blocked, id, { untrashGmailId = null } = {}) {
   if (blocked.gmail_filter_id) {
     try {
       const gmailClient = require('./gmail-client');
@@ -616,6 +632,16 @@ async function removeBlockRecord(conn, blocked, id) {
     }
   }
 
+  // The spam agent's own block was a mistake, so its mail comes back. The row goes last: a failure keeps it as the
+  // retry. A block a person set keeps what it trashed.
+  if (blocked.reason === 'spam_auto') {
+    const error = await recoverBlockedMail(blocked, untrashGmailId).catch((err) => {
+      logger.warn(`[spam-blocker] recovery failed — block record retained for retry: ${err.message}`);
+      return 'Its mail could not be brought back from Trash. Retry the unblock';
+    });
+    if (error) return { error };
+  }
+
   await conn('blocked_email_senders').where({ id }).del();
   return { success: true, unblocked: blocked.domain || blocked.email_address };
 }
@@ -640,16 +666,61 @@ async function unblockSender(id, { verifyLocked } = {}) {
   });
 }
 
+// It was never read, only stamped as spam: the next sync sorts it like any new email. One too old to sort is left for a
+// person, and the alert comes first so a failed one is raised by the retry.
+async function settleRecoveredMail(gmailId, blockId) {
+  const restored = { gmail_id: gmailId, auto_action: 'blocked_sender_trashed', classification: 'spam' };
+  const stale = isStaleInboundEmail(await db('emails').where(restored).first('received_at'));
+  if (stale) {
+    const alert = await require('../admin-alert-compose').raiseAdminAlert('system', {
+      area: 'Comms', action: 'read the emails back from Trash', why: 'A sender was unblocked, and emails over 14 days old are not sorted into leads or alerts.',
+      severity: 'needs-you', link: '/admin/communications#tab=email',
+      subject: { type: 'check', id: 'email-restored-old' }, doneWhen: 'office_checked', who: 'person',
+    }, { bell: true, dedupeKey: `email-restored-old:${blockId}`, metadata: { source: 'email-restored-old' } });
+    if (!alert) throw new Error('the alert for older restored mail was not written');
+  }
+  await db('emails').where(restored).update({
+    classification: null, auto_action: stale ? STALE_EMAIL_SKIPPED : require('./email-classifier').CLASSIFY_CAP_DEFERRED,
+    is_archived: false, updated_at: new Date(),
+  });
+}
+
 /**
- * Remove a stale spam_auto block (Gmail filter + row) for a sender who has
- * since become an identity we protect, recovering any mail the filter
- * already buried. Ordered stages — the row is deleted LAST, only after both
- * the filter removal and the Trash recovery succeed, so any failure keeps
- * the row as the retry token: the sender's next message (via isBlocked) or
- * the daily reconcile re-runs the FULL recovery. Recovery searches Trash
- * for everything from this sender (not just the triggering message) —
- * earlier mail the filter buried before sync ever saw it comes back too.
+ * Bring back the mail an automatic block sent to Trash, from two precise sources: the rows this sync trashed, and
+ * (when a Gmail filter existed, which buries mail sync never saw) a Trash search inside the block's lifetime. A wider
+ * search would bring back mail the operator deleted. Gmail empties Trash after 30 days: a 404 means nothing is left
+ * to recover, and any other failure throws, so the caller keeps the block as its retry. Returns an error string when
+ * more is left than one pass takes.
  */
+async function recoverBlockedMail(blocked, untrashGmailId) {
+  const gmailClient = require('./gmail-client');
+  const from = normalizeAddress(blocked.email_address || blocked.domain);
+  const trashedRows = await db('emails')
+    .whereRaw(blocked.email_address ? 'LOWER(from_address) = ?' : "split_part(LOWER(from_address), '@', 2) = ?", [from])
+    .where('auto_action', 'blocked_sender_trashed')
+    .where('received_at', '>=', new Date(Date.now() - 30 * 86400e3))
+    .select('gmail_id');
+  const ids = new Set([untrashGmailId, ...trashedRows.map((row) => row.gmail_id)].filter(Boolean));
+  let truncated = false;
+  if (blocked.gmail_filter_id) {
+    const since = blocked.created_at ? `after:${Math.floor(new Date(blocked.created_at).getTime() / 1000) - 1}` : 'newer_than:30d';
+    const searched = await gmailClient.listAllMessages(`in:trash from:${from} ${since}`, 100, { includeSpamTrash: true });
+    for (const message of searched.messages || []) ids.add(message.id);
+    truncated = !!searched.truncated;
+  }
+  for (const id of ids) {
+    const labels = await gmailClient.getMessageLabels(id).catch((err) => {
+      if (err.code === 404 || err.response?.status === 404) return [];
+      throw err;
+    });
+    if (labels.includes('TRASH')) await gmailClient.modifyLabels(id, ['INBOX'], ['TRASH']);
+    // Already in the inbox: an earlier try moved it but did not reach its row.
+    if (labels.includes('TRASH') || labels.includes('INBOX')) await settleRecoveredMail(id, blocked.id);
+  }
+  return truncated ? 'Some of its mail is back in the inbox, with more to come. Unblock again to bring back the rest' : null;
+}
+
+/** Remove a stale spam_auto block for a sender who has since become an identity we protect. */
 async function removeStaleAutoBlock(normalizedAddress, { untrashGmailId = null } = {}) {
   try {
     const row = await db('blocked_email_senders')
@@ -657,90 +728,9 @@ async function removeStaleAutoBlock(normalizedAddress, { untrashGmailId = null }
       .where({ reason: 'spam_auto' })
       .first();
     if (!row) return { success: true };
-    const gmailClient = require('./gmail-client');
-    // 1. Delete the Gmail filter — stops future burials. 404 = already gone
-    //    (a prior attempt got this far), which makes retries idempotent.
-    if (row.gmail_filter_id) {
-      const auth = await gmailClient.getAuthClient();
-      if (!auth) {
-        logger.warn(`[spam-blocker] stale auto-block removal deferred — Gmail not connected (${redactEmail(normalizedAddress)})`);
-        return { success: false };
-      }
-      try {
-        const gmail = google.gmail({ version: 'v1', auth });
-        await gmail.users.settings.filters.delete({ userId: 'me', id: row.gmail_filter_id });
-        logger.info(`[spam-blocker] stale-block Gmail filter removed: ${row.gmail_filter_id}`);
-      } catch (err) {
-        const gone = err.code === 404 || err.response?.status === 404;
-        if (!gone) {
-          logger.warn(`[spam-blocker] stale-filter removal failed — block row retained for retry: ${err.message}`);
-          return { success: false };
-        }
-      }
-    }
-    // 2. Recover what the BLOCK buried — nothing else. Two precise sources:
-    //    (a) rows this sync itself trashed ('blocked_sender_trashed') —
-    //        these exist filter or no filter, since a DB-level block
-    //        trashes each arriving message;
-    //    (b) when a Gmail FILTER existed, a Trash search scoped to the
-    //        block's lifetime (after: created_at) — filter burials during
-    //        a sync outage leave no DB row. An unscoped from: search would
-    //        resurrect operator-deleted mail predating the block, and a
-    //        filterless block can't have buried anything sync didn't record.
-    //    A failure here keeps the row even though the filter is gone
-    //    (step 1 tolerates the resulting 404).
-    const ids = new Set();
-    if (untrashGmailId) ids.add(untrashGmailId);
-    const syncTrashed = await db('emails')
-      .whereRaw('LOWER(from_address) = ?', [normalizedAddress])
-      .where('auto_action', 'blocked_sender_trashed')
-      .select('gmail_id');
-    for (const r of syncTrashed || []) if (r.gmail_id) ids.add(r.gmail_id);
-    let truncated = false;
-    if (row.gmail_filter_id) {
-      const afterEpoch = row.created_at
-        ? Math.floor(new Date(row.created_at).getTime() / 1000) - 1
-        : null;
-      const query = afterEpoch !== null
-        ? `in:trash from:${normalizedAddress} after:${afterEpoch}`
-        : `in:trash from:${normalizedAddress} newer_than:30d`;
-      const searched = await gmailClient.listAllMessages(query, 100, { includeSpamTrash: true });
-      for (const m of searched.messages || []) ids.add(m.id);
-      truncated = !!searched.truncated;
-    }
-    let recovered = 0;
-    for (const id of ids) {
-      let labels;
-      try {
-        labels = await gmailClient.getMessageLabels(id);
-      } catch (err) {
-        // Gmail purges Trash after 30 days: a 404 here means the buried
-        // message is permanently gone — "nothing left to recover", not a
-        // retryable failure. Without this, one purged burial makes the
-        // unwind fail forever (the daily reconcile looped on exactly this
-        // for a week). Same 404 tolerance as the filter delete above; any
-        // other error still aborts and keeps the row as the retry token.
-        const gone = err.code === 404 || err.response?.status === 404;
-        if (gone) continue;
-        throw err;
-      }
-      if (labels.includes('TRASH')) {
-        await gmailClient.modifyLabels(id, ['INBOX'], ['TRASH']);
-        recovered += 1;
-      }
-    }
-    if (recovered) logger.info(`[spam-blocker] recovered ${recovered} message(s) buried by the stale block`);
-    // A truncated search means more buried mail remains — keep the row so
-    // the next pass drains the rest (already-recovered messages no longer
-    // match in:trash, so successive passes page through naturally).
-    if (truncated) {
-      logger.warn('[spam-blocker] stale-block recovery truncated at 100 messages — row retained; next pass continues');
-      return { success: false };
-    }
-    // 3. Fully unwound — only now does the retry token go away.
-    await db('blocked_email_senders').where({ id: row.id }).del();
-    logger.info(`[spam-blocker] removed stale auto-block for now-protected sender ${redactEmail(normalizedAddress)}`);
-    return { success: true };
+    const result = await removeBlockRecord(db, row, row.id, { untrashGmailId });
+    if (result.success) logger.info(`[spam-blocker] removed stale auto-block for now-protected sender ${redactEmail(normalizedAddress)}`);
+    return { success: result.success === true };
   } catch (e) {
     logger.warn(`[spam-blocker] stale auto-block removal failed for ${redactEmail(normalizedAddress)} — row retained for retry: ${e.message}`);
     return { success: false };
@@ -764,7 +754,7 @@ async function reconcileStaleAutoBlocks() {
     try {
       const domain = domainFromAddress(normalized);
       const identity = (domain && (isOperationalDomain(domain) || isGovernmentDomain(domain)))
-        || !!(await db('customers').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at').first())
+        || !!(await whereCustomerAddress(db('customers'), normalized).whereNull('deleted_at').first())
         || !!(await db('leads')
           .whereRaw('LOWER(email) = ?', [normalized])
           .whereNull('deleted_at')
@@ -829,7 +819,7 @@ async function isProtectedIdentity(normalized, domain, governmentSender) {
   if (isOperationalDomain(domain) || governmentSender) return true;
   // Live customers only — a soft-deleted customer is no longer a protected
   // identity (mirrors isKnownSender), so their block stays enforced.
-  if (await db('customers').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at').first()) return true;
+  if (await whereCustomerAddress(db('customers'), normalized).whereNull('deleted_at').first()) return true;
   const openLead = await db('leads')
     .whereRaw('LOWER(email) = ?', [normalized])
     .whereNull('deleted_at')

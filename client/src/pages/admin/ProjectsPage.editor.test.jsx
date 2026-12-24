@@ -68,7 +68,7 @@ describe("history", () => {
     expect(screen.getByText("Could not load the history.")).toBeInTheDocument();
     expect(screen.queryByText("No activity recorded yet.")).toBeNull();
     delete answers["GET /activity"];
-    fireEvent.click(button("Try again"));
+    fireEvent.click(button("Retry"));
     expect(await screen.findByText("No activity recorded yet.")).toBeInTheDocument();
   });
 

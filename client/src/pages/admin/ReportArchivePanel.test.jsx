@@ -46,9 +46,9 @@ it("adds the next page under the first and retries a failed load", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load reports.");
   adminFetch.mockResolvedValueOnce(page([report(1)], true)).mockResolvedValueOnce(page([report(1), report(2, "Morgan Avery")]));
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load" }));
   expect(await screen.findByRole("link", { name: /Morgan Avery/ })).toBeVisible();
   expect(screen.getAllByRole("link")).toHaveLength(2);
   expect(requested().at(-1)).toBe("/admin/report-archive?search=&offset=1");
-  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
 });

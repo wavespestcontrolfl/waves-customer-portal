@@ -926,7 +926,7 @@ function GeoGridTab() {
           disabled={!heat?.pins?.length}
           title="Export this heat map to CSV"
         >
-          Export CSV
+          Export
         </Button>
         {cfg.gated && (
           <span className="text-zinc-700 text-ui-body">
@@ -1729,7 +1729,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSe
           onClick={onRetry}
           className="[margin-top:12px]"
         >
-          Retry loading observations
+          Retry
         </Button>
       )}
     </UiCard>
@@ -3054,7 +3054,7 @@ function LinkBuildingBoard({ canRun }) {
                             className="[margin-right:6px]"
                           >
                             {p.outreach_status === "drafted"
-                              ? "Edit draft"
+                              ? "Edit"
                               : "Draft"}
                           </Button>
                         )}
@@ -3571,7 +3571,7 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
           loading={busy}
           disabled={!to || !subject || !body}
         >
-          {busy ? "Saving…" : "Save draft"}
+          {busy ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>
     </Dialog>
@@ -8404,7 +8404,7 @@ function ActionsTab({ domain }) {
                                     })
                                   }
                                 >
-                                  Mark done
+                                  Done
                                 </Button>
                               )}
                             </TD>

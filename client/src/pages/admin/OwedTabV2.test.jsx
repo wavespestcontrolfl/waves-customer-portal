@@ -155,13 +155,13 @@ describe("OwedTabV2", () => {
     expect(screen.queryByText("Closed by itself")).not.toBeInTheDocument();
     const searches = () => calls.map((c) => new URL(c.url, "http://x").searchParams).filter((q) => q.get("q"));
     expect(searches().map((q) => [q.get("q"), q.get("party")])).toEqual([["pat o'neil", "waves"]]);
-    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
     await waitFor(() => expect(searches().some((q) => q.get("offset") === "200" && q.get("q") === "pat o'neil")).toBe(true));
 
     fireEvent.change(box, { target: { value: "nobody" } });
     await waitFor(() => expect(screen.getByText("No open promise matches this search.")).toBeInTheDocument());
     expect(screen.queryByText("Nothing owed.")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(box).toHaveValue("");
     await waitFor(() => expect(screen.getByText(/4 open/)).toBeInTheDocument());
     expect(screen.queryByText(/Call the caller back/)).not.toBeInTheDocument();
@@ -174,7 +174,7 @@ describe("OwedTabV2", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search promises" }), { target: { value: "caller" } });
     const row = (await screen.findByText(/Call the caller back/)).closest("li");
     const before = cards.refreshKey;
-    fireEvent.click(within(row).getByRole("button", { name: "Mark done" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(cards.refreshKey).not.toBe(before));
     expect(calls.filter((c) => c.method === "PATCH").map((c) => c.body.action)).toEqual(["fulfill"]);
   });
@@ -188,18 +188,18 @@ describe("OwedTabV2", () => {
     });
     render(<OwedTabV2 />);
     await waitFor(() => expect(screen.getByText(/2\+ open/)).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     await waitFor(() => expect(screen.getByText("Send the WDO paperwork")).toBeInTheDocument());
     expect(calls.find((c) => c.url.includes("offset=200")).url).toContain("limit=200");
     expect(screen.getByText("Send the caller an estimate")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
     expect(screen.getByText(/3 open/)).toBeInTheDocument();
   });
 
   it("marks a promise done through the PATCH endpoint and reloads", async () => {
     render(<OwedTabV2 />);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Mark done" })[0]).toBeInTheDocument());
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Done" })[0]).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     const patch = calls.find((c) => c.method === "PATCH");
     expect(patch.url).toContain("/admin/call-recordings/commitments/c1");
@@ -237,7 +237,7 @@ describe("OwedTabV2", () => {
     fireEvent.click(screen.getByRole("button", { name: "Customer" }));
     await waitFor(() => expect(resolvePendingRead).toBeTypeOf("function"));
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic action failure");
 
     await act(async () => {
@@ -279,23 +279,23 @@ describe("OwedTabV2", () => {
 
     render(<OwedTabV2 />);
     await screen.findByText("Send the caller an estimate");
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     expect(await screen.findByText("Synthetic action failure")).toBeInTheDocument();
 
     failRead = true;
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(await screen.findByText("Synthetic read failure")).toBeInTheDocument();
     expect(screen.getByText("Synthetic action failure")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
     failRead = false;
     await act(async () => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(screen.queryByText("Synthetic read failure")).toBeNull());
     expect(screen.getByText("Synthetic action failure")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     failPatch = false;
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     await waitFor(() => expect(screen.queryByText("Synthetic action failure")).toBeNull());
   });
 
@@ -314,14 +314,14 @@ describe("OwedTabV2", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, statusText: "Server Error", clone: () => ({ json: async () => ({ error: "boom" }) }) })));
     render(<OwedTabV2 />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("boom"));
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("hides Mark done / Dismiss when the gate is off, keeps Open call", async () => {
+  it("hides Done / Dismiss when the gate is off, keeps Open call", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ commitments: rows(), overdue_implicit_days: 3, enabled: false }) })));
     render(<OwedTabV2 />);
     await waitFor(() => expect(screen.getByText("Send the caller an estimate")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open call" })).toHaveLength(2);
     expect(screen.getByText("Promise tracking is off. Rows already on record stay here.")).toBeInTheDocument();
   });
@@ -443,13 +443,13 @@ describe("OwedTabV2", () => {
     render(<OwedTabV2 />);
     await screen.findByText("Closed automatically (last 7 days)");
     expect(screen.getAllByRole("button", { name: "Reopen" })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Reopen" })).toHaveLength(2));
     const next = calls.filter((c) => isAutoClosed(c.url)).at(-1).url;
     expect(next).toContain(`before_at=${encodeURIComponent(cursor.before_at)}`);
     expect(next).toContain(`before_id=${cursor.before_id}`);
     // The last page: no more to load.
-    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
   });
 
   it("shows no Closed-automatically section when nothing closed, or while looking at the customer's promises", async () => {
@@ -503,7 +503,7 @@ it("keeps expanded owed pages when refreshing automatically", async () => {
   });
   render(<OwedTabV2 />);
   await screen.findByText(first.description);
-  fireEvent.click(screen.getByRole("button", { name: /Load more/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Load$/ }));
   await screen.findByText(second.description);
   await act(async () => window.dispatchEvent(new Event("focus")));
   await waitFor(() => expect(requested.filter((url) => url.includes("offset=200"))).toHaveLength(3));
@@ -540,7 +540,7 @@ it("restarts an expanded refresh when page-boundary drift skips a row", async ()
 
   render(<OwedTabV2 />);
   await screen.findByText(first.description);
-  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load" }));
   await screen.findByText(second.description);
 
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -573,7 +573,7 @@ it("keeps the rendered expanded queue when three walks never stabilize", async (
 
   render(<OwedTabV2 />);
   await screen.findByText(first.description);
-  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load" }));
   await screen.findByText(second.description);
 
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -584,7 +584,7 @@ it("keeps the rendered expanded queue when three walks never stabilize", async (
   expect(screen.getByText(first.description)).toBeInTheDocument();
   expect(screen.getByText(second.description)).toBeInTheDocument();
   unstable = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(requestNumber).toBe(12));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText(first.description)).toBeInTheDocument();

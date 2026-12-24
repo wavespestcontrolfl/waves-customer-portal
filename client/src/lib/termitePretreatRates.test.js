@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computePretreatChemistry, lookupPretreatProduct } from "./termitePretreatRates";
+import { computePretreatChemistry, NEEDS_DEPTH_NOTE, lookupPretreatProduct } from "./termitePretreatRates";
 
 describe("lookupPretreatProduct", () => {
   it("matches case-insensitively with extra whitespace", () => {
@@ -18,7 +18,7 @@ describe("lookupPretreatProduct", () => {
       concentrationPct: "0.060",
       concentrateOzPerGal: 1.0,
     });
-    expect(computePretreatChemistry({ productName: "lesco crosscheck plus", squareFootage: "1,800", linearFeet: "220", trenchDepthFt: "0.5" }))
+    expect(computePretreatChemistry({ productName: "lesco crosscheck plus", squareFootage: "1,800", linearFeet: "220", foundationType: "Slab-on-grade", trenchDepthFt: "0.5" }))
       .toMatchObject({
         status: "ok",
         concentrationPct: "0.060",
@@ -42,6 +42,12 @@ describe("lookupPretreatProduct", () => {
       concentrateOz: 192,
       concentrateNote: "~192 fl oz concentrate at 0.8 fl oz/gal",
     });
+  });
+
+  it("works out Navigator SC exactly as Taurus SC (the same fipronil and label volumes)", () => {
+    const work = (productName) => computePretreatChemistry({ productName, squareFootage: "2400" });
+    expect(lookupPretreatProduct("Navigator SC")).toMatchObject({ label: "Navigator SC", concentrationPct: "0.060", concentrateOzPerGal: 0.8 });
+    expect(work("Navigator SC")).toEqual(work("Taurus SC"));
   });
 
   it("does not match unrelated products or prefixes without a word break", () => {
@@ -87,12 +93,12 @@ describe("computePretreatChemistry", () => {
     const result = computePretreatChemistry({
       productName: "Talstar P",
       linearFeet: "150",
+      foundationType: "Slab-on-grade",
       trenchDepthFt: "1.5",
     });
     expect(result.status).toBe("ok");
     expect(result.concentrationPct).toBe("0.060");
     expect(result.gallons).toBe(90); // 150/10 * 4 * 1.5
-    expect(result.assumedDepth).toBe(false);
   });
 
   it("converts inch trench-depth notation to feet instead of reading it as feet", () => {
@@ -100,20 +106,22 @@ describe("computePretreatChemistry", () => {
       const result = computePretreatChemistry({
         productName: "Termidor SC",
         linearFeet: "100",
+        foundationType: "Slab-on-grade",
         trenchDepthFt: notation,
       });
       expect(result.verticalGallons).toBe(20); // 100/10 * 4 * 0.5, NOT 6 ft
-      expect(result.assumedDepth).toBe(false);
     }
     const feet = computePretreatChemistry({
       productName: "Termidor SC",
       linearFeet: "100",
+      foundationType: "Slab-on-grade",
       trenchDepthFt: "1.5 ft",
     });
     expect(feet.verticalGallons).toBe(60); // explicit ft stays feet
     const leadingDot = computePretreatChemistry({
       productName: "Termidor SC",
       linearFeet: "100",
+      foundationType: "Slab-on-grade",
       trenchDepthFt: ".5",
     });
     expect(leadingDot.verticalGallons).toBe(20); // half a foot, NOT 5 ft
@@ -127,6 +135,7 @@ describe("computePretreatChemistry", () => {
         productName: "LESCO Crosscheck Plus",
         squareFootage: "1,800",
         linearFeet: "220",
+        foundationType: "Slab-on-grade",
         trenchDepthFt: "0.5",
         concentrationPct: typed,
       });
@@ -154,6 +163,7 @@ describe("computePretreatChemistry", () => {
       expect(computePretreatChemistry({
         productName: "LESCO Crosscheck Plus",
         linearFeet: "200",
+        foundationType: "Slab-on-grade",
         trenchDepthFt: "1",
         concentrationPct: typed,
       })).toMatchObject({ volumeAdjusted: false, verticalGallons: 80, gallons: 80 });
@@ -162,6 +172,7 @@ describe("computePretreatChemistry", () => {
       expect(computePretreatChemistry({
         productName,
         linearFeet: "200",
+        foundationType: "Slab-on-grade",
         trenchDepthFt: "1",
         concentrationPct: "0.12",
       })).toMatchObject({ volumeAdjusted: false, gallons: 80, concentrateOz: null, concentrateNote: null });
@@ -173,23 +184,15 @@ describe("computePretreatChemistry", () => {
     })).toMatchObject({ volumeAdjusted: false, gallons: 240, concentrateOz: null, concentrateNote: null });
   });
 
-  it("combines horizontal + vertical and assumes the 0.5 ft label-standard depth when blank", () => {
-    const result = computePretreatChemistry({
-      productName: "Premise 2",
-      squareFootage: "1,500 sq ft",
-      linearFeet: "220 LF",
-    });
-    expect(result.status).toBe("ok");
-    expect(result.concentrationPct).toBe("0.050");
-    expect(result.horizontalGallons).toBe(150);
-    // Same 0.5 ft default as the pricing engine's finished-gallons math —
-    // the certificate must not print different chemistry than the work order.
-    expect(result.verticalGallons).toBe(44); // 220/10 * 4 * 0.5
-    expect(result.gallons).toBe(194);
-    expect(result.concentrateOz).toBeNull();
-    expect(result.concentrateNote).toBeNull();
-    expect(result.assumedDepth).toBe(true);
-    expect(result.note).toMatch(/assuming the 0.5 ft label-standard depth/);
+  it("gives no gallons for a run of soil until its foundation and depth are confirmed", () => {
+    const run = { productName: "Premise 2", squareFootage: "1,500 sq ft", linearFeet: "220 LF" };
+    for (const missing of [{}, { trenchDepthFt: "1" }, { foundationType: "Slab-on-grade" }]) {
+      expect(computePretreatChemistry({ ...run, ...missing })).toMatchObject({
+        status: "ok", concentrationPct: "0.050", needsDepth: true, gallons: null, gallonsText: "", note: NEEDS_DEPTH_NOTE,
+      });
+    }
+    expect(computePretreatChemistry({ ...run, foundationType: "Slab-on-grade", trenchDepthFt: "1" }))
+      .toMatchObject({ needsDepth: false, horizontalGallons: 150, verticalGallons: 88, gallons: 238 });
   });
 
   it("returns concentration with null gallons when no dimensions are entered", () => {

@@ -14,7 +14,6 @@ let delayPlan;
 let mixAmount;
 let improvementsEnabled;
 let history;
-let lastVisit;
 let defaultsEnabled;
 let failPlan;
 let withdrawDefaults;
@@ -38,7 +37,6 @@ beforeEach(async () => {
   failActions = false;
   history = [{ confirmed_by_tech: true, service_date: '2026-07-10', overall_score: 81 }];
   improvementsEnabled = true;
-  lastVisit = undefined;
   defaultsEnabled = false;
   failPlan = false;
   withdrawDefaults = false;
@@ -61,7 +59,7 @@ beforeEach(async () => {
     }
     if (url.includes('property-areas')) data = propertyAreas || { enabled: false };
     if (url.includes('turf-profile')) data = { profile: { lawn_sqft: 5000 } };
-    if (url.includes('lawn-assessment/service')) data = { ...(lastVisit !== undefined ? { lastVisit } : {}), assessment: { id: 'assessment-current', confirmed_by_tech: true, turf_density: 82, weed_suppression: 85, color_health: 85, stress_damage: 80 } };
+    if (url.includes('lawn-assessment/service')) data = { assessment: { id: 'assessment-current', confirmed_by_tech: true, turf_density: 82, weed_suppression: 85, color_health: 85, stress_damage: 80 } };
     if (url.includes('lawn-assessment/history')) data = { history };
     if (url.includes('treatment-plans')) {
       const body = options.body ? JSON.parse(options.body) : {};
@@ -511,7 +509,7 @@ it('prefills the engine mix and submits findings and inspection actions once, wi
   const statement = 'Leaf spotting consistent with gray leaf spot was observed.';
   fireEvent.change(screen.getByLabelText('Finding', { exact: true }), { target: { value: statement } });
   fireEvent.change(screen.getByLabelText('Location', { exact: true }), { target: { value: 'Back yard' } });
-  fireEvent.click(screen.getByText('Add finding to report'));
+  fireEvent.click(screen.getByRole('button', { name: 'Add finding to report' }));
   fireEvent.change(screen.getByText('Add protocol action...').parentElement, { target: { value: 'lawn-field-3' } });
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -529,7 +527,7 @@ it('keeps the existing defaults when the server flag is disabled, even with a qu
   await refetchFlags();
   window.history.replaceState({}, '', '/?completionImprovements=1');
   mount();
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
   expect(screen.queryByRole('group', { name: 'Lawn findings' })).toBeNull();
 });
@@ -545,7 +543,7 @@ it('preserves an intentionally empty product list restored before the plan arriv
   await waitFor(() => expect(planResolvers.length).toBeGreaterThan(0));
   delayPlan = false;
   await act(async () => { planResolvers.forEach((resolve) => resolve()); });
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   await waitFor(() => expect(screen.queryByText('Loading treatment plan…')).toBeNull());
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
 });
@@ -563,7 +561,7 @@ it.each([false, true])('refreshes untouched plan defaults while preserving edits
 
 it.each(['Commercial', 'One-Time', null])('does not seed residential products for a %s lawn visit', async (waveguardTier) => {
   render(<CompletionPanel service={{ ...service, waveguardTier }} products={products} onClose={() => {}} onSubmit={submit} />);
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   await waitFor(() => expect(screen.queryByText('Loading treatment plan…')).toBeNull());
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
 });
@@ -578,7 +576,7 @@ it('prunes an out-of-line tip restored after the current lawn library has loaded
   mount();
   await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (box.placeholder) throw new Error('tips still loading'); return box; });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   expect(submit.mock.calls[0][1].techTips.ids).toEqual(['lawn_water_morning']);
@@ -710,36 +708,15 @@ it('a draft restored after its completion list failed keeps its protocol action'
 });
 
 
-it('shows the last visit\'s four scores and overall score for every user, without the per-user setting', async () => {
-  improvementsEnabled = false;
-  await refetchFlags();
-  lastVisit = { date: '2026-07-10', overall: 76, scores: { turf_density: 80, weed_suppression: 81, color_health: 82, stress_damage: 60 } };
-  mount();
-  const card = await screen.findByLabelText('Last visit scores');
-  expect(card.textContent).toContain('Jul 10, 2026');
-  expect(screen.getByTestId('lawn-last-visit-overall').textContent).toBe('76/100');
-  expect(screen.getByTestId('lawn-last-visit-turf_density').textContent).toBe('Density80/100');
-  expect(screen.getByTestId('lawn-last-visit-weed_suppression').textContent).toBe('Weed control81/100');
-  expect(screen.getByTestId('lawn-last-visit-color_health').textContent).toBe('Color82/100');
-  expect(screen.getByTestId('lawn-last-visit-stress_damage').textContent).toBe('Condition60/100');
-});
-
-it('says today sets the baseline when no earlier visit was confirmed', async () => {
-  lastVisit = null;
-  mount();
-  const card = await screen.findByLabelText('Last visit scores');
-  expect(card.textContent).toContain('Today sets the baseline');
-});
-
 const enableDefaults = () => { defaultsEnabled = true; catalog = [...products, secondProduct]; };
 const totals = () => screen.getAllByPlaceholderText('Total');
 
-it('uses the appointment plan and scoped progress without fetching static actions or customer-wide scores', async () => {
+it('uses the appointment plan, with no score, and fetches no static actions or customer-wide history', async () => {
   enableDefaults();
   mount();
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['15', '10']));
   expect(screen.getByLabelText('Area for this visit (sq ft)').value).toBe('5000');
-  expect(screen.getByLabelText('Lawn visit plan').textContent).toContain('+21 points from baseline');
+  expect(screen.getByLabelText('Lawn visit plan').textContent).not.toMatch(/\/100|points|score|baseline/i);
   expect(fetch.mock.calls.some(([url]) => /completion-actions|lawn-assessment\/history/.test(url))).toBe(false);
 });
 
@@ -873,7 +850,7 @@ it('an initial plan outage cannot fall back to customer-wide history or static l
   expect(fetch.mock.calls.some(([url]) => /completion-actions|lawn-assessment\/history/.test(url))).toBe(false);
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
   failPlan = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry plan' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['15', '10']));
 });
 
@@ -1360,9 +1337,9 @@ it('gallons replace a seeded pest-mix total', async () => {
   // lib/pest-default-mix — supersedes the generic 2026-08-29 placeholder).
   const surfactant = { id: 'mix-surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', default_unit: 'fl_oz/gal', default_rate: '0.5' };
   render(<CompletionPanel service={pest} products={[surfactant]} onClose={() => {}} onSubmit={submit} />);
-  // Seeded at the house total of 0.25, with a per-gallon rate.
+  // Seeded at the house total of 0.125, with a per-gallon rate.
   await waitFor(() => expect(totals()).toHaveLength(1));
-  expect(totals()[0].value).toBe('0.25');
+  expect(totals()[0].value).toBe('0.125');
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '10' } });
   await waitFor(() => expect(totals()[0].value).toBe('5'));
   // Derived from here on: a correction tracks rather than sticking at 5.
@@ -1416,6 +1393,8 @@ it('a withdrawn suggestion requires actual units and method instead of displayin
 
 it.each([false, true])('method changes clear suggested rates and preserve manually entered rates: manual=%s', async (manual) => {
   enableDefaults();
+  // Spot treatment set on the product in the catalog, so the list offers it beside the feed's broadcast.
+  catalog = catalog.map((p, i) => (i === 0 ? { ...p, application_method: 'spot_treatment' } : p));
   mount();
   await waitFor(() => expect(totals()).toHaveLength(2));
   const rate = screen.getAllByPlaceholderText('Rate')[0];
@@ -1784,7 +1763,7 @@ it('a draft restored during a plan outage withdraws the suggestions saved under 
   expect(totals().map((_, index) => methodOf(index).value)).toEqual(['', '']);
   expect(screen.queryAllByPlaceholderText('Sq ft')).toHaveLength(0);
   failPlan = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry plan' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['9', '10']));
   expect(totals().map((_, index) => methodOf(index).value)).toEqual(['broadcast_spray', 'broadcast_spray']);
 });
@@ -2036,7 +2015,7 @@ it('edits and removals on a governed draft restored under an initial plan outage
   fireEvent.click(screen.getAllByRole('button', { name: 'Remove product' })[0]);
   await waitFor(() => expect(totals()).toHaveLength(1));
   failPlan = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry plan' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.queryByText('Lawn plan unavailable.')).toBeNull());
   await waitFor(() => expect(screen.queryByText('Updating plan suggestions…')).toBeNull());
   expect(totals()).toHaveLength(1);

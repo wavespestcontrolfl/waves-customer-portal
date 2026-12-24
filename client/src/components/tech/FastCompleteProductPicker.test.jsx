@@ -31,7 +31,7 @@ describe('default (pest) grouping', () => {
     expect(within(within(picker).getByRole('group', { name: 'All pest products' })).getByRole('button', { name: /Roach Gel Bait/ })).toBeTruthy();
     expect(within(picker).queryByText('Celsius WG')).toBeNull();
     expect(within(picker).queryByRole('group', { name: 'Lawn products' })).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     const other = within(picker).getByRole('group', { name: 'Other products' });
     expect(within(other).getByRole('button', { name: /Celsius WG/ })).toBeTruthy();
     expect(within(other).getByRole('button', { name: /Turf Fertilizer/ })).toBeTruthy();
@@ -52,7 +52,7 @@ describe('lawn grouping', () => {
     expect(within(lawn).getByRole('button', { name: /Celsius WG/ })).toBeTruthy();
     expect(within(lawn).getByRole('button', { name: /Turf Fertilizer/ })).toBeTruthy();
     expect(within(picker).queryByText('Roach Gel Bait')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     expect(within(within(picker).getByRole('group', { name: 'Other products' })).getByRole('button', { name: /Roach Gel Bait/ })).toBeTruthy();
     expect(within(picker).queryByText('Yard Sign')).toBeNull();
   });
@@ -79,7 +79,7 @@ describe('lawn grouping', () => {
     expect(lawn).toMatch(/Celsius WG/);
     expect(lawn).not.toMatch(/Advion WDG Granular/);
     expect(lawn).not.toMatch(/Nutriroot/);
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     const other = names(within(picker).getByRole('group', { name: 'Other products' })).join('|');
     expect(other).toMatch(/Advion WDG Granular/);
     expect(other).toMatch(/Nutriroot/);

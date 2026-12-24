@@ -25,7 +25,16 @@ describe('GlassesStatusPill', () => {
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
     expect(screen.queryByRole('button', { name: /Damage Shield/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Mark In Truck Case/i })).toBeNull();
-    expect(screen.getByText('To save a photo: open the visit, tap Photos, then Take with glasses.')).toBeTruthy();
+    expect(screen.getByText('To save a photo: open the visit, tap Photos, then Glasses.')).toBeTruthy();
+  });
+
+  test('names the voice that speaks, and says nothing about it for an app without one', () => {
+    const { rerender } = render(<GlassesStatusPill key="new" forceVisible initialStatus={{ connected: true, voiceName: 'Apple Ava' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    expect(screen.getByText('To hear the last alert in full: press the glasses’ button twice. Voice: Apple Ava.')).toBeTruthy();
+    rerender(<GlassesStatusPill key="old" forceVisible initialStatus={{ connected: true }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    expect(screen.queryByText(/Voice:/)).toBeNull();
   });
 
   test('flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {

@@ -168,7 +168,7 @@ export function ReportEdits({ type, data, onChanged }) {
     <div className="flex flex-col gap-2 pb-3">
       {/* On a phone one action fills the row and two share it equally. */}
       <div className="flex items-center gap-2">
-        <Button className="flex-1 md:flex-none" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setEditing(true); }}>Edit report</Button>
+        <Button className="flex-1 md:flex-none" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setEditing(true); }}>Edit</Button>
         {linkBehind ? <Button className="flex-1 md:flex-none" onClick={updateLink} loading={busy}>Update link</Button> : null}
       </div>
       {linkBehind ? <ActionFeedback>The customer&apos;s link still shows the report as last sent.</ActionFeedback> : null}

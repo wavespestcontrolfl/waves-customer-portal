@@ -282,7 +282,7 @@ describe('B16: monthly autopay parked on 3DS', () => {
     expect(opts.detail).toMatch(/will not retry on its own/);
     expect(opts.detail).toMatch(/No message was sent to the customer/);
     expect(opts.detail).toMatch(/collect it by hand/);
-    expect(opts.detail).toMatch(/mark it done/);
+    expect(opts.detail).toMatch(/closes once the month is paid/);
 
     // no retry armed, no customer message of any kind, no fallback row
     expect(mockPaymentsInserts).toHaveLength(0);

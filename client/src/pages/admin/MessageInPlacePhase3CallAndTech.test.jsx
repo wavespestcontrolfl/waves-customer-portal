@@ -115,7 +115,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
     expect("navigateToCustomerMessages" in customerMessageHrefMod).toBe(false);
   });
 
-  it("Call Log Text back opens CustomerSmsPanel in place with fromNumber + customerId, never reloads the page, and never shows AI-guessed caller names", async () => {
+  it("Call Log Text opens CustomerSmsPanel in place with fromNumber + customerId, never reloads the page, and never shows AI-guessed caller names", async () => {
     const calls = [
       {
         id: "call-linked",
@@ -138,7 +138,8 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
         customer_phone: null,
         ai_extraction: JSON.stringify({ first_name: "GuessedName", last_name: "Unverified" }),
         answered_by: "human",
-        created_at: new Date().toISOString(),
+        // Older than the linked call: the list puts the newest first, and two "now" times can land a millisecond apart.
+        created_at: new Date(Date.now() - 60_000).toISOString(),
       },
     ];
     const fetchCalls = [];
@@ -167,7 +168,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
       </MemoryRouter>,
     );
 
-    const textBackButtons = await screen.findAllByRole("button", { name: "Text back" });
+    const textBackButtons = await screen.findAllByRole("button", { name: "Text" });
     fireEvent.click(textBackButtons[0]);
 
     const dialog = await screen.findByRole("dialog", { name: "Messages with Jordan Rivera" });
@@ -183,7 +184,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
 
     // Sending carries fromNumber + customerId.
     fireEvent.change(within(dialog).getByLabelText("Message to Jordan Rivera"), { target: { value: "Hi Jordan, calling you shortly." } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Send text" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => {
       const sendReq = fetchCalls.find((c) => c.url.includes("/admin/communications/sms"));
       expect(sendReq).toBeTruthy();
@@ -196,7 +197,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
 
     // Close and open the unlinked caller — must NOT show AI-extracted guess as fact.
     fireEvent.click(within(dialog).getByRole("button", { name: "Close messages" }));
-    const historyButtons = screen.getAllByRole("button", { name: "Text back" });
+    const historyButtons = screen.getAllByRole("button", { name: "Text" });
     fireEvent.click(historyButtons[historyButtons.length - 1]);
     const unlinkedDialog = await screen.findByRole("dialog", { name: "Messages with Customer" });
     expect(within(unlinkedDialog).queryByText(/GuessedName/)).not.toBeInTheDocument();

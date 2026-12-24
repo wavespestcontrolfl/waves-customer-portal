@@ -204,9 +204,15 @@ const settle = () => act(async () => { await new Promise((resolve) => setTimeout
 const rowIds = (container) =>
   Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id"));
 
+const openTotals = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "Quote totals" }));
+  await screen.findByText("Pipeline value");
+};
+
 it("(desktop) the Call today card counts only the 2h-48h, uncalled viewed offers and filters oldest first", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
+  await openTotals();
   const card = screen.getByText("Call today").closest("button");
   expect(within(card).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
   fireEvent.click(card);
@@ -326,6 +332,7 @@ it.each([
 it("(desktop) Pick reason lists recently expired opened offers and saves a reason without a status", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
+  await openTotals();
   const card = screen.getByText("Pick reason", { selector: "div" }).closest("button");
   expect(within(card).getByText("1")).toBeInTheDocument(); // not the 60-day-old one
   fireEvent.click(card);
@@ -340,10 +347,10 @@ it("(desktop) Pick reason lists recently expired opened offers and saves a reaso
   expect(patches[0].body).not.toHaveProperty("status");
 });
 
-it("(mobile): both filters join the chip set and Call today runs oldest first", async () => {
-  const { container } = renderPage(390);
+it.each([1440, 390])("both call lists are in the row at %ipx and Call today runs oldest first", async (width) => {
+  const { container } = renderPage(width);
   await screen.findByText("Fresh View");
-  expect(await screen.findByText(/^Pick reason \(1\)$/)).toBeInTheDocument();
+  expect(await screen.findByText(/^Reason \(1\)$/)).toBeInTheDocument();
   fireEvent.click(screen.getByText(/^Call today \(2\)$/));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
 });
@@ -352,9 +359,9 @@ it("(mobile): both filters join the chip set and Call today runs oldest first", 
 // carries the zero-follow-up contract: the list row's undeliveredSelfServe keeps it out of every
 // follow-up prompt on the page (codex pre-push P1). The same row unflagged is the control.
 it.each([
-  ["a staff quote (control)", false, { followUp: 6, awaiting: 0 }],
-  ["a self-serve quote nobody delivered", true, { followUp: 5, awaiting: 1 }],
-])("%s viewed 3 days ago: row badge, Follow Up Now and Awaiting Response", async (_label, flagged, counts) => {
+  ["a staff quote (control)", false],
+  ["a self-serve quote nobody delivered", true],
+])("%s viewed 3 days ago: row badge, Follow Up action and the Awaiting list", async (_label, flagged) => {
   listRows = [...ROWS, viewed("ss-1", "Portal Quote", 3 * DAY, { source: "plan_start", undeliveredSelfServe: flagged })];
   const { container } = renderPage();
   await screen.findByText("Portal Quote");
@@ -365,10 +372,11 @@ it.each([
   expect(Boolean(within(row).queryByRole("button", { name: "Follow Up" }))).toBe(!flagged);
   cleanup();
 
-  renderPage(390);
+  const phone = renderPage(390);
   await screen.findByText("Portal Quote");
-  expect(await screen.findByText(`Follow Up Now (${counts.followUp})`)).toBeInTheDocument();
-  expect(screen.getByText(`Awaiting Response (${counts.awaiting})`)).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/^Awaiting \(/));
+  await waitFor(() => expect(rowIds(phone.container)).toContain("v-5h"));
+  expect(rowIds(phone.container).includes("ss-1")).toBe(!flagged);
 });
 
 // The Sent tile counts the rows its drilldown lists (codex pre-push P1): a self-serve quote nobody
@@ -385,9 +393,10 @@ it.each([
   listRows = [...ROWS, viewed("ss-1", "Portal Quote", 3 * DAY, { source: "plan_start", undeliveredSelfServe: flagged }), scheduled];
   const { container } = renderPage();
   await screen.findByText("Portal Quote");
+  await openTotals();
   const sentRows = ["v-1h", "v-5h", "v-30h", "v-called", "v-cold", "ss-2", ...(flagged ? [] : ["ss-1"])];
   const tile = screen.getByRole("button", { name: /^Sent/ });
-  expect(tile.querySelector(".u-nums").textContent).toBe(String(sentRows.length));
+  expect(tile.querySelector(".font-medium").textContent).toBe(String(sentRows.length));
   fireEvent.click(tile);
   await waitFor(() => expect([...rowIds(container)].sort()).toEqual([...sentRows].sort()));
 });
@@ -753,27 +762,27 @@ function buildAwaitingApprovalFixture() {
   ];
 }
 
-it("(desktop) Awaiting approval filter button lists only valid open sent offers and excludes terminal/invalid rows", async () => {
+it("(desktop) Awaiting lists only valid open sent offers and excludes terminal/invalid rows", async () => {
   listRows = buildAwaitingApprovalFixture();
   draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
   const { container } = renderPage(1440);
   await screen.findByText("Viewed Pending");
 
-  const btn = screen.getByRole("button", { name: "Awaiting approval (2)" });
+  const btn = screen.getByRole("button", { name: "Awaiting (2)" });
   expect(btn).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(btn);
 
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
-  const activeBtn = screen.getByRole("button", { name: "Awaiting approval (2)" });
+  const activeBtn = screen.getByRole("button", { name: "Awaiting (2)" });
   expect(activeBtn).toHaveAttribute("aria-pressed", "true");
 
-  // Clicking again clears back to all non-archived rows.
-  fireEvent.click(activeBtn);
+  // All goes back to every non-archived row.
+  fireEvent.click(screen.getByRole("button", { name: /^All \(/ }));
   await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
-  expect(screen.getByRole("button", { name: "Awaiting approval (2)" })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "Awaiting (2)" })).toHaveAttribute("aria-pressed", "false");
 });
 
-it("(mobile) Awaiting approval chip filters exclusions, preserves sort, and shows text-14 Sent age only in this filter", async () => {
+it("(mobile) Awaiting filters exclusions, preserves sort, and shows text-14 Sent age only in this filter", async () => {
   listRows = buildAwaitingApprovalFixture();
   draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
   const { container } = renderPage(390);
@@ -782,7 +791,7 @@ it("(mobile) Awaiting approval chip filters exclusions, preserves sort, and show
   // Outside Awaiting approval, mobile rows do not show the dedicated Sent age line.
   expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
 
-  fireEvent.click(await screen.findByText("Awaiting approval (2)"));
+  fireEvent.click(await screen.findByText("Awaiting (2)"));
 
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
   const viewedSentAge = within(rowOf(container, "aw-viewed")).getByText("Sent 4h ago");
@@ -812,7 +821,7 @@ it.each([
 it("(desktop) empty Awaiting approval state labels the filter clearly", async () => {
   listRows = buildAwaitingApprovalFixture().filter((r) => !r.id.startsWith("aw-"));
   renderPage(1440, "?tab=estimates&filter=awaiting_approval");
-  expect(await screen.findByText(/No estimates in "Awaiting approval"/)).toBeInTheDocument();
+  expect(await screen.findByText(/No estimates in "Awaiting"/)).toBeInTheDocument();
 });
 
 it.each(['all', 'awaiting_approval', 'viewed'])('opens a draft for the chosen awaiting quote on mobile without sending (%s)', async (filter) => {

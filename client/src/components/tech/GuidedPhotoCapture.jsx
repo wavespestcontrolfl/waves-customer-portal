@@ -30,7 +30,7 @@ function PriorSpotFlash({ spot, onContinue, onCancel }) {
       <p className="text-sm font-medium text-zinc-900">Match last visit&apos;s spot: {spot.label}</p>
       {spot.photoUrl && <img src={spot.photoUrl} alt={spot.label} className="h-24 w-24 rounded-lg object-cover border border-zinc-200" />}
       <div className="flex gap-2">
-        <Button type="button" onClick={onContinue}>Open camera now</Button>
+        <Button aria-label="Open camera now" type="button" onClick={onContinue}>Camera</Button>
         <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
       </div>
     </div>
@@ -102,7 +102,7 @@ function GuidedPhotoHeader({ count, nextExtraKey, disabled, onAddExtra }) {
       <h3 className="text-sm font-semibold text-zinc-900">Arrival photos ({count} / {MAX_PHOTOS})</h3>
       {count < MAX_PHOTOS && nextExtraKey && (
         <Button type="button" variant="secondary" disabled={disabled} onClick={() => onAddExtra({ key: nextExtraKey, label: 'Extra photo', isCloseUp: true })}>
-          <Plus className="h-4 w-4 mr-1" aria-hidden="true" />Add extra
+          <Plus className="h-4 w-4 mr-1" aria-hidden="true" />Add
         </Button>
       )}
     </div>

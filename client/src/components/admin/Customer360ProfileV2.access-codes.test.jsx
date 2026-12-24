@@ -132,7 +132,7 @@ active: listed === 1 ? [row()] : [], found: [] });
     fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Yes, retire' }));
-    await waitFor(() => expect(screen.getByText('No access codes on file.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retire' })).not.toBeInTheDocument());
     expect(calls.find((c) => c.method === 'POST').path).toBe('/admin/access-codes/c1/retire');
     expect(confirmSpy).not.toHaveBeenCalled();
   });

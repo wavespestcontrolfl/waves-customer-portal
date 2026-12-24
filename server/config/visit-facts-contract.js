@@ -197,13 +197,13 @@ const FAST_COMPLETE_SHEET = 'client/src/components/tech/FastCompleteSheet.jsx';
 // out in structuredFindings, and a score the tech sets in activityScore.
 const FAST_COMPLETE_TYPED_FORMS = Object.freeze([
   'cockroach', 'german_roach_knockdown', 'palmetto_roach_knockdown', 'flea', 'pest_inspection',
-  'mosquito_event', 'wildlife_trapping', 'rodent_exclusion', 'rodent_sanitation', 'rodent_inspection',
+  'mosquito_event', 'palm_injection', 'wildlife_trapping', 'rodent_exclusion', 'rodent_sanitation', 'rodent_inspection',
   'rodent_trapping', 'rodent_bait_station', 'termite_bait_station',
 ]);
 // Why a typed field marked tapOnly in project-types.js (the state's notice
-// questions) is captured by a tap alone: voice fill never writes it
+// questions, the termite foundation type) is captured by a tap alone: voice fill never writes it
 // (services/visit-typed-facts.js voiceFieldsFor).
-const TAP_ONLY_REASON = 'The state\'s notice question is always a tap, never read from the notes (owner, Fast Complete mockup v8): a wrong answer is a compliance problem.';
+const TAP_ONLY_REASON = 'The state\'s notice question and the foundation type behind the termite gallons are always a tap, never read from the notes (owner, Fast Complete mockup v8 and 2026-12-23): a wrong answer is a compliance problem.';
 const SERVICE_PHOTOS = 'server/services/service-photos.js';
 const TURF_HEIGHT_SERVICE = 'server/services/turf-height-service.js';
 const LAWN_ASSESSMENT_ROUTE = 'server/routes/admin-lawn-assessment.js';

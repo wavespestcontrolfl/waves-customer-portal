@@ -183,7 +183,7 @@ describe('ReportViewPage — Lawn Report V2 (the lawn report)', () => {
     await screen.findByText('Stable — watching thin areas');
 
     // Legacy lawn-assessment DOM must not render alongside V2.
-    expect(container.querySelector('.lawn-trend-chart')).toBeNull();
+
     expect(container.querySelector('.lawn-assessment-layout-no-trend')).toBeNull();
     // Shared sections still render exactly once in the V2 lead layout.
     expect(container.querySelectorAll('#products-applied')).toHaveLength(1);
@@ -254,7 +254,7 @@ describe('ReportViewPage — lawn lead', () => {
     renderReport(lawnReportV2);
     await screen.findByText('Stable — watching thin areas');
     expect(screen.queryByTestId('lawn-lead-region')).toBeNull();
-    expect(screen.getByText('Overall Lawn Status')).toBeInTheDocument();
+    expect(screen.getByText('What we found today')).toBeInTheDocument();
   });
 
   it('a lead on a non-lawn payload is never rendered', async () => {
@@ -317,10 +317,9 @@ describe('ReportViewPage — Termite Report V2 (bait-station dashboard)', () => 
     expect(within(nextVisit).getByText('ACTIVE')).toBeInTheDocument();
     // TermiteBondCard is mounted by the portal's DocumentsTab
     expect(within(nextVisit).getByRole('link', { name: /View termite protection plan/ })).toHaveAttribute('href', '/?tab=documents');
-    // Tech's top recommendation is highlighted in "Your one move" and still
-    // listed in full (as a chip) in the typed record.
-    const oneMove = (await screen.findByText('Your one move')).closest('section');
-    expect(within(oneMove).getByText('Pull mulch back from foundation')).toBeInTheDocument();
+    // The technician's recommendation stays in the typed record, with no
+    // separate "Your one move" card (owner 2026-12-24).
+    expect(screen.queryByText('Your one move')).toBeNull();
     expect(within(typed).getByText('Pull mulch back from foundation')).toBeInTheDocument();
   });
 
@@ -553,17 +552,18 @@ describe('ReportViewPage — Mosquito Report V2 (flag-gated dashboard)', () => {
   it('renders the dashboard and suppresses the legacy summary, meter, and coverage map', async () => {
     const { container } = renderReport(mosquitoReportV2);
     // Hero status from the mosquitoReportV2 payload.
-    await screen.findByText('One step recommended');
+    await screen.findByText('What we found and did');
+    expect(screen.queryByText('One step recommended')).toBeNull();
 
     // The dashboard owns the summary slot — the legacy Visit Summary paragraph
     // must not render alongside it, and the anchor exists exactly once.
     expect(screen.queryByText('Visit Summary')).toBeNull();
     expect(container.querySelectorAll('#visit-summary')).toHaveLength(1);
-    // Next step + outlook cards render. The "Where we protected" habitat
+    // No generated next step (owner 2026-12-24); the outlook renders. The "Where we protected" habitat
     // diagram is retired (owner 2026-08-27) — no habitat legend rows.
     expect(screen.queryByText('Where we protected')).toBeNull();
-    await screen.findByText('Tip and toss standing water once a week');
     await screen.findByText('Mosquito outlook for July');
+    expect(screen.queryByText('Tip and toss standing water once a week')).toBeNull();
     // The hero carries the pressure reading (standalone meter suppressed);
     // the lettered coverage card STAYS for mosquito — it is the
     // where-we-treated picture now that the habitat diagram is gone.
@@ -617,7 +617,11 @@ describe('ReportViewPage — Mosquito Report V2 (flag-gated dashboard)', () => {
 describe('ReportViewPage — typed pest reports compose Pest V2 WITH the ActivityCard', () => {
   it('omits the retired schematic even when an older payload still includes defense rows', async () => {
     renderReport({ ...pestReportV2, pestTraceOrNothing: false });
-    await screen.findByText('Today’s protection status');
+    await screen.findByText('What we found and did');
+    // No status word, stock line or generated next step (owner 2026-12-24).
+    for (const gone of ['Today’s protection status', 'Protected', 'Your property is in a strong position after this visit.', 'Your next step', 'Pull mulch back from the entry']) {
+      expect(screen.queryByText(gone)).toBeNull();
+    }
     expect(screen.queryByText('Where we protected')).toBeNull();
     expect(screen.queryByText('Light ant trailing noted near the garage door seal.')).toBeNull();
     expect(screen.queryByText('No active entry finding was documented.')).toBeNull();
@@ -670,8 +674,9 @@ describe('ReportViewPage — typed pest reports compose Pest V2 WITH the Activit
 
   it('renders the dashboard AND the gauge/chart/progress chip (owner ruling 2026-07-14)', async () => {
     renderReport(typedPestPayload({ conditions: { temp_f: 84, rain_24h_in: 0.18 } }));
-    await screen.findByText('Today’s protection status');
     await screen.findByText('Bed Bug Activity');
+    // Nothing of its own to say: no empty dashboard card.
+    expect(screen.queryByText('What we found and did')).toBeNull();
     await screen.findByText(/Down from 4\/5 at your first visit \(Jun 12\)/);
     expect(screen.getByText('24 Hr Rainfall')).toBeInTheDocument();
     expect(screen.queryByText('Rain last 24 hr')).toBeNull();
@@ -683,7 +688,7 @@ describe('ReportViewPage — typed pest reports compose Pest V2 WITH the Activit
       activity: null,
       pestPressure: { displayScore: '1.4', score: 1.4, maxScore: 5, label: 'Low', showOnCustomerReport: true, enabled: true },
     }));
-    await screen.findByText('Today’s protection status');
+    await waitFor(() => expect(document.querySelector('#visit-summary')).not.toBeNull());
     expect(screen.queryByText('Bed Bug Activity')).toBeNull();
     expect(document.querySelector('[data-section="activity"]')).toBeNull();
   });
@@ -1031,7 +1036,7 @@ describe('ReportViewPage — legacy lawn fallback (historical tokens, reportV2 n
 
     it('prints no "Used in", no area count in "What Waves did today" and no areas Ask Waves suggestion', async () => {
       const { container } = renderReport(pestWithAreas('pest'));
-      await screen.findByText('Today’s protection status');
+      await screen.findByText('What we found and did');
       expect(screen.queryByText('Used in')).toBeNull();
       expect(container.textContent).not.toMatch(/areas? serviced/i);
       expect(container.textContent).not.toMatch(/areas? completed/i);
@@ -1108,47 +1113,26 @@ describe('ReportViewPage — legacy lawn fallback (historical tokens, reportV2 n
     expect(safetyLink).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  it('omits the lawn trend chart on a first assessment (single data point)', async () => {
-    // Fixture trend has one entry — nothing to trend yet.
-    const { container } = renderReport(legacyLawnReport);
-    await screen.findByText('Visit Summary');
-
-    expect(container.querySelector('.lawn-trend-chart')).toBeNull();
-    expect(container.querySelector('.lawn-assessment-layout-no-trend')).not.toBeNull();
-  });
-
-  it('names the weed score "Weed control" on the lawn metric rows (owner 2026-10-24, one name everywhere)', async () => {
-    const withWeed = {
+  it('prints no score, score row or trend, however many assessments the payload carries', async () => {
+    const scored = {
       ...legacyLawnReport,
       lawnAssessment: {
         ...legacyLawnReport.lawnAssessment,
-        scores: { ...legacyLawnReport.lawnAssessment.scores, weedSuppression: 88 },
+        scores: { ...legacyLawnReport.lawnAssessment.scores, overallScore: 83, weedSuppression: 88 },
+        trend: [
+          { date: '2026-05-25T00:00:00.000Z', overallScore: 72 },
+          { date: '2026-06-25T00:00:00.000Z', overallScore: 83 },
+        ],
+        beforeAfter: { improvement: { overall: 11 } },
       },
     };
-    const { container } = renderReport(withWeed);
+    const { container } = renderReport(scored);
     await screen.findByText('Visit Summary');
 
     const card = container.querySelector('[data-section="lawn-assessment"]');
-    expect(card.textContent).toContain('Weed control');
-    expect(card.textContent).not.toMatch(/Weed Cleanliness|Weed suppression/i);
-  });
-
-  it('shows the lawn trend chart once two or more assessments exist', async () => {
-    const twoPoint = {
-      ...legacyLawnReport,
-      lawnAssessment: {
-        ...legacyLawnReport.lawnAssessment,
-        trend: [
-          { date: '2026-05-25T00:00:00.000Z', overallScore: 72 },
-          { date: '2026-06-25T00:00:00.000Z', overallScore: 80 },
-        ],
-      },
-    };
-    const { container } = renderReport(twoPoint);
-    await screen.findByText('Visit Summary');
-
-    expect(container.querySelector('.lawn-trend-chart')).not.toBeNull();
-    expect(container.querySelector('.lawn-assessment-layout-no-trend')).toBeNull();
+    expect(card).not.toBeNull();
+    expect(card.textContent).not.toMatch(/83|88|72|\+11|%|score|Weed control|Overall lawn health/i);
+    expect(card.querySelector('svg')).toBeNull();
   });
 });
 

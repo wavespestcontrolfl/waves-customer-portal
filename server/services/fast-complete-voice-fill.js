@@ -44,6 +44,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { callAnthropic } = require('./llm/call');
+const { methodsForProduct, normalizeApplicationMethod } = require('../../shared/application-method.cjs');
 const { resolveEligibility, loadRecapCatalogProducts, loadCommonProducts, sheetRecordFor } = require('./pest-recap');
 
 // The model tier for the fill. One constant: the bake-off (FAST vs FLAGSHIP)
@@ -233,6 +234,8 @@ async function loadPestContext(serviceId, knex = db, { anyPestVisit = false } = 
       // the product's own catalog method, which the sheet offers on its row
       // beside the four standard ways (FastCompleteSheet RowMethodPicker)
       catalogMethod: catalogMethodOf(row),
+      // the ways the sheet shows for it, or null when it shows them all
+      fits: methodsForProduct(row, methodLineOf(specialty)),
     };
   });
   return {
@@ -245,13 +248,19 @@ async function loadPestContext(serviceId, knex = db, { anyPestVisit = false } = 
       areas: [...PEST_SHEET_AREAS],
       activity: [...PEST_SHEET_ACTIVITY],
       visitMethods: [...PEST_SHEET_VISIT_METHODS],
-      productMethods: [...new Set([...(specialty ? SPECIALTY_SHEET_PRODUCT_METHODS : PEST_SHEET_PRODUCT_METHODS), ...products.map((p) => p.catalogMethod).filter(Boolean)])],
+      productMethods: [...new Set([...(specialty ? SPECIALTY_SHEET_PRODUCT_METHODS : PEST_SHEET_PRODUCT_METHODS), ...products.flatMap((p) => [p.catalogMethod, ...(p.fits || [])]).filter(Boolean)])],
       // A specialty visit's rows offer three more ways (FastCompleteSheet
       // LANE_METHOD_CHOICES), and with a liquid and a granular broadcast side by
       // side the bare word "broadcast" proves neither.
       ...(specialty ? { standardMethods: SPECIALTY_SHEET_PRODUCT_METHODS, methodWords: SPECIALTY_METHOD_WORDS } : {}),
     },
   };
+}
+
+// The work a specialty visit's products are read for (FastCompleteSheet methodLineOf).
+function methodLineOf(specialty) {
+  if (!specialty) return 'pest';
+  return /^mosquito/.test(specialty) ? 'mosquito' : 'specialty';
 }
 
 const loadPestReserviceContext = (serviceId, knex = db) => loadPestContext(serviceId, knex);
@@ -309,6 +318,7 @@ async function loadLawnReserviceContext(serviceId, knex = db) {
       measure,
       units: [...UNITS_BY_MEASURE[measure]],
       catalogMethod: '',
+      fits: methodsForProduct(row, 'lawn'),
     };
   });
   const methods = lawn.methods.map((choice) => choice.value);
@@ -352,6 +362,7 @@ async function loadRegularLawnContext(serviceId, knex = db, { techRole = null } 
       measure,
       units: [...UNITS_BY_MEASURE[measure]],
       catalogMethod: '',
+      fits: methodsForProduct(row, 'lawn'),
     };
   });
   const methods = (Array.isArray(lawn.methods) ? lawn.methods : []).map((choice) => choice.value).filter(Boolean);
@@ -385,20 +396,8 @@ async function loadNoteContext(serviceId, knex = db, opts = {}) {
 
 // The method a product's row offers on the pest sheet, derived EXACTLY as the
 // sheet does (client product-rate-prefill.js defaultApplicationMethodForLine on
-// the pest line + normalizeApplicationMethod, then FastCompleteSheet
+// the pest line, then FastCompleteSheet
 // catalogMethodOf's form rules), so the model can return what the row offers.
-const KNOWN_METHODS = ['perimeter_spray', 'broadcast_spray', 'spot_treatment', 'granular_broadcast', 'soil_drench', 'bait_placement', 'station_check', 'fog_ulv', 'foliar_spray', 'trunk_injection', 'pin_stream'];
-function normalizeApplicationMethod(value) {
-  const n = String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  if (!n || KNOWN_METHODS.includes(n)) return n;
-  const rules = [
-    [['trunk', 'inject'], 'trunk_injection'], [['foliar'], 'foliar_spray'], [['pin'], 'pin_stream'], [['granular'], 'granular_broadcast'],
-    [['bait', 'gel', 'glue'], 'bait_placement'], [['station'], 'station_check'], [['fog', 'ulv'], 'fog_ulv'], [['spot'], 'spot_treatment'],
-    [['broadcast'], 'broadcast_spray'], [['perimeter', 'band'], 'perimeter_spray'],
-  ];
-  const hit = rules.find(([words]) => words.some((w) => n.includes(w)));
-  return hit ? hit[1] : n;
-}
 const SHEET_SPRAY_METHODS = new Set(['spot_treatment', 'perimeter_spray']);
 function catalogMethodOf(row) {
   const explicit = row?.application_method || row?.method;
@@ -1304,16 +1303,23 @@ function methodLexicon(method, ctx = null) {
   return action ? new RegExp(`\\b${action.slice(0, Math.max(4, action.length - 3))}\\w*\\b`) : null;
 }
 
+// Whether the sheet shows this way on the product's row (shared/application-method.cjs methodsForProduct).
+// Without a list for the product it is any way the sheet has: the pest sheet's four (a specialty visit's
+// seven) plus the product's own, or on a lawn sheet every way it offers.
+function methodOffered(method, product, ctx) {
+  if (product.fits) return ctx.productMethods.includes(method) && product.fits.includes(method);
+  if (ctx.anyProductMethod) return ctx.productMethods.includes(method);
+  return (ctx.standardMethods || PEST_SHEET_PRODUCT_METHODS).includes(method) || (!!product.catalogMethod && method === product.catalogMethod);
+}
+
 function productMethod(raw, product, heard, transcript, ctx, world, unclear) {
-  // The pest sheet: its standard ways (four; a specialty visit's seven) plus the
-  // product's own. A sheet whose rows each pick their own way (lawn): any way that
-  // sheet offers.
-  const offered = ctx.anyProductMethod
-    ? ctx.productMethods.includes(raw.method)
-    : (ctx.standardMethods || PEST_SHEET_PRODUCT_METHODS).includes(raw.method) || (product.catalogMethod && raw.method === product.catalogMethod);
-  if (!offered) return '';
   const mentions = productMentions(product, heard, world);
   const text = mentions.map((m) => positiveWords(world, mentionClause(m, world))).join(' . ');
+  if (!methodOffered(raw.method, product, ctx)) {
+    // The tech said a way this product does not go down ("granular Taurus"): not filled, and a Check says so.
+    if (product.fits && ctx.productMethods.includes(raw.method) && methodLexicon(raw.method, ctx)?.test(text)) pushUnclear(unclear, heard, 'method_not_heard');
+    return '';
+  }
   if (methodLexicon(raw.method, ctx)?.test(text)) return raw.method;
   // Said in the product's sentence but beside another product ("did the perimeter
   // with Taurus, Talstar and surfactant"): the row simply follows the visit's How,
@@ -1946,6 +1952,21 @@ async function voiceFillFromClip({ serviceId, sheet, audio, mimeType, filename, 
 // on the tech's tap on the lawn sheet.
 
 /**
+ * The visit's products, most used first (365 days, from the daily word bank). The hint and the keywords[] are both
+ * cut to a limit, so in catalog order the products said most often may never be sent. Equal use keeps catalog order.
+ */
+function mostUsedProductsFirst(context, knex) {
+  try {
+    const { productUsage } = require('./dictation-word-bank').getDictationWordBankSnapshot(knex);
+    const usesOf = (product) => productUsage.get(String(product.id)) || 0;
+    return { ...context, products: [...context.products].sort((a, b) => usesOf(b) - usesOf(a)) };
+  } catch (err) {
+    logger.warn(`[voice-fill] product use unavailable: ${err?.code || err?.name || 'Error'}`);
+    return context;
+  }
+}
+
+/**
  * The report flow's note mic: one clip as words for the note box.
  * Returns { ok: true, text } or { ok: false, reason }: the context reasons plus
  * transcription_failed | transcription_unreliable | nothing_heard.
@@ -1956,7 +1977,7 @@ async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durat
   const ctxMs = Date.now() - ctxStart;
   if (!loaded.ok) return { ok: false, reason: loaded.reason, timings: { ctxMs, transcribeMs: 0 } };
   const transcribeStart = Date.now();
-  const heard = await hearClip(loaded.context, { audio, mimeType, filename, durationSeconds }, transcribe);
+  const heard = await hearClip(mostUsedProductsFirst(loaded.context, knex), { audio, mimeType, filename, durationSeconds }, transcribe);
   const transcribeMs = Date.now() - transcribeStart;
   return { ...heard, timings: { ctxMs, transcribeMs } };
 }

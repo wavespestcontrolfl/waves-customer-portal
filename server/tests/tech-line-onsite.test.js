@@ -76,6 +76,7 @@ const { _internals: { sha256 } } = require('../services/messaging/audit');
 const { etDateString } = require('../utils/datetime-et');
 const techLineRouter = require('../routes/tech-line');
 const techNotificationsRouter = require('../routes/tech-notifications');
+const { withoutIds } = require('./helpers/without-ids');
 
 const TODAY = etDateString();
 const VISIT = '11111111-1111-4111-8111-111111111111';
@@ -367,7 +368,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     const pushArg = PushService.sendToAdminUser.mock.calls[0][1];
     expect(pushArg.title).toBe('Text from Sarah Agent · Listing agent');
     expect(pushArg.tag).toBe('waves-sms_reply-SM-1');
-    expect(JSON.stringify(pushArg)).not.toContain('8391');
+    expect(withoutIds(pushArg)).not.toContain('8391');
   });
 
   test('breaks tie between on-route customer and on-route on-site contact using most recent 12h outbound send', async () => {
@@ -554,7 +555,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     const pushArg = PushService.sendToAdminUser.mock.calls[0][1];
     expect(pushArg.title).toBe('Text from On-site contact');
     expect(pushArg.tag).toBe('waves-sms_reply-SM-1');
-    expect(JSON.stringify(pushArg)).not.toContain('8391');
+    expect(withoutIds(pushArg)).not.toContain('8391');
 
     // Also test lookup error fallback (never leaks phone digits into message/title/tag)
     inserted.length = 0;
@@ -586,7 +587,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     expect(inserted).toHaveLength(1);
     expect(inserted[0].row.message).not.toContain('8391');
     expect(JSON.parse(inserted[0].row.payload).customer_name).toBe('Unknown sender');
-    expect(JSON.stringify(PushService.sendToAdminUser.mock.calls[0][1])).not.toContain('8391');
+    expect(withoutIds(PushService.sendToAdminUser.mock.calls[0][1])).not.toContain('8391');
   });
 
   test('notifyTechLineText requires exact standaloneReply.scheduledServiceId match and ignores international suffix collisions', async () => {

@@ -705,20 +705,18 @@ describe("PipelineAnalytics", () => {
 
     const tile = screen.getByRole("button", { name: /Sent/i });
     expect(tile).toHaveTextContent(expected.sub);
-    expect(tile.querySelector(".u-nums").textContent).toBe(expected.sent);
+    expect(tile.querySelector(".font-medium").textContent).toBe(expected.sent);
   });
 
-  it("clears the active analytics filter", () => {
+  it("clears the active filter when its own tile is clicked again", () => {
     const { onFilterChange } = renderAnalytics({
       estimates: kpiFixture(),
       activeFilter: "won",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Clear filter/i }));
     fireEvent.click(screen.getByRole("button", { name: /Won/i }));
 
-    expect(onFilterChange).toHaveBeenNthCalledWith(1, "all");
-    expect(onFilterChange).toHaveBeenNthCalledWith(2, "all");
+    expect(onFilterChange).toHaveBeenCalledWith("all");
   });
 
   it("fires the overdue filter from the follow-up overdue card", () => {
@@ -736,14 +734,6 @@ describe("PipelineAnalytics", () => {
     fireEvent.click(screen.getByRole("button", { name: /Follow-up overdue/i }));
 
     expect(onFilterChange).toHaveBeenCalledWith("follow_up_overdue");
-  });
-
-  it("fires the archived filter from the Archived control", () => {
-    const { onFilterChange } = renderAnalytics({ estimates: kpiFixture() });
-
-    fireEvent.click(screen.getByRole("button", { name: /Archived/i }));
-
-    expect(onFilterChange).toHaveBeenCalledWith("archived");
   });
 
   it("fires the going_cold filter from the Going cold card", () => {
@@ -997,6 +987,19 @@ describe("isCallTodayEstimate", () => {
     for (const [bucket, offer] of cases) {
       expect(bucket(offer, NOW_MS)).toBe(true);
       expect(bucket({ ...offer, undeliveredSelfServe: true }, NOW_MS)).toBe(false);
+    }
+  });
+
+  it("drops an offer from every follow-up bucket once the customer books (owner 2026-12-23)", () => {
+    const cases = [
+      [isCallTodayEstimate, viewedOffer(10)],
+      [isGoingColdEstimate, viewedOffer(72)],
+      [isFollowUpOverdueEstimate, viewedOffer(8 * 24)],
+      [isFollowUpOverdueEstimate, estimate({ status: "sent", sentAt: hoursAgo(80) })],
+    ];
+    for (const [bucket, offer] of cases) {
+      expect(bucket({ ...offer, bookedSinceSent: false }, NOW_MS)).toBe(true);
+      expect(bucket({ ...offer, bookedSinceSent: true }, NOW_MS)).toBe(false);
     }
   });
 

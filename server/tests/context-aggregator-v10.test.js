@@ -2,7 +2,7 @@
  * ContextAggregator v10 pure helpers — the egress guards the SMS facts
  * depend on (codex r1-r5, PR #3076). No DB.
  */
-const { redactAccessCodes, customerSafeVisitNotes, lawnOverall } = require('../services/context-aggregator');
+const { redactAccessCodes, customerSafeVisitNotes } = require('../services/context-aggregator');
 
 describe('redactAccessCodes — deterministic code masking', () => {
   test('keyword-before-value: "front gate code is 4545" masks the digits', () => {
@@ -309,15 +309,6 @@ describe('customerSafeVisitNotes — the ONLY sanctioned tech-notes egress', () 
     expect(customerSafeVisitNotes(fourSectionCard({ reconcileConfirmed: true }))).toBeNull();
     // A card in any other format keeps its acceptance with the switch off.
     expect(customerSafeVisitNotes(fourSectionCard({ bodyFormat: undefined }))).toBe(reviewed);
-  });
-});
-
-describe('lawnOverall — canonical scoring mirror', () => {
-  test('modern rows trust the stored overall; legacy rows recompute 30/25/25/20', () => {
-    expect(lawnOverall({ overall_score: 81, stress_damage: 70 })).toBe(81);
-    // legacy row (no stress_damage): 30% density + 25% weed + 25% color + 20% worst(fungus, thatch)
-    expect(lawnOverall({ turf_density: 80, weed_suppression: 60, color_health: 80, fungus_control: 50, thatch_level: 70 }))
-      .toBe(Math.round(80 * 0.30 + 60 * 0.25 + 80 * 0.25 + 50 * 0.20));
   });
 });
 

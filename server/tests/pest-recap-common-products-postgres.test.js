@@ -101,6 +101,12 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
     )`);
     // The recap's area add-on probe reads the visit's add-on rows.
     await db.raw('CREATE TABLE services (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), service_key text)');
+    // The sprayer tests the dosage hints read for the pest band's mix; none are saved.
+    await db.raw('CREATE TABLE equipment_systems (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, active boolean)');
+    await db.raw(`CREATE TABLE sprayer_method_tests (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      equipment_system_id uuid, technician_id uuid, application_method text, gal_per_1000 numeric(8, 3), active boolean
+    )`);
     await db.raw(`CREATE TABLE scheduled_service_addons (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       scheduled_service_id uuid, service_id uuid, service_key_snapshot text

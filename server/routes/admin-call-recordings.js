@@ -11,6 +11,7 @@ const {
 const CallRecordingProcessor = require('../services/call-recording-processor');
 const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { redactTechnicianCallWords } = require('../middleware/staff-call-recording-privacy');
+const { readsAllMessages, officeMessagesAccess, mayOpenCall, closedCallIds, closedProfiles, callDetailsForLogin } = require('../services/tech-messages');
 const { fetchTwilioRecording } = require('../utils/twilio-recording-url');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,9 +22,15 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function techPrivacyOn(req) {
   return req.techRole === 'technician';
 }
-// Subquery of the technician's own customer ids, or null when unscoped.
-function ownCustomerScope(req) {
-  return techPrivacyOn(req) ? require('../services/technician-visit-scope').technicianCustomerIdsSubquery(req, db) : null;
+// A technician who may use office messages works every promise, like the office
+// (owner 2026-12-22). Reschedule proposals stay on their own visits.
+function promisesScoped(req) {
+  return techPrivacyOn(req) && !readsAllMessages(req);
+}
+// Subquery of the technician's own customer ids, or null when unscoped: `scoped` is promisesScoped or, for
+// proposals, techPrivacyOn.
+function ownCustomerScope(req, scoped = promisesScoped) {
+  return scoped(req) ? require('../services/technician-visit-scope').technicianCustomerIdsSubquery(req, db) : null;
 }
 // A technician reads a promise in plain words, with no transcript quote, no
 // phone number and no call SID (owner 2026-11-04, D1 A). By role, no gate.
@@ -31,29 +38,44 @@ function ownCustomerScope(req) {
 function forStaffRole(req, body) {
   return req.techRole === 'admin' ? body : redactTechnicianCallWords(body);
 }
-// `q` on the open promises. Only an admin finds a promise by phone number: the
-// technician's rows come back without one (forStaffRole).
+// The same for a list of promises. Someone who opens the calls reads their words here too; a promise that came by
+// email keeps its quote back, since company email stays with the office.
+async function promisesForLogin(req, body) {
+  if (!readsAllMessages(req)) return forStaffRole(req, body);
+  const row = (c) => (c?.email_id ? redactTechnicianCallWords(c) : c);
+  if (body.commitment) return { ...body, commitment: row(body.commitment) };
+  const closed = await closedCallIds(body.commitments.map((c) => c.call_log_id));
+  const profiles = await closedProfiles(req, body.commitments.map((c) => c.customer_id));
+  return {
+    ...body,
+    commitments: body.commitments.filter((c) => !closed.has(String(c.call_log_id)))
+      .map((c) => ({ ...row(c), ...(profiles.has(String(c.customer_id)) ? { profile_closed: true } : {}) })),
+  };
+}
+// `q` on the open promises. Only someone who reads the calls finds a promise by
+// phone number: any other technician's rows come back without one (forStaffRole).
 function readCommitmentSearch(req, res, next) {
   const { q } = req.query;
   if (q === undefined || q === '') return next();
   const { MAX_SEARCH_LENGTH } = require('../services/commitment-search');
   if (typeof q !== 'string' || q.length > MAX_SEARCH_LENGTH) return res.status(400).json({ error: `q must be text of at most ${MAX_SEARCH_LENGTH} characters` });
-  req.commitmentSearch = { text: q, phones: req.techRole === 'admin' };
+  req.commitmentSearch = { text: q, phones: req.techRole === 'admin' || readsAllMessages(req) };
   return next();
 }
 async function ownsCustomer(req, customerId) {
-  if (!techPrivacyOn(req)) return true;
+  if (!promisesScoped(req)) return true;
   return Boolean(customerId) && require('../services/technician-visit-scope').technicianServicesCustomer(req, customerId);
 }
 async function ownsCall(req, callLogId) {
-  if (!techPrivacyOn(req)) return true;
+  if (!promisesScoped(req)) return mayOpenCall(req, { id: callLogId });
   const call = callLogId ? await db('call_log').where({ id: callLogId }).first('customer_id') : null;
   return ownsCustomer(req, call?.customer_id);
 }
 async function ownsProposal(req, proposalId) {
   if (!techPrivacyOn(req)) return true;
   const card = await db('triage_items').where({ id: proposalId }).first('call_log_id');
-  return ownsCall(req, card?.call_log_id);
+  const call = card?.call_log_id && await db('call_log').where({ id: card.call_log_id }).first('customer_id');
+  return Boolean(call?.customer_id) && require('../services/technician-visit-scope').technicianServicesCustomer(req, call.customer_id);
 }
 
 function maskSid(sid) {
@@ -93,16 +115,18 @@ router.get(
   '/audio/:id',
   rejectQueryString,
   adminAuthenticate,
-  // Admin-only: a recording is the whole customer conversation. A technician
-  // login never streams call audio (security audit 2026-10-01).
-  requireAdmin,
+  // A recording is the whole customer conversation: an admin, or a technician
+  // whose Can use office messages switch is on (owner 2026-12-22).
+  officeMessagesAccess,
   async (req, res) => {
     try {
       const param = req.params.id;
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(param);
+      const which = isUuid ? { id: param } : { recording_sid: param };
       const recording = await db('call_log')
-        .where(isUuid ? { id: param } : { recording_sid: param })
+        .where(which)
         .first();
+      if (recording && !(await mayOpenCall(req, which))) return res.status(404).json({ error: 'Recording not found' });
 
       if (!recording?.recording_url) return res.status(404).json({ error: 'Recording not found' });
 
@@ -119,10 +143,10 @@ router.get(
   },
 );
 
-// Role map for this router (owner 2026-10-02: a technician login gets no
-// customer calls, and only an admin blocks or unblocks numbers):
-//   - ADMIN-ONLY: the audio proxy above, per-call intelligence and
-//     reprocessing a call (paid). Blocking and unblocking a number live in
+// Role map for this router (only an admin blocks or unblocks numbers):
+//   - Office, and a technician who may use office messages: the audio proxy
+//     above and per-call intelligence.
+//   - ADMIN-ONLY: live calls, reprocessing a call (paid). Blocking and unblocking a number live in
 //     /admin/communications/blocked-numbers (admin-only there too).
 //   - Staff-wide: commitments and reschedule proposals (the Promises tab and
 //     the technician follow-through cards). Staff read the block list from
@@ -347,20 +371,20 @@ router.post('/process/:callSid', requireAdmin, async (req, res, next) => {
 // fulfillment, later outcomes, honest processing state, and which values a
 // person overrode. Read-only apart from the fulfillment refresh (open AI
 // rows are marked fulfilled when a later record proves it).
-router.get('/calls/:id/intelligence', requireAdmin, async (req, res, next) => {
+router.get('/calls/:id/intelligence', officeMessagesAccess, async (req, res, next) => {
   try {
     if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Call id must be a UUID' });
     const { loadCallIntelligence } = require('../services/call-intelligence');
-    const intelligence = await loadCallIntelligence(db, req.params.id);
+    const intelligence = await mayOpenCall(req, { id: req.params.id }) ? await loadCallIntelligence(db, req.params.id) : null;
     if (!intelligence) return res.status(404).json({ error: 'Call not found' });
-    // Admin-only route (requireAdmin above): the payload carries the call's
-    // evidence and its billing outcomes, neither of which a technician sees.
+    // A technician who may use office messages gets it without the invoices and
+    // payments that followed the call (callDetailsForLogin).
     const { isEnabled } = require('../config/feature-gates');
     // The panel hides its write controls when the gate is off, instead of
     // offering buttons that can only 409.
     // The panel renders the admin-only corrections (customer relink,
     // recording adoption) only for admins; staff see them read-only.
-    res.json({ intelligence, features: { commitments: isEnabled('callCommitments'), admin: req.techRole === 'admin' } });
+    res.json({ intelligence: callDetailsForLogin(req, intelligence), features: { commitments: isEnabled('callCommitments'), admin: req.techRole === 'admin' } });
   } catch (err) { next(err); }
 });
 
@@ -402,7 +426,7 @@ router.get('/commitments/sms', async (req, res, next) => {
     // OWN channel is off still fails closed with a clear reason from
     // applySmsCommitmentUpdate's per-row gate check (coordinator correction
     // #4, 2026-09-29 — email asks/staff promises share this list+close path).
-    res.json(forStaffRole(req, { commitments: rows.slice(0, pageLimit), enabled: smsCommitmentsEnabled() || gateEnvValue('GATE_EMAIL_OPERATIONAL_ACTIONS'),
+    res.json(await promisesForLogin(req, { commitments: rows.slice(0, pageLimit), enabled: smsCommitmentsEnabled() || gateEnvValue('GATE_EMAIL_OPERATIONAL_ACTIONS'),
       has_more: hasMore, next_offset: hasMore ? pageOffset + pageLimit : null }));
   } catch (err) { next(err); }
 });
@@ -415,7 +439,7 @@ router.get('/proposals', async (req, res, next) => {
     const rows = await proposals.listProposals(db, {
       limit: 101,
       offset,
-      customerScope: ownCustomerScope(req),
+      customerScope: ownCustomerScope(req, techPrivacyOn),
       ...(techPrivacyOn(req) ? { technicianId: req.technicianId } : {}),
       ...(req.techRole !== 'admin' ? { includeCancelProposals: false } : {}),
     });
@@ -594,7 +618,7 @@ router.get('/commitments/open', readCommitmentSearch, async (req, res, next) => 
     }
     const hasMore = rows.length > pageLimit;
     const cards = require('../services/callback-cards');
-    res.json(forStaffRole(req, {
+    res.json(await promisesForLogin(req, {
       commitments: await cards.decorateCallbackRows(db, hasMore ? rows.slice(0, pageLimit) : rows),
       has_more: hasMore,
       next_offset: hasMore ? pageOffset + pageLimit : null,
@@ -628,7 +652,7 @@ router.get('/commitments/auto-closed', async (req, res, next) => {
     }
     const { listAutoClosedCommitments } = require('../services/call-commitments');
     const page = await listAutoClosedCommitments(db, { days, before, customerScope: ownCustomerScope(req) });
-    res.json(forStaffRole(req, { commitments: page.commitments, days, has_more: Boolean(page.next),
+    res.json(await promisesForLogin(req, { commitments: page.commitments, days, has_more: Boolean(page.next),
       next: page.next ? { before_at: page.next.at, before_id: page.next.id } : null }));
   } catch (err) { next(err); }
 });
@@ -649,7 +673,7 @@ router.post('/calls/:id/commitments', requireCommitmentsEnabled, async (req, res
       channel: req.body?.channel ?? null,
       reviewedBy: req.technicianId || null,
     });
-    res.status(201).json(forStaffRole(req, { commitment: row }));
+    res.status(201).json(await promisesForLogin(req, { commitment: row }));
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
@@ -685,7 +709,7 @@ router.patch('/commitments/:id', async (req, res, next) => {
       const row = await applySmsCommitmentUpdate(db, req.params.id, {
         customerId: req.body.customer_id, action: req.body.action, note: req.body.note, reviewedBy: req.technicianId || null,
       });
-      return res.json(forStaffRole(req, { commitment: row }));
+      return res.json(await promisesForLogin(req, { commitment: row }));
     }
     if (!isEnabled('callCommitments')) return res.status(409).json({ error: 'Call commitments are disabled', code: 'COMMITMENTS_DISABLED' });
     const callbacks = require('../services/callback-cards');
@@ -694,7 +718,7 @@ router.patch('/commitments/:id', async (req, res, next) => {
         action: req.body?.action, actorId: req.technicianId, expectedAt: req.body?.expected_at,
         description: req.body?.description, due_at: req.body?.due_at, note: req.body?.note, snooze: req.body?.snooze,
       });
-      return res.json(forStaffRole(req, { commitment }));
+      return res.json(await promisesForLogin(req, { commitment }));
     }
     const { applyHumanUpdate } = require('../services/call-commitments');
     const row = await applyHumanUpdate(db, req.params.id, {
@@ -707,7 +731,7 @@ router.patch('/commitments/:id', async (req, res, next) => {
       // closed-automatically list): a newer verdict answers 409.
       ...(req.body?.action === 'reopen' && req.body?.expected_at ? { expectedAt: req.body.expected_at } : {}),
     });
-    res.json(forStaffRole(req, { commitment: row }));
+    res.json(await promisesForLogin(req, { commitment: row }));
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);

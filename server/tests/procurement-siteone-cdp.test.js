@@ -33,7 +33,7 @@ const live = (spec, read) => Object.defineProperty(spec, 'text', { configurable:
 
 function makeWorld(over = {}) {
   const w = {
-    url: 'about:blank', clicks: [], fills: [], gotos: [], cart: [], po: '', productAccountText: null, checkoutAccountText: null, rowReads: 0, onRowRead: null, handleClicks: [], locatorPlaceClicks: 0, placeBtns: null, tenderReads: 0, onTenderRead: null, signedOutHeader: false, signInText: 'Sign In', emptyText: 'Your cart is empty.', hideEmptyState: false, poDraft: null, poSticky: false, bodyThrows: false, entrySeq: 0, flipOnRead: 0, flipCount: 0, removeNoop: false, step: 'order-type', radioChecked: false,
+    url: 'about:blank', clicks: [], fills: [], gotos: [], cart: [], po: '', productAccountText: null, checkoutAccountText: null, rowReads: 0, beforeRemove: null, handleClicks: [], locatorPlaceClicks: 0, placeBtns: null, tenderReads: 0, onTenderRead: null, signedOutHeader: false, signInText: 'Sign In', emptyText: 'Your cart is empty.', hideEmptyState: false, poDraft: null, poSticky: false, bodyThrows: false, entrySeq: 0, flipOnRead: 0, flipCount: 0, removeNoop: false, step: 'order-type', radioChecked: false,
     signedOut: false, signInFails: false, identifierValue: 'owner-prefilled', closeCalls: 0, pageCloseCalls: 0,
     brandText: `CSI-PEST : ${SKU}`, formSku: SKU, formStore: '238', uomRows: [], searchHits: 1,
     pickupClass: 'cart-top-fulfillment-method__tile fullfillment-pickup fullfilment-select', pickupText: 'Pickup #238,5115 Lena Rd',
@@ -43,7 +43,7 @@ function makeWorld(over = {}) {
     reviewAccountText: 'Bill to account 5550123', hideReviewAccount: false, locators: [],
     checkoutUrl: null, confirmUrl: null, reviewCode: `Item # : ${SKU}`, reviewQtyText: 'Qty: 2',
     reviewQtyNode: true, closeOrder: [], reviewTotalText: '$110.40', placeButtons: 1, cardField: false, noRadioCheck: false,
-    confirmationBody: 'Order Number: 7700123', confirmTotalText: '$110.40', noConfirmation: false, placeClickThrows: false, placed: 0, qty: 0,
+    sessionStore: '238', branchStuck: false, soldOut: [], byRequest: [], nearbyNote: null, lands: () => true, moreReview: [], confirmationBody: 'Order Number: 7700123', confirmTotalText: '$110.40', noConfirmation: false, placeClickThrows: false, placed: 0, qty: 0,
     ...over,
   };
   w.cartRowEls = () => w.cart.map((row) => el({
@@ -54,18 +54,19 @@ function makeWorld(over = {}) {
           if (w.flipOnRead) { w.flipCount += 1; if (w.flipCount === w.flipOnRead) row.qty = 9; }
           const v = String(row.qty);
           w.rowReads += 1;
-          if (w.onRowRead) w.onRowRead(w.rowReads, w);
           return v;
         }
         return { 'data-itemnumber': row.sku, 'data-cartentry': row.entry || '' }[name] ?? null;
       },
       querySelector: () => ({ value: String(row.qty) }),
-      get isConnected() { return w.cart.includes(row); },
+      // The remove step's first look at the row: a test can change the cart just before it.
+      get isConnected() { const change = w.beforeRemove; w.beforeRemove = null; if (change) change(w); return w.cart.includes(row); },
       contains: (link) => link.owner === row,
     },
     attrs: {
       'data-itemnumber': row.sku,
       'data-cartentry': row.entry || '',
+      'data-homestoreqty': w.stock?.[row.sku] ?? '',
       // A getter: a test can flip the quantity between two reads of the same row.
       get 'data-requestedqty'() {
         if (w.flipOnRead) { w.flipCount += 1; if (w.flipCount === w.flipOnRead) row.qty = 9; }
@@ -74,7 +75,7 @@ function makeWorld(over = {}) {
     },
     children: {
       [S.cartQtyInput]: [el({ value: String(row.qty) })],
-      [S.cartRemoveLine]: [el({ dom: { owner: row, get isConnected() { return w.cart.includes(row); } }, name: `remove:${row.sku}`, onClick: () => { if (!w.removeNoop) w.cart = w.cart.filter((r) => r !== row); } })],
+      [S.cartRemoveLine]: [el({ dom: { owner: row, get isConnected() { return w.cart.includes(row); } }, name: `remove:${row.sku}`, onClick: () => { if (!w.removeNoop && (!w.removeSticks || w.removeSticks())) w.cart = w.cart.filter((r) => r !== row); } })],
     },
   }));
   return w;
@@ -84,11 +85,13 @@ function screens(w) {
   const go = (path) => () => { w.url = `https://www.siteone.com${path}`; };
   const cart = {
     [S.cartRow]: w.cartRowEls(),
+    [S.sessionStore]: [w.sessionStore, w.sessionStore, w.staleBranch || w.sessionStore].map((value) => el({ visible: false, value })),
     [S.pickupTile]: [el({ attrs: { class: w.pickupClass }, text: w.pickupText })],
     [S.cartTotal]: w.cart.length ? [el({ text: w.cartTotalText })] : [], // not shown on an empty cart (walked live)
     [S.cartEmpty]: w.cart.length === 0 && !w.hideEmptyState ? [el({ text: w.emptyText })] : [],
     [S.accountNode]: w.hideAccount ? [] : [el({ text: w.accountText, attrs: w.accountAttr ? { 'data-account-number': w.accountAttr } : {} })],
-    [S.continueCheckout]: [el({ name: 'continue-checkout', onClick: () => { w.url = w.checkoutUrl || 'https://www.siteone.com/en/checkout/multi/siteOne-checkout'; if (w.signOutAfter === 'continue') w.signedOut = true; } })],
+    [S.acceptDelay]: w.delayShown ? [el({ name: 'accept-delay', onClick: () => { w.delayShown = false; go('/en/checkout/multi/siteOne-checkout')(); } })] : [],
+    [S.continueCheckout]: [el({ name: 'continue-checkout', onClick: () => { if (w.delay) { w.delayShown = true; return; } w.url = w.checkoutUrl || 'https://www.siteone.com/en/checkout/multi/siteOne-checkout'; if (w.signOutAfter === 'continue') w.signedOut = true; } })],
   };
   const payment = w.step === 'payment' ? {
     [S.payAtBranchLabel]: [el({ name: 'label:PAY_AT_BRANCH', onClick: () => { w.radioChecked = !w.noRadioCheck; } })],
@@ -100,7 +103,7 @@ function screens(w) {
     [S.accountNode]: w.hideAccount ? [] : [el({ text: w.checkoutAccountText ?? w.accountText, attrs: w.accountAttr ? { 'data-account-number': w.accountAttr } : {} })],
     [S.orderTypeForm]: [el({ visible: false })],
     [S.pickupLocation]: [el({ text: w.checkoutLocText })],
-    [S.checkoutStoreId]: [el({ visible: false, value: '238' })],
+    [S.checkoutStoreId]: [el({ visible: false, value: w.checkoutStore || w.formStore })],
     [S.poInput]: [el({ value: w.poDraft ?? (w.po || w.poOccupied), onFill: (v) => { w.poDraft = v; w.fills.push(v); } })],
     [S.orderTypeSubmit]: [el({ name: 'order-type-submit', onClick: () => {
       // The PO is saved with the form; a sticky server ignores an empty save.
@@ -116,12 +119,19 @@ function screens(w) {
   const placeBtn = () => el({ name: 'place-order', text: 'Place Your Order', onClick: () => { w.placed += 1; if (w.placeClickThrows) throw new Error('Target page closed'); if (!w.noConfirmation) { w.url = w.confirmUrl || 'https://www.siteone.com/en/checkout/orderConfirmation/7700123'; } } });
   // The review page's nodes are the SAME objects on every read (like a real DOM between re-renders),
   // with live text, so a node can be proven to be the one that passed review.
+  // One item block: its code node and its quantity node, each findable from the block.
+  const itemNode = (code, qty) => {
+    const node = live(el({}), code);
+    node.children[S.reviewItemBlock] = [el({ children: { [S.reviewItemCode]: [node], [S.reviewQty]: w.reviewQtyNode ? [live(el({}), qty)] : [] } })];
+    return node;
+  };
   if (!w.reviewNodes) {
     w.reviewNodes = {
+      more: w.moreReview.map((item) => itemNode(() => `Item # : ${item.sku}`, () => `Qty: ${item.qty}`)),
       tender: live(el({ onRead: () => { w.tenderReads += 1; if (w.onTenderRead) w.onTenderRead(w.tenderReads, w); } }), () => w.reviewTenderText),
       pickup: live(el({}), () => w.reviewPickupText),
       account: live(el({}), () => w.reviewAccountText),
-      item: live(el({ children: { [S.reviewItemBlock]: [el({ children: { [S.reviewQty]: w.reviewQtyNode ? [live(el({}), () => w.reviewQtyText)] : [] } })] } }), () => w.reviewCode),
+      item: itemNode(() => w.reviewCode, () => w.reviewQtyText),
       total: live(el({}), () => w.reviewTotalText),
     };
   }
@@ -131,29 +141,37 @@ function screens(w) {
     [S.reviewTender]: w.hideTender ? [] : [rv.tender],
     [S.reviewPickup]: [rv.pickup],
     [S.reviewAccount]: w.hideReviewAccount ? [] : [rv.account],
-    [S.reviewItemCode]: [rv.item],
+    [S.reviewItemCode]: [rv.item, ...rv.more],
     [S.reviewTotal]: [rv.total],
     [S.placeOrder]: placeBtns(),
   };
   const confirmation = { [S.body]: [el({ text: w.confirmationBody })], ...(w.confirmationField ? { [S.confirmationNumber]: [el({ text: w.confirmationBody })] } : {}), [S.heading]: [el({ text: 'Order Received' })], [S.confirmationTotal]: w.confirmTotalText == null ? (w.onConfirmRead && w.url.includes('/orderConfirmation/') ? (w.onConfirmRead((w.confirmReads = (w.confirmReads || 0) + 1), w), []) : []) : [el({ text: w.confirmTotalText })] };
+  const sku = w.url.split('/p/')[1] || SKU;
   const product = {
     [S.accountNode]: (w.productAccountText ?? w.accountText) === '' ? [] : [el({ text: w.productAccountText ?? w.accountText, attrs: w.accountAttr ? { 'data-account-number': w.accountAttr } : {} })],
-    [S.brandItemNumber]: [el({ text: w.brandText })],
-    [S.formBrandItemNumber]: [el({ visible: false, value: w.formSku })],
+    [S.brandItemNumber]: [el({ text: sku === SKU ? w.brandText : `CSI-PEST : ${sku}` })],
+    [S.formBrandItemNumber]: [el({ visible: false, value: sku === SKU ? w.formSku : sku })],
     [S.formStoreId]: [el({ visible: false, value: w.formStore })],
-    [S.uomRow]: w.uomRows.map((r) => el({ attrs: {}, text: r.label })),
+    [S.sessionStore]: w.productSession ? [el({ visible: false, value: w.productSession })] : cart[S.sessionStore],
+    [S.nearbyNote]: w.nearbyNote ? [el({ text: w.nearbyNote })] : [],
+    [S.byRequest]: w.byRequest.includes(sku) ? [el({ text: 'Available by Request' })] : [],
+    [S.uomRow]: w.uomRows.map((r) => el({ attrs: r.attrs || {}, text: r.label })),
     [S.uomSelected]: w.uomRows.filter((r) => r.selected).map((r) => el({ attrs: { 'data-inventorymultiplier': String(r.mult) } })),
     [S.pdpQty]: [el({ onFill: (v) => { w.qty = Number(v); } })],
-    [S.addToCart]: [el({ name: 'add-to-cart', onClick: () => {
+    [S.addToCart]: w.soldOut.includes(sku) ? [] : [el({ name: 'add-to-cart', onClick: () => {
+      if (!w.lands(sku)) return;
       w.entrySeq += 1;
-      w.cart.push({ sku: SKU, qty: w.addBehavior === 'wrongQty' ? w.qty + 1 : w.qty, entry: `E${w.entrySeq}` });
+      w.cart.push({ sku, qty: w.addBehavior === 'wrongQty' ? w.qty + 1 : w.qty, entry: `E${w.entrySeq}` });
       if (w.addBehavior === 'noEntry') w.cart[w.cart.length - 1].entry = '';
       if (w.addBehavior === 'extraRow') w.cart.push({ sku: 'OTHER-1', qty: 1, entry: 'X1' });
     } })],
   };
-  const search = { [S.searchResult]: Array.from({ length: w.searchHits }, () => el({ attrs: { href: '/p/PRODUCT-1' } })) };
+  const asked = w.url.split('text=')[1] || SKU;
+  const hits = (w.searchShows || Array(w.searchHits).fill([asked, `/p/${asked}`])).map(([number, href]) => ({ number, hit: el({ attrs: { href } }) }));
+  const search = { [S.searchResult]: hits.map(({ hit }) => hit), [S.resultFor(asked)]: hits.filter(({ number }) => number === asked).map(({ hit }) => hit) };
+  const store = { [S.accountNode]: cart[S.accountNode], ...Object.fromEntries(['9', '238'].map((id) => [S.makeMyStore(id), [el({ name: `make-my-branch ${id}`, onClick: () => { if (!w.branchStuck) w.sessionStore = id; } })]])) };
   const okta = { [S.oktaIdentifier]: [el({ name: 'okta-identifier', value: w.identifierValue })] };
-  const byPath = { '/en/cart': cart, '/en/checkout/multi/siteOne-checkout': checkout, '/en/checkout/multi/order-summary/view': review, '/en/search': search, '/p/PRODUCT-1': product };
+  const byPath = { '/en/cart': cart, '/en/checkout/multi/siteOne-checkout': checkout, '/en/checkout/multi/order-summary/view': review, '/en/search': search, '/en/store/9': store, '/en/store/238': store, [`/p/${sku}`]: product, [`/${sku}-the-item/p/${sku}`]: product };
   return { byPath, okta, confirmation };
 }
 
@@ -238,7 +256,7 @@ function makeBrowser(w) {
   return { browser, page };
 }
 
-async function run(over = {}, { env = ENV, args = {}, verdicts, onCall } = {}) {
+async function run(over = {}, { env = ENV, args = {}, verdicts, onCall, how = 'place' } = {}) {
   const w = makeWorld(over);
   const { browser } = makeBrowser(w);
   const calls = [];
@@ -251,7 +269,7 @@ async function run(over = {}, { env = ENV, args = {}, verdicts, onCall } = {}) {
   let result;
   let error;
   try {
-    result = await adapter.place({ vendorSku: SKU, quantity: 2, beforeSubmit, ...args }, { env, connect: async () => browser, ...OPTS });
+    result = await adapter[how]({ vendorSku: SKU, quantity: 2, beforeSubmit, ...args }, { env, connect: async () => browser, ...OPTS });
   } catch (e) { error = e; }
   return { w, result, error, beforeSubmit, calls };
 }
@@ -326,11 +344,46 @@ test('search that does not show exactly one result refuses sku_not_found', async
   expect((await run({ searchHits: 2 })).error.refuse).toBe('sku_not_found');
 });
 
+test('a search that also finds other products opens the one that shows exactly the item number', async () => {
+  // Live 12-24: 13752 also finds 13752-IPS, whose link starts with the same number.
+  const shows = (own) => ({ searchShows: [['STD-18333', '/std-18333-golf-cups/p/300948'], [`${SKU}-IPS`, `/${SKU}-ips-pvc-cement/p/396236`], ...own] });
+  const { w, result } = await run(shows([[SKU, `/${SKU}-the-item/p/${SKU}`]]));
+  expect(result.externalOrderNumber).toBe('7700123');
+  expect(w.gotos.filter((url) => url.includes('/p/'))).toEqual([`https://www.siteone.com/${SKU}-the-item/p/${SKU}`]);
+  expect((await run(shows([]))).error.refuse).toBe('sku_not_found');
+});
+
+test('a line SiteOne did not take out the first time is taken out the second time', async () => {
+  let removals = 0;
+  const { w, error } = await run({ reviewTenderText: 'Payment Method Credit Card, Lakewood Ranch 238', removeSticks: () => { removals += 1; return removals > 1; } });
+  expect(error.evidence).toMatchObject({ cleanup: 'row_removed' });
+  expect([w.cart, removals]).toEqual([[], 2]);
+});
+
 test('storeId mismatch refuses store_mismatch', async () => {
   const { w, error } = await run({ formStore: '104' });
   expect(error.refuse).toBe('store_mismatch');
+  // Live 12-24: SiteOne shows a product this branch does not have at the next branch that does. The office reads that.
+  expect(require('../services/procurement/cart-stop').whyWords(error.refuse)).toBe('Not at this branch');
   expect(w.clicks).not.toContain('add-to-cart');
   expectSafe(w);
+});
+
+// Live 12-24 at #238: item 13752 is only at #9, the form names 9, and SiteOne says to add it here.
+test('a product only a nearby branch has can be added while the login shops at ours, and only then', async () => {
+  const nearbyNote = 'This item is unavailable at your branch but can be found nearby. You can add it to your cart now, and the branch will confirm the pickup or delivery date.';
+  const nearby = { formStore: '9', checkoutStore: '238' };
+  const ok = await run({ ...nearby, nearbyNote, delay: true });
+  expect(ok.result).toMatchObject({ externalOrderNumber: '7700123', evidence: { delayAccepted: true } });
+  expect(ok.w.clicks.filter((c) => c === 'accept-delay')).toHaveLength(1);
+  for (const over of [{ ...nearby, nearbyNote: 'Additional charges may apply.' }, { ...nearby, nearbyNote, productSession: '9' }]) {
+    const { w, error } = await run(over);
+    expect(error.refuse).toBe('store_mismatch');
+    expect(w.clicks).not.toContain('add-to-cart');
+  }
+  // The pickup itself never moves: checkout at the other branch stops.
+  expect((await run({ ...nearby, nearbyNote, checkoutStore: '9' })).error.refuse).toBe('store_mismatch');
+  expect((await run({ ...nearby, nearbyNote, checkoutLocText: 'Pickup at #9, Sarasota' })).error.refuse).toBe('pickup_not_selected');
 });
 
 test('Case / Pallet unit of measure refuses uom_mismatch; Each / Bag passes', async () => {
@@ -442,10 +495,19 @@ test('a cap check that throws is run-level, not a parked order', async () => {
   expectSafe(w);
 });
 
+test('a switch changed at any check stops the run, and the caller can tell it from a failed check', async () => {
+  for (const at of ['cart total', 'order', 'final claim check']) {
+    const beforeSubmit = async (_cents, what) => { if (what === at) throw Object.assign(new Error('switched'), { runLevel: true, switchChanged: true }); return { ok: true }; };
+    const { w, error } = await run({}, { args: { beforeSubmit } });
+    expect(error).toMatchObject({ runLevel: true, switchChanged: true });
+    expect(w.placed).toBe(0);
+  }
+});
+
 test('dry run never clicks Place order and removes only our row', async () => {
   const { w, result } = await run({}, { env: { ...ENV, SITEONE_BOT_DRY_RUN: 'true' }, args: { poNumber: 'PO-5' } });
   expect(result).toMatchObject({ dryRun: true, amountCents: 11040, externalOrderNumber: null });
-  expect(result.evidence).toMatchObject({ reviewTotalCents: 11040, reviewItem: SKU, placeButton: 'place your order', cleanup: 'row_removed', poSkipped: 'dry_run' });
+  expect(result.evidence).toMatchObject({ reviewTotalCents: 11040, reviewItems: [{ code: SKU, qty: 2 }], placeButton: 'place your order', cleanup: 'row_removed', poSkipped: 'dry_run' });
   expect(w.fills).toEqual([]); // a dry run never types a PO
   expect(result.evidence.poCleared).toBeUndefined();
   expect(w.placed).toBe(0);
@@ -703,7 +765,7 @@ test('R4 cleanup: removal is bound to the verified row (cart entry, item, quanti
   expect(replaced.error.evidence.cleanup).toBe('row_absent'); // our entry is gone; the new line is not ours
   expect(replaced.w.clicks.filter((c) => c.startsWith('remove:'))).toEqual([]);
   // The quantity changes between locating the row and clicking its remove link: re-verified, left.
-  const flipped = await run({}, { verdicts: refuse, onCall: (n, w) => { if (n === 2) { w.flipOnRead = 2; w.flipCount = 0; } } });
+  const flipped = await run({}, { verdicts: refuse, onCall: (n, w) => { if (n === 2) { w.flipOnRead = 1; w.flipCount = 0; } } });
   expect(flipped.w.cart).toEqual([{ sku: SKU, qty: 9, entry: 'E1' }]);
   expect(flipped.error.evidence.cart_left_for_owner).toBe(true);
   expect(flipped.w.clicks.filter((c) => c.startsWith('remove:'))).toEqual([]);
@@ -988,12 +1050,12 @@ test('R7 account: re-proven on the product page before Add to Cart and on the ch
 
 test('R12 cleanup: a quantity edited in place between the last check and the remove is never removed', async () => {
   const refuse = [{ ok: true }, { ok: false, reason: 'over_monthly_cap' }];
-  // Row reads: the remove step's own in-browser read is the last one; the owner's phone edits the line just before it.
-  const edited = await run({}, { verdicts: refuse, onCall: (n, w) => { if (n === 2) w.onRowRead = (reads, world) => { if (reads === 2) world.cart[0].qty = 5; }; } });
+  // The owner's phone edits the line just before the one step that checks and removes it.
+  const edited = await run({}, { verdicts: refuse, onCall: (n, w) => { if (n === 2) w.beforeRemove = (world) => { world.cart[0].qty = 5; }; } });
   expect(edited.error.evidence).toMatchObject({ cleanup: 'cart_left_for_owner' });
   expect(edited.w.handleClicks).toEqual([]);
   expect(edited.w.cart).toHaveLength(1);
-  expect(edited.w.rowReads).toBe(3); // the third read is the one-step remove itself: it refused there
+  expect(edited.w.rowReads).toBe(1); // that step's own read: it refused there
   expectSafe(edited.w);
 });
 
@@ -1055,7 +1117,7 @@ test('R7 cleanup: the remove click goes to the link handle inside the verified r
   // A DOM click inside the one browser step that re-proves the row is ours.
   expect(exact.w.handleClicks).toEqual([{ dom: true }]);
   // The row is replaced by an identical-looking one after the handle was read: the old handle is detached.
-  const replaced = await run({}, { verdicts: refuse, onCall: (n, w) => { if (n === 2) w.onRowRead = (reads, world) => { if (reads === 1) world.cart[0] = { sku: SKU, qty: 2, entry: 'E1' }; }; } });
+  const replaced = await run({}, { verdicts: refuse, onCall: (n, w) => { if (n === 2) w.beforeRemove = (world) => { world.cart[0] = { sku: SKU, qty: 2, entry: 'E1' }; }; } });
   expect(replaced.error.evidence).toMatchObject({ cleanup: 'cart_left_for_owner', cart_left_for_owner: true });
   expect(replaced.w.clicks.filter((c) => c.startsWith('remove:'))).toEqual([]); // a locator click would have logged here
   expect(replaced.w.handleClicks).toEqual([]);
@@ -1151,6 +1213,15 @@ describe('live SiteOne DOM selectors (walked 2026-11-29)', () => {
     expect(sub.w.placed).toBe(0);
   });
 
+  test('a product sold one way only shows no multiplier: it passes as Each, never as a case or with a second choice', async () => {
+    const only = (over, more = []) => run({ uomRows: [{ label: 'Each', mult: '', selected: true, attrs: { 'data-inventoryuomdesc': 'Each', 'data-sellableuomscount': '1', ...over } }, ...more] });
+    expect((await only({})).result.evidence.uom).toBe('single_unit');
+    for (const refused of [await only({ 'data-inventoryuomdesc': 'Case' }), await only({ 'data-sellableuomscount': '3' }), await only({ 'data-inventorymultiplier': '' }), await only({}, [{ label: 'Case(4)', mult: 4 }])]) {
+      expect(refused.error.refuse).toBe('uom_mismatch');
+      expect(refused.w.clicks).not.toContain('add-to-cart');
+    }
+  });
+
   test('decimal unit-of-measure multiplier "1.0" passes while "2.0" and "1.5" refuse uom_mismatch', async () => {
     const ok = await run({ uomRows: [{ label: 'Each', mult: '1.0', selected: true }] });
     expect(ok.result.externalOrderNumber).toBe('7700123');
@@ -1160,5 +1231,143 @@ describe('live SiteOne DOM selectors (walked 2026-11-29)', () => {
       expect(r.error.refuse).toBe('uom_mismatch');
       expect(r.w.placed).toBe(0);
     }
+  });
+});
+
+describe('one order for several products', () => {
+  const [B, C] = ['B-200', 'C-300'];
+  const three = { args: { lines: [{ vendorSku: SKU, quantity: 2 }, { vendorSku: B, quantity: 1 }, { vendorSku: C, quantity: 4 }], poNumber: 'WAVES-1' } };
+  let shown;
+  beforeEach(() => { shown = { moreReview: [{ sku: B, qty: 1 }, { sku: C, qty: 4 }] }; });
+  const adds = (w) => w.clicks.filter((c) => c === 'add-to-cart').length;
+  const placeClicks = (w) => w.clicks.filter((c) => c === 'place-order').length;
+
+  test('three products go out as one order with one PO, one click and one number', async () => {
+    const { w, result, beforeSubmit } = await run(shown, three);
+    expect(result).toMatchObject({ externalOrderNumber: '7700123', amountCents: 11040, evidence: { reviewItems: [{ code: SKU, qty: 2 }, { code: B, qty: 1 }, { code: C, qty: 4 }] } });
+    expect([adds(w), placeClicks(w), w.po]).toEqual([3, 1, 'WAVES-1']);
+    expect(beforeSubmit.mock.calls.map(([, what]) => what)).toEqual(['cart total', 'order', 'final claim check']);
+    expectSafe(w);
+  });
+
+  test('a price check reads the total, never clicks or types a PO, and empties the cart, with the dry run switched off', async () => {
+    const { w, result } = await run({ ...shown, stock: { [SKU]: '2', [B]: '14' } }, { ...three, how: 'quoteOrder' });
+    expect(result).toMatchObject({ inStock: 2, short: [C] }); // the third shows no count, so it is not claimed
+    expect(ENV.SITEONE_BOT_DRY_RUN).toBe('false');
+    expect(result).toMatchObject({ totalCents: 11040, evidence: { cleanup: 'row_removed' } });
+    expect(result.externalOrderNumber).toBeUndefined();
+    expect([placeClicks(w), w.placed, w.fills, w.cart]).toEqual([0, 0, [], []]);
+    expect(result.evidence.cart_left_for_owner).toBeUndefined();
+    expectSafe(w);
+  });
+
+  test.each([
+    ['is not sold at the branch', { soldOut: [B] }, 'not_available'],
+    ['never lands in the cart', { lands: (sku) => sku !== B }, 'cart_mismatch'],
+    ['is sold by request only', { byRequest: [B] }, 'by_request'],
+  ])('a second product that %s buys nothing, names it, and takes the first one out again', async (_what, over, refuse) => {
+    const { w, error } = await run({ ...shown, ...over }, three);
+    expect(error).toMatchObject({ refuse, vendorSku: B });
+    expect(error.evidence.cart_left_for_owner).toBeUndefined();
+    expect([w.cart, w.placed]).toEqual([[], 0]);
+    expect(w.clicks).not.toContain('continue-checkout');
+    expectSafe(w);
+  });
+
+  // Owner 2026-12-24: what the branch is short of is still priced and bought, and named before Buy.
+  test('a product the branch has too few of is still priced, named, and bought', async () => {
+    const few = () => ({ ...shown, stock: { [SKU]: '9', [B]: '0', [C]: '3' } });
+    expect((await run(few(), { ...three, how: 'quoteOrder' })).result).toMatchObject({ totalCents: 11040, inStock: 1, short: [B, C] });
+    const { w, result } = await run(few(), three);
+    expect([result.externalOrderNumber, w.placed]).toEqual(['7700123', 1]);
+  });
+
+  test('by request only is never added, even when the page also shows an Add button', async () => {
+    const { w, error } = await run({ byRequest: [SKU] });
+    expect(error).toMatchObject({ refuse: 'by_request', vendorSku: SKU });
+    expect(w.clicks).not.toContain('add-to-cart');
+    expectSafe(w);
+  });
+
+  test('cleanup takes out this run\'s lines, newest first, and leaves a line someone else added', async () => {
+    const { w, error } = await run({ ...shown, reviewTenderText: 'Payment Method Credit Card, Lakewood Ranch 238', signOutAfter: null, onTenderRead: (_n, world) => { if (!world.cart.some(({ sku }) => sku === 'THEIRS')) world.cart.push({ sku: 'THEIRS', qty: 1, entry: 'X1' }); } }, three);
+    expect(error.refuse).toBe('not_pay_at_branch');
+    expect(w.clicks.filter((c) => c.startsWith('remove:'))).toEqual([`remove:${C}`, `remove:${B}`, `remove:${SKU}`]);
+    expect(w.cart).toEqual([{ sku: 'THEIRS', qty: 1, entry: 'X1' }]);
+  });
+
+  test('a line someone put in place of ours while the next one was added stops the run, and stays in the cart', async () => {
+    const { w, error } = await run({ ...shown, lands(sku) { if (sku === B) this.cart[0] = { sku: SKU, qty: 2, entry: 'THEIRS' }; return true; } }, three);
+    expect(error.refuse).toBe('cart_mismatch');
+    expect(w.cart).toEqual([{ sku: SKU, qty: 2, entry: 'THEIRS' }]);
+  });
+
+  test.each([
+    ['a missing item', { moreReview: [{ sku: B, qty: 1 }] }, 'review_item_mismatch'],
+    ['an item nobody ordered', { moreReview: [{ sku: B, qty: 1 }, { sku: 'Z-9', qty: 4 }] }, 'review_item_mismatch'],
+    ['the same item twice', { moreReview: [{ sku: B, qty: 1 }, { sku: B, qty: 1 }] }, 'review_item_mismatch'],
+    ['another quantity of the last item', { moreReview: [{ sku: B, qty: 1 }, { sku: C, qty: 5 }] }, 'review_qty_mismatch'],
+  ])('a review page with %s is never bought', async (_what, over, refuse) => {
+    const { w, error } = await run(over, three);
+    expect(error.refuse).toBe(refuse);
+    expect([w.placed, w.cart]).toEqual([0, []]);
+  });
+
+  test('a quantity of the last item that changes at the click stops the click', async () => {
+    const { w, error } = await run(shown, { ...three, onCall: (n, world) => { if (n === 3) world.moreReview[1].qty = 40; } });
+    expect(error.refuse).toMatch(/^review_/);
+    expect(error.clicked).toBe(false); // said outright: the order may be given back
+    expect(w.placed).toBe(0);
+  });
+
+  test('Chrome lost during the click itself is an unknown outcome, never a retry', async () => {
+    const { w, error } = await run({ ...shown, placeClickThrows: true }, three);
+    expect(error).toMatchObject({ ambiguous: true });
+    expect([error.runLevel, error.clicked]).toEqual([undefined, undefined]);
+    expect([w.placed, w.cart.length]).toEqual([1, 3]);
+  });
+
+  test('the same item twice, no item, or too many are refused before the browser opens', async () => {
+    const line = { vendorSku: SKU, quantity: 1 };
+    const many = Array.from({ length: 21 }, (_x, i) => ({ vendorSku: `S${i}`, quantity: 1 }));
+    for (const [lines, refuse] of [[[line, line], 'duplicate_item'], [[], 'too_many_items'], [many, 'too_many_items']]) {
+      const { w, error } = await run({}, { args: { lines } });
+      expect(error.refuse).toBe(refuse);
+      expect(w.gotos).toEqual([]);
+    }
+  });
+});
+
+describe('the branch it buys at', () => {
+  const sarasota = { env: { ...ENV, SITEONE_APPROVED_STORE_ID: '9', SITEONE_APPROVED_PICKUP: '#9,Sarasota' } };
+  const at9 = { formStore: '9', reviewPickupText: 'Pickup #9, Sarasota', pickupText: 'Pickup #9, Sarasota', checkoutLocText: 'Pickup at #9, Sarasota' };
+
+  test('it changes to the other branch with an empty cart, before anything is added', async () => {
+    const { w, result } = await run(at9, { ...sarasota, how: 'quoteOrder' });
+    expect(result.totalCents).toBe(11040);
+    expect(w.clicks.indexOf('make-my-branch 9')).toBeLessThan(w.clicks.indexOf('add-to-cart'));
+    expect(w.clicks.filter((c) => c.startsWith('make-my-branch'))).toEqual(['make-my-branch 9', 'make-my-branch 238']);
+  });
+
+  test('a branch that did not change stops the run with nothing added', async () => {
+    const { w, error } = await run({ ...at9, branchStuck: true }, sarasota);
+    expect(error.refuse).toBe('branch_not_changed');
+    expect(w.clicks).not.toContain('add-to-cart');
+  });
+
+  test('afterwards the login is back at the branch it was on', async () => {
+    const { w, result } = await run(at9, { ...sarasota, how: 'quoteOrder' });
+    expect([w.sessionStore, w.cart, result.evidence.branchLeftAt]).toEqual(['238', [], undefined]);
+  });
+
+  test('copies of the branch field that disagree are not a known branch', async () => {
+    const { error } = await run({ ...at9, staleBranch: '238' }, sarasota);
+    expect(error.refuse).toBe('branch_not_changed');
+  });
+
+  test('a cart that holds something is never moved to another branch', async () => {
+    const { w, error } = await run({ ...at9, cart: [{ sku: 'THEIRS', qty: 1, entry: 'X1' }] }, sarasota);
+    expect(error.cartNotEmpty).toBe(true);
+    expect([w.clicks, w.sessionStore]).toEqual([[], '238']);
   });
 });

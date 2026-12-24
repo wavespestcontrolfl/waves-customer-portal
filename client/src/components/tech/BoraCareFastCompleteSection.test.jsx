@@ -229,7 +229,7 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    const sendBtn = await screen.findByRole('button', { name: 'Complete & send' });
+    const sendBtn = await screen.findByRole('button', { name: 'Send and finish' });
     await waitFor(() => expect(sendBtn.disabled).toBe(false));
 
     // Verify writer received Bora-Care method, dilution rate, target, areas, and boraCare object
@@ -299,7 +299,7 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     fireEvent.click(screen.getByRole('button', { name: 'Use 6.8 gal estimate' }));
 
     // Opening Edit amounts must NOT throw UNIT_CHOICES[row.dimension].map()
-    const editBtn = await screen.findByRole('button', { name: /Edit amounts/i });
+    const editBtn = await screen.findByRole('button', { name: 'Edit' });
     fireEvent.click(editBtn);
     const amountInput = await screen.findByLabelText('Bora-Care');
     expect(amountInput).toHaveValue(6.8);

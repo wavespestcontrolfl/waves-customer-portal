@@ -1,6 +1,6 @@
 /**
- * Weekly buy list alerts (procurement/weekly-buy-alert.js): the alert text, one
- * per technician with something to say, the Monday-to-Saturday life of each
+ * Weekly buy list alert (procurement/weekly-buy-alert.js): the alert text, one
+ * alert for everyone's list and what else is low, the Monday-to-Saturday life of each
  * alert (raise, ring again only on growth, refresh quietly, close, end of week),
  * and a failure that surfaces. A fake notifier and a fake alert store stand in
  * for the notification service; the SQL of the real store is in
@@ -10,7 +10,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/admin-alert-episodes', () => ({ raiseAdminAlertWithReopen: jest.fn(async () => ({ id: 'n1' })), openAdminAlertKeys: jest.fn(), closeAdminAlertKeys: jest.fn() }));
 
-const { runWeeklyBuyList, specFor, detailFor, whyFor, growth } = require('../services/procurement/weekly-buy-alert');
+const { runWeeklyBuyList, wholeOf, specFor, detailFor, whyFor, growth } = require('../services/procurement/weekly-buy-alert');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 
 const item = (over = {}) => ({
@@ -34,6 +34,7 @@ function fakeIo({ standing = {}, open = [] } = {}) {
     close: jest.fn(async (keys, reason) => { closed.push([keys, reason]); return keys.length; }),
   };
 }
+const detail = (group, over) => { const list = listOf([group], over); return detailFor(wholeOf(list), list); };
 const notifier = () => jest.fn(async () => ({ id: 'n1' }));
 const stated = (items, extra = {}) => ({ open: true, cleared: false, weeklyBuy: { signature: 'old', items, ...extra } });
 
@@ -42,12 +43,14 @@ describe('alert text', () => {
     const list = listOf([entry({ notes: ['Synthetic Liquid: stock not counted, treated as none on hand.'], warnings: ['1 lawn visit has no lawn plan'] })]);
     const { spec, key } = specFor(list.technicians[0], list);
     const composed = composeAdminAlert(spec); // throws when the headline or why break the alert rules
-    expect(key).toBe('weekly-buy:tech-a:2026-12-07');
-    expect(composed.headline).toBe("Inventory — buy Alex's supplies, week of Dec 7");
+    expect(key).toBe('weekly-buy:all:2026-12-07');
+    expect(composed.headline).toBe("Inventory — buy supplies, week of Dec 7");
     expect(composed.why).toBe('1 product to buy, preferred store Synthetic Supply North, about $107.00; 1 warning to check.');
-    expect(detailFor(list.technicians[0], list)).toBe([
-      'Preferred store: Synthetic Supply North (each line names the vendor its pack and price come from)',
+    expect(detail(list.technicians[0])).toBe([
       'Week: Dec 7 to Dec 12',
+      '',
+      'For Alex Sample',
+      'Preferred store: Synthetic Supply North (each line names the vendor its pack and price come from)',
       '1 x 2.5 gal Synthetic Liquid from Synthetic Supply (need 3.1 gal, on hand 1.2 gal)',
       'Estimated total: $107.00',
       'Notes:',
@@ -63,7 +66,7 @@ describe('alert text', () => {
       item({ productId: 'p2', name: 'No Price', packs: null, packLabel: null, estCostCents: null, shortQty: 4, needQty: 4, onHand: 0 }),
       item({ productId: 'p3', name: 'House Liquid', packs: 2, packLabel: '1 gal', reasons: ['pest_mix', 'spare_floor'] }),
     ] });
-    const text = detailFor(group, listOf([group], { fromDate: '2026-12-09' }));
+    const text = detail(group, { fromDate: '2026-12-09' });
     expect(text).toContain('Week: Dec 7 to Dec 12, counted from Dec 9');
     expect(text).toContain('HOLD Held Fert: short 60 lb (need 60 lb, on hand 0 lb); N/P fertilizer blackout, not bought');
     expect(text).toContain('No Price: buy about 4 gal, no pack or price on file from Synthetic Supply (need 4 gal, on hand 0 gal)');
@@ -73,7 +76,7 @@ describe('alert text', () => {
   test('deal callout distinguishes clean delivered prices from + shipping/hazmat promos', () => {
     const cleanDeal = item({ activeDeal: { kind: 'promo_price', vendorName: 'SiteOne', deliveredPerUnit: 0.75, plusShipping: false, unit: 'fl_oz', endsAt: '2026-12-15' } });
     const plusShipDeal = item({ productId: 'p2', activeDeal: { kind: 'promo_price', vendorName: 'Veseris', deliveredPerUnit: 1, plusShipping: true, unit: 'fl_oz', endsAt: '2026-12-20' } });
-    const text = detailFor(entry({ items: [cleanDeal, plusShipDeal] }), listOf([entry()]));
+    const text = detail(entry({ items: [cleanDeal, plusShipDeal] }));
     expect(text).toContain('Deal: SiteOne $0.75/fl_oz delivered, ends 2026-12-15');
     expect(text).toContain('Deal: Veseris $1/fl_oz + shipping/hazmat, ends 2026-12-20');
   });
@@ -86,26 +89,26 @@ describe('alert text', () => {
       expect(composed.headline.length).toBeLessThanOrEqual(60);
       expect(whyFor(group).length).toBeLessThanOrEqual(110);
     }
-    expect(specFor({ ...empty, items: [item()] }, listOf([])).key).toBe('weekly-buy:unassigned:2026-12-07');
+    expect(specFor({ ...empty, items: [item()] }, listOf([])).key).toBe('weekly-buy:all:2026-12-07');
   });
 
   test('a store name that would break the alert rules is left out of the sentence, not the body', () => {
     const group = entry({ supplyStore: 'Synthetic Supply Inc. North Branch' });
     expect(whyFor(group)).not.toMatch(/Inc\./);
-    expect(detailFor(group, listOf([group]))).toContain('Preferred store: Synthetic Supply Inc. North Branch');
+    expect(detail(group)).toContain('Preferred store: Synthetic Supply Inc. North Branch');
   });
 
   test('activeDeal appends a live deal callout to the body line and leaves non-deal items untouched', () => {
     const withPromo = entry({
       items: [item({ activeDeal: { kind: 'promo_price', vendorName: 'SiteOne', deliveredPerUnit: 0.62, unit: 'fl_oz', endsAt: '2026-12-15' } })],
     });
-    const text = detailFor(withPromo, listOf([withPromo]));
+    const text = detail(withPromo);
     expect(text).toContain('— Deal: SiteOne $0.62/fl_oz delivered, ends 2026-12-15');
   });
 });
 
 describe('Monday run', () => {
-  test('raises one alert for each technician with something to buy or a warning, none for an empty one', async () => {
+  test('raises ONE alert with a part for each technician who has something to buy or a warning, none for an empty one', async () => {
     const notify = notifier();
     const io = fakeIo();
     const list = listOf([
@@ -113,18 +116,20 @@ describe('Monday run', () => {
       entry({ technicianId: 'tech-c', technicianName: 'Casey Sample', items: [], estTotalCents: null }),
     ]);
     const result = await runWeeklyBuyList({ list, io, notify });
-    expect(result).toMatchObject({ weekStart: '2026-12-07', raised: 2, unchanged: 0, closed: 0 });
-    expect(notify).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ weekStart: '2026-12-07', raised: 1, unchanged: 0, closed: 0 });
+    expect(notify).toHaveBeenCalledTimes(1);
     const [category, title, why, opts] = notify.mock.calls[0];
     expect(category).toBe('system');
-    expect(title).toBe("Inventory — buy Alex's supplies, week of Dec 7");
+    expect(title).toBe("Inventory — buy supplies, week of Dec 7");
     expect(why).toMatch(/1 product to buy/);
     expect(opts).toMatchObject({
-      bell: true, dedupeKey: 'weekly-buy:tech-a:2026-12-07', refreshOnDedupe: true, link: '/admin/inventory?tab=restock',
-      metadata: { subject: { type: 'check', id: 'weekly-buy:tech-a:2026-12-07' }, doneWhen: 'supplies_bought', who: 'person', weeklyBuy: { weekStart: '2026-12-07', technicianId: 'tech-a', items: [{ productId: 'p1', packs: 1, shortQty: 1.9 }] } },
+      bell: true, dedupeKey: 'weekly-buy:all:2026-12-07', refreshOnDedupe: true, link: '/admin/schedule?cart=1',
+      metadata: { subject: { type: 'check', id: 'weekly-buy:all:2026-12-07' }, doneWhen: 'supplies_bought', who: 'person', weeklyBuy: { weekStart: '2026-12-07', items: [{ productId: 'p1', packs: 1, shortQty: 1.9 }] } },
     });
     expect(opts.ringOnRefresh()).toBe(true);
-    expect(notify.mock.calls[1][3].dedupeKey).toBe('weekly-buy:tech-b:2026-12-07');
+    expect(opts.detail).toContain('For Alex Sample\nPreferred store');
+    expect(opts.detail).toContain('For Blake Sample\n');
+    expect(opts.detail).not.toContain('Casey');
   });
 
   test('nothing to buy and no warning: no alert at all', async () => {
@@ -135,9 +140,9 @@ describe('Monday run', () => {
   });
 
   test('closes the alerts of earlier weeks', async () => {
-    const io = fakeIo({ open: ['weekly-buy:tech-a:2026-11-30', 'weekly-buy:unassigned:2026-11-30', 'weekly-buy:tech-a:2026-12-07'] });
+    const io = fakeIo({ open: ['weekly-buy:tech-a:2026-11-30', 'weekly-buy:unassigned:2026-11-30', 'weekly-buy:all:2026-12-07'] });
     const result = await runWeeklyBuyList({ list: listOf([entry()]), io, notify: notifier() });
-    expect(io.closed).toEqual([[['weekly-buy:tech-a:2026-11-30', 'weekly-buy:unassigned:2026-11-30'], 'week_over']]);
+    expect(io.closed).toEqual([[['weekly-buy:tech-a:2026-11-30', 'weekly-buy:unassigned:2026-11-30'], 'week_over']]); // this week's stays
     expect(result.closed).toBe(2);
   });
 
@@ -147,7 +152,7 @@ describe('Monday run', () => {
     await runWeeklyBuyList({ list: listOf([group]), io: fakeIo(), notify: first });
     const sent = first.mock.calls[0][3].metadata.weeklyBuy;
     const second = notifier();
-    const result = await runWeeklyBuyList({ list: listOf([group]), io: fakeIo({ standing: { 'weekly-buy:tech-a:2026-12-07': { open: true, cleared: false, weeklyBuy: sent } } }), notify: second });
+    const result = await runWeeklyBuyList({ list: listOf([group]), io: fakeIo({ standing: { 'weekly-buy:all:2026-12-07': { open: true, cleared: false, weeklyBuy: sent } } }), notify: second });
     expect(second).not.toHaveBeenCalled();
     expect(result.unchanged).toBe(1);
   });
@@ -160,36 +165,36 @@ describe('held lines, partial totals and a check-only list', () => {
     const group = entry({ items: [held()], estTotalCents: null });
     const list = listOf([group]);
     expect(whyFor(group)).toBe('1 held for the fertilizer blackout.');
-    expect(composeAdminAlert(specFor(group, list).spec).headline).toBe("Inventory — check Alex's supplies, week of Dec 7");
+    expect(composeAdminAlert(specFor(group, list).spec).headline).toBe("Inventory — check supplies, week of Dec 7");
     // beside a real purchase it stays a purchase list, and the count of products to buy leaves the hold out
     const mixed = entry({ items: [item(), held()] });
     expect(whyFor(mixed)).toBe('1 product to buy, preferred store Synthetic Supply North, about $107.00; 1 held for the fertilizer blackout.');
-    expect(composeAdminAlert(specFor(mixed, list).spec).headline).toMatch(/buy Alex's supplies/);
+    expect(composeAdminAlert(specFor(mixed, list).spec).headline).toMatch(/buy supplies/);
   });
 
   test('a line with no price makes the total partial, in the sentence and the body', () => {
     const group = entry({ items: [item(), item({ productId: 'p2', name: 'No Price', packs: null, packLabel: null, estCostCents: null })], unpricedLines: 1 });
     expect(whyFor(group)).toBe('2 products to buy, preferred store Synthetic Supply North, about $107.00, 1 unpriced.');
-    expect(detailFor(group, listOf([group]))).toContain('Estimated total: $107.00; 1 line has no price, so the total leaves it out');
+    expect(detail(group)).toContain('Estimated total: $107.00; 1 line has no price, so the total leaves it out');
     const none = entry({ items: [item({ packs: null, packLabel: null, estCostCents: null })], estTotalCents: null, unpricedLines: 1 });
-    expect(detailFor(none, listOf([none]))).toContain('Estimated total: 1 line has no price, so the total leaves it out');
+    expect(detail(none)).toContain('Estimated total: 1 line has no price, so the total leaves it out');
   });
 
   test('a priced line whose price row carries a shipping charge says "plus shipping", on the line and in the total', () => {
     const group = entry({ items: [item({ plusShipping: true })], estTotalCents: 10700, shippingLines: 1 });
-    expect(detailFor(group, listOf([group]))).toContain('Estimated total: $107.00 plus shipping');
-    expect(detailFor(group, listOf([group]))).toMatch(/Synthetic Supply, plus shipping \(/);
+    expect(detail(group)).toContain('Estimated total: $107.00 plus shipping');
+    expect(detail(group)).toMatch(/Synthetic Supply, plus shipping \(/);
     expect(whyFor(group)).toBe('1 product to buy, preferred store Synthetic Supply North, about $107.00 plus shipping.');
   });
 
   test('a line priced from another branch says so', () => {
     const group = entry({ items: [item({ otherBranch: true })] });
-    expect(detailFor(group, listOf([group]))).toMatch(/Synthetic Supply, price not from the store's branch \(/);
+    expect(detail(group)).toMatch(/Synthetic Supply, price not from the store's branch \(/);
   });
 
   test('a line with no pack or price still says its price is not from the store\'s branch', () => {
     const group = entry({ items: [item({ packs: null, packLabel: null, estCostCents: null, otherBranch: true })], estTotalCents: null, unpricedLines: 1 });
-    expect(detailFor(group, listOf([group]))).toContain("no pack or price on file from Synthetic Supply, price not from the store's branch (");
+    expect(detail(group)).toContain("no pack or price on file from Synthetic Supply, price not from the store's branch (");
   });
 
   test('a held line that is new does not ring a recheck; a held-only list still raises its check alert once', async () => {
@@ -198,26 +203,26 @@ describe('held lines, partial totals and a check-only list', () => {
     const notify = notifier();
     const result = await runWeeklyBuyList({ list: listOf([entry({ items: [held()], estTotalCents: null })]), io: fakeIo(), notify });
     expect(result.raised).toBe(1);
-    expect(notify.mock.calls[0][1]).toBe("Inventory — check Alex's supplies, week of Dec 7");
+    expect(notify.mock.calls[0][1]).toBe("Inventory — check supplies, week of Dec 7");
   });
 });
 
 describe('numbers say their unit and source', () => {
   test('already ordered is shown in the stock unit, and a line from another vendor than the store names it', () => {
     const group = entry({ items: [item({ onOrder: 2, vendorName: 'Other Supply' })] });
-    expect(detailFor(group, listOf([group]))).toContain('1 x 2.5 gal Synthetic Liquid from Other Supply (need 3.1 gal, on hand 1.2 gal, already ordered 2 gal)');
+    expect(detail(group)).toContain('1 x 2.5 gal Synthetic Liquid from Other Supply (need 3.1 gal, on hand 1.2 gal, already ordered 2 gal)');
   });
 });
 
 describe('a list-wide warning is never dropped', () => {
-  const KEY = 'weekly-buy:tech-a:2026-12-07';
+  const KEY = 'weekly-buy:all:2026-12-07';
   const taurusWarning = 'Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.';
 
   test('a list with nothing short but a warning keeps its alert: it is raised, and a standing alert is not closed as "nothing is short"', async () => {
     const group = entry({ items: [], estTotalCents: null, warnings: [taurusWarning] });
     const raised = notifier();
     expect((await runWeeklyBuyList({ list: listOf([group]), io: fakeIo(), notify: raised })).raised).toBe(1);
-    expect(raised.mock.calls[0][1]).toBe("Inventory — check Alex's supplies, week of Dec 7");
+    expect(raised.mock.calls[0][1]).toBe("Inventory — check supplies, week of Dec 7");
     expect(raised.mock.calls[0][3].detail).toContain(`Check:\n- ${taurusWarning}`);
     const io = fakeIo({ standing: { [KEY]: { open: true, cleared: false, weeklyBuy: { signature: 'old', items: [{ productId: 'p1', packs: 1, packLabel: '2.5 gal', shortQty: 1.9 }] } } }, open: [KEY] });
     const result = await runWeeklyBuyList({ list: listOf([group]), io, notify: notifier() });
@@ -227,7 +232,7 @@ describe('a list-wide warning is never dropped', () => {
 
   test('the warning shows once in the body (it is on the group, not appended again from the list)', () => {
     const group = entry({ warnings: [taurusWarning] });
-    const text = detailFor(group, listOf([group], { warnings: [taurusWarning] }));
+    const text = detail(group, { warnings: [taurusWarning] });
     expect(text.split(taurusWarning)).toHaveLength(2);
   });
 });
@@ -248,14 +253,14 @@ describe('the writer is given a version of what the alert states, so a change th
 });
 
 describe('a warning with nothing to buy is content on its own, and rings once', () => {
-  const KEY = 'weekly-buy:tech-a:2026-12-07';
+  const KEY = 'weekly-buy:all:2026-12-07';
   const shelf = 'No pack size on file for Synthetic Liquid, so the spare cannot be worked out.';
   const group = () => entry({ items: [], estTotalCents: null, warnings: [shelf] });
 
   test('with nothing to buy and nothing else to say, the list still raises a check alert', async () => {
     const notify = notifier();
     expect((await runWeeklyBuyList({ list: listOf([group()]), io: fakeIo(), notify })).raised).toBe(1);
-    expect(notify.mock.calls[0][1]).toBe("Inventory — check Alex's supplies, week of Dec 7");
+    expect(notify.mock.calls[0][1]).toBe("Inventory — check supplies, week of Dec 7");
     expect(notify.mock.calls[0][3].detail).toContain(`Check:\n- ${shelf}`);
   });
 
@@ -282,12 +287,12 @@ describe('alerts are written on the connection the run reads and closes through'
   const episodes = require('../services/admin-alert-episodes');
   beforeEach(() => episodes.raiseAdminAlertWithReopen.mockClear());
 
-  test('a plain knex: one transaction on it for each alert, the writer gets that transaction', async () => {
+  test('a plain knex: one transaction on it for the alert, the writer gets that transaction', async () => {
     const trx = { id: 'trx-1' };
     const knex = Object.assign(jest.fn(), { transaction: jest.fn(async (fn) => fn(trx)) });
     await runWeeklyBuyList({ knex, list: listOf([entry(), entry({ technicianId: 'tech-b', technicianName: 'Blake Sample' })]), io: fakeIo() });
-    expect(knex.transaction).toHaveBeenCalledTimes(2);
-    expect(episodes.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(2);
+    expect(knex.transaction).toHaveBeenCalledTimes(1);
+    expect(episodes.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(1);
     expect(episodes.raiseAdminAlertWithReopen.mock.calls.every((call) => call[3].trx === trx)).toBe(true);
   });
 
@@ -309,9 +314,9 @@ describe('alerts are written on the connection the run reads and closes through'
 describe('amounts are rounded for display only', () => {
   test('a small pest-mix amount in gallons shows four places, a larger one two', () => {
     const group = entry({ items: [item({ needQty: 0.0586, shortQty: 0.0586, onHand: 0.01, unit: 'gal' })] });
-    expect(detailFor(group, listOf([group]))).toContain('(need 0.0586 gal, on hand 0.01 gal)');
+    expect(detail(group)).toContain('(need 0.0586 gal, on hand 0.01 gal)');
     const big = entry({ items: [item({ needQty: 1234.5678, onHand: 0 })] });
-    expect(detailFor(big, listOf([big]))).toContain('need 1234.57 gal');
+    expect(detail(big)).toContain('need 1234.57 gal');
   });
 });
 
@@ -347,7 +352,7 @@ describe('growth compares like with like', () => {
   });
 
   test('a ring is never suppressed when a new product becomes short, and a quiet refresh never rings', async () => {
-    const KEY = 'weekly-buy:tech-a:2026-12-07';
+    const KEY = 'weekly-buy:all:2026-12-07';
     const standing = { open: true, cleared: false, weeklyBuy: { signature: 'old', items: prior() } };
     const grown = notifier();
     await runWeeklyBuyList({ list: listOf([entry({ items: [item({ packs: 2, packLabel: '2.5 gal', shortQty: 4 }), item({ productId: 'p9', name: 'Newly Short' })] })]), io: fakeIo({ standing: { [KEY]: standing }, open: [KEY] }), notify: grown });
@@ -359,7 +364,7 @@ describe('growth compares like with like', () => {
 });
 
 describe('a corrected store, label or price refreshes the text without a ring', () => {
-  const KEY = 'weekly-buy:tech-a:2026-12-07';
+  const KEY = 'weekly-buy:all:2026-12-07';
   // What the first run stored, then the same list after one text-only correction.
   async function recheckAfter(change) {
     const first = notifier();
@@ -395,7 +400,7 @@ describe('a corrected store, label or price refreshes the text without a ring', 
 });
 
 describe('daily recheck', () => {
-  const KEY = 'weekly-buy:tech-a:2026-12-07';
+  const KEY = 'weekly-buy:all:2026-12-07';
   const priorItems = [{ productId: 'p1', packs: 1, shortQty: 1.9 }];
   const recheck = (group, standing) => {
     const notify = notifier();
@@ -460,14 +465,64 @@ describe('daily recheck', () => {
 });
 
 describe('failures surface', () => {
-  test('an alert that did not persist fails the run after the other alerts are tried', async () => {
-    const notify = jest.fn(async (_c, _t, _w, opts) => (opts.dedupeKey.includes('tech-a') ? null : { id: 'n2' }));
-    const list = listOf([entry(), entry({ technicianId: 'tech-b', technicianName: 'Blake Sample' })]);
-    await expect(runWeeklyBuyList({ list, io: fakeIo(), notify })).rejects.toThrow(/weekly-buy:tech-a:2026-12-07: weekly buy list alert not persisted/);
-    expect(notify).toHaveBeenCalledTimes(2);
+  test('an alert that did not persist fails the run, after earlier weeks are closed', async () => {
+    const io = fakeIo({ open: ['weekly-buy:all:2026-11-30'] });
+    await expect(runWeeklyBuyList({ list: listOf([entry()]), io, notify: jest.fn(async () => null) })).rejects.toThrow(/weekly-buy:all:2026-12-07: weekly buy list alert not persisted/);
+    expect(io.closed).toEqual([[['weekly-buy:all:2026-11-30'], 'week_over']]);
   });
 
   test('a notifier that throws fails the run', async () => {
     await expect(runWeeklyBuyList({ list: listOf([entry()]), io: fakeIo(), notify: jest.fn(async () => { throw new Error('notify down'); }) })).rejects.toThrow(/notify down/);
+    // The per-technician alerts it would have replaced stay up.
+    const old = fakeIo({ open: ['weekly-buy:tech-a:2026-12-07'] });
+    await expect(runWeeklyBuyList({ list: listOf([entry()]), io: old, notify: jest.fn(async () => null) })).rejects.toThrow(/not persisted/);
+    expect(old.close).not.toHaveBeenCalled();
+  });
+});
+
+describe('one alert with what else is low and what cannot be judged', () => {
+  const lowItem = (over = {}) => item({ productId: 'low1', name: 'Spot Herbicide', packs: 1, packLabel: '10 oz', needQty: 0, onHand: 0.11, shortQty: 2.4, estCostCents: 5000, reasons: ['low_stock'], why: '0.11 oz left, low at 2.5 oz', ...over });
+  const lowStock = (items) => ({ items, estTotalCents: 5000, unpricedLines: 0, shippingLines: 0, notes: [], warnings: [] });
+  const missing = [{ name: 'No Count', lacks: ['count', 'container size'] }];
+  const run = async (list, io = fakeIo()) => {
+    const notify = notifier();
+    return { result: await runWeeklyBuyList({ list, io, notify }), notify, io };
+  };
+
+  test('low products and missing details join the technicians\' lists, in one count and one total', async () => {
+    const { notify } = await run(listOf([entry()], { lowStock: lowStock([lowItem()]), missing }));
+    expect(notify).toHaveBeenCalledTimes(1);
+    const [, title, why, opts] = notify.mock.calls[0];
+    expect(title).toBe('Inventory — buy supplies, week of Dec 7');
+    expect(why).toBe('2 products to buy, preferred store Synthetic Supply North, about $157.00; 1 missing details.');
+    expect(opts.detail).toContain('Also low\n1 x 10 oz Spot Herbicide from Synthetic Supply (0.11 oz left, low at 2.5 oz)\nEstimated total: $50.00');
+    expect(opts.detail).toContain('- No Count: no count, no container size');
+  });
+
+  test('low products alone raise it; missing details alone do not', async () => {
+    expect((await run(listOf([], { lowStock: lowStock([lowItem()]), missing: [] }))).result.raised).toBe(1);
+    expect((await run(listOf([], { lowStock: { ...lowStock([]), estTotalCents: null }, missing }))).notify).not.toHaveBeenCalled();
+  });
+
+  test('a newly low product rings again; the same product moving onto a technician\'s list, or a change in missing details, does not', async () => {
+    const first = await run(listOf([entry()], { lowStock: lowStock([lowItem()]), missing: [] }));
+    const standing = fakeIo({ standing: { 'weekly-buy:all:2026-12-07': { open: true, cleared: false, weeklyBuy: first.notify.mock.calls[0][3].metadata.weeklyBuy } } });
+    const again = async (list) => (await run(list, standing)).notify.mock.calls[0][3].ringOnRefresh();
+    expect(await again(listOf([entry()], { lowStock: lowStock([lowItem(), lowItem({ productId: 'low2', name: 'Newly Low' })]), missing: [] }))).toBe(true);
+    expect(await again(listOf([entry({ items: [item(), lowItem({ reasons: ['lawn_plan'], why: undefined })] })], { lowStock: lowStock([]), missing: [] }))).toBe(false);
+    expect(await again(listOf([entry()], { lowStock: lowStock([lowItem()]), missing }))).toBe(false);
+  });
+
+  test('two technicians short of the same product: one product, its packs added up', () => {
+    const list = listOf([entry(), entry({ technicianId: 'tech-b', technicianName: 'Blake Sample', supplyStore: 'Other Store', items: [item({ packs: 2 })] })]);
+    expect(wholeOf(list).items).toMatchObject([{ productId: 'p1', packs: 3, packLabel: '2.5 gal' }]);
+    expect(whyFor(wholeOf(list))).toBe('1 product to buy, about $214.00.');
+  });
+
+  test('the per-technician alerts of this week close when the one alert replaces them; a long missing list is cut', async () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({ name: `P${i}`, lacks: ['count'] }));
+    const { io, notify } = await run(listOf([entry()], { missing: many }), fakeIo({ open: ['weekly-buy:tech-a:2026-12-07', 'weekly-buy:all:2026-12-07'] }));
+    expect(io.closed).toEqual([[['weekly-buy:tech-a:2026-12-07'], 'count_zero']]);
+    expect(notify.mock.calls[0][3].detail).toMatch(/- P11: no count\nand 3 more$/);
   });
 });

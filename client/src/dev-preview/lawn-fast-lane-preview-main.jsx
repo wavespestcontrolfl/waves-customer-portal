@@ -2,13 +2,13 @@
  * DEV HARNESS — the lawn Fast Complete sheet (the one-screen fast lane), the
  * REAL component full-screen over synthetic data and a fake `request` (no
  * network, no API, no database). Served by `npx vite` at
- * /preview-lawn-fast-lane.html?state=<start|photos|analyzed|confirmed|empty-products>.
+ * /preview-lawn-fast-lane.html?state=<start|first-visit|photos|confirmed|empty-products>.
  * NOT part of the app build (no rollup input) — never a public route.
  *
- *   start           nothing entered: the note, the 3 quick photo slots, quick-start score bands
- *   photos          three photos in their slots, ready to pick a score band or step scores
- *   analyzed        the four scores shown and editable, not yet confirmed
- *   confirmed       assessment confirmed, a note typed, a tip and a blog post
+ *   start           nothing entered: the note and the 3 photo slots beside last visit's photos
+ *   first-visit     the same with no earlier photos: no "stand where you stood" line
+ *   photos          three photos in their slots, ready to confirm
+ *   confirmed       photos confirmed, a note typed, a tip and a blog post
  *                   picked, products on: Complete is on
  *   empty-products  a visit whose plan lists no products
  *   sod             new sod, day 5, whole lawn: the banner, the fertilizer and weed killer lines held
@@ -21,9 +21,7 @@
  * marks <html> as the admin app does, so type and colors match Dispatch.
  *
  * Preview-only behavior: "Add" on a photo shot adds a placeholder picture
- * instead of opening the file picker, and the fake Confirm saves the scores
- * the tech set with the - / + buttons or by typing (the server rule from PR
- * #5878: a posted number wins).
+ * instead of opening the file picker.
  */
 import '../index.css';
 import '../styles/brand-tokens.css';
@@ -35,7 +33,7 @@ document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 
-const STATES = ['start', 'photos', 'analyzed', 'confirmed', 'empty-products', 'sod', 'sod-rooted'];
+const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted'];
 const requested = new URLSearchParams(window.location.search).get('state');
 const STATE = STATES.includes(requested) ? requested : 'start';
 
@@ -108,9 +106,11 @@ const SERVICE = {
   routedAddress: '100 Sample Street, Bradenton',
 };
 
-const SCORES = { turf_density: 78, weed_suppression: 64, color_health: 71, stress_damage: 58, fungus_control: 90, thatch_level: 85 };
-const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [], aiScores: SCORES };
-const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.', ...SCORES };
+const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [] };
+const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.' };
+// Last visit's photos, beside today's slots.
+const lastPhoto = (id, zone, color) => ({ id, zone, date: '2026-10-28', url: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="${color}"/><path d="M0 330 Q160 290 320 330 T640 320 V480 H0Z" fill="#5f7f45"/></svg>`)}` });
+const LAST_VISIT_PHOTOS = [lastPhoto('last-front', 'front', '#b7c9a0'), lastPhoto('last-close', 'close_up', '#8fa876')];
 
 const TIPS = {
   available: true,
@@ -177,7 +177,7 @@ const context = () => ({
   ],
   assessment: STATE === 'confirmed'
     ? { exists: true, id: ASSESSMENT.id, confirmed: true, unusableReason: null }
-    : { exists: STATE === 'analyzed', id: STATE === 'analyzed' ? ASSESSMENT.id : null, confirmed: false },
+    : { exists: false, id: null, confirmed: false },
   photoStatus: null,
   previousFrontPhoto: null,
   readFailures: [],
@@ -209,19 +209,16 @@ async function request(path, options = {}) {
   if (path.split('?')[0].endsWith('/lawn-fast/context')) return context();
   if (path.split('?')[0].endsWith('/lawn-fast/sod-rooted')) { sodTicked = true; return { enabled: true, sodRootedOn: '2026-10-06', changed: true }; }
   if (path.includes('/lawn-assessment/service/')) {
-    if (STATE === 'analyzed') return { shotListEnabled: true, assessment: ASSESSMENT, visitAssessment: REVIEW, aiScores: SCORES };
-    if (STATE === 'confirmed') return { shotListEnabled: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW, aiScores: SCORES };
-    return { shotListEnabled: true, assessment: null };
+    if (STATE === 'confirmed') return { shotListEnabled: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW };
+    return { shotListEnabled: true, assessment: null, lastVisitPhotos: STATE === 'first-visit' ? [] : LAST_VISIT_PHOTOS };
   }
   if (path.endsWith('/lawn-assessment/assess')) {
     await wait(300);
-    return { success: true, scoringMode: 'tech', assessment: { ...ASSESSMENT, id: 'assess-preview-tech', score_scale: 2 }, visitAssessment: REVIEW, adjustedScores: {}, observations: 'No observations noted.' };
+    return { success: true, scoringMode: 'tech', assessment: { ...ASSESSMENT, id: 'assess-preview-tech' }, visitAssessment: REVIEW, observations: 'No observations noted.' };
   }
   if (path.endsWith('/lawn-assessment/confirm')) {
     await wait(400);
-    // The server's rule (PR #5878): a posted number wins.
-    const typed = Object.fromEntries(Object.entries(body?.adjustedScores || {}).filter(([, value]) => value != null));
-    return { success: true, confirmed: true, assessment: { ...ASSESSMENT, ...typed, confirmed_by_tech: true }, visitAssessment: REVIEW };
+    return { success: true, confirmed: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW };
   }
   if (path.includes('/blog-posts')) return path.includes('?q=') ? { available: true, posts: POSTS } : { available: true, posts: [] };
   // The visit's own property areas (the sheet reads nothing customer-wide).
@@ -274,7 +271,7 @@ function typeInto(el, value) {
 async function arrange() {
   if (STATE === 'start' || STATE === 'empty-products') return;
   if (STATE === 'photos') {
-    for (const shot of ['Front', 'Back or side', 'Problem spot']) {
+    for (const shot of ['Front', 'Close-up', 'Problem spot']) {
       const add = await until(() => { const b = buttonLabeled(`Add photo for ${shot}`); return b && !b.disabled ? b : null; });
       if (!add) return;
       add.click();

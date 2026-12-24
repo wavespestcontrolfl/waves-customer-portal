@@ -234,7 +234,8 @@ describe('sweepQuarantine', () => {
   const { sweepQuarantine } = require('../services/email/inbox-hygiene');
 
   test('claims atomically, trashes aged rows, and blocks the sender only at commit', async () => {
-    const state = setupDb({}, { emails: [[], [], [], [], [], [], [{ id: 'e-old', gmail_id: 'g-old', from_address: 'coldpitch@seo-blaster.example' }]] });
+    const state = setupDb({}, { emails: [[], [], [], [], [], [], [{ id: 'e-old', gmail_id: 'g-old', from_address: 'coldpitch@seo-blaster.example', authentication_results: 'dkim=pass header.i=@seo-blaster.example' }],
+      [{ id: 'e-earlier', authentication_results: 'dkim=pass header.i=@seo-blaster.example' }]] }); // their earlier trashed spam
     const result = await sweepQuarantine(new Date('2026-07-28T12:00:00Z'));
     expect(gmailClient.trashMessage).toHaveBeenCalledWith('g-old');
     expect(result.trashed).toBe(1);
@@ -393,7 +394,8 @@ describe('sweepQuarantine — stuck-claim recovery', () => {
 
   test('a crashed spam_trashing row already in TRASH settles + takes its deferred block', async () => {
     const state = setupDb({}, { emails: [
-      [{ id: 'e-stuck', gmail_id: 'g-stuck', from_address: 'coldpitch@seo-blaster.example' }], // stuck select
+      [{ id: 'e-stuck', gmail_id: 'g-stuck', from_address: 'coldpitch@seo-blaster.example', authentication_results: 'dkim=pass header.i=@seo-blaster.example' }], // stuck select
+      [{ id: 'e-earlier', authentication_results: 'dkim=pass header.i=@seo-blaster.example' }], // their earlier trashed spam
       [], // stale reclassify-claim select
       [], // stranded-cancel select
       [], // stale blocking-claim select

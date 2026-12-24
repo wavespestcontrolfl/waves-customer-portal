@@ -50,7 +50,7 @@ vi.mock('../../components/schedule/MobileAppointmentDetailSheet', () => ({ defau
   onClick={() => onCompleteService(service)}
 >Complete details {service.linkedProject?.id || 'unlinked'}</button> }));
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlag: () => false, useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }) }));
-vi.mock('../../components/admin/VisitCloseoutSheet', () => ({ default: ({ visitId }) => <div>Visit closeout {visitId}</div> }));
+vi.mock('../../components/admin/VisitCloseoutSheet', () => ({ default: ({ visitId, openedFrom }) => <div data-minutes={openedFrom?.onSiteMinutes}>Visit closeout {visitId}</div> }));
 beforeEach(() => {
   projectModalState.props = null;
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -112,9 +112,9 @@ it('retries a generic schedule load failure when feedback=1 and recovers', async
   );
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load schedule: Network unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Loading schedule…')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 
   await act(async () => finishRetry(schedulePayload('2026-09-30', 'Recovered visit')));
   expect(await screen.findByText(/Recovered visit/)).toBeInTheDocument();
@@ -135,7 +135,7 @@ it.each(['', '&feedback=0'])(
     );
 
     expect(await screen.findByText('Failed to load schedule: Network unavailable')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   },
 );
 
@@ -184,6 +184,12 @@ it.each([
   fireEvent.click((await screen.findAllByRole('button', { name: mode, exact: true }))[0]);
   fireEvent.click(await screen.findByRole('button', { name: entryName }));
   expect(await screen.findByText('Visit closeout visit-one')).toBeInTheDocument();
+});
+
+it("carries the truck's minutes from the closeout link into a combined visit", async () => {
+  vi.mocked(adminFetch).mockResolvedValue({ services: [enabledVisit], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&date=2026-09-12&completeService=${enabledVisit.id}&completeSheet=1&onSiteMinutes=34`]}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  expect(await screen.findByText('Visit closeout visit-one')).toHaveAttribute('data-minutes', '34');
 });
 
 it('keeps a standalone row in the normal editor when the legacy gate marks every row enabled', async () => {
@@ -392,7 +398,7 @@ it('shows missing report fields and retries in place without closing the editor'
     .mockResolvedValueOnce({ types: {} })
     .mockResolvedValueOnce({ types: { wdo_inspection: { name: 'Inspection' } } });
   const editor = await openSavedReport(loadTypes);
-  const retry = async () => fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  const retry = async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Could not load report fields.')).toBeInTheDocument();
   await retry();
   await waitFor(() => expect(loadTypes).toHaveBeenCalledTimes(2));
@@ -521,7 +527,7 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
   expect(await screen.findByText('From calls, not on the calendar')).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14');
   // An off-hour slot is not prefilled: the form must make the person pick a time, and the agreed time rides in the notes.
-  fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[1]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[1]);
   await screen.findByRole('dialog');
   expect(appointmentModalState.props).toMatchObject({
     defaultDate: '2026-10-14', requireTimeChoice: true,
@@ -529,7 +535,7 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
   });
   expect(appointmentModalState.props.defaultWindowStart).toBeUndefined();
   act(() => appointmentModalState.props.onClose());
-  fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[0]);
   await screen.findByRole('dialog');
   expect(appointmentModalState.props).toMatchObject({
     defaultDate: '2026-10-14', defaultWindowStart: '11:00', defaultCustomer: expect.objectContaining({ id: 'cust-1', firstName: 'Pat', lastName: 'Sample' }),
@@ -554,7 +560,7 @@ it('only the newest Book it click opens the form when an earlier customer lookup
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  const buttons = await screen.findAllByRole('button', { name: 'Book it' });
+  const buttons = await screen.findAllByRole('button', { name: 'Book' });
   fireEvent.click(buttons[0]);
   fireEvent.click(buttons[1]);
   await screen.findByRole('dialog');
@@ -580,7 +586,7 @@ it('a Book it lookup still pending when the day changes does not open the form',
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Book it' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Book' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-15'));
   await act(async () => { releaseSlow(); await slow; });

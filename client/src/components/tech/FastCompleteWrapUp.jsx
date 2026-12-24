@@ -47,6 +47,7 @@ import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/
 import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
+import { onSiteMinutesOf } from '../../lib/on-site-time';
 import { Button, Checkbox, Input, Select } from '../ui';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
@@ -86,8 +87,7 @@ function initialSpotFlagFrom(service) {
 
 function initialWrapUpChoice(service) {
   const draft = service?.restoredFromUndo;
-  const spotFlag = initialSpotFlagFrom(service);
-  const base = spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
+  const base = { ...INITIAL_CHOICE, adjusted: onSiteMinutesOf(service), spotFlag: initialSpotFlagFrom(service) };
   if (!draft || typeof draft !== 'object' || draft.autoGenerateReport !== true) return base;
   const note = typeof draft.nextVisitAdjustmentNote === 'string'
     ? draft.nextVisitAdjustmentNote
@@ -110,7 +110,7 @@ function initialWrapUpChoice(service) {
 // a no-spray visit. `customerConcern`: the full form's fourth customer choice, which suppresses
 // the review ask (the sheets offer three choices, so they pass false). `omitAutoTiming`: the sheet
 // posted no `reviewTiming` before (the pest report flow), so the key stays absent while the timing is
-// Automatic. `noPayLink`: the sheet's text carries no pay link (a pest re-service), so the row is not
+// Automatic. `visitOutcome`: how the visit ended (a declined visit asks for no review). `noPayLink`: the sheet's text carries no pay link (a pest re-service), so the row is not
 // shown and `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
@@ -164,7 +164,7 @@ function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, se
   };
 }
 
-export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
+export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
   const requestRef = useRef(request);
   requestRef.current = request;
@@ -179,15 +179,15 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const onCheckingRef = useRef(onChecking); onCheckingRef.current = onChecking;
   useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; onCheckingRef.current?.(false); }; }, []);
 
-  const billing = wrapUpBilling(service);
-  const concern = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern });
+  const billing = wrapUpBilling(service, notBilled, visitOutcome);
+  const concern = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern });
   const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, ...initialReentryOverrides(service) });
   const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
   const askable = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: concern });
   const review = useReviewPreview({ enabled, isAdmin, willReview: askable, firstAskOpen: !concern, serviceId: service?.id, serviceType: service?.serviceType, requestRef });
-  const suppression = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern, alreadyReviewed: !!review.alreadyReviewed });
+  const suppression = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern, alreadyReviewed: !!review.alreadyReviewed });
   const willReview = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: suppression });
   // A first ask stays on: a late verdict turns the box back on unless the one reason was confirmed.
   const firstAsk = review.firstAsk;
@@ -407,7 +407,7 @@ function NextVisitBlock({ nextVisit, note, onNote }) {
       <span className="tech-product-editor-label">Next scheduled visit</span>
       <p className="tech-wrapup-next">{formatETDateOnly(nextVisit.date, NEXT_VISIT_DATE) || 'N/A'}</p>
       <p className="tech-visit-muted">{nextVisit.serviceType || 'Standard service'}</p>
-      {!open && <Button type="button" variant="secondary" className="tech-visit-action" onClick={() => setOpen(true)}>Needs adjustment?</Button>}
+      {!open && <Button aria-label="Needs adjustment?" type="button" variant="secondary" className="tech-visit-action" onClick={() => setOpen(true)}>Adjust</Button>}
       {open && (
         <Input className="tech-visit-control" type="text" aria-label="Next visit adjustment note" maxLength={NEXT_VISIT_NOTE_MAX} value={note} placeholder="Note about next visit adjustment…" onChange={(e) => onNote(e.target.value)} />
       )}
@@ -430,7 +430,7 @@ function Visit1TrappingPrompt({ prompt }) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          Quote Exclusion
+          Quote
         </a>
       )}
     </div>
@@ -512,17 +512,27 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   );
 }
 
-// Compact status strip right above sticky Complete & send: highlights accidental OFF toggles
+// Compact status strip right above the send button: highlights accidental OFF toggles
 // in warning color and surfaces any selected estimate or queued follow-up text.
-export function WrapUpFooterStrip({ wrapUp }) {
+// `undoSend` (the context's): it also says the send is held a minute, unless the button is still `waiting` on something.
+export function WrapUpFooterStrip({ wrapUp, undoSend = null, waiting = false }) {
   const { warnings, notes } = wrapUpFooterStatus(wrapUp);
-  if (!warnings.length && !notes.length) return null;
+  const held = !waiting && undoSend?.enabled === true && undoSend.acceptNew !== false;
+  if (!warnings.length && !notes.length) return held ? <SendHeldNote wrapUp={wrapUp} /> : null;
   return (
+    <>
     <div className="tech-wrapup-footer-strip" role="status" aria-label="Wrap-up status">
       {warnings.map((text) => <span key={text} className="tech-wrapup-footer-pill tech-wrapup-footer-pill--warn">{text}</span>)}
       {notes.map((text) => <span key={text} className="tech-wrapup-footer-pill">{text}</span>)}
     </div>
+    {held && <SendHeldNote wrapUp={wrapUp} />}
+    </>
   );
+}
+
+function SendHeldNote({ wrapUp }) {
+  const sends = !wrapUp?.enabled || wrapUp.view?.choice?.sendSms !== false;
+  return <p className="tech-visit-muted">{sends ? 'Sends the report. You have 60 seconds to undo.' : 'You have 60 seconds to undo.'}</p>;
 }
 
 // The Time on-site clock, shown with the Wrap-up (the lawn sheet's own, shared) and nothing while it is off.

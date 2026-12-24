@@ -277,7 +277,7 @@ function buildNonAssessmentLawnContinuity({ priorDateLabel, priorStructured, pri
   const nouns = extractLawnAppliedNouns(priorStructured, priorProducts);
   if (!nouns.length) return null;
   const line = `Last lawn visit (${priorDateLabel}): applied ${joinNatural(nouns)}.`;
-  const footnote = 'Shown from your prior visit record. Turf scores appear only on visits with a scored assessment.';
+  const footnote = 'Shown from your prior visit record.';
   return isSafeLawnLine(line) && isSafeCustomerLine(footnote) ? { title: 'Prior Lawn Treatment', priorDateLabel, lines: [line], footnote } : null;
 }
 

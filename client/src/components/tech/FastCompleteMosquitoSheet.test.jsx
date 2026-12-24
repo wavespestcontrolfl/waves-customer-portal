@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+// Mosquito short form: amounts from the yard, the one question that holds Complete,
+// what is not shown, and /complete bodies checked against the server's own rules.
+import React from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+vi.mock('../../lib/service-photo-recovery', async (original) => ({
+  ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
+}));
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
+import { forgetProductPhotos } from '../../lib/productPhotos';
+import activityIndicators from '../../../../server/services/service-report/activity-indicators.js';
+import closeouts from '../../../../shared/specialty-service-closeouts.js';
+
+vi.setConfig({ testTimeout: 30000 });
+beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const VISIT = {
+  id: 'svc-m', customerId: 'cust-1', propertyId: 'prop-1', catalogServiceId: 'cat-m', serviceKey: 'mosquito_monthly',
+  serviceType: 'Mosquito Control', scheduledDate: '2026-12-23', address: { line1: '100 Sample Street' }, status: 'confirmed',
+};
+const SERVICE = { id: 'svc-m', customerName: 'Pat Sample', serviceType: 'Mosquito Control', address: '100 Sample Street' };
+const PRODUCTS = [
+  { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' }, { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' },
+  { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
+];
+
+async function open(context = {}) {
+  const calls = [];
+  const request = vi.fn(async (path, options) => {
+    calls.push({ path, options });
+    if (path.endsWith('/mosquito/fast-context')) return { enabled: true, eligible: true, reason: null, service: VISIT, wrapUp: false, products: PRODUCTS, typed: false, yardSqft: 6500, ...context };
+    if (path.endsWith('/complete')) return { success: true };
+    return {};
+  });
+  render(<FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
+  await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
+  return { body: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/complete')).options.body) };
+}
+const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText(/What you sprayed/), { target: { value } });
+const footer = () => document.querySelector('.tech-visit-complete');
+const page = () => document.querySelector('.tech-visit-form-area').textContent;
+const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.click(footer()); await screen.findByText('Mosquito visit complete'); };
+
+test('a plan visit needs only the standing water answer; amounts come from the yard and nothing read is shown', async () => {
+  const { body } = await open();
+  expect(page()).toContain('From the property: 6,500 sq ft of yard, 4.3 gallons');
+  expect(page()).toContain('4.7 fl oz');
+  expect(page()).toContain('Any standing water?');
+  expect(footer().disabled).toBe(true);
+  note('Sprayed the shrubs. Dumped a bucket. Recommend cleaning the gutters.');
+  expect(page()).not.toMatch(/From your note|The report will say|How many mosquitoes|Can’t take the photos/);
+  tap('Found it, dumped it');
+  await finish();
+  const sent = body();
+  expect(sent.products.map((row) => [row.productId, row.totalAmount, row.areaValue])).toEqual([['poly', 4.7, 6500], ['tekko', 4.3, 6500]]);
+  expect(sent).toMatchObject({ structuredObservations: ['Removable standing water found'], areasServiced: ['Shrubs / landscape beds'], recommendations: ['Recommend cleaning the gutters.'], completionPhotos: [] });
+  expect(closeouts.validateSpecialtyClosureCombination('mosquito_monthly', { observations: sent.structuredObservations, actions: sent.protocolActionsCompleted, productCount: 2, visitOutcome: 'completed' })).toBeNull();
+  expect(closeouts.validateSpecialtyAreas('mosquito_monthly', [...sent.areasServiced, ...sent.products.map((row) => row.applicationArea)])).toBeNull();
+});
+
+test('a one-time spray with a changed amount and a dunk sends a typed record the server accepts', async () => {
+  const { body } = await open({ typed: true });
+  tap('None found');
+  tap(/Summit Mosquito Dunk/);
+  expect(page()).toContain('You used a dunk, but standing water says None found.');
+  tap('Found it, couldn’t dump it');
+  tap('Used a different amount');
+  type('Gallons sprayed', '');
+  expect(page()).toContain('How many gallons did you spray?');
+  type('Gallons sprayed', '2');
+  expect(page()).not.toContain('From the property');
+  type('Dunks', '0');
+  expect(page()).toContain('How many dunks did you use?');
+  type('Dunks', '2');
+  await finish();
+  const { products, structuredFindings } = body();
+  expect(products.map((row) => [row.productId, row.totalAmount, row.amountUnit, row.areaValue])).toEqual([['poly', 2.2, 'fl_oz', undefined], ['tekko', 2, 'fl_oz', undefined], ['dunk', 2, 'each', undefined]]);
+  expect(structuredFindings.values).toEqual({ standing_water: 'Yes', treatment_completed: 'Barrier treatment, Larvicide applied' });
+  expect(activityIndicators.validateTypedFindings({ ...structuredFindings, expectedType: 'mosquito_event', enforceRequired: true })).toEqual({ ok: true, errors: [], missing: [] });
+});
+
+test('with no size the tech types the gallons; a visit with no spray needs none', async () => {
+  const { body } = await open({ yardSqft: null });
+  tap('None found');
+  expect(page()).toContain('How many gallons did you spray?');
+  expect(screen.getByLabelText('Gallons sprayed').value).toBe('');
+  tap(/Suspend Polyzone/);
+  tap(/Tekko Pro/);
+  await finish();
+  expect(body()).toMatchObject({ products: [], protocolActionsCompleted: ['Inspection and source assessment only'] });
+});
+
+test('a product the tech adds shows its picture beside its name', async () => {
+  forgetProductPhotos();
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { extra: 'https://signed.example/extra' } }) });
+  await open({ products: [...PRODUCTS, { id: 'extra', name: 'Synthetic extra', category: 'insecticide' }] });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Synthetic' } });
+  tap(/Synthetic extra/);
+  const editor = screen.getByRole('group', { name: 'Synthetic extra' });
+  await waitFor(() => expect(editor.querySelector('img')?.getAttribute('src')).toBe('https://signed.example/extra'));
+  forgetProductPhotos();
+});

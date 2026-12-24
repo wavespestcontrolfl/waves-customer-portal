@@ -22,64 +22,9 @@ export function dictationButtonLabel({ starting, uploading, listening, title = "
   return listening ? "Stop dictation" : title;
 }
 
-const BUBBLE_MAX_CHARS = 160;
-const WIDE_BUBBLE_MAX_CHARS = 320;
-const BUBBLE_LINE_PX = 20;
 const OVERLAY_Z = 10000;
 const SLIM_BAR_H = 54;
 const FIELD_BAR_H = 64;
-
-function bubbleText(text, maxChars = BUBBLE_MAX_CHARS) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
-  return clean.length > maxChars ? `…${clean.slice(clean.length - maxChars).replace(/^\S*\s/, "")}` : clean;
-}
-
-// Retained for legacy HomeNoteSection live-words preview.
-export function LiveWordsBubble({ text, fullWidth = false }) {
-  const maxChars = fullWidth ? WIDE_BUBBLE_MAX_CHARS : BUBBLE_MAX_CHARS;
-  const box = fullWidth
-    ? {
-        display: "block",
-        boxSizing: "border-box",
-        width: "100%",
-        padding: "8px 12px",
-        borderRadius: 12,
-        fontSize: 14,
-        lineHeight: `${BUBBLE_LINE_PX}px`,
-        wordBreak: "break-word",
-      }
-    : {
-        display: "inline-flex",
-        flexDirection: "column-reverse",
-        overflow: "hidden",
-        boxSizing: "border-box",
-        height: BUBBLE_LINE_PX * 2 + 12,
-        maxWidth: "15rem",
-        padding: "6px 10px",
-        borderRadius: 12,
-        fontSize: 14,
-        lineHeight: `${BUBBLE_LINE_PX}px`,
-        verticalAlign: "middle",
-        wordBreak: "break-word",
-      };
-  return (
-    <span
-      data-testid="dictation-live-words"
-      data-focused-box-mic="true"
-      aria-live="off"
-      className="waves-dictation-card text-ui-body text-ink-secondary"
-      style={box}
-    >
-      {fullWidth ? (
-        <span style={{ display: "flex", flexDirection: "column-reverse", overflow: "hidden", maxHeight: BUBBLE_LINE_PX * 3 }}>
-          <span>{bubbleText(text, maxChars)}</span>
-        </span>
-      ) : (
-        <span>{bubbleText(text, maxChars)}</span>
-      )}
-    </span>
-  );
-}
 
 // The one mic drawing every staff talk-to-text button shows.
 export function MicGlyph({ size = 23 }) {

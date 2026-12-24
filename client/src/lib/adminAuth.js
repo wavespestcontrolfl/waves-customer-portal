@@ -111,6 +111,13 @@ export function isSameStaffSessionRenewal(oldToken, newToken, verifiedUser = nul
   return typeof next.exp === 'number' && Number.isFinite(next.exp) && next.exp * 1000 > now;
 }
 
+// Whether the login read earlier as `token` is still the one signed in here: another window
+// can sign out or switch accounts while a request runs.
+export function isStillSignedInWith(token) {
+  const current = getAdminAuthToken();
+  return current === token || isSameStaffSessionRenewal(token, current);
+}
+
 function tokenUnexpired(token, now = Date.now()) {
   const expMs = parseTokenExpMs(token);
   return expMs !== null && expMs > now;

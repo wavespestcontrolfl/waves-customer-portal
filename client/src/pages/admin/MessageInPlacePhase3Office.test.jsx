@@ -117,7 +117,7 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Message/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Text/ }));
 
     const smsDialog = await screen.findByRole("dialog", { name: "Conversation with Jordan Lee" });
     expect(await within(smsDialog).findByText("Gate open")).toBeInTheDocument();
@@ -163,7 +163,7 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Message/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Text/ }));
 
     const smsDialog = await screen.findByRole("dialog", { name: "Conversation with Morgan Vale" });
     expect(await within(smsDialog).findByText("Hello from 360")).toBeInTheDocument();

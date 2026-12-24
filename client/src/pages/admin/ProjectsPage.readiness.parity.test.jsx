@@ -13,7 +13,13 @@ import { evaluateProjectReadiness } from "./ProjectsPage";
 let serverRule;
 beforeAll(() => {
   process.env.JWT_SECRET ||= "synthetic-parity-secret";
-  serverRule = createRequire(import.meta.url)("../../../../server/routes/admin-projects.js")._private.evaluateProjectSendReadiness;
+  // pdfkit takes its own file path from `document` when there is one, so load the server as Node does.
+  vi.stubGlobal("document", undefined);
+  try {
+    serverRule = createRequire(import.meta.url)("../../../../server/routes/admin-projects.js")._private.evaluateProjectSendReadiness;
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }, 120_000);
 
 // Same check, shorter words on the screen.

@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { amountText, buildTruckRows } from './truckDay';
+
+const visit = (id, over = {}) => ({ id, technicianId: 't1', technicianName: 'Sam', status: 'confirmed', serviceType: 'Lawn', windowStart: '08:00:00', customerId: `c-${id}`, ...over });
+const check = (over = {}) => ({ checkedAt: 'now', issues: [], stock: [], products: [{ productId: 'p1', name: 'Product A', need: 0.6, unit: 'oz' }], ordersReadAt: 'read', ...over });
+const truck = (over = {}) => ({ id: 'v1', name: 'Truck A', technicianId: 't1', technicianName: 'Sam', toolsListed: true, missingTools: [], ...over });
+const row = (services, visits, truckDay = { trucks: [truck()] }) => buildTruckRows({ services, visits, truckDay })[0];
+
+describe('truck day', () => {
+  it('counts each short product, missing tool and gate code once, and names their stops', () => {
+    const hold = { productId: 'p1', name: 'Product A', status: 'hold', share: 0, note: 'Out of stock' };
+    const sam = row([visit('a'), visit('b')], { a: check({ stock: [hold] }), b: check({ stock: [{ ...hold }] }) },
+      { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Ladder'] }, { serviceId: 'b', tools: ['Ladder'] }] })], missingGateCodes: ['b'] });
+    expect(sam).toMatchObject({ short: 3, state: 'short', tools: [{ tool: 'Ladder', stops: [1, 2] }] });
+    expect(sam.products).toEqual([{ productId: 'p1', name: 'Product A', unit: 'oz', need: 1.2, stops: [1, 2] }]);
+    expect(sam.stops.map((stop) => stop.short)).toEqual([2, 3]);
+    expect(sam.stock).toEqual([{ ...hold, ordersReadAt: 'read' }]);
+  });
+
+  it('low stock is not short', () => {
+    expect(row([visit('a')], { a: check({ stock: [{ productId: 'p1', status: 'low' }] }) })).toMatchObject({ short: 0, state: 'ready' });
+  });
+
+  it('says Ready only when every check answered and the truck has a tool list', () => {
+    const state = (visits, day) => row([visit('a')], visits, day).state;
+    expect(state({ a: check() })).toBe('ready');
+    expect(state({ a: { pending: true, issues: [] } })).toBe('checking');
+    expect(state({ a: { checkedAt: null, issues: [] } })).toBe('open');
+    expect(state(null)).toBe('open');
+    expect(state({ a: check({ products: [] }) })).toBe('open');
+    expect(state({ a: check({ issues: [{ kind: 'stock', status: 'unknown' }] }) })).toBe('open');
+    expect(state({ a: check() }, { trucks: [truck({ toolsListed: false })] })).toBe('open');
+    expect(state({ a: check() }, { trucks: [] })).toBe('open');
+  });
+
+  it('leaves out finished stops, keeps the day’s numbers, and lists a truck with no stops', () => {
+    const rows = buildTruckRows({ services: [visit('a', { status: 'completed' }), visit('b'), visit('c', { technicianId: null })], visits: { b: check() },
+      truckDay: { trucks: [truck(), truck({ id: 'v2', technicianId: 't2', technicianName: 'Alex' }), truck({ id: 'v3', technicianId: null })], gas: { t2: { percent: 40 } } } });
+    expect(rows.map((r) => [r.name, r.stops.map((stop) => stop.number), r.gas?.percent])).toEqual([['Alex', [], 40], ['Sam', [2], undefined]]);
+  });
+
+  it('adds amounts only when every visit states one in the same unit', () => {
+    const need = (b) => row([visit('a'), visit('b')], { a: check(), b: check({ products: [{ productId: 'p1', name: 'Product A', ...b }] }) }).products[0].need;
+    expect(need({ need: 1, unit: 'oz' })).toBe(1.6);
+    expect(need({ need: 1, unit: 'lb' })).toBeNull();
+    expect(need({ need: null, unit: 'oz' })).toBeNull();
+    expect(amountText({ need: 4, unit: 'each' })).toBe('4');
+  });
+});

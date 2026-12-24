@@ -1,12 +1,14 @@
 // The property's station registry for one visit (GET /admin/dispatch/:id/property-map),
 // as the Fast Complete sheet needs it (GATE_STATION_FAST_COMPLETE): the program's
-// active stations, each with its number and whether it has a pin on the map (a
+// active stations, each with its number, its pin and whether it has one (a
 // drift-hidden pin has none: the full form leaves it out of the counts and the
-// checks, and so does the sheet).
+// checks, and so does the sheet), and what the map editor draws on.
 import { useEffect, useRef, useState } from 'react';
 
-const NOT_LOADED = Object.freeze({ state: 'loading', stations: [] });
-const FAILED = Object.freeze({ state: 'failed', stations: [] });
+const NO_MAP = { stations: [], image: null, nextNumber: 1, cap: 80 };
+const NOT_LOADED = Object.freeze({ state: 'loading', ...NO_MAP });
+const FAILED = Object.freeze({ state: 'failed', ...NO_MAP });
+const circleOf = (station) => (station.geometryImage?.type === 'circle' ? station.geometryImage : null);
 
 export function registryOf(res, program) {
   // An unavailable map, or a station query that failed, is not "no stations":
@@ -17,21 +19,33 @@ export function registryOf(res, program) {
     .map((station) => ({
       id: String(station.id),
       number: station.number,
-      pinned: !!(station.geometryImage && station.geometryImage.type === 'circle'),
+      label: station.label || null,
+      shape: circleOf(station),
+      pinned: !!circleOf(station),
+      stale: station.staleMark === true,
     }))
     .sort((a, b) => Number(a.number) - Number(b.number));
-  return { state: 'ready', stations };
+  return {
+    state: 'ready',
+    stations,
+    image: res.image || null,
+    nextNumber: Number(res.nextStationNumberByProgram?.[program]) || 1,
+    cap: Number(res.stationCap) || NO_MAP.cap,
+  };
 }
 
-// What stops the sheet judging the stations, in the sheet's words (each names the
-// Full form where only it can help); '' when the registry is usable.
-export function registryHold(registry) {
+// What stops the sheet judging the stations, in the sheet's words (the station card
+// under them has the button that fixes each); '' when the registry is usable.
+export function registryHold(registry, mapOpen = false) {
   const unpinned = registry.stations.filter((station) => !station.pinned);
   const holds = [
+    [mapOpen, 'Save or cancel the station map first.'],
     [registry.state === 'loading', 'Loading the stations…'],
-    [registry.state === 'failed', 'Couldn’t load this property’s stations. Use the Full form.'],
-    [!registry.stations.length, 'No stations are on record for this property. Use the Full form.'],
-    [unpinned.length, `${unpinned.length === 1 ? `Station ${unpinned[0]?.number} has` : `${unpinned.length} stations have`} no pin on the map. Use the Full form.`],
+    [registry.state === 'failed', 'Couldn’t load this property’s stations. Load them again.'],
+    // Nothing to place them on: the header offers the Full form.
+    [!registry.image && (unpinned.length || !registry.stations.length), 'Couldn’t load a map to place this property’s stations on. Use the Full form.'],
+    [!registry.stations.length, 'No stations on the map yet. Add them to the map.'],
+    [unpinned.length, `${unpinned.length === 1 ? `Station ${unpinned[0]?.number} has` : `${unpinned.length} stations have`} no pin on the map. Edit the map to place ${unpinned.length === 1 ? 'it' : 'them'}.`],
   ];
   return (holds.find(([stops]) => stops) || [])[1] || '';
 }

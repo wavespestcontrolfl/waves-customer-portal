@@ -102,8 +102,17 @@ describe('re-entry seeds and billing facts', () => {
 
   test('a confirmed payer gets the banner; a visit that bills shows no banner without one', () => {
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: { name: 'Fixture Group' } }).payerBanner).toMatch(/^Billed to Fixture Group/);
+    expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: { name: 'Fixture Group' } }, true)).toEqual({ willInvoice: false, reviewAwaitsPayment: false, payerBanner: null });
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true })).toEqual({ willInvoice: true, reviewAwaitsPayment: true, payerBanner: null });
     expect(wrapUpBilling(undefined).willInvoice).toBe(false);
+  });
+
+  test('only a completed visit offers to skip the saved card', () => {
+    const service = { billingLane: { canSkipCardCharge: true } };
+    expect(wrapUpBilling(service).canSkipCardCharge).toBe(true);
+    for (const outcome of ['inspection_only', 'customer_declined']) {
+      expect(wrapUpBilling(service, false, outcome)).not.toHaveProperty('canSkipCardCharge');
+    }
   });
 });
 

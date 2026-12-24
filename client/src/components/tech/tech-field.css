@@ -104,12 +104,15 @@
 .tf-open-row + .tf-open-row { margin-top: 6px; }
 .tf-open-row:hover { background: var(--tf-subtle); }
 .tf-open-row:disabled { opacity: .5; cursor: not-allowed; }
-.tf-hold-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 14px; cursor: default; }
+.tf-hold-pill { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 14px; cursor: default; }
 .tf-hold-pill-main { flex: 1; min-width: 0; min-height: 36px; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .tf-hold-pill-main:disabled { opacity: .6; cursor: not-allowed; }
-.tf-hold-pill-undo { flex-shrink: 0; min-height: 36px; padding: 6px 14px; border: 1px solid var(--tf-line-strong); border-radius: 5px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.tf-hold-pill-undo { flex-shrink: 0; min-height: 44px; padding: 6px 14px; border: 1px solid var(--tf-line-strong); border-radius: 5px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .tf-hold-pill-undo:hover:where(:not(:disabled)) { background: var(--tf-subtle); }
 .tf-hold-pill-undo:disabled { opacity: .5; cursor: not-allowed; }
+.tf-hold-pill--finished { border-color: var(--tf-ok-border, #a7f3d0); border-left-color: var(--tf-ok-ink, #065f46); border-radius: 12px; background: var(--tf-ok-bg, #ecfdf5); color: var(--tf-ok-ink, #065f46); }
+.tf-hold-pill--finished .tf-hold-pill-main { min-height: 44px; }
+.tf-hold-pill--finished .tf-hold-pill-undo { border-color: transparent; background: transparent; color: inherit; }
 .tf-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); background: rgba(9, 9, 11, 0.52); }
 .tf-modal-card { width: 100%; max-width: 420px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); }
 .tf-input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 6px; font: inherit; font-size: 14px; background: var(--tf-surface); color: var(--tf-ink); }
@@ -594,20 +597,38 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tech-sales-sheet .tf-sales-success { margin: auto; text-align: center; padding: 28px 16px; color: var(--tf-ink, #1b2c5b); }
 .tech-sales-sheet .tf-sales-check { font-size: 40px; line-height: 1; margin-bottom: 8px; color: var(--tf-ocean, #065a8c); }
 .tech-sales-sheet .tf-sales-done { font-size: 16px; font-weight: 700; }
-/* What waits for the technician, above the scoreboard and the schedule. Takes no space when nothing waits. */
+/* The technician's score and what waits for them, above their route. Takes no space when nothing waits. */
 .tf-landing-notices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; background: transparent; }
 .tf-landing-notices:not(:empty) { padding: 12px 0 16px; }
 .tf-landing-notices > * { margin: 0 !important; }
 
-/* Message office: one full-width button above the sections that stays in view, and the answer at the top of Today. */
-.tf-ask-bar { position: sticky; top: -16px; z-index: 3; max-width: 1200px; margin: 0 auto; padding: 8px 0; background: var(--tfx-bg); }
-.tf-ask-bar .tf-button { width: 100%; min-height: 56px; font-size: 18px; }
-.tf-landing-notices .tf-ask-bar { position: static; width: 100%; padding: 0; background: transparent; }
-.tf-ask-answer { margin-bottom: 12px; border: 2px solid var(--tf-ocean); background: var(--tf-ice); }
-.tf-ask-sent { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
+/* Office: one button that floats above the tab bar, under every sheet and window. The page ends with room to scroll past it. */
+.tech-field .tf-office-float { position: fixed; width: auto; right: max(16px, env(safe-area-inset-right, 0px)); bottom: var(--admin-float-bottom, 16px); z-index: 50; min-height: 52px; padding: 0 20px; border-radius: 26px; font-size: 17px; box-shadow: 0 4px 14px rgba(15, 23, 42, .28); }
+.tf-office-count { position: absolute; top: -8px; right: -4px; display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; box-sizing: border-box; border: 2px solid var(--tf-surface); border-radius: 13px; background: #b91c1c; color: #fff; font-size: 14px; font-weight: 700; line-height: 1; }
+.admin-main:has(.tf-office-float)::after { content: ""; display: block; height: 72px; }
+/* Hidden while the keyboard is open, but still there to take focus back when its sheet closes. */
+html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
+.tf-ask-sent { margin: 0; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
 /* Send stays above the bottom 140px of an upright phone, which Safari's toolbar and the tab bar cover (12px are under the drawer). */
 @media (max-width: 767px) and (orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }
+.tf-drawer-body > [aria-label="From the office"] > .tf-button { margin-top: 12px; }
 .tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The score, and the alerts, each as one line that opens them. */
+.tf-notice-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.tf-notice-line > .tf-notice-late { color: var(--tfx-red); }
+.tf-notice-line > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
+.tf-notice-line > svg:last-child { margin-left: auto; }
+.tf-notice-line > .tf-score-reviews { color: var(--tf-muted); font-weight: 500; }
+.tf-clock-line { min-height: 54px; padding: 0 4px 0 14px; cursor: default; }
+.tf-clock-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 48px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tf-clock-open > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
+.tf-clock-open > svg:last-child { margin-left: auto; }
+.tf-clock-open > .tf-score-reviews { color: var(--tf-muted); font-weight: 500; }
+.tf-clock-line > .tf-button { min-height: 44px; margin-left: auto; width: auto; padding: 0 16px; }
+.tf-clock-open[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.tf-clock-hours { margin-top: 8px; padding: 14px; }
+.tf-notice-line[aria-expanded="true"] > svg { transform: rotate(180deg); }
 
 /* One layout for every technician alert (TechNoticeCards.jsx). */
 .tf-notice-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 12px; min-width: 0; }

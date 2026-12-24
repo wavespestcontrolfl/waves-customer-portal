@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
@@ -30,7 +30,7 @@ afterEach(() => {
 it.each([
   ["team", /Add technician/],
   ["entries", /Add missed shift/i],
-  ["documents", /Upload document/],
+  ["documents", /^Upload$/],
   ["subscribers", /Add Subscriber/],
 ])("places one mobile action before the %s navigation", async (tab, name) => {
   const newsletter = tab === "subscribers";
@@ -43,7 +43,10 @@ it.each([
   if (tab === "documents") {
     fireEvent.click(button);
     expect(await screen.findByRole("textbox", { name: "Title" })).toBeVisible();
-    expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+    // The open form has its own Upload; behind it the page offers one.
+    const form = screen.getByRole("dialog");
+    expect(screen.getAllByRole("button", { name }).filter((b) => !form.contains(b))).toHaveLength(1);
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
     expect(screen.queryByRole("button", { name })).toBeNull();
@@ -61,11 +64,11 @@ it("keeps one upload action for an empty library on a phone and on a desktop", a
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ available: false, documents: [], technicians: [] })));
   render(<MemoryRouter initialEntries={["/?tab=documents"]}><TimeTrackingPage /></MemoryRouter>);
   expect(await screen.findByText("No documents yet")).toBeVisible();
-  expect(screen.getAllByRole("button", { name: /Upload document/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /^Upload$/ })).toHaveLength(1);
   vi.stubGlobal("innerWidth", 1280);
   fireEvent(window, new Event("resize"));
-  expect(await screen.findByRole("button", { name: "Upload document" })).toBeVisible();
-  expect(screen.getAllByRole("button", { name: /Upload document/ })).toHaveLength(1);
+  expect(await screen.findByRole("button", { name: "Upload" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /^Upload$/ })).toHaveLength(1);
 });
 
 it("moves only the active ledger action above the tabs on phones", async () => {
@@ -104,7 +107,7 @@ it("clears both journal dates without clearing the mobile search", async () => {
   fireEvent.change(screen.getByLabelText("Journal from date"), { target: { value: "2026-01-01" } });
   fireEvent.change(screen.getByLabelText("Journal to date"), { target: { value: "2026-01-31" } });
   expect(toggle).toHaveTextContent("2");
-  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(search).toHaveValue("fixture");
   const url = fetch.mock.calls.map(([path]) => path).filter(path => path.includes("journal-entries")).at(-1);
   const params = new URL(url, window.location.origin).searchParams;

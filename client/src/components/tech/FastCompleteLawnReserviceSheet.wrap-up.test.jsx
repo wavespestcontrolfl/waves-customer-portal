@@ -8,6 +8,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -80,7 +83,7 @@ function tapRequired() {
   fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
   fireEvent.click(within(within(screen.getByRole('group', { name: 'Celsius WG' })).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Front lawn' }));
 }
-const completeButton = () => screen.getByRole('button', { name: 'Complete lawn re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 async function complete(request) {
   fireEvent.click(completeButton());
   await waitFor(() => expect(request.completes().length).toBeGreaterThan(0));

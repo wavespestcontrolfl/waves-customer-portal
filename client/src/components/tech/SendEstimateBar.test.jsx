@@ -198,13 +198,13 @@ describe('SavedView Review estimate link & FieldFindingPreviewCard', () => {
     const { rerender } = render(
       <SavedView service={{ address: '100 Pine St' }} summary="Done" response={{ fieldSpotFlag: { status: 'created', leadId: 'lead-1', draftCreated: true, estimateId: 'est-99' } }} />,
     );
-    const estLink = screen.getByRole('link', { name: 'Review estimate' });
+    const estLink = screen.getByRole('link', { name: 'Estimate' });
     expect(estLink.getAttribute('href')).toBe('/admin/estimates?editEstimateId=est-99');
 
     rerender(
       <SavedView service={{ address: '100 Pine St' }} summary="Done" response={{ fieldSpotFlag: { status: 'created', leadId: 'lead-2', draftCreated: false } }} />,
     );
-    expect(screen.getByRole('link', { name: 'Review yard lead' }).getAttribute('href')).toBe('/admin/leads?lead=lead-2');
+    expect(screen.getByRole('link', { name: 'Lead' }).getAttribute('href')).toBe('/admin/leads?lead=lead-2');
 
     setRole('technician');
     rerender(

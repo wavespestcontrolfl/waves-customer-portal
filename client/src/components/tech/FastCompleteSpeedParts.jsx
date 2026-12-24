@@ -2,7 +2,7 @@
 //
 // Shared Phase 1A speed primitives for tech closeout sheets:
 // - StopClockBadge: live elapsed minutes vs. service standard (25m / 20m)
-// - CollapsibleWrapUp: always-open Send an estimate + consolidated Wrap-up
+// - CollapsibleWrapUp: Send an estimate + consolidated Wrap-up
 // - UndoSendCountdownBar & StagedSheetBody: 60s server-held Undo Send + Tech #2 preview guard
 import React, { useEffect, useRef, useState } from 'react';
 import { getAdminUser } from '../../lib/adminAuth';
@@ -175,7 +175,7 @@ function UndoBarActions({ failed, locked, canOpenNext, driveway, staged, onCance
         </Button>
       )}
       <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={onCancel}>
-        {failed ? 'Back to edit' : 'Undo / Edit'}
+        {failed ? 'Back' : 'Undo'}
       </Button>
       {!failed && (
         <Button type="button" variant={canOpenNext ? 'secondary' : 'primary'} className="tech-visit-action" loading={locked} disabled={locked} onClick={onFlush}>
@@ -226,12 +226,13 @@ function shouldAutoCloseStage({ oneTapClose, stagedInSession, staged, closedId, 
   );
 }
 
-const isAutoCloseEnabled = (ctx, oneTapClose) => Boolean(oneTapClose || (ctx && ctx.undoSend && ctx.undoSend.oneTapSend === true));
+// `closeOnHold`: the page shows the held send itself (useDrivewaySheetBridge).
+const isAutoCloseEnabled = (ctx, oneTapClose, driveway) => Boolean(oneTapClose || driveway?.closeOnHold || (ctx && ctx.undoSend && ctx.undoSend.oneTapSend === true));
 
 export function StagedSheetBody({ submission, driveway = null, oneTapClose = false, ctx = null, children }) {
   const staged = submission && submission.staged ? submission.staged : null;
   const stagedInSession = Boolean(submission && submission.stagedInSession);
-  const autoCloseEnabled = isAutoCloseEnabled(ctx, oneTapClose);
+  const autoCloseEnabled = isAutoCloseEnabled(ctx, oneTapClose, driveway);
   const hadStagedRef = useRef(false);
   const autoClosedIdRef = useRef(null);
   const drivewayRef = useRef(driveway);
@@ -240,10 +241,11 @@ export function StagedSheetBody({ submission, driveway = null, oneTapClose = fal
     if (staged) {
       hadStagedRef.current = true;
       const active = staged.id && (staged.status === 'pending' || staged.status === 'committing');
-      if (active) drivewayRef.current?.onStaged?.(staged);
+      const facts = { followupBooking: ctx?.followupBooking === true };
+      if (active) drivewayRef.current?.onStaged?.(staged, facts);
       if (shouldAutoCloseStage({ oneTapClose: autoCloseEnabled, stagedInSession, staged, closedId: autoClosedIdRef.current, driveway: drivewayRef.current })) {
         autoClosedIdRef.current = staged.id;
-        drivewayRef.current.onOneTapStaged(staged);
+        drivewayRef.current.onOneTapStaged(staged, facts);
       }
       return;
     }
@@ -362,8 +364,7 @@ export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = fal
   );
 }
 
-// Always-open Wrap-up (owner 2026-12-19): Send an estimate sits directly above
-// consolidated Wrap-up with zero reveal-only collapse clicks.
+// Send an estimate, then the Wrap-up. The sheets stand them last (CloseoutExtras).
 export function CollapsibleWrapUp({ wrapUp, hideComposer }) {
   if (!wrapUp?.enabled) return null;
   return (

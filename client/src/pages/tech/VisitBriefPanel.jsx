@@ -37,6 +37,7 @@ import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from 
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
 import VisitBriefOnSiteSection from './VisitBriefOnSiteSection';
+import LineTextBox from '../../components/tech/LineTextBox';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { isProjectBackedCompletion, projectReportClosed } from '../../lib/dispatchCompletionRouting';
 import { isMlUnit, mlToFlOz } from '../../lib/measure-units';
@@ -549,7 +550,7 @@ function VisitAccessCodes({ request, customerId, visitIds, shownCodes }) {
         <SectionLabel>Access codes</SectionLabel>
         <p role="alert" style={factRowStyle}>
           Could not load this stop's access codes.{' '}
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
         </p>
       </>
     );
@@ -1267,7 +1268,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
           {/* A visit with an existing linked report continues it (in-place
               editor) instead of creating a duplicate; a sent/closed report
               or completed visit is terminal (openProjectOrContinue no-ops). */}
-          {closeoutAvailable ? 'Open closeout' : project?.status === 'sent'
+          {closeoutAvailable ? 'Closeout' : project?.status === 'sent'
             ? 'Sent'
             : project?.status === 'closed' || service.status === 'completed'
               ? 'Completed'
@@ -1281,7 +1282,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
         {service.traceEligible !== false && (
           <button className="tf-button" onClick={() => onZone(service)} aria-label="Trace treatment zone" style={btn}><Map aria-hidden="true" />Zone</button>
         )}
-        <button className="tf-button" onClick={() => onLead(service)} style={btn}><Flag aria-hidden="true" />Flag opportunity</button>
+        <button className="tf-button" aria-label="Flag opportunity" onClick={() => onLead(service)} style={btn}><Flag aria-hidden="true" />Flag</button>
         {/* The technician estimate tool (GATE_TECH_ESTIMATES): present only when the tool's setup answered. */}
         {onEstimate && <button className="tf-button" onClick={() => onEstimate(service)} style={btn}><ClipboardList aria-hidden="true" />Estimate</button>}
         <ConsultationOutcomeAction service={service} onOutcome={onOutcome} style={btn} />
@@ -1291,56 +1292,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   );
 }
 
-// "Text from my line": a compose box under the action row (and under Reply on
-// Today's text card, TechNoticeFeed). The server texts the VISIT's customer
-// (never a number the client picks) from the tech's line; the office sees the
-// thread in /admin/communications.
-const LINE_TEXT_MAX = 600;
-// While a send is in flight the compose cannot be closed (nor collapsed
-// from the Text toggle — onBusyChange tells the panel): unmounting it
-// would drop the pending state and invite a second POST on a slow
-// connection, and the server has no idempotency key (codex #4072 r5 P2).
-export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }) {
-  const [body, setBody] = useState('');
-  const [state, setState] = useState({ busy: false, error: '', sent: false });
-  async function send() {
-    const text = body.trim();
-    if (!text || state.busy) return;
-    setState({ busy: true, error: '', sent: false });
-    onBusyChange?.(true);
-    try {
-      await onSend(text);
-      setState({ busy: false, error: '', sent: true });
-      setBody('');
-    } catch (err) {
-      setState({ busy: false, error: String(err?.message || err).slice(0, 160), sent: false });
-    } finally {
-      onBusyChange?.(false);
-    }
-  }
-  return (
-    <div data-testid="line-text-compose" style={{ marginTop: 8, padding: 10, borderRadius: 4, border: `1px solid ${DARK.border}`, background: DARK.bg }}>
-      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>{heading || `Text from your line ${line.formatted}`}</div>
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value.slice(0, LINE_TEXT_MAX))}
-        placeholder="Type your message"
-        rows={3}
-        aria-label="Message"
-        style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${DARK.border}`, background: DARK.card, color: DARK.text, fontSize: 16, resize: 'vertical' }}
-      />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} className="tf-button tf-primary" style={{ width: 'auto', minWidth: 88 }}>
-          {state.busy ? 'Sending…' : 'Send'}
-        </button>
-        <button type="button" onClick={onClose} disabled={state.busy} className="tf-button tf-ghost" style={{ width: 'auto' }}>Close</button>
-        <span style={{ ...factMutedStyle, margin: 0, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
-      </div>
-      {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent.</p>}
-      {state.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{state.error}</p>}
-    </div>
-  );
-}
+const lineTextTo = (service, phone) => ({ customerId: service.customerId || service.customer_id, phone });
 
 const setTextBtnStyle = {
   minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`,
@@ -1350,7 +1302,7 @@ const setTextBtnStyle = {
 // the stop's visit ids go up, so the card holds when the member the panel
 // leads with finishes. The server shows a reply only when it cannot belong to
 // another visit of the same customer; otherwise it says so and the tech checks
-// the thread. Check again stays on the card: a customer often answers twice.
+// the thread. Check stays on the card: a customer often answers twice.
 function SetTextReply({ request, visitIds, customerName }) {
   const [tick, setTick] = useState(0);
   const [state, setState] = useState({ data: null, error: '' });
@@ -1362,7 +1314,7 @@ function SetTextReply({ request, visitIds, customerName }) {
       .catch((err) => { if (live) setState({ data: null, error: String(err?.message || err).slice(0, 160) }); });
     return () => { live = false; };
   }, [request, idsKey, tick]);
-  const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, minHeight: 40, marginLeft: 8 }}>Check again</button>;
+  const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, minHeight: 40, marginLeft: 8 }}>Check</button>;
   if (state.error) return <p role="alert" style={{ ...factMutedStyle, color: DARK.amber, marginTop: 6 }}>Couldn't check for a reply.{again}</p>;
   const d = state.data;
   if (!d?.setText) return null;
@@ -1480,7 +1432,7 @@ function HomeSections({ stop, byService, request, onSaved, onInfoChanged }) {
       {members.map((member) => (
         <div key={member.id}>
           {members.length > 1 && <SectionLabel>{member.customerName || member.customer_name}</SectionLabel>}
-          <CustomerInfoCard request={request} serviceId={member.id} onChanged={onInfoChanged} style={{ margin: '14px 0' }} />
+          <CustomerInfoCard request={request} serviceId={member.id} customerId={member.customer_id || member.customerId} onChanged={onInfoChanged} style={{ margin: '14px 0' }} />
         </div>
       ))}
     </>
@@ -1621,9 +1573,9 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       {line && callState.note && <p role="status" style={{ ...factMutedStyle, marginTop: 6 }}>{callState.note}</p>}
       {line && callState.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{callState.error}</p>}
       {line && composeOpen && (
-        <LineTextCompose
-          line={line.line}
-          onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, body }) })}
+        <LineTextBox
+          heading={`Text from your line ${line.line.formatted}`} to={lineTextTo(service, phone)}
+          onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, ...text }) })}
           onClose={() => setComposeOpen(false)}
           onBusyChange={setTextBusy}
         />

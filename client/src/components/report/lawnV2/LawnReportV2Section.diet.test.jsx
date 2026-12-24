@@ -9,7 +9,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import LawnReportV2Section from './LawnReportV2Section';
 import { PrintContext } from './lawnPrintContext';
-import { LawnInsightCards, LawnPhotoStrip, VisualDiagnosisCards, WaterIntakeBar } from './LawnReportV2';
+import { LawnInsightCards, LawnPhotoStrip, WaterIntakeBar } from './LawnReportV2';
 
 afterEach(cleanup);
 
@@ -205,7 +205,7 @@ describe('water card without a lead (legacy)', () => {
   });
 });
 
-describe('photo notes and Turf Health sub-line in lead mode', () => {
+describe('photo notes in lead mode', () => {
   it('shows the photo summary openly under Lawn photos without a collapsed expander, exactly once', () => {
     const photos = [{ url: 'https://example.com/front.jpg', label: 'Front yard' }];
     const { container } = render(<LawnPhotoStrip photos={photos} summary="A few thin tan patches." lead />);
@@ -226,27 +226,15 @@ describe('photo notes and Turf Health sub-line in lead mode', () => {
     expect(screen.getAllByText('A few thin tan patches.')).toHaveLength(1);
   });
 
-  it('Turf Health sub is the score explanation when present, else a short line; legacy keeps the long boilerplate', () => {
-    const cats = [{ key: 'coverage', label: 'Coverage', score: 70, status: 'watch' }];
-    const { unmount } = render(<VisualDiagnosisCards categories={cats} lead scoreExplanation="The score is mainly pulled down by coverage." />);
-    expect(screen.getByText('The score is mainly pulled down by coverage.')).toBeInTheDocument();
-    unmount();
-    const { unmount: u2 } = render(<VisualDiagnosisCards categories={cats} lead />);
-    expect(screen.getByText('Scored from today’s photos. Tap a row for details.')).toBeInTheDocument();
-    u2();
-    render(<VisualDiagnosisCards categories={cats} />);
-    expect(screen.getByText(/Five diagnostic categories scored from today/)).toBeInTheDocument();
-  });
-
-  it('the section feeds the snapshot score explanation to the Turf Health sub-line in lead mode', () => {
+  it('an old payload that still carries scores and a diagnosis prints neither', () => {
     const data = {
       snapshot: { overallScore: 70, scoreExplanation: 'The score is mainly pulled down by coverage.' },
       lead: LEAD,
       diagnosis: [{ key: 'coverage', label: 'Coverage', score: 70, status: 'watch' }],
       photos: [], photoSummary: 'One summary line.',
     };
-    render(<LawnReportV2Section data={data} />);
-    expect(screen.getByText('The score is mainly pulled down by coverage.')).toBeInTheDocument();
+    const { container } = render(<LawnReportV2Section data={data} />);
+    expect(container.textContent).not.toMatch(/score|\b70\b|Coverage/i);
     expect(screen.getAllByText('One summary line.')).toHaveLength(1);
     expect(detailsOf(screen.getByText('One summary line.'))).toBeNull();
   });

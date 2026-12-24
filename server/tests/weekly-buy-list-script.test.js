@@ -9,7 +9,7 @@ const list = (technicians) => ({ weekStart: '2026-12-07', weekEnd: '2026-12-12',
 
 test('a list with nothing short but a warning is printed, with its warning', () => {
   const out = render(list([{ ...empty, technicianId: 't1', technicianName: 'Alex Sample', warnings: ['Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.'] }]));
-  expect(out).toContain("check Alex's supplies, week of Dec 7");
+  expect(out).toContain("check supplies, week of Dec 7");
   expect(out).toContain('- Taurus SC yearly counts could not be read');
 });
 

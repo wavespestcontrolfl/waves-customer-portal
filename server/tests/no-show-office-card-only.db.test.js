@@ -1,10 +1,10 @@
 /**
- * GATE_NOSHOW_DETECTOR (updated owner 2026-12-18 "make it 15 min warn"):
- * - Assigned active field tech: Stage-1 warning fires at 105 minutes (15 min left in
- *   the 2-hour window) BY DEFAULT with no office card; NOSHOW_TECH_PING_ENABLED=false
- *   silences it and reconciles active stage-1 notices.
+ * GATE_NOSHOW_DETECTOR (updated owner 2026-12-23: one alert, timed by the drive, none en route):
+ * - Assigned active field tech: ONE alert, due at the 2-hour window's end less the drive from
+ *   where the truck is now (105 minutes when that is unknown), with no office card;
+ *   NOSHOW_TECH_PING_ENABLED=false silences it and reconciles active notices.
  * - Unassigned visit: Stage-1 office card (`unassigned_overdue`) still fires at 45 min.
- * - Stage 2 (150 min): tech notice + critical office card unchanged.
+ * - Stage 2 (150 min): the critical office card only.
  * - Permanent `job_status_history` (`to_status = 'on_site'`) suppresses a silently
  *   rescheduled already-arrived stop.
  * Real PostgreSQL, the real sweep. Synthetic data only.
@@ -48,6 +48,7 @@ postgres('no-show detector stage-1 105m default, unassigned 45m, kill switch, an
     }
     for (const id of made.calls) await knex('call_log').where({ id }).del();
     for (const id of made.customers) await knex('customers').where({ id }).del();
+    for (const id of made.techs) await knex('tech_status').where({ tech_id: id }).del();
     for (const id of made.techs) await knex('technicians').where({ id }).del();
     Object.assign(made, { customers: [], techs: [], visits: [], calls: [] });
   });
@@ -116,13 +117,72 @@ postgres('no-show detector stage-1 105m default, unassigned 45m, kill switch, an
     expect(afterKill[0].payload.superseded_at).toBeTruthy();
   });
 
-  test('stage 2, assigned tech, ping setting unset: the tech notice AND the critical office card, as before', async () => {
+  test('stage 2, assigned tech: the critical office card, and no second alert for the tech', async () => {
     const id = await seedVisit({ minutesAgo: 180, assigned: true });
     await require('../services/no-show-detector').sweep(knex);
-    expect(await notices(id)).toHaveLength(1);
+    expect(await notices(id)).toHaveLength(0);
     const rows = await alerts(id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ type: 'tech_late', severity: 'critical' });
+  });
+
+  // The truck's last position, `miles` due north of the stop's pin.
+  async function parkTruck(id, miles, { hoursAgo = 1 } = {}) {
+    await knex('scheduled_services').where({ id }).update({ lat: 27.4, lng: -82.5 });
+    const { technician_id: techId } = await knex('scheduled_services').where({ id }).first('technician_id');
+    await knex('tech_status').insert({ tech_id: techId, status: 'idle', lat: 27.4 + miles / 69, lng: -82.5,
+      location_updated_at: new Date(Date.now() - hoursAgo * 3600 * 1000) }).onConflict('tech_id').merge();
+  }
+
+  test('the drive decides when: a far truck alerts early, a near one waits, an old position falls back to 105 min', async () => {
+    const detector = require('../services/no-show-detector');
+    const far = await seedVisit({ minutesAgo: 80, assigned: true });
+    const near = await seedVisit({ minutesAgo: 80, assigned: true });
+    const old = await seedVisit({ minutesAgo: 80, assigned: true });
+    const nearLate = await seedVisit({ minutesAgo: 110, assigned: true });
+    await parkTruck(far, 20);                       // ~52 min away: must leave by minute 68
+    await parkTruck(near, 2);                       // ~12 min away: must leave by minute 108
+    await parkTruck(old, 20, { hoursAgo: 30 });
+    await parkTruck(nearLate, 2);
+    await detector.sweep(knex);
+    expect(await notices(far)).toHaveLength(1);
+    expect(await notices(near)).toHaveLength(0);
+    expect(await notices(old)).toHaveLength(0);
+    expect(await notices(nearLate)).toHaveLength(1);
+    expect(await alerts(far)).toHaveLength(0);
+  });
+
+  test('one alert only: driving closer never clears it or sends it again', async () => {
+    const detector = require('../services/no-show-detector');
+    const push = require('../services/tech-visit-notifications').pushTrackingNotice;
+    push.mockClear();
+    const id = await seedVisit({ minutesAgo: 80, assigned: true });
+    await parkTruck(id, 20);
+    await detector.sweep(knex);
+    await parkTruck(id, 2);                         // no longer due by the drive alone
+    await detector.sweep(knex);
+    await parkTruck(id, 20);
+    await detector.sweep(knex);
+    const rows = await notices(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].dismissed_at).toBeNull();
+    expect(push.mock.calls.filter(([n]) => n.visitId === id)).toHaveLength(1);
+  });
+
+  test('en route: nothing for the tech before or after the window, and an open alert clears; the office card still comes', async () => {
+    const detector = require('../services/no-show-detector');
+    const driving = await seedVisit({ minutesAgo: 110, assigned: true });
+    const late = await seedVisit({ minutesAgo: 180, assigned: true });
+    const setsOff = await seedVisit({ minutesAgo: 110, assigned: true });
+    await knex('scheduled_services').whereIn('id', [driving, late]).update({ status: 'en_route' });
+    await detector.sweep(knex);
+    expect(await notices(driving)).toHaveLength(0);
+    expect(await notices(late)).toHaveLength(0);
+    expect(await alerts(late)).toHaveLength(1);
+    expect((await notices(setsOff))[0].dismissed_at).toBeNull();
+    await knex('scheduled_services').where({ id: setsOff }).update({ status: 'en_route' });
+    await detector.sweep(knex);
+    expect((await notices(setsOff))[0].dismissed_at).not.toBeNull();
   });
 
   test('stage 1, no tech assigned at 60 min: the office card is still raised at 45 min', async () => {

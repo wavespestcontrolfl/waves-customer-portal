@@ -18,9 +18,6 @@ const { detectServiceLine } = require('./service-line-configs');
 const { etDateString } = require('../../utils/datetime-et');
 const { loadActiveConfig } = require('../pest-pressure/store');
 const { buildPestPressureCustomerView } = require('../pest-pressure/customer-view');
-const { lawnScoreValue, resolveStressDamage } = require('../../../shared/lawn-scores.cjs');
-const { loadLinkedLawnAssessment } = require('./report-data');
-const { loadVisitLights, colorComparability, COLOR_NO_CHANGE_POINTS } = require('../lawn-lighting');
 const {
   techFindingsPromptLines, hasTechFindingLines, techFindingsCopyLive,
 } = require('./tree-shrub-tech-findings');
@@ -136,161 +133,6 @@ async function loadCustomer(customerId, knex) {
     logger.warn(`[report-copy-context] customer load failed: ${err.message}`);
     return null;
   }
-}
-
-// Photo-scored lawn assessment (the closeout's "Analyze lawn" flow). Only
-// tech-confirmed rows count — the raw model pass without a tech's confirm is
-// not a fact yet. "Today" resolves strictly through the visit linkage
-// (loadLinkedLawnAssessment's no-customer-fallback rule): a customer/date
-// query could grab an unrelated same-day row and mislabel it as this visit's
-// result. The prior row (strictly before the service date) is customer-scoped
-// history for trend framing.
-async function loadLawnAssessments({ customerId, scheduledServiceId, lawnAssessmentId, serviceYmd, knex }) {
-  if (!customerId || !serviceYmd) return { today: null, prior: null };
-  try {
-    const propertyHistoryEnabled = require('../../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
-    // The closeout's confirmation state is authoritative when provided: an
-    // id grounds exactly that row, explicit null means a retake is pending
-    // (the previously confirmed row is superseded and must NOT be labeled
-    // today's result). Only legacy callers (field absent) fall back to the
-    // visit-linked lookup.
-    let today = null;
-    if (lawnAssessmentId && scheduledServiceId) {
-      // The id must belong to THIS visit — scheduledServiceId is already
-      // authorized/canonical, so a stale or crafted id linked to a different
-      // visit is rejected rather than labeled as today's result.
-      today = await knex('lawn_assessments')
-        .where({
-          id: lawnAssessmentId,
-          customer_id: customerId,
-          confirmed_by_tech: true,
-          service_id: scheduledServiceId,
-        })
-        .first() || null;
-    } else if (lawnAssessmentId === undefined && scheduledServiceId) {
-      today = await loadLinkedLawnAssessment(
-        { customer_id: customerId, service_id: scheduledServiceId },
-        knex,
-        { propertyHistoryEnabled },
-      );
-    }
-    if (propertyHistoryEnabled && today) {
-      const installed = await require('../lawn-assessment-history').installedForVisit({ customerId, serviceId: scheduledServiceId }, knex);
-      today = installed?.id === today.id ? installed : null;
-    }
-    if (today && scheduledServiceId) {
-      // Supersession check for BOTH resolution branches: ANY newer row on the
-      // same visit — an unconfirmed retake in progress OR a retake another
-      // tab already confirmed — supersedes the resolved row (whether it came
-      // from the omitted-field fallback or a stale-but-legitimate explicit
-      // id). Presenting the old scores as this visit's result would
-      // resurrect exactly what the retake replaced. (The fallback path
-      // already resolves the LATEST confirmed row, so this only nulls it for
-      // a genuinely in-progress retake; the explicit-id path fails toward
-      // suppression until the client refreshes.)
-      const newerAssessment = await knex('lawn_assessments')
-        .where({
-          customer_id: customerId,
-          service_id: scheduledServiceId,
-        })
-        .where('created_at', '>', today.created_at)
-        .first('id')
-        .catch(() => null);
-      if (newerAssessment) today = null;
-    }
-    if (propertyHistoryEnabled) {
-      const history = require('../lawn-assessment-history');
-      if (today) {
-        const resolved = await history.historyForAssessment(today, { knex });
-        return {
-          today: { ...resolved.current, service_date: resolved.current.visit_date, is_baseline: resolved.isBaseline },
-          prior: resolved.previous ? { ...resolved.previous, service_date: resolved.previous.visit_date } : null,
-        };
-      }
-      const scheduledService = scheduledServiceId ? await knex('scheduled_services').where({ id: scheduledServiceId, customer_id: customerId }).first() : null;
-      const resolved = await history.historyBeforeVisit({ customerId, scheduledService, throughVisitDate: serviceYmd }, knex);
-      return { today: null, prior: resolved.previous ? { ...resolved.previous, service_date: resolved.previous.visit_date } : null };
-    }
-    // The prior row is bounded by the linked VISIT's scheduled_date, not the
-    // assessment run date — lawn_assessments.service_date is when the photos
-    // were scored, which lands out of schedule order on backfills (mirrors
-    // the canonical prior-summary lookup in admin-lawn-assessment.js). Rows
-    // without a visit link fall back to their run date, and the current
-    // visit's own row is always excluded.
-    const prior = await knex('lawn_assessments as la')
-      .leftJoin('scheduled_services as ss', 'la.service_id', 'ss.id')
-      .where('la.customer_id', customerId)
-      .where('la.confirmed_by_tech', true)
-      .where(function priorBound() {
-        this.where('ss.scheduled_date', '<', serviceYmd)
-          .orWhere(function unlinked() {
-            this.whereNull('la.service_id').andWhere('la.service_date', '<', serviceYmd);
-          });
-      })
-      .modify((q) => {
-        if (scheduledServiceId) {
-          q.andWhere(function notThisVisit() {
-            this.whereNull('la.service_id').orWhereNot('la.service_id', scheduledServiceId);
-          });
-        }
-      })
-      .orderByRaw('COALESCE(ss.scheduled_date, la.service_date) DESC')
-      // Retake-then-reconfirm can leave two confirmed rows on the same visit
-      // date — take the LATEST confirmation (mirrors loadLinkedLawnAssessment).
-      .orderBy('la.confirmed_at', 'desc')
-      .orderBy('la.created_at', 'desc')
-      .first(
-        // History is labeled by the VISIT date the row belongs to — the
-        // assessment run date can be a later backfill day ("vs Jul 28" for a
-        // June visit). Aliased as service_date so the label formatters keep
-        // one field.
-        knex.raw('COALESCE(ss.scheduled_date, la.service_date) as service_date'),
-        'la.id',
-        'la.is_baseline',
-        'la.turf_density', 'la.weed_suppression', 'la.color_health',
-        'la.fungus_control', 'la.thatch_level', 'la.stress_damage',
-      ) || null;
-    return { today, prior };
-  } catch (err) {
-    logger.warn(`[report-copy-context] lawn assessment load failed: ${err.message}`);
-    return { today: null, prior: null };
-  }
-}
-
-// The four consolidated categories the tech actually reviews and confirms —
-// stress/damage via resolveStressDamage (fungus/thatch are its underlying
-// AI sub-reads, not tech-confirmed facts on their own). lawnScoreValue keeps
-// unscored (null/'') categories out entirely instead of coercing them to 0.
-function lawnAssessmentEntries(row) {
-  return [
-    ['turf density', lawnScoreValue(row?.turf_density)],
-    ['weed control', lawnScoreValue(row?.weed_suppression)],
-    ['color health', lawnScoreValue(row?.color_health)],
-    ['stress/damage control', resolveStressDamage(row || {})],
-  ];
-}
-
-// `colorGuard` (owner 2026-10-04): { comparable } says whether
-// the two visits' photos were taken in known, compatible light. The color health
-// delta is given to the writer only then, and only when it is a real move
-// (COLOR_NO_CHANGE_POINTS or more); otherwise the writer gets today's color
-// score alone and has nothing to say about color improving or slipping. Absent
-// (gate off), every delta is given as before.
-function lawnAssessmentLine(row, prior, colorGuard = null) {
-  const priorEntries = prior ? Object.fromEntries(lawnAssessmentEntries(prior)) : {};
-  const parts = [];
-  for (const [label, value] of lawnAssessmentEntries(row)) {
-    if (value == null) continue;
-    const prev = priorEntries[label];
-    const colorWithheld = colorGuard && label === 'color health'
-      && (!colorGuard.comparable || (prev != null && Math.abs(value - prev) < COLOR_NO_CHANGE_POINTS));
-    // A delta is meaningful only when BOTH visits scored the category.
-    const delta = prev != null && prev !== value && !colorWithheld
-      ? ` (${value > prev ? '+' : ''}${value - prev} vs ${formatShortDate(prior.service_date)})`
-      : '';
-    parts.push(`${label} ${value}/100${delta}`);
-  }
-  return parts.join(', ');
 }
 
 // Last N completed visits on the same service line, summarized by their structured
@@ -568,8 +410,6 @@ function conditionsLine(conditions) {
 //  - signals: compact object for response caching + diagnostics
 async function buildReportCopyContext({
   customerId,
-  scheduledServiceId = null,
-  lawnAssessmentId,
   serviceType,
   serviceLine,
   treeShrubReviewGrounding = null,
@@ -614,7 +454,7 @@ async function buildReportCopyContext({
   const lng = finiteOrNull(customer?.longitude);
 
   // Fan out the independent loads concurrently; each is individually fail-soft.
-  const [priorVisits, productEvidence, property, conditions, weekWeather, pressureTrend, ppConfig, lawnAssessments] = await Promise.all([
+  const [priorVisits, productEvidence, property, conditions, weekWeather, pressureTrend, ppConfig] = await Promise.all([
     loadPriorVisits({
       customerId, serviceLine: line, serviceType, beforeDate: serviceYmd, knex, excludeAutoNoActivity: writerRules,
     }),
@@ -634,9 +474,6 @@ async function buildReportCopyContext({
       }).catch(() => null)
       : Promise.resolve(null),
     loadActiveConfig(knex).catch(() => null),
-    line === 'lawn'
-      ? loadLawnAssessments({ customerId, scheduledServiceId, lawnAssessmentId, serviceYmd, knex })
-      : Promise.resolve({ today: null, prior: null }),
   ]);
   const productSafety = productEvidence.safetyFacts;
 
@@ -695,69 +532,26 @@ async function buildReportCopyContext({
     );
   }
 
-  // Photo-scored lawn assessment (tech-confirmed scores only — the free-text
-  // vision observations are deliberately NOT grounded: the confirm UI never
-  // shows them to the tech, so an unreviewed photo diagnosis must not become
-  // a technician-observed finding in customer copy). Today's scores are facts
-  // about THIS visit; deltas vs the prior assessment let the copy speak to
-  // measurable change. A baseline visit suppresses deltas — an admin baseline
-  // reset intentionally supersedes the earlier trend line. When only a prior
-  // assessment exists, present it as history — never as today's reading.
-  if (lawnAssessments?.today) {
-    const isBaseline = !!lawnAssessments.today.is_baseline;
-    // Lawn lighting-aware color (needs the visit assessment, GATE_LAWN_VISIT_ASSESSMENT): the color delta needs both visits'
-    // stored light to be known and compatible. A failed read is unknown light.
-    let colorGuard = null;
-    if (!isBaseline && lawnAssessments.prior && require('../../config/feature-gates').gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT')) {
-      let comparable = false;
-      try {
-        const lights = await loadVisitLights(knex, [lawnAssessments.today.id, lawnAssessments.prior.id], { customerId });
-        comparable = colorComparability(lights.get(String(lawnAssessments.today.id)), lights.get(String(lawnAssessments.prior.id))).comparable;
-      } catch { /* unreadable light = unknown light */ }
-      colorGuard = { comparable };
-    }
-    const scoreLine = lawnAssessmentLine(
-      lawnAssessments.today,
-      isBaseline ? null : lawnAssessments.prior,
-      colorGuard,
-    );
-    if (scoreLine) {
-      sections.push(
-        // "THIS VISIT", not "today" — office closeouts and backfills score
-        // the photos days after the visit date the report describes.
-        `LAWN ASSESSMENT (photo-scored for THIS VISIT, tech-confirmed; 0–100, higher is better${isBaseline ? '; baseline visit — no comparison to earlier visits' : ''}): ${scoreLine}`,
-      );
-    }
-  } else if (lawnAssessments?.prior) {
-    const scoreLine = lawnAssessmentLine(lawnAssessments.prior, null);
-    if (scoreLine) {
-      sections.push(
-        `LAST LAWN ASSESSMENT (photo-scored ${formatShortDate(lawnAssessments.prior.service_date)}, tech-confirmed; 0–100, higher is better — history, NOT this visit's reading): ${scoreLine}`,
-      );
-    }
-  }
-
   if (line === 'tree_shrub' && treeShrubReviewGrounding?.source === 'reviewed_photo_signals') {
-    const scoreLabels = {
-      foliageFullness: 'foliage fullness',
-      leafColorVigor: 'leaf color and vigor',
+    const signLabels = {
+      foliageFullness: 'thin or sparse foliage',
+      leafColorVigor: 'off-color foliage',
       pestActivity: 'pest-pressure appearance',
       diseaseLeafSpot: 'leaf-spot / disease-like appearance',
       waterHeatStress: 'water / heat / mechanical-stress appearance',
-      overallScore: 'overall visual health',
     };
-    const scoreLine = Object.entries(treeShrubReviewGrounding.scores || {})
-      .filter(([key, value]) => scoreLabels[key] && typeof value === 'number' && Number.isFinite(value))
-      .map(([key, value]) => `${scoreLabels[key]} ${value}/100`)
+    const signLine = Object.entries(treeShrubReviewGrounding.signs || {})
+      .filter(([key, value]) => signLabels[key] && value)
+      .map(([key, value]) => `${signLabels[key]}: ${value}`)
       .join(', ');
-    if (scoreLine) {
+    if (signLine) {
       const observation = cleanText(treeShrubReviewGrounding.observations);
       sections.push(
         'TREE & SHRUB REVIEWED PHOTO SIGNALS '
-        + `(source: reviewed_photo_signals; ${treeShrubReviewGrounding.photoCount} photo${treeShrubReviewGrounding.photoCount === 1 ? '' : 's'}; 0–100, higher means healthier appearance or fewer visible signals): `
-        + `${scoreLine}.`
+        + `(source: reviewed_photo_signals; ${treeShrubReviewGrounding.photoCount} photo${treeShrubReviewGrounding.photoCount === 1 ? '' : 's'}; how visible each sign is: none, minor, moderate or severe): `
+        + `${signLine}.`
         + (observation ? ` Reviewed photo-model visual summary: ${observation}` : '')
-        + ' These are reviewed photo signals, never a confirmed pest, disease, deficiency, cause, or diagnosis, and never proof of completed work. Do not infer or repeat a cause from these signals unless a separate technician-recorded finding names it. Hidden signals and any aggregate observation affected by a hidden signal are omitted.',
+        + ' These are reviewed photo signals, never a confirmed pest, disease, deficiency, cause, or diagnosis, and never proof of completed work. Never turn them into a score, grade or overall rating. Do not infer or repeat a cause from these signals unless a separate technician-recorded finding names it. Hidden signals and any aggregate observation affected by a hidden signal are omitted.',
       );
     }
     // GATE_TS_TECH_FINDINGS_COPY: the technician's own confirmed / edited
@@ -765,11 +559,11 @@ async function buildReportCopyContext({
     // only while the gate is on).
     if (Array.isArray(treeShrubReviewGrounding.techFindings)) {
       const techLines = techFindingsPromptLines(treeShrubReviewGrounding.techFindings);
-      // Every category replaced or hidden: no photo score is left to cite. Say
+      // Every category replaced or hidden: no photo sign is left to cite. Say
       // so explicitly rather than let the writer infer plant condition from photos.
-      if (!scoreLine && techLines) {
+      if (!signLine && techLines) {
         sections.push(
-          'TREE & SHRUB TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo scores): the technician reviewed this visit\'s photos and replaced or hid every photo-read finding, so no photo-model score or summary is available. Describe plant condition only from the technician findings below.',
+          'TREE & SHRUB TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo signs): the technician reviewed this visit\'s photos and replaced or hid every photo-read finding, so no photo-model sign or summary is available. Describe plant condition only from the technician findings below.',
         );
       }
       sections.push(
@@ -919,13 +713,9 @@ async function buildReportCopyContext({
     productSafetyCount: productSafety.length,
     hasConditions: !!condLine,
     hasPressureTrend: !!pressureLine,
-    hasLawnAssessment: !!(lawnAssessments?.today || lawnAssessments?.prior),
-    // CURRENT-visit grounding specifically — the scores-only gate must not be
-    // satisfied by history when today's row failed or is retake-pending.
-    hasCurrentLawnAssessment: !!lawnAssessments?.today,
     hasTreeShrubReviewedPhotoSignals: line === 'tree_shrub'
       && treeShrubReviewGrounding?.source === 'reviewed_photo_signals'
-      && (Object.keys(treeShrubReviewGrounding.scores || {}).length > 0
+      && (Object.keys(treeShrubReviewGrounding.signs || {}).length > 0
         || hasTechFindingLines(treeShrubReviewGrounding.techFindings)),
     // The technician's marked promises reached the writer's PROMISES record.
     hasVisitPromises: writerPromiseCount > 0,

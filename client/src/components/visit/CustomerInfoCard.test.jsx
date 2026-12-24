@@ -284,6 +284,38 @@ describe('CustomerInfoCard', () => {
     expect(screen.getByText(/The second contact is for the whole account\./)).toBeTruthy();
   });
 
+  it("a visit that now belongs to another customer than the screen names shows none of that customer's facts", async () => {
+    info.customerId = 'c2';
+    render(<CustomerInfoCard request={request} serviceId="svc-1" customerId="c1" />);
+    expect(await screen.findByText(/now belongs to another customer/)).toBeTruthy();
+    expect(screen.queryByText('Sprinklers')).toBeNull();
+    expect(screen.queryByText('Biscuit · Dog · Beagle')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('a visit moved while its card is open: the refused save closes the editor instead of offering the other customer', async () => {
+    request = vi.fn(async (_path, options) => {
+      if (!options) return { info };
+      throw Object.assign(new Error('moved'), { status: 409, details: { code: 'info_changed', info: { ...facts(), customerId: 'c2' } } });
+    });
+    await show({ customerId: 'c1' });
+    click('Edit sprinklers');
+    type('Zones', '7');
+    click('Save sprinklers');
+    expect(await screen.findByText(/now belongs to another customer/)).toBeTruthy();
+    expect(puts()[0].body.customerId).toBe('c1');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('once the screen names the new customer, the card reads that customer again', async () => {
+    const { rerender } = render(<CustomerInfoCard request={request} serviceId="svc-1" customerId="c1" />);
+    await screen.findByText('Sprinklers');
+    info = { ...facts(), customerId: 'c2', pets: { ...facts().pets, petsSecuredPlan: 'In the garage' } };
+    rerender(<CustomerInfoCard request={request} serviceId="svc-1" customerId="c2" />);
+    expect(await screen.findByText('In the garage')).toBeTruthy();
+    expect(screen.queryByText(/now belongs to another customer/)).toBeNull();
+  });
+
   it('is read-only while the form is locked, and shows only the asked sections', async () => {
     await show({ locked: true, sections: ['sprinklers'] });
     expect(screen.queryByRole('button')).toBeNull();

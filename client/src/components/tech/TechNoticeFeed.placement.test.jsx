@@ -108,12 +108,12 @@ describe('TechNoticeFeed placement', () => {
     const text = { ...FEED[3], payload: { ...FEED[3].payload, reply_visit_id: 'svc-1' }, visits: [{ id: 'svc-1', date: '2026-09-08', status: 'confirmed', customerName: 'Maria Ruiz' }] };
     stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted', scoreboard: true }), text]);
     mount({ placement: 'page', techLine: { line: { number: '+19415550100', formatted: '(941) 555-0100' } }, request: vi.fn() });
-    await screen.findByRole('button', { name: 'View scoreboard' });
+    await screen.findByRole('button', { name: 'Scoreboard' });
     fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft' } });
     // Nothing on the alerts leaves the page while the words are unsent.
-    expect(screen.getByRole('button', { name: 'View scoreboard' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Open visit' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Scoreboard' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
     expect(screen.getByLabelText('Message')).toHaveValue('Draft');
   });
 
@@ -121,7 +121,7 @@ describe('TechNoticeFeed placement', () => {
     stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true })]);
     mount({ placement: 'page', navigationBusy: true });
     expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'View scoreboard' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Scoreboard' })).toBeDisabled();
   });
 
   it('puts customer texts and visits ahead of a milestone and links to the live scoreboard', async () => {
@@ -131,7 +131,7 @@ describe('TechNoticeFeed placement', () => {
     expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
     expect(screen.queryByText('Estimate accepted')).toBeNull();
     fireEvent.click(within(screen.getByTestId('visit-notice')).getByRole('button', { name: 'Dismiss' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'View scoreboard' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Scoreboard' }));
     expect(await screen.findByText('Scoreboard page')).toBeInTheDocument();
   });
 

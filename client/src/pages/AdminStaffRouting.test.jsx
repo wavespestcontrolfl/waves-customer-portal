@@ -69,7 +69,7 @@ describe('staff authentication destinations', () => {
     fillLogin();
 
     expect(await screen.findByText('Technician home')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('/admin/dispatch?tab=scoreboard');
+    expect(screen.getByRole('status')).toHaveTextContent('/admin/dispatch?tab=schedule');
     expect(localStorage.getItem('waves_admin_token')).toBe('tech-jwt');
   });
 

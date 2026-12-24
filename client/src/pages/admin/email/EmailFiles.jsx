@@ -34,6 +34,6 @@ export function FileList({ editor, replyId = null, disabled }) {
   if (!files.length && !uploads.length) return null;
   return <ul aria-label="Attached files" className="m-0 list-none space-y-2 p-0">
     {files.map((file) => <FileRow key={file.id} name={file.name} detail={`(${fileSize(file.size)}${file.was ? `, was ${fileSize(file.was)}` : ""})`} disabled={disabled} onRemove={() => editor.removeFile(replyId, file.id)} />)}
-    {uploads.map((entry) => <FileRow key={entry.key} name={entry.name} detail="Attaching…" error={entry.error} disabled={disabled} onRemove={() => editor.removeUpload(replyId, entry)} />)}
+    {uploads.map((entry) => <FileRow key={entry.key} name={entry.name} detail={entry.video ? "Making the video smaller…" : "Attaching…"} error={entry.error} disabled={disabled} onRemove={() => editor.removeUpload(replyId, entry)} />)}
   </ul>;
 }

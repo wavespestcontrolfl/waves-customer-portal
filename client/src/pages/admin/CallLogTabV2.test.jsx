@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import CallLogTabV2, { renderTranscriptWithHighlight } from "./CallLogTabV2";
+
+const openCall = (name) => fireEvent.click(screen.getAllByRole("button", { name })[0]);
+const openPart = (title) => fireEvent.click(screen.getAllByRole("button", { name: title })[0]);
+const showDetails = (name) => { openCall(name); openPart("Details"); };
 
 function LocationProbe() {
   const location = useLocation();
@@ -15,11 +19,10 @@ function LocationProbe() {
 describe("call source history", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it("keeps the full month across searches and reads older sorted records without processing them", async () => {
+  it("reads older sorted records without processing them", async () => {
     const source = { kind: "google_business", label: "Google Business Profile", detail: "Maps listing · Sarasota", basis: "The dialed number belongs to the Sarasota listing." };
     const recent = { id: "recent", first_name: "Recent caller", direction: "inbound", answered_by: "human", caller_history: "returning", source_evidence: source, created_at: "2022-05-02T01:00:00Z" };
     const old = { ...recent, id: "older", first_name: "Earlier caller", caller_history: "first", twilio_call_sid: "older-recording", recording_available: true, related_lead: { id: "lead-1", status: "won" } };
-    const month = { start: "2022-05-01", total: 267, sources: [{ ...source, count: 267 }] };
     const writes = [];
     vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
       if (opts?.method && opts.method !== "GET") writes.push(String(url));
@@ -28,25 +31,23 @@ describe("call source history", () => {
       if (request.pathname.endsWith("/ai/admin/calls")) {
         if (request.searchParams.get("include_outcomes") === "1") result = { calls: [{ ...old, related_visits: [{ id: "visit-1", status: "completed", scheduled_date: "2022-05-10", invoices: [{ id: "invoice-1", status: "paid" }] }] }] };
         else if (request.searchParams.get("sort") === "source") result = { calls: [old] };
-        else result = { calls: request.searchParams.has("search") ? [] : [recent], current_month: month };
+        else result = { calls: request.searchParams.has("search") ? [] : [recent] };
       }
       return { ok: true, json: async () => result };
     }));
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    expect(await screen.findByText("Returning caller")).toBeInTheDocument();
-    expect(screen.getByText("inbound calls", { exact: true })).toHaveTextContent("267 inbound calls");
+    expect(await screen.findByText("Recent caller")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sort by source, ascending" }));
-    expect(await screen.findByText("First call on file")).toBeInTheDocument();
-    const detail = screen.getByText(source.basis).closest("details");
-    fireEvent.click(detail.querySelector("summary"));
+    expect(await screen.findByText("Earlier caller")).toBeInTheDocument();
+    showDetails("Earlier caller");
+    expect(screen.getByText(source.basis)).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Invoice · paid" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-1");
     expect(screen.getByRole("link", { name: /May 10 visit · completed/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2022-05-10&appointment=visit-1");
     expect(screen.getByRole("link", { name: "Open linked lead · won" })).toHaveAttribute("href", "/admin/leads?lead=lead-1");
-    expect(screen.getByText("9:00 PM")).toBeInTheDocument();
+    expect(screen.getAllByText("May 1, 2022, 9:00 PM")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Sort by received, descending" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search calls by name or phone" }), { target: { value: "missing" } });
     expect(await screen.findByText("No calls found.")).toBeInTheDocument();
-    expect(screen.getByText("inbound calls", { exact: true })).toHaveTextContent("267 inbound calls");
     expect(writes).toEqual([]);
   });
 });
@@ -57,23 +58,69 @@ describe("CallLogTabV2 call sources", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows an earlier source apart from this call, and splits the month into new leads and other calls", async () => {
+  it("shows an earlier source apart from this call", async () => {
     const calls = [
       { id: "lead", first_name: "Lead", direction: "inbound", answered_by: "human", created_at: "2026-12-02T15:00:00Z",
-        source_evidence: { kind: "unknown", caller_type: "new_lead", label: "New lead", detail: "This call: source unknown", basis: "Unproven." },
+        source_evidence: { kind: "unknown", caller_type: "new_lead", label: "New lead", detail: null, basis: "Unproven." },
         original_source: { kind: "google_business", label: "Google Business Profile", detail: "Maps listing · Venice", basis: "Proven." } },
     ];
-    const month = { start: "2026-12-01", total: 9, sources: [
-      { kind: "unknown", label: "Source unknown", detail: "Dialed line · Main line", segment: "new_lead", count: 2 },
-      { kind: "google_ads", label: "Google Ads", detail: "Pest", segment: "new_lead", count: 3 },
-      { kind: "unknown", caller_type: "existing_customer", label: "Existing customer", detail: "", segment: "other", count: 4 },
-    ] };
-    vi.stubGlobal("fetch", vi.fn(async (url) => ({ ok: true, json: async () => (String(url).includes("/ai/admin/calls?") ? { calls, current_month: month } : {}) })));
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ calls }) })));
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    await screen.findByText("Lead");
+    showDetails("Lead");
     expect(await screen.findByText("Originally came from Google Business Profile · Maps listing · Venice")).toBeVisible();
     expect(screen.getByText("New lead")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /New-lead calls by source ?5/, hidden: true })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /All other calls ?4/, hidden: true })).toBeInTheDocument();
+  });
+});
+
+describe("CallLogTabV2 call row", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  async function showCall(extra, processAnswer = { success: true }) {
+    const processed = [];
+    const call = {
+      id: "call-1", direction: "inbound", from_phone: "+19415550123", answered_by: "human", twilio_call_sid: "CA1",
+      created_at: "2026-12-02T15:00:00Z", recording_available: true, transcription: "Hi, I have ants.", processing_status: "processed", ...extra,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/process/")) { processed.push(String(url)); return { ok: true, status: 200, json: async () => processAnswer }; }
+      return { ok: true, status: 200, json: async () => (String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}) };
+    }));
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    await screen.findByText("(941) 555-0123");
+    openCall(/^\(941\) 555-0123/);
+    return processed;
+  }
+
+  it("keeps the AI route and Reprocess of a finished call inside the opened call", async () => {
+    const processed = await showCall({ routeDecision: { id: "r1", finalAction: "auto_route", revision: "1" } }, { success: true, skipped: true, reason: "spam" });
+    expect(screen.queryByText(/AI route/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reprocess" })).not.toBeInTheDocument();
+    openPart("Details");
+    expect(screen.getByText("AI route: auto route")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Right" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reprocess" }));
+    expect(await screen.findAllByText("Processed — classified as spam.")).toHaveLength(1);
+    expect(processed).toEqual([expect.stringContaining("/process/CA1?force=true&operator=true")]);
+  });
+
+  it.each([
+    ["Reprocess", "a failed call", { processing_status: "extraction_failed" }, "/process/CA1?operator=true"],
+    ["Process", "a recording with no transcript", { transcription: null, processing_status: "no_transcription" }, "/process/CA1?operator=true"],
+    ["Reprocess", "a finished call with no transcript or recording", { transcription: null, recording_available: false }, "/process/CA1?force=true&operator=true"],
+  ])("shows %s in the row for %s", async (name, _call, extra, path) => {
+    const processed = await showCall(extra);
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(processed).toEqual([expect.stringContaining(path)]));
+  });
+
+  it("offers no processing button to a login that gets no recording id", async () => {
+    await showCall({ twilio_call_sid: undefined });
+    openPart("Details");
+    expect(screen.queryByRole("button", { name: /process/i })).not.toBeInTheDocument();
   });
 });
 
@@ -116,7 +163,7 @@ describe("CallLogTabV2 standalone navigation", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Create Lead" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lead" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent(
@@ -151,7 +198,7 @@ describe("CallLogTabV2 call deep link from an alert", () => {
   it("fetches a linked call that is not in the loaded page and lists it", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("/ai/admin/calls?id=call-old"))).toBe(true));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Create Lead" })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Lead" })).toHaveLength(2));
   });
 });
 
@@ -176,7 +223,7 @@ describe("CallLogTabV2 route review on a stale decision", () => {
         posted = JSON.parse(init.body);
         return { ok: false, status: 409, statusText: "Conflict", json: async () => ({ error: "This decision changed since it loaded", code: "STALE_ROUTE_DECISION" }) };
       }
-      const body = u.includes("route-calibration") || u.includes("/admin/call-recordings/stats")
+      const body = !u.includes("/ai/admin/calls?days")
         ? {}
         : (() => { listLoads += 1; return { calls: [callWith(listLoads === 1 ? "1001" : "1002")] }; })();
       return { ok: true, status: 200, json: async () => body };
@@ -189,6 +236,8 @@ describe("CallLogTabV2 route review on a stale decision", () => {
 
   it("sends the displayed decision's id and revision, then reloads the calls on STALE_ROUTE_DECISION", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    await screen.findByText("(941) 555-0123");
+    showDetails("(941) 555-0123");
     const rightButton = await screen.findByRole("button", { name: /Right/ });
     const loadsBeforeClick = listLoads;
     fireEvent.click(rightButton);
@@ -248,7 +297,9 @@ describe("CallLogTabV2 synced transcript", () => {
     stubCalls({ calls: [CALL] });
     renderTab();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
+    await screen.findByText("(941) 555-0123");
+    openCall("(941) 555-0123");
+    openPart("Transcript");
     const lines = await screen.findAllByRole("button", { name: /Speaker/ });
     expect(lines).toHaveLength(2);
     expect(lines[1]).toHaveTextContent("0:02");
@@ -265,14 +316,16 @@ describe("CallLogTabV2 synced transcript", () => {
   it("fails closed: a rejected reload drops the synced view", async () => {
     let calls = 0;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
-      if (String(url).includes("route-calibration")) return { ok: true, json: async () => ({}) };
+      if (!/ai\/admin\/calls\?(days|search)/.test(String(url))) return { ok: true, json: async () => ({}) };
       calls += 1;
       if (calls === 1) return { ok: true, json: async () => ({ calls: [CALL] }) };
       throw new Error("network down");
     }));
     renderTab();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
+    await screen.findByText("(941) 555-0123");
+    openCall("(941) 555-0123");
+    openPart("Transcript");
     expect((await screen.findAllByRole("button", { name: /Speaker/ })).length).toBe(2);
 
     // The search debounce issues a second /ai/admin/calls request — which
@@ -286,7 +339,9 @@ describe("CallLogTabV2 synced transcript", () => {
   it("falls back to plain text when the stored segments no longer match the transcript", async () => {
     stubCalls({ calls: [{ ...CALL, transcription: "Agent: Waves Pest Control.\nCaller: I want to cancel my lawn plan." }] });
     renderTab();
-    fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
+    await screen.findByText("(941) 555-0123");
+    openCall("(941) 555-0123");
+    openPart("Transcript");
     expect(screen.queryByRole("button", { name: /Speaker/ })).not.toBeInTheDocument();
     expect(screen.getByText(/cancel my lawn plan/)).toBeInTheDocument();
   });
@@ -308,31 +363,6 @@ describe("renderTranscriptWithHighlight", () => {
     const { container } = render(<p>{renderTranscriptWithHighlight("Agent: fixture line.", "not here", "c1")}</p>);
     expect(container.querySelector("mark")).toBeNull();
     expect(container.textContent).toBe("Agent: fixture line.");
-  });
-});
-
-describe("pipeline health line", () => {
-  beforeEach(() => {
-    localStorage.setItem("waves_admin_token", "t");
-    vi.stubGlobal("fetch", vi.fn(async (url) => ({
-      ok: true,
-      status: 200,
-      json: async () => String(url).includes("/admin/call-recordings/stats")
-        ? { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 }
-        : String(url).includes("route-calibration") ? {} : { calls: [] },
-    })));
-  });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-
-  it("renders the processing pipeline's live state from the stats endpoint", async () => {
-    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    const line = await screen.findByTestId("pipeline-health");
-    expect(line.textContent).toContain("1 processing");
-    expect(line.textContent).toContain("2 failed (1 retrying)");
-    expect(line.textContent).toContain("3 in review");
-    expect(line.textContent).toContain("oldest unfinished 12 min");
-    expect(line.textContent).toContain("0 stale claims");
-    expect(line.textContent).toContain("p50 pass 41 s (7d)");
   });
 });
 
@@ -367,8 +397,8 @@ describe("CallLogTabV2 call history load failure", () => {
 
     callsUp = true;
     const before = callsRequests;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Lead" })).toBeInTheDocument();
     expect(callsRequests).toBeGreaterThan(before);
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
   });
@@ -376,12 +406,12 @@ describe("CallLogTabV2 call history load failure", () => {
   it("keeps the list and warns it may be out of date when a later reload fails", async () => {
     callsUp = true;
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await screen.findByRole("button", { name: "Create Lead" });
+    await screen.findByRole("button", { name: "Lead" });
 
     callsUp = false;
     fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "941" } });
     expect(await screen.findByText("Call history could not refresh. The list below may be out of date.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lead" })).toBeInTheDocument();
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
   });
 });
@@ -408,10 +438,10 @@ describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers Call back and Text back only for the caller whose number is known", async () => {
+  it("offers Call and Text only for the caller whose number is known", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call back" })).toHaveLength(1));
-    expect(screen.getAllByRole("button", { name: "Text back" })).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call" }).filter((button) => button.closest("[role=group]"))).toHaveLength(1));
+    expect(screen.getAllByRole("button", { name: "Text" })).toHaveLength(1);
   });
 });
 
@@ -452,12 +482,12 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     expect(postUrls).toEqual([]);
   });
 
-  it("fetches /ai/admin/calls once on mount (no double mount fetch) and renders '—' stat cards on error (C2-29)", async () => {
+  it("fetches /ai/admin/calls once on mount (no double mount fetch) (C2-29)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let listFetches = 0;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const u = String(url);
-      if (u.includes("/ai/admin/calls?")) {
+      if (u.includes("/ai/admin/calls?days")) {
         listFetches += 1;
         return { ok: false, status: 503, json: async () => ({ error: "down" }) };
       }
@@ -467,8 +497,6 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     expect(await screen.findByText("Call history could not load.")).toBeInTheDocument();
     await vi.advanceTimersByTimeAsync(500);
     expect(listFetches).toBe(1);
-    const statDashes = screen.getAllByText("—");
-    expect(statDashes.length).toBeGreaterThanOrEqual(3);
   });
 
   it("ignores stale out-of-order Make-a-Call autocomplete responses (C2-29)", async () => {
@@ -496,7 +524,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     expect(screen.queryByText("Jack Stale")).not.toBeInTheDocument();
   });
 
-  it("renders mobile filter pills and collapses phone analytics/dialer disclosures below 768px", async () => {
+  it("collapses the phone dialer below 768px", async () => {
     const origMatchMedia = window.matchMedia;
     window.matchMedia = vi.fn().mockImplementation((query) => ({
       matches: false,
@@ -512,29 +540,160 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
               { id: "c-missed", direction: "inbound", from_phone: "+19415550111", first_name: "Missed Caller", answered_by: "missed", created_at: new Date().toISOString() },
               { id: "c-ans", direction: "inbound", from_phone: "+19415550112", first_name: "Answered Caller", answered_by: "human", created_at: new Date().toISOString() },
             ],
-            current_month: { start: "2026-12-01", total: 12, sources: [] },
           }
         : {},
     })));
     try {
       render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
       expect(await screen.findByText("Missed Caller")).toBeInTheDocument();
-      const filterGroup = screen.getByRole("group", { name: "Filter recent calls" });
-      const missedPill = filterGroup.querySelectorAll("button")[1];
-      expect(missedPill).toHaveTextContent("Missed");
-      expect(missedPill).toHaveAttribute("aria-pressed", "false");
-      fireEvent.click(missedPill);
-      expect(missedPill).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByText("Missed Caller")).toBeInTheDocument();
-      expect(screen.queryByText("Answered Caller")).not.toBeInTheDocument();
-
-      // Phone disclosures start collapsed below 768px so Call History stays above the fold.
-      const analyticsSummary = screen.getByText("Call analytics & pipeline").closest("details");
-      const dialerSummary = screen.getAllByText("Make a Call")[0].closest("details");
-      expect(analyticsSummary).not.toHaveAttribute("open");
+      // The dialer starts collapsed below 768px so Call History stays above the fold.
+      const dialerSummary = screen.getByLabelText("Search by name or enter phone number").closest("details");
       expect(dialerSummary).not.toHaveAttribute("open");
     } finally {
       window.matchMedia = origMatchMedia;
     }
+  });
+});
+
+const INTELLIGENCE = {
+  call_id: "3", summary: null, outcome: {}, intent: { pests_observed: [] }, property: {}, appointment: {}, prices: {}, objections: [], buying_signals: [],
+  links: { customer_link: {} }, recordings: { additional: [], superseded: [] }, processing: { phase: "complete" },
+  outcomes: { lead: null, estimates: [], appointments: [], invoices: [], revenue_cents: 0 },
+  commitments: [{ id: "p1", party: "waves", kind: "callback", description: "Call Dana about the quote", status: "open", source: "ai", evidence: [] }],
+};
+
+describe("CallLogTabV2 Call back section", () => {
+  const at = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const call = (id, name, over) => ({ id, first_name: name, direction: "inbound", from_phone: `+1941555010${id}`, answered_by: "human", created_at: at(1), ...over });
+  const missed = call("1", "Marcus", { answered_by: "missed" });
+  const stale = call("2", "Stale", { answered_by: "missed", created_at: at(9) });
+  const promised = call("3", "Dana");
+  const plain = call("4", "Priya");
+  const older = call("5", "Olive", { answered_by: "voicemail", transcription: "Please call me", created_at: at(20) });
+  let promises;
+  let oldPromised;
+  let waiting;
+  let down;
+  let writes;
+  beforeEach(() => {
+    waiting = [missed, stale, older];
+    promises = [{ call_log_id: "3", description: "Call Dana about the quote" }];
+    oldPromised = [];
+    down = () => false;
+    writes = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const u = String(url);
+      const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+      if (down(u)) return { ok: false, status: down(u), headers: new Headers(), clone: () => ({ json: async () => ({}) }), json: async () => ({}) };
+      if (u.includes("/admin/voicemail/")) {
+        writes.push(`${opts.method} ${u}`);
+        waiting = opts.method === "POST" ? waiting.filter((c) => c.id !== "1") : [missed, ...waiting];
+        return ok({ id: "1", voicemail_done_at: opts.method === "POST" ? at(0) : null, voicemail_reopened_at: opts.method === "POST" ? null : new Date(Date.now() + 1000).toISOString() });
+      }
+      if (u.includes("waiting=1")) return ok({ calls: waiting });
+      if (u.includes("/commitments/open")) return ok({ commitments: promises });
+      if (u.includes("/intelligence")) return ok({ features: { commitments: true, admin: true }, intelligence: INTELLIGENCE });
+      if (u.includes("promised=1")) return ok({ calls: oldPromised });
+      if (u.includes("search=")) return ok({ calls: [missed, plain] });
+      return ok(u.includes("/ai/admin/calls?") ? { calls: [plain, missed, promised, stale] } : {});
+    }));
+  });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  const names = (title) => {
+    const heading = screen.queryByRole("heading", { name: title });
+    return heading ? [...heading.closest("section").querySelectorAll('[id^="call-row-"]')].map((r) => r.id.slice(9)) : [];
+  };
+  const show = async () => { render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>); await screen.findByRole("heading", { name: "Other calls" }); };
+
+  it("puts waiting calls and promised callbacks first, each call once, and leaves out a missed call past seven days", async () => {
+    await show();
+    await waitFor(() => expect(names("Call back").sort()).toEqual(["1", "3", "5"]));
+    expect(names("Other calls")).toEqual(["4", "2"]);
+    expect(screen.getByText("Call Dana about the quote")).toBeInTheDocument();
+    // Only the section that needs a call has buttons.
+    expect(screen.getAllByRole("group", { name: /^Actions for/ }).map((g) => g.getAttribute("aria-label")).sort()).toEqual(["Actions for Dana", "Actions for Marcus", "Actions for Olive"]);
+  });
+
+  it("keeps a promised callback on a call too old for the list", async () => {
+    const text = "Please call me about termites";
+    oldPromised = [call("6", "Theo", { created_at: at(200), transcription: text, recording_available: true, transcript_structured: { segments: [{ speaker: "caller", start_ms: 0, end_ms: 2000, text }] } })];
+    promises.push({ call_log_id: "6", description: "Call Theo about termites" });
+    await show();
+    await waitFor(() => expect(names("Call back")).toContain("6"));
+    expect(screen.getByText("Call Theo about termites")).toBeInTheDocument();
+    // Its transcript follows the recording like any other call's.
+    fireEvent.click(screen.getByRole("button", { name: /^Theo/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    expect(screen.getByRole("button", { name: new RegExp(text) })).toBeInTheDocument();
+  });
+
+  it("keeps a promised callback on a voicemail marked Done, until the promise is closed", async () => {
+    oldPromised = [call("7", "Uma", { answered_by: "voicemail", transcription: "Call me", voicemail_done_at: at(0) })];
+    promises.push({ call_log_id: "7", description: "Call Uma on Friday" });
+    await show();
+    await waitFor(() => expect(names("Call back")).toContain("7"));
+  });
+
+  it("reads every page of open promises", async () => {
+    oldPromised = [call("8", "Vic", { created_at: at(200) })];
+    const read = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => {
+      if (!String(url).includes("/commitments/open")) return read(url, opts);
+      const more = !String(url).includes("offset=200");
+      return { ok: true, status: 200, json: async () => ({ commitments: more ? promises : [{ call_log_id: "8", description: "Call Vic" }], next_offset: more ? 200 : null }) };
+    });
+    await show();
+    await waitFor(() => expect(names("Call back")).toEqual(expect.arrayContaining(["3", "8"])));
+  });
+
+  it("drops a callback from the section once its promise is closed inside the call", async () => {
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: /^Dana/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    const done = await waitFor(() => within(document.getElementById("call-intel-3")).getByRole("button", { name: "Done" }));
+    promises = [];
+    fireEvent.click(done);
+    await waitFor(() => expect(names("Call back")).not.toContain("3"));
+    expect(names("Other calls")).toContain("3");
+  });
+
+  it("marks a missed call done, moves it down, and can undo it", async () => {
+    await show();
+    fireEvent.click(within(await screen.findByRole("group", { name: "Actions for Marcus" })).getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Marcus is done.")).toBeInTheDocument();
+    await waitFor(() => expect(names("Other calls")).toContain("1"));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(names("Call back")).toContain("1"));
+    expect(writes).toEqual(["POST /api/admin/voicemail/1/done", "DELETE /api/admin/voicemail/1/done"]);
+  });
+
+  it("shows only what a search found", async () => {
+    await show();
+    fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "a" } });
+    await waitFor(() => expect(names("Call back")).toEqual(["1"]));
+    expect(names("Other calls")).toEqual(["4"]);
+  });
+
+  it("says so when the waiting calls cannot load, and lists every call; a 403 on promises is not an error", async () => {
+    down = (u) => (u.includes("waiting=1") ? 500 : u.includes("/commitments/open") ? 403 : 0);
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    expect(await screen.findByText(/Could not load every call to return/)).toBeInTheDocument();
+    expect(screen.getByText("Marcus")).toBeInTheDocument();
+    down = (u) => (u.includes("/commitments/open") ? 403 : 0);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(names("Call back")).toEqual(["1", "5"]));
+    expect(screen.queryByText(/Could not load every call to return/)).not.toBeInTheDocument();
+  });
+
+  it("shows the arrow only for text that is cut off, and opens it in place", async () => {
+    const heights = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function read() { return this.textContent === "Please call me" ? 60 : 0; });
+    await show();
+    const arrow = await screen.findByRole("button", { name: "Show all of the text from Olive" });
+    expect(screen.queryByRole("button", { name: "Show all of the text from Dana" })).not.toBeInTheDocument();
+    fireEvent.click(arrow);
+    expect(screen.getByRole("button", { name: "Show less of the text from Olive" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Olive, Voicemail" })).toHaveAttribute("aria-expanded", "false");
+    heights.mockRestore();
   });
 });

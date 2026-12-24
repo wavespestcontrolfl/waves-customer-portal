@@ -44,7 +44,7 @@ const { extractEmailAddresses, CUSTOMER_EMAIL_COLS, customerContactEmails } = re
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
 const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, linesOfServiceName, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
-const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql } = require('./staff-contact');
+const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, withoutProactiveDraftSql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql } = require('./staff-contact');
 
 // A due time typed by the office arrives either as an ISO instant (the
 // panel converts its datetime-local value with the ET helper) or, from any
@@ -1928,12 +1928,7 @@ async function returnedOutboundCall(conn, { after, until = null, phone, customer
 // not a reply. Over the sms_log alias `os`; the callback proof's fence
 // (humanTextTo) and the contact check's witness loader share it.
 function withoutProactiveDraft(builder) {
-  builder.whereNotExists(function proactiveDraft() {
-    this.select(1).from("message_drafts as mdx")
-      .whereNull("mdx.sms_log_id")
-      .whereRaw("(mdx.customer_id = os.customer_id OR (mdx.customer_id IS NULL AND os.customer_id IS NULL AND RIGHT(regexp_replace(COALESCE(mdx.flags->>'phone', mdx.flags->>'toPhone', ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(os.to_phone, ''), '[^0-9]', '', 'g'), 10)))")
-      .whereRaw("mdx.sent_at BETWEEN os.created_at - interval '2 minutes' AND os.created_at + interval '2 minutes'");
-  });
+  builder.whereRaw(withoutProactiveDraftSql("os"));
 }
 
 async function humanTextTo(conn, { after, until = null, phone, customerId }) {

@@ -76,7 +76,7 @@ describe('Quick Move sheet shows the drive a later-today hour adds', () => {
     sameDay = [option('14:00', '15:00', 'Today, 2:00 PM-3:00 PM', { driveMinutes: 12 }), option('15:00', '16:00', 'Today, 3:00 PM-4:00 PM', { driveMinutes: 0 })];
     mount();
     await screen.findByText('Property brief for one');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     expect(await screen.findByText(/Today, 2:00 PM-3:00 PM/)).toBeInTheDocument();
     expect(screen.getByText('· +12 min drive')).toBeInTheDocument();
     expect(screen.getByText('· +0 min drive')).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe('Quick Move sheet shows the drive a later-today hour adds', () => {
     sameDay = [option('14:00', '15:00', 'Today, 2:00 PM-3:00 PM')];
     mount();
     await screen.findByText('Property brief for one');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     expect(await screen.findByText(/Today, 2:00 PM-3:00 PM/)).toBeInTheDocument();
     expect(screen.queryByText(/min drive/)).not.toBeInTheDocument();
   });

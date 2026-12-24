@@ -78,7 +78,7 @@ describe('TechPhotoMarksModal click containment', () => {
 
     fireEvent.error(img);
     expect(container.textContent).toMatch(/could not be loaded/);
-    expect(getByText('Save marks')).toBeDisabled();
+    expect(getByText('Save')).toBeDisabled();
 
     // Further clicks are ignored — the count must not move.
     fireEvent.click(img, { clientX: 120, clientY: 80 });

@@ -670,7 +670,7 @@ describe('booking conflict wiring (source-level — behavior needs a live DB)', 
     expect(notifyIdx).toBeGreaterThan(-1);
     const block = src.slice(notifyIdx, notifyIdx + 1800);
     expect(block).toContain("{ title: 'Call booking outside normal hours', extraMeta: { feed: 'activity', quiet: true } }");
-    expect(block).toContain("{ title: 'Call booking overlaps the schedule', extraMeta: {} }");
+    expect(block).toContain("{ title: 'Call booking overlaps the schedule', extraMeta: {}, bell: true }");
     expect(block).toContain('[Number(bookingTimeConflicts.length > 0)]');
     expect(block).toContain('...bookingAlertVariant.extraMeta');
   });

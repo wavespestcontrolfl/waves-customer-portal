@@ -16,7 +16,7 @@ it('hides a confirmed empty backlog but shows its failed refresh and retries', (
   expect(screen.queryByText('Overdue visits')).not.toBeInTheDocument();
   rerender(<StaleVisitsCard data={{ visits: [] }} error={new Error('offline')} onRetry={onRetry} />);
   expect(screen.getByRole('alert')).toHaveTextContent('could not be refreshed');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(onRetry).toHaveBeenCalledOnce();
 });
 it('keeps previously loaded visit links visible alongside the failure', () => {
@@ -42,7 +42,7 @@ it('still says that invoice badges are missing after a later page loads them', a
   adminFetch.mockReset();
   adminFetch.mockResolvedValueOnce({ total: 2, sort: 'newest', hasMore: false, invoiceStatusUnavailable: false, visits: [visit('b', 'Fixture Two', '2026-11-03', 'none')] });
   render(<MemoryRouter><StaleVisitsCard data={{ total: 2, sort: 'newest', hasMore: true, invoiceStatusUnavailable: true, visits: [visit('a', 'Fixture One', '2026-12-12')] }} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Load' }));
   await screen.findByText('Fixture Two');
   expect(screen.getByText('Invoice status badges could not be loaded right now.')).toBeInTheDocument();
 });
@@ -151,7 +151,7 @@ it('renders invoice status badge, Load more pagination button, and EOD unbilled/
     </MemoryRouter>,
   );
   expect(screen.getByText(/Dec 12 · on site · 3d overdue · invoice draft/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Load' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Oldest first' })).toBeInTheDocument();
   expect(screen.getByText(/Completed self-pay stops without an invoice/)).toBeInTheDocument();
   expect(screen.getByText(/Verify each invoice in Stripe Dashboard/)).toBeInTheDocument();

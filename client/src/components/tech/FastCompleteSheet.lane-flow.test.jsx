@@ -16,7 +16,7 @@ vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" a
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 
 import FastCompleteSheet from './FastCompleteSheet';
-import { EMPTY_LANE_RECORD, changeLaneRecord, laneRecordNeedsAction, mergeLaneRecord } from './FastCompleteReport';
+import { EMPTY_LANE_RECORD, changeLaneRecord, laneWorkHold, mergeLaneRecord } from './FastCompleteReport';
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -147,9 +147,9 @@ describe('the lane record on the sheet', () => {
     expect(within(fieldRow('Evidence observed')).getByText('“live ones on the couch seams”')).toBeTruthy();
     // No pest facts line, no trace step.
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
     expect(body).toMatchObject({
@@ -172,7 +172,7 @@ describe('the lane record on the sheet', () => {
     addProduct('Temprid FX', '1');
     await generate();
     expect(request.bodies('generate-report')[0].products[0]).toMatchObject({ applicationArea: 'Primary bedroom' });
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].products[0]).toMatchObject({ applicationArea: 'Primary bedroom' });
   });
@@ -191,15 +191,15 @@ describe('the lane record on the sheet', () => {
     expect(within(fieldRow('Evidence observed')).queryByText('“live ones on the couch seams”')).toBeNull();
     expect(screen.getByText(/You changed the visit after this report was written/)).toBeTruthy();
     // A stale report is written again before it can be sent.
-    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('/lane-facts')).toHaveLength(2);
     expect(request.bodies('generate-report')[1].observations).toEqual(['Scheduled follow-up treatment', 'Live nymphs', 'Preparation complete']);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
     expect(within(fieldRow('Evidence observed')).getByText('Live nymphs')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].structuredObservations).toEqual(['Scheduled follow-up treatment', 'Live nymphs', 'Preparation complete']);
   });
@@ -241,7 +241,7 @@ describe('the lane record on the sheet', () => {
     fireEvent.click(within(within(recordCard()).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Furniture / upholstery' }));
     // Places take several: the list stays open.
     expect(within(recordCard()).getByRole('group', { name: 'Where' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].areasServiced).toEqual(['Primary bedroom']);
   });
@@ -270,13 +270,13 @@ describe('the lane record on the sheet', () => {
     // (codex local r3 on #5629). The tech picks one, and the report is
     // written again from it.
     expect(screen.getByText('Pick where you treated: tap Change beside Where.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.click(within(recordCard()).getByRole('button', { name: 'Change Where' }));
     fireEvent.click(within(within(recordCard()).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Primary bedroom' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].areasServiced).toEqual(['Primary bedroom']);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 
   test('a read that heard no place holds the send until the tech picks one', async () => {
@@ -286,10 +286,10 @@ describe('the lane record on the sheet', () => {
     await generate();
     expect(within(fieldRow('Where')).getByText('Not said')).toBeTruthy();
     expect(screen.getByText('Pick where you treated: tap Change beside Where.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 
-  test('exterior-only mosquito lane hides the record card and allows Complete & send even when no Where place was heard', async () => {
+  test('exterior-only mosquito lane hides the record card and allows Send and finish even when no Where place was heard', async () => {
     const request = makeRequest({
       visit: { ...VISIT, serviceType: 'Monthly Mosquito Control Service', serviceKey: 'mosquito_control' },
       lane: 'mosquito',
@@ -304,7 +304,7 @@ describe('the lane record on the sheet', () => {
     await generate('Misted the backyard shrubs and fence line.');
     expect(screen.queryByRole('region', { name: /Mosquito/i })).toBeNull();
     expect(screen.queryByText(/Pick where you treated/)).toBeNull();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 });
 
@@ -317,9 +317,9 @@ describe('what holds a lane visit\'s send', () => {
     // owner 2026-10-22: no trace is required for any service, so an untraced perimeter spray holds nothing
     expect(screen.queryByText(/is a perimeter spray and this visit can’t be traced here/)).toBeNull();
     expect(screen.queryByText(/Use the Full form/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
     // this visit can't be traced here, so no trace is offered either
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
   });
 
   test('a saved perimeter trace no perimeter spray backs would show on the customer\'s report: remove it or use the Full form', async () => {
@@ -329,7 +329,7 @@ describe('what holds a lane visit\'s send', () => {
     await generate();
     expect(await screen.findByText('Your saved trace would show on the customer’s report, but nothing on this visit was sprayed around the house. Remove the trace, or use the Full form.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove the trace' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 
   test('a perimeter spray with a saved trace goes on the record with its length, and the card says the trace is on the report', async () => {
@@ -343,7 +343,7 @@ describe('what holds a lane visit\'s send', () => {
     addProduct('Temprid FX', '1', 'Perimeter spray');
     await generate('Sprayed around the house and the front lawn.');
     expect(screen.getByText('With the trace.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
     expect(body.traceSeen).toBe('2026-10-02T14:00:00Z');
@@ -364,8 +364,8 @@ describe('a saved outline on a lane visit (codex local r2 on #5629)', () => {
     addProduct('Example Mosquito Concentrate', '2');
     await generate('Misted the yard.');
     expect(screen.getByText('With the trace.')).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
     expect(body.traceSeen).toBe('2026-10-02T14:00:00Z');
@@ -384,7 +384,7 @@ describe('a saved outline on a lane visit (codex local r2 on #5629)', () => {
     await generate('Drenched two mounds.');
     expect(await screen.findByText('Your saved outline would show on the customer’s report as the area treated, but nothing on this visit was broadcast, spread or misted across an area. Remove the trace, or use the Full form.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove the trace' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 
   test('a lawn outline stands with a broadcast spray picked for the product', async () => {
@@ -396,7 +396,7 @@ describe('a saved outline on a lane visit (codex local r2 on #5629)', () => {
     await openSheet(request, { ...SERVICE, serviceType: 'Fire Ant Treatment', laneKey: 'fire_ant' });
     addProduct('Temprid FX', '1', 'Broadcast spray');
     await generate('Broadcast the front lawn.');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 });
 
@@ -413,7 +413,7 @@ describe('an "Interior spray too" trace on a lane visit (codex local r4 on #5629
     await generate('Sprayed around the house and the front lawn.');
     expect(await screen.findByText('Your trace says you sprayed inside too, but no place on the record is inside. Add the place inside (Change beside Where), or remove the trace.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove the trace' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 
   test('sends once the record lists a place inside, with the trace\'s length on the perimeter spray', async () => {
@@ -424,8 +424,8 @@ describe('an "Interior spray too" trace on a lane visit (codex local r4 on #5629
     await openSheet(request, TICK_SERVICE);
     addProduct('Temprid FX', '1', 'Perimeter spray');
     await generate('Sprayed around the house, the front lawn and the pet areas inside.');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].products[0]).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150, areaUnit: 'linear_ft' });
   });
@@ -448,7 +448,7 @@ describe('a saved outline or perimeter needs a place outside on the record (code
     await generate('Broadcast the pet areas inside.');
     expect(await screen.findByText(HOLD)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove the trace' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 
   test('the same outline stands once the record lists a place outside', async () => {
@@ -459,7 +459,7 @@ describe('a saved outline or perimeter needs a place outside on the record (code
     await openSheet(request, TICK_SERVICE);
     addProduct('Temprid FX', '1', 'Broadcast spray');
     await generate('Broadcast the front lawn and the pet areas inside.');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
     expect(screen.queryByText(HOLD)).toBeNull();
   });
 
@@ -469,7 +469,7 @@ describe('a saved outline or perimeter needs a place outside on the record (code
     addProduct('Temprid FX', '1', 'Perimeter spray');
     await generate();
     expect(await screen.findByText(HOLD)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 
   test('an "Interior spray too" trace still carries the perimeter: it holds while the record lists only a place inside', async () => {
@@ -482,7 +482,7 @@ describe('a saved outline or perimeter needs a place outside on the record (code
     addProduct('Temprid FX', '1', 'Perimeter spray');
     await generate('Sprayed around the house and the pet areas inside.');
     expect(await screen.findByText(HOLD)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 });
 
@@ -495,7 +495,7 @@ describe('a saved trace the report never shows (codex local r5 on #5629)', () =>
     await openSheet(request);
     addProduct('Temprid FX', '1');
     await generate();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
     expect(screen.queryByText(/Your saved trace would show/)).toBeNull();
     expect(screen.queryByText('With the trace.')).toBeNull();
   });
@@ -512,21 +512,63 @@ describe('a saved trace the report never shows (codex local r5 on #5629)', () =>
 });
 
 describe('a record the completion takes only beside the work (review of record on #5629)', () => {
-  test('a lane with a work state holds a completed-work finding for the Full form', async () => {
-    const visit = { ...VISIT, serviceType: 'Dethatching', serviceKey: 'dethatching' };
+  const lawnVisit = { ...VISIT, serviceType: 'Lawn Dethatching', serviceKey: 'dethatching' };
+  const dethatchRead = (work) => ({
+    available: true, status: 'read', lane: 'dethatching', unclearGroups: [],
+    areas: [{ area: 'Front lawn', quote: 'the front lawn' }],
+    findings: [{ group: 'dethatching_scope', value: 'Full quoted area completed', quote: 'did the whole quoted area' }],
+    actions: work,
+  });
+  const open = (request) => openSheet(request, { ...SERVICE, serviceType: 'Lawn Dethatching', laneKey: 'dethatching' });
+
+  test('work the note says was done finishes the visit with no product, and goes to the report and the record', async () => {
     const request = makeRequest({
-      visit, lane: 'dethatching',
-      laneFacts: {
-        available: true, status: 'read', lane: 'dethatching', unclearGroups: [],
-        areas: [{ area: SERVICE_COMPLETION_PRESETS.dethatching.areas[0], quote: 'the lawn' }],
-        findings: [{ group: 'dethatching_scope', value: 'Full quoted area completed', quote: 'did the whole quoted area' }],
-      },
+      visit: lawnVisit, lane: 'dethatching', laneFacts: dethatchRead([{ action: 'Double-pass dethatching completed', quote: 'two passes' }]),
     });
-    await openSheet(request, { ...SERVICE, serviceType: 'Dethatching', laneKey: 'dethatching' });
-    addProduct('Temprid FX', '1');
-    await generate('Dethatched the lawn, did the whole quoted area.');
-    expect(await screen.findByText('A finding on this record needs the work you did recorded beside it, and only the Full form records that. Use the Full form.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    await open(request);
+    await generate('Two passes on the front lawn, did the whole quoted area.');
+    expect(await screen.findByText('Double-pass dethatching completed')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
+    await screen.findByTestId('fast-complete-sent');
+    const [sent] = request.bodies('/complete');
+    expect(sent).toMatchObject({
+      products: [], areasServiced: ['Front lawn'], structuredObservations: ['Full quoted area completed'],
+      protocolActionsCompleted: ['Double-pass dethatching completed'],
+    });
+    expect(request.bodies('/generate-report')[0].actionsCompleted).toEqual(['Double-pass dethatching completed']);
+    // The server takes the declaration only on the services that can owe an application log and use no pesticide.
+    expect(sent).not.toHaveProperty('noPesticideApplied');
+  });
+
+  test('a bed bug heat visit with no product says no pesticide went down; one with a product does not', async () => {
+    const heat = { ...READ, actions: [{ action: 'Heat treatment', quote: 'heat treated' }] };
+    const finish = async (request) => {
+      await generate('Heat treated the master bedroom.');
+      fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
+      await screen.findByTestId('fast-complete-sent');
+      return request.bodies('/complete')[0];
+    };
+    const bare = makeRequest({ laneFacts: heat });
+    await openSheet(bare);
+    expect(await finish(bare)).toMatchObject({ products: [], noPesticideApplied: true });
+    cleanup();
+    const treated = makeRequest({ laneFacts: heat });
+    await openSheet(treated);
+    addProduct('Temprid FX', '2');
+    expect(await finish(treated)).not.toHaveProperty('noPesticideApplied');
+  });
+
+  test('with no work heard and no product, Complete waits for the pick, which the sheet offers', async () => {
+    const request = makeRequest({ visit: lawnVisit, lane: 'dethatching', laneFacts: dethatchRead([]) });
+    await open(request);
+    await generate('Front lawn, did the whole quoted area.');
+    expect(await screen.findByText('Pick the work you did (Change beside Work done), or add the product you applied.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Change Work done' }));
+    const work = screen.getByRole('group', { name: 'Work done' });
+    expect(within(work).queryByRole('button', { name: 'Inspection only' })).toBeNull();
+    fireEvent.click(within(work).getByRole('button', { name: 'Single-pass dethatching completed' }));
+    await waitFor(() => expect(screen.queryByText(/^Pick the work you did/)).toBeNull());
   });
 });
 
@@ -564,23 +606,21 @@ describe('how a lane visit\'s products go down (codex local r1 on #5629)', () =>
     const how = within(screen.getByRole('group', { name: 'Example Mosquito Concentrate' })).getByRole('group', { name: 'How' });
     expect(within(how).getByRole('button', { name: 'Fog/ULV' }).getAttribute('aria-pressed')).toBe('true');
     await generate('Misted the shrubs, moderate activity.');
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const product = request.bodies('/complete')[0].products[0];
     expect(product).toMatchObject({ productId: 'mist', applicationMethod: 'fog_ulv', applicationArea: 'Shrubs / landscape beds' });
     expect(product).not.toHaveProperty('areaValue');
   });
 
-  test('a lane visit offers the full form\'s specialty ways, and the one picked is recorded', async () => {
+  test('a lane visit offers the specialty ways that fit the product, and the one picked is recorded', async () => {
     const request = makeRequest();
     await openSheet(request);
     addProduct('Temprid FX', '1', 'Broadcast spray');
     const how = within(screen.getByRole('group', { name: 'Temprid FX' })).getByRole('group', { name: 'How' });
-    for (const way of ['Spot treatment', 'Perimeter spray', 'Bait placement', 'Granular', 'Broadcast spray', 'Fog/ULV', 'Soil drench']) {
-      expect(within(how).getByRole('button', { name: way })).toBeTruthy();
-    }
+    expect(within(how).getAllByRole('button').map((b) => b.textContent)).toEqual(['Spot treatment', 'Perimeter spray', 'Broadcast spray', 'Soil drench']);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].products[0]).toMatchObject({ applicationMethod: 'broadcast_spray' });
   });
@@ -592,12 +632,12 @@ describe('how a lane visit\'s products go down (codex local r1 on #5629)', () =>
     expect(within(screen.getByRole('group', { name: 'Temprid FX' })).getByText('Spot treatment until you pick another way')).toBeTruthy();
   });
 
-  test('work done without a product goes on the Full form, which records its action (heat, steam, nest removal, an inspection)', async () => {
+  test('no product holds nothing before the report: the work done is judged on the record (heat, steam, nest removal)', async () => {
     const request = makeRequest();
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Heat treatment, whole unit.' } });
-    expect(screen.getByText('Add the product you applied. Work done without one (heat, steam, nest removal, an inspection) goes on the Full form.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
+    expect(screen.queryByText(/goes on the Full form/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false);
   });
 });
 
@@ -640,18 +680,17 @@ describe('the record\'s rules', () => {
     expect(merged.values).toEqual({});
   });
 
-  test('a completed-work finding needs the work recorded beside it, on a lane that defines a work state; no voice lane does today (review of record on #5629)', () => {
-    const dethatching = SERVICE_COMPLETION_PRESETS.dethatching;
-    expect(laneRecordNeedsAction(dethatching, { ...EMPTY_LANE_RECORD, values: { dethatching_scope: 'Full quoted area completed' } })).toBe(true);
-    expect(laneRecordNeedsAction(dethatching, { ...EMPTY_LANE_RECORD, values: { dethatching_scope: 'Inspection only' } })).toBe(false);
-    for (const lane of ['bed_bug_treatment', 'fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'mosquito']) {
-      const preset = SERVICE_COMPLETION_PRESETS[lane];
-      for (const group of preset.findingGroups) {
-        for (const option of group.options) {
-          expect(laneRecordNeedsAction(preset, { ...EMPTY_LANE_RECORD, values: { [group.key]: option.value } })).toBe(false);
-        }
-      }
-    }
+  test('the work hold: nothing recorded, a treatment with no product, a finding with no work, and a pair the completion refuses', () => {
+    const lawn = SERVICE_COMPLETION_PRESETS.dethatching;
+    const record = (values, actions = []) => ({ ...EMPTY_LANE_RECORD, values, actions });
+    const done = 'Single-pass dethatching completed';
+    expect(laneWorkHold(lawn, record({}), 0)).toMatch(/^Pick the work you did/);
+    expect(laneWorkHold(lawn, record({}, [done]), 0)).toBe('');
+    expect(laneWorkHold(lawn, record({ dethatching_scope: 'Full quoted area completed' }), 1)).toMatch(/^Pick the work you did/);
+    expect(laneWorkHold(lawn, record({ dethatching_scope: 'Inspection only' }, [done]), 0)).toMatch(/cannot be paired/);
+    expect(laneWorkHold(bedBug, record({}, ['Residual application']), 0)).toBe('Add the product you applied for “Residual application”.');
+    expect(laneWorkHold(bedBug, record({}, ['Heat treatment']), 0)).toBe('');
+    expect(laneWorkHold(bedBug, record({}), 1)).toBe('');
   });
 
   test('a read that failed changes nothing', () => {
@@ -669,7 +708,7 @@ describe('a lane visit already invoiced from the payment flow', () => {
     await openSheet(request, service);
     addProduct('Temprid FX', '1');
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     return request.bodies('/complete')[0];
   }
@@ -694,7 +733,7 @@ describe('a lane visit already invoiced from the payment flow', () => {
     await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
     addProduct('Temprid FX', '1');
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
@@ -738,12 +777,12 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
     expect(screen.queryByRole('region', { name: /Fire ant/i })).toBeNull();
 
     // Tech goes back, corrects the note, and regenerates the report.
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Broadcast treated around the foundation. No active fire ants observed today.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
     expect(body.areasServiced).toEqual(['Foundation perimeter']);
@@ -770,12 +809,12 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
     addProduct('Temprid FX', '1');
     await generate('Broadcast treated along the fence line where active mounds were seen.');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'No active fire ants observed around the property.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
     expect(body.areasServiced).toEqual([]);

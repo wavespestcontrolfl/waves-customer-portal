@@ -654,22 +654,6 @@ async function loadRecommendationContext(assessment) {
 function recommendationPrompt({ assessment, appliedProducts }, context, now = new Date()) {
   const { customer, grassType, grassTrack, protocolEntries, outcomeEntries } = context;
 
-  // Build scores context
-  const scores = {
-    turf_density: assessment.turf_density,
-    weed_suppression: assessment.weed_suppression,
-    color_health: assessment.color_health,
-    fungus_control: assessment.fungus_control,
-    thatch_level: assessment.thatch_level,
-    // Tech-confirmed consolidated damage score (higher = healthier), folding
-    // disease/thatch/insect/drought/mechanical. This is the score the tech can
-    // correct on completion, so it — not the raw AI fungus/thatch sub-reads —
-    // is authoritative for whether damage recommendations are warranted.
-    stress_damage: assessment.stress_damage,
-    observations: assessment.observations,
-    season: assessment.season,
-  };
-
   const { month } = etParts(now);
   const monthName = ['January','February','March','April','May','June','July','August','September','October','November','December'][month - 1];
   const appliedLines = appliedProducts.map((p) => `- ${p.product_name}${p.product_category ? ` (${p.product_category})` : ''}`);
@@ -682,15 +666,8 @@ Customer: ${customer?.first_name} ${customer?.last_name}
 Grass Type: ${grassType} (Track ${grassTrack || 'unspecified'})
 Month: ${monthName} (Season: ${assessment.season})
 
-Current Scores (all 0-100, higher = healthier):
-- Turf Density: ${scores.turf_density}%
-- Weed Suppression: ${scores.weed_suppression}%
-- Color Health: ${scores.color_health}%${scores.stress_damage != null ? `
-- Stress / Damage (TECH-CONFIRMED, consolidates disease, thatch, insect, drought & mechanical): ${scores.stress_damage}%
-  ↳ Fungus Control ${scores.fungus_control}% and Thatch Level ${scores.thatch_level}% are the AI's raw sub-reads only. When the tech-confirmed Stress/Damage is healthy, do NOT recommend NEW fungicide/dethatch treatments those raw sub-reads might otherwise imply (but never contradict an application that already happened today — see the applied-today rule below); when it is low but fungus/thatch look fine, the damage is drought/mechanical/insect — recommend accordingly.` : `
-- Fungus Control: ${scores.fungus_control}%
-- Thatch Level: ${scores.thatch_level}%`}
-- Observations: ${scores.observations || 'None'}
+- Observations: ${assessment.observations || 'None'}
+- This lawn is not scored: never state or imply a score, rating or percentage. Recommend a new fungicide, weed, insect or dethatch treatment only when the observations or today's applications name that problem.
 ${lines.length ? `
 Applied TODAY on this visit (already done — authoritative):
 ${lines.join('\n')}
@@ -731,7 +708,7 @@ Return a JSON object with:
 // nowhere, so no report, send or reader can see it. The completion's grounded
 // run takes it only when its own prompt, built from the saved rows and the
 // reference pages as they are then, has that same promptKey. A restart, another
-// instance, a changed score, a changed product list, a reference page changed
+// instance, a changed observation, a changed product list, a reference page changed
 // or withdrawn, or an answer older than 30 minutes all end in an ordinary call.
 // One assessment holds an answer for each prompt it asked (a product added and
 // then removed asks the first prompt again: no second call for it).

@@ -423,7 +423,7 @@ describe('report-relevance-context — past-visit continuity', () => {
     expect(res).not.toBeNull();
     expect(res.title).toBe('Prior Lawn Treatment');
     expect(res.lines).toEqual(['Last lawn visit (Nov 10): applied fertilizer, weed prevention, and weed control.']);
-    expect(res.footnote).toContain('Turf scores appear only on visits with a scored assessment');
+    expect(res.footnote).toBe('Shown from your prior visit record.');
     expect(res.lines[0]).not.toMatch(/LESCO|Pendulum|SpeedZone|Primo|24-0-11|pendimethalin|dicamba|trinexapac/i);
 
     // Authoritative lawnAssessmentId memory entry wins; superseded assessment entries are ignored.

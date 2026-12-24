@@ -21,7 +21,6 @@ const issue = (overrides = {}) => ({
 const reportOf = (overrides = {}) => ({
   snapshot: {
     statusHeadline: 'Stable — watching weeds',
-    scoreExplanation: 'The score is mainly pulled down by weed pressure.',
     rootCause: null,
     treatmentSummary: 'Today we applied a broadleaf herbicide to the edge weeds.',
     customerAction: 'Raise your mower to 4 inches this week.',
@@ -45,7 +44,7 @@ describe('deriveLawnLead', () => {
   test('maps the snapshot fields; there is no progress slot', () => {
     expect(deriveLawnLead(reportOf())).toEqual({
       headline: 'Stable — watching weeds',
-      why: 'The score is mainly pulled down by weed pressure.',
+      why: null,
       applied: 'Today we applied a broadleaf herbicide to the edge weeds.',
       yourPart: ['Raise your mower to 4 inches this week.'],
       next: 'Spot-treat the edge weeds.',
@@ -183,7 +182,7 @@ describe('deriveLawnLead', () => {
       r.snapshot.rootCause = 'The lawn is simply running a little dry — a bit more even watering is the fix.';
       const lead = deriveLawnLead(r);
       expect(lead.headline).toBeNull();
-      expect(lead.why).toBe('The score is mainly pulled down by weed pressure.');
+      expect(lead.why).toBeNull();
       expect(lead.yourPart).toEqual([]);
       // The planned follow-up owns the line: a watering reason leaves it empty
       // rather than swapping in another plan.
@@ -268,7 +267,6 @@ describe('lead word budget', () => {
     // Over its own 60-word cap, the narrative alone is left out; the short
     // fields beside it stay.
     expect(lead.applied).toBeNull();
-    expect(lead.why).not.toBeNull();
     expect(lead.headline).not.toBeNull();
   });
 
@@ -295,7 +293,9 @@ describe('lead word budget', () => {
     expect(more.lead.applied).toBeNull();
     expect(leadWords({ ...more.r, lead: more.lead })).toBeLessThanOrEqual(250);
     // With room nothing is dropped.
-    const roomy = deriveLawnLead(reportOf());
+    const roomyReport = reportOf();
+    roomyReport.snapshot.rootCause = 'Edge areas dry out first.';
+    const roomy = deriveLawnLead(roomyReport);
     expect(roomy.why).not.toBeNull();
     expect(roomy.applied).not.toBeNull();
   });
@@ -328,7 +328,9 @@ describe('lead word budget', () => {
   });
 
   test('a lead inside the budget keeps every field', () => {
-    const lead = deriveLawnLead(reportOf());
+    const report = reportOf();
+    report.snapshot.rootCause = 'Edge areas dry out first.';
+    const lead = deriveLawnLead(report);
     expect(Object.values(lead).every((v) => v !== null && !(Array.isArray(v) && !v.length))).toBe(true);
   });
 });
@@ -377,8 +379,7 @@ describe('applyLawnReportReconciliation lead tail', () => {
       }],
       snapshot: {
         statusHeadline: 'Stable — watching early stress',
-        scoreExplanation: 'Thinning tan patches suggest stress that could be consistent with chinch bug activity or localized drought.',
-        rootCause: null,
+        rootCause: 'Thinning tan patches suggest stress that could be consistent with chinch bug activity or localized drought.',
         treatmentSummary: 'Today we applied an insecticide to the thin areas.',
         customerAction: 'Raise your mower to 4 inches this week.',
         wavesNext: null,
@@ -406,8 +407,8 @@ describe('applyLawnReportReconciliation lead tail', () => {
     expect(before.why).toMatch(/localized drought/);
     const data = applyLawnReportReconciliation(payload(), dynamic());
     const { lead, snapshot, followUp } = data.reportV2;
-    expect(snapshot.scoreExplanation).not.toMatch(/localized drought/);
-    expect(lead.why).toBe(snapshot.scoreExplanation);
+    expect(snapshot.rootCause).not.toMatch(/localized drought/);
+    expect(lead.why).toBe(snapshot.rootCause);
     expect(lead.why).toMatch(/uneven sprinkler coverage/);
     expect(followUp.reason).not.toMatch(/drought/i);
     expect(lead.next).toBe(followUp.reason);
@@ -427,7 +428,7 @@ describe('applyLawnReportReconciliation lead tail', () => {
     expect(Object.prototype.hasOwnProperty.call(out.reportV2, 'lead')).toBe(false);
     // The reconcile pass itself ran: the drought wording is already reworded.
     expect(out.reportV2.followUp.reason).not.toMatch(/drought/i);
-    expect(out.reportV2.snapshot.scoreExplanation).toMatch(/uneven sprinkler coverage/);
+    expect(out.reportV2.snapshot.rootCause).toMatch(/uneven sprinkler coverage/);
   });
 });
 

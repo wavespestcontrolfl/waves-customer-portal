@@ -64,7 +64,8 @@ describePg('contact_card_save_notices (Postgres atomic claim)', () => {
     const callA = ContactGrants.notifyHolderOfContactCardSave({ customer, contact, setupIntentId: concurrentId, database: db });
     const callB = ContactGrants.notifyHolderOfContactCardSave({ customer, contact, setupIntentId: concurrentId, database: db });
 
-    // Wait briefly so both INSERT ... ON CONFLICT queries execute before releasing email.
+    // The winner's send may take a while on a busy machine; then time for the other caller's INSERT ... ON CONFLICT.
+    for (let i = 0; i < 100 && !emailSendSpy.mock.calls.length; i += 1) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, 80));
     expect(emailSendSpy).toHaveBeenCalledTimes(1);
     releaseEmail();

@@ -1,10 +1,10 @@
 /**
- * siteone-mac-order-run.js — places the open SiteOne auto-reorder requests from the owner's Mac.
+ * siteone-mac-order-run.js — prices and buys the SiteOne cart orders someone tapped, from the owner's Mac.
  *
  * SiteOne blocks every server-side browser and takes no email orders, so the server (with
- * SITEONE_ORDER_RUNNER=mac) claims no SiteOne request; this job does, once each morning after the
- * 6:10 ET sweep, through the SAME dispatcher (claims, spend caps, ledger, bells, audit) with one
- * difference: its registry holds only the Chrome adapter (adapters/siteone-cdp.js), which drives the
+ * SITEONE_ORDER_RUNNER=mac) claims no SiteOne request; this job does, minutes after a tap
+ * (siteone-mac-listener.js), through the SAME dispatcher (claims, spend caps, ledger, bells, audit) with two
+ * differences: it takes cart orders only, never an automatic request (owner 2026-12-21: no auto ordering), and its registry holds only the Chrome adapter (adapters/siteone-cdp.js), which drives the
  * owner's own signed-in Chrome on SITEONE_CDP_URL. It never starts or restarts Chrome: Chrome closed
  * = a run-level failure, the claim is released and the job exits 1 (the Mac wrapper rings the bell);
  * after SITEONE_MAC_STALE_HOURS the server's watchdog hands the request to the office.
@@ -55,42 +55,56 @@ function liveStopReason(live, launch) {
   // The caps the reservation enforces are the launch values; a cap changed since launch (lowered or
   // raised) stops the run rather than reserve against a limit the owner has replaced.
   // Exact strings, no trimming: the adapter decides dry run by an exact match, so any edit counts.
-  for (const k of ['GATE_FULL_AUTO_INVENTORY', 'SITEONE_BOT_DRY_RUN', 'SITEONE_CART_ISOLATED', 'AUTO_ORDER_MAX_PER_ORDER_CENTS', 'AUTO_ORDER_MAX_MONTHLY_CENTS']) {
+  for (const k of ['GATE_FULL_AUTO_INVENTORY', 'GATE_TECH_CART_ORDERS', 'GATE_OFFICE_CART_ORDERS', 'SITEONE_BOT_DRY_RUN', 'SITEONE_CART_ISOLATED', 'SITEONE_BRANCHES', 'AUTO_ORDER_MAX_PER_ORDER_CENTS', 'AUTO_ORDER_MAX_MONTHLY_CENTS']) {
     if (String(live[k] ?? '') !== String(launch[k] ?? '')) return `${k} changed since launch`;
   }
   return null;
 }
-function withLiveSwitches(adapter, { readLive = readLiveRailwayVars, launch = process.env } = {}) {
+// `env`: the branch this pass buys from (its store, pickup words and Chrome).
+function withLiveSwitches(adapter, { readLive = readLiveRailwayVars, launch = process.env, env = process.env } = {}) {
+  const live = (args) => ({
+    ...args,
+    beforeSubmit: async (cents, what) => {
+      const reason = liveStopReason(await readLive(), launch);
+      if (reason) { const e = new Error(`${JOB}: stopped — ${reason}`); e.runLevel = true; e.switchChanged = true; throw e; }
+      return args.beforeSubmit(cents, what);
+    },
+  });
   return {
     ...adapter,
-    place: (args, opts) => adapter.place({
-      ...args,
-      beforeSubmit: async (cents) => {
-        const reason = liveStopReason(await readLive(), launch);
-        if (reason) { const e = new Error(`${JOB}: stopped — ${reason}`); e.runLevel = true; throw e; }
-        return args.beforeSubmit(cents);
-      },
-    }, opts),
+    place: (args, opts) => adapter.place(live(args), { env, ...opts }),
+    quoteOrder: (args, opts) => adapter.quoteOrder(live(args), { env, ...opts }),
   };
 }
 
 function summarize(result) {
   const results = (result && result.results) || [];
   const count = (pred) => results.filter(pred).length;
-  return `${JOB}: ${count((r) => r.status === 'placed')} placed, ${count((r) => r.status === 'needs_review')} parked, ${count((r) => r.skipped)} skipped of ${results.length}${result && result.skipped ? ` (${result.skipped})` : ''}`;
+  return `${JOB}: ${count((r) => r.status === 'placed')} placed, ${count((r) => r.status === 'needs_review')} parked, ${count((r) => r.skipped)} skipped of ${results.length}, ${result?.priced || 0} priced${result && result.skipped ? ` (${result.skipped})` : ''}`;
+}
+
+// The first tap of an order, at each branch: the store's total for what waits for one. Resolves how many were answered.
+async function priceWaiting({ quotes, registryFor, env }) {
+  const { branchEnvs } = require('../services/procurement/siteone-branches');
+  const askStores = quotes || require('../services/procurement/cart-quote').runQuotes;
+  let priced = 0;
+  for (const branchEnv of branchEnvs(env)) priced += (await askStores({ adapter: registryFor(branchEnv).siteone, env: branchEnv })).length;
+  return priced;
 }
 
 // One environment for everything: the runner switch, the caps, the gates AND the adapter's dry-run
 // and approved-account settings all come from process.env (the adapter reads it too), so a caller can
 // never pair a dry-run setting here with a live one inside the adapter.
-async function run({ adapters = null, runExclusive = null, dispatch = null } = {}) {
+async function run({ adapters = null, runExclusive = null, dispatch = null, quotes } = {}) {
   const env = process.env;
   const { runVendorOrderDispatch, _internals: { siteoneRunsOnMac } } = require('../services/procurement/order-dispatch');
+  const { branchEnvs } = require('../services/procurement/siteone-branches');
   // The switch that hands SiteOne back to the server stops the Mac too: with it unset the server's
   // own adapter owns SiteOne again, and a Mac order beside it could buy the same need twice.
   if (!siteoneRunsOnMac(env)) throw new Error(`${JOB}: SITEONE_ORDER_RUNNER is not 'mac' in the live env — the server owns SiteOne orders, nothing claimed`);
   if (!String(env.SITEONE_CDP_URL || '').trim()) throw new Error(`${JOB}: SITEONE_CDP_URL is not set (this job runs only on the Mac with Chrome on :9222)`);
-  const registry = adapters || { siteone: withLiveSwitches(require('../services/procurement/adapters/siteone-cdp')) };
+  const registryFor = (branchEnv) => adapters || { siteone: withLiveSwitches(require('../services/procurement/adapters/siteone-cdp'), { env: branchEnv }) };
+  const registry = registryFor(env);
   // An unconfigured Mac (no approved account, store or pickup) is a broken job, not a hand-off: the
   // dispatcher would ring "order manually" with no macHandedOffAt stamp, and a later fixed run could
   // buy it a second time. Fail the run instead (its wrapper rings the failure bell); the server's
@@ -98,7 +112,23 @@ async function run({ adapters = null, runExclusive = null, dispatch = null } = {
   if (typeof registry.siteone.configured === 'function' && registry.siteone.configured() !== true) throw new Error(`${JOB}: the SiteOne Chrome adapter is not configured (SITEONE_CDP_URL, SITEONE_APPROVED_ACCOUNT, SITEONE_APPROVED_STORE_ID, SITEONE_APPROVED_PICKUP)`);
   const exclusive = runExclusive || require('../utils/cron-lock').runExclusive;
   const runDispatch = dispatch || runVendorOrderDispatch;
-  const result = await exclusive(JOB, () => runDispatch({ adapters: registry, onlyAdapters: ['siteone'], reconcile: false, env }), { waitForSlot: false });
+  // Each branch is its own pass: one whose Chrome is closed or signed out fails the run, but never holds up the others.
+  const everyBranch = async () => {
+    const results = [];
+    const failures = [];
+    let skipped = null;
+    for (const branchEnv of branchEnvs(env)) {
+      try {
+        const pass = await runDispatch({ adapters: registryFor(branchEnv), onlyAdapters: ['siteone'], reconcile: false, cartOnly: true, env: branchEnv });
+        results.push(...(pass?.results || []).filter((r) => r.skipped !== 'out_of_scope'));
+        skipped = pass?.skipped || skipped;
+      } catch (err) { failures.push(`store ${branchEnv.SITEONE_APPROVED_STORE_ID}: ${err.message}`); }
+    }
+    if (failures.length) throw new Error(failures.join('; '));
+    // Orders first, then what waits for a price: one login, so one walk at a time.
+    return { ...(skipped ? { skipped } : {}), results, priced: await priceWaiting({ quotes, registryFor, env }) };
+  };
+  const result = await exclusive(JOB, everyBranch, { waitForSlot: false });
   if (result && result.skipped === true) throw new Error(`${JOB}: skipped (${result.reason || 'lease held'})`);
   return result;
 }

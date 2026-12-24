@@ -96,7 +96,7 @@ const EXPANDED_TOOLS = [
   },
   {
     name: 'get_lawn_health',
-    description: `Get the lawn health assessment history for a customer. Returns the latest scores (turf density, weed suppression, fungus control, thatch level, color health, overall score 0-100) plus the initial baseline scores for comparison. Shows improvement over time. Use when a customer asks "how is my lawn doing" or when discussing lawn care recommendations.`,
+    description: `Get the lawn health assessment history for a customer. Returns the first and the latest visit dates with the notes on file. Lawns are not scored: never state or estimate a lawn score. Use when a customer asks "how is my lawn doing" or when discussing lawn care recommendations.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -107,7 +107,7 @@ const EXPANDED_TOOLS = [
   },
   {
     name: 'get_service_recommendations',
-    description: `Generate personalized service recommendations for a customer based on their property profile, current services, lawn health scores, service history, and the current pest pressure season. Returns recommended add-on services, treatment adjustments, and seasonal advice. Use when a customer asks "what else should I be doing" or "what do you recommend for my property" — or proactively when you notice gaps in their coverage.`,
+    description: `Generate personalized service recommendations for a customer based on their property profile, current services, service history, and the current pest pressure season. Returns recommended add-on services, treatment adjustments, and seasonal advice. Use when a customer asks "what else should I be doing" or "what do you recommend for my property" — or proactively when you notice gaps in their coverage.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -398,37 +398,19 @@ async function executeExpandedTool(toolName, input, contextCustomerId, context =
       if (!customerId) return { error: 'customer_id required' };
 
       const assessments = await db('lawn_assessments')
-        .where({ customer_id: customerId })
+        .where({ customer_id: customerId, confirmed_by_tech: true })
         .orderBy('service_date', 'asc');
 
       if (!assessments.length) {
         return { has_assessments: false, message: 'No lawn health assessments on file yet.' };
       }
 
-      const score = (row) => ({
-        date: row.service_date,
-        turf_density: row.turf_density,
-        weed_suppression: row.weed_suppression,
-        fungus_control: row.fungus_control,
-        thatch_level: row.thatch_level,
-        color_health: row.color_health,
-        overall: Math.round((row.turf_density + row.weed_suppression + row.fungus_control + (row.color_health || 0) + (row.thatch_level || 0)) / 5),
-        notes: row.observations,
-      });
-
-      // Score scale (GATE_LAWN_SCORE_SCALE_V2): the first visit and the
-      // improvement compare within the latest visit's scale only.
-      const comparable = require('../lawn-assessment-history').sameScoreScale(assessments);
-      const initial = comparable[0];
-      const latest = assessments[assessments.length - 1];
-
+      // No scores (owner 2026-12-22): the visit dates and the notes on file.
+      const visit = (row) => ({ date: row.service_date, notes: row.observations });
       return {
         has_assessments: true,
-        latest: score(latest),
-        initial: score(initial),
-        improvement: comparable.length > 1
-          ? score(latest).overall - score(initial).overall
-          : 0,
+        latest: visit(assessments[assessments.length - 1]),
+        initial: visit(assessments[0]),
         total_assessments: assessments.length,
       };
     }
@@ -437,11 +419,10 @@ async function executeExpandedTool(toolName, input, contextCustomerId, context =
       if (!customerId) return { error: 'customer_id required' };
 
       // Gather context
-      const [customer, prefs, services, lawnAssessments, subscriptions] = await Promise.all([
+      const [customer, prefs, services, subscriptions] = await Promise.all([
         db('customers').where('id', customerId).first(),
         db('property_preferences').where('customer_id', customerId).first(),
         db('service_records').where('customer_id', customerId).orderBy('service_date', 'desc').limit(10),
-        db('lawn_assessments').where('customer_id', customerId).orderBy('service_date', 'desc').limit(3),
         // Active recurring plans. There is no `customer_subscriptions` table —
         // a customer's recurring services live in scheduled_services
         // (is_recurring = true, not cancelled). Mirrors the service_type_count
@@ -456,7 +437,6 @@ async function executeExpandedTool(toolName, input, contextCustomerId, context =
       const pestPressure = await db('seasonal_pest_index').where({ month }).orderBy('sort_order');
 
       const activeServices = subscriptions.map(s => s.service_type);
-      const latestLawn = lawnAssessments[0];
 
       // Build recommendations based on gaps
       const recommendations = [];
@@ -473,13 +453,6 @@ async function executeExpandedTool(toolName, input, contextCustomerId, context =
       }
       if (!activeServices.some(s => /termite/i.test(s))) {
         recommendations.push({ service: 'Termite Protection', reason: 'No termite monitoring in place. SWFL subterranean termite pressure is year-round.', priority: 'medium' });
-      }
-
-      // Lawn-specific recommendations
-      if (latestLawn) {
-        if (latestLawn.weed_suppression < 60) recommendations.push({ service: 'Weed Treatment', reason: `Weed suppression score is ${latestLawn.weed_suppression}/100 — targeted weed treatment recommended.`, priority: 'medium' });
-        if (latestLawn.fungus_control < 50) recommendations.push({ service: 'Fungicide Application', reason: `Fungus control score is ${latestLawn.fungus_control}/100 — preventive fungicide recommended.`, priority: 'high' });
-        if (latestLawn.thatch_level < 50) recommendations.push({ service: 'Dethatching', reason: `Thatch score is ${latestLawn.thatch_level}/100 — mechanical dethatching may help.`, priority: 'low' });
       }
 
       // Seasonal pest pressure

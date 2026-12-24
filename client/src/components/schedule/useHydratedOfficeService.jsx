@@ -77,7 +77,7 @@ function OfficeFieldsFailed({ onRetry, onClose }) {
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose}>Close</Button>
-        <Button onClick={onRetry}>Try again</Button>
+        <Button onClick={onRetry}>Retry</Button>
       </DialogFooter>
     </Dialog>
   );

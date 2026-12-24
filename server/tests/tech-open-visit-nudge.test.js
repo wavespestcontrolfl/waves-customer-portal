@@ -1,5 +1,6 @@
-// tech-open-visit-nudge.js — the 7 PM "you still have open visits from
-// today" text (owner ask 2026-09-28). Covers the gate short-circuit, the
+// tech-open-visit-nudge.js — the evening "you still have open visits from
+// today" reminder (owner ask 2026-09-28). When it may go out is
+// evening-nudge-timing-postgres.test.js. Covers the paid-text gate, the
 // query's status/date scoping, per-technician grouping and message shape,
 // eligibility/phone skips, the durable per-tech/per-day dedupe claim, and
 // the internal-alert recipient override.
@@ -8,13 +9,17 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(), isKnownOwnerPhone: jest.fn(() => false) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn() }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn() }));
+jest.mock('../services/evening-nudge-timing', () => ({
+  ...jest.requireActual('../services/evening-nudge-timing'), eveningTiming: jest.fn(),
+}));
 
 const db = require('../models/db');
 const TwilioService = require('../services/twilio');
 const PushService = require('../services/push-notifications');
 const logger = require('../services/logger');
 const { triggerNotification } = require('../services/notification-triggers');
-const { runTechOpenVisitNudge, runFreeOpenVisitNudge, _test } = require('../services/tech-open-visit-nudge');
+const { eveningTiming } = require('../services/evening-nudge-timing');
+const { runTechOpenVisitNudge, _test } = require('../services/tech-open-visit-nudge');
 
 const GATE = 'GATE_TECH_OPEN_VISIT_NUDGE';
 
@@ -73,6 +78,7 @@ function visitRow({
 beforeEach(() => {
   jest.clearAllMocks();
   delete process.env[GATE];
+  eveningTiming.mockResolvedValue('send');
   db.raw = jest.fn((sql) => ({ raw: sql }));
   TwilioService.sendSMS.mockResolvedValue({ success: true, sid: 'SM123', deliveryOutcome: 'accepted' });
   // Fixture techs are the owner (texted) unless a test says otherwise.
@@ -80,25 +86,10 @@ beforeEach(() => {
   PushService.sendToAdminUser.mockResolvedValue({ sent: 0 });
 });
 
-describe('gate', () => {
-  test('off (unset) → gate_off, no db call at all', async () => {
-    const r = await runTechOpenVisitNudge();
-    expect(r).toEqual({ status: 'gate_off' });
+describe('when it runs', () => {
+  test.each(['2026-09-28T21:58:00Z', '2026-09-29T02:00:00Z'])('outside 6 PM to 10 PM ET (%s): no db call at all', async (at) => {
+    expect(await runTechOpenVisitNudge({ now: new Date(at) })).toEqual({ status: 'off_hours' });
     expect(db).not.toHaveBeenCalled();
-  });
-
-  test('a loose truthy value ("1") does NOT enable it — strict "true" only', async () => {
-    process.env[GATE] = '1';
-    const r = await runTechOpenVisitNudge();
-    expect(r).toEqual({ status: 'gate_off' });
-    expect(db).not.toHaveBeenCalled();
-  });
-
-  test('exactly "true" enables it', async () => {
-    process.env[GATE] = 'true';
-    db.mockImplementation(() => chain());
-    const r = await runTechOpenVisitNudge();
-    expect(r.status).toBe('ok');
   });
 });
 
@@ -120,14 +111,14 @@ describe('query scoping', () => {
     expect(visitChain.whereNotNull).toHaveBeenCalledWith('s.technician_id');
   });
 
-  test('ET date boundary: 2:30 AM UTC is still 10:30 PM ET the PREVIOUS day', async () => {
+  test('ET date boundary: 1:30 AM UTC is still 9:30 PM ET the PREVIOUS day', async () => {
     const reads = [];
     db.mockImplementation((table) => {
       if (table === 'scheduled_services as s') { const c = chain(); reads.push(c); return c; }
       return chain();
     });
-    // 2026-09-29T02:30:00Z = 2026-09-28 22:30 America/New_York (EDT, UTC-4).
-    await runTechOpenVisitNudge({ now: new Date('2026-09-29T02:30:00Z') });
+    // 2026-09-29T01:30:00Z = 2026-09-28 21:30 America/New_York (EDT, UTC-4).
+    await runTechOpenVisitNudge({ now: new Date('2026-09-29T01:30:00Z') });
     expect(reads[0].where).toHaveBeenCalledWith('s.scheduled_date', '2026-09-28');
   });
 });
@@ -153,7 +144,7 @@ describe('runTechOpenVisitNudge — grouping, eligibility, sends', () => {
 
     const r = await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
 
-    expect(r).toEqual({ status: 'ok', techs: 3, sent: 2, skipped: 1, visits: 4, carryover: 0 });
+    expect(r).toEqual({ status: 'ok', techs: 3, sent: 2, skipped: 1, waiting: 0, visits: 4, carryover: 0 });
     expect(TwilioService.sendSMS).toHaveBeenCalledTimes(1);
     const [to, body] = TwilioService.sendSMS.mock.calls[0];
     expect(to).toBe('+19415550101');
@@ -186,7 +177,7 @@ describe('runTechOpenVisitNudge — grouping, eligibility, sends', () => {
       return chain();
     });
     const r = await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
-    expect(r).toEqual({ status: 'ok', techs: 0, sent: 0, skipped: 0, visits: 0, carryover: 0 });
+    expect(r).toEqual({ status: 'ok', techs: 0, sent: 0, skipped: 0, waiting: 0, visits: 0, carryover: 0 });
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
 
@@ -264,7 +255,7 @@ describe('runTechOpenVisitNudge — grouping, eligibility, sends', () => {
     expect(body).not.toContain('Winterbottom');
   });
 
-  test('a definite Twilio refusal is counted as skipped and gives the day\'s slot back', async () => {
+  test('a definite Twilio refusal is counted as skipped and is not tried again that day', async () => {
     TwilioService.sendSMS.mockResolvedValue({ success: false, error: 'blocked' });
     const rows = [visitRow({ id: 'v1', techId: 'tech-a' })];
     const notifChains = [];
@@ -274,11 +265,9 @@ describe('runTechOpenVisitNudge — grouping, eligibility, sends', () => {
       return chain();
     });
     const r = await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
-    expect(r).toEqual({ status: 'ok', techs: 1, sent: 0, skipped: 1, visits: 1, carryover: 0 });
-    // Nothing went out, so the claim is released and a re-run can retry.
-    const release = notifChains.find((c) => c.del.mock.calls.length);
-    expect(release).toBeDefined();
-    expect(release.where).toHaveBeenCalledWith({ dedupe_key: 'tech_open_visit_nudge:tech-a:2026-09-28', type: 'tech_open_visit_nudge' });
+    expect(r).toEqual({ status: 'ok', techs: 1, sent: 0, skipped: 1, waiting: 0, visits: 1, carryover: 0 });
+    // The job runs every 2 minutes: a released claim would try the same text all evening.
+    expect(notifChains.every((c) => c.del.mock.calls.length === 0)).toBe(true);
   });
 
   test('a thrown send keeps the claim — the text may be out, so no second copy', async () => {
@@ -291,7 +280,7 @@ describe('runTechOpenVisitNudge — grouping, eligibility, sends', () => {
       return chain();
     });
     const r = await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
-    expect(r).toEqual({ status: 'ok', techs: 1, sent: 0, skipped: 1, visits: 1, carryover: 0 });
+    expect(r).toEqual({ status: 'ok', techs: 1, sent: 0, skipped: 1, waiting: 0, visits: 1, carryover: 0 });
     expect(notifChains.every((c) => c.del.mock.calls.length === 0)).toBe(true);
   });
 });
@@ -331,7 +320,7 @@ describe('dedupe — one text per technician per ET day', () => {
       return chain();
     });
     const r = await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
-    expect(r).toEqual({ status: 'ok', techs: 1, sent: 0, skipped: 1, visits: 1, carryover: 0 });
+    expect(r).toEqual({ status: 'ok', techs: 1, sent: 0, skipped: 1, waiting: 0, visits: 1, carryover: 0 });
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
 });
@@ -394,7 +383,7 @@ describe('recipient, absence, and failure outcomes (Codex r1)', () => {
       read: false, dismissed_at: null, message: expect.stringContaining('1 visit from today still open.'),
     }));
     expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-b', expect.objectContaining({
-      title: '1 visit from today still open', url: '/tech',
+      title: '1 visit from today still open', url: '/admin/dispatch?tab=schedule&notices=1',
     }));
   });
 
@@ -491,27 +480,6 @@ describe('recipient, absence, and failure outcomes (Codex r1)', () => {
       delete process.env.GATE_TECH_WORK_DAYS;
     }
   });
-
-  test('a thrown send marked not_sent releases the claim; an uncertain result keeps it', async () => {
-    const rows = [visitRow({ id: 'v1', techId: 'tech-a' })];
-    const run = async () => {
-      const chains = [];
-      db.mockImplementation((table) => {
-        if (table === 'scheduled_services as s') return chain({ select: jest.fn().mockResolvedValue(rows) });
-        if (table === 'tech_notifications') { const c = chain({ del: jest.fn().mockResolvedValue(1) }); chains.push(c); return c; }
-        return chain();
-      });
-      await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
-      return chains.some((c) => c.del.mock.calls.length > 0);
-    };
-
-    const rejected = Object.assign(new Error('Failed to send SMS: 21211'), { providerOutcome: { sent: false, deliveryOutcome: 'not_sent' } });
-    TwilioService.sendSMS.mockRejectedValueOnce(rejected);
-    expect(await run()).toBe(true);
-
-    TwilioService.sendSMS.mockResolvedValueOnce({ success: false, deliveryOutcome: 'uncertain', error: 'timeout' });
-    expect(await run()).toBe(false);
-  });
 });
 
 describe('send boundary and GSM-7 (Codex r1 comment)', () => {
@@ -533,7 +501,7 @@ describe('send boundary and GSM-7 (Codex r1 comment)', () => {
     ['OWNER_SMS_DISABLED', { success: true, sid: 'owner-sms-disabled', suppressed: true }],
     ['the SMS gate off', { success: true, sid: 'gate-blocked', gateBlocked: true }],
     ['a disabled template', { success: true, sid: 'template-disabled', templateDisabled: true }],
-  ])('a success:true sentinel from %s gives the slot back and is not counted as sent', async (_label, sentinel) => {
+  ])('a success:true sentinel from %s is not counted as sent, and not tried again that day', async (_label, sentinel) => {
     TwilioService.sendSMS.mockResolvedValue(sentinel);
     const rows = [visitRow({ id: 'v1', techId: 'tech-a' })];
     const notifChains = [];
@@ -544,7 +512,7 @@ describe('send boundary and GSM-7 (Codex r1 comment)', () => {
     });
     const r = await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
     expect(r).toMatchObject({ sent: 0, skipped: 1 });
-    expect(notifChains.some((c) => c.del.mock.calls.length > 0)).toBe(true);
+    expect(notifChains.every((c) => c.del.mock.calls.length === 0)).toBe(true);
   });
 
   test('re-read at send time: a stop closed after the sweep is dropped from the text', async () => {
@@ -708,7 +676,7 @@ describe('re-service carry-over', () => {
       carry: [carryStop('c1', '2026-10-27'), carryStop('c2', '2026-10-26', { status: 'on_site', custFirst: 'Bo', custLast: 'Lee', serviceType: 'Pest Re-Service' })],
     });
     const r = await runTechOpenVisitNudge({ now: EVE });
-    expect(r).toEqual({ status: 'ok', techs: 1, sent: 1, skipped: 0, visits: 1, carryover: 2 });
+    expect(r).toEqual({ status: 'ok', techs: 1, sent: 1, skipped: 0, waiting: 0, visits: 1, carryover: 2 });
     const lines = TwilioService.sendSMS.mock.calls[0][1].split('\n');
     expect(lines[0]).toMatch(/^Waves: 1 visit from today are still open\. Tap to close out: .*\/tech$/);
     expect(lines.slice(1)).toEqual([
@@ -722,7 +690,7 @@ describe('re-service carry-over', () => {
   test('carry-overs only: still sends; plural header, no sub-header', async () => {
     mockVisits({ carry: [carryStop('c1', '2026-10-27'), carryStop('c2', '2026-10-26', { custFirst: 'Bo', custLast: 'Lee' })] });
     const r = await runTechOpenVisitNudge({ now: EVE });
-    expect(r).toEqual({ status: 'ok', techs: 1, sent: 1, skipped: 0, visits: 0, carryover: 2 });
+    expect(r).toEqual({ status: 'ok', techs: 1, sent: 1, skipped: 0, waiting: 0, visits: 0, carryover: 2 });
     const lines = TwilioService.sendSMS.mock.calls[0][1].split('\n');
     expect(lines[0]).toMatch(/^Waves: 2 re-services from earlier days are still open\. Tap to close out: .*\/tech$/);
     expect(lines).toHaveLength(3);
@@ -825,7 +793,7 @@ describe('re-service carry-over', () => {
     const { notifChains } = mockVisits({ carry: [carryStop('c1', '2026-10-27', { employmentStatus: 'inactive' })] });
     const r = await runTechOpenVisitNudge({ now: EVE });
     expect(r).toMatchObject({ sent: 0, skipped: 1 });
-    expect(notifChains).toHaveLength(0);
+    expect(notifChains.every((c) => c.insert.mock.calls.length === 0)).toBe(true);
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
 
@@ -835,7 +803,7 @@ describe('re-service carry-over', () => {
       carry: [carryStop('c1', '2026-10-27'), { ...carryStop('c2', '2026-10-26'), stop_id: 'c1' }],
     });
     await runTechOpenVisitNudge({ now: EVE });
-    const claim = notifChains[0].insert.mock.calls[0][0];
+    const claim = notifChains.find((c) => c.insert.mock.calls.length).insert.mock.calls[0][0];
     expect(claim.dedupe_key).toBe('tech_open_visit_nudge:tech-a:2026-10-28');
     expect(JSON.parse(claim.payload)).toEqual({ visit_ids: ['v1'], count: 1, carryover_ids: ['c1', 'c2'], carryover_count: 1 });
   });
@@ -990,13 +958,13 @@ describe('owner banner', () => {
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('Ana Ruiz');
   });
 
-  test('no banner and the text is refused: the slot goes back (released only when nothing went out)', async () => {
+  test('no banner and the text is refused: skipped, and not tried again that day', async () => {
     triggerNotification.mockResolvedValue({ push: { sent: 0 } });
     TwilioService.sendSMS.mockResolvedValue({ success: false, error: 'blocked' });
     seed();
     const r = await runTechOpenVisitNudge({ now: NOW });
     expect(r).toMatchObject({ sent: 0, skipped: 1 });
-    expect(released()).toBe(true);
+    expect(released()).toBe(false);
   });
 
   test('a second run the same day (claim taken): no banner and no text', async () => {
@@ -1020,7 +988,7 @@ describe('owner banner', () => {
     expect(r).toMatchObject({ sent: 1, skipped: 0 });
     expect(triggerNotification).not.toHaveBeenCalled();
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
-    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/tech' }));
+    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/admin/dispatch?tab=schedule&notices=1' }));
   });
 
   test('headlineText: the sentence the text and the banner share, for today and for carry-over only', () => {
@@ -1030,91 +998,44 @@ describe('owner banner', () => {
     expect(_test.headlineText([{ ids: ['v'] }, { ids: ['w'] }], carry)).toBe('2 visits from today are still open');
   });
 
-  test('runFreeOpenVisitNudge sends free banner/card even with SMS gate off and releases claim when banner unaccepted (no SMS)', async () => {
-    delete process.env[GATE];
-    triggerNotification.mockResolvedValue({ push: { sent: 0 } });
-    seed({ owner: true });
-    const skipped = await runFreeOpenVisitNudge({ now: NOW });
-    expect(skipped).toMatchObject({ status: 'ok', sent: 0, skipped: 1 });
+  test('paid-text gate off (or only loosely on): the banner still goes out, but never a text', async () => {
+    for (const value of [undefined, '1']) {
+      if (value) process.env[GATE] = value; else delete process.env[GATE];
+      triggerNotification.mockResolvedValueOnce({ push: { sent: 1 } });
+      seed();
+      expect(await runTechOpenVisitNudge({ now: NOW })).toMatchObject({ sent: 1 });
+      triggerNotification.mockResolvedValueOnce({ push: { sent: 0 } });
+      seed();
+      expect(await runTechOpenVisitNudge({ now: NOW })).toMatchObject({ sent: 0, skipped: 1 });
+    }
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
-    expect(released()).toBe(true);
-
-    jest.clearAllMocks();
-    triggerNotification.mockResolvedValue({ push: { sent: 1 } });
-    seed({ owner: true });
-    const sent = await runFreeOpenVisitNudge({ now: NOW });
-    expect(sent).toMatchObject({ status: 'ok', sent: 1, skipped: 0 });
-    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
-    expect(released()).toBe(false);
   });
 
-  test('runFreeOpenVisitNudge scopes delivery to requested technicianIds when supplied', async () => {
-    delete process.env[GATE];
-    PushService.sendToAdminUser.mockResolvedValue({ sent: 1 });
-    seed({ owner: false, extraRows: [visitRow({ id: 'v2', techId: 'tech-b', custFirst: 'Ben' })] });
-    const r = await runFreeOpenVisitNudge({ now: NOW, technicianIds: ['tech-a'] });
-    expect(r).toMatchObject({ status: 'ok', techs: 1, sent: 1, skipped: 0 });
-    expect(PushService.sendToAdminUser).toHaveBeenCalledTimes(1);
-    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/tech' }));
+  test('not a good moment yet: nothing is sent or claimed, so the next run asks again', async () => {
+    eveningTiming.mockResolvedValue('wait');
+    seed();
+    expect(await runTechOpenVisitNudge({ now: NOW })).toMatchObject({ sent: 0, waiting: 1 });
+    expect(notifChains.every((c) => c.insert.mock.calls.length === 0)).toBe(true);
+    expect(triggerNotification).not.toHaveBeenCalled();
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
 
-  test('6:05 PM runFreeOpenVisitNudge does not consume 7:00 PM banner slot, and $0 spend guard suppresses paid SMS at 7:00 PM if free banner already delivered today', async () => {
-    process.env[GATE] = 'true';
-    TwilioService.isKnownOwnerPhone.mockReturnValue(true);
-    const rows = [visitRow({ id: 'v1', techId: 'tech-a' })];
-    const storedDedupeKeys = new Set();
-
-    db.mockImplementation((table) => {
-      if (table === 'scheduled_services as s') return chain({ select: jest.fn().mockResolvedValue(rows) });
-      if (table === 'tech_notifications' || table === 'tech_notifications as tn') {
-        let pendingInsertKey = null;
-        let queriedKey = null;
-        const c = chain();
-        c.insert = jest.fn((row) => {
-          pendingInsertKey = row.dedupe_key;
-          return c;
-        });
-        c.returning = jest.fn(async () => {
-          if (pendingInsertKey && !storedDedupeKeys.has(pendingInsertKey)) {
-            storedDedupeKeys.add(pendingInsertKey);
-            return ['new-id'];
-          }
-          return [];
-        });
-        c.where = jest.fn((filter) => {
-          const dk = filter && typeof filter === 'object' ? (filter.dedupe_key || filter['tn.dedupe_key']) : null;
-          if (dk) queriedKey = dk;
-          return c;
-        });
-        c.select = jest.fn(async () => (queriedKey && storedDedupeKeys.has(queriedKey) ? [{ id: 'existing' }] : []));
-        c.del = jest.fn(async () => {
-          if (queriedKey) storedDedupeKeys.delete(queriedKey);
-          return 1;
-        });
-        return c;
-      }
-      return chain();
-    });
-
-    // 1. 6:05 PM free sweeper delivers push banner (sent: 1) under its own free dedupe key.
-    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: { sent: 1 } });
-    const sixPm = await runFreeOpenVisitNudge({ now: new Date('2026-09-28T22:05:00Z') });
-    expect(sixPm).toMatchObject({ status: 'ok', sent: 1, skipped: 0 });
-    expect(storedDedupeKeys.has('tech_open_visit_free_nudge:tech-a:2026-09-28')).toBe(true);
-    expect(storedDedupeKeys.has('tech_open_visit_nudge:tech-a:2026-09-28')).toBe(false);
-
-    // 2. 7:00 PM sweep runs while stop is still open and push fails (sent: 0):
-    //    it MUST try the free push banner, and MUST NOT fall back to paid Twilio SMS ($0 spend guard).
-    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: { sent: 0 } });
-    const sevenPmUnaccepted = await runTechOpenVisitNudge({ now: NOW });
-    expect(sevenPmUnaccepted).toMatchObject({ status: 'ok', sent: 0, skipped: 1 });
-    expect(triggerNotification).toHaveBeenCalledTimes(2);
+  test.each([[true], [false]])('still not free at 9:30 PM (owner: %s): the card, with nothing on the phone', async (owner) => {
+    eveningTiming.mockResolvedValue('quiet');
+    seed({ owner });
+    expect(await runTechOpenVisitNudge({ now: NOW })).toMatchObject({ sent: 1 });
+    expect(notifChains.some((c) => c.update.mock.calls.some(([row]) => row.dismissed_at === null))).toBe(true);
+    expect(triggerNotification).not.toHaveBeenCalled();
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
 
-    // 3. When a device accepts the 7:00 PM free push banner, it delivers at $0 cost.
-    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: { sent: 1 } });
-    const sevenPmAccepted = await runTechOpenVisitNudge({ now: NOW });
-    expect(sevenPmAccepted).toMatchObject({ status: 'ok', sent: 1, skipped: 0 });
-    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  test('already reminded today: the truck is not even looked up', async () => {
+    seed();
+    const base = db.getMockImplementation();
+    db.mockImplementation((table) => (table === 'tech_notifications'
+      ? chain({ select: jest.fn().mockResolvedValue([{ dedupe_key: 'tech_open_visit_nudge:tech-a:2026-09-28' }]) }) : base(table)));
+    expect(await runTechOpenVisitNudge({ now: NOW })).toMatchObject({ sent: 0, skipped: 1 });
+    expect(eveningTiming).not.toHaveBeenCalled();
   });
 });

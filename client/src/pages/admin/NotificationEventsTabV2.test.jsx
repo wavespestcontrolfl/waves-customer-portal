@@ -64,7 +64,7 @@ it("searches the automation and the wording it sends", async () => {
   expect(screen.getByText("1 of 3 automations")).toBeInTheDocument();
   fireEvent.change(box, { target: { value: "loose" } });
   expect(headings()).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(headings()).toHaveLength(3);
 });
 
@@ -72,6 +72,6 @@ it("shows a failed load as an error with a retry, not as an empty list", async (
   fetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: "Example outage" }) });
   render(<NotificationEventsTabV2 />);
   expect(await screen.findByText(/Automations could not load: Example outage/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Visit reminder")).toBeInTheDocument();
 });

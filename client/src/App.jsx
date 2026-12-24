@@ -854,6 +854,7 @@ export default function App() {
           <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout pageBoundary={AdminPageBoundary} /></AdminFieldViewEntry></Suspense>}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
+            <Route path="truck" element={<AdminTabRedirect to="/admin/dispatch" tab="truck" /* a Schedule tab now; its ?tab=stops is ?view=stops there */ remapQuery={{ from: 'tab', to: 'view', preserveValues: ['stops'] }} />} />
             <Route path="alerts" element={<Suspense fallback={<RouteFallback label="Loading alerts..." />}><AdminAlertsPage /></Suspense>} />
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/new" element={<Suspense fallback={<RouteFallback label="Loading customer form..." />}><AdminCustomersPage /></Suspense>} />
@@ -924,19 +925,7 @@ export default function App() {
             <Route path="turf-height" element={<Navigate to="/admin/schedule" replace />} />
             <Route path="equipment-calibration" element={<AdminTabRedirect to="/admin/equipment" tab="calibrations" />} />
             <Route path="equipment" element={<Suspense fallback={<RouteFallback label="Loading equipment..." />}><AdminEquipmentPage /></Suspense>} />
-            <Route
-              path="kb"
-              element={(
-                <AdminTabRedirect
-                  to="/admin/knowledge"
-                  remapQuery={{
-                    from: "tab",
-                    to: "kbTab",
-                    preserveValues: ["browse", "create", "field", "audit", "tokens", "company-facts"],
-                  }}
-                />
-              )}
-            />
+            <Route path="kb" element={<AdminTabRedirect to="/admin/knowledge" remapQuery={{ from: 'tab', to: 'kbTab', preserveValues: ['browse', 'create', 'field', 'audit', 'tokens', 'company-facts'] }} />} />
             <Route path="invoices" element={<Suspense fallback={<RouteFallback label="Loading invoices..." />}><AdminInvoicesPage /></Suspense>} />
             <Route path="invoices/:id" element={<AdminDetailRedirect to="/admin/invoices" queryKey="invoice" />} />
             <Route path="billing-recovery" element={<Suspense fallback={<RouteFallback label="Loading billing recovery..." />}><BillingRecoveryPage /></Suspense>} />

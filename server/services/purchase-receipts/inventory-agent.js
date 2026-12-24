@@ -35,7 +35,7 @@ const { findEpaRegistrationByName } = require('../epa-product-label');
 const { parsePackSize, parsePackCount, countUnitsCompatible } = require('../product-costing');
 const { baseQuantityUnit, convertInventoryQuantity, isValidRateUnit, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
 const inventoryOperations = require('../inventory-operations');
-const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { REQUEST_HELD } = require('./siteone-request-close');
 const {
   classifyItem, logQueuedLine, findPossibleDuplicateMovement, lockShipment, shipmentHandedOff, SOURCES,
@@ -1676,8 +1676,8 @@ async function commitStockMovement(trx, { line, lineId, vendor, email, decision,
 
   // Read-only, as in the deterministic lane: a live restock request may
   // cover this delivery, and receiving it would count the stock twice.
-  const liveRequest = await trx('product_restock_requests')
-    .where({ product_id: productId }).whereIn('status', LIVE_RESTOCK_STATUSES).first('id');
+  const liveRequest = await exceptDrafts(trx('product_restock_requests')
+    .where({ product_id: productId }).whereIn('status', LIVE_RESTOCK_STATUSES)).first('id');
   const { openRestockRequestNote } = require('./sweep');
   await ringBell(notifyAdmin, {
     lineId, emailId: email.id, status: 'logged', ...loggedBellParts(Boolean(liveRequest), 'agent'),

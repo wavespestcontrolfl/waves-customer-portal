@@ -617,6 +617,11 @@ describe('the sheet names its spot products after a refused place', () => {
     await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', productIds: A } });
     expect(buildLawnTreatmentGuide.mock.calls[0][0]).toEqual({ serviceId: VISIT, assessmentId: 'x' });
   });
+
+  test('weeds: only the known keys reach the guide', async () => {
+    await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', weeds: 'sedge,<b>,dollarweed' } });
+    expect(buildLawnTreatmentGuide.mock.calls[0][0].namedWeeds).toEqual(['dollarweed', 'sedge']);
+  });
 });
 
 // POST lawn-fast/prepare-recommendations (GATE_LAWN_REC_PREPARE, report speed plan step 4): the sheet names its products

@@ -76,7 +76,7 @@ describe('weekly timecard sign-off card', () => {
     mountWith(week({}));
     expect(await screen.findByText('Sign Last Week\'s Timecard')).toBeInTheDocument();
     const input = screen.getByPlaceholderText('e.g. Fixture Technician');
-    const button = screen.getByRole('button', { name: 'Sign Timecard' });
+    const button = screen.getByRole('button', { name: 'Sign' });
     expect(input).toHaveValue('');
     expect(button).toBeDisabled();
     fireEvent.change(input, { target: { value: 'x' } });

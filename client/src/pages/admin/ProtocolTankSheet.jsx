@@ -1,3 +1,4 @@
+import { ProductPhotoById } from "../../components/ProductPhoto";
 import React from "react";
 import { createPortal } from "react-dom";
 import { productLabelLink } from "../../lib/product-label";
@@ -358,7 +359,7 @@ export default function ProtocolTankSheet({ plan, safetyRules = [] }) {
         return (
           <section key={`${product.id}-${index}`} className="protocol-tank-product">
             <div className="field-section-heading protocol-tank-product-heading doc-keep-with-next flex flex-wrap justify-between gap-2">
-              <h3>{product.name}</h3>
+              <div className="flex min-w-0 items-center gap-3"><ProductPhotoById productId={product.id} size={44} /><h3>{product.name}</h3></div>
               <span className="protocol-tank-meta font-mono">{heading}</span>
             </div>
             {neverLines.length

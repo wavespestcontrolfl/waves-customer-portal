@@ -40,17 +40,21 @@ describe('wiki & Estimate Assistant retired-facts guard (2026-12-03 MD audit)', 
     expect(text).not.toMatch(/## Tree & Shrub Care[\s\S]*?\b4x\s+or\s+6x\b/i);
     expect(text).not.toMatch(/\$35\/palm|\$75\s+visit\s+minimum/i);
     expect(text).toMatch(/## Tree & Shrub Care[\s\S]*?assessment/i);
-    // Rodent setup stays with Adam (owner 2026-11-22)
+    // Second tech does first rodent visits and sealing too (owner 2026-12-22)
     expect(text).not.toMatch(/## Rodent Bait Stations[\s\S]*?\*\*Who:\*\*\s*Any licensed tech/i);
     expect(text).toMatch(/## Rodent Bait Stations[\s\S]*?first rodent visit/i);
   });
 
-  test('technician-profiles.md and routing-rules.md include Nov 28/29 Mon–Sun overfill and route-ZIP pest rules', () => {
+  test('technician-profiles.md, routing-rules.md and service-dispatch-rules.md give the second tech every service (owner 2026-12-04, 2026-12-22)', () => {
     const profiles = readRepoFile('wiki/techs/technician-profiles.md');
     const routing = readRepoFile('wiki/protocols/routing-rules.md');
     expect(profiles).toMatch(/Mon[–-]Sun/i);
-    expect(profiles).toMatch(/pest lanes in his route ZIPs/i);
+    expect(profiles).toMatch(/Every service, in every served ZIP/i);
     expect(routing).toMatch(/Mon[–-]Sun/i);
-    expect(routing).toMatch(/pest lanes in his route ZIPs/i);
+    expect(routing).toMatch(/he takes all visits, for every service/i);
+    const dispatch = readRepoFile('wiki/services/service-dispatch-rules.md');
+    for (const text of [profiles, routing, dispatch]) {
+      expect(text).not.toMatch(/second tech's line|(?:lawn|tree & shrub) stays with Adam|Adam only|split is (?:\*\*)?by service line/i);
+    }
   });
 });

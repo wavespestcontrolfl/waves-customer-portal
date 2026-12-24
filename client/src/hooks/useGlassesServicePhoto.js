@@ -63,7 +63,7 @@ function useGlassesLink(onShortPress) {
 }
 
 /**
- * `blocked` = the window cannot take a photo now (same conditions as Add Photos).
+ * `blocked` = the window cannot take a photo now (same conditions as Add).
  * `onPhoto(file)` returns false when the window refused the photo.
  */
 export default function useGlassesServicePhoto({ serviceId, blocked, onStart, onPhoto, onError }) {

@@ -4,8 +4,29 @@
 import { useEffect, useState } from 'react';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import { serviceLabelOf } from '../../pages/tech/sameDrivewayFlow';
+import { cn } from '../ui';
+import FinishedVisitSheet from './FinishedVisitSheet';
 
-function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
+// `name`: the customer the finished stop was for, on the Schedule; Today names the service.
+function holdLabel({ hold, name, sec, failed, committing }) {
+  const what = name || hold.serviceName;
+  if (failed) return `${what} not sent — tap to fix`;
+  if (committing) return `Sending ${what}…`;
+  return name ? `${name} finished. Sending in ${sec}s` : `Sending ${what} in ${sec}s`;
+}
+
+// A visit that went out and still needs something: its row stays until it is opened and done.
+function NeedsRow({ hold, name, onOpen }) {
+  const who = name || hold.serviceRow?.customerName || hold.serviceName;
+  return (
+    <div className="tf-open-row tf-hold-pill" role="status">
+      <button type="button" className="tf-hold-pill-main" onClick={() => onOpen(hold.serviceId)}><strong>{`${who}: ${hold.needs}`}</strong></button>
+      <button type="button" className="tf-hold-pill-undo" onClick={() => onOpen(hold.serviceId)} aria-label={`Open ${who}`}>Open</button>
+    </div>
+  );
+}
+
+function HoldPill({ hold, name = '', onOpenService, onCancelHold, cancelling = false }) {
   const [sec, setSec] = useState(() => computeSecondsLeft(hold.sendAfter));
   useEffect(() => {
     setSec(computeSecondsLeft(hold.sendAfter));
@@ -15,13 +36,9 @@ function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
   }, [hold.sendAfter, hold.status]);
   const failed = hold.status === 'failed';
   const committing = hold.status === 'committing' || (!failed && sec === 0);
-  const label = failed
-    ? `${hold.serviceName} not sent — tap to fix`
-    : committing
-      ? `Sending ${hold.serviceName}…`
-      : `Sending ${hold.serviceName} in ${sec}s`;
+  const label = holdLabel({ hold, name, sec, failed, committing });
   return (
-    <div className={failed ? 'tf-open-row tf-hold-pill tf-error' : 'tf-open-row tf-hold-pill'} role="status">
+    <div className={cn('tf-open-row tf-hold-pill', failed && 'tf-error', name && !failed && 'tf-hold-pill--finished')} role="status">
       <button type="button" className="tf-hold-pill-main" onClick={() => onOpenService?.(hold.serviceRow)} disabled={cancelling}>
         <strong>{label}</strong>
         {failed && hold.error ? <span className="tf-muted"> · {hold.error}</span> : null}
@@ -32,7 +49,7 @@ function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
           className="tf-hold-pill-undo"
           disabled={cancelling}
           onClick={() => onCancelHold(hold)}
-          aria-label={`Undo ${hold.serviceName}`}
+          aria-label={`Undo ${name || hold.serviceName}`}
         >
           {cancelling ? 'Undoing…' : 'Undo'}
         </button>
@@ -41,19 +58,23 @@ function HoldPill({ hold, onOpenService, onCancelHold, cancelling = false }) {
   );
 }
 
-export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null, cancellingId = null }) {
+export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null, cancellingId = null, nameOf = null, canCancel = null, request = null, onDone = null }) {
+  const [openId, setOpenId] = useState(null);
   if (!Array.isArray(holds) || !holds.length) return null;
+  const opened = holds.find((h) => h.serviceId === openId && h.status === 'sent');
   return (
     <section className="tf-open" aria-label="Held closeouts">
-      {holds.map((h) => (
+      {holds.map((h) => (h.status === 'sent' ? <NeedsRow key={h.serviceId} hold={h} name={nameOf?.(h)} onOpen={setOpenId} /> : (
         <HoldPill
           key={h.serviceId}
           hold={h}
           onOpenService={onOpenService}
-          onCancelHold={onCancelHold}
+          name={nameOf?.(h)}
+          onCancelHold={!canCancel || canCancel(h) ? onCancelHold : null}
           cancelling={cancellingId === h.serviceId}
         />
-      ))}
+      )))}
+      {opened && <FinishedVisitSheet hold={opened} request={request} onClose={() => setOpenId(null)} onDone={() => { setOpenId(null); onDone?.(opened.serviceId); }} />}
     </section>
   );
 }

@@ -199,4 +199,5 @@ async function cardNumberStillPending(conn, rawPayload) {
   return payload.unlinked !== true && await crmLink.numberStateOn(conn, await cardCustomerId(conn, { payload }), payload.caller_phone) !== 'confirmed';
 }
 
-module.exports = { NEW_NUMBER_BOOKING_FLAG, ALREADY_BOOKED, strongLinkMayBook, visitOfCall, notBooked, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, numberCardAsks };
+module.exports = {
+  confirmedStart, NEW_NUMBER_BOOKING_FLAG, ALREADY_BOOKED, strongLinkMayBook, visitOfCall, notBooked, newNumberBooking, hold, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, numberCardAsks };

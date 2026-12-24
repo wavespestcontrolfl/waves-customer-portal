@@ -1,0 +1,192 @@
+// client/src/lib/mosquito-short-form.js
+//
+// What the mosquito short form works out for the technician: the barrier tank from
+// the size of the yard, what it reads from the note (places sprayed, where water
+// was, what the tech recommends), and the record it sends. The note is read on the
+// phone with plain phrases, never a paid AI call, by the rules of the other short
+// forms (termite-short-form.js): a denied, doubtful or planned mention stays blank.
+import shortForm from '../../../shared/mosquito-short-form.json';
+import { submittedAmount } from './measure-units';
+import { hasAmount } from './fast-complete-products';
+import { clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+
+export const MOSQUITO_SHORT_FORM = 'mosquito';
+export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
+/** The monthly and seasonal plans (no typed form) and the one-time spray (typed mosquito_event). */
+export const isMosquitoShortFormProfile = (profile) => shortForm.serviceKeys.includes(String(profile?.serviceKey || ''))
+  && [undefined, null, '', MOSQUITO_EVENT_TYPE].includes(profile.findingsType);
+
+export const WATER_CHOICES = [
+  { value: 'none', label: 'None found' },
+  { value: 'dumped', label: 'Found it, dumped it' },
+  { value: 'left', label: 'Found it, couldn’t dump it' },
+];
+
+// ── the products ────────────────────────────────────────────────────────────
+const round1 = (value) => Math.round(value * 10) / 10;
+const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+/**
+ * The mosquito protocol's products the catalog holds: `tank` goes in the barrier
+ * tank (`ozPerGal`) and starts on; the dunk starts off.
+ */
+export const protocolRows = (products) => shortForm.products.flatMap(({ name, where, flOzPerGallon }) => {
+  const product = products.find((item) => sameName(item.name, name));
+  return product ? [{ product, productId: product.id, name: product.name, where, kind: flOzPerGallon ? 'tank' : 'dunk', ozPerGal: flOzPerGallon || null, active: !!flOzPerGallon }] : [];
+});
+
+/** The barrier tank for a yard of this size, in gallons, or null when the size is not known. */
+export const tankGallons = (yardSqft) => (Number(yardSqft) > 0 ? Math.max(0.1, round1(Number(yardSqft) / shortForm.sqftPerGallon)) : null);
+
+/** What the record gets for one row, or null while its amount is missing. */
+export function rowAmount(row, { gallons, dunks }) {
+  if (row.kind === 'tank') return Number(gallons) > 0 ? { totalAmount: Math.max(0.1, round1(Number(gallons) * row.ozPerGal)), amountUnit: 'fl_oz' } : null;
+  if (row.kind === 'dunk') return Number(dunks) > 0 ? { totalAmount: Number(dunks), amountUnit: 'each' } : null;
+  return hasAmount(row) ? submittedAmount(row.totalAmount, row.amountUnit) : null;
+}
+
+const LARVICIDE = /\bdunks?\b|\bbits\b|\bbriquets?\b|\blarvicid\w*\b|\baltosid\b|\bbti\b/i;
+const STATION = /\bin2care\b|\bstations?\b/i;
+// How a product went down: a barrier spray, in the water, or in a station.
+function workOf(row) {
+  if (row.kind === 'dunk' || LARVICIDE.test(row.name)) return 'water';
+  return STATION.test(row.name) ? 'station' : 'barrier';
+}
+/** A dunk, briquet or station is counted; the catalog often has no unit for one. */
+export const isCounted = (product) => LARVICIDE.test(product.name) || STATION.test(product.name);
+const METHOD = { barrier: 'foliar_spray', water: 'spot_treatment', station: 'station_check' };
+
+// ── the note ────────────────────────────────────────────────────────────────
+// [the one-time form's zone, the plan's area, phrase]: null where one has no such place.
+const PLACES = [
+  ['Front yard', 'Yard vegetation', /\bfront\s?(?:yard|lawn)\b/i],
+  ['Backyard', 'Yard vegetation', /\b(?:back|rear)\s?(?:yard|lawn)\b/i],
+  ['Side yards', 'Yard vegetation', /\bside\s?yards?\b|\bsides?\s+of\s+the\s+(?:house|home|yard)\b/i],
+  ['Shrubs & ornamentals', 'Shrubs / landscape beds', /\bshrubs?\b|\bshrubbery\b|\bhedges?\b|\bbushes\b|\bbush\b|\bornamentals?\b|\blandscap(?:e|ing)\b|\b(?:plant|flower)?\s?beds?\b/i],
+  ['Fence lines', 'Fence line / yard edge', /\bfence\s?-?(?:lines?)?\b|\bfences\b/i],
+  ['Shaded vegetation', 'Yard vegetation', /\bshad(?:ed|y)\b|\bshade\b|\bfoliage\b|\bvegetation\b|\btree\s?lines?\b/i],
+  ['Under decks', 'Under deck / patio', /\b(?:under|beneath)\s+(?:the\s+)?(?:\w+\s+)?decks?\b/i],
+  ['Pool cage perimeter', 'Lanai / pool cage', /\bpool\s+cage\b/i],
+  ['Lanai exterior', 'Lanai / pool cage', /\blanai\b/i],
+  ['Patio / outdoor furniture areas', 'Under deck / patio', /\bpatio\b/i],
+  ['Entryways', null, /\bentry\s?ways?\b|\bfront\s+(?:door|entry)\b/i],
+  ['A/C pad', null, /\ba\/?c\s+(?:pad|unit)\b/i],
+  ['Drainage areas', 'Gutters / drains', /\bdrainage\s+areas?\b|\bswales?\b/i],
+  [null, 'Property perimeter', /\bperimeter\b/i],
+];
+const PLACE_PHRASES = PLACES.map(([zone, area, phrase]) => [`${zone || ''}|${area || ''}`, phrase]);
+const SPRAYED = /\b(?:sprayed|treated|misted|fogged|applied|hit)\b/i;
+
+const WATER_SOURCES = [
+  ['Plant saucers', /\bsaucers?\b/i],
+  ['Buckets', /\bbuckets?\b/i],
+  ['Toys', /\btoys?\b/i],
+  ['Tarps', /\btarps?\b/i],
+  ['Bird baths', /\bbird\s?baths?\b/i],
+  ['Pet bowls', /\b(?:pet|dog|cat|water)\s+bowls?\b/i],
+  ['Clogged gutters', /\bgutters?\b/i],
+  ['French drains', /\bfrench\s+drains?\b/i],
+  ['Pooling water', /\bpooling\b|\bpuddles?\b/i],
+  ['Wheelbarrow', /\bwheel\s?barrows?\b/i],
+  ['Boat / kayak', /\bboats?\b|\bkayaks?\b|\bcanoes?\b/i],
+  ['Trash can lids', /\b(?:trash|garbage)\s?(?:cans?|bins?|lids?)\b/i],
+  ['Bromeliads', /\bbromeliads?\b/i],
+  ['Tree holes', /\btree\s+holes?\b/i],
+  ['Low spots in lawn', /\blow\s+(?:spots?|areas?)\b/i],
+  ['Drainage boxes', /\b(?:drainage|drain|catch)\s+(?:box(?:es)?|basins?)\b/i],
+];
+// A bucket counts as a source only where the note is about water: from the words that
+// say so, to the end of that statement.
+const ABOUT_WATER = /\b(?:dumped|tipped|emptied|drained|flipped|poured|water|larva[el]?|wigglers?|dunks?)\b/i;
+// A part that opens with work done, or with a denial or a plan, starts a new statement.
+const NEW_STATEMENT = /^\s*(?:(?:also|i|we)\s+)*(?:dumped|tipped|emptied|drained|flipped|poured|found|saw|sprayed|treated|misted|fogged|applied|checked|inspected|looked|moved|cleaned|put|told|talked|spoke|no|not|didn['’]?t|couldn['’]?t|can['’]?t|will|should|need|recommend|suggest)\b/i;
+function statementsOf(sentence) {
+  const parts = clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i));
+  return parts.reduce((list, part) => (list.length && !NEW_STATEMENT.test(part) ? [...list.slice(0, -1), [...list.at(-1), part]] : [...list, [part]]), []);
+}
+// The whole statement is judged at once, so "no", "will" or "should" anywhere in it covers
+// every item it lists: the tech is not shown what was read, so a doubtful one stays out.
+function waterSources(note) {
+  const named = sentencesOf(note).flatMap(statementsOf).flatMap((parts) => {
+    const from = parts.findIndex((part) => ABOUT_WATER.test(part));
+    if (from < 0) return [];
+    const aboutWater = parts.slice(from).join(', ');
+    return namesStated([parts.join(', ')], WATER_SOURCES.filter(([, phrase]) => phrase.test(aboutWater)));
+  });
+  return WATER_SOURCES.map(([name]) => name).filter((name) => named.includes(name));
+}
+
+/** What the note plainly says. `zones` are the one-time form's places and `areas` the plan's. */
+export function readMosquitoNote(note) {
+  const places = namesStated(placeClauses(note, { did: SPRAYED, areas: PLACE_PHRASES }), PLACE_PHRASES).map((name) => name.split('|'));
+  const named = (index) => [...new Set(places.map((place) => place[index]).filter(Boolean))];
+  const { advice, refused } = reportLines(note, () => false);
+  return { zones: named(0), areas: named(1), sources: waterSources(note), advice, refused };
+}
+
+// ── the record ──────────────────────────────────────────────────────────────
+const TARGETS = ['Mosquitoes'];
+const SOURCE_AREA = 'Standing-water source';
+const PLAN_WATER = {
+  none: 'No standing-water source found',
+  dumped: 'Removable standing water found',
+  left: 'Breeding source could not be removed',
+};
+const PLAN_WORK = { barrier: 'Directed barrier treatment', water: 'Larvicide applied to labeled water source', station: 'Mosquito stations installed or serviced' };
+const PLAN_DUMPED = 'Standing water removed where practical';
+const PLAN_NOTHING = 'Inspection and source assessment only';
+const EVENT_WORK = { barrier: 'Barrier treatment', water: 'Larvicide applied' };
+const joined = (values) => values.join(', ');
+
+function productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places, sourceArea }) {
+  return rows.map((row) => {
+    const work = workOf(row);
+    return {
+      productId: row.productId,
+      applicationMethod: METHOD[work],
+      ...rowAmount(row, { gallons, dunks }),
+      ...(row.kind === 'tank' ? { rate: row.ozPerGal, rateUnit: 'fl_oz/gal' } : {}),
+      // Gallons worked out from the yard are a plan; only the ones the technician typed were measured.
+      ...(row.kind === 'tank' && gallonsTyped ? { sprayedGallons: Number(gallons) } : {}),
+      applicationArea: work === 'water' ? sourceArea : joined(places),
+      targets: TARGETS,
+      // The yard's size only while the tank is the one worked out from it.
+      ...(row.kind === 'tank' && yardSqft ? { areaValue: yardSqft, areaUnit: 'sqft' } : {}),
+    };
+  });
+}
+
+/**
+ * The /complete fields. The one-time spray is a typed mosquito_event; a plan visit
+ * records the mosquito lane's own findings, work and places, as the full form does.
+ * `yardSqft` is null once the tech typed the gallons. Nothing the tech did not say is added.
+ */
+export function mosquitoRecord({ typed, water, rows, gallons, gallonsTyped = false, dunks, yardSqft, heard }) {
+  const work = [...new Set(rows.map(workOf))];
+  const dumped = water === 'dumped';
+  const products = productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places: typed ? heard.zones : heard.areas, sourceArea: typed ? '' : SOURCE_AREA });
+  if (typed) {
+    const treated = [...work.map((key) => EVENT_WORK[key]).filter(Boolean), ...(dumped ? ['Source reduction'] : [])];
+    const values = {
+      standing_water: water === 'none' ? 'No' : 'Yes',
+      treatment_completed: joined(treated) || (rows.length ? '' : 'Inspection only'),
+      treatment_zones: joined(heard.zones),
+      breeding_sources: water === 'none' ? '' : joined(heard.sources),
+      source_reduction: dumped ? 'Emptied standing water' : '',
+    };
+    return {
+      products,
+      recommendations: heard.advice,
+      // The app copied the recommendations from the note, so the server screens them as customer copy.
+      structuredFindings: { type: MOSQUITO_EVENT_TYPE, values: Object.fromEntries(Object.entries(values).filter(([, value]) => value)), quoted: ['recommendations'] },
+    };
+  }
+  const actions = [...work.map((key) => PLAN_WORK[key]), ...(dumped ? [PLAN_DUMPED] : [])];
+  return {
+    products,
+    recommendations: heard.advice,
+    structuredObservations: [PLAN_WATER[water]],
+    protocolActionsCompleted: actions.length ? actions : [PLAN_NOTHING],
+    areasServiced: work.includes('barrier') ? heard.areas : [],
+  };
+}

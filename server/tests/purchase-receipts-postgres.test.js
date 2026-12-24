@@ -67,6 +67,30 @@ jest.setTimeout(30000);
   const stock = async () => Number((await mockConn('products_catalog').where({ id: taurus.id }).first()).inventory_on_hand);
   const savedLine = () => mockConn('purchase_receipt_lines').where({ order_number: '900-1000001-1000001' }).first();
 
+  test('a Home Depot store delivery counts once, and a second one on the order goes to a person', async () => {
+    const saved = { gate: process.env.GATE_PURCHASE_RECEIPT_RESTOCK, since: process.env.PURCHASE_RECEIPT_SINCE };
+    Object.assign(process.env, { GATE_PURCHASE_RECEIPT_RESTOCK: 'true', PURCHASE_RECEIPT_SINCE: '2026-09-26T05:49:45Z' });
+    try {
+      const store = (n, day) => ({
+        gmail_id: `hd-store-${n}-${randomUUID()}`, gmail_thread_id: `hd-store-${n}`, from_address: 'HomeDepotPro@order.homedepot.com', subject: 'We delivered your order.',
+        received_at: `2026-12-${day}T17:00:00Z`, authentication_results: 'mx.google.com; dkim=pass header.i=@order.homedepot.com; dmarc=pass header.from=order.homedepot.com',
+        body_html: '<p>Order # WH00000001</p><p>Delivered</p><img src="x"><p>Test Brand</p><p>Taurus SC 78 oz</p><p>SKU #1000000001</p><p>Qty: 2</p>',
+      });
+      const [first] = await mockConn('emails').insert(store(1, 18)).returning('*');
+      expect((await processReceiptEmail(first)).logged).toHaveLength(1);
+      expect((await processReceiptEmail(first)).alreadyProcessed).toHaveLength(1);
+      expect(await stock()).toBe(156);
+      const [second] = await mockConn('emails').insert(store(2, 20)).returning('*');
+      expect((await processReceiptEmail(second)).noItems).toHaveLength(1);
+      expect(await stock()).toBe(156);
+      expect(await mockConn('notifications').where({ recipient_type: 'admin', category: 'inventory' })).toHaveLength(1);
+    } finally {
+      for (const [key, value] of [['GATE_PURCHASE_RECEIPT_RESTOCK', saved.gate], ['PURCHASE_RECEIPT_SINCE', saved.since]]) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
+  });
+
   test('a clean delivery restocks through adjustStock and links the movement to the claim', async () => {
     const outcome = await processReceiptLine(line());
     expect(outcome).toMatchObject({ status: 'logged', receivedQty: 156, receivedUnit: 'fl_oz', hasOpenRestockRequest: false });

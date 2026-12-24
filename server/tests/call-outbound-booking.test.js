@@ -239,7 +239,8 @@ describe('replay repair — windowless reused rows register the placeholder (Cod
     const callProc = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
     // registerScheduleSideEffects forwards closeReminderWindows into
     // registerAppointment (the canonical pre-closed placeholder path)...
-    expect(callProc).toContain('{ sendConfirmation: false, closeReminderWindows }');
+    expect(callProc).toContain('serviceType, sendConfirmation, closeReminderWindows = false,');
+    expect(callProc).toContain('{ sendConfirmation: !!sendConfirmation, closeReminderWindows }');
     // ...and the same-key replay caller derives it from a FRESH slot
     // re-read (Codex r25 P2 — the reuse-trx snapshot can predate an office
     // edit that cleared the arrival time before this post-commit repair

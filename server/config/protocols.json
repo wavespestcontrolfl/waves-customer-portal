@@ -991,7 +991,8 @@
     ],
     "tiers": {
       "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each 3 or more months after the last.",
-      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each 3 or more months after the last."
+      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each 3 or more months after the last.",
+      "four_x": "4 visits a year, about every 90 days. Weed barrier and palm feeding at each visit when due; palms fed up to 4 times, each 3 or more months after the last."
     },
     "final_operating_sentence": "Every tree/shrub treatment must be legal by ordinance zone, safe for pollinators and plant stress, and documented before application with the host, target and live stage or a label-supported preventive reason. Nutrition is need-based, not calendar-only. A scout-only visit with no treatment is valid. Record product, rate, IRAC/FRAC group, plant group and a customer-facing note for any application.",
     "visits": [
@@ -1917,7 +1918,7 @@
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
-            "where": "Outside: perimeter band",
+            "where": "Outside: 6 ft band. Never over or around Trelona bait stations",
             "perGallon": {
               "amount": 0.625,
               "unit": "fl oz"
@@ -1949,7 +1950,7 @@
           {
             "product": "LESCO 90/10 Nonionic Surfactant",
             "generic": "Surf-AC 910",
-            "where": "Same tank as the outside mix",
+            "where": "In the Crosscheck tank",
             "perGallon": {
               "amount": 0.0625,
               "unit": "fl oz"
@@ -2508,7 +2509,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
+        "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: install the number quoted, corners first, extras at the label spacing where there are signs of rats (owner 2026-12-23). Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
         "mixRates": [
           { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations within 100 ft of structures only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — within 100 ft of structures; never Contrac at homes", "epa": "12455-132" },
           { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations within 100 ft of structures", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — within 100 ft of structures; never at homes", "epa": "12455-79" }
@@ -2996,7 +2997,7 @@
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "In2Care Mosquito Station"
+              "In2Care In2Mix Refill Sachets"
             ],
             "completionApplicationMethod": "station_check"
           }
@@ -3009,9 +3010,9 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The In2Care station add-on. Stations are off the barrier card's defaults, not out of service.",
+        "notes": "The In2Care station add-on. Stations are off the barrier card's defaults, not out of service. Each serviced station uses one In2Mix sachet; log a new station as its own product.",
         "completionDefaultProducts": [
-          "In2Care Mosquito Station"
+          "In2Care In2Mix Refill Sachets"
         ]
       }
     ]
@@ -4426,7 +4427,7 @@
         },
         "notes": "COGS scales with station count (Inventory tracks per-station cost). Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait.",
         "mixRates": [
-          { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Install max 20 ft apart around accessible perimeter; inspect on 15-month label cadence (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
+          { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Install 15 ft apart around accessible perimeter, the spacing we quote (label maximum 20 ft, only to clear an obstruction); inspect on 15-month label cadence (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
           { "product": "Trelona Compressed Termite Bait Cartridges", "where": "Inside installed Trelona stations", "dose": "2 cartridges per station; replace consumed or degraded cartridges at inspection", "epa": "499-557" }
         ]
       },

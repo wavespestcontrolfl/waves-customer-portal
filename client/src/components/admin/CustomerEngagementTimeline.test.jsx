@@ -101,11 +101,11 @@ describe("CustomerEngagementTimeline", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<CustomerEngagementTimeline customerId="c1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Load older" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
     await screen.findByText("Older text");
     expect(String(fetchMock.mock.calls[1][0])).toContain("before=2026-09-20T15%3A00%3A00.000Z");
     expect(screen.getAllByText("Text sent")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Load older" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
     // the first-page summary survives paging
     expect(screen.getByTestId("engagement-summary")).toHaveTextContent("No engagement recorded yet");
   });
@@ -142,7 +142,7 @@ describe("CustomerEngagementTimeline", () => {
       .mockResolvedValueOnce(respond({ events: [ev("z", "sent", "Older text")], hasMore: false, nextCursor: null }));
     vi.stubGlobal("fetch", fetchMock);
     render(<CustomerEngagementTimeline customerId="c1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Load older" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
     expect(await screen.findByText("Could not load older events.")).toBeInTheDocument();
     // loaded events and the summary stay visible; the first-load error box is not used
     expect(screen.getByText("Text sent")).toBeInTheDocument();

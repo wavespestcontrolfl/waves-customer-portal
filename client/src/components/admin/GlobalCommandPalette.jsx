@@ -30,7 +30,7 @@ import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
 import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
-import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
+import useBoxInUse from "../../hooks/useBoxInUse";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
 const VoiceWaitingLazy = lazyPanel(() => import("./VoiceWaiting"));
@@ -109,8 +109,6 @@ function dismissedThreadKey() {
 // question runs, and remounts when the conversation is replaced: micEpoch), so the words can
 // always go in.
 const PROMPT_TAKES_WORDS = () => true;
-// An iPhone sends the click a moment after the finger lifts.
-const PRESS_SETTLE_MS = 250;
 const D = {
   bg: "#F1F5F9",
   card: "#FFFFFF",
@@ -348,20 +346,6 @@ function renderMarkdown(text, onNavigate) {
   return elements;
 }
 
-// The stuck-answer mark for a reply: the gap id the server saved, and the owner's own
-// typed question for this exchange (null when it came from a tap, carried photos or held pasted text), with the page route
-// and record ids of the moment he pressed Ask: a thread keeps an answer on screen after he opens another record, so a send
-// never takes the page it is on now. Null when the reply is not marked.
-function stuckAnswerFrom(data, { ask, held, taskId, exchange }) {
-  if (data.answerClaude?.stuck !== true) return null;
-  const source = ask || held;
-  return {
-    gapId: Number.isInteger(data.answerClaude.gapId) ? data.answerClaude.gapId : null,
-    question: source?.question ?? null, pasted: source?.pasted === true, route: source?.route ?? null, ids: source?.ids ?? {},
-    forResponse: data.response, taskId, exchange,
-  };
-}
-
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
 // `askDraft`: the unsent question carried across pages (useAskText). Photos stay with their page.
 function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
@@ -370,10 +354,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const [navigationOpen, setNavigationOpen] = useState(false);
   useEffect(() => { if (!canFindPages) setNavigationOpen(false); }, [canFindPages]);
   // The operator is using the box (focus inside it): its buttons show.
-  const [open, setOpen] = useState(false);
-  const pressedOutsideRef = useRef(false);
-  const foldTimerRef = useRef(null);
-  const stayOpen = () => { clearTimeout(foldTimerRef.current); pressedOutsideRef.current = false; setOpen(true); };
+  const barRef = useRef(null);
+  const { open, setOpen, stayOpen, onBlur: onBarBlur } = useBoxInUse(barRef);
   // The answer or History is unfolded under the box. Folding it keeps the conversation.
   const [panelOpen, setPanelOpen] = useState(false);
   const [question, setQuestion] = useState(null);
@@ -404,14 +386,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // the way, so Ask waits for them instead of sending what was typed so far.
   const dictationPending = useDictationPending();
   const dictationPendingRef = useRef(false);
-  // Set from a reply's `answerClaude` ({ gapId, question, pasted, route, ids, forResponse,
-  // exchange }). `question` is the owner's own typed composer text for that exchange, captured when he pressed Ask; null
-  // for a choice, quick action or recent (text a model or the app wrote), for an ask with photos, and for pasted text
-  // (it may be a customer's words). The answer's text never goes in. Cleared whenever another conversation is shown.
-  const [answerClaude, setAnswerClaude] = useState(null);
-  const answerSeqRef = useRef(0);
-  const answerClaudeRef = useRef(null);
-  answerClaudeRef.current = answerClaude;
   dictationPendingRef.current = dictationPending;
   // Operator-facing lines for what this exchange ran.
   const [toolActivity, setToolActivity] = useState([]);
@@ -471,7 +445,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const { attachments, attachmentsLoading, attachmentsLoadingRef, attachmentNotice, addAttachments, removeAttachment, resetAttachments } = useAskAttachments();
   useAskDraftHold(prompt, attachments.length, attachmentsLoading);
   const inputRef = useRef(null);
-  const barRef = useRef(null);
   const location = useLocation();
   useAutoGrowTextarea(inputRef, prompt, composerMaxHeight);
 
@@ -505,44 +478,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [canFindPages]);
-
-  // The box goes quiet when the operator presses outside it, once that press is
-  // over: its lower rows fold then, and folding on the way down slid the page up
-  // under the pointer, so the press missed its button. A scroll leaves it open.
-  // Not on blur: an iPhone blurs the box on the way to its own buttons. The
-  // dictation strip can sit outside the bar (DictationButton portals it) and
-  // still belongs to it.
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPress = (e) => {
-      clearTimeout(foldTimerRef.current);
-      pressedOutsideRef.current = !barRef.current?.contains(e.target) && !e.target.closest?.('[data-focused-box-mic="true"]');
-    };
-    const onRelease = () => {
-      if (pressedOutsideRef.current) foldTimerRef.current = setTimeout(() => setOpen(false), PRESS_SETTLE_MS);
-    };
-    const onScroll = () => { pressedOutsideRef.current = false; };
-    const listeners = [["pointerdown", onPress], ["pointerup", onRelease], ["pointercancel", onScroll]];
-    listeners.forEach(([name, run]) => document.addEventListener(name, run, true));
-    return () => {
-      clearTimeout(foldTimerRef.current);
-      pressedOutsideRef.current = false;
-      listeners.forEach(([name, run]) => document.removeEventListener(name, run, true));
-    };
-  }, [open]);
-
-  // The free "Send to Claude" beside Ask: no model call, nothing on the Ask path.
-  // Admin-only endpoint: skip probing /admin/claude-ideas/status for technicians.
-  const claudeIdea = useSendToClaudeIdea({
-    open, disabled: isTechnician, prompt, attachments, attachmentsLoading, dictationPending, pastedRef, dictationUsedRef, pageData: ibPageData, route: location.pathname,
-    onSent: () => {
-      dictationUsedRef.current = false;
-      pastedRef.current = false;
-      setPrompt("");
-      resetAttachments();
-    },
-    onRestore: setPrompt,
-  });
 
   // With threads enabled, a context change no longer wipes the conversation
   // (operating-terminal scope, owner-ratified 2026-08-31): the thread
@@ -578,7 +513,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       resumeAttemptedRef.current = false;
       setConversationHistory([]);
       setResponse(null);
-      setAnswerClaude(null);
       setPendingActions([]);
       setToolActivity([]);
       knowledgeGaps.reset();
@@ -620,9 +554,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     // A thread from History is not the open task: its card (and Confirm
     // controls) must not stay attached above another conversation.
     setActiveTask(null);
-    // The stuck-answer line or button belongs to the exchange that made it, never to a conversation opened here: two
-    // answers can have the same text (the too-many-steps fallback is fixed), and the earlier question would go.
-    setAnswerClaude(null);
     try { localStorage.removeItem(dismissedThreadKey()); } catch { /* storage unavailable */ }
     setQuestion(lastTurnText(hist, "user"));
     setResponse(lastTurnText(hist, "assistant"));
@@ -787,13 +718,10 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // saved task. A reply the server flagged threadRolledOver started a new
   // conversation (its idle rule), with or without a new thread id, so the old
   // conversation's state goes first.
-  const applyServerReply = useCallback((data, { fallbackTaskId = null, ask = null, reload = false } = {}) => {
+  const applyServerReply = useCallback((data, { fallbackTaskId = null } = {}) => {
     if (data.threadRolledOver) startNewConversation();
     const taskId = data.taskId || fallbackTaskId;
     setResponse(data.response);
-    // A reloaded task (Refresh status) keeps the question and the send note of the exchange it already shows.
-    const held = reload && taskId && answerClaudeRef.current?.taskId === taskId ? answerClaudeRef.current : null;
-    setAnswerClaude(stuckAnswerFrom(data, { ask, held, taskId, exchange: held ? held.exchange : ++answerSeqRef.current }));
     // Each card's time left counts from here, however often the box folds and shows it again.
     const cards = (data.pendingActions || []).map(action => ({ ...action, taskId, receivedAt: Date.now() }));
     setPendingActions(previous => [...previous, ...cards.filter(action => !previous.some(old => old.id === action.id))]);
@@ -814,19 +742,11 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       // an idle thread starts a new conversation (threadRolledOver on the reply),
       // so a retry goes out byte for byte as first sent.
       const request = queryPayloadFor(q, selectedTarget, !text);
-      // The owner's own typed (or dictated) words, page route and record ids for this exchange, read before the composer
-      // clears. Only the composer's text counts: a tapped choice, quick action or recent is not what he wrote for this
-      // answer, and photos can't go. Pasted text gets no answer button: it may be a customer's words, and those never
-      // reach a Claude tab that can act (owner 2026-11-05).
-      const ask = !text && !attachments.length && pastedRef.current !== true
-        ? { question: q, pasted: false, route: location.pathname, ids: pickIds(ibPageData) }
-        : null;
       threadEpochRef.current += 1; // invalidate any inflight thread resume
       const epoch = threadEpochRef.current;
       setShowThreads(false); // a query from the History view shows its answer
       setLoading(true);
       setResponse(null);
-      setAnswerClaude(null);
       setChoices(null);
       setToolActivity([]);
       knowledgeGaps.reset();
@@ -848,7 +768,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
         // "New chat" (or a context reset) while the query was inflight —
         // drop the stale response instead of restoring the cleared thread.
         if (threadEpochRef.current === epoch) {
-          applyServerReply(data, { ask });
+          applyServerReply(data);
           setChoices(Array.isArray(data.choices) ? data.choices.filter(choice => typeof choice === "string" && choice.trim()) : null);
           // The server states thread availability on every query, so a
           // RUNTIME gate change is reflected: off → detach and return to
@@ -917,7 +837,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       if (silent) setChoices(null);
       // A loaded task replaces what is on screen, so its cards replace too.
       setPendingActions([]);
-      applyServerReply(data, { fallbackTaskId: id, reload: true });
+      applyServerReply(data, { fallbackTaskId: id });
       // A request still waiting on its customer comes back without its question: keep the one shown only when it is this request's.
       setQuestion((shown) => lastTurnText(data.conversationHistory, "user") || (held.activeTask?.taskId === id ? shown : null));
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
@@ -985,12 +905,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // Never beside a confirmation card or a receipt, whichever request made it:
   // a legacy card retained across requests (pendingActions) or the open
   // task's cards and receipts. The server only knows this turn's cards.
-  // The stuck-answer line or button: only beside the answer it was made for, and only while the status allows it.
-  // Never beside a card or a receipt, for the same reason as the choices.
   const cardsShown = Boolean(pendingActions.length || activeTask?.pendingActions?.length || activeTask?.receipts?.length);
-  const shownAnswerClaude = claudeIdea.enabled && answerClaude && answerClaude.forResponse === response && !loading && !cardsShown ? answerClaude : null;
   const shownChoices = cardsShown ? null : choices;
-  const answerSend = useSendAnswerToClaude({ exchange: answerClaude?.exchange });
   const taskCard = <IntelligenceTaskCard task={activeTask}
     onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
     onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="light" />;
@@ -1046,7 +962,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setLoading(false);
     startNewConversation();
     setResponse(null);
-    setAnswerClaude(null);
     dictationUsedRef.current = false;
     pastedRef.current = false;
     setPrompt("");
@@ -1092,10 +1007,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setOpen(false);
     document.activeElement?.blur?.();
   };
-  // Keyboard users leave with Tab; a press outside is handled above.
-  const onBarBlur = (e) => {
-    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && !pressedOutsideRef.current) setOpen(false);
-  };
 
   const inUse = open || Boolean(prompt.trim()) || attachments.length > 0 || attachmentsLoading;
   const panelShown = panelOpen && (loading || showThreads || hasAnswer);
@@ -1135,12 +1046,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       </div>
       {attachmentsLoading && <div role="status" className="ask-bar__note">Attaching…</div>}
       {attachmentNotice && <div role="status" className="ask-bar__note">{attachmentNotice}</div>}
-      {claudeIdea.enabled && (Boolean(prompt.trim()) || claudeIdea.note) && (
-        <div className="ask-bar__note">
-          {prompt.trim() && <SendToClaudeButton claude={claudeIdea} hidden={loading} />}
-          <SendToClaudeNote claude={claudeIdea} showHelp={Boolean(prompt.trim())} />
-        </div>
-      )}
       <VoiceWaiting off={[!open, isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />
       {panelShown && (
         <AskBarPanel title={showThreads ? "Previous conversations" : question} loading={loading} onFold={fold}>
@@ -1154,7 +1059,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
-            {shownAnswerClaude && <SendAnswerToClaude answer={shownAnswerClaude} claude={answerSend} />}
           </>}
         </AskBarPanel>
       )}

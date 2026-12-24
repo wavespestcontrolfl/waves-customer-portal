@@ -8,9 +8,15 @@
 // Serializes /assess requests so an obsolete comparison never races a newer
 // photo set or Confirm.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { photoSetSignature } from "./lawnAssessmentDraft";
 
 export const AUTO_COMPARE_DELAY_MS = 8000;
+
+function photoSetSignature(photos = []) {
+  if (!Array.isArray(photos) || !photos.length) return "";
+  return photos
+    .map((p) => `${p?.name || ""}:${p?.zone || ""}:${p?.labelKey || ""}:${String(p?.data || "").length}`)
+    .join("|");
+}
 
 function isValidAssessResponse(response) {
   return Boolean(response && response.success !== false && response.assessment && response.assessment.id);

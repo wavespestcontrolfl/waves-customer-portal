@@ -26,6 +26,7 @@ function mapCustomerCoreFor360(c, { lastContactDate, lifetimeRevenue, etDateStri
     profileLabel: c.profile_label,
     isPrimaryProfile: !!c.is_primary_profile,
     email: c.email, phone: c.phone, secondaryPhone: c.secondary_phone,
+    secondaryPhoneSavedByStaff: require('../call-second-phone').secondPhoneSavedByStaff(c),
     secondaryContact: c.secondary_contact_name, companyName: c.company_name,
     contactRole: c.contact_role || null,
     serviceContactName: c.service_contact_name, serviceContactRole: c.service_contact_role,
@@ -220,4 +221,4 @@ function buildCustomer360Payload({ c, currentYear, sources, deps }) {
   };
 }
 
-module.exports = { buildCustomer360Payload, mapContractFor360 };
+module.exports = { buildCustomer360Payload, mapContractFor360, mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 };

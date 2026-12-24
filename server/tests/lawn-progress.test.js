@@ -756,7 +756,7 @@ describe('scoresFromAssessmentRow', () => {
 });
 
 describe('ships dark', () => {
-  it('only report-data (server-internal) and the replay script read the engine; nothing in a customer sentence does', () => {
+  it('only the replay script and the paired recheck read the engine; no customer report does', () => {
     const root = path.join(__dirname, '..');
     const hits = [];
     const walk = (dir) => {
@@ -775,7 +775,6 @@ describe('ships dark', () => {
       // P19b: the paired-photo recheck reads ONLY photoIsUsable (the engine's own
       // adequate / limited photo cut points), so "usable" cannot drift from it.
       'services/lawn-paired-recheck.js',
-      'services/service-report/report-data.js',
     ]);
   });
 

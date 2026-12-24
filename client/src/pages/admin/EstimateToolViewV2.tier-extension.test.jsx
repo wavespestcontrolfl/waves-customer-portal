@@ -112,7 +112,7 @@ describe("current services at the new tier in the Pricing summary", () => {
     expect(screen.getByText(/WaveGuard Gold discount: 15% off, saving/)).toBeVisible();
 
     fireEvent.click(lawn);
-    fireEvent.click(screen.getByRole("button", { name: "Save draft", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
     await waitFor(() => expect(committed()).toHaveLength(1));
     expect(committed()[0].tierExtensionKeys).toEqual(["pest_control"]);
     expect(committed()[0].tierExtensionKeptKeys).toEqual(["lawn_care"]);
@@ -126,7 +126,7 @@ describe("current services at the new tier in the Pricing summary", () => {
     await screen.findByDisplayValue("QA Member");
     fireEvent.click(screen.getByRole("button", { name: "Regenerate", exact: true }));
     const lawn = await screen.findByRole("checkbox", { name: /^Lawn Care:/ });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
     await screen.findByText(/Draft saved/);
     expect(screen.getByRole("button", { name: "Review and send", exact: true })).toBeEnabled();
     fireEvent.click(lawn);
@@ -141,7 +141,7 @@ describe("current services at the new tier in the Pricing summary", () => {
     };
     renderEditor();
     await screen.findByDisplayValue("QA Member");
-    fireEvent.click(screen.getByRole("button", { name: "Save draft", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
     await waitFor(() => expect(committed()).toHaveLength(1));
     expect(committed()[0].tierExtensionKeys).toEqual(["pest_control"]);
     expect(committed()[0].tierExtensionKeptKeys).toEqual(["lawn_care"]);
@@ -154,7 +154,7 @@ describe("current services at the new tier in the Pricing summary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Regenerate", exact: true }));
     await screen.findByText(/WaveGuard Gold discount: 15% off, saving/);
     expect(screen.queryByText(/Also give Gold to current services/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Save draft", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
     await waitFor(() => expect(committed()).toHaveLength(1));
     expect(committed()[0]).not.toHaveProperty("tierExtensionKeys");
     expect(committed()[0]).not.toHaveProperty("tierExtensionKeptKeys");

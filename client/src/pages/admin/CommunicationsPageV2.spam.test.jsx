@@ -77,10 +77,10 @@ it("does not offer Mark spam on an outbound-only thread", async () => {
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Following up on your quote"));
   expect(await screen.findByRole("button", { name: /Back/ })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /Mark spam/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Spam$/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /Back/ }));
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
-  expect(await screen.findByRole("button", { name: /Mark spam/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^Spam$/ })).toBeInTheDocument();
 });
 
 // Owner 2026-10-02: only an admin blocks a number. A technician still reads
@@ -101,6 +101,6 @@ it("does not offer Mark spam to a technician", async () => {
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
   expect(await screen.findByRole("button", { name: /Back/ })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /Mark spam/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Spam$/ })).not.toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([, o]) => o?.method === "POST" && String(o?.body || "").includes(spammer))).toBe(false);
 });

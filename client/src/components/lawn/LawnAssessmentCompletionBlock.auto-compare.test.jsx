@@ -39,8 +39,8 @@ afterEach(() => {
 
 const SERVICE = { id: "svc-auto-1", customerId: "cust-1" };
 
-describe("LawnAssessmentCompletionBlock automatic comparison and score drafts", () => {
-  it("runs background preSpray comparison on Compare now, renders light-matched comparison tag, preserves typed scores, and avoids duplicate /assess on Confirm", async () => {
+describe("LawnAssessmentCompletionBlock automatic comparison", () => {
+  it("runs background preSpray comparison on Compare now, renders light-matched comparison tag, and avoids duplicate /assess on Confirm", async () => {
     let resolveAssess;
     const assessCalls = [];
     const confirmCalls = [];
@@ -77,14 +77,12 @@ describe("LawnAssessmentCompletionBlock automatic comparison and score drafts", 
     });
     await screen.findByLabelText("Slot for photo 2");
 
-    // Tech edits Density score while comparison is queued, then clicks Compare now.
-    fireEvent.change(screen.getByLabelText("Density score"), { target: { value: "92" } });
     fireEvent.click(await screen.findByRole("button", { name: "Compare now" }));
     expect(assessCalls).toHaveLength(1);
     expect(assessCalls[0].preSpray).toBe(true);
 
     // Tech taps Confirm while background AI comparison is still in flight — reuses in-flight promise (no 2nd /assess).
-    fireEvent.click(screen.getByRole("button", { name: "Confirm assessment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm photos" }));
     resolveAssess({
       success: true,
       assessment: { id: "la-ai-1", turf_density: 81, weed_suppression: 78, color_health: 85, stress_damage: 80, observations: "Compared to 2026-11-12: Better — denser turf." },
@@ -111,30 +109,12 @@ describe("LawnAssessmentCompletionBlock automatic comparison and score drafts", 
       },
     });
 
-    await screen.findByText("Assessment confirmed");
+    await screen.findByText("Photos confirmed");
     expect(assessCalls).toHaveLength(1);
     expect(confirmCalls).toHaveLength(1);
     expect(confirmCalls[0].assessmentId).toBe("la-ai-1");
-    expect(confirmCalls[0].adjustedScores.turf_density).toBe(92);
+    expect(confirmCalls[0]).not.toHaveProperty("adjustedScores");
     expect(screen.getByTestId("lawn-prespray-comparison-tag").textContent).toBe("Compared vs Nov 12 · light-matched");
-  });
-
-  it("persists unconfirmed score tweaks in draft across unmount and remount, and clears on Retake", async () => {
-    const request = vi.fn(async () => ({
-      shotListEnabled: true,
-      lastVisit: { date: "2026-11-12", overall: 80, scores: { turf_density: 80, weed_suppression: 75, color_health: 82, stress_damage: 78 } },
-      assessment: null,
-    }));
-
-    const first = render(<LawnAssessmentCompletionBlock compact service={SERVICE} request={request} />);
-    await waitFor(() => expect(screen.getByLabelText("Density score").value).toBe("80"));
-    fireEvent.change(screen.getByLabelText("Density score"), { target: { value: "88" } });
-    expect(screen.getByLabelText("Density score").value).toBe("88");
-    first.unmount();
-
-    render(<LawnAssessmentCompletionBlock compact service={SERVICE} request={request} />);
-    await waitFor(() => expect(screen.getByLabelText("Density score").value).toBe("88"));
-    expect(screen.getByLabelText("Weed control score").value).toBe("75");
   });
 
   it("transitions to failed with Retry AI when /assess returns success: false and serializes superseded comparisons", async () => {

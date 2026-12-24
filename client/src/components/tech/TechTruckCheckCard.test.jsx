@@ -26,7 +26,7 @@ describe('TechTruckCheckCard', () => {
     expect(screen.getByText('Truck check due')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Synthetic truck' })).toBeInTheDocument();
     expect(screen.getByText('Never checked · 2 items on the list')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Check truck' })).toHaveAttribute('href', '/admin/today/truck-check?visit=stop-1');
+    expect(screen.getByRole('link', { name: 'Check' })).toHaveAttribute('href', '/admin/today/truck-check?visit=stop-1');
   });
 });
 

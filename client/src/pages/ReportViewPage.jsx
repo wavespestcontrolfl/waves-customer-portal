@@ -6,6 +6,7 @@ import { canSaveNative, isNativeApp, saveUrlNative } from '../native/nativeFile'
 import { AccountHomeLink, signedInSafe } from '../components/brand/BackToAccount';
 import MarkedPhotoCard from '../components/report/MarkedPhotoCard';
 import LiveServicePhotosCard, { BottomFieldPhotosCard } from '../components/report/LiveServicePhotosCard';
+import ProgressSliderCard from '../components/lawn/ProgressSliderCard';
 import ReportRelevanceSection from '../components/report/ReportRelevanceCards';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import { PrintContext as LawnPrintContext } from '../components/report/lawnV2/lawnPrintContext';
@@ -92,8 +93,9 @@ import {
   normalizeServiceCoverage,
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
-import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
+import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive } from '../components/report/pestV2/PestLeadLayout';
 import BoraCareReportCard, { isBoraCareApplication, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
+import ReserviceLead, { reserviceLeadView } from '../components/report/pestV2/ReserviceLead';
 
 export {
   formatDate,
@@ -804,8 +806,13 @@ export function serviceReportDateTimeLabel(data = {}) {
   return serviceDate || serviceTime;
 }
 
+// A sentence about our own form that older fallback reports stored (reworded 2026-12-24). It says nothing to a customer.
+export function withoutFormNote(text) {
+  return String(text || '').replace(/\s*No separate technician finding was supplied with the structured details used for this fallback\./, '').trim();
+}
+
 export function cleanVisitSummary(value) {
-  let text = String(value || '').replace(/\s+/g, ' ').trim();
+  let text = withoutFormNote(value).replace(/\s+/g, ' ').trim();
   if (!text) return '';
   text = text.replace(/^Thanks for having us out today\.\s*/i, 'Your routine service is complete. ');
   text = text.replace(/\band also knocked\b/i, 'and knocked');
@@ -832,14 +839,15 @@ function visitSummaryCopy(data = {}, { skipPromotedBody = false } = {}) {
   // repeating the paragraph (codex r69 #3420).
   const cleaned = skipPromotedBody ? '' : printedVisitSummary(data);
   if (cleaned) return cleaned;
-  // V2 reports carry full diagnostics below — the summary line should frame
+  if (visitDeclined(data)) return 'Service was not completed at this visit.';
+  // V2 reports carry the full findings below — the summary line should frame
   // the professional record, not shrug (owner 2026-07-21). Treatment wording
   // only when products were actually applied: an inspection-only visit must
   // not claim treatment above a snapshot saying otherwise (codex P2).
   if (data.reportV2) {
     return (data.applications || []).length
       ? 'Today’s inspection and treatment are complete. The diagnostics, findings, and treatment record below document the condition of your property and the work performed on this visit.'
-      : 'Today’s inspection is complete. The diagnostics and findings below document the condition of your property and what we observed on this visit.';
+      : 'Today’s inspection is complete. The findings below show what we saw at your property on this visit.';
   }
   // The dedup path (Today's Result already carries the promoted technician
   // body) can reach here for one-time specialty visits with no reportV2 —
@@ -1016,13 +1024,29 @@ export function visitWorkSummary(data = {}, fallback = '') {
   return parts.length ? parts.join(' · ') : fallback;
 }
 
+const visitDeclined = (data) => data?.visitOutcome === 'customer_declined';
+
+// The banner of a visit the customer declined (server words: visit-outcomes.js DECLINED_VISIT_COPY).
+// A re-service has its own copy for this outcome (reservice-report.js).
+function declinedVisitStatus(data) {
+  if (!visitDeclined(data) || data.reserviceReport) return null;
+  return {
+    heading: 'about your visit',
+    status: 'Not completed',
+    statusTone: 'neutral',
+    result: 'Service was not completed today.',
+    completedLine: 'No service was performed today.',
+    detail: 'Please contact us if you would like to reschedule.',
+  };
+}
+
 // Every status branch — high-priority findings, re-entry, the honest V2
 // statuses, the callback branch itself — flows through the billing-line
 // wrapper below, so an eligible member callback keeps its "$0 — included
 // with WaveGuard" line no matter which summary wins (codex r5 P1: the
 // earlier branches silently dropped it while the PDF printed it).
 export function smartStatusSummary(data = {}, mode = 'live', nowMs = Date.now()) {
-  const summary = statusSummaryCore(data, mode, nowMs);
+  const summary = declinedVisitStatus(data) || statusSummaryCore(data, mode, nowMs);
   const billingLine = data.reserviceReport && typeof data.reserviceReport === 'object'
     ? data.reserviceReport.billingLine : null;
   if (typeof billingLine === 'string' && billingLine && !String(summary.detail || '').includes(billingLine)) {
@@ -1314,12 +1338,12 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
     };
   }
 
-  // V2 reports (lawn/T&S) carry an honest snapshot status — the generic
+  // V2 reports (lawn/T&S) list what we are watching — the generic
   // "No high-priority issues were noted." line must not sit two cards above
-  // a needs-attention gauge saying the opposite (found in the David Thomas
-  // T&S dry-run). Use the snapshot's own peace-of-mind line instead.
+  // a finding saying the opposite. Use the snapshot's own peace-of-mind line
+  // instead.
   const v2Snapshot = data.reportV2?.snapshot;
-  if (v2Snapshot && ['needs_attention', 'watch', 'urgent'].includes(String(v2Snapshot.status || ''))) {
+  if (v2Snapshot?.watching?.length) {
     return {
       heading: 'your service is complete!',
       status: allReady ? 'Ready now' : 'Service complete',
@@ -1349,7 +1373,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
     // "Action needed") — same rule as the cockroach/termite/snapshot
     // branches above: it must not be overwritten by "took care of it!".
     const pestStatus = data.pestReportV2?.status;
-    if (pestStatus?.label && ['recommended', 'action'].includes(String(pestStatus.key || ''))) {
+    if (pestStatus?.label && String(pestStatus.key || '') === 'action') {
       return {
         heading: 'your service is complete!',
         status: allReady ? 'Ready now' : 'Service complete',
@@ -1633,47 +1657,7 @@ export function recognizedDiseaseTargetsText(app = {}) {
   return targets.join(', ').toLowerCase();
 }
 
-// Nutrient why-used, correlated to today's tech-confirmed photo diagnosis.
-// The generic program line was identical on every fertilizer card while the
-// SAME page's assessment documented the reason the product matters (owner
-// 2026-08-04). Claims stay within the record: the category status/label come
-// from the server-derived diagnosis the Turf Health section already renders,
-// and the product statement is a product property — no "chosen because"
-// causality, no observed-condition claim. Fail-closed: unrecognized product
-// or an un-flagged / absent category → the existing generic line.
-// Potassium FIRST: its matcher is the specific one, and a "Potassium
-// chelate" product must take the stress/potassium reason — the broad
-// `chelat` in the iron matcher would otherwise win (codex P2 #3197 r4).
-const NUTRIENT_DIAGNOSIS_LINKS = [
-  {
-    productRe: /\bpotassium\b|\bpotash\b|(?:^|\D)0-0-\d{1,2}\b/i,
-    categoryKey: 'damage_disease_signals',
-    copy: (label) => `Used to support root strength and stress tolerance — today’s photo assessment marked ${label} as an area to watch, and potassium helps the turf recover from stress between visits.`,
-  },
-  {
-    productRe: /\biron\b|chelat|micro[\s-]?nutrient/i,
-    categoryKey: 'color_vigor',
-    copy: (label) => `Used to support leaf color and recovery — today’s photo assessment marked ${label} as an area to watch, and this application feeds the color response we’re tracking between visits.`,
-  },
-];
-
-export function nutrientDiagnosisCopy(app = {}, diagnosis = []) {
-  if (!Array.isArray(diagnosis) || !diagnosis.length) return '';
-  const hay = `${app.product?.active_ingredient || ''} ${app.product?.name || ''}`;
-  for (const link of NUTRIENT_DIAGNOSIS_LINKS) {
-    if (!link.productRe.test(hay)) continue;
-    // First product match is AUTHORITATIVE: a potassium product whose stress
-    // category is un-flagged fails closed to the generic line — it must not
-    // fall through and borrow the broader chelate/color reason (codex P2 r4).
-    const cat = diagnosis.find((c) => c && c.key === link.categoryKey);
-    if (!cat || !cat.label) return '';
-    if (cat.status !== 'watch' && cat.status !== 'needs_attention') return '';
-    return link.copy(cat.label);
-  }
-  return '';
-}
-
-export function applicationPurposeCopy(app = {}, serviceLine = 'pest', context = {}) {
+export function applicationPurposeCopy(app = {}, serviceLine = 'pest') {
   const purpose = applicationPurpose(app, serviceLine);
   if (purpose === 'Targeted weed treatment') return 'Applied where visible weed pressure or service notes called for targeted control.';
   if (purpose === 'Lawn insect control') {
@@ -1698,8 +1682,7 @@ export function applicationPurposeCopy(app = {}, serviceLine = 'pest', context =
       : 'Applied to support turf health where fungus pressure or seasonal conditions called for protection.';
   }
   if (purpose === 'Lawn nutrient application') {
-    return nutrientDiagnosisCopy(app, context.diagnosis)
-      || 'Used to support turf density, color, and recovery within the documented lawn program.';
+    return 'Used to support turf density, color, and recovery within the documented lawn program.';
   }
   if (STATIC_APPLICATION_PURPOSE_COPY[purpose]) return STATIC_APPLICATION_PURPOSE_COPY[purpose];
   const pestFamily = applicationPestFamily(app);
@@ -2425,6 +2408,7 @@ function RecommendationsSection({ data }) {
 // lead's status headline instead of the walk-on rule that "Your part" states) the keep-off line has no condition
 // above it, so it is left off the card. The layout hero is changed only when the lead has a headline to print.
 function polishStatusProps(data, mode, override, layout) {
+  if (visitDeclined(data)) return { data, override: null };
   const condition = data.lawnPolish === true ? reentryCondition(data.dynamicContext?.reentry) : null;
   if (!condition) return { data, override };
   // The page's own result line over the condition drops the keep-off line in every mode (live, PDF, static). Only the
@@ -2443,31 +2427,8 @@ function LawnStatusCard({ data, mode, layout, compact = false }) {
   return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} compact={compact} />;
 }
 
-function LawnStoryConditionCard({ snapshot, lead }) {
-  const onJump = (event) => {
-    const section = document.getElementById('lawn-section-score');
-    const details = section?.querySelector('details');
-    if (!details) return;
-    event.preventDefault();
-    details.open = true;
-    if (window.location.hash !== '#lawn-section-score') {
-      window.history.pushState(window.history.state, '', '#lawn-section-score');
-    }
-    section.scrollIntoView({ block: 'start', behavior: 'instant' });
-    details.querySelector('summary')?.focus({ preventScroll: true });
-  };
-  return (
-    <div className="lawn-story-condition lawn-glass-inner">
-      <div className="section-eyebrow">Your lawn today</div>
-      <div className="lawn-story-score">{Math.round(snapshot.overallScore)}<span>/100</span></div>
-      <p>{snapshot.statusHeadline || lead?.headline || 'Lawn condition'}</p>
-      <a href="#lawn-section-score" onClick={onJump}>View lawn details <span aria-hidden="true">↓</span></a>
-    </div>
-  );
-}
-
 // compact (the lawn layout's status card). The headline names the lawn service plainly, the technician line steps aside
-// when the technician's note prints right below, and a lawn score panel ("Your lawn today") joins the unified hero card.
+// when the technician's note prints right below.
 function ServiceStatusCard({ data, mode, resultOverride = null, compact = false }) {
   const technician = data.technician?.name || data.technicianName || 'Your Waves technician';
   const nowMs = useReadinessNow(data.dynamicContext?.reentry, mode);
@@ -2487,9 +2448,6 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
   const nextAppointmentLabel = nextVisitShownInPlanCard(data, mode, data.nextAppointment)
     ? null
     : formatNextAppointmentLabel(data.nextAppointment);
-
-  const showLawnScore = compact && Number.isFinite(data.reportV2?.snapshot?.overallScore);
-
   return (
     <section className="service-report-hero" id="service-status">
       {/* Owner ruling 2026-12-20: lawn web reports show customer name, email, phone, and service
@@ -2501,25 +2459,22 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
         eyebrow={`Service report${serviceLabel ? ` \u00B7 ${serviceLabel}` : ''}`}
         title={`Hi ${firstName}, ${headline}`}
         customerName={data.customerName}
-        customerEmail={data.customerEmail}
-        customerPhone={data.customerPhone}
+        customerEmail={data.customerEmail} customerPhone={data.customerPhone}
         address={data.serviceAddress}
       />
+      <ProgressSliderCard slider={data.progressSlider} />
       <div data-glass="card" className="service-status-card">
-        <div className={showLawnScore ? 'lawn-hero-header' : undefined}>
-          <div className="service-status-main">
-            <div>
-              <div className="section-eyebrow">Today&apos;s result</div>
-              <div className="smart-status-result">{resultOverride || smartStatus.result}</div>
-              {serviceDateTime && <div className="sr-meta">{serviceDateTime}</div>}
-            </div>
-            {(smartStatus.status || readinessBadge) && (
-              <div className={`status-badge status-${smartStatus.statusTone || (readinessBadge?.ready ? 'ready' : 'pending')}`}>
-                {smartStatus.status || readinessBadge.label}
-              </div>
-            )}
+        <div className="service-status-main">
+          <div>
+            <div className="section-eyebrow">Today&apos;s result</div>
+            <div className="smart-status-result">{resultOverride || smartStatus.result}</div>
+            {serviceDateTime && <div className="sr-meta">{serviceDateTime}</div>}
           </div>
-          {showLawnScore && <LawnStoryConditionCard snapshot={data.reportV2.snapshot} lead={data.reportV2.lead} />}
+          {(smartStatus.status || readinessBadge) && (
+            <div className={`status-badge status-${smartStatus.statusTone || (readinessBadge?.ready ? 'ready' : 'pending')}`}>
+              {smartStatus.status || readinessBadge.label}
+            </div>
+          )}
         </div>
         <div className="service-status-grid">
           <div className="sr-cell">
@@ -3069,7 +3024,9 @@ export function reportAskPrompts(data = {}, serviceLine = 'pest') {
     const clean = String(text || '').trim();
     if (clean && !prompts.some((prompt) => prompt.toLowerCase() === clean.toLowerCase())) prompts.push(clean);
   };
-  const product = uniqueStrings((data.applications || []).map((app) => applicationProductName(app)))[0];
+  // A spreader is not what treated the pest, so the question names it only when nothing else was used.
+  const productsAsked = [...(data.applications || [])].sort((a, b) => Number(a?.product?.category === 'adjuvant') - Number(b?.product?.category === 'adjuvant'));
+  const product = uniqueStrings(productsAsked.map((app) => applicationProductName(app)))[0];
   const hasReentry = reentryInfoPresent(data.dynamicContext?.reentry);
   const coverage = normalizeServiceCoverage(data);
   const hasCoverage = Array.isArray(coverage?.items) && coverage.items.length > 0;
@@ -3525,7 +3482,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
             const active = applicationActiveIngredient(app);
             const epa = applicationEpaReg(app);
             const purpose = applicationPurpose(app, data.serviceLine);
-            const why = applicationPurposeCopy(app, data.serviceLine, { diagnosis: data.reportV2?.diagnosis });
+            const why = applicationPurposeCopy(app, data.serviceLine);
             const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine), data.boraCareSummary, { fallbackToTreatedAreas: true, app });
             const productSummary = applicationProductSummary(app);
             const precautionSummary = applicationPrecautionSummary(app);
@@ -4520,6 +4477,64 @@ function LawnWateringBannerSlot({ isLawnReport, data, mode }) {
   );
 }
 
+// The re-service report's one re-entry statement: the live badge and the precaution line.
+function ReserviceReadyLine({ context, mode, token }) {
+  const readiness = readinessView(context, mode, useReadinessNow(context, mode));
+  useEffect(() => {
+    if (mode === 'live' && reentryIsTimed(context)) trackReportEvent(token, 'reentry_timer_viewed');
+  }, [context, mode, token]);
+  // The label says "until dry", not a clock time (owner 2026-12-24), so a line that already says so gets no time.
+  const untilDry = !readiness.allReady && /\b(?:dry|dried)\b/i.test(readiness.precautions);
+  return (
+    <div className="reservice-lead-ready" id="re-entry">
+      <span className={`status-badge status-${readiness.allReady ? 'ready' : 'pending'}`}>{untilDry ? 'Ready once dry' : readiness.status}</span>
+      <p>{readiness.precautions}</p>
+    </div>
+  );
+}
+
+// What a product's own label asks for ("Leave the placements undisturbed"), as the standard product card prints it.
+function productPrecautions(app) {
+  const petsKids = app?.product?.report_copy?.pets_kids;
+  return petsKids ? [sanitizeReentryCopy(petsKids)] : [applicationPrecautionSummary(app), applicationReentrySummary(app)].filter(Boolean);
+}
+
+// True when the lead itself draws, so the report tools print at its end and not at the top.
+function reserviceLeadActive(data, mode, lawnLayoutOn) {
+  return pestLeadOrderActive(data, mode, lawnLayoutOn) && reserviceLeadView(data, mode) !== null;
+}
+
+// The re-service lead when the payload carries its items; otherwise `children`, the standard pest layout.
+function ReserviceLeadReport({ data, mode, token, tools, children }) {
+  const view = reserviceLeadView(data, mode);
+  if (!view) return children;
+  return (
+    <ReserviceLead
+      data={data} view={view} firstName={greetingFirstName(data)} serviceLabel={serviceDisplayName(data)} dateLabel={formatDate(data.serviceDate)}
+      slots={{
+        technician: <TechnicianVisitLine data={data} />,
+        readiness: data.dynamicContext?.reentry ? <ReserviceReadyLine context={data.dynamicContext.reentry} mode={mode} token={token} /> : null,
+        // One of the two draws: the server either merges the visits into the plan card or sends them for their own.
+        upcoming: <><PlanSummaryCard data={{ ...data, planSummary: null }} mode={mode} /><UpcomingVisitsCard data={data} mode={mode} /></>,
+        precautions: productPrecautions,
+        review: <ReviewRequestCard data={data} token={token} mode={mode} placement="top" />,
+        poison: <PoisonControlNote data={data} listsProducts showApplicator />,
+        tools,
+      }}
+    />
+  );
+}
+
+// Download PDF / Share / Print / Portal Login, then Ask Waves. The lawn layout prints Ask Waves in its own section.
+function ReportTools({ data, mode, token, pdfUrl, onShare, lawnLayoutOn }) {
+  return (
+    <>
+      {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={onShare} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
+      {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
+    </>
+  );
+}
+
 function PestLeadReportView({
   data, mode, token, dynamicContext, reportSections, nextSameServiceLabel, recordedFindingsList, reviewAskOnTop,
   visitTimelineServiceType, normalizedVisitTimeline, orderedProofMoments,
@@ -4534,7 +4549,7 @@ function PestLeadReportView({
       <PestReportV2Section
         data={data.pestReportV2} reportSections={reportSections} nextVisitLabel={nextSameServiceLabel}
         print={false} token={token} mode={mode} tracedMap={data.treatmentMap?.traced || null}
-        hidePrimaryMove={techNoteCoversPrimaryMove(data, mode)} pressureTrendSlot={trendSlot}
+        pressureTrendSlot={trendSlot}
       />
       {recordedFindingsList && (
         <section data-glass="card" className="sr-section">
@@ -4824,6 +4839,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
       />
     </div>
   );
+  const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} lawnLayoutOn={lawnLayoutOn} />;
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
       {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
@@ -4835,19 +4851,19 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
             the report tools — Download PDF / Share / Print / Portal Login —
             render at the TOP of EVERY service report, above the Waves AI
-            bar. */}
-        {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={share} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
+            bar. Exception: a re-service lead report puts the answer first
+            and prints both at the end (owner 2026-12-24). */}
+        {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
 
         {/* Ask Waves floats with the customer: sticky under the shell header for
             the whole scroll (owner ask 2026-07-09). Live only — the pdf/static
             document keeps the legacy section below instead. */}
         {/* The lawn layout prints Ask Waves in the page (its "ask" section) instead. */}
-        {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
 
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
-        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
+        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token} tools={reportTools}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
         <LawnLayoutSwitch
           data={data}
           mode={mode}

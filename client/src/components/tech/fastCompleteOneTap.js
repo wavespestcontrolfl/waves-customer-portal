@@ -2,9 +2,10 @@
 // Extracted out of FastCompleteSheet.jsx to keep the main sheet within the god-file growth cap.
 
 import { submittedAmount } from '../../lib/measure-units';
+import { GALLON_CHOICES, gallonsOf } from '../../lib/lawn-weed-gallons';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
-import { techTipsOf, submissionHolds } from './FastCompleteParts';
+import { SEND_LABEL, techTipsOf, submissionHolds } from './FastCompleteParts';
 
 export const EXTERIOR_ONLY_LANES = new Set(['mosquito', 'fire_ant']);
 
@@ -70,12 +71,16 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
 function patchRestoredProductRow(row, saved, meta = null) {
   const explicitMethod = meta ? (meta.methodInput || null) : (saved.applicationMethod || null);
   const explicitRate = meta ? meta.rateInput : null;
+  const gallons = gallonsOf(saved);
   return {
     ...row,
     active: true,
     ...(saved.totalAmount != null ? { totalAmount: String(saved.totalAmount) } : {}),
     ...(saved.amountUnit ? { amountUnit: saved.amountUnit } : {}),
-    ...(explicitRate != null ? { rateInput: String(explicitRate) } : {}),
+    sprayedGallons: gallons ?? '',
+    gallonsOther: gallons != null && !GALLON_CHOICES.some(([value]) => value === gallons),
+    // With gallons, that rate is also the strength for any picked next.
+    ...(explicitRate != null ? { rateInput: String(explicitRate), ...(gallons ? { mixRate: String(explicitRate) } : {}) } : {}),
     ...(explicitMethod ? { methodInput: explicitMethod } : {}),
   };
 }
@@ -127,6 +132,7 @@ export function oneTapVisitCompletionBody({
         ...application,
         totalAmount,
         amountUnit,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
       };
     }),
@@ -190,7 +196,7 @@ const closeoutOfficePayload = (oneBreath) => outlineReusePayload(oneBreath?.offi
 
 const oneTapSubmitFeedback = (submission) => ({
   error: submission.error || submission.storageWarning || '',
-  label: submission.storageBypassPending ? 'Send anyway' : 'Complete & send',
+  label: submission.storageBypassPending ? 'Send anyway' : SEND_LABEL,
 });
 
 export function buildVisitFooterConfig({
@@ -237,6 +243,7 @@ export function buildVisitFooterConfig({
     warn: !!baseHeld.stockRow,
     footer: {
       reason: oneTapReason,
+      sends: !oneTapReason,
       ...oneTapSubmitFeedback(submission),
       busy: submitBusy,
       onAction,

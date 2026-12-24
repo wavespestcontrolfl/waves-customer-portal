@@ -1,0 +1,22 @@
+/* The Cart button sits just above the phone's tab bar; the page keeps the same room at its end. */
+.order-cart-bar { height: 60px; }
+.order-cart-bar > button { position: fixed; left: 16px; right: 16px; bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 8px); z-index: 80; width: auto; }
+/* On the phone the bar has its own ground, so the page's buttons never show around it. */
+.order-cart-bar::before { content: ''; position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); height: 60px; z-index: 79; background: var(--surface-page); border-top: 1px solid var(--border-subtle, #e6eff6); }
+@media (min-width: 768px) {
+  .order-cart-bar::before { content: none; }
+  .order-cart-bar > button { left: auto; right: 24px; bottom: 24px; }
+}
+.order-cart-store + .order-cart-store { margin-top: 24px; }
+.order-cart-title { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 500; line-height: 1.35; color: var(--text-primary); }
+.order-cart-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; font-size: 14px; line-height: 1.45; }
+.order-cart-row + .order-cart-row { border-top: 1px solid var(--border-subtle, #e6eff6); }
+/* What the store's own checkout says, with Buy under it. */
+.order-cart-quote { display: grid; gap: 4px; margin-bottom: 8px; padding: 12px; font-size: 14px; line-height: 1.45; color: var(--text-primary); border: 1px solid var(--border-subtle, #e6eff6); border-radius: 14px; }
+.order-cart-quote > button { margin-top: 8px; }
+.order-cart-store > .ui-action-feedback { margin: 8px 0; }
+/* Keeps the names on one left edge when a product has no photo. */
+.order-cart-photo { flex: 0 0 44px; }
+/* The name's tap area covers the note under it: 44px without a taller row. */
+.order-cart-link { position: relative; display: inline-block; color: var(--waves-ocean); }
+.order-cart-link::after { content: ''; position: absolute; inset: -4px 0 -24px; }

@@ -95,7 +95,7 @@ function UnavailableBriefDisplay({ brief, canRetake, onRetake }) {
       {canRetake && (
         <div style={{ marginTop: 8 }}>
           <button type="button" className="tf-button" onClick={onRetake} style={{ fontSize: 14, padding: '6px 10px' }}>
-            Retry photo check
+            Retry
           </button>
         </div>
       )}
@@ -146,7 +146,7 @@ function PhotoBriefDisplay({ brief, canRetake, onRetake }) {
       {canRetake && (
         <div style={{ marginTop: 8 }}>
           <button type="button" className="tf-button" onClick={onRetake} style={{ fontSize: 14, padding: '6px 10px' }}>
-            Retake photos
+            Retake
           </button>
         </div>
       )}
@@ -195,7 +195,7 @@ function PhotoUploaderPanel({ photos, reading, analyzing, error, fileRef, onCanc
         onClick={onSubmit}
         style={{ width: '100%', marginTop: 10, padding: '10px 14px', borderRadius: 999, border: 'none', background: DARK.accent, color: DARK.onAccent, fontSize: 14, fontWeight: 600, cursor: submitDisabled ? 'not-allowed' : 'pointer', opacity: submitDisabled ? 0.55 : 1 }}
       >
-        {analyzing ? 'Checking photos with AI…' : `Analyze before spraying (${photos.length}/${PHOTO_CAP})`}
+        {analyzing ? 'Checking…' : `Check (${photos.length}/${PHOTO_CAP})`}
       </button>
       {error && <p role="alert" style={{ ...S.row, color: DARK.red }}>{error}</p>}
     </div>
@@ -207,7 +207,7 @@ function renderCollapsedButton(onOpen) {
     <div style={{ marginTop: 8 }}>
       <button type="button" className="tf-button" data-testid="lawn-prespray-photo-open" onClick={onOpen} style={{ width: '100%', justifyContent: 'center', fontSize: 14 }}>
         <Camera aria-hidden="true" />
-        Pre-spray photo check (AI)
+        Photo check
       </button>
     </div>
   );

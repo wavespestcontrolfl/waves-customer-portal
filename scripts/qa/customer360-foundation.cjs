@@ -304,7 +304,7 @@ const detail = {
         if (device === "mobile") {
           const opener = page.getByRole("button", { name: "New customer", exact: true });
           const bounds = await opener.boundingBox();
-          assert.equal(bounds.width, width - 32, "New customer spans the phone toolbar");
+          assert.equal(bounds.width, (width - 40) / 2, "New customer shares the phone toolbar with Duplicates");
           assert.equal(bounds.height, 44, "New customer stays on one line");
           await opener.click();
           const form = page.getByRole("dialog", { name: "New customer" });
@@ -339,7 +339,7 @@ const detail = {
         await page
           .getByRole("button", { name: "Open Avery Sample customer profile" })
           .click();
-        await page.getByRole("heading", { name: "Next appointment" }).waitFor();
+        await page.getByRole("heading", { name: "Next visit" }).waitFor();
         await waitForFonts(page);
         await page.screenshot({ path: `${output}/${device}-workspace.png` });
         fs.writeFileSync(
@@ -372,7 +372,7 @@ const detail = {
           ),
         );
         await page
-          .getByRole("button", { name: "Message", exact: true })
+          .getByRole("button", { name: "Text", exact: true })
           .click();
         await page
           .getByRole("textbox", { name: "Text message" })
@@ -401,6 +401,7 @@ const detail = {
           [],
           "A long sender option must fit the mobile message drawer",
         );
+        await page.getByRole("textbox", { name: "Text message" }).click();
         await page
           .getByRole("button", { name: "Quick Links", exact: true })
           .click();
@@ -417,15 +418,15 @@ const detail = {
             .evaluate((node) => node === document.activeElement),
           true,
         );
-        await page.getByRole("button", { name: "Back to customer" }).click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
         assert.equal(
           await page
-            .getByRole("button", { name: "Message", exact: true })
+            .getByRole("button", { name: "Text", exact: true })
             .evaluate((node) => node === document.activeElement),
           true,
         );
         await page
-          .getByRole("button", { name: "Message", exact: true })
+          .getByRole("button", { name: "Text", exact: true })
           .click();
         if (
           (await page
@@ -433,7 +434,7 @@ const detail = {
             .inputValue()) !== "Keep this local draft"
         )
           throw Error("Message draft lost");
-        await page.getByRole("button", { name: "Back to customer" }).click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
         if (activityHistoryScenario) {
           await page.getByRole("tab", { name: "Activity", exact: true }).click();
           await page.getByText("Historical activity 50", { exact: true }).waitFor();
@@ -465,6 +466,9 @@ const detail = {
         assert.equal(await page.getByRole("dialog").count(), 0, "Old record links open no record");
         await waitForFonts(page);
         await page.screenshot({ path: `${output}/${device}-old-link.png` });
+        // The Summary fits a desktop screen, so the longer Billing tab is the one to scroll.
+        await record.getByRole("tab", { name: "Billing", exact: true }).click();
+        await record.getByText("Auto-pay", { exact: true }).waitFor();
         const panel = record.locator(".c360-panel");
         const scrolled = await panel.evaluate((node) => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
         assert.ok(scrolled > 0, "The record scroll check exercises a scrolled panel");
@@ -481,7 +485,7 @@ const detail = {
         await page.screenshot({
           path: `${output}/${device}-billing-review.png`,
         });
-        await record.getByRole("button", { name: "Message", exact: true }).click();
+        await record.getByRole("button", { name: "Text", exact: true }).click();
         const messages = page.getByRole("dialog", { name: "Conversation with Avery Sample" });
         await messages
           .getByText("Synthetic call summary", { exact: true })
@@ -498,14 +502,14 @@ const detail = {
           await page.screenshot({ path: `${output}/${device}-message-history.png` });
           scenario.messages = { pages: 3, messages: 105, channelFilter: true };
         }
-        await messages.getByRole("button", { name: "Back to customer" }).click();
+        await messages.getByRole("button", { name: "Back", exact: true }).click();
         await record.getByRole("tab", { name: "Contacts", exact: true }).click();
         await record
           .getByRole("combobox", { name: "Default bill-to" })
           .selectOption("__new__");
         await record.getByLabel("Payer name *").fill("Local draft payer");
         await record
-          .getByRole("button", { name: /^(Save recipients|Recipients saved)$/ })
+          .getByRole("button", { name: /^(Save|Saved)$/ })
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-recipients-review.png`,

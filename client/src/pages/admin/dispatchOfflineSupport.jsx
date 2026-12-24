@@ -15,12 +15,17 @@ import {
   offlineBlockMessage,
   saveOfflineScheduleSnapshot,
 } from '../../lib/adminOfflineCore';
+import { adminFetch } from '../../utils/admin-fetch';
+import { findOtherOpenOnSiteStop } from '../../components/schedule/DispatchStagedHoldStrip';
+import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import {
   applyOfflineOnSite,
   isOfflineNetworkError,
   loadOfflineOnSiteIds,
   replayOfflineOnSite,
 } from '../tech/offlineOnSite';
+import { stopDirectionsHref } from '../../lib/directionsHref';
+import { openExternalUrl } from '../../native/nativeLinks';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -126,7 +131,28 @@ export function blockOfflineEnRoute(notify) {
   return true;
 }
 
-// Replays today's queued Today/Schedule "On site" arrival taps as soon as
+// A person's own stop goes en route through the same route as Today, which also moves their other visits in that driveway;
+// the office marks someone else's stop on the schedule. Go leaves for Maps while this saves (keepalive).
+export function sendEnRoute(service, staffId, onOthersMoved) {
+  return staffId && String(service.technicianId ?? '') === staffId
+    ? adminFetch(`/tech/services/${encodeURIComponent(service.id)}/en-route`, { method: 'POST', keepalive: true }).then(onOthersMoved)
+    : adminFetch(`/admin/schedule/${service.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'en_route' }), keepalive: true });
+}
+
+// What the current stop's main button does on the way to it.
+export function stopStepsOf({ data, markEnRoute }) {
+  return {
+    // The tap itself opens Maps, unless a question has to be answered here first: then the answer opens it.
+    onGo: async (service, event) => {
+      const asksFirst = isBrowserOffline() || findOtherOpenOnSiteStop(data, service);
+      if (asksFirst) event.preventDefault();
+      const marked = await markEnRoute(service);
+      if (asksFirst && marked && service.address) openExternalUrl(stopDirectionsHref(service));
+    },
+  };
+}
+
+// Replays today's queued Today "On site" arrival taps as soon as
 // signal returns and silently refreshes the displayed Schedule day. Always uses
 // today's ET date so viewing tomorrow never wipes today's queued arrivals.
 export function useDispatchOnlineReplay({ staffId, date, onReplayed }) {

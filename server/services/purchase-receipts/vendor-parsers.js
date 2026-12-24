@@ -5,7 +5,7 @@
  * on trigger and companion emails. EXTRA_VENDOR_CUTOFF prevents replaying
  * pre-launch orders (e.g. Nov 30 DoMyOwn Antapex already logged manually).
  *
- * Note on trigger events: Home Depot, Sticker Mule, and TIPCO send delivery
+ * Note on trigger events: Home Depot (package and store deliveries), Sticker Mule, and TIPCO send delivery
  * emails and trigger on delivery. DoMyOwn, Gemplers, and Sprayer Depot do not
  * send delivery emails (confirmed against prod Gmail), so they trigger on
  * shipment confirmation (paired with an authenticated order confirmation where
@@ -188,6 +188,45 @@ function parseHomeDepot(email, companions = []) {
   return { orderNumber, shipmentId, shipmentKey, items };
 }
 
+// Store deliveries (first seen 2026-12-18): one "We delivered your order." email, no Shipped email, no tracking
+// number, the order number and items in its own body. "We received your delivery order!" is only the confirmation.
+// Each email keys by its own id, so the same email never counts twice and a second delivery is never swallowed.
+// Nothing seen so far shows whether a second email on one order lists its own items or the whole order again, so
+// only the order's first delivery is read into items; a later one, or a body that isn't exactly one Delivered
+// group, is recorded as no_items and a person logs it.
+const HOMEDEPOT_STORE_SUBJECT_RE = /^we delivered your order[.!]?$/i;
+const HOMEDEPOT_PRICE_RE = /^\$\d[\d.,]*$/;
+// A picture opens every item; then an optional brand line, the title, and the numbers.
+const HOMEDEPOT_STORE_ITEM_RE = /^\[img\]\n(?:(.+)\n)?(.+)\nSKU #\s*\d+\n(?:Internet #\s*\d+\n)?Qty:\s*([1-9]\d*)$/gm;
+
+const homeDepotStoreText = (email) => stripHtml(String(email?.body_html || email?.body_text || '')
+  .replace(/<img\b[^>]*>/gi, '<br>[img]<br>').replace(/&nbsp;?/gi, ' '));
+const homeDepotBodyOrder = (text) => text.match(/\bOrder\s*#\s*([A-Z0-9-]{6,})/i)?.[1] || null;
+
+function homeDepotStoreItems(text) {
+  const groups = text.split(/^You might also like$/im)[0].split(/^Delivered$/m);
+  if (groups.length !== 2) return [];
+  const items = [...groups[1].matchAll(HOMEDEPOT_STORE_ITEM_RE)];
+  // Every SKU must be one of the items, and nothing but a price or picture may sit between them: another heading
+  // there would be another group (still on its way, cancelled).
+  if (!items.length || items.length !== (groups[1].match(/^SKU #/gm) || []).length) return [];
+  const between = items.slice(1).map((item, i) => groups[1].slice(items[i].index + items[i][0].length, item.index));
+  const clean = between.join('\n').split('\n').every((line) => !line || line === '[img]' || HOMEDEPOT_PRICE_RE.test(line));
+  return clean ? items.map(([, brand, title, quantity]) => ({ title: [brand, title].filter(Boolean).join(' '), quantity: Number(quantity) })) : [];
+}
+
+function parseHomeDepotStoreDelivery(email, companions = []) {
+  const text = homeDepotStoreText(email);
+  const orderNumber = homeDepotBodyOrder(text);
+  const deliveredBefore = companions.some((c) => c.id !== email.id
+    && (homeDepotOrderToken(c) || (HOMEDEPOT_STORE_SUBJECT_RE.test(normSubject(c)) && homeDepotBodyOrder(homeDepotStoreText(c)))) === orderNumber
+    && new Date(c.received_at) <= new Date(email.received_at));
+  return {
+    orderNumber, shipmentId: null, shipmentKey: email?.gmail_id || email?.id || null,
+    items: deliveredBefore ? [] : homeDepotStoreItems(text),
+  };
+}
+
 // --- Sticker Mule ---
 function parseStickerMuleJsonLd(html) {
   const scriptRe = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
@@ -278,6 +317,12 @@ const EXTRA_VENDORS = [
     isTrigger: (e) => HOMEDEPOT_FROMS.includes(normFrom(e)) && /\border\s*#\s*[A-Z0-9-]+\s+delivered\b/i.test(normSubject(e)),
     companion: { froms: HOMEDEPOT_FROMS, subjectLike: '%Shipped%', lookbackDays: 30, extractOrderToken: homeDepotOrderToken },
     parse: parseHomeDepot,
+  },
+  {
+    vendor: 'homedepot', noun: 'Home Depot delivery', label: 'Home Depot delivery', triggerFroms: HOMEDEPOT_FROMS,
+    isTrigger: (e) => HOMEDEPOT_FROMS.includes(normFrom(e)) && HOMEDEPOT_STORE_SUBJECT_RE.test(normSubject(e)),
+    companion: { froms: HOMEDEPOT_FROMS, subjectLike: '%delivered%', lookbackDays: 30 },
+    parse: parseHomeDepotStoreDelivery,
   },
   {
     vendor: 'sprayerdepot', noun: 'Sprayer Depot shipment', label: 'Sprayer Depot shipment', triggerFroms: [SPRAYERDEPOT_FROM],

@@ -397,6 +397,14 @@ describe('retiredSaleKeysVouchedByAcceptedEstimate', () => {
     expect(retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: { recurring: { services: [{ name: 'Lawn Care', visitsPerYear: 9 }] } } }).size).toBe(0);
   });
 
+  test('an open office 4x quote vouches for the quarterly row its visits use; a keyless or mixed row does not', () => {
+    const open = (svc) => retiredSaleKeysVouchedByAcceptedEstimate({ status: 'sent', estimate_data: { recurring: { services: [{ name: 'Tree & Shrub', service: 'tree_shrub', ...svc }] } } });
+    expect([...open({ visitsPerYear: 4, tier: 'four_x' })]).toEqual(['tree_shrub_quarterly']);
+    expect(open({ visitsPerYear: 4 }).size).toBe(0);
+    expect(open({ visitsPerYear: 4, tier: 'light' }).size).toBe(0);
+    expect(open({ visitsPerYear: 6, tier: 'four_x' }).size).toBe(0);
+  });
+
   test('an open quote, a current-cadence quote, or no quote vouches for nothing', () => {
     expect(retiredSaleKeysVouchedByAcceptedEstimate({ status: 'sent', estimate_data: quarterly }).size).toBe(0);
     expect(retiredSaleKeysVouchedByAcceptedEstimate({ status: 'viewed', estimate_data: quarterly }).size).toBe(0);

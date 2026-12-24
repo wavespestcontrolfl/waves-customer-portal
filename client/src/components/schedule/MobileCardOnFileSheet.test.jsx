@@ -371,7 +371,7 @@ describe("saved-card presentation scope", () => {
       </UiSurface>,
     );
     await screen.findByRole("alert");
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
     await screen.findByText("Visa 1111");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(

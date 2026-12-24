@@ -36,7 +36,7 @@ describe('payer surfaces on a failed load', () => {
     render(<MemoryRouter><PayersPage /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
     expect(screen.queryByText(/No payers yet/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(calls).toBe(2));
     expect(await screen.findByText(/No payers yet/)).toBeInTheDocument();
   });
@@ -72,7 +72,7 @@ describe('payer surfaces on a failed load', () => {
     render(<PayerArAgingDialog onClose={() => {}} onSelectPayer={() => {}} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
     expect(screen.queryByText(/No unpaid statements/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/No unpaid statements/)).toBeInTheDocument();
   });
 });

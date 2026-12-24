@@ -287,7 +287,7 @@ async function main() {
       exact: true,
     });
     await note.fill("Preserve this failed-save draft.");
-    const save = page.getByRole("button", { name: "Save note", exact: true });
+    const save = page.getByRole("button", { name: "Save", exact: true });
     await save.scrollIntoViewIfNeeded();
     const before = await save.boundingBox();
     await page
@@ -337,7 +337,7 @@ async function main() {
       )
       .waitFor();
     await state.selectOption("error");
-    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
     assert.equal(await state.inputValue(), "ready");
     await screenshot(
       page,

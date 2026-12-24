@@ -283,19 +283,11 @@ textarea:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 68px !imp
 
 /* Shared Claude-style Waves talk bar & bordered message composer (owner 2026-12-20).
    Plain classes beside button.ui-mic so Tier 1 and legacy screens share one bar cleanly. */
-.ui-talk-composer {
-  position: relative; display: flex; align-items: flex-end; gap: 8px; min-height: 88px; padding: 8px;
-  border: 1px solid var(--border-default, #d4d4d8); border-radius: 12px;
-  background-color: var(--surface-primary, #ffffff); box-sizing: border-box;
-}
-.ui-talk-composer:focus-within {
-  border-color: var(--waves-ocean, #065a8c); box-shadow: 0 0 0 2px var(--waves-ice-border, rgba(6, 90, 140, 0.2));
-}
-.ui-talk-composer__input {
-  flex: 1 1 auto; min-width: 0; border: 0 !important; background: transparent !important;
-  box-shadow: none !important; outline: none !important; padding: 2px 4px !important; resize: vertical;
-}
-.ui-talk-composer--docked .ui-talk-composer__input { padding-bottom: 62px !important; }
+.ask-bar.ui-talk-composer { position: relative; margin-bottom: 0; }
+.ui-talk-composer .ask-bar__tools { justify-content: flex-end; gap: 8px; padding: 0 9px 9px; }
+/* The talk bar takes the buttons' place, clear of the last line of a draft. */
+.ui-talk-composer--hearing .ask-bar__tools { visibility: hidden; min-height: 64px; box-sizing: border-box; }
+.ui-talk-composer .ask-bar__input { resize: none; }
 .ui-talk-composer__overlay { position: absolute; inset: 0; z-index: 2; display: flex; align-items: stretch; }
 .ui-talk-composer__overlay--docked { position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 2; }
 .ui-talk-bar {
@@ -369,7 +361,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 }
 .ask-bar__search input::-webkit-search-cancel-button { display: none; }
 .ask-bar__clear { align-self: center; color: var(--text-secondary, #52637a); }
-.ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
+.ask-bar .ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
 .ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
 .ask-bar__mic { display: flex; }
 .ask-bar [hidden], .ask-bar__tools [hidden] { display: none; }

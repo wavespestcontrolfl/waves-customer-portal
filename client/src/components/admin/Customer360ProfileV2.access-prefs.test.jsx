@@ -118,7 +118,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
 
-    expect(await screen.findByText('Access & Preferences')).toBeInTheDocument();
+    expect(await screen.findByText('Access')).toBeInTheDocument();
 
     // Previously-missing fields now render.
     expect(screen.getByText('2299')).toBeInTheDocument(); // garage code
@@ -129,10 +129,10 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     expect(screen.getByText('Monday')).toBeInTheDocument(); // preferred day, mapped from enum
     expect(screen.getByText('20')).toBeInTheDocument(); // irrigation run minutes
 
-    // Important-but-empty fields read "Not set" rather than disappear.
-    expect(screen.getByText('Property/Yard Gate')).toBeInTheDocument();
-    expect(screen.getByText('Parking Notes')).toBeInTheDocument();
-    expect(screen.getAllByText('Not set').length).toBeGreaterThan(0);
+    // What is not on file is left out; Edit lists every field.
+    expect(screen.queryByText('Yard gate')).not.toBeInTheDocument();
+    expect(screen.queryByText('Parking Notes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not set')).not.toBeInTheDocument();
 
     // The four dead labels that read nonexistent columns are gone.
     expect(screen.queryByText('Parking Instructions')).not.toBeInTheDocument();
@@ -167,7 +167,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
 
@@ -236,7 +236,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const accessNotesLabel = await screen.findByText('Access Notes');
@@ -281,7 +281,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     expect((await screen.findByText('Pet Count')).closest('label').querySelector('input')).toBeDisabled();
     expect(screen.getByText('Pet Details').closest('label').querySelector('textarea')).toBeDisabled();
@@ -305,7 +305,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const notes = (await screen.findByText('Access Notes')).closest('label').querySelector('textarea');
     fireEvent.change(notes, { target: { value: 'Ring twice' } });
@@ -342,12 +342,12 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     expect(screen.queryByText('4477')).not.toBeInTheDocument();
     expect(screen.queryByText('2299')).not.toBeInTheDocument();
     expect(screen.queryByText('8810')).not.toBeInTheDocument();
     expect(screen.queryByText('Latch is on the left')).not.toBeInTheDocument();
-    // Three codes plus the side-gate note; empty parking/access notes stay "Not set".
+    // Three codes plus the side-gate note; empty parking/access notes are left out.
     expect(screen.getAllByText('Shown in the tech app on service day')).toHaveLength(4);
     expect(screen.queryByRole('button', { name: 'Edit Access & Preferences' })).not.toBeInTheDocument();
   });
@@ -363,7 +363,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const title = await screen.findByText('Watering Days');
     fireEvent.click(title);
@@ -390,7 +390,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const days = (await screen.findByText('Watering Days')).closest('fieldset');
     fireEvent.click(Array.from(days.querySelectorAll('button')).find((b) => b.textContent === 'Fri'));
@@ -421,7 +421,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const notes = (await screen.findByText('Access Notes')).closest('label').querySelector('textarea');
     fireEvent.change(notes, { target: { value: 'Ring twice' } });
@@ -448,7 +448,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const select = (await screen.findByText('Contact Preference')).closest('label').querySelector('select');
     expect(select.value).toBe('');
@@ -475,7 +475,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     expect(await screen.findByRole('switch', { name: 'Rain Sensor' })).toBeInTheDocument();
     const flag = screen.getByRole('switch', { name: 'Chemical Sensitivities' });
@@ -505,7 +505,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const flag = await screen.findByRole('switch', { name: 'Chemical Sensitivities' });
     const details = screen.getByText('Sensitivity Details').closest('label').querySelector('textarea');
@@ -543,7 +543,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const notes = (await screen.findByText('Access Notes')).closest('label').querySelector('textarea');
@@ -584,7 +584,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const accessNotesLabel = await screen.findByText('Access Notes');
@@ -613,7 +613,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     await screen.findByText('Access Notes');
@@ -638,7 +638,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const startLabel = await screen.findByText('Blackout Start');
@@ -664,7 +664,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const startLabel = await screen.findByText('Blackout Start');
@@ -697,7 +697,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const startLabel = await screen.findByText('Blackout Start');
@@ -740,7 +740,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     // HOA section shows even with only hoa_phone set.
     expect(await screen.findByText('941-555-0100')).toBeInTheDocument();
@@ -773,7 +773,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     const row = (label) => screen.getByText(label).parentElement;
     expect(row('Timer Brand')).toHaveTextContent('Hunter');
     expect(row('Timer Model')).toHaveTextContent('X2');
@@ -818,7 +818,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const select = (label) => screen.getByText(label).closest('label').querySelector('select');
     fireEvent.change(select('Runs From Phone App'), { target: { value: 'no' } });
@@ -862,7 +862,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     const select = (label) => screen.getByText(label).closest('label').querySelector('select');
     const save = async (count) => {
@@ -916,7 +916,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
 
     const inputByLabel = (label) => screen.getByText(label).closest('label').querySelector('input');
 

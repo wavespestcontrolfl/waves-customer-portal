@@ -87,6 +87,9 @@ async function approvedPhotos(line = null) {
 /** The approved pictures of one how-to guide. */
 const guidePhotos = async (subject) => (await approvedCards()).filter((card) => card.subject === subject);
 
+/** The approved pictures of one entry. */
+const approvedPhotosOf = async (subject) => (await shapeAll(await pictures().where({ subject }).whereNotNull('approved_at').orderBy('name'))).filter((card) => card.photoUrl);
+
 /** Every picture, the ones waiting first. */
 const allPhotos = async () => shapeAll(await pictures().orderByRaw('approved_at IS NOT NULL, name'));
 
@@ -131,4 +134,4 @@ async function removePhoto({ id }) {
   return { statusCode: 200, success: true };
 }
 
-module.exports = { approvedPhotos, guidePhotos, allPhotos, subjects, addPhoto, approvePhoto, removePhoto };
+module.exports = { approvedPhotos, approvedPhotosOf, guidePhotos, allPhotos, subjects, addPhoto, approvePhoto, removePhoto };

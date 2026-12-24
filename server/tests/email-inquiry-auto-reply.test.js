@@ -503,6 +503,18 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
 
+  test.each([
+    'Your first treatment is free.', 'It is 99 per month.', 'Most homes are ninety-nine a month.', 'We will refund you if they return.',
+    'Our products are pet friendly and non-toxic.', 'It is safe for kids.', 'Someone will call you shortly.', 'We can come out this week.',
+  ])('an automatic reply that says "%s" waits for a person as a draft', async (claim) => {
+    process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
+    process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
+    mockLeadRow = { status: 'new', service_interest: 'Ants', email: 'alex@example.com' };
+    mockDispatchWithFallback.mockResolvedValueOnce({ ok: true, text: `Hi there,\n\nThanks for reaching out about the ants. ${claim} What is your home address?` });
+    expect(await draftReplyForEmail(makeLeadEmail(), { customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' } })).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+  });
+
   test('downgrades to draft when new_lead drip already sent or lookup fails', async () => {
     process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
     process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';

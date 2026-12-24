@@ -631,7 +631,7 @@ export default function LedgerInboxTab() {
       {loading && <div className="text-ink-secondary">Loading…</div>}
       {!loading && rows.length < total && (
         <div>
-          <Button disabled={busyIds.size > 0} onClick={() => loadRows(view, rows.length)}>Load more</Button>
+          <Button disabled={busyIds.size > 0} onClick={() => loadRows(view, rows.length)}>Load</Button>
         </div>
       )}
     </div>

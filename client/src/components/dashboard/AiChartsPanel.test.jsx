@@ -81,7 +81,7 @@ describe("AiChartsPanel pinned-chart failures", () => {
     expect(screen.queryByText(/No pinned charts yet/)).not.toBeInTheDocument();
 
     answer("GET /api/admin/dashboard/widgets", 200, { widgets: [] });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("No pinned charts yet — describe one above.");
     expect(screen.queryByText("Pinned charts could not be loaded.")).not.toBeInTheDocument();
   });
@@ -145,7 +145,7 @@ describe("AiChartsPanel pinned-chart failures", () => {
     expect(screen.getByText(WIDGET.title)).toBeInTheDocument();
 
     answer(`DELETE /api/admin/dashboard/widgets/${WIDGET.id}`, 200, { ok: true });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("No pinned charts yet — describe one above.");
     expect(screen.queryByText(WIDGET.title)).not.toBeInTheDocument();
   });

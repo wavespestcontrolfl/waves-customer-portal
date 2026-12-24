@@ -50,7 +50,7 @@ export default function VisitPhotoReview({ visit, completed = false, locked = fa
       {readFailed && (
         <div className="mt-2">
           <ActionFeedback error>Could not load the visit’s photos. There may be photos here that go on the customer’s report.</ActionFeedback>
-          <Button type="button" density="comfortable" className="mt-2" onClick={reload}>Retry photos</Button>
+          <Button type="button" density="comfortable" className="mt-2" onClick={reload}>Retry</Button>
         </div>
       )}
       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">

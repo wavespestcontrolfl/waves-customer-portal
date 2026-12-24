@@ -113,7 +113,7 @@ describe("CustomerGeocodeReviewForm", () => {
     fireEvent.change(screen.getByLabelText("Latitude"), { target: { value: "0" } });
     fireEvent.change(screen.getByLabelText("Longitude"), { target: { value: "-82.57" } });
     expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Retry saved address" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Mark saved address outside service area" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Mark saved address outside service area" }));
     expect(onResolve).toHaveBeenCalledWith({
@@ -125,7 +125,7 @@ describe("CustomerGeocodeReviewForm", () => {
     });
 
     fireEvent.change(screen.getByLabelText("Address"), { target: { value: "101 Unsaved Ave" } });
-    expect(screen.getByRole("button", { name: "Retry saved address" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Mark saved address outside service area" })).toBeDisabled();
   });
 

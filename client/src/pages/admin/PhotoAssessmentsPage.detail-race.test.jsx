@@ -47,10 +47,10 @@ it("a late read for the closed row never pairs its email with the open row's sen
 
   expect(sheet().getByText("Lawn Assessment — Blair Example")).toBeInTheDocument();
   expect(sheet().queryByText(/Alice/)).not.toBeInTheDocument();
-  fireEvent.click(sheet().getByRole("button", { name: "Send report" }));
+  fireEvent.click(sheet().getByRole("button", { name: "Send" }));
   const send = within(screen.getByRole("dialog", { name: "Send report to customer" }));
   expect(send.getByPlaceholderText("prospect@example.com")).toHaveValue("blair@example.invalid");
-  await act(async () => fireEvent.click(send.getByRole("button", { name: "Send report" })));
+  await act(async () => fireEvent.click(send.getByRole("button", { name: "Send" })));
   expect(adminFetch).toHaveBeenCalledWith(`/admin/photo-assessments/lawn/${B}/send-report`, {
     method: "POST",
     body: { email: "blair@example.invalid" },
@@ -68,6 +68,6 @@ it("the closed row's name and actions are gone while the next row loads", async 
   await openRow("Blair Example");
   expect(sheet().getByText("Loading…")).toBeInTheDocument();
   expect(sheet().queryByText(/Alice/)).not.toBeInTheDocument();
-  expect(sheet().queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
+  expect(sheet().queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   expect(sheet().queryByRole("button", { name: "Get link" })).not.toBeInTheDocument();
 });

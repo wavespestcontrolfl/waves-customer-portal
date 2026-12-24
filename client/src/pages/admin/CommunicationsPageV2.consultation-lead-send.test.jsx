@@ -61,7 +61,8 @@ it("keeps the lead-only consultation send on /admin/communications/sms, carrying
 
   // Open Quick Links and pick the consultation row — the lead-only fallback
   // (no customerId resolved for this phone) hands back a leadId.
-  fireEvent.click(await screen.findByRole("button", { name: "Quick Links" }));
+  fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Text Free consultation/i }));
   await waitFor(() => expect(requests("/admin/communications/customer-link")).toHaveLength(1));
   expect(bodyOf("/admin/communications/customer-link")).toMatchObject({ phone: "9415551234", kind: "consultation" });
@@ -103,7 +104,8 @@ it("keeps the lead-only consultation send on /admin/communications/sms, carrying
 it("omits Free consultation from Quick Links while the gate is dark", async () => {
   responses["/admin/communications/link-library"] = { links: [], consultationLinksEnabled: false };
   render(<SmsTab active onSent={vi.fn()} />, { wrapper: MemoryRouter });
-  fireEvent.click(await screen.findByRole("button", { name: "Quick Links" }));
+  fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
   await screen.findByRole("button", { name: /^Text Referral link/i });
   expect(screen.queryByRole("button", { name: /^Text Free consultation/i })).toBeNull();
 });

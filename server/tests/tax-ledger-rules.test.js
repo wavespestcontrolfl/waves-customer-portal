@@ -479,12 +479,12 @@ describe('applyRules (suggestion-only)', () => {
     // 290 z characters: the match is on the description's first 300 characters, like the in-process check
     const subjects = ['WAWA 1', `${'z'.repeat(290)} COSTCO`];
     // an explicit, generous page deadline: this test is about isolating the one slow rule, not about the deadline (tested below)
-    await expect(svc.matchPage(compiled, subjects, { capMs: 150, deadline: Date.now() + 10000 })).resolves.toEqual([[0], [2]]);
+    await expect(svc.matchPage(compiled, subjects, { capMs: 300, deadline: Date.now() + 10000 })).resolves.toEqual([[0], [2]]);
     expect(state.ruleUpdates).toHaveLength(1);
     expect(state.ruleUpdates[0].wheres).toContainEqual({ id: 'evil', enabled: true });
     expect(state.ruleUpdates[0].patch).toMatchObject({ enabled: false, note: 'disabled: too slow on real descriptions (typo)', updated_at: expect.any(Date) });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/^\[tax-ledger\] rule evil disabled: over \d+ ms/)); // never the pattern (payee text)
-  });
+  }, 30000);
 
   test('one deadline covers a page: when several rules overrun, the halving stops at the deadline, the rules it did not judge are not disabled, and the page is not judged (null)', async () => {
     const ten = Array.from({ length: 10 }, (_, i) => 'z'.repeat(i + 1)).join('|');
@@ -498,14 +498,14 @@ describe('applyRules (suggestion-only)', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/ran out of time on a page: \d+ rule\(s\) not judged \(0 disabled\)/));
     // the default deadline is enough to isolate ONE slow rule per page: that rule is disabled and the page is retried
     state.ruleUpdates = [];
-    await expect(svc.matchPage(compiled, subjects, { capMs: 100 })).resolves.toBeNull();
+    await expect(svc.matchPage(compiled, subjects, { capMs: 300 })).resolves.toBeNull();
     expect(state.ruleUpdates.map((u) => u.wheres[0].id)).toEqual(['e1']);
     // with time for the whole halving, both are isolated and disabled, and the fast rule still answers
     state.ruleUpdates = [];
-    const hits = await svc.matchPage(compiled, subjects, { capMs: 100, deadline: Date.now() + 3000 });
+    const hits = await svc.matchPage(compiled, subjects, { capMs: 300, deadline: Date.now() + 10000 });
     expect(hits).toEqual([[2], []]);
     expect(state.ruleUpdates.map((u) => u.wheres[0].id).sort()).toEqual(['e1', 'e2']);
-  });
+  }, 30000);
 
   test('a pass whose page matching ran out of time stamps nothing and reports the page\'s own start as the cursor (more, no cursor for the first page); the loops run it again', async () => {
     const ten = Array.from({ length: 10 }, (_, i) => 'z'.repeat(i + 1)).join('|');

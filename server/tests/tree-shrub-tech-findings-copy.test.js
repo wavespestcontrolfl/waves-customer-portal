@@ -109,11 +109,8 @@ describe('customer report obeys the frozen decisions', () => {
     expect(pest.score).toBeNull();
     expect(pest.status).toBe('tracking');
     expect(pest.customerExplanation).toBe('');
-    // The overall that included the hidden read and the prose written from it go too.
-    expect(out.snapshot.overallScore).toBeNull();
+    // The prose written from the hidden read goes too.
     expect(out.photoSummary).toBeNull();
-    // This visit's trend point is nulled; the earlier visit keeps its own read.
-    expect(out.trends.pest).toBeUndefined();
     expect(JSON.stringify(out)).not.toMatch(/stippling|pest-pressure signals|Light pest/i);
   });
 
@@ -189,25 +186,24 @@ describe('gate off: customer output is byte-identical to before', () => {
 
   test('the review grounding and the vision prompt carry nothing new', () => {
     gateOff();
-    const scores = { foliageFullness: 50, leafColorVigor: 70, pestActivity: 80, diseaseLeafSpot: 90, waterHeatStress: 80, overallScore: 74 };
+    const signs = { foliageFullness: 'moderate', leafColorVigor: 'minor', pestActivity: 'minor', diseaseLeafSpot: 'none', waterHeatStress: 'minor' };
     const photosHash = treeShrubPhotosHash(['data:image/jpeg;base64,YQ==']);
     const review = {
-      scores, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
+      signs, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
       decisions: [{ key: 'pest_activity', action: 'edit', detail: 'Scale on the ixora.' }],
     };
-    review.signature = treeShrubReviewSignature(scores, 1, 's1', photosHash, review.observations);
+    review.signature = treeShrubReviewSignature(signs, 1, 's1', photosHash, review.observations);
     const off = validateTreeShrubReviewForReport(review, { serviceId: 's1' });
     expect(off.ok).toBe(true);
     expect(off.grounding.techFindings).toBeUndefined();
-    expect(off.grounding.scores.pestActivity).toBe(80);
+    expect(off.grounding.signs.pestActivity).toBe('minor');
     gateOn();
     const on = validateTreeShrubReviewForReport(review, { serviceId: 's1' });
     expect(on.grounding.techFindings).toEqual([
       { key: 'pest_activity', action: 'edit', detail: 'Scale on the ixora.', label: 'Pest-pressure signals' },
     ]);
     // The edited category's photo read and the prose written from it are withheld from the writer.
-    expect(on.grounding.scores.pestActivity).toBeUndefined();
-    expect(on.grounding.scores.overallScore).toBeUndefined();
+    expect(on.grounding.signs.pestActivity).toBeUndefined();
     expect(on.grounding.observations).toBe('');
   });
 });
@@ -215,7 +211,7 @@ describe('gate off: customer output is byte-identical to before', () => {
 describe('report-writer prompt', () => {
   const grounding = (techFindings) => ({
     source: 'reviewed_photo_signals',
-    scores: { foliageFullness: 50 },
+    signs: { foliageFullness: 'moderate' },
     scoredCount: 1,
     photoCount: 1,
     observations: 'Sparse foliage is visible.',
@@ -318,24 +314,24 @@ describe('a hidden or replaced finding does not survive in photo captions', () =
 describe('every category edited or hidden: the writer grounding stays valid', () => {
   const ALL = ['foliage_fullness', 'leaf_color_vigor', 'pest_activity', 'disease_leaf_spot', 'water_heat_mechanical_stress'];
   const reviewWith = (decisions) => {
-    const scores = { foliageFullness: 50, leafColorVigor: 70, pestActivity: 80, diseaseLeafSpot: 90, waterHeatStress: 80, overallScore: 74 };
+    const signs = { foliageFullness: 'moderate', leafColorVigor: 'minor', pestActivity: 'minor', diseaseLeafSpot: 'none', waterHeatStress: 'minor' };
     const photosHash = treeShrubPhotosHash(['data:image/jpeg;base64,YQ==']);
-    const review = { scores, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true, decisions };
-    review.signature = treeShrubReviewSignature(scores, 1, 's1', photosHash, review.observations);
+    const review = { signs, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true, decisions };
+    review.signature = treeShrubReviewSignature(signs, 1, 's1', photosHash, review.observations);
     return review;
   };
   const ctx = (g) => buildReportCopyContext({
     customerId: null, treeShrubReviewGrounding: g, serviceType: 'Tree and Shrub Care', serviceLine: 'tree_shrub',
   });
 
-  test('all edited: no scores, an explicit no-photo-scores marker, and the technician\'s text still grounds the writer', async () => {
+  test('all edited: no signs, an explicit no-photo-signs marker, and the technician\'s text still grounds the writer', async () => {
     gateOn();
     const v = validateTreeShrubReviewForReport(reviewWith(ALL.map((key) => ({ key, action: 'edit', detail: `Tech note for ${key}.` }))), { serviceId: 's1' });
     expect(v.ok).toBe(true);
-    expect(v.grounding.scores).toEqual({});
+    expect(v.grounding.signs).toEqual({});
     expect(hasTechFindingLines(v.grounding.techFindings)).toBe(true);
     const result = await ctx(v.grounding);
-    expect(result.contextText).toContain('TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo scores)');
+    expect(result.contextText).toContain('TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo signs)');
     expect(result.contextText).toContain('Tech note for pest_activity.');
     expect(result.contextText).not.toMatch(/\/100/);
     expect(result.signals.hasTreeShrubReviewedPhotoSignals).toBe(true);
@@ -344,66 +340,18 @@ describe('every category edited or hidden: the writer grounding stays valid', ()
   test('all hidden: nothing to say, so nothing is claimed grounded (the route keeps its existing not-enough-detail path)', async () => {
     gateOn();
     const v = validateTreeShrubReviewForReport(reviewWith(ALL.map((key) => ({ key, action: 'hidden' }))), { serviceId: 's1' });
-    expect(v.grounding.scores).toEqual({});
+    expect(v.grounding.signs).toEqual({});
     expect(hasTechFindingLines(v.grounding.techFindings)).toBe(false);
     const result = await ctx(v.grounding);
-    expect(result.contextText).not.toContain('no photo scores');
+    expect(result.contextText).not.toContain('no photo signs');
     expect(result.signals.hasTreeShrubReviewedPhotoSignals).toBe(false);
   });
 
   test('the route treats the technician\'s findings as report input and 503s if their grounding fails to load', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/admin-schedule.js'), 'utf8');
     expect(src).toContain('const treeShrubTechFindingsGrounded = hasTechFindingLines(treeShrubReviewGrounding?.techFindings);');
-    expect(src).toContain('|| treeShrubTechFindingsGrounded\n      || Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0');
+    expect(src).toContain('|| treeShrubTechFindingsGrounded\n      || Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0');
     expect(src).toContain('if (treeShrubTechFindingsGrounded && !contextSignals.hasTreeShrubReviewedPhotoSignals)');
-  });
-});
-
-describe('later reports\' history honors an earlier visit\'s frozen hides', () => {
-  const { buildTreeShrubAssessmentReportData } = require('../services/tree-shrub-assessment');
-  const row = (id, recordId, date, pest) => ({
-    id, customer_id: 'c1', service_record_id: recordId, service_date: date, confirmed_by_tech: true,
-    foliage_fullness: 80, leaf_color_vigor: 80, pest_activity: pest, disease_leaf_spot: 80, water_heat_stress: 80, overall_score: 78,
-    observations: '', plant_groups: [], composite_scores: null, tech_confirmed_pest: false, tech_confirmed_disease: false,
-  });
-  // Visit 1: preview rejected and re-scored, so composite_scores carries no
-  // reviewed decisions; its hide lives only in the service record's notes.
-  const rows = [row('a1', 'r1', '2026-08-01', 30), row('a2', 'r2', '2026-09-01', 70)];
-  const notes = {
-    r1: { treeShrubTechFindings: [{ key: 'pest_activity', action: 'hidden', detail: null, label: 'x' }] },
-    r2: {},
-  };
-  const reads = [];
-  const knex = (table) => {
-    reads.push(table);
-    const data = table === 'tree_shrub_assessments' ? rows
-      : table === 'service_records' ? Object.entries(notes).map(([id, n]) => ({ id, structured_notes: id === 'r1' ? JSON.stringify(n) : n }))
-        : [];
-    const q = {
-      where: () => q, whereIn: () => q, select: () => q, orderBy: () => q, limit: () => q,
-      first: async () => rows[1], then: (res) => Promise.resolve(data).then(res), catch: async () => data,
-    };
-    return q;
-  };
-  const service = { id: 'r2', customer_id: 'c1', service_date: '2026-09-01' };
-
-  test('gate on: the earlier visit\'s hidden metric and overall are omitted from the later report\'s trend', async () => {
-    gateOn();
-    const out = await buildTreeShrubAssessmentReportData(service, 'tree_shrub', knex);
-    expect(out.trend).toHaveLength(2);
-    expect(out.trend[0]).toMatchObject({ pestActivity: null, overallScore: null, foliageFullness: 80 });
-    expect(out.trend[1]).toMatchObject({ pestActivity: 70, overallScore: 78 });
-    // And through the report builder, the pest trend has no hidden point left to chart.
-    const report = buildTreeShrubReportV2({ treeShrubAssessment: out, techFindings: [] });
-    expect(report.trends.pest).toBeUndefined();
-  });
-
-  test('gate off: history is read exactly as before and the notes are never fetched', async () => {
-    gateOff();
-    reads.length = 0;
-    const out = await buildTreeShrubAssessmentReportData(service, 'tree_shrub', knex);
-    expect(out.trend[0]).toMatchObject({ pestActivity: 30, overallScore: 78 });
-    expect(reads).not.toContain('service_records');
   });
 });
 
@@ -468,32 +416,6 @@ describe('strong foliage row and whitespace-split codes', () => {
   });
 });
 
-describe('property score honors a visit\'s frozen hides', () => {
-  const { _test } = require('../services/property-score');
-  const rows = [
-    { id: 'a2', customer_id: 'c1', service_record_id: 'r2', service_date: '2026-09-01', foliage_fullness: 80, leaf_color_vigor: 80, pest_activity: 30, disease_leaf_spot: 80, water_heat_stress: 80, overall_score: 78, composite_scores: null },
-    { id: 'a1', customer_id: 'c1', service_record_id: 'r1', service_date: '2026-08-01', foliage_fullness: 70, leaf_color_vigor: 70, pest_activity: 70, disease_leaf_spot: 70, water_heat_stress: 70, overall_score: 70, composite_scores: null },
-  ];
-  const notes = { id: 'r2', structured_notes: { treeShrubTechFindings: [{ key: 'pest_activity', action: 'hidden', detail: null, label: 'x' }] } };
-  const knex = (table) => {
-    const data = table === 'service_records' ? [notes] : rows;
-    const q = { where: () => q, whereIn: () => q, select: () => q, orderBy: () => q, limit: () => q, then: (r) => Promise.resolve(data).then(r), catch: async () => data };
-    return q;
-  };
-
-  test('gate on: the hidden visit\'s overall is withheld, so the previous visit is the current score', async () => {
-    gateOn();
-    const out = await _test.treeShrubComponent('c1', knex, new Set(['tree_shrub']));
-    expect(out).toMatchObject({ status: 'scored', score: 70, previousScore: null });
-  });
-
-  test('gate off: the score is read exactly as before', async () => {
-    gateOff();
-    const out = await _test.treeShrubComponent('c1', knex, new Set(['tree_shrub']));
-    expect(out).toMatchObject({ status: 'scored', score: 78, previousScore: 70 });
-  });
-});
-
 describe('photo observations block in the report prompt', () => {
   test('routes the captions and summary through the overlay for tree_shrub with the gate on', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/admin-schedule.js'), 'utf8');
@@ -517,7 +439,7 @@ describe('a confirmed or edited finding on a clean photo read gets its own card'
     expect(card.nextVisitPlan).toBeTruthy();
     expect(insightOf(out, 'overall')).toBeUndefined();
     expect(JSON.stringify(out)).not.toMatch(/all look healthy|in good shape/i);
-    expect(out.snapshot.statusHeadline).toMatch(/monitoring pest pressure/i);
+    expect(out.snapshot.statusHeadline).toBe('Pest activity your technician noted');
     expect(out.snapshot.statusHeadline).not.toMatch(/looking great/i);
   });
 
@@ -539,7 +461,7 @@ describe('a confirmed or edited finding on a clean photo read gets its own card'
 });
 
 describe('unavailable frozen decisions are explicit, never "no hides"', () => {
-  const { loadFrozenTechFindingsByRecord, withholdScores } = require('../services/service-report/tree-shrub-tech-findings');
+  const { loadFrozenTechFindingsByRecord } = require('../services/service-report/tree-shrub-tech-findings');
   const { buildTreeShrubAssessmentReportData } = require('../services/tree-shrub-assessment');
   const { _test } = require('../services/property-score');
   const failingRead = () => ({ whereIn: () => ({ select: () => Promise.reject(new Error('db down')) }) });
@@ -551,8 +473,6 @@ describe('unavailable frozen decisions are explicit, never "no hides"', () => {
     }));
     expect(ok.get('r1')).toEqual([expect.objectContaining({ key: 'pest_activity', action: 'hidden' })]);
     expect((await loadFrozenTechFindingsByRecord([], () => { throw new Error('no read'); })).size).toBe(0);
-    expect(withholdScores({ overallScore: 70, pestActivity: 60, foliageFullness: 50, other: 'x' }))
-      .toMatchObject({ overallScore: null, pestActivity: null, foliageFullness: null, other: 'x' });
   });
 
   const rows = [
@@ -566,20 +486,17 @@ describe('unavailable frozen decisions are explicit, never "no hides"', () => {
     return q;
   };
 
-  test('report history: earlier visits\' scores are withheld, the current visit is kept, and the payload is flagged', async () => {
+  test('a failed read keeps the current visit and flags the payload', async () => {
     gateOn();
     const out = await buildTreeShrubAssessmentReportData({ id: 'r2', customer_id: 'c1', service_date: '2026-09-01' }, 'tree_shrub', knexWithFailingRecords);
     expect(out.techFindingsUnavailable).toBe(true);
-    expect(out.trend[0]).toMatchObject({ overallScore: null, pestActivity: null, foliageFullness: null });
-    expect(out.trend[1]).toMatchObject({ pestActivity: 70, overallScore: 78 });
     expect(out.scores).toMatchObject({ pestActivity: 70 });
   });
 
-  test('gate off: no read, no flag, history as before', async () => {
+  test('gate off: no read, no flag', async () => {
     gateOff();
     const out = await buildTreeShrubAssessmentReportData({ id: 'r2', customer_id: 'c1', service_date: '2026-09-01' }, 'tree_shrub', knexWithFailingRecords);
     expect(out.techFindingsUnavailable).toBeUndefined();
-    expect(out.trend[0]).toMatchObject({ pestActivity: 30, overallScore: 78 });
   });
 
   test('the payload flag counts as an uncacheable artifact (the image-failure signal the PDF stores already honor)', () => {
@@ -589,14 +506,6 @@ describe('unavailable frozen decisions are explicit, never "no hides"', () => {
     expect(store).toContain('renderedData?.imageResolutionFailures');
   });
 
-  test('property score: no T&S score is trusted when the decisions could not be read; gate off reads as before', async () => {
-    gateOn();
-    const out = await _test.treeShrubComponent('c1', knexWithFailingRecords, new Set(['tree_shrub']));
-    expect(out.status).not.toBe('scored');
-    gateOff();
-    const off = await _test.treeShrubComponent('c1', knexWithFailingRecords, new Set(['tree_shrub']));
-    expect(off.status).toBe('scored');
-  });
 });
 
 describe('Codex r1 on #5587', () => {
@@ -654,56 +563,22 @@ describe('Codex r2 on #5587', () => {
   });
 });
 
-describe('property score looks past visits with hidden findings (Codex r2 on #5587)', () => {
-  const { _test } = require('../services/property-score');
-  const row = (id, rec, date, overall) => ({
-    id, customer_id: 'c1', service_record_id: rec, service_date: date, confirmed_by_tech: true,
-    foliage_fullness: overall, leaf_color_vigor: overall, pest_activity: overall, disease_leaf_spot: overall,
-    water_heat_stress: overall, overall_score: overall, observations: '', plant_groups: [], composite_scores: null,
-  });
-  const all = [row('a3', 'r3', '2026-09-20', 70), row('a2', 'r2', '2026-08-20', 72), row('a1', 'r1', '2026-07-20', 64)];
-  const makeKnex = (limits) => (table) => {
-    if (table === 'service_records') {
-      return { whereIn: () => ({ select: async () => ['r3', 'r2'].map((id) => ({ id, structured_notes: { treeShrubTechFindings: [{ key: 'pest_activity', action: 'hidden' }] } })) }) };
-    }
-    let n = all.length;
-    const q = { where: () => q, orderBy: () => q, limit: (k) => { limits.push(k); n = k; return q; }, then: (r) => Promise.resolve(all.slice(0, n)).then(r), catch: async () => all.slice(0, n) };
-    return q;
-  };
-
-  test('gate on: the two newest hide a finding, the older scored visit still gives the score', async () => {
-    gateOn();
-    const limits = [];
-    const out = await _test.treeShrubComponent('c1', makeKnex(limits), new Set(['tree_shrub']));
-    expect(limits[0]).toBeGreaterThan(2);
-    expect(out).toMatchObject({ status: 'scored', score: 64 });
-  });
-
-  test('gate off: the two newest, as before', async () => {
-    gateOff();
-    const limits = [];
-    await _test.treeShrubComponent('c1', makeKnex(limits), new Set(['tree_shrub']));
-    expect(limits[0]).toBe(2);
-  });
-});
-
 describe('writer grounding applies normalized hides (pre-push P1 on cfd376f364)', () => {
-  test('an edit with nothing printable left withholds its score, the overall and the prose', () => {
+  test('an edit with nothing printable left withholds its sign and the prose', () => {
     gateOn();
-    const scores = { foliageFullness: 50, leafColorVigor: 70, pestActivity: 80, diseaseLeafSpot: 90, waterHeatStress: 80, overallScore: 74 };
+    const signs = { foliageFullness: 'moderate', leafColorVigor: 'minor', pestActivity: 'minor', diseaseLeafSpot: 'none', waterHeatStress: 'minor' };
     const photosHash = treeShrubPhotosHash(['data:image/jpeg;base64,YQ==']);
     const review = {
-      scores, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
+      signs, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
       decisions: [{ key: 'leaf_color_vigor', action: 'edit', detail: 'Applied a pet-safe, EPA-approved treatment.' }],
     };
-    review.signature = treeShrubReviewSignature(scores, 1, 's1', photosHash, review.observations);
+    review.signature = treeShrubReviewSignature(signs, 1, 's1', photosHash, review.observations);
     const on = validateTreeShrubReviewForReport(review, { serviceId: 's1' });
     expect(on.grounding.techFindings[0].action).toBe('hidden');
-    expect(on.grounding.scores.leafColorVigor).toBeUndefined();
-    expect(on.grounding.scores.overallScore).toBeUndefined();
+    expect(on.grounding.signs.leafColorVigor).toBeUndefined();
     expect(on.grounding.observations).toBe('');
     expect(on.grounding.hasHidden).toBe(true);
-    expect(on.grounding.scores.pestActivity).toBe(80);
+    expect(on.grounding.signs.pestActivity).toBe('minor');
   });
 });
 

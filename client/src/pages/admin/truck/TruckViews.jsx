@@ -1,0 +1,200 @@
+// admin-ui-standard: v1
+// The two views of one truck, the same for its technician and for the office. Stock is never red.
+import { ProductPhotoById } from '../../../components/ProductPhoto';
+import { Check, Fuel } from 'lucide-react';
+import { Badge, Button, Card, CardHeader, CardTitle, buttonStyles, cn, useUiDensity } from '../../../components/ui';
+import SegmentBar, { SEGMENTS } from '../../../components/schedule/SegmentBar';
+import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
+import { useStockOrders } from '../../../components/schedule/StockOrders';
+import { formatETTime } from '../../../lib/timezone';
+import { amountText } from './truckDay';
+import '../../../components/schedule/phoneSchedule.css';
+
+const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'}`;
+export const stopCount = (n) => `${n} ${n === 1 ? 'stop' : 'stops'}`;
+const forStops = (stops) => `for ${stops.length === 1 ? 'stop' : 'stops'} ${stops.join(', ')}`;
+
+export function clock(time) {
+  const [hour, minute] = String(time || '').split(':').map(Number);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return '';
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+// `open`: nothing is short, and not every check could answer, so it does not say Ready.
+export function StateTag({ state, short, long = false }) {
+  if (state === 'short') return <Badge tone="warn" className="shrink-0">{`Short ${long ? things(short) : short}`}</Badge>;
+  if (state === 'checking') return <span className="shrink-0 text-ink-secondary">Checking</span>;
+  if (state !== 'ready') return null;
+  return <span className="flex shrink-0 items-center gap-1 text-zinc-700"><Check size={16} aria-hidden="true" />Ready</span>;
+}
+
+export function GasLevel({ gas }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Fuel size={18} aria-hidden="true" className="shrink-0 text-[var(--waves-ocean)]" />
+      <div className="min-w-0 flex-1"><SegmentBar filled={Math.max(1, Math.round((gas.percent / 100) * SEGMENTS))} /></div>
+      <span className="u-nums text-ink-secondary">{`${gas.percent}%`}</span>
+    </div>
+  );
+}
+
+function Row({ title, note, error, bar, photo, children }) {
+  return (
+    <li className="flex items-center gap-3 border-t border-hairline border-zinc-200 px-4 py-3 first:border-t-0">
+      {photo}
+      <div className="min-w-0 flex-1">
+        <div className="break-words font-semibold text-zinc-900">{title}</div>
+        {bar}
+        {(error || note) && <div className={error ? 'text-alert-fg' : 'text-ink-secondary u-nums'} role={error ? 'alert' : undefined}>{error || note}</div>}
+      </div>
+      {children}
+    </li>
+  );
+}
+
+export function Section({ title, children }) {
+  return (
+    <Card>
+      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
+      <ul className="m-0 list-none p-0">{children}</ul>
+    </Card>
+  );
+}
+
+function LoadRow({ product, item, stockOrders }) {
+  // The space stays without a picture, so the names line up.
+  const photo = <div className="w-11 shrink-0"><ProductPhotoById productId={(item || product).productId} size={44} /></div>;
+  const note = product ? [amountText(product) || 'Needed', forStops(product.stops)].join(' ') : '';
+  if (!item) return <Row photo={photo} title={product.name} note={note} />;
+  const state = stockOrders.stateOf(item);
+  const { request, orderSize, onList } = state.order || {};
+  const order = request ? `In the cart, ${orderSize.label}` : onList;
+  return (
+    <Row photo={photo} title={item.name} error={state.error} bar={<SegmentBar filled={segmentsLeft(item.share)} />}
+      note={<><span className={cn(item.status === 'hold' && 'text-warn-fg')}>{item.note}</span>{note && <><br />{note}</>}{order && <><br />{order}</>}</>}>
+      <OrderControl item={item} state={state} stockOrders={stockOrders} />
+    </Row>
+  );
+}
+
+const customerText = (customer) => customer?.customerPhone
+  && `/admin/communications?phone=${encodeURIComponent(customer.customerPhone)}${customer.customerId ? `&customerId=${encodeURIComponent(customer.customerId)}` : ''}&action=sms#tab=sms`;
+
+function GateRow({ stop, isAdmin }) {
+  const density = useUiDensity();
+  const href = isAdmin && customerText(stop.customer);
+  return (
+    <Row title={`Gate code, stop ${stop.number}`} note={`None saved for ${stop.customer.customerName || 'this customer'}`}>
+      {href && <a href={href} aria-label={`Text ${stop.customer.customerName || 'customer'}`} className={buttonStyles({ variant: 'primary', density, className: 'no-underline' })}>Text</a>}
+    </Row>
+  );
+}
+
+export function ReadyView({ row, isAdmin }) {
+  const stockOrders = useStockOrders();
+  const items = new Map(row.stock.map((item) => [item.productId, item]));
+  const planned = new Set(row.products.map((product) => product.productId));
+  const products = [...row.products].sort((a, b) => Number(items.has(b.productId)) - Number(items.has(a.productId)));
+  const optional = row.stock.filter((item) => !planned.has(item.productId));
+  const listed = products.length + optional.length > 0;
+  const bring = row.tools.length + row.gates.length > 0;
+  return (
+    <div className="space-y-4">
+      {!row.stops.length && <div className="text-ink-secondary">No stops left today.</div>}
+      {bring && (
+        <Section title="Missing">
+          {row.tools.map(({ tool, stops }) => <Row key={tool} title={tool} note={`Not on the truck, ${forStops(stops)}`} />)}
+          {row.gates.map((stop) => <GateRow key={stop.key} stop={stop} isAdmin={isAdmin} />)}
+        </Section>
+      )}
+      {listed && (
+        <Section title="Load">
+          {products.map((product) => <LoadRow key={product.productId} product={product} item={items.get(product.productId)} stockOrders={stockOrders} />)}
+          {optional.map((item) => <LoadRow key={item.productId} item={item} stockOrders={stockOrders} />)}
+        </Section>
+      )}
+      {row.gas && (
+        <Card>
+          <CardHeader><CardTitle>Gas</CardTitle></CardHeader>
+          <div className="px-4 py-3">
+            <GasLevel gas={row.gas} />
+            <div className="text-ink-secondary">{`Read at ${formatETTime(row.gas.readAt)}`}</div>
+          </div>
+        </Card>
+      )}
+      {row.stops.length > 0 && !row.truck?.toolsListed && <div className="text-ink-secondary">{row.truck ? 'No tool list for this truck.' : 'No truck assigned.'}</div>}
+    </div>
+  );
+}
+
+function StopLine({ name, value, short, photo }) {
+  return (
+    <li className={cn('flex items-center justify-between gap-3 py-1', short && 'font-semibold text-warn-fg')}>
+      {photo}
+      <span className="min-w-0 flex-1 break-words">{name}</span>
+      {value && <span className={cn('shrink-0 text-right u-nums', !short && 'text-ink-secondary')}>{value}</span>}
+    </li>
+  );
+}
+
+function StopCard({ stop }) {
+  const held = new Set(stop.stock.filter((item) => item.status === 'hold').map((item) => item.productId));
+  const lines = stop.products.length + stop.tools.length + Number(stop.gateCode) > 0;
+  return (
+    <Card data-testid={`truck-stop-${stop.number}`}>
+      <div className="flex items-start gap-3 px-4 py-3">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-900 font-semibold text-white u-nums" aria-label={`Stop ${stop.number}`}>{stop.number}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="break-words font-semibold text-zinc-900">{stop.services.join(', ')}</div>
+              <div className="text-ink-secondary">{[clock(stop.windowStart), stop.customer.city].filter(Boolean).join(', ')}</div>
+            </div>
+            <StateTag state={stop.state} short={stop.short} />
+          </div>
+          {lines && (
+            <ul className="m-0 mt-2 list-none p-0">
+              {stop.products.map((product) => {
+                const short = held.has(product.productId);
+                return <StopLine key={product.productId} name={product.name} short={short} photo={<span className="block w-10 shrink-0"><ProductPhotoById productId={product.productId} size={40} /></span>} value={[amountText(product), short && 'short'].filter(Boolean).join(', ')} />;
+              })}
+              {stop.tools.map((tool) => <StopLine key={tool} name={tool} value="Missing" short />)}
+              {stop.gateCode && <StopLine name="Gate code" value="None saved" short />}
+            </ul>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+export function StopsView({ row }) {
+  if (!row.stops.length) return <div className="text-ink-secondary">No stops left today.</div>;
+  return <div className="space-y-3">{row.stops.map((stop) => <StopCard key={stop.key} stop={stop} />)}</div>;
+}
+
+export function TruckList({ rows, selectedId, onSelect }) {
+  return (
+    <Card className="overflow-hidden">
+      <ul className="m-0 list-none p-0" aria-label="Trucks">
+        {rows.map((row) => (
+          <li key={row.technicianId} className="border-t border-hairline border-zinc-200 first:border-t-0">
+            <Button variant="ghost" aria-current={row.technicianId === selectedId ? 'true' : undefined} onClick={() => onSelect(row.technicianId)}
+              className={cn('!block !h-auto w-full !rounded-none !border-0 !px-4 !py-3 !text-left !font-normal', row.technicianId === selectedId && '!bg-[var(--waves-ice)]')}>
+              <span className="flex items-start justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block break-words font-semibold text-zinc-900">{truckName(row)}</span>
+                  <span className="block text-ink-secondary">{row.stops.length ? [stopCount(row.stops.length), clock(row.stops[0].windowStart) && `first ${clock(row.stops[0].windowStart)}`].filter(Boolean).join(', ') : 'No stops left'}</span>
+                </span>
+                <StateTag state={row.state} short={row.short} long />
+              </span>
+              {row.gas && <GasLevel gas={row.gas} />}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export const truckName = (row) => [row.name, row.truck?.name].filter(Boolean).join(', ');

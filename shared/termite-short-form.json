@@ -1,0 +1,9 @@
+{
+  "serviceKeys": {
+    "termite_liquid": "trench",
+    "termite_trenching": "trench",
+    "termite_spot_treatment": "spot",
+    "foam_drill": "foam",
+    "foam_recurring": "foam"
+  }
+}

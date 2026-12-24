@@ -6,7 +6,7 @@
 //
 // With no `spotTargets` in the context (the guide is off, or an older server) every function answers "no target" and the sheet
 // renders and submits exactly as before.
-import { normalizeApplicationMethod } from './product-rate-prefill';
+import { normalizeApplicationMethod } from '@application-method';
 
 const lowerId = (value) => String(value ?? '').toLowerCase();
 const names = (list) => (Array.isArray(list) ? list.filter((name) => typeof name === 'string' && name.trim()) : []);

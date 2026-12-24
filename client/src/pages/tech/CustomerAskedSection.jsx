@@ -39,7 +39,7 @@ const belongsToService = (item) => OWN_KINDS.has(item.kind) || item.appointment 
 
 // Every member's list, merged: shared items once (by kind, date and text), each member's own reason or note kept with its
 // service (named only on a grouped stop). Newest first.
-function mergedItems(memberBits) {
+export function mergedItems(memberBits) {
   const grouped = (memberBits || []).length > 1;
   const seen = new Set();
   const merged = [];

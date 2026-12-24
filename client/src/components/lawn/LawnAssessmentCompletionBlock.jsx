@@ -1,11 +1,10 @@
 // client/src/components/lawn/LawnAssessmentCompletionBlock.jsx
 //
-// The lawn photo and scoring step of a lawn completion: three optional photo
-// slots (3-photo cap), quick-start score bands with +/-5 steppers, and Confirm
-// assessment (which records photos + tech scores in one confirm step). Shared by
-// SchedulePage's full completion form and FastCompleteLawnSheet.
+// The lawn photo step of a lawn completion: three photo slots (3-photo cap),
+// last visit's photo beside today's, and Confirm photos. No lawn score is asked
+// for or shown (owner 2026-12-22). Shared by SchedulePage's full completion form
+// and FastCompleteLawnSheet.
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import lawnScores from '@lawn-scores';
 import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
 import { derivePreSprayPhotoBrief, formatComparisonTag } from "./derivePreSprayPhotoBrief";
 import { Button, Input, Select, UiSurface } from "../ui";
@@ -15,13 +14,11 @@ import "./lawn-assessment-controls.css";
 const PILL = "lawn-assessment-action";
 const PILL_OUTLINE = `${PILL} lawn-assessment-outline`;
 const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
-import LawnLastVisitScores from "./LawnLastVisitScores";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
 import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
 import LawnSideBySideSlots from "./LawnSideBySideSlots";
 import { LAWN_QUICK_SLOTS, assignMissingRequiredZones, lawnPhotoReadiness } from "./lawnPhotoRequirement";
-import { clearLawnScoreDraft, fillBlankScoresFromAi, readLawnScoreDraft, useLawnScoreDraftSync } from "./lawnAssessmentDraft";
 import useAutoLawnComparison from "./useAutoLawnComparison";
 import { adminFetch } from "../../utils/admin-fetch";
 
@@ -29,32 +26,6 @@ import { adminFetch } from "../../utils/admin-fetch";
 // with Problem spot kept optional (3-photo cap).
 const QUICK_PHOTO_CAP = 3;
 const QUICK_SLOTS = LAWN_QUICK_SLOTS;
-
-export const LAWN_ASSESSMENT_METRICS = [
-  { key: "turf_density", label: "Density" },
-  { key: "weed_suppression", label: "Weed control" },
-  { key: "color_health", label: "Color" },
-  { key: "stress_damage", label: "Condition" },
-];
-
-// Quick-start band values matching the Option 1 owner calibration (2026-12-04).
-export const LAWN_SCORE_BANDS = [
-  { key: "needs_work", label: "Needs work", value: 55 },
-  { key: "watch", label: "Watch", value: 68 },
-  { key: "healthy", label: "Healthy", value: 80 },
-  { key: "strong", label: "Strong", value: 90 },
-];
-
-const EMPTY_TECH_SCORES = {
-  turf_density: null,
-  weed_suppression: null,
-  color_health: null,
-  stress_damage: null,
-};
-
-function allScoresEntered(scores) {
-  return LAWN_ASSESSMENT_METRICS.every((metric) => lawnScores.lawnScoreValue(scores?.[metric.key]) != null);
-}
 
 function mergeConfirmedResult(base, savedAssessment, visitAssessment) {
   return {
@@ -67,12 +38,6 @@ function mergeConfirmedResult(base, savedAssessment, visitAssessment) {
 function confirmErrorReadyState(err) {
   const status = Number(err?.status);
   return status >= 400 && status < 500 ? true : "failed";
-}
-
-function confirmIncompleteMessage(compact) {
-  return compact
-    ? "Fill all four scores before confirming."
-    : "Scores saved. Complete the missing scores before confirming.";
 }
 
 function pickConfirmReview(isNewAssessment, existingReview, nextReview) {
@@ -95,8 +60,7 @@ const LAWN_PHOTO_ZONES = [
 // nematode/large-patch pills, Soil K, protocol notes) were removed from this
 // sheet entirely (owner trim 2026-08-07) — nearly all were captured on every
 // visit and read by nothing, and the owner ruled the rest off too. The
-// completion capture is now photos, the gauge reading, and the four score
-// counters. The server endpoints still accept the retired keys from old
+// completion capture is now photos and the gauge reading. The server endpoints still accept the retired keys from old
 // payloads. Soil K no longer has a client input anywhere, so the plan
 // engine's profile-completeness check no longer requires it; drought_stress
 // likewise no longer reaches the planner's drought-prep selection — both are
@@ -166,62 +130,15 @@ export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos)
   }
 }
 
-function parseAssessmentScores(row = {}) {
-  const turf_density = lawnScores.lawnScoreValue(row.turf_density ?? row.turfDensity);
-  const weed_suppression = lawnScores.lawnScoreValue(row.weed_suppression ?? row.weedSuppression);
-  const color_health = lawnScores.lawnScoreValue(row.color_health ?? row.colorHealth);
-  // Preserve known AI components.
-  const fungus_control = lawnScores.lawnScoreValue(row.fungus_control ?? row.fungusControl);
-  const thatch_level = lawnScores.lawnScoreValue(row.thatch_level ?? row.thatchLevel);
-  // Legacy assessments (created before the stress_damage column) have a null
-  // stress_damage. Coercing that to 0 would make a plain re-confirm POST
-  // stress_damage: 0, which /confirm treats as an explicit "push Stress to 0"
-  // override and persists an artificially low score. Instead derive it exactly the
-  // way the server's confirm fallback does — min(fungus, thatch, AI-floor) with the
-  // legacy 95 floor — so posting the seeded chip value is a no-op, not an override.
-  // Score scale 2 (GATE_LAWN_SCORE_SCALE_V2): Condition is a rating the server never
-  // derives, so a blank one stays blank here until the technician enters it.
-  const rawStress = lawnScores.lawnScoreValue(row.stress_damage ?? row.stressDamage);
-  const components = [fungus_control, thatch_level].filter((value) => value != null);
-  const derivable = Number(row.score_scale ?? row.scoreScale) !== 2;
-  const stress_damage = rawStress != null
-    ? rawStress
-    : (derivable && components.length ? Math.min(...components, 95) : null);
-  return { turf_density, weed_suppression, color_health, fungus_control, thatch_level, stress_damage };
-}
-
-// The AI's own read — shown beside a score the technician changed, never
-// what's displayed (that's techScores/scoreSource, which may already hold the
-// technician's entry from a prior partial save). Run-backed: the run's
-// immutable scores_adjusted snapshot (visitAssessment.aiScores from the
-// server), which a save never touches. Legacy (no run, visitAssessment null):
-// the server's own read sent by the reload route, else the assessment row's
-// RAW columns — stress_damage is read raw, never parseAssessmentScores's
-// derived worst-of-fungus/thatch guess.
-function resolveAiScores(assessment = {}, visitAssessment, serverAiScores) {
-  if (visitAssessment?.aiScores) return visitAssessment.aiScores;
-  // Legacy rows: the reload route sends the server's own AI read.
-  if (serverAiScores) return serverAiScores;
-  const raw = (a, b) => lawnScores.lawnScoreValue(assessment[a] ?? assessment[b]);
-  return {
-    turf_density: raw("turf_density", "turfDensity"),
-    weed_suppression: raw("weed_suppression", "weedSuppression"),
-    color_health: raw("color_health", "colorHealth"),
-    fungus_control: raw("fungus_control", "fungusControl"),
-    thatch_level: raw("thatch_level", "thatchLevel"),
-    stress_damage: raw("stress_damage", "stressDamage"),
-  };
-}
-
 // What the block's buttons can do right now: one rule for the in-flow buttons,
 // the sheet's bar button and the ref handle. A photo still being read holds Confirm
-// until all picked files finish decoding and all 4 scores are entered.
-function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, photoCount, photoCap, readsInFlight, scoresReady, photosReady }) {
+// until all picked files finish decoding.
+function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, photoCount, photoCap, readsInFlight, photosReady }) {
   const idle = !disabled && !confirming;
   return {
     addPhoto: !hasResult && idle && modeKnown && photoCount < photoCap,
     analyze: false,
-    confirm: !confirmed && !disabled && !confirming && (hasResult || (scoresReady && photosReady && readsInFlight === 0)),
+    confirm: !confirmed && !disabled && !confirming && (hasResult || (photosReady && readsInFlight === 0)),
   };
 }
 
@@ -262,69 +179,6 @@ function ProblemSpotAnchorRow({ show = true, troubleAnchor, disabled, confirming
         <div role="status" className="text-14 text-zinc-700">{troubleAnchor.zoomWarn}</div>
       )}
     </div>
-  );
-}
-
-function LawnScoreRows({ metrics, scoreSource, techScores, result, lastVisit, confirmed, busy, stepHandlers, onFillScore }) {
-  return (
-    <ul aria-label="Lawn scores" className="m-0 list-none divide-y divide-[#E5E5E5] rounded-[16px] border border-[#E5E5E5] bg-white p-0">
-      {metrics.map((metric) => {
-        const value = lawnScores.lawnScoreValue(scoreSource?.[metric.key]);
-        const aiValue = lawnScores.lawnScoreValue(result?.aiScores?.[metric.key]);
-        const prevValue = lawnScores.lawnScoreValue(lastVisit?.scores?.[metric.key]);
-        return (
-          <li key={metric.key} className="flex min-h-[56px] items-center justify-between gap-3 px-3 py-2">
-            <div className="min-w-0">
-              <div className="text-14 font-medium text-zinc-900">{metric.label}</div>
-              {!confirmed && prevValue != null && (
-                <div data-testid={`lawn-prev-score-${metric.key}`} className="text-14 text-zinc-500">Last: {prevValue}</div>
-              )}
-              {!confirmed && aiValue != null && aiValue !== value && (
-                <div data-testid={`lawn-ai-score-${metric.key}`} className="text-14 text-zinc-500">AI {aiValue}</div>
-              )}
-            </div>
-            {confirmed ? (
-              <div className="text-16 font-medium text-zinc-900">
-                {value == null ? "—" : `${value}/100`}
-              </div>
-            ) : (
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  variant="secondary"
-                  aria-label={`Lower ${metric.label} score by 5`}
-                  disabled={busy}
-                  className={`ui-icon-action !min-w-[44px] !px-2 !text-14 ${PILL_OUTLINE}`}
-                  {...stepHandlers(metric.key, -5)}
-                >
-                  {"\u22125"}
-                </Button>
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={100}
-                  value={techScores?.[metric.key] ?? ""}
-                  disabled={busy}
-                  aria-label={`${metric.label} score`}
-                  placeholder="0-100"
-                  onChange={(e) => onFillScore(metric.key, e.target.value)}
-                  className={`!w-[72px] ${FIELD} text-center font-medium [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
-                />
-                <Button
-                  variant="secondary"
-                  aria-label={`Raise ${metric.label} score by 5`}
-                  disabled={busy}
-                  className={`ui-icon-action !min-w-[44px] !px-2 !text-14 ${PILL_OUTLINE}`}
-                  {...stepHandlers(metric.key, 5)}
-                >
-                  +5
-                </Button>
-              </div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 
@@ -371,7 +225,7 @@ function AutoComparisonBanner({ status, onRunNow, disabled }) {
   if (status === "failed") {
     return (
       <div role="status" data-testid="lawn-auto-compare-status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-        <span>Photo AI comparison unavailable — you can still confirm scores normally.</span>
+        <span>Photo AI comparison unavailable — you can still confirm the photos.</span>
         <Button type="button" variant="secondary" className={PILL_OUTLINE} disabled={disabled} onClick={onRunNow}>
           Retry AI
         </Button>
@@ -388,19 +242,6 @@ function AutoComparisonBanner({ status, onRunNow, disabled }) {
   );
 }
 
-function confirmAdjustedScores({ isNewAssessment, techScores, typedKeys, result }) {
-  if (isNewAssessment) {
-    return Object.fromEntries(LAWN_ASSESSMENT_METRICS.map(({ key }) => [key, lawnScores.lawnScoreValue(techScores?.[key]) ?? null]));
-  }
-  const out = {};
-  for (const { key } of LAWN_ASSESSMENT_METRICS) {
-    const val = lawnScores.lawnScoreValue(techScores?.[key]);
-    const saved = lawnScores.lawnScoreValue(result?.adjustedScores?.[key]);
-    if (typedKeys.has(key) || (val != null && val !== saved)) out[key] = techScores?.[key] ?? null;
-  }
-  return out;
-}
-
 function serializeAssessPhoto(photo, labelPick) {
   return {
     data: photo.data.split(",")[1],
@@ -412,13 +253,11 @@ function serializeAssessPhoto(photo, labelPick) {
 }
 
 function buildAssessmentState(response) {
-  const aiScores = resolveAiScores(response.assessment, response.visitAssessment);
-  const nextResult = { ...response, aiScores };
   const nextReview = createVisitReview(
     response.visitAssessment,
     response.assessment?.observations !== undefined ? response.assessment.observations : response.observations,
   );
-  return { nextResult, nextReview, aiScores };
+  return { nextResult: { ...response }, nextReview };
 }
 
 function assertValidAssessmentResponse(response) {
@@ -426,12 +265,6 @@ function assertValidAssessmentResponse(response) {
   const err = new Error(response?.message || "Assessment failed. Retake photos and try again.");
   err.status = 422;
   throw err;
-}
-
-function overlayScoreDraft(baseScores, serviceId) {
-  const draft = readLawnScoreDraft(serviceId);
-  if (!draft) return { scores: baseScores, typedKeys: new Set() };
-  return { scores: { ...baseScores, ...draft.scores }, typedKeys: new Set(draft.typedKeys) };
 }
 
 function LawnAssessmentCompletionBlock({
@@ -459,10 +292,7 @@ function LawnAssessmentCompletionBlock({
   technicianNotes = "",
   // The Fast Complete sheet's one-screen mode (owner 2026-10-04): the shot list
   // is the four named slots (COMPACT_SLOTS), the count is a plain "n added",
-  // no minimum-photos hint; only the four scores (the Fungus control and Thatch condition tiles never show),
-  // each one the technician may change until the assessment is confirmed
-  // (an input prefilled with the AI read, "AI n" under a changed one), then
-  // Confirm assessment and Retake as ever. onProgress reports { photos,
+  // no minimum-photos hint; then Confirm photos and Retake. onProgress reports { photos,
   // assessed } so the sheet can say what is missing, plus whether each of this
   // block's own buttons can be pressed right now (canAddPhoto, canAnalyze,
   // canConfirm) and whether an analysis or confirm is running. The ref's handle
@@ -495,8 +325,6 @@ function LawnAssessmentCompletionBlock({
   const [shotList, setShotList] = useState(false);
   // GATE_LAWN_PHOTO_LABEL_PICK: the same lookup says whether to show the customer-label chooser (off by default).
   const [labelPick, setLabelPickOn] = useState(false);
-  // The last confirmed visit's scores, from the same lookup (undefined until it answers; see LawnLastVisitScores).
-  const [lastVisit, setLastVisit] = useState(undefined);
   // Visit-1 front lawn reference photo (owner 2026-12-03), from the same lookup.
   const [baselineFrontPhoto, setBaselineFrontPhoto] = useState(null);
   // Previous confirmed visit's photos (owner 2026-12-18), from the same lookup.
@@ -516,9 +344,6 @@ function LawnAssessmentCompletionBlock({
   const photoCap = QUICK_PHOTO_CAP;
   const [result, setResult] = useState(null);
   const [visitReview, setVisitReview] = useState(null);
-  const [techScores, setTechScores] = useState(() => ({ ...EMPTY_TECH_SCORES }));
-  // Keys the technician actually typed or stepped this session.
-  const [typedKeys, setTypedKeys] = useState(() => new Set());
   const [confirmedId, setConfirmedId] = useState(null);
   const [loading, setLoading] = useState(false);
   const analyzing = false;
@@ -530,7 +355,6 @@ function LawnAssessmentCompletionBlock({
     setPhotos([]);
     setShotList(false);
     setLabelPickOn(false);
-    setLastVisit(undefined);
     setBaselineFrontPhoto(null);
     setLastVisitPhotos([]);
     setModeKnown(false);
@@ -538,8 +362,6 @@ function LawnAssessmentCompletionBlock({
     setReadingShots([]);
     setResult(null);
     setVisitReview(null);
-    setTechScores({ ...EMPTY_TECH_SCORES });
-    setTypedKeys(new Set());
     setConfirmedId(null);
     setError("");
     onConfirmed?.(null);
@@ -557,27 +379,14 @@ function LawnAssessmentCompletionBlock({
         const d = data || {};
         if (d.shotListEnabled === true) setShotList(true);
         setLabelPickOn(d.labelPickEnabled === true);
-        if (Object.prototype.hasOwnProperty.call(d, "lastVisit")) setLastVisit(d.lastVisit ?? null);
         setBaselineFrontPhoto(d.baselineFrontPhoto ?? null);
         setLastVisitPhotos(Array.isArray(d.lastVisitPhotos) ? d.lastVisitPhotos : []);
-        if (!d.assessment) {
-          const base = d.lastVisit?.scores ? { ...EMPTY_TECH_SCORES, ...parseAssessmentScores(d.lastVisit.scores) } : { ...EMPTY_TECH_SCORES };
-          const restored = overlayScoreDraft(base, service.id);
-          setTechScores(restored.scores);
-          setTypedKeys(restored.typedKeys);
-          return;
-        }
+        if (!d.assessment) return;
         const assessment = d.assessment;
-        const scores = parseAssessmentScores(assessment);
         setResult({
           success: true, visitAssessment: d.visitAssessment, preSprayPhotoBrief: d.preSprayPhotoBrief, assessment,
-          adjustedScores: scores, displayScores: scores,
-          aiScores: resolveAiScores(assessment, d.visitAssessment, d.aiScores),
           observations: assessment.observations || "",
         });
-        const restored = assessment.confirmed_by_tech ? { scores, typedKeys: new Set() } : overlayScoreDraft(scores, service.id);
-        setTechScores(restored.scores);
-        setTypedKeys(restored.typedKeys);
         setVisitReview(createVisitReview(d.visitAssessment, assessment.observations));
         if (assessment.confirmed_by_tech) {
           setConfirmedId(assessment.id);
@@ -590,7 +399,7 @@ function LawnAssessmentCompletionBlock({
       .catch(() => {
         // The lookup learned NOTHING — report failed, never ready: the parent
         // omits lawnAssessmentId so the server's visit-linked fallback (DB
-        // truth) still grounds any existing confirmed scores.
+        // truth) still finds an existing confirmed assessment.
         if (!cancelled) onReady?.("failed");
       })
       .finally(() => {
@@ -691,34 +500,18 @@ function LawnAssessmentCompletionBlock({
     });
   }
 
-  // Owner ruling 2026-10-04: the tech may change any of the four scores until
-  // the assessment is confirmed. An emptied field posts null, which the
-  // server reads as "back to the AI's score".
-  function fillScore(key, rawValue) {
-    setTypedKeys((prev) => new Set(prev).add(key));
-    setTechScores((prev) => {
-      if (!prev) return prev;
-      if (rawValue === "") return { ...prev, [key]: null };
-      const n = Number(rawValue);
-      if (!Number.isFinite(n)) return prev;
-      return { ...prev, [key]: Math.max(0, Math.min(100, Math.round(n))) };
-    });
-  }
-
-  function applyAssessmentResponse(response, capturedPhotos, mergeBlank) {
+  function applyAssessmentResponse(response, capturedPhotos) {
     void uploadOriginalPhotosInBackground(response.photoIds, capturedPhotos);
-    if (Object.prototype.hasOwnProperty.call(response, "lastVisit")) setLastVisit(response.lastVisit ?? null);
-    const { nextResult, nextReview, aiScores } = buildAssessmentState(response);
+    const { nextResult, nextReview } = buildAssessmentState(response);
     setResult(nextResult);
     setVisitReview(nextReview);
-    if (mergeBlank) setTechScores((prev) => fillBlankScoresFromAi(prev, aiScores, typedKeys));
     return { ...nextResult, nextReview };
   }
 
   async function ensureTechAssessment(overridePhotos, preSpray) {
     if (!preSpray && result?.assessment?.id) return result;
     const inflight = preSpray ? null : await autoCompare.awaitMatchingInFlight();
-    if (inflight?.response?.assessment?.id) return applyAssessmentResponse(inflight.response, inflight.captured, true);
+    if (inflight?.response?.assessment?.id) return applyAssessmentResponse(inflight.response, inflight.captured);
     const capturedPhotos = overridePhotos || photos;
     const response = await request("/admin/lawn-assessment/assess", {
       method: "POST",
@@ -731,7 +524,7 @@ function LawnAssessmentCompletionBlock({
     });
     if (preSpray) return response;
     assertValidAssessmentResponse(response);
-    return applyAssessmentResponse(response, capturedPhotos, false);
+    return applyAssessmentResponse(response, capturedPhotos);
   }
 
   async function confirm() {
@@ -745,21 +538,14 @@ function LawnAssessmentCompletionBlock({
       const isNewAssessment = !result?.assessment?.id;
       const activeResult = await ensureTechAssessment();
       const reviewForConfirm = pickConfirmReview(isNewAssessment, visitReview, activeResult.nextReview);
-      const adjustedScores = confirmAdjustedScores({ isNewAssessment, techScores, typedKeys, result: activeResult });
       const { confirmed: confirmationComplete, assessment: savedAssessment, visitAssessment } = await request("/admin/lawn-assessment/confirm", {
         method: "POST",
         body: JSON.stringify({
           assessmentId: activeResult.assessment.id,
-          adjustedScores,
           ...visitReviewPayload(reviewForConfirm),
         }),
       });
       setResult((prev) => mergeConfirmedResult(prev || activeResult, savedAssessment, visitAssessment));
-      if (savedAssessment) {
-        setTechScores(parseAssessmentScores(savedAssessment));
-        setTypedKeys(new Set());
-        clearLawnScoreDraft(service?.id);
-      }
       if (visitAssessment) {
         setVisitReview(createVisitReview(visitAssessment, savedAssessment?.observations));
       }
@@ -768,7 +554,7 @@ function LawnAssessmentCompletionBlock({
       setConfirmedId(assessmentId);
       onConfirmed?.(assessmentId);
       onReady?.(true);
-      setError(assessmentId ? "" : confirmIncompleteMessage(compact));
+      setError(assessmentId ? "" : "The photos were not confirmed. Try again.");
     } catch (err) {
       setError(err.message || "Confirm failed");
       onReady?.(confirmErrorReadyState(err));
@@ -777,25 +563,6 @@ function LawnAssessmentCompletionBlock({
     }
   }
 
-  // The -5 and +5 buttons beside a score: one step per tap, clamped 0 to 100.
-  // From a blank score the step starts at 50 (or the AI score if a legacy row exists).
-  function stepScore(key, delta) {
-    setTypedKeys((prev) => new Set(prev).add(key));
-    setTechScores((prev) => {
-      const obj = prev || EMPTY_TECH_SCORES;
-      const current = Number(obj[key]);
-      const base = obj[key] != null && obj[key] !== "" && Number.isFinite(current)
-        ? current
-        : lawnScores.lawnScoreValue(result?.aiScores?.[key]) ?? 50;
-      return { ...obj, [key]: Math.max(0, Math.min(100, Math.round(base) + delta)) };
-    });
-  }
-  function stepHandlers(key, delta) {
-    return { onClick: () => stepScore(key, delta) };
-  }
-
-  const scoreSource = techScores || result?.adjustedScores || result?.displayScores || null;
-  const scoresReady = allScoresEntered(techScores);
   const hasResult = !!result?.assessment?.id;
   const confirmed = !!confirmedId;
   const { photosReady, missingPhotoLabel } = lawnPhotoReadiness(photos, { compact, hasResult });
@@ -803,10 +570,9 @@ function LawnAssessmentCompletionBlock({
     active: { compact, hasResult, confirmed, photosReady, confirming, disabled },
     service, photos,
     postAssess: (captured) => ensureTechAssessment(captured, true),
-    onResolved: (response, captured) => applyAssessmentResponse(response, captured, true),
+    onResolved: (response, captured) => applyAssessmentResponse(response, captured),
   });
-  useLawnScoreDraftSync(serviceId, confirmed, techScores, typedKeys);
-  const can = abilities({ disabled, hasResult, confirmed, confirming, modeKnown, photoCount: photos.length, photoCap, readsInFlight, scoresReady, photosReady });
+  const can = abilities({ disabled, hasResult, confirmed, confirming, modeKnown, photoCount: photos.length, photoCap, readsInFlight, photosReady });
   function openPhotoPicker() {
     pendingShotRef.current = null;
     fileRef.current?.click();
@@ -816,8 +582,8 @@ function LawnAssessmentCompletionBlock({
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
   }));
   useEffect(() => {
-    onProgress?.({ photos: photos.length, assessed: hasResult, scoresReady, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
-  }, [photos.length, hasResult, scoresReady, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
+    onProgress?.({ photos: photos.length, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
+  }, [photos.length, hasResult, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
   // The lawn sheet (compact, with the shot list) shows lawn length as one more
   // row under the photo slots; everywhere else it stays beside the photo button.
   const showQuickSlots = compact || shotList;
@@ -840,7 +606,6 @@ function LawnAssessmentCompletionBlock({
 
   return (
     <UiSurface density="comfortable" className="flex flex-col gap-3 text-zinc-900">
-      <LawnLastVisitScores lastVisit={lastVisit} photos={lastVisitPhotos} />
       {loading && (
         <div className="text-14 text-zinc-500">Checking existing assessment...</div>
       )}
@@ -963,22 +728,11 @@ function LawnAssessmentCompletionBlock({
         <>
           <AutoComparisonBanner status={autoCompare.status} onRunNow={autoCompare.runNow} disabled={disabled || confirming} />
           <PreSprayPhotoBriefRecap result={result} />
-          <LawnScoreRows
-            metrics={LAWN_ASSESSMENT_METRICS}
-            scoreSource={scoreSource}
-            techScores={techScores}
-            result={result}
-            lastVisit={lastVisit}
-            confirmed={confirmed}
-            busy={disabled || confirming}
-            stepHandlers={stepHandlers}
-            onFillScore={fillScore}
-          />
           <div className="flex gap-2">
             {confirmed ? (
               <div className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 text-14 font-medium text-zinc-900">
                 <span aria-hidden="true">{"\u2713"}</span>
-                Assessment confirmed
+                Photos confirmed
               </div>
             ) : null}
             {confirmed && showReportPreview && serviceId ? (
@@ -997,7 +751,7 @@ function LawnAssessmentCompletionBlock({
                 onClick={confirm}
                 disabled={!can.confirm}
               >
-                {confirming ? "Confirming..." : "Confirm assessment"}
+                {confirming ? "Confirming..." : "Confirm photos"}
               </Button>
             )}
             {(hasResult || confirmed || photos.length > 0) && (
@@ -1005,9 +759,8 @@ function LawnAssessmentCompletionBlock({
                 variant="secondary"
                 className={PILL_OUTLINE}
                 onClick={() => {
-                  autoCompare.cancelPending(); clearLawnScoreDraft(serviceId);
+                  autoCompare.cancelPending();
                   setPhotos([]); setResult(null); setVisitReview(null);
-                  setTechScores({ ...EMPTY_TECH_SCORES }); setTypedKeys(new Set());
                   setConfirmedId(null); setError(""); onConfirmed?.(null);
                 }}
                 disabled={disabled || confirming}

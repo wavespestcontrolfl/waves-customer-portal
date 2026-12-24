@@ -25,6 +25,7 @@
  *                             // (same order, '' when none), for the rain ranking
  *     serviceTypes?,          // compareTechs: every service in the booking; a tech that
  *                             // cannot perform one is left out of `pickedByTech`
+ *     notBeforeMin?,          // hint mode: no start before this minute of the day, on any day
  *     quickMove?,             // Quick Move's picker: the
  *                             // route check Edit appointment uses (arrivalWindows)
  *     openTimes?,             // summary mode: the open-times
@@ -549,7 +550,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
     // (one start per gap); `every` is each start that fits, for the summary.
     const { ranked: slots, every: everyStart } = hint
       ? await guardHintStarts(rawSlots, {
-        today, sameDayFloorMin, step, spanMin, excluded, topN: requestedTopN, every: plan.summary, perTech: plan.openTimes === true,
+        today, sameDayFloorMin, notBeforeMin: req.body.notBeforeMin, step, spanMin, excluded, topN: requestedTopN, every: plan.summary, perTech: plan.openTimes === true,
       })
       : { ranked: rawSlots };
     // A compareTechs request asks for the hour on every route instead of the

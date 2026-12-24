@@ -13,7 +13,7 @@ export function RecapDraftPanel({ draft, onRestore }) {
           {draft.restoreError && <ActionFeedback error className="tech-visit-feedback">{draft.restoreError}</ActionFeedback>}
           <div className="tech-visit-actions">
             <Button className="tech-visit-action tech-visit-primary" disabled={!!draft.restoreError} onClick={onRestore}>Restore draft</Button>
-            <Button variant="ghost" className="tech-visit-action" onClick={draft.discard}>Discard draft</Button>
+            <Button variant="ghost" className="tech-visit-action" onClick={draft.discard}>Discard</Button>
           </div>
         </div>
       )}

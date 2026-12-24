@@ -71,28 +71,29 @@
   background: #FFF176;
 }
 
-/* SECONDARY — teal 1.5px outline, teal text (ghost pill; pairs with gold primary) */
+/* SECONDARY — dark blue 1.5px outline and text (ghost pill; pairs with gold primary).
+   #065A8C, not #009CDE: bright blue text is only 3.1:1 on white (AA needs 4.5:1). */
 .btn-secondary[data-surface="customer"],
 .btn-secondary:not([data-surface]) {
   background: transparent;
-  color: #009CDE;
+  color: #065A8C;
   font-size: 15px;
   font-weight: 600;
   line-height: 1;
   padding: 12px 20px;
   min-height: 44px;
-  border: 1.5px solid #009CDE;
+  border: 1.5px solid #065A8C;
 }
 .btn-secondary[data-surface="customer"]:hover:not(:disabled),
 .btn-secondary:not([data-surface]):hover:not(:disabled) {
   background: #E3F5FD;
 }
 
-/* TERTIARY — text link on brand blue. Reads as inline prose. */
+/* TERTIARY — text link in the same dark blue. Reads as inline prose. */
 .btn-tertiary[data-surface="customer"],
 .btn-tertiary:not([data-surface]) {
   background: transparent;
-  color: #009CDE;
+  color: #065A8C;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.2;

@@ -2,7 +2,7 @@
 
 Stable integer codes for referencing vendors in seed migrations. The UUID `vendors.id` is the FK; the `code` is the stable human-readable handle. If a vendor is renamed or replaced, edit the vendor row — the code stays.
 
-Codes assigned in original insertion order from `20260401000019_inventory.js:50-73`. Do not reorder. Append new vendors with `code = 27, 28, ...` (24 = Gemplers, seeded by `20260903000020_supplies_auto_reorder.js`; 25 = Sticker Mule, seeded by `20260903000030_vendor_orders.js`; 26 = Walmart Business, seeded by `20261214233000_seed_walmart_business_vendor.js`).
+Codes assigned in original insertion order from `20260401000019_inventory.js:50-73`. Do not reorder. Append new vendors with `code = 28, 29, ...` (24 = Gemplers, seeded by `20260903000020_supplies_auto_reorder.js`; 25 = Sticker Mule, seeded by `20260903000030_vendor_orders.js`; 26 = Walmart Business, seeded by `20261214233000_seed_walmart_business_vendor.js`).
 
 | Code | Vendor                    | Type                  |
 |------|---------------------------|-----------------------|
@@ -32,6 +32,8 @@ Codes assigned in original insertion order from `20260401000019_inventory.js:50-
 | 24   | Gemplers                  | online                |
 | 25   | Sticker Mule              | online                |
 | 26   | Walmart Business          | online                |
+| 27   | Costco                    | online                |
+| 28   | MyPestWarehouse           | online                |
 
 ---
 

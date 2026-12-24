@@ -30,11 +30,15 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
   let server;
   let base;
 
+  // No number twice in a run: a call back closes every open voicemail from its number, so a repeat changes the count.
+  let nextPhone = 1000 + Math.floor(Math.random() * 1000);
+  const phone = () => `+1941555${nextPhone++}`;
+
   async function call(fields) {
     const [row] = await db('call_log').insert({
       direction: 'inbound',
       answered_by: 'voicemail',
-      from_phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      from_phone: phone(),
       transcription: `Hi, please call me back about ants (${RUN})`,
       recording_url: 'https://example.invalid/recording',
       ...fields,
@@ -43,7 +47,6 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     return row.id;
   }
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
   // A staff call back that reached the person (staff-contact.js personCallBack).
   const reachedCall = (to, fields = {}) => call({
     direction: 'outbound', answered_by: 'human', to_phone: to, from_phone: '+19412975749', source: 'admin-callback',
@@ -221,6 +224,18 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     expect(await waiting([message, after])).toEqual([message, after]);
     await reachedCall(both);
     expect(await waiting([message, after])).toEqual([]);
+  });
+
+  test('?promised=1 lists the calls with an open callback promise of ours', async () => {
+    const { whereVoicemailList } = require('../services/voicemail-inbox');
+    const promise = async (fields) => {
+      const id = await call({ answered_by: 'human', created_at: ago(90 * DAY) });
+      await db('call_commitments').insert({ call_log_id: id, commitment_key: 'k', party: 'waves', kind: 'callback', description: 'Call back', ...fields });
+      return id;
+    };
+    const open = await promise({});
+    const others = [await promise({ status: 'dismissed' }), await promise({ party: 'customer' }), await promise({ kind: 'other' }), await call({ answered_by: 'human' })];
+    expect(await db('call_log as cl').whereIn('cl.id', [open, ...others]).modify(whereVoicemailList, { promised: '1' }).pluck('cl.id')).toEqual([open]);
   });
 
   test('refuses a call that is not a voicemail, an unknown id and a bad id', async () => {

@@ -216,7 +216,7 @@ describe("service catalog", () => {
   });
 
   it.each([
-    ["an edit", "?service=roach", "Save Changes"],
+    ["an edit", "?service=roach", "Save"],
     ["a new service", "?service=new", "Create Service"],
   ])("refuses a price finer than a cent on %s, before anything is sent", async (_what, link, save) => {
     renderPage("/admin/service-library" + link);
@@ -319,7 +319,7 @@ describe("service catalog", () => {
     renderPage("/admin/service-library?service=foam");
     await waitFor(() => expect(nameBox()).toHaveValue("Foam Visit"));
     expect(screen.getByRole("spinbutton", { name: "Duration (min)" })).toHaveValue(null);
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("says when the catalog did not load, and tries again", async () => {
@@ -330,7 +330,7 @@ describe("service catalog", () => {
     expect(screen.queryByText("No services found")).not.toBeInTheDocument();
 
     vi.stubGlobal("fetch", working);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await row("Ant Trail")).toBeInTheDocument();
     expect(screen.queryByText(/unavailable/)).not.toBeInTheDocument();
   });

@@ -71,7 +71,7 @@ describe('gate off or unset', () => {
     expect('referee' in result).toBe(false);
     expect(Object.keys(result).sort()).toEqual([
       'contextHash', 'failures', 'fallbackUsed', 'findings', 'grassType', 'latencyMs', 'model', 'observations', 'photoQuality',
-      'promptVersion', 'provider', 'raw', 'reason', 'scores', 'severities', 'status', 'technicianNotesPresent', 'usage', 'visionContext',
+      'promptVersion', 'provider', 'raw', 'reason', 'severities', 'status', 'technicianNotesPresent', 'usage', 'visionContext',
     ]);
     expect(result.raw).toBe(json);
     expect(dispatchWithFallback.mock.calls[0][1]).toMatchObject({ system: input.SYSTEM_PROMPT, promptVersion: input.PROMPT_VERSION });
@@ -253,17 +253,16 @@ describe('a name disagreement draws Fable', () => {
     expect(payload.text).toContain('Assess the lawn in the 2 numbered photos');
   });
 
-  test('pick b (Sol side): the name swaps, confidence caps at moderate, scores and severities never move', async () => {
-    const g = setup(fableOk([{ id: 'd1', pick: 'b' }]), { solOverrides: { scores: { turf_density: { determinable: true, value: 5 }, weed_coverage: { determinable: true, value: 90 }, color_health: { determinable: true, value: 1 } }, severities: { ...answer().severities, insect_damage: sig('severe', 'high') } } });
+  test('pick b (Sol side): the name swaps, confidence caps at moderate, severities never move', async () => {
+    const g = setup(fableOk([{ id: 'd1', pick: 'b' }]), { solOverrides: { severities: { ...answer().severities, insect_damage: sig('severe', 'high') } } });
     const baseline = await withGateOff(g);
     const result = await analyzeVisit({ photos });
     expect(result.findings[0]).toMatchObject({
       name: 'Brown patch', confidence: 'moderate', severity: 'mild', urgency: 'follow_up',
       customer_wording: 'wording for Brown patch', confirmation_step: 'check for Brown patch', label: 'large patch (fungal) activity',
     });
-    // The untouched finding, scores, severities and grass are exactly Gemini's.
+    // The untouched finding, severities and grass are exactly Gemini's.
     expect(result.findings[1]).toEqual(baseline.findings[1]);
-    expect(result.scores).toEqual(baseline.scores);
     expect(result.severities).toEqual(baseline.severities);
     expect(result.grassType).toBe(baseline.grassType);
     expect(result.observations).toBe(baseline.observations);
@@ -383,7 +382,7 @@ describe('a name disagreement draws Fable', () => {
   test('every Fable-settled result stays internal: referee never reaches findings, customer copy, or the run row', async () => {
     setup(fableOk([{ id: 'd1', pick: 'b' }]));
     const result = await analyzeVisit({ photos });
-    expect(JSON.stringify([result.findings, result.observations, result.photoQuality, result.severities, result.scores])).not.toMatch(/referee|geminiName|second_opinion/i);
+    expect(JSON.stringify([result.findings, result.observations, result.photoQuality, result.severities])).not.toMatch(/referee|geminiName|second_opinion/i);
     const row = runRowFor({ assessment: { id: 'a1', customer_id: 'c1' }, analysis: result, photoRecords: [] });
     expect(JSON.stringify(row)).not.toMatch(/referee|geminiName|solName/i);
     expect(Object.keys(row)).not.toContain('referee');

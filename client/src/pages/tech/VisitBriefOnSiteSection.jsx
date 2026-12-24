@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageSquare, Phone } from 'lucide-react';
 import BeforeYouGoBox from '../../components/schedule/BeforeYouGoBox';
+import LineTextBox from '../../components/tech/LineTextBox';
 import { JobOnSiteContact, resolveOnSiteContact } from '../../components/schedule/OnSiteContactRow';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { useConfirmDialog } from '../../components/ui';
@@ -43,52 +44,7 @@ const CARD = {
 // The same card the office screens draw (owner 2026-12-22: the office rendering "for both").
 const ONSITE_CARD = { marginBottom: 12, padding: '12px 14px', borderRadius: 14, border: `1px solid ${CARD.border}`, background: CARD.surface };
 const CALL_LOCK_MS = 45000;
-const LINE_TEXT_MAX = 600;
 const noteStyle = { fontSize: 13, color: CARD.muted, margin: '6px 0 0' };
-
-function OnSiteTextCompose({ line, contactName, onSend, onClose, onBusyChange }) {
-  const [body, setBody] = useState('');
-  const [state, setState] = useState({ busy: false, error: '', sent: false });
-  async function send() {
-    const text = body.trim();
-    if (!text || state.busy) return;
-    setState({ busy: true, error: '', sent: false });
-    onBusyChange?.(true);
-    try {
-      await onSend(text);
-      setState({ busy: false, error: '', sent: true });
-      setBody('');
-    } catch (err) {
-      setState({ busy: false, error: String(err?.message || err).slice(0, 160), sent: false });
-    } finally {
-      onBusyChange?.(false);
-    }
-  }
-  return (
-    <div data-testid="onsite-line-text-compose" style={{ marginTop: 8, padding: 10, borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: CARD.surface }}>
-      <div style={{ fontSize: 13, color: CARD.muted, margin: '0 0 6px' }}>Text {contactName} (on-site) from {line.formatted}</div>
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value.slice(0, LINE_TEXT_MAX))}
-        placeholder="Arriving in about 10 minutes."
-        rows={3}
-        aria-label="Message to on-site contact"
-        style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: CARD.surface, color: CARD.text, fontSize: 15, resize: 'vertical' }}
-      />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 44, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: 'none', background: CARD.ink, color: CARD.onInk, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
-          {state.busy ? 'Sending…' : 'Send'}
-        </button>
-        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 44, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: 'transparent', color: CARD.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>
-          Close
-        </button>
-        <span style={{ fontSize: 13, color: CARD.muted, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
-      </div>
-      {state.sent && <p role="status" style={{ ...noteStyle, color: CARD.text }}>Sent.</p>}
-      {state.error && <p role="alert" style={{ ...noteStyle, color: CARD.red }}>{state.error}</p>}
-    </div>
-  );
-}
 
 function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, request, onEntryBusy, confirm }) {
   const { contact, service, serviceLabels } = entry;
@@ -151,10 +107,12 @@ function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, req
           {callState.note && <p role="status" style={noteStyle}>{callState.note}</p>}
           {callState.error && <p role="alert" style={{ ...noteStyle, color: CARD.red }}>{callState.error}</p>}
           {composeOpen && (
-            <OnSiteTextCompose
-              line={line.line}
-              contactName={contact.name}
-              onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, body, target: 'onsite' }) })}
+            <LineTextBox
+              testId="onsite-line-text-compose"
+              heading={`Text ${contact.name} (on-site) from ${line.line.formatted}`}
+              label="Message to on-site contact"
+              to={{ onSiteVisitId: service.id }}
+              onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, ...text, target: 'onsite' }) })}
               onClose={() => setComposeOpen(false)}
               onBusyChange={setTextBusy}
             />

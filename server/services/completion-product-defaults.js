@@ -252,6 +252,14 @@ function cardRatesFor(lines, catalogRows, hints) {
   return rates;
 }
 
+// The visit card's mixed products with the sprayers each goes out of (mixRates `sprayers`).
+const sprayerRows = (visit) => (visit?.mixRates || []).filter((row) => row.perGallon && Array.isArray(row.sprayers));
+
+// Those rows against the catalog, as [{ id, sprayers }]: the close-out states a full tank of each sprayer.
+function cardSprayersFor(rows, catalogRows) {
+  return rows.map((row) => ({ id: resolveCatalogProductForName(row.product, catalogRows)?.id, sprayers: row.sprayers })).filter((row) => row.id);
+}
+
 // -- visit resolution + precedence (pure) ------------------------------
 
 // Resolves which protocol visit a service maps to and, from it, the
@@ -297,7 +305,7 @@ function resolveCompletionDefaultProductNames({
   if (programKey === 'lawn') {
     return {
       programKey, matchedVisit, source: 'excluded_lawn', entries: [], names: [],
-      methodsByName: {}, labelRateMetaByName: {}, pickerNames: [], cardRateLines: [],
+      methodsByName: {}, labelRateMetaByName: {}, pickerNames: [], cardRateLines: [], sprayerRows: [],
     };
   }
 
@@ -306,14 +314,14 @@ function resolveCompletionDefaultProductNames({
   if (protocolNames.length) {
     return {
       programKey, matchedVisit, source: 'protocol_visit', entries, names: protocolNames,
-      pickerNames: [], ...lineFactsByName(visit, protocolNames), cardRateLines: cardRateLines(visit),
+      pickerNames: [], ...lineFactsByName(visit, protocolNames), cardRateLines: cardRateLines(visit), sprayerRows: sprayerRows(visit),
     };
   }
 
   // Bee & Wasp keeps completionDefaultProducts empty (species ID/referral first),
   // but exposes its mixRates products as 1-tap picker pills on Fast Complete.
   const pickerNames = pickerNamesForVisit(programKey, visit);
-  return { programKey, matchedVisit, source: 'none', entries: [], names: [], pickerNames, ...lineFactsByName(visit, pickerNames), cardRateLines: cardRateLines(visit) };
+  return { programKey, matchedVisit, source: 'none', entries: [], names: [], pickerNames, ...lineFactsByName(visit, pickerNames), cardRateLines: cardRateLines(visit), sprayerRows: sprayerRows(visit) };
 }
 
 function resolvePickerProducts(pickerNames, resolved, catalogRows, cardRates) {
@@ -519,7 +527,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
 
     const rateLines = resolved.cardRateLines;
     const pickerNames = resolved.pickerNames;
-    if (resolved.entries.length + rateLines.length + pickerNames.length === 0) {
+    if (resolved.entries.length + rateLines.length + pickerNames.length + resolved.sprayerRows.length === 0) {
       return { serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit, source: resolved.source, products: [], unresolved: [], holds };
     }
 
@@ -531,11 +539,13 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
     const catalogRows = await loadActiveCatalogWithAliases(db);
     const { products, unresolved } = resolveCatalogEntries(resolved.entries, resolved, catalogRows);
     const cardRates = cardRatesFor(rateLines, catalogRows, hints);
+    const cardSprayers = cardSprayersFor(resolved.sprayerRows, catalogRows);
     const pickerProducts = resolvePickerProducts(pickerNames, resolved, catalogRows, cardRates);
     return {
       serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit,
       source: resolved.source, products, unresolved, holds,
       ...(cardRates.length && { cardRates }),
+      cardSprayers,
       ...(pickerProducts.length && { pickerProducts }),
     };
   } catch (err) {

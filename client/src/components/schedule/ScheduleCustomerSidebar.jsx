@@ -527,7 +527,7 @@ export default function ScheduleCustomerSidebar({
                 disabled={!noteDirty || savingNote}
                 variant="primary" density="comfortable" className="min-h-11"
               >
-                {savingNote ? 'Saving...' : 'Save note'}
+                {savingNote ? 'Saving...' : 'Save'}
               </Button>
             </div>
           </Section>

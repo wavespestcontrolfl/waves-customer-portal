@@ -10,6 +10,7 @@ const { storeLawnWateringYieldNote } = require('../services/service-report/lawn-
 const logger = require('../services/logger');
 const StripeService = require('../services/stripe');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { normalizeApplicationMethod } = require('../../shared/application-method.cjs');
 const { serviceDateOnly, invoiceDueBaseDay } = require('../utils/invoice-due-base-day');
 const trackTransitions = require('../services/track-transitions');
 const { stampedDivergesSql } = require('../services/stamped-address');
@@ -156,10 +157,10 @@ const { correctedMethod: correctedGranularMethod } = require('./service-report/r
 const { freezeWatchItems, visitWatchMonth } = require('./tree-shrub-watch-items');
 const { freezePestCheck } = require('./tree-shrub-pest-check');
 const { inferTreeShrubOrdinanceZone, validateTreeShrubCloseout, validateTreeShrubTypedCompliance, deriveTreeShrubTreatments, dropSprayGallonsWithoutLiquidApplication } = require('../services/tree-shrub-closeout');
-const { scoreAndStoreTreeShrubAssessment, storeTreeShrubAssessmentFromReview, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
+const { scoreAndStoreTreeShrubAssessment, storeTreeShrubAssessmentFromReview, reviewedRead, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
 const { resolveCompletionProfileForScheduledService, resolveCompletionDeliveryPosture } = require('../services/service-completion-profiles');
 const ActivityIndicators = require('../services/service-report/activity-indicators');
-const { technicianReportCustomerCopy, fourSectionReport, customerCopyViolations } = require('../services/service-report/technician-report-copy');
+const { technicianReportCustomerCopy, fourSectionReport, customerCopyViolations, quotedFindingsViolations } = require('../services/service-report/technician-report-copy');
 const { writerRulesRejection, groundedTimeframePhrases, draftDatePhrases, activeIngredientsMentioned } = require('../services/service-report/report-writer-rules');
 const CompanionCompletions = require('../services/service-report/companion-completions');
 
@@ -264,51 +265,15 @@ async function runtimeServiceReportFlag(req, flagKey, envKey, defaultValue = fal
   return isUserFeatureEnabled(req.technicianId, flagKey, defaultValue).catch(() => !!defaultValue);
 }
 
-function normalizeServiceReportApplicationMethod(value = '') {
-  const normalized = String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  if (!normalized) return '';
-  if ([
-    'perimeter_spray',
-    'broadcast_spray',
-    'spot_treatment',
-    'granular_broadcast',
-    'bait_placement',
-    'station_check',
-    'fog_ulv',
-    'foliar_spray',
-    'trunk_injection',
-    'pin_stream',
-    'wood_spray',
-    'brush_roller',
-    'wood_injection',
-    'foam',
-  ].includes(normalized)) return normalized;
-  if (normalized.includes('trunk') || normalized.includes('inject')) return 'trunk_injection';
-  if (normalized.includes('foliar')) return 'foliar_spray';
-  if (normalized.includes('pin')) return 'pin_stream';
-  if (normalized.includes('granular')) return 'granular_broadcast';
-  if (normalized.includes('bait') || normalized.includes('gel') || normalized.includes('glue')) return 'bait_placement';
-  if (normalized.includes('station')) return 'station_check';
-  if (normalized.includes('fog') || normalized.includes('ulv')) return 'fog_ulv';
-  if (normalized.includes('spot')) return 'spot_treatment';
-  if (normalized.includes('broadcast')) return 'broadcast_spray';
-  if (normalized.includes('perimeter') || normalized.includes('band')) return 'perimeter_spray';
-  return normalized;
-}
-
 function inferServiceReportApplicationMethod(product = {}, productInput = {}, serviceLine = 'pest') {
-  const explicit = normalizeServiceReportApplicationMethod(
+  const explicit = normalizeApplicationMethod(
     productInput.applicationMethod || productInput.method || product.application_method || product.method,
   );
   // A granular product is never stored with a broadcast spray method, whatever the sheet sent.
   if (explicit) return correctedGranularMethod(explicit, product);
   const category = String(product.category || product.product_category || '').toLowerCase();
-  if (category.includes('bait') || category.includes('gel') || category.includes('glue')) return 'bait_placement';
-  if (category.includes('fert') || category.includes('granular')) return 'granular_broadcast';
+  if (/bait|gel|glue/.test(category)) return 'bait_placement';
+  if (/fert|granular/.test(category)) return 'granular_broadcast';
   if (serviceLine === 'mosquito') return 'fog_ulv';
   // The lawn fallback is corrected too, so the stored method and the report label agree.
   if (serviceLine === 'lawn') return category.includes('herb') ? 'spot_treatment' : correctedGranularMethod('broadcast_spray', product);
@@ -346,12 +311,17 @@ function deriveCockroachWorkFromSubmittedProducts({ products = [], catalogRowsBy
 }
 
 function requiresLinearFtForReportApplication(method) {
-  return normalizeServiceReportApplicationMethod(method) === 'perimeter_spray';
+  return normalizeApplicationMethod(method) === 'perimeter_spray';
 }
 
 function requiresSqftForReportApplication(method, serviceLine = 'pest') {
-  const normalized = normalizeServiceReportApplicationMethod(method);
+  const normalized = normalizeApplicationMethod(method);
   return serviceLine === 'lawn' && ['broadcast_spray', 'granular_broadcast'].includes(normalized);
+}
+
+// The technician tapped "Treated" on something the customer reported, so the visit was not one with no activity.
+function anyAskTreated(asks) {
+  return Object.values(asks?.answers || {}).some((answer) => answer?.answer === 'treated');
 }
 
 function shouldInsertNoActivityFinding({
@@ -361,11 +331,11 @@ function shouldInsertNoActivityFinding({
   recommendations = [],
   concernText = '',
   activityScore = null,
+  reserviceAsks,
 } = {}) {
   return visitOutcome === 'completed'
-    && !observations.length
-    && !formObservations.length
-    && !recommendations.length
+    && !anyAskTreated(reserviceAsks)
+    && ![...observations, ...formObservations, ...recommendations].length
     && !String(concernText || '').trim()
     // A non-zero activity rating means SOMETHING was seen — stamping "All
     // inspected zones were clear of pest activity" beside a 2/5 rating made
@@ -3138,9 +3108,11 @@ function completionStructuredObservationAllowlist({
   resolvedSpecialtyServiceKey = null,
   completionProfile = null,
 }) {
+  // A specialty lane on the lawn line (dethatching, plugging, top dressing, soil test) sends its own findings.
+  const specialtyObservations = observationsForSpecialtyService(resolvedSpecialtyServiceKey);
   const legacyObservations = reportServiceLine === 'lawn' && !typedFindingsType
-    ? LAWN_STRUCTURED_OBSERVATIONS
-    : observationsForSpecialtyService(resolvedSpecialtyServiceKey);
+    ? [...LAWN_STRUCTURED_OBSERVATIONS, ...specialtyObservations]
+    : specialtyObservations;
   const completionIdentity = `${reportServiceLine}:${typedFindingsType || 'untyped'}`;
   let routineFamily = resolvedSpecialtyServiceKey
     ? null
@@ -4844,8 +4816,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
     // "This mode never mints" for both invoice deciders below: a formless
     // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout) and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout });
+    // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -5051,7 +5023,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             : []),
         ];
         const copyViolations = [...new Set(
-          customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)),
+          [...customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)), ...quotedFindingsViolations(structuredFindings, recommendations)],
         )];
         if (copyViolations.length) {
           return {
@@ -5104,10 +5076,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             typedScoreSource = activityScoreSource === 'derived' && derived?.score === activityScore
               ? 'derived'
               : 'technician';
-          } else if (derived) {
-            typedActivityScore = derived.score;
-            typedScoreSource = 'derived';
-          } else {
+          } else if (!ActivityIndicators.ACTIVITY_SCORE_OPTIONAL_TYPES.includes(typedFindingsType)) {
             // Tech-set-only gauge (no findings field to derive from — the
             // derive-mapped case is handled above) — still required on a
             // completed visit.
@@ -9373,7 +9342,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // activityScore only arrives on typed completions (which are
             // already excluded above) — without the client rating the guard
             // never fired on ordinary visits (codex P1 #3043).
-            activityScore: activityScore ?? effectiveClientPestRating,
+            activityScore: activityScore ?? effectiveClientPestRating, reserviceAsks: reserviceAsksFrozen,
           })
         ) {
           await trx('service_findings').insert({
@@ -9596,17 +9565,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
               blackoutStatus: p.blackoutStatus || null,
             });
 
-            const deduction = await deductProductInventory(trx, {
-              product,
-              productInput: p,
-              serviceProduct,
-              serviceRecord: record,
-              scheduledService: svc,
-              overCeiling,
-            });
-            inventoryDeductions.push(deduction);
+            inventoryDeductions.push(await deductProductInventory(trx, {
+              product, productInput: p, serviceProduct, serviceRecord: record, scheduledService: svc, overCeiling,
+            }));
           }
         }
+
+        // The traps a setup visit puts out have no product line (trap-stock-usage.js), so they come off stock here.
+        inventoryDeductions.push(...await require('./trap-stock-usage').takeSetupTraps(trx, {
+          isIncompleteVisit, visitPerformed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        }));
 
         // 2b. FDACS compliance ledger (property_application_history) — the
         // application-record rows the DACS inspector export
@@ -11312,13 +11281,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
         ? packetContext.verifiedTreeShrubPhotosHash
         : treeShrubPhotosHash(submitted.map((p) => p.data));
       const reviewSigned = reviewPhotosHash && review && review.signature
-        && review.signature === treeShrubReviewSignature(review.scores, review.scoredCount, svc.id, reviewPhotosHash, review.observations);
+        && review.signature === treeShrubReviewSignature(reviewedRead(review), review.scoredCount, svc.id, reviewPhotosHash, review.observations);
       let scoringPromise = null;
-      if (review && review.scores && typeof review.scores === 'object' && allUploaded && previewCoveredAll && reviewSigned) {
+      if (review && allUploaded && previewCoveredAll && reviewSigned) {
         const reviewPhotos = scorable.map(({ p, row }) => ({ s3_key: row.s3_key || null, url: row.url || null, caption: p.caption || null, zone: p.zone || p.zoneId || null }));
         scoringPromise = storeTreeShrubAssessmentFromReview({
           service: assessService,
-          scores: review.scores,
+          read: reviewedRead(review),
           decisions: Array.isArray(review.decisions) ? review.decisions : (Array.isArray(review.findings) ? review.findings : []),
           photos: reviewPhotos,
           observations: typeof review.observations === 'string' ? review.observations : '',
@@ -17948,9 +17917,8 @@ module.exports = {
   parseCompletionReviewDelayMinutes,
   deriveCockroachWorkFromSubmittedProducts,
 };
-// The method vocabulary and area rules /complete enforces per product row,
+// The method inference and area rules /complete enforces per product row,
 // exported so the lawn re-service fast-context offers exactly what it accepts.
-module.exports.normalizeServiceReportApplicationMethod = normalizeServiceReportApplicationMethod;
 module.exports.inferServiceReportApplicationMethod = inferServiceReportApplicationMethod;
 module.exports.requiresLinearFtForReportApplication = requiresLinearFtForReportApplication;
 module.exports.requiresSqftForReportApplication = requiresSqftForReportApplication;

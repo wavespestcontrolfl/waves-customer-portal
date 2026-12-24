@@ -278,7 +278,7 @@ function HubContent({ loading, loadError, retryHealth, visibleItems, activeCateg
         <CardBody className="flex flex-col items-center gap-3 py-10 text-center">
           <p className="text-ui-body text-ink-secondary">{emptyText}</p>
           {query.trim() && (
-            <Button variant="ghost" onClick={onClearQuery}>Clear search</Button>
+            <Button variant="ghost" onClick={onClearQuery}>Clear</Button>
           )}
         </CardBody>
       </Card>

@@ -120,7 +120,7 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     expect(res.warnings.some((w) => /clamped to 60%/i.test(w))).toBe(true);
   });
 
-  test('public-ranges removes WaveGuard % claim on termite bait, uses 0.5 ft trench depth, and sweeps 20 foam points', () => {
+  test('public-ranges removes WaveGuard % claim on termite bait, starts trenching at 1 ft, and sweeps 20 foam points', () => {
     const ranges = computePublicPricingRanges({ refresh: true });
     const bait = ranges.services.find((s) => s.key === 'termite_bait_monitoring');
     const trench = ranges.services.find((s) => s.key === 'termite_trenching');
@@ -130,19 +130,19 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     expect(bait.notes).toMatch(/Counts toward your WaveGuard multi-service tier/i);
     expect(foam.high).toBe(priceFoamDrill(20, {}).price);
 
-    // 0.5 ft baseline trench price on smallest typical profile matches calculatePerimeter(1085, 'simple')
-    const minTrenchAtHalfFt = Math.min(...Object.keys(SPECIALTY.trenching.products).map((productKey) => priceTrenching({ footprint: 1085 }, {
+    // The 1 ft starting price on smallest typical profile matches calculatePerimeter(1085, 'simple')
+    const minTrench = Math.min(...Object.keys(SPECIALTY.trenching.products).map((productKey) => priceTrenching({ footprint: 1085 }, {
       perimeterLF: calculatePerimeter(1085, 'simple'),
       productKey,
       applicationRate: 'standard',
-      trenchDepthFt: 0.5,
+      trenchDepthFt: 1,
       warrantyTier: 'none',
       concretePct: 0.2,
       labelConfirmed: true,
       labelBottle: BIFENTHRIN_LABEL_BOTTLE,
     }).price));
-    expect(trench.low).toBe(Math.floor(minTrenchAtHalfFt));
-    expect(trench.low).toBeLessThan(2000);
+    expect(trench.low).toBe(Math.floor(minTrench));
+    expect(trench.low).toBeLessThan(2100);
   });
 
   test('FL Rule 12A-1.009: commercial WDO & termite inspections are taxable, residential exempt', async () => {

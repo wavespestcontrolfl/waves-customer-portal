@@ -23,12 +23,13 @@ const { decodedBase64Bytes } = require('../utils/request-photo-validation');
 const shotListLive = () => require('../config/feature-gates').gateEnvValue('GATE_LAWN_SHOT_LIST');
 // GATE_LAWN_PHOTO_LABEL_PICK: the technician's customer-facing label for a photo (shot-list captures only).
 const labelPickLive = () => shotListLive() && require('../config/feature-gates').lawnPhotoLabelPickLive();
-// GATE_LAWN_SCORE_SCALE_V2 (owner 2026-10-24): the scale a new lawn read uses. A
-// partial gates module (route test doubles) reads as off.
+// GATE_LAWN_SCORE_SCALE_V2: the history a new assessment row joins. A partial
+// gates module (route test doubles) reads as off.
 const scoreScaleV2Live = () => {
   const gates = require('../config/feature-gates');
   return typeof gates.lawnScoreScaleV2Live === 'function' && gates.lawnScoreScaleV2Live();
 };
+const scoreScaleStamp = () => (scoreScaleV2Live() ? { score_scale: 2 } : {});
 const lightMatchLive = () => Boolean(require('../config/feature-gates').lawnPhotoLightMatchLive());
 const visitResult = require('../services/lawn-visit-result');
 const visitScores = require('../services/lawn-visit-scores');
@@ -37,8 +38,6 @@ const visitDelivery = require('../services/lawn-visit-delivery');
 const KnowledgeBridge = require('../services/knowledge-bridge');
 const LawnIntel = require('../services/lawn-intelligence');
 const { withConcurrency, mergePhotoComposites } = require('../services/lawn-photo-merge');
-const { visitSeasonAdjust } = require('../services/service-report/lawn-seasonality');
-const { fetchRecentMinTempF } = require('../services/service-report/application-conditions');
 const { loadCustomerGrassContext, GRASS_SOURCE, photoAiWritesGrass } = require('../services/lawn-grass-context');
 const { getProtocolWindowContext, summarizeProtocolContext } = require('../services/lawn-protocol-operating-layer');
 const { visitProtocolQuery } = require('../services/lawn-program');
@@ -53,7 +52,7 @@ const {
   notesFingerprint,
 } = require('../services/lawn-assess-dedupe');
 
-function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 }) {
+function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled }) {
   const promptVersion = shotListEnabled ? 'lawn-visit-v1-shot-list-lighting-scale2' : 'lawn-visit-v1-lighting-scale2';
   const contextHash = crypto.createHash('sha256')
     .update(`tech-scored:${customerId}:${serviceId || ''}:${photos.length}:${promptVersion}`)
@@ -74,51 +73,39 @@ function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnable
     photoQuality: photos.map((_, idx) => ({ photo: idx + 1, quality: 'adequate', issue: 'none' })),
     findings: [],
     severities: null,
-    scores: {},
     grassType: null,
     observations: NO_OBSERVATIONS,
-    ...(scale2 ? { scoreScale: 2 } : {}),
   };
 }
 
-const EMPTY_TECH_DISPLAY_SCORES = Object.freeze({
-  turf_density: null,
-  weed_suppression: null,
-  color_health: null,
-  fungus_control: null,
-  thatch_level: null,
-  stress_damage: null,
-  observations: NO_OBSERVATIONS,
-});
-
-function resolveTechOrVisitScores({ visitAnalysis, visitAssessmentEnabled, techScoringMode, seasonAdjust }) {
+// What /assess stores from the photo read beside the findings: the watering and drought
+// signals, the note and the raw read for audit (the run row holds it when the visit
+// assessment is on). Never a score (owner 2026-12-22, "reports without scores").
+function storedRead({ visitAnalysis, techScoringMode, validResults, composite }) {
+  const visitOn = !!visitAnalysis;
+  let signals;
+  let mergedComposite = composite;
   if (techScoringMode) {
-    const techComposite = visitAssessmentEnabled
-      ? { observations: NO_OBSERVATIONS }
-      : { ...EMPTY_TECH_DISPLAY_SCORES, score_source: 'tech' };
-    return {
-      mergedComposite: {},
-      displayScores: visitAssessmentEnabled ? null : techComposite,
-      adjustedScores: techComposite,
-      overallScore: null,
-      analyzedCount: 0,
-    };
+    signals = { observations: NO_OBSERVATIONS, ...(visitOn ? {} : { score_source: 'tech' }) };
+  } else {
+    if (visitOn) mergedComposite = visitResult.compositeFor(visitAnalysis);
+    signals = visitScores.withoutScores(visitOn ? visitScores.deriveLegacyScores(visitAnalysis) : lawnAssessment.mapToDisplayScores(composite));
   }
-  return visitScores.scoreVisit(visitAnalysis, { seasonAdjust, calculateOverallScore });
-}
-
-function shouldRecordLegacyCalibration(aiScores) {
-  if (!aiScores || aiScores.score_source === 'tech') return false;
-  return ['turf_density', 'weed_suppression', 'color_health', 'fungus_control', 'thatch_level', 'stress_damage']
-    .some((key) => aiScores[key] != null && aiScores[key] !== '' && Number.isFinite(Number(aiScores[key])));
-}
-
-async function resolveScaleStamp({ db, scale2Live, visitAnalysis, techScoringMode }) {
-  if (visitAnalysis?.scoreScale === 2) return { score_scale: 2 };
-  if (techScoringMode && scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale')) {
-    return { score_scale: 2 };
-  }
-  return {};
+  const stored = signals && JSON.stringify(signals);
+  const divergenceFlags = validResults.flatMap((r) => r.divergenceFlags || []);
+  return {
+    mergedComposite,
+    divergenceFlags,
+    analyzedCount: visitAnalysis?.status === 'complete' ? visitAnalysis.photoQuality.length : validResults.length,
+    readFields: {
+      claude_raw: visitOn ? null : JSON.stringify(validResults.map((r) => r.claude)),
+      gemini_raw: visitOn ? null : JSON.stringify(validResults.map((r) => r.gemini)),
+      composite_scores: stored,
+      adjusted_scores: stored,
+      divergence_flags: JSON.stringify(divergenceFlags),
+      observations: signals?.observations || visitResult.UNAVAILABLE_OBSERVATIONS,
+    },
+  };
 }
 
 function parseAssessModes(body = {}) {
@@ -131,10 +118,9 @@ function preSprayPhotoBriefField(visitRun, assessment) {
   return brief ? { preSprayPhotoBrief: brief } : {};
 }
 
-async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, scheduledService = null, propertyHistoryEnabled = false, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs, skipReferee = false }) {
-  const scale2 = scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale');
+async function analyzeOrBuildTechVisit({ db, customerId, serviceId, scheduledService = null, propertyHistoryEnabled = false, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs, skipReferee = false }) {
   if (techScoringMode) {
-    const visitAnalysis = buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 });
+    const visitAnalysis = buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled });
     return { visitAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
   }
   const priorPhotos = scheduledService
@@ -147,7 +133,7 @@ async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, 
     })
     : [];
   const visitAnalysis = await visitAssessment.analyzeVisit({
-    photos, priorPhotos, visionContext, shotList: shotListEnabled, scale2, timeoutMs, skipReferee,
+    photos, priorPhotos, visionContext, shotList: shotListEnabled, timeoutMs, skipReferee,
   });
   const checked = visitInput.validateVisitPhotos(photos, { shotList: shotListEnabled });
   const enrichedAnalysis = {
@@ -267,23 +253,6 @@ function applyLawnServiceFilter(query, alias = 'ss') {
   });
 }
 
-// Four consolidated categories: Density 0.30 / Weed Cleanliness 0.25 /
-// Color 0.25 / Stress+Damage 0.20. Stress/Damage folds in fungus + thatch, so
-// they no longer carry their own weight. Pre-stress_damage rows fall back to
-// min(fungus_control, thatch_level) — the same worst-stressor idea.
-function calculateOverallScore(scores = {}) {
-  const stress = Number(scores.stress_damage);
-  const resolvedStress = Number.isFinite(stress)
-    ? stress
-    : Math.min(Number(scores.fungus_control) || 0, Number(scores.thatch_level) || 0);
-  return Math.round(
-    (Number(scores.turf_density) || 0) * 0.30 +
-    (Number(scores.weed_suppression) || 0) * 0.25 +
-    (Number(scores.color_health) || 0) * 0.25 +
-    resolvedStress * 0.20
-  );
-}
-
 function parseJsonObject(value, fallback = {}) {
   if (value == null) return fallback;
   if (typeof value === 'object' && !Array.isArray(value)) return value;
@@ -331,101 +300,10 @@ function applyServiceAssessmentOrder(query) {
     .orderBy('updated_at', 'desc');
 }
 
-function scoreValue(value, fallback = 0) {
-  const n = Number(value);
-  if (Number.isFinite(n)) return Math.max(0, Math.min(100, Math.round(n)));
-  const f = Number(fallback);
-  return Number.isFinite(f) ? Math.max(0, Math.min(100, Math.round(f))) : 0;
-}
-
 function finiteNumberOrNull(value) {
   if (value === '' || value == null) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
-}
-
-// /confirm's legacy (no-run) branch. Owner ruling 2026-10-04 (replaces the
-// 2026-09-24 read-only ruling): the technician may change any score until the
-// assessment is confirmed. A score is, in order: the number posted in this
-// request, the value already saved in the row's column (the AI read, or an
-// earlier entry), then the AI's read. A key posted as null/blank goes back to
-// the AI's read. With no entry and no AI read, Stress/Damage falls back to
-// the prior derivation: worst of the fungus + thatch scores and the AI
-// worst-spot floor stored at /assess (which already folds in
-// insect/drought/mechanical and the worst per-photo disease/thatch).
-// Pre-stress_damage rows (null floor) fall back to worst-of(fungus, thatch)
-// — never 0.
-const LEGACY_SCORE_KEYS = ['turf_density', 'weed_suppression', 'color_health', 'fungus_control', 'thatch_level', 'stress_damage'];
-// The AI's read for a legacy (no-run) row: the adjusted_scores snapshot /assess
-// wrote (a pending save never rewrites it). A missing or score-less snapshot
-// (very old rows, or a normalized {}) falls back to the columns. One helper
-// for /confirm and the reload response, so the drawer and server agree.
-function legacyAiRead(assessment) {
-  const snapshot = parseJsonObject(assessment.adjusted_scores, null);
-  const hasScores = snapshot && LEGACY_SCORE_KEYS.some((key) => key in snapshot);
-  return hasScores ? snapshot : null;
-}
-function legacyAiScores(assessment) {
-  const aiRead = legacyAiRead(assessment);
-  return Object.fromEntries(LEGACY_SCORE_KEYS.map((key) => {
-    const value = aiRead ? aiRead[key] : assessment[key];
-    return [key, value == null || value === '' ? null : scoreValue(value)];
-  }));
-}
-
-// Whether a legacy Stress is a real value (AI-read or typed now) rather than
-// a derivation — only a real value is stored on a pending save.
-function legacyStressIsFixed(assessment, adjustedScores) {
-  const aiRead = legacyAiRead(assessment);
-  const ai = aiRead ? aiRead.stress_damage : assessment.stress_damage;
-  const typedStress = adjustedScores?.stress_damage;
-  const stressCleared = adjustedScores != null && Object.prototype.hasOwnProperty.call(adjustedScores, 'stress_damage')
-    && !(typedStress != null && typedStress !== '' && Number.isFinite(Number(typedStress)));
-  const earlierEntry = aiRead && !stressCleared && assessment.stress_damage != null && assessment.stress_damage !== '';
-  return (ai != null && ai !== '') || earlierEntry
-    || (typedStress != null && typedStress !== '' && Number.isFinite(Number(typedStress)));
-}
-
-function legacyConfirmFinalScores(assessment, adjustedScores) {
-  // The AI's read is the adjusted_scores snapshot /assess wrote; a pending
-  // save never rewrites it, so a technician's earlier fill (stored in the
-  // columns) stays correctable. Very old rows without a snapshot fall back to
-  // the columns.
-  const aiRead = legacyAiRead(assessment);
-  const aiValue = (key) => (aiRead ? aiRead[key] : assessment[key]);
-  const aiKnown = (key) => aiValue(key) != null && aiValue(key) !== '';
-  const aiScore = (key) => (aiKnown(key) ? scoreValue(aiValue(key)) : null);
-  // The drawer posts only typed keys, so an omitted key keeps what the row
-  // already holds (the AI read or an earlier entry), else stays unknown
-  // (null) — never scoreValue's 0 default.
-  const typed = (key) => adjustedScores?.[key] != null && adjustedScores[key] !== ''
-    && Number.isFinite(Number(adjustedScores[key]));
-  // A key posted as null/blank clears an earlier entry; an omitted key keeps it.
-  const cleared = (key) => adjustedScores != null && Object.prototype.hasOwnProperty.call(adjustedScores, key) && !typed(key);
-  const saved = (key) => (!cleared(key) && assessment[key] != null && assessment[key] !== '' ? scoreValue(assessment[key]) : null);
-  const finalScores = Object.fromEntries(
-    ['turf_density', 'weed_suppression', 'color_health', 'fungus_control', 'thatch_level']
-      .map((key) => [key, typed(key) ? scoreValue(adjustedScores[key]) : (saved(key) ?? aiScore(key))]),
-  );
-  if (typed('stress_damage')) {
-    finalScores.stress_damage = scoreValue(adjustedScores.stress_damage);
-    return finalScores;
-  }
-  // A stored Stress is real: the AI's read, or the technician's entry. A
-  // pending save stores Stress only when it is real (legacyStressIsFixed),
-  // and a confirmed row never reaches here (confirmLegacyAssessment).
-  if (saved('stress_damage') != null) {
-    finalScores.stress_damage = saved('stress_damage');
-    return finalScores;
-  }
-  if (aiKnown('stress_damage')) {
-    finalScores.stress_damage = aiScore('stress_damage');
-    return finalScores;
-  }
-  // Derive from the KNOWN components only, with the 95 floor.
-  const parts = [finalScores.fungus_control, finalScores.thatch_level, 95].filter((v) => v != null);
-  finalScores.stress_damage = Math.min(...parts);
-  return finalScores;
 }
 
 function normalizeProtocolFieldChecks(input = {}) {
@@ -727,7 +605,6 @@ const recentAssessDedupe = createRecentAssessDedupeMiddleware({
   refereeLive: () => Boolean(require('../config/feature-gates').lawnAssessmentRefereeLive?.()),
   shotListLive,
   labelPickLive,
-  scoreScaleV2Live,
   parseAssessModes,
   technicianServicesCustomer,
   technicianCurrentVisitFilter,
@@ -1060,7 +937,7 @@ router.post('/assess', async (req, res, next) => {
     if (!skipLegacyQualityAndPhoto && !validResults.length) {
       return res.json({
         success: false,
-        message: 'AI analysis failed for all photos. Please enter scores manually.',
+        message: 'AI analysis failed for all photos. Retake the photos and try again.',
         aiAvailable: false,
         photoCount: photos.length,
       });
@@ -1072,15 +949,13 @@ router.post('/assess', async (req, res, next) => {
     // (See mergePhotoComposites — majority vote replaced first-valid-wins so a
     // fungicide/dethatch gate can't unlock on photo 0 alone.)
     // Gate on: the one call over every photo of the visit. Its per-photo
-    // quality read replaces the placeholder rows above for the storage loop;
-    // its scores are derived once the seasonal factor is known (scoreVisit).
+    // quality read replaces the placeholder rows above for the storage loop.
     let visitAnalysis = null;
-    let mergedComposite = {};
-    let displayScores;
+    let legacyComposite = {};
     if (visitAssessmentEnabled) {
       let allPoor;
       ({ visitAnalysis, qualityResults, resultByPhotoIndex, allPoor } = await analyzeOrBuildTechVisit({
-        db, scale2Live: scoreScaleV2Live(), customerId, serviceId, scheduledService, propertyHistoryEnabled,
+        db, customerId, serviceId, scheduledService, propertyHistoryEnabled,
         photos, shotListEnabled, techScoringMode, visionContext, timeoutMs: aiTimeoutMs(), skipReferee: preSprayMode,
       }));
       if (allPoor) return allPhotosFailed(qualityResults);
@@ -1089,42 +964,11 @@ router.post('/assess', async (req, res, next) => {
       photoResults.forEach((result, k) => {
         if (result) resultZones.push(visitInput.normalizePhotoZone(photos[analyzedIndices[k]]?.zone, { shotList: true }));
       });
-      mergedComposite = mergePhotoComposites(validResults, shotListEnabled ? { zones: resultZones } : undefined);
-      displayScores = lawnAssessment.mapToDisplayScores(mergedComposite);
+      legacyComposite = mergePhotoComposites(validResults, shotListEnabled ? { zones: resultZones } : undefined);
     }
 
-    // Determine season and apply adjustment. Prefer a WEATHER-driven normalization —
-    // St. Augustine slows by actual cold, not the calendar — using the customer's
-    // recent overnight lows. Falls back to the legacy month bucket on any miss.
-    // Use the SAME visit month (scheduled service date, ET) the prompt used, so the
-    // model and the persisted score normalization agree — not the UTC server clock.
     const now = new Date();
-    const month = visitMonth;
-    const season = lawnAssessment.getSeason(month);
-    // fetchRecentMinTempF returns the trailing window ending TODAY, so it only makes
-    // sense for a visit being analyzed same-day. For a backfilled/non-today visit,
-    // today's warm/cold nights would wrongly override the visit month's dormancy
-    // fallback — so skip the weather read and let the month bucket drive the season.
-    const visitIsToday = visitServiceDateStr === etDateString(now);
-    let recentMinTempF = null;
-    if (visitIsToday) {
-      try {
-        const cust = await db('customers').where({ id: customerId }).select('latitude', 'longitude').first();
-        if (cust && Number.isFinite(Number(cust.latitude)) && Number.isFinite(Number(cust.longitude))) {
-          recentMinTempF = await fetchRecentMinTempF({ latitude: Number(cust.latitude), longitude: Number(cust.longitude) });
-        }
-      } catch (err) { logger.warn(`[lawn-assessment] recent-temp lookup failed: ${err.message}`); }
-    }
-    // GATE_LAWN_NO_SEASON_BOOST (owner 2026-10-24): store the model's turf_density and
-    // color_health unboosted — the prompt already asks for color "for the season", so the
-    // multiplier counted the season twice. Identity on both the one-call and legacy paths;
-    // the season itself still drives report wording and the progress-engine season gates.
-    const seasonAdjust = visitSeasonAdjust({
-      month,
-      recentMinTempF,
-      calendarAdjust: lawnAssessment.applySeasonalAdjustment,
-      noBoost: require('../config/feature-gates').lawnNoSeasonBoostLive(),
-    });
+    const season = lawnAssessment.getSeason(visitMonth);
 
     // Check if this is the first assessment (baseline)
     let isBaseline;
@@ -1142,22 +986,10 @@ router.post('/assess', async (req, res, next) => {
       isBaseline = (await visitRuns.priorAssessmentCount(customerId, db)) === 0;
     }
     const canStampProperty = await db.schema.hasColumn('lawn_assessments', 'property_id');
-    const scaleStamp = await resolveScaleStamp({ db, scale2Live: scoreScaleV2Live(), visitAnalysis, techScoringMode });
+    // The stamp keeps new rows in the same history as the rows before scores ended.
+    const scaleStamp = scoreScaleStamp();
 
-    // Collect divergence flags from all photo analyses
-    const allDivergences = validResults.flatMap(r => r.divergenceFlags || []);
-
-    let adjustedScores;
-    let overallScore;
-    let analyzedCount = validResults.length;
-    if (skipLegacyQualityAndPhoto) {
-      ({ mergedComposite, displayScores, adjustedScores, overallScore, analyzedCount } = resolveTechOrVisitScores({
-        visitAnalysis, visitAssessmentEnabled, techScoringMode, seasonAdjust,
-      }));
-    } else {
-      adjustedScores = seasonAdjust(displayScores);
-      overallScore = calculateOverallScore(adjustedScores);
-    }
+    const { mergedComposite, divergenceFlags, analyzedCount, readFields } = storedRead({ visitAnalysis, techScoringMode, validResults, composite: legacyComposite });
 
     // Build photo metadata (always stored even without S3 for backward compat)
     const photoMeta = photos.map((p, i) => {
@@ -1176,25 +1008,6 @@ router.post('/assess', async (req, res, next) => {
       };
     });
 
-    // Save the assessment. Gate on: the raw output and provenance live on the
-    // run row; score columns the model could not determine stay NULL.
-    const scoreFields = visitAssessmentEnabled
-      ? visitScores.assessmentScoreFields({ displayScores, adjustedScores, overallScore })
-      : {
-        claude_raw: JSON.stringify(validResults.map(r => r.claude)),
-        gemini_raw: JSON.stringify(validResults.map(r => r.gemini)),
-        composite_scores: JSON.stringify(displayScores),
-        adjusted_scores: JSON.stringify(adjustedScores),
-        divergence_flags: JSON.stringify(allDivergences),
-        turf_density: adjustedScores.turf_density,
-        weed_suppression: adjustedScores.weed_suppression,
-        color_health: adjustedScores.color_health,
-        fungus_control: adjustedScores.fungus_control,
-        thatch_level: adjustedScores.thatch_level,
-        stress_damage: adjustedScores.stress_damage,
-        observations: adjustedScores.observations,
-        overall_score: overallScore,
-      };
     const assessmentRow = {
       customer_id: customerId,
       service_id: serviceId || null,
@@ -1202,11 +1015,10 @@ router.post('/assess', async (req, res, next) => {
       service_date: etDateString(now),
       season,
       photos: JSON.stringify(photoMeta),
-      ...scoreFields,
+      ...readFields,
       ...scaleStamp,
       // A run-backed assessment stays pending here. The run-aware /confirm
-      // transaction installs its baseline only after all required scores are
-      // complete; unknown scores remain NULL until the technician supplies them.
+      // transaction installs its baseline.
       is_baseline: propertyHistoryEnabled || visitAssessmentEnabled ? false : isBaseline,
     };
     // Gate on: the run row is the provenance and the review target, so it is
@@ -1220,7 +1032,7 @@ router.post('/assess', async (req, res, next) => {
         if (serviceId) await assertVisitStillOwned(req, trx, serviceId);
         else await assertCustomerVisitStillOwned(req, trx, customerId);
         const rows = await trx('lawn_assessments').insert(assessmentRow).returning('*');
-        visitRun = await visitRuns.recordRun({ assessment: rows[0], analysis: visitAnalysis, adjustedScores }, trx);
+        visitRun = await visitRuns.recordRun({ assessment: rows[0], analysis: visitAnalysis }, trx);
         return rows;
       })
       : await db.transaction(async (trx) => {
@@ -1426,20 +1238,17 @@ router.post('/assess', async (req, res, next) => {
     res.json({
       success: true,
       scoringMode: techScoringMode ? 'tech' : 'ai',
-      assessment: { ...assessment, overall_score: overallScore, best_photo_id: bestPhotoId },
+      assessment: { ...assessment, best_photo_id: bestPhotoId },
       ...(lastVisit === undefined ? {} : { lastVisit }),
       rawComposite: mergedComposite,
       detectedGrassType: mergedComposite.grass_type || null,
-      displayScores,
-      adjustedScores,
-      overallScore,
       season,
       // What the row PERSISTS: a run-backed (or property-history) row is
       // inserted pending and becomes a baseline only on the confirm that
       // completes it, so the panel must not call it the baseline now
       // (Codex #4150 r14).
       isBaseline: assessment.is_baseline === true,
-      divergenceFlags: allDivergences,
+      divergenceFlags,
       photoCount: photos.length,
       analyzedCount,
       photosStored: photoRecords.length,
@@ -1458,8 +1267,9 @@ router.post('/assess', async (req, res, next) => {
 });
 
 // =========================================================================
-// POST /confirm — tech confirms scores (with optional adjustments)
-// Body: { assessmentId, adjustedScores: { turf_density, ... }, stress_flags: { drought_stress, ... } }
+// POST /confirm — tech confirms the photos and findings. Scores posted by a tab
+// from before 2026-12-23 (`adjustedScores`) are ignored; its `observations` still count.
+// Body: { assessmentId, stress_flags: { drought_stress, ... } }
 //
 // stress_flags is per-visit transient state the future plan engine
 // reads to gate hot herbicides / PGR / etc. — distinct from the
@@ -1503,11 +1313,8 @@ function normalizeStressFlags(input) {
 
 // Legacy (no-run) confirmation, mirroring visitRuns.confirmRun: one
 // transaction, same lock order (baseline advisory -> turf profile fence ->
-// assessment row FOR UPDATE), so two sessions filling different AI-blank
-// scores merge instead of overwriting each other. A blank score keeps it
-// pending: scores, notes, flags and checks are saved; nothing is confirmed,
-// no baseline is installed, and adjusted_scores (the AI read) is untouched.
-async function confirmLegacyAssessment({ assessmentId, adjustedScores, propertyHistoryEnabled, stressFlags, persistChecks, assertOwned }, knex) {
+// assessment row FOR UPDATE). Scores already on the row are left as they are.
+async function confirmLegacyAssessment({ assessmentId, observations, propertyHistoryEnabled, stressFlags, persistChecks, assertOwned }, knex) {
   return knex.transaction(async (trx) => {
     if (assertOwned) await assertOwned(trx);
     const original = await trx('lawn_assessments').where({ id: assessmentId }).first('customer_id');
@@ -1515,53 +1322,27 @@ async function confirmLegacyAssessment({ assessmentId, adjustedScores, propertyH
     await lawnAssessment.lockCustomerBaseline(original.customer_id, trx);
     const write = async (conn) => {
       const assessment = await conn('lawn_assessments').where({ id: assessmentId }).forUpdate().first();
-      // Scores are editable only until confirmation (owner ruling
-      // 2026-10-04). A retry or a stale second session returns the confirmed
-      // row; its payload never rewrites it (as visitRuns.confirmLockedRun).
-      if (assessment.confirmed_by_tech) return { assessment, confirmed: true, alreadyConfirmed: true, missingScores: [] };
-      // A blank Fungus/Thatch is settled without an entry only when Condition
-      // is a real value (AI-read or entered) or derived from a known
-      // component — the 95 fallback of a row with no stressor signal at all
-      // is neither, and the screen shows that Condition as an empty field.
-      // Condition is the technician's entry when it is real and not the AI's
-      // own read.
-      const resolved = legacyConfirmFinalScores(assessment, adjustedScores);
-      const conditionReal = legacyStressIsFixed(assessment, adjustedScores);
-      const { scores: finalScores, synthetic: syntheticSubScores = [] } = conditionReal || resolved.fungus_control != null || resolved.thatch_level != null
-        ? visitScores.alignWithCondition(resolved, {
-          posted: adjustedScores,
-          conditionEntered: conditionReal && resolved.stress_damage !== legacyAiScores(assessment).stress_damage,
-        })
-        : { scores: { ...resolved, stress_damage: null } };
-      const missingScores = visitScores.missingScores(finalScores);
-      const pending = missingScores.length > 0;
-      const textUpdate = adjustedScores?.observations != null ? { observations: adjustedScores.observations } : {};
+      // A retry or a stale second session returns the confirmed row; its
+      // payload never rewrites it (as visitRuns.confirmLockedRun).
+      if (assessment.confirmed_by_tech) return { assessment, alreadyConfirmed: true };
       const updateData = {
-        ...finalScores,
+        confirmed_by_tech: true,
+        confirmed_at: new Date(),
         updated_at: new Date(),
-        ...textUpdate,
+        ...(observations != null ? {
+          observations,
+          adjusted_scores: JSON.stringify({ ...parseJsonObject(assessment.adjusted_scores), observations }),
+        } : {}),
         // Persist stress_flags only if any allowed key was sent; {} means
         // "tech confirmed no flags set", distinct from null (no signal).
         ...(stressFlags !== null ? { stress_flags: JSON.stringify(stressFlags) } : {}),
-        ...(pending
-          // A derived Stress is not stored while pending: it would read as
-          // AI-known on the next save and freeze.
-          ? { stress_damage: legacyStressIsFixed(assessment, adjustedScores) ? finalScores.stress_damage : null, overall_score: null }
-          : {
-            confirmed_by_tech: true,
-            confirmed_at: new Date(),
-            overall_score: calculateOverallScore(finalScores),
-            ...(adjustedScores ? {
-              adjusted_scores: JSON.stringify({ ...parseJsonObject(assessment.adjusted_scores), ...finalScores, ...textUpdate }),
-            } : {}),
-          }),
       };
       const autoResetPreTechBaseline = parseJsonObject(assessment.composite_scores)?.score_source === 'tech';
-      const updated = !pending && propertyHistoryEnabled
+      const updated = propertyHistoryEnabled
         ? await lawnAssessment.installConfirmedBaseline({ assessmentId, updateData, autoResetPreTechBaseline }, { knex: conn })
         : (await conn('lawn_assessments').where({ id: assessmentId }).update(updateData).returning('*'))[0];
       if (persistChecks) await persistChecks(updated, conn);
-      return { assessment: updated, confirmed: !pending, missingScores, syntheticSubScores };
+      return { assessment: updated };
     };
     if (propertyHistoryEnabled || persistChecks) {
       const { withTurfProfileFence } = require('../services/customer-pricing-ai');
@@ -1621,23 +1402,17 @@ router.post('/confirm', async (req, res, next) => {
     let confirmation;
     if (visitRun) {
       confirmation = await visitRuns.confirmRun({
-        assessmentId, adjustedScores, review: req.body, technicianId: req.technicianId, assertOwned,
-        observationEdit, propertyHistoryEnabled, scoreValue, calculateOverallScore,
+        assessmentId, review: req.body, technicianId: req.technicianId, assertOwned,
+        observationEdit, propertyHistoryEnabled,
         stressFlags: normalizedStressFlags === null ? undefined : normalizedStressFlags,
         persistChecks: protocolFieldChecksProvided
           ? (current, trx) => persistProtocolFieldChecks({ assessment: current, checks: protocolFieldChecks, trx })
           : undefined,
       }, db);
       updated = confirmation.assessment;
-      if (!confirmation.confirmed) {
-        return res.json({
-          success: true, confirmed: false, missingScores: confirmation.missingScores,
-          assessment: updated, visitAssessment: visitRuns.responseForRun(confirmation.run),
-        });
-      }
     } else {
       confirmation = await confirmLegacyAssessment({
-        assessmentId, adjustedScores, propertyHistoryEnabled, assertOwned,
+        assessmentId, observations: adjustedScores?.observations, propertyHistoryEnabled, assertOwned,
         stressFlags: normalizedStressFlags,
         persistChecks: protocolFieldChecksProvided
           ? async (current, trx) => {
@@ -1647,11 +1422,6 @@ router.post('/confirm', async (req, res, next) => {
           : undefined,
       }, db);
       updated = confirmation.assessment;
-      // Same rule as the run-backed path: a blank score keeps the assessment
-      // pending — no baseline, wiki link, or delivery until it is filled.
-      if (!confirmation.confirmed) {
-        return res.json({ success: true, confirmed: false, missingScores: confirmation.missingScores, assessment: updated });
-      }
     }
 
     // Agronomic Wiki: link only when a durable service_record exists.
@@ -1688,42 +1458,10 @@ router.post('/confirm', async (req, res, next) => {
         // 2. AI recommendations from Knowledge Bridge (Claudeopedia + Wiki)
         await KnowledgeBridge.generateAssessmentRecommendations(assessmentId);
 
-        // 3. Tech calibration — record AI vs tech score differences. The
-        // drawer posts only typed keys now, so compare against the FINAL saved
-        // scores (the confirmed row), never the sparse request payload.
-        // Fungus/Thatch keys that hold no reading are left out.
-        const confirmedScores = visitScores.calibrationScores(Object.fromEntries(
-          ['turf_density', 'weed_suppression', 'color_health', 'fungus_control', 'thatch_level', 'stress_damage']
-            .map((key) => [key, updated?.[key] ?? null]),
-        ), confirmation.syntheticSubScores);
-        // The first confirmation recorded the comparison; a retry or stale
-        // session changed nothing and no longer knows the synthetic keys.
-        if (updated && !confirmation.alreadyConfirmed) {
-          const calibrationBaseline = assessment.adjusted_scores || assessment.composite_scores;
-          const aiScores = calibrationBaseline
-            ? (typeof calibrationBaseline === 'string' ? JSON.parse(calibrationBaseline) : calibrationBaseline)
-            : {};
-          // Legacy pre-stress_damage baselines have no stress in the AI JSON, so the
-          // calibration would write ai_stress_damage=null and skip the delta. Seed it
-          // the same way the UI/confirm fallback does — min(fungus, thatch, 95) — so a
-          // tech's Stress correction on a legacy row records a real delta, not zero.
-          // Only genuinely numeric components count: Number(null) is 0, which
-          // would fabricate an AI Stress of 0 for a score the AI never read.
-          if (aiScores && aiScores.stress_damage == null) {
-            const parts = [aiScores.fungus_control, aiScores.thatch_level]
-              .filter((v) => v != null && v !== '' && Number.isFinite(Number(v)))
-              .map(Number);
-            if (parts.length) aiScores.stress_damage = Math.min(...parts, 95);
-          }
-          if (shouldRecordLegacyCalibration(aiScores)) {
-            await LawnIntel.recordTechCalibration(assessmentId, aiScores, confirmedScores);
-          }
-        }
-
-        // 4. Lawn health → customer health signal
+        // 3. Lawn health → customer health signal
         await LawnIntel.emitHealthSignal(updated.customer_id);
 
-        // 5. Standalone lawn assessments (fallback customer picker, no
+        // 4. Standalone lawn assessments (fallback customer picker, no
         //    scheduled service — service_id is null) have no later completion
         //    SMS at all, so they still get the standalone "lawn health report
         //    ready" notification. Assessments linked to a service do NOT: that
@@ -1735,10 +1473,10 @@ router.post('/confirm', async (req, res, next) => {
           await LawnIntel.sendAssessmentNotification(assessmentId);
         }
 
-        // 6. Auto-generate service report
+        // 5. Auto-generate service report
         await LawnIntel.generateServiceReport(assessmentId);
 
-        // 7. Track assessment completion
+        // 6. Track assessment completion
         await LawnIntel.trackAssessmentCompletion(updated.service_date);
 
       } catch (intelErr) {
@@ -1840,9 +1578,6 @@ router.get('/service/:serviceId', async (req, res, next) => {
       },
       visitAssessment: visitRuns.responseForRun(visitRun),
       ...preSprayPhotoBriefField(visitRun, assessment),
-      // Legacy rows: the server's own AI read, shown beside a score the
-      // technician changed (run-backed rows carry visitAssessment.aiScores).
-      ...(visitRun ? {} : { aiScores: legacyAiScores(assessment) }),
     });
   } catch (err) {
     next(err);

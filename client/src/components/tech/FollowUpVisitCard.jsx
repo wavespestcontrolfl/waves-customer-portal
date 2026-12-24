@@ -55,7 +55,7 @@ export function FollowUpVisitCard({ meta, followUpVisit, disabled }) {
       {status.state === 'failed' && <p className="tech-followup-err" role="alert">{status.message}</p>}
       <div>
         <Button type="button" variant="secondary" className="tech-visit-action tech-followup-add" disabled={disabled || status.state === 'reading'} onClick={() => setOpen(true)}>
-          {visit ? 'Book another visit' : '+ Add a follow-up visit'}
+          + Visit
         </Button>
       </div>
       {open && (

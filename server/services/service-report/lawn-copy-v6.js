@@ -7,7 +7,9 @@
  * construction:
  *
  *   field        source
- *   headline     snapshot.statusHeadline (the lawn's status and its top issue)
+ *   headline     always null now. Entries frozen before 2026-12-23 hold an overall verdict
+ *                ("Looking healthy") read from the score; it is never printed. The report's
+ *                headline is the visit's own top finding (lawn-report-v2.js statusHeadline)
  *   whatWeDid    buildTreatmentSummary over the recorded products, with no
  *                timing clause (never the AI treatment narrative that later
  *                overwrites the snapshot's copy)
@@ -227,7 +229,6 @@ function buildWhatToExpect(reportV2, ctx, deps) {
 function buildLawnCopyV6(reportV2, ctx = {}, deps = {}) {
   const fields = emptyFields();
   if (!reportV2 || typeof reportV2 !== 'object') return { fields, expectRows: [], expectSentences: [] };
-  fields.headline = clean(reportV2.snapshot && reportV2.snapshot.statusHeadline);
   // GATE_LAWN_REPORT_COPY_FIXES: a copy frozen while the gate is live names the product categories,
   // never an active ingredient or a product name. The gate decides only what a NEW freeze writes;
   // a frozen entry replays as it was written. The builder is chosen once, here.

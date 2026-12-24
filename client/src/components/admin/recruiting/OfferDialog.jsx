@@ -150,7 +150,7 @@ function ConfirmSend({ open, firstName, sends, replaces, busy, error, onCancel, 
         </p>
         {replaces && (
           <p className="mt-2 text-14 text-zinc-800">
-            It replaces the offer you sent before. That link stops working when you press Send offer, even if this one does not reach {firstName}.
+            It replaces the offer you sent before. That link stops working when you press Send, even if this one does not reach {firstName}.
           </p>
         )}
         {error && (
@@ -164,7 +164,7 @@ function ConfirmSend({ open, firstName, sends, replaces, busy, error, onCancel, 
           Cancel
         </Button>
         <Button size="sm" onClick={onConfirm} disabled={busy}>
-          {busy ? "Sending…" : "Send offer"}
+          {busy ? "Sending…" : "Send"}
         </Button>
       </DialogFooter>
     </Dialog>
@@ -283,7 +283,7 @@ function sendNote(ownerActions, sends, firstName) {
   if (!ownerActions) return "Only the owner can send this offer. You can save the draft.";
   // No phone or email on file: Send stays off (formView), so the note says only that.
   if (!sends) return offerErrorMessage({ body: { code: "NO_CONTACT" } });
-  return `Sends ${sends} to ${firstName}. Nothing goes out until you press Send offer.`;
+  return `Sends ${sends} to ${firstName}. Nothing goes out until you press Send.`;
 }
 
 // What is on screen is the draft this form pinned when it loaded it (`pinned`, a
@@ -676,8 +676,8 @@ function OfferFormBody({ applicationId, contact, data, draft, seenOut, stale, cl
         <ActionSlider
           label="Offer actions" className="flex-1 md:justify-end"
           actions={[
-            { key: "save", label: busy && !confirming ? "Saving…" : "Save draft", onClick: save, disabled: busy || locked || !fieldsOk || !dirty },
-            ownerActions && !locked && { key: "send", label: "Send offer", onClick: () => setConfirming(true), disabled: !canSend },
+            { key: "save", label: busy && !confirming ? "Saving…" : "Save", onClick: save, disabled: busy || locked || !fieldsOk || !dirty },
+            ownerActions && !locked && { key: "send", label: "Send", onClick: () => setConfirming(true), disabled: !canSend },
           ]}
         />
         {/* Wrapped: a phone gives each button directly in a dialog footer half the row. */}

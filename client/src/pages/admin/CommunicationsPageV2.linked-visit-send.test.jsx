@@ -43,7 +43,8 @@ it("an inserted appointment-page link rides the send with its visit id; a plain 
   responses["/admin/communications/sms"] = { sent: true, providerMessageId: "SMbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" };
 
   render(<SmsTab active onSent={vi.fn()} />, { wrapper: MemoryRouter });
-  fireEvent.click(await screen.findByRole("button", { name: "Quick Links" }));
+  fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Text Appointment page link/i }));
   await waitFor(() => expect(requests("/admin/communications/customer-link")).toHaveLength(1));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Text message" }).value).toContain("https://waves.link/l/appt1"));
@@ -78,7 +79,8 @@ it("a harmless edit to an inserted reschedule link (hostname case) keeps its tra
   responses["/admin/communications/sms"] = { sent: true, providerMessageId: "SMbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" };
 
   render(<SmsTab active onSent={vi.fn()} />, { wrapper: MemoryRouter });
-  fireEvent.click(await screen.findByRole("button", { name: "Quick Links" }));
+  fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Text Reschedule link/i }));
   await waitFor(() => expect(requests("/admin/communications/reschedule-link")).toHaveLength(1));
   const box = screen.getByRole("textbox", { name: "Text message" });
@@ -103,7 +105,8 @@ it("a reschedule link the operator deleted from the text no longer carries its v
   responses["/admin/communications/sms"] = { sent: true, providerMessageId: "SMbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" };
 
   render(<SmsTab active onSent={vi.fn()} />, { wrapper: MemoryRouter });
-  fireEvent.click(await screen.findByRole("button", { name: "Quick Links" }));
+  fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Text Reschedule link/i }));
   await waitFor(() => expect(requests("/admin/communications/reschedule-link")).toHaveLength(1));
   const box = screen.getByRole("textbox", { name: "Text message" });

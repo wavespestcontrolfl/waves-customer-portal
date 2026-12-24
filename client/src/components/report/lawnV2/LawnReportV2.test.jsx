@@ -7,9 +7,8 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PrintContext } from './lawnPrintContext';
-import { LawnTrends, LawnWateringBanner, ScoreRing as LawnScoreRing, WaterIntakeBar } from './LawnReportV2';
+import { LawnTrends, LawnWateringBanner, WaterIntakeBar } from './LawnReportV2';
 import LawnReportV2Section from './LawnReportV2Section';
-import { ScoreRing as TreeShrubScoreRing } from '../treeShrubV2/TreeShrubReportV2';
 import { MeterSvg, TrendChip } from '../GaugePrimitives';
 
 afterEach(cleanup);
@@ -115,55 +114,6 @@ describe('WaterIntakeBar irrigation honesty (owner 2026-08-04)', () => {
     expect(screen.getByText('0"')).toBeInTheDocument();
     expect(screen.queryByText('Not on file')).not.toBeInTheDocument();
     expect(screen.getByText('Limited data this week')).toBeInTheDocument();
-  });
-});
-
-describe('LawnTrends first-visit baseline (owner 2026-08-04)', () => {
-  it('no chartable series + a real score → baseline card, not silence', () => {
-    render(<LawnTrends trends={{}} baselineScore={74} hasNextVisit />);
-    expect(screen.getByText('Progress Tracking')).toBeInTheDocument();
-    expect(screen.getByText(/baseline at 74\/100/)).toBeInTheDocument();
-    expect(screen.getByText(/Starting with your next visit/)).toBeInTheDocument();
-  });
-
-  it('no scheduled next visit → the copy never promises one (codex P2 r3)', () => {
-    render(<LawnTrends trends={{}} baselineScore={74} />);
-    expect(screen.getByText('Progress Tracking')).toBeInTheDocument();
-    expect(screen.queryByText(/Starting with your next visit/)).not.toBeInTheDocument();
-    expect(screen.getByText(/When your lawn is next assessed/)).toBeInTheDocument();
-  });
-
-  it('no score → still renders nothing (an unscored visit makes no baseline claim)', () => {
-    const { container } = render(<LawnTrends trends={{}} />);
-    expect(container).toBeEmptyDOMElement();
-    // Empty string coerces to a finite 0 — must read as missing, never as
-    // "baseline at 0/100" (codex P2 r5).
-    const { container: empty } = render(<LawnTrends trends={{}} baselineScore="" />);
-    expect(empty).toBeEmptyDOMElement();
-  });
-
-  it('real trends render charts, never the baseline card', () => {
-    const overall = [
-      { date: '2026-06-01', label: 'Jun 1', value: 62 },
-      { date: '2026-07-01', label: 'Jul 1', value: 70 },
-    ];
-    render(<LawnTrends trends={{ overall }} baselineScore={70} />);
-    expect(screen.getByText('Lawn Health Trend')).toBeInTheDocument();
-    expect(screen.queryByText('Progress Tracking')).not.toBeInTheDocument();
-  });
-
-  it('a payload with the color series left out (photos in different light) draws no Color & Vigor chart and keeps the others', () => {
-    const points = [
-      { date: '2026-06-01', label: 'Jun 1', value: 62 },
-      { date: '2026-07-01', label: 'Jul 1', value: 70 },
-    ];
-    const { unmount } = render(<LawnTrends trends={{ overall: points, weed: points }} baselineScore={70} />);
-    expect(screen.queryByText('Color & Vigor')).not.toBeInTheDocument();
-    expect(screen.getByText('Weed control')).toBeInTheDocument();
-    expect(screen.getByText('Lawn Health Trend')).toBeInTheDocument();
-    unmount();
-    render(<LawnTrends trends={{ overall: points, color: points }} baselineScore={70} />);
-    expect(screen.getByText('Color & Vigor')).toBeInTheDocument();
   });
 });
 
@@ -311,56 +261,14 @@ describe('WaterIntakeBar week-plan aftercare credit (codex gh-r14)', () => {
   });
 });
 
-// The live page's Print button / Cmd+P used to print every ring the customer
-// had not scrolled to as 0 with an empty arc: draw-in and count-up are gated
-// on an IntersectionObserver and the `print` PrintContext only covers the
-// ?mode=pdf renders, not the @media print pass. beforeprint now settles the
-// rings in place (shared usePrintRequested — same code path in both reports).
-describe('ScoreRing settles on beforeprint without ever scrolling into view', () => {
-  it.each([
-    ['lawnV2', LawnScoreRing],
-    ['treeShrubV2', TreeShrubScoreRing],
-  ])('%s: a never-intersected ring renders its final value and full arc once printing begins', (_label, ScoreRing) => {
-    // test-setup's IntersectionObserver stub never fires, so the ring sits in
-    // its pre-scroll state — exactly the frame the print pass used to capture.
-    const { container } = render(<ScoreRing value={72} size={120} stroke={10} />);
-    const arc = () => container.querySelectorAll('circle')[1];
-    const circumference = Number(arc().getAttribute('stroke-dasharray'));
-    expect(screen.getByText('0')).toBeInTheDocument();
-    expect(Number(arc().getAttribute('stroke-dashoffset'))).toBeCloseTo(circumference, 5);
-
-    // Deliberately NOT wrapped in act(): the browser snapshots when the
-    // beforeprint handlers return, so the value and arc must be in the DOM
-    // synchronously — act() would drain passive effects and mask a late copy
-    // (codex P1 r1).
-    const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
-    globalThis.IS_REACT_ACT_ENVIRONMENT = false;
-    try {
-      window.dispatchEvent(new Event('beforeprint'));
-      expect(screen.getByText('72')).toBeInTheDocument();
-    } finally {
-      globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
-    }
-    act(() => {}); // drain anything left so the remaining assertions see steady state
-
-    expect(screen.getByText('72')).toBeInTheDocument();
-    expect(Number(arc().getAttribute('stroke-dashoffset'))).toBeCloseTo(circumference * (1 - 0.72), 5);
-    expect(arc().style.transition).toBe('none');
-  });
-});
-
-
 describe('Stacked lawn trends', () => {
-  it('explains each score and keeps metric cards in one column', () => {
-    const points = [{ label: 'Jul 10', value: 81 }, { label: 'Sep 5', value: 83 }];
-    const { container } = render(<LawnTrends trends={{ overall: points, weed: points, coverage: points, color: points, stress: points }} />);
-    expect(screen.getAllByText('What this means')).toHaveLength(5);
-    expect(screen.queryByText('higher is better')).toBeNull();
-    expect(screen.queryByText('Your overall lawn score across recent visits.')).toBeNull();
-    expect(screen.getAllByText('Latest reading: 83. Previous reading: 81.')).toHaveLength(5);
-    const grid = [...container.querySelectorAll('div')].find((node) => node.style.display === 'grid' && node.style.gridTemplateColumns === 'minmax(0, 1fr)');
-    expect(grid).toBeTruthy();
-    expect(grid.children).toHaveLength(4);
+  it('explains each measured history, keeps the cards in one column, and draws no score series', () => {
+    const points = [{ label: 'Jul 10', value: 3.5 }, { label: 'Sep 5', value: 4 }];
+    const { container } = render(<LawnTrends trends={{ waterGap: points, mowing: points, overall: points, weed: points, coverage: points, color: points, stress: points }} />);
+    expect(screen.getAllByText('What this means')).toHaveLength(2);
+    expect(screen.getAllByText('Latest reading: 4". Previous reading: 3.5".')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/score|Weed|Color|Coverage|Stress|Health/);
+    expect(container.querySelector('.lawn-trend-grid').children).toHaveLength(2);
   });
 });
 

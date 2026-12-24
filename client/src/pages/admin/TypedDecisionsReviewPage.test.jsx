@@ -204,18 +204,18 @@ it('Load older sends before_id=<last id>, appends, and hides when a short page r
   });
   render(<MemoryRouter><TypedDecisionsReviewPage embedded /></MemoryRouter>);
   await screen.findByText('Question 0');
-  fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Load' }));
   expect(await screen.findByText('Older question')).toBeInTheDocument();
   expect(adminFetch.mock.calls.at(-1)[0]).toContain('before_id=p49');
   expect(screen.getByText('Question 0')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
 });
 
 it('hides Load older when the first page is short', async () => {
   mockList([yesNoRow()]);
   render(<MemoryRouter><TypedDecisionsReviewPage embedded /></MemoryRouter>);
   await screen.findByText('Does the customer want a call back?');
-  expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
 });
 
 it('on 409 answer_changed shows the notice and reloads the list without a replace prompt', async () => {

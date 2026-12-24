@@ -14,7 +14,7 @@ jest.mock('googleapis', () => ({
   google: { gmail: () => ({ users: { settings: { filters: { delete: (...a) => mockFilterDelete(...a), create: jest.fn() } } } }) },
 }));
 const mockGetAuthClient = jest.fn();
-jest.mock('../services/email/gmail-client', () => ({ getAuthClient: (...a) => mockGetAuthClient(...a) }));
+jest.mock('../services/email/gmail-client', () => ({ getAuthClient: (...a) => mockGetAuthClient(...a), listAllMessages: async () => ({ messages: [] }) }));
 
 const db = require('../models/db');
 const { executeUnblockSenderTool, UNBLOCK_SENDER_TOOLS, cardLines } = require('../services/intelligence-bar/unblock-sender-tools');
@@ -75,7 +75,8 @@ function makeTable() {
 }
 
 function makeDb() {
-  const fn = () => makeTable();
+  // The spam block's trashed mail is email-spam-safety-postgres.test.js; here it caught none.
+  const fn = (table) => (table === 'emails' ? { whereRaw() { return this; }, where() { return this; }, select: async () => [] } : makeTable());
   fn.transaction = async (cb) => {
     const snapshot = { rows: S.rows.map((r) => ({ ...r })), deleted: [...S.deleted] };
     if (S.beforeTx) { const hook = S.beforeTx; S.beforeTx = null; hook(); }
@@ -174,7 +175,7 @@ describe('the preview', () => {
     expect(text).toMatch(/The Gmail filter that sends promo@spam\.example\.invalid to Trash is removed/);
     expect(text).toMatch(/blocklist entry for promo@spam\.example\.invalid is deleted/);
     expect(text).toMatch(/no longer auto-trashed/);
-    expect(text).toMatch(/Mail already in Trash stays there/);
+    expect(text).toMatch(/Mail this block sent to Trash in the last 30 days goes back to the inbox/);
     expect(text).toMatch(/nothing changes and the sender stays blocked/);
     expect(text).toMatch(/spam check can block this address again/);
     expect(text).toMatch(/Nothing is sent/);

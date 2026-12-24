@@ -169,6 +169,13 @@ async function sendSubscription(sub, notification, options) {
   }
 }
 
+// One staff device's alert. `alertRef` (what the alert speaks for) stays on the server; an iPhone that can take alerts
+// down gets the record's key instead (shown-alerts.js).
+async function sendStaffAlert(sub, { alertRef, ...shown }, options) {
+  const alertKey = alertRef ? await require('./shown-alerts').recordShownAlert(sub, alertRef) : null;
+  return sendSubscription(sub, alertKey ? { ...shown, alertKey } : shown, options);
+}
+
 // Told as each device accepts, so a caller's beforeHandoff can tell "no
 // device has it yet" from "a device already has this copy"
 // (tech-visit-notifications.js sendBundle). Its error never stops the fan-out.
@@ -499,7 +506,7 @@ class PushNotificationService {
       const notification = typeof notificationForUser === 'function'
         ? notificationForUser(sub.admin_user_id, sub)
         : notificationForUser;
-      const result = await sendSubscription(sub, notification, stillCurrent ? { shouldContinue: () => stillCurrent(sub) } : undefined)
+      const result = await sendStaffAlert(sub, notification, stillCurrent ? { shouldContinue: () => stillCurrent(sub) } : undefined)
         .catch(() => ({ sent: false, failed: true, reason: 'provider_failure' }));
       results.push({ ...result, ...leg });
       if (result.sent) {
@@ -515,6 +522,16 @@ class PushNotificationService {
 
   async sendToAdminUser(adminUserId, notification, opts = {}) {
     return this.sendToAdminUsers([adminUserId], notification, opts);
+  }
+
+  // Takes handled alerts off one Waves Admin iPhone, with nothing shown (shown-alerts.js).
+  async takeDownAlerts(sub, keys) {
+    return sendSubscription(sub, { clearAlerts: keys });
+  }
+
+  // One spoken alert to one Waves Admin iPhone (spoken-alert-push.js).
+  async sendToPhone(sub, notification) {
+    return sendSubscription(sub, notification);
   }
 
   async deactivateStaffUser(adminUserId, connection = db) {

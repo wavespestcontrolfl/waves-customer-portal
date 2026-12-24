@@ -258,7 +258,7 @@ function SaveExample({ result }) {
   if (saved) return <p role="status" style={{ fontSize: 14 }}>Saved. Approve it in Schedule, Protocols, Pest ID photos.</p>;
   return (
     <>
-      <button type="button" className="tf-button tf-btn-outline" style={{ marginTop: 12, width: '100%' }} onClick={() => setOpen(true)}>Save as example</button>
+      <button type="button" className="tf-button tf-btn-outline" style={{ marginTop: 12, width: '100%' }} onClick={() => setOpen(true)}>Save example</button>
       {open && <PestPhotoForm file={result.photo} name={result.name} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); setSaved(true); }} />}
     </>
   );
@@ -320,7 +320,7 @@ function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onC
 
       <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
         <button
-          type="button"
+          type="button" aria-label="Snap another"
           onClick={onSnapAnother}
           style={{
             flex: 1,
@@ -335,7 +335,7 @@ function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onC
             fontFamily: FONT,
           }}
         >
-          Snap another
+          Another
         </button>
         <button
           type="button"
@@ -571,7 +571,7 @@ export default function TechSnapId({ techFetch = snapFetch }) {
                   fontFamily: FONT,
                 }}
               >
-                {busy ? 'Analyzing photo...' : '📷 Take or Choose Photo'}
+                {busy ? 'Analyzing…' : '📷 Photo'}
               </button>
             </>
           ) : (

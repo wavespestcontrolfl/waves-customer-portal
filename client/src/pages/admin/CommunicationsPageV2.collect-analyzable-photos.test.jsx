@@ -6,7 +6,7 @@
 // CommunicationsPageV2.inbox.test.jsx already prove SmsTab wires it in
 // correctly end to end.
 import { describe, expect, it } from "vitest";
-import { collectAnalyzablePhotos } from "./CommunicationsPageV2";
+import { collectAnalyzablePhotos } from "../../components/admin/AnalyzePhotos";
 
 const ALLOWED = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
@@ -65,6 +65,11 @@ describe("collectAnalyzablePhotos", () => {
   it("defaults customerId to null when the message has none", () => {
     const messages = [{ id: "m1", direction: "inbound", createdAt: "2024-01-01T00:00:00Z", media: [media("a")] }];
     expect(collectAnalyzablePhotos(messages, ALLOWED)[0].customerId).toBeNull();
+  });
+
+  it("keeps the customer of a text sent from their second number", () => {
+    const messages = [{ id: "m1", direction: "inbound", createdAt: "2024-01-01T00:00:00Z", customerId: null, linkedCustomerId: "customer-a", media: [media("a")] }];
+    expect(collectAnalyzablePhotos(messages, ALLOWED)[0].customerId).toBe("customer-a");
   });
 
   it("sorts newest first regardless of input order", () => {

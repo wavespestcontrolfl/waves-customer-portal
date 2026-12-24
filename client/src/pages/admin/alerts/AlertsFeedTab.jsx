@@ -341,7 +341,7 @@ export default function AlertsFeedTab({ query = "" }) {
         {feed.hasMore && !feed.loading && (
           <div className="pt-2">
             <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={feed.loadingMore} onClick={() => feed.loadFeed({ before: feed.nextCursor, nextPage: feed.page + 1, append: true })}>
-              {feed.loadingMore ? "Loading…" : "Load more"}
+              {feed.loadingMore ? "Loading…" : "Load"}
             </Button>
           </div>
         )}

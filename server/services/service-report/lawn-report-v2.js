@@ -12,12 +12,11 @@
  */
 
 const { dateOnlyToNoonUtc } = require('./time-format');
-const { buildVisualDiagnosisCategories, scoreStatus } = require('./lawn-visual-diagnosis');
+const { buildVisualDiagnosisCategories } = require('./lawn-visual-diagnosis');
 const { buildLawnInsightCards, issueRestatesAftercare } =require('./lawn-report-insights');
 const { buildTreatmentSummary } = require('./treatment-summary');
-const featureGates = require('../../config/feature-gates');
 const { buildProgramLine, buildProgramDetail } = require('./lawn-program-line');
-const { crossSeasonNote, crossSeasonNoteFromSeasons, dormancyLikely, approvedSeasonalDipRow } = require('./lawn-seasonality');
+const { dormancyLikely, approvedSeasonalDipRow } = require('./lawn-seasonality');
 const { copyFixesLive, applyLawnCopyFixes } = require('./lawn-report-copy-fixes');
 const { applyStage1Fixes } = require('./lawn-report-stage1');
 const { photoZoneLabel } = require('../lawn-visit-input');
@@ -318,24 +317,9 @@ function dedupeTrend(points) {
   return out;
 }
 
-// Real per-category trends come straight from the assessment history (each trend row
-// carries turfDensity/weedSuppression/colorHealth/stressDamage). A series shows only
-// with 2+ distinct visits — single-visit customers get no (fabricated) trend.
-function seriesFrom(trend, field, mapVal = (v) => num(v)) {
-  return dedupeTrend(trend
-    .map((t) => ({ label: monthLabel(t.date), value: mapVal(t[field]) }))
-    .filter((p) => p.value !== null));
-}
-
-function buildTrends(lawnAssessment, mowingHeight, waterGapHistory = [], mowingTrendFallback = null) {
-  const trend = Array.isArray(lawnAssessment?.trend) ? lawnAssessment.trend : [];
+// Only measured things are charted (water, mowing height). No score is ever charted (owner 2026-12-22).
+function buildTrends(mowingHeight, waterGapHistory = [], mowingTrendFallback = null) {
   const out = {};
-  const add = (key, series) => { if (series.length >= 2) out[key] = series; };
-  add('overall', seriesFrom(trend, 'overallScore'));
-  add('coverage', seriesFrom(trend, 'turfDensity'));
-  add('weed', seriesFrom(trend, 'weedSuppression'));
-  add('color', seriesFrom(trend, 'colorHealth'));
-  add('stress', seriesFrom(trend, 'stressDamage'));
   // Water gap vs the weekly target — from the per-visit water-intake snapshots
   // persisted at report build. Rows arrive capped at THIS visit's date (a
   // permanent report token must never expose later visits).
@@ -361,21 +345,6 @@ function buildTrends(lawnAssessment, mowingHeight, waterGapHistory = [], mowingT
   return out;
 }
 
-// Side-by-side proof: same-lawn progression. Only a REAL before/after — the two
-// captures must be on different dates (same-day initial+current isn't a trend).
-function buildBeforeAfter(lawnAssessment) {
-  const ba = lawnAssessment && lawnAssessment.beforeAfter;
-  if (!ba || !ba.before || !ba.after || !ba.before.photoUrl || !ba.after.photoUrl) return null;
-  const bDate = String(ba.before.date || '').slice(0, 10);
-  const aDate = String(ba.after.date || '').slice(0, 10);
-  if (!bDate || !aDate || bDate === aDate) return null; // same visit → not a real before/after
-  return {
-    before: { url: ba.before.photoUrl, label: monthLabel(ba.before.date), score: num(ba.before.overallScore) },
-    after: { url: ba.after.photoUrl, label: monthLabel(ba.after.date), score: num(ba.after.overallScore) },
-    improvement: num(ba.improvement),
-  };
-}
-
 // Season × grass expectation-setting line (deflects "why does my lawn look like this").
 const SEASON_NOTE = {
   peak: (g) => `It’s peak heat-and-pest season for your ${g} in Southwest Florida — some edge stress and faster drying are normal this time of year, and we’re watching for it.`,
@@ -392,23 +361,18 @@ function buildSeasonalNote(lawnAssessment, grassLabel) {
 // One-line SMS that matches the report's lead, from the synthesized snapshot.
 function buildSmsSummary(snapshot, grassLabel) {
   if (!snapshot) return null;
-  const head = String(snapshot.statusHeadline || '').replace(/\s*—\s*/g, ' — ');
+  const head = snapshot.statusHeadline ? `: ${snapshot.statusHeadline.charAt(0).toLowerCase()}${snapshot.statusHeadline.slice(1)}` : '';
   const action = snapshot.customerAction
     ? ` ${snapshot.customerAction.replace(/\.$/, '')}.`
     : (snapshot.noActionNeeded ? ' No action needed on your end.' : '');
-  const line = `Your ${grassLabel} report is ready: ${head.charAt(0).toLowerCase()}${head.slice(1)}.${action}`;
+  const line = `Your ${grassLabel} report is ready${head}.${action}`;
   return line.length > 280 ? `${line.slice(0, 277).trim()}…` : line;
 }
 
-// Headline is driven by the most severe insight (what the customer should act on),
-// falling back to the overall band when nothing needs attention.
-function statusHeadline(overallStatus, topIssue) {
-  const topic = topIssue ? ISSUE_TOPIC[topIssue.category] : null;
-  if (topIssue && topIssue.status === 'needs_attention') return topic ? `Needs attention — ${topic}` : 'Needs attention this visit';
-  if (topIssue && topIssue.status === 'watch') return topic ? `Stable — watching ${topic}` : 'Stable — a couple of things to watch';
-  if (overallStatus === 'strong') return 'Looking great';
-  if (overallStatus === 'healthy') return 'Looking healthy';
-  return 'Lawn health tracked';
+// The headline is this visit's top finding in its own words, or nothing: no overall verdict
+// on the lawn (owner 2026-12-22, reports carry no score or rating).
+function statusHeadline(topIssue) {
+  return (topIssue && topIssue.headline) || null;
 }
 
 // Cross-signal root cause — a small deterministic decision table that connects the
@@ -592,11 +556,6 @@ const NEUTRAL_AFTERCARE = 'No special watering is needed because of today’s tr
 const NEUTRAL_AFTERCARE_WITH_PLAN = 'No special watering is needed because of today’s treatment — follow this week’s watering plan.';
 
 // Short topic phrase for the headline, from the top issue card's category.
-const ISSUE_TOPIC = {
-  water: 'watering', weeds: 'weed pressure', damage: 'a few stress areas',
-  coverage: 'thin areas', mowing: 'mowing height', customer_concern: 'what you flagged',
-};
-
 // GATE_LAWN_WATER_RAIN: the aftercare (computed once, first), whether the rain card may change this card, and the
 // assessment whose water context counts the rain with the per-day cap. No frozen permission, a withheld schedule or a
 // hold / water-in instruction = the assessment itself, unchanged.
@@ -777,22 +736,8 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   const photoSummary = resolveCustomerPhotoSummary(lawnAssessment);
   const heroPhoto = photoList[0] || null;
 
-  const overallScore = num(scores.overallScore);
-  const status = scoreStatus(overallScore);
   const issues = insights.filter((i) => i.status === 'needs_attention' || i.status === 'watch');
   const topIssue = issues[0] || null;
-
-  // "Why 68": name the category dragging the score down, reassure on the rest.
-  // Only the DISPLAYED categories — the Water/Coverage card is hidden (its score
-  // is fungus-derived, not a real moisture read), so it must never be named as the
-  // driver of a score with no matching card on screen.
-  const scored = diagnosis.filter(
-    (c) => c.key !== 'water_moisture_stress' && Number.isFinite(num(c.score)),
-  );
-  const lowest = scored.slice().sort((a, b) => num(a.score) - num(b.score))[0];
-  const scoreExplanation = (lowest && num(lowest.score) < 60 && scored.length > 2)
-    ? `Your lawn is stable overall — the score is mainly pulled down by ${lowest.label.toLowerCase()}, while the other areas are generally in a healthy range.`
-    : null;
 
   // Action OWNERSHIP: customerAction is a REAL homeowner task only — never a Waves
   // next-visit task. wavesNext carries what Waves WILL do — future tense only: falling
@@ -838,10 +783,7 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   const seasonalDetail = buildProgramDetail({ month: assessMonth, round, programLine });
 
   const snapshot = {
-    overallScore,
-    status,
-    statusHeadline: statusHeadline(status, topIssue),
-    scoreExplanation,
+    statusHeadline: statusHeadline(topIssue),
     rootCause,
     seasonalNote,
     ...(programLine ? { seasonalNoteSource: 'program' } : {}),
@@ -861,21 +803,6 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   // derive — so the seasonal reframing reaches the hero + insights, not just the card.)
 
   const smsSummary = buildSmsSummary(snapshot, grassLabel);
-  const beforeAfter = buildBeforeAfter(lawnAssessment);
-  // Cross-season comparison note: a winter-vs-summer wipe/trend shouldn't read as decline.
-  const progressionNote = (lawnAssessment.beforeAfter && lawnAssessment.beforeAfter.before && lawnAssessment.beforeAfter.after)
-    ? crossSeasonNote(lawnAssessment.beforeAfter.before.date, lawnAssessment.beforeAfter.after.date)
-    : null;
-  const trendRows = Array.isArray(lawnAssessment.trend) ? lawnAssessment.trend : [];
-  const trendSeasonNote = trendRows.length >= 2
-    ? crossSeasonNoteFromSeasons(trendRows[0].season, trendRows[trendRows.length - 1].season)
-    : null;
-  // Chronological progression frames for the swipeable slider. Uses the multi-visit
-  // smart same-light frames from report-data when available, else falls back to the
-  // two-frame before/after pair. Oldest → newest.
-  const progression = require('../lawn-photo-progression').formatReportV2Progression(
-    lawnAssessment, beforeAfter, { monthLabel, num },
-  );
   // Reconcile watering-in with the water story: when the weekly total is already
   // above target the report tells the customer to EASE BACK on irrigation, and a
   // bare "give the lawn a normal watering" instruction two cards later reads like a
@@ -900,15 +827,12 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
       : ' This one watering-in is the exception to easing back on irrigation — after it, return to the reduced schedule.';
   }
 
-  const trends = buildTrends(lawnAssessment, mowingHeight, waterGapHistory, mowingTrendFallback);
-  if (trendSeasonNote) trends.seasonalNote = trendSeasonNote;
+  // No chart to draw = no block, or the page would print a false "today sets your baseline".
+  const charts = buildTrends(mowingHeight, waterGapHistory, mowingTrendFallback);
+  const trends = Object.keys(charts).length ? charts : null;
 
-  // The "Water / Coverage" diagnosis card is intentionally NOT displayed: its
-  // score is derived from the fungus/over-water signals (not a true moisture
-  // measurement), and the dedicated "Water This Week" card already owns the
-  // watering story with real rain + irrigation data. We still COMPUTE the
-  // category above so the insights + coverage-watch reconciliation keep working;
-  // we only drop it from the customer-facing cards.
+  // The category reads behind the findings. They come from the saved scores, so they never
+  // reach the payload; the Water / Coverage one is not a moisture reading and is left out.
   const displayDiagnosis = diagnosis.filter((c) => c.key !== 'water_moisture_stress');
 
   // An out-of-band mowing reading drops the
@@ -926,21 +850,26 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
     if (shown.some((card) => card.category === 'mowing')) mowing.recommendation = null;
   }
 
-  return {
-    snapshot, diagnosis: displayDiagnosis, insights, water, mowing, treatment, heroPhoto, photos: photoList, photoSummary,
+  const v2 = {
+    snapshot, insights, water, mowing, treatment, heroPhoto, photos: photoList, photoSummary,
     // GATE_LAWN_REPORT_PHOTO_SET (P23): only a visit with a built set carries the key.
     ...(Array.isArray(lawnAssessment.photoSet) && lawnAssessment.photoSet.length ? { photoSet: lawnAssessment.photoSet } : {}),
     // photoFindings (an array, empty when every finding is hidden by its category card).
     ...(Array.isArray(lawnAssessment.photoSet) && lawnAssessment.photoSet.length && Array.isArray(lawnAssessment.photoFindings) && lawnAssessment.photoFindings.length
       ? { photoFindings: filterByCardStatus(lawnAssessment.photoFindings, displayDiagnosis) } : {}),
-    beforeAfter, progression, progressionNote, aftercare, smsSummary, trends,
+    aftercare, smsSummary, trends,
   };
+  // Internal hand-off (non-enumerable: JSON and spread never see it) for the steps that still
+  // run before the report is returned.
+  Object.defineProperty(v2, 'diagnosis', { value: displayDiagnosis, enumerable: false, writable: true, configurable: true });
+  return v2;
 }
 
 function withCleanPhotoSummary(v2) {
   if (!v2 || !v2.photoSummary) return v2;
   const clean = sanitizeCustomerPhotoSummary(v2.photoSummary);
-  return clean === v2.photoSummary ? v2 : { ...v2, photoSummary: clean };
+  if (clean !== v2.photoSummary) v2.photoSummary = clean;
+  return v2;
 }
 
 // The exported builder: the lawn reportV2 above, then (GATE_LAWN_REPORT_COPY_FIXES live) the copy

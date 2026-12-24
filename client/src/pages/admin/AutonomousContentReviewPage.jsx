@@ -1,7 +1,6 @@
-import { useState, useRef, useCallback, useEffect } from "react";
-import { Button } from "../../components/ui";
-import { AlertTriangle } from "lucide-react";
-import { PillTab } from "./autonomous-content/shared";
+// admin-ui-standard: v1
+import React, { useState, useRef, useCallback, useEffect } from "react";
+import { ActionFeedback, UiSurface } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import ContentTab, { blogHoldDismissable } from "./autonomous-content/ActivityTab";
 import LinksTab from "./autonomous-content/LinksTab";
@@ -33,8 +32,11 @@ function adminFetch(path, options = {}) {
   });
 }
 
-export default function AutonomousContentReviewPage({ embedded = false } = {}) {
-  const [view, setView] = useState("content");
+const initialStatus = (view) => (view === "review" ? "pending_review" : "all");
+
+// `view` is content, review, links or impact. The Blog header owns the choice,
+// so its sections stay in reach if this page's code fails to load.
+export default function AutonomousContentReviewPage({ view }) {
   const [data, setData] = useState(null);
   const [linkData, setLinkData] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -67,7 +69,7 @@ export default function AutonomousContentReviewPage({ embedded = false } = {}) {
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 
   const [offset, setOffset] = useState(0);
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState(() => initialStatus(view));
   const [detailVersion, setDetailVersion] = useState(0);
   const [linkDetailVersion, setLinkDetailVersion] = useState(0);
   const listRequest = useRef(0);
@@ -314,15 +316,17 @@ export default function AutonomousContentReviewPage({ embedded = false } = {}) {
     },
     { intervalMs: 120_000 },
   );
-  const changeView = (next) => {
-    if (next === view) return;
-    setView(next);
+  // A new view starts from its own first page. Resetting while rendering means
+  // no request goes out for the new view with the old one's filters.
+  const [shownView, setShownView] = useState(view);
+  if (view !== shownView) {
+    setShownView(view);
     setMobileDetailOpen(false);
     setOffset(0);
-    setStatus(next === "review" ? "pending_review" : "all");
+    setStatus(initialStatus(view));
     setDetail(null);
     setReviewNote("");
-  };
+  }
   const openContent = (id) => {
     setSelectedId(id);
     setMobileDetailOpen(true);
@@ -332,38 +336,15 @@ export default function AutonomousContentReviewPage({ embedded = false } = {}) {
     setMobileDetailOpen(true);
   };
   const retryCurrent = () => {
+    if (busy) return undefined;
     if (view === "links") return loadLinks();
     if (view === "impact") return loadImpact();
     return load();
   };
 
   return (
-    <div data-embedded={embedded} className="min-h-full data-[embedded=false]:p-4 sm:data-[embedded=false]:p-6">
-      {!embedded && <h1 className="mb-3 text-22 font-semibold text-[var(--waves-navy)]">Autonomous blog activity</h1>}
-      <div role="group" aria-label="Blog activity" className="grid grid-cols-4 gap-1 sm:flex sm:gap-2">
-        <PillTab active={view === "content"} onClick={() => changeView("content")}>
-          Content
-        </PillTab>
-        <PillTab active={view === "review"} onClick={() => changeView("review")}>
-          Review
-        </PillTab>
-        <PillTab active={view === "links"} onClick={() => changeView("links")}>
-          Links
-        </PillTab>
-        <PillTab active={view === "impact"} onClick={() => changeView("impact")}>
-          Impact
-        </PillTab>
-      </div>
-
-      {error && (
-        <div role="alert" className="mt-4 flex flex-wrap items-center gap-2 rounded-md bg-[var(--waves-tint-alert-bg)] px-3 py-2.5 text-14 text-[var(--waves-ring-alert)]">
-          <AlertTriangle size={16} strokeWidth={2} className="shrink-0" />
-          <span>{error}</span>
-          <Button onClick={retryCurrent} disabled={busy} className="w-full sm:ml-auto sm:w-auto">
-            Retry
-          </Button>
-        </div>
-      )}
+    <UiSurface>
+      {error && <ActionFeedback error onRetry={retryCurrent}>{error}</ActionFeedback>}
 
       {/* ── Content Queue ── */}
       {(view === "content" || view === "review") && (
@@ -410,6 +391,6 @@ export default function AutonomousContentReviewPage({ embedded = false } = {}) {
 
       {/* ── Ranking Impact ── */}
       {view === "impact" && <ImpactTab impactData={impactData} impactLoading={impactLoading} />}
-    </div>
+    </UiSurface>
   );
 }

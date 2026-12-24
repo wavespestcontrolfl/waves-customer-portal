@@ -79,7 +79,11 @@ const MIN_EXPECTED_REPORT_BYTES = 50000;
 // first sentence (ServiceReportDocument). Cached p14 objects carry the cut
 // text, so they re-render on next open. Supersedes p14, whose bust it
 // subsumes.
-const SERVICE_REPORT_PDF_STORAGE_VERSION = 'p15-whole-technician-report-20261119';
+// p16: pest and mosquito PDFs print no protection status row or "strong position"
+// line, and no report prints the generated next step (owner 2026-12-24). Cached
+// p15 objects carry them, so they re-render on next open. Supersedes p15, whose
+// bust it subsumes.
+const SERVICE_REPORT_PDF_STORAGE_VERSION = 'p16-no-status-or-next-step-20261224';
 
 const s3 = new S3Client({
   region: config.s3?.region,
@@ -125,7 +129,9 @@ function treeShrubReviewPdfSignature(service = {}) {
   if (line !== 'tree_shrub') return '';
   // tsreview3 (2026-10-05): the PDF drops the clean-visit row beside a watch,
   // needs-attention or urgent V2 item; cached tree and shrub PDFs re-render once.
-  return `-tsreview3${techFindingsCopyLive() ? `-tsfind${TS_TECH_FINDINGS_PDF_REVISION}` : ''}`;
+  // tsreview4 (2026-12-23): no score, score bar or score trend in the document.
+  // tsreview5 (2026-12-23): the photo paragraph and captions pass the customer copy screen and state no rating.
+  return `-tsreview5${techFindingsCopyLive() ? `-tsfind${TS_TECH_FINDINGS_PDF_REVISION}` : ''}`;
 }
 
 // Time-on-site correction key component (codex P2 #3152): nulling

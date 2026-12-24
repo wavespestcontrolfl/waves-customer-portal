@@ -49,7 +49,7 @@ describe('truck check in the field workspace', () => {
     cleanup();
     mount('/admin/today');
     expect(await screen.findByText('Truck check due')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Check truck' })).toHaveAttribute('href', '/admin/today/truck-check');
+    expect(screen.getByRole('link', { name: 'Check' })).toHaveAttribute('href', '/admin/today/truck-check');
   });
 
   it('a route refresh re-reads the truck kit, so a stop added mid-day gets its tool line', async () => {

@@ -338,11 +338,12 @@ async function loadGatedRecentSmsEntries(knex, service, visitTexts) {
 async function loadRecentCustomerCommsField(knex, service, opts) {
   if (!opts?.includeRecentComms || !service?.customerId) return {};
   try {
-    const { readStoredCodes, screenBodyForTechnician, visitTexts } = require('./tech-visit-texts');
+    const { lastServiceDay, readStoredCodes, screenBodyForTechnician, visitTexts } = require('./tech-visit-texts');
     const codes = await readStoredCodes(knex, service.customerId);
     if (codes === false) return {};
     const { buildCustomerWordsContext } = require('./completion-comms-context');
-    const [smsRes, wordsOut] = await Promise.all([
+    const [lastDay, smsRes, wordsOut] = await Promise.all([
+      lastServiceDay(knex, { customer_id: service.customerId, scheduled_date: service.scheduledDate }),
       loadGatedRecentSmsEntries(knex, service, visitTexts),
       buildCustomerWordsContext({
         customerId: service.customerId,
@@ -358,7 +359,9 @@ async function loadRecentCustomerCommsField(knex, service, opts) {
       .split('\n')
       .map((line) => screenNonSmsCommLine(line, codes, screenBodyForTechnician))
       .filter(Boolean);
+    // Only what came in since the last completed service of any type (owner 2026-12-23).
     const entries = [...smsRes.entries, ...nonSmsEntries]
+      .filter((entry) => !lastDay || entry.day >= lastDay)
       .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : b.ts - a.ts));
     const customerMessages = require('./customer-messages').customerMessagesFrom(entries);
     // `recentCustomerComms`: the one-line form the termite pretreatment sheet keeps (owner 2026-12-21).

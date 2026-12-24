@@ -8,6 +8,7 @@
 // row never snaps the pick back to fl oz. A rate is recorded only with a unit.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { shownFeetByStop } from '../../lib/pest-tanks';
 import { CompletionPanel } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({
@@ -153,35 +154,46 @@ describe('tsp on a tank (per-gallon) row', () => {
 });
 
 describe('tsp on the pest house seed', () => {
-  it('reads the 0.25 fl oz surfactant seed as 1.5 tsp, and withdraws an oz seed rather than relabel it', async () => {
+  it('reads the 0.125 fl oz surfactant seed as 0.75 tsp, and withdraws an oz seed rather than relabel it', async () => {
     const onSubmit = await mount(PEST_VISIT, HOUSE_MIX);
     await waitFor(() => expect(document.querySelectorAll('input[placeholder="Total"]')).toHaveLength(3));
     const surfactant = HOUSE_MIX[2].name;
-    expect(row(surfactant).total.value).toBe('0.25');
+    expect(row(surfactant).total.value).toBe('0.125');
     expect(row(surfactant).amountUnit.value).toBe('fl_oz');
 
     set(row(surfactant).amountUnit, 'tsp');
-    expect(row(surfactant).total.value).toBe('1.5');
+    expect(row(surfactant).total.value).toBe('0.75');
     expect(row(surfactant).amountUnit.value).toBe('tsp');
     set(row(surfactant).amountUnit, 'fl_oz');
-    expect(row(surfactant).total.value).toBe('0.25');
+    expect(row(surfactant).total.value).toBe('0.125');
     set(row(surfactant).amountUnit, 'tsp');
 
     // A bare oz may be a dry weight, so 4 oz does not become 24 tsp: the
     // seed is withdrawn for the tech to enter, never kept as "4 tsp".
-    expect(row('Taurus SC').total.value).toBe('1.6');
+    expect(row('Taurus SC').total.value).toBe('0.292');
     set(row('Taurus SC').amountUnit, 'tsp');
     expect(row('Taurus SC').total.value).toBe('');
     set(row('Taurus SC').amountUnit, 'oz');
     set(row('Taurus SC').total, '4');
 
     for (const product of HOUSE_MIX) set(row(product.name).area, '120');
-    expect(row(surfactant).total.value).toBe('1.5');
+    expect(row(surfactant).total.value).toBe('0.75');
     const body = await submit(onSubmit);
     const byId = Object.fromEntries(body.products.map((product) => [product.productId, product]));
-    expect(byId.surfactant).toMatchObject({ totalAmount: 0.25, amountUnit: 'fl_oz' });
+    expect(byId.surfactant).toMatchObject({ totalAmount: 0.125, amountUnit: 'fl_oz' });
     expect(byId.taurus).toMatchObject({ totalAmount: '4', amountUnit: 'oz' });
-    expect(byId.crosscheck).toMatchObject({ totalAmount: 2.5, amountUnit: 'oz' });
+    expect(byId.crosscheck).toMatchObject({ totalAmount: 1.25, amountUnit: 'oz' });
+  });
+});
+
+describe('the pest house seed after the Job tab', () => {
+  it('opens on the size the Job tab showed for this stop', async () => {
+    shownFeetByStop.set(PEST_VISIT.id, 400);
+    try {
+      await mount(PEST_VISIT, HOUSE_MIX);
+      await waitFor(() => expect(document.querySelectorAll('input[placeholder="Total"]')).toHaveLength(3));
+      expect(HOUSE_MIX.map((product) => row(product.name).total.value)).toEqual(['0.5', '2.15', '0.208']);
+    } finally { shownFeetByStop.clear(); }
   });
 });
 

@@ -1,0 +1,45 @@
+# Release portal changes in groups, about once an hour.
+#
+# Railway deploys the `live` branch, not `main`. Every deploy restarts the one portal server and cuts off
+# whatever job is running: on 2026-12-23 there were 96 deploys in about 9 hours, and that morning's 7:05
+# open-time alert was lost. This moves `live` up to `main` once an hour, so many merges share one restart.
+# Owner 2026-12-23: "ok do your picks" (group releases, urgent fixes right away).
+#
+# Urgent fix: run this workflow by hand with urgent = true. It also skips the quiet windows.
+# Undo: point the Railway portal service back at `main`, then delete this file.
+#
+# Minute 21: a build takes about 5 minutes, so the restart lands near :26, one of the hour's quietest
+# slices for scheduled jobs, and clear of the many that start on the hour. GitHub may start it late.
+name: release-live
+
+on:
+  schedule:
+    - cron: '21 * * * *'
+  workflow_dispatch:
+    inputs:
+      urgent:
+        description: Release now, even inside a quiet window
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-live
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: scripts/release-live.js
+          sparse-checkout-cone-mode: false
+      - run: node scripts/release-live.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          URGENT: ${{ inputs.urgent || 'false' }}

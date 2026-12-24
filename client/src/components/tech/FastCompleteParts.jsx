@@ -14,12 +14,14 @@ import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-t
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
-import { normalizeApplicationMethod } from '../../lib/product-rate-prefill';
+import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
 import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
+import SlideRow from './SlideRow';
+import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
@@ -30,6 +32,8 @@ import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
 import VisitReviewCode from './VisitReviewCode';
+import { usePaidByTap } from '../../lib/tap-paid-visits';
+import { completionAdvisoriesOf, finishedVisitNeeds } from '../../lib/finished-visit-needs';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -290,8 +294,11 @@ export function detailsHandler(ctx, onViewDetails, done) {
   return done || ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
 }
 
-// `fullFormOffered` (the pest sheet, owner 2026-10-08): false hides the Full
-// form button until the sheet itself says the visit needs the full form.
+// Whether a sheet's header offers the Full form: it could not open this visit, or the visit is not one it takes.
+export const offersFullForm = (ctx) => !!(ctx.loadError || ctx.blockedReason);
+
+// `fullFormOffered` (the pest sheet, owner 2026-10-08; every sheet, owner
+// 2026-12-24): false hides the Full form button until the sheet itself says the visit needs the full form.
 // The title is centred between Close and Full form; Details sits in the contact
 // row (VisitDetailsContext, owner 2026-12-22).
 // The customer's phone as (941) 555-0100; any other shape shows as stored.
@@ -380,16 +387,6 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
   );
 }
 
-// What the tech sees once the visit is saved; `children` carries a sheet's
-// own line under the summary (the pest sheet's sent-text result).
-// The server's completion warnings (a flagged over-ceiling amount, a product
-// not allowed on this lawn, a stock shortfall): warned, never blocked (owner
-// 2026-11-26). The full form lists the same strings on its saved screen.
-export function completionAdvisoriesOf(response) {
-  const list = Array.isArray(response?.completionAdvisories) ? response.completionAdvisories : [];
-  return [...new Set(list.filter((text) => typeof text === 'string' && text.trim()))];
-}
-
 function SpotFlagReviewLink({ response }) {
   const flag = response?.fieldSpotFlag?.status === 'created' && getAdminUser()?.role === 'admin' ? response.fieldSpotFlag : null;
   if (!flag) return null;
@@ -397,25 +394,37 @@ function SpotFlagReviewLink({ response }) {
   if (!href) return null;
   return (
     <a className="ui-btn ui-btn-secondary tech-visit-action tech-visit-wide" href={href}>
-      {flag.estimateId ? 'Review estimate' : 'Review yard lead'}
+      {flag.estimateId ? 'Estimate' : 'Lead'}
     </a>
   );
 }
 
-export function SavedView({ service, summary, notice, response, onCompleted, reviewCode = true, children }) {
+// With nothing left to do there is no finished screen: straight to the next service at this home, else the next visit.
+function useStraightToNext(leaving, { service, onCompleted }) {
+  const goneRef = useRef(false);
+  useEffect(() => {
+    if (!leaving || goneRef.current) return;
+    goneRef.current = true;
+    if (service?.driveway?.nextLabel && service.driveway.onOpenNextAfterSave) service.driveway.onOpenNextAfterSave();
+    else onCompleted?.();
+  }, [leaving]);
+}
+
+// Only what still needs someone (owner 2026-12-23): the header already names the visit, so with nothing left there is no card.
+// `children` is the sheet's own lines.
+function FinishedScreen({ service, notice, response, onCompleted, reviewCode = true, doneLabel = 'Next stop', children }) {
   const advisories = completionAdvisoriesOf(response);
+  const paidByTap = usePaidByTap(service?.id);
   const [texting, setTexting] = useState(false);
   const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
   return (
-    <div className="tech-visit-body">
-      <div className="tech-visit-card [&>p:last-child]:!mb-0">
-        <p className="tech-visit-muted">{[service?.address, service?.timeLabel].filter(Boolean).join(' · ') || 'This visit'}</p>
-        <p>{summary}</p>
+    <div className="tech-visit-body" data-testid="fast-complete-sent">
+      <div className="tech-visit-card empty:hidden [&>p:last-child]:!mb-0">
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
         {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
-      {reviewCode && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
+      {reviewCode && paidByTap && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
       <div className="tech-visit-actions">
         <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
@@ -423,10 +432,19 @@ export function SavedView({ service, summary, notice, response, onCompleted, rev
             {`Next: ${service.driveway.nextLabel} →`}
           </Button>
         )}
-        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>Next stop</Button>
+        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>{doneLabel}</Button>
       </div>
     </div>
   );
+}
+
+// `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
+export function SavedView({ stay = false, collects = true, followupBooking = false, ...view }) {
+  usePaidByTap(view.service?.id); // a tap can land while this is open, and then the review code is left to do
+  const leaving = !stay && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects, followupBooking });
+  useStraightToNext(leaving, view);
+  if (leaving) return <div hidden data-testid="fast-complete-sent">{view.children}</div>;
+  return <FinishedScreen {...view} />;
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small
@@ -490,7 +508,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
   if (!presets.length) return null;
   const labelUnit = unitLabel(unit);
   return (
-    <div className="tech-quick-amounts" role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
+    <SlideRow role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
       {presets.map((preset) => {
         const text = String(preset);
         return (
@@ -503,7 +521,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
           />
         );
       })}
-    </div>
+    </SlideRow>
   );
 }
 
@@ -662,7 +680,25 @@ const SPRAY_METHODS = new Set(['broadcast_spray', 'foliar_spray', 'perimeter_spr
  * picks another method is changing it, not taking a default.
  */
 export function startMethodFor(product, method) {
+  if (!method) {
+    // One way to go down (a granule, a liquid feed): it starts there, with nothing to pick.
+    const ways = methodsForProduct(product, 'lawn');
+    return ways?.length === 1 ? ways[0] : method;
+  }
   return isGranularProduct(product) && SPRAY_METHODS.has(normalizeApplicationMethod(method)) ? 'granular_broadcast' : method;
+}
+
+/**
+ * The screen's ways that fit this product (shared/application-method.cjs), or all of them when the
+ * catalog does not say what it is. `keep` are the row's own ways (the plan's, the one recorded or
+ * picked), which always show.
+ */
+export function fittingChoices(choices, product, line, keep = [], unknown = choices) {
+  const fit = methodsForProduct(product, line);
+  const fitting = fit ? choices.filter((choice) => fit.includes(choice.value)) : [];
+  const shown = fitting.length ? fitting : unknown;
+  const extra = [...new Set(keep.filter(Boolean))].filter((value) => !shown.some((choice) => choice.value === value));
+  return [...shown, ...extra.map((value) => choices.find((choice) => choice.value === value) || { value, label: methodLabel(value) })];
 }
 
 /** The context's method list, or the common three when it has none. */
@@ -752,6 +788,7 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
     >
       {/* Two lines on the tile (the amount never wraps apart from its unit);
           one name for assistive tech: "Taurus SC — 4 fl oz". */}
+      <ProductPhotoById productId={row.productId} size={40} />
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>
@@ -848,6 +885,9 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
 // a phone or beside an extra action (`children`, e.g. "Check stock").
 // `reasonInButton` (the lawn sheet): a short reason is the disabled button's
 // own label instead of a line above it. `warnings`: lines that do not hold the button.
+// The one button that finishes a visit, on every complete sheet (owner 2026-12-23).
+export const SEND_LABEL = 'Send and finish';
+
 export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
@@ -943,7 +983,7 @@ export function RecoveredCompletion({ submission }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback">{submission.error}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Try again</Button>
+          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
         </div>
       </div>
     );

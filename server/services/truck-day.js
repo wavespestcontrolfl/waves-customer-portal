@@ -1,0 +1,106 @@
+/**
+ * The Truck page (/admin/truck): what a truck is short of for today's route.
+ * Read-only. Every answer comes from a record; one with no record is left out
+ * (gas with no recent tracker reading, tools on a truck with no tool list),
+ * because the page never guesses.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const bouncie = require('./bouncie');
+const truckKit = require('./truck-kit');
+const communityGates = require('./community-gates');
+const { neighborhoodGateEntriesForVisits } = require('./neighborhood-access');
+const accessCodes = require('./access-code-capture');
+const { readEffectivePreferences } = require('./property-preferences-store');
+const { etDateString } = require('../utils/datetime-et');
+
+const DONE_STATUSES = ['completed', 'skipped', 'cancelled', 'canceled', 'no_show', 'rescheduled'];
+const GAS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const GAS_CACHE_MS = 5 * 60 * 1000;
+const GAS_WAIT_MS = 4000;
+let gasRead = null;
+
+const hasText = (value) => Boolean(String(value || '').trim());
+
+// One read of the trackers serves everyone for five minutes. A slow or failed
+// tracker never holds up the page: it reads as no gas level.
+async function trackerVehicles(now) {
+  if (!process.env.BOUNCIE_CLIENT_ID || !process.env.BOUNCIE_CLIENT_SECRET) return [];
+  if (!gasRead || now.getTime() - gasRead.at > GAS_CACHE_MS) {
+    gasRead = { at: now.getTime(), vehicles: bouncie.getVehicles().catch((err) => {
+      logger.warn(`[truck-day] gas level not read: ${err.message}`);
+      return [];
+    }) };
+  }
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve([]), GAS_WAIT_MS); });
+  try { return await Promise.race([gasRead.vehicles, late]); } finally { clearTimeout(timer); }
+}
+
+function gasOf(vehicle, now) {
+  const percent = Number(vehicle?.fuelLevel);
+  const readAt = Date.parse(vehicle?.lastUpdated || '');
+  if (!(percent > 0 && percent <= 100) || !(now.getTime() - readAt <= GAS_MAX_AGE_MS)) return null;
+  return { percent: Math.round(percent), readAt: new Date(readAt).toISOString() };
+}
+
+// Technician id -> the gas level of the vehicle their tracker is in, only where there is one.
+async function gasByTechnician(technicianIds, { conn, now }) {
+  const vehicles = await trackerVehicles(now);
+  if (!vehicles.length || !technicianIds.length) return {};
+  const byImei = new Map(vehicles.map((v) => [String(v.imei).trim(), v]));
+  const rows = await conn('technicians').whereIn('id', technicianIds).whereNotNull('bouncie_imei').select('id', 'bouncie_imei');
+  return Object.fromEntries(rows.map((row) => [row.id, gasOf(byImei.get(String(row.bouncie_imei).trim()), now)]).filter(([, gas]) => gas));
+}
+
+// A gate code this visit's technician would be shown: one saved for this home, by the visit card's own two readers. A code
+// for another home, or for another visit, is none. A visit that moved while it was read answers next time, so it is not named.
+async function visitHasGateCode(visit, conn) {
+  const saved = await accessCodes.listForVisit(conn, { techRole: 'admin' }, visit.id);
+  if (!saved.ok || saved.codes.some((row) => row.kind === 'neighborhood_gate')) return true;
+  const { error, prefs, isSecondary, explicitOverrides } = await readEffectivePreferences(conn, visit.customer_id, visit.property_id || null);
+  return Boolean(error) || hasText((isSecondary ? explicitOverrides : prefs)?.neighborhood_gate_code);
+}
+
+/**
+ * Visits whose way in is a keypad gate the office confirmed, with no way through it on file: nothing the day's card would
+ * show from the neighborhood's list (a code, or directions the office confirmed), and no code saved for that home. A home
+ * with no gate on file is not named, since nothing says it has one.
+ */
+async function visitsMissingGateCode(visits, conn = db) {
+  const guidance = await communityGates.gateGuidanceForVisits(conn, visits);
+  const behindKeypad = visits.filter((visit) => guidance.get(visit.id)?.entryGate?.accessKind === 'keypad');
+  if (!behindKeypad.length) return [];
+  const entries = await neighborhoodGateEntriesForVisits(conn, behindKeypad);
+  const missing = [];
+  for (const visit of behindKeypad) {
+    if (!entries.has(visit.id) && !await visitHasGateCode(visit, conn)) missing.push(visit.id);
+  }
+  return missing;
+}
+
+async function truckRow(truck, { conn, now }) {
+  const [toolsListed, gaps] = await Promise.all([
+    truckKit.truckHasKeys(truck.id, conn),
+    truck.technician_id ? truckKit.toolGapsForToday(truck.technician_id, truck, { now, conn }) : [],
+  ]);
+  return {
+    id: truck.id, name: truck.name, technicianId: truck.technician_id, technicianName: truck.technician_name,
+    toolsListed, missingTools: gaps.map((gap) => ({ serviceId: gap.serviceId, tools: gap.missing })),
+  };
+}
+
+/** `technicianId`: only that technician's truck and visits. Null (the office): every truck. */
+async function truckDay({ technicianId = null, now = new Date(), conn = db } = {}) {
+  const date = etDateString(now);
+  const [trucks, visits] = await Promise.all([
+    truckKit.trucksOverview(conn, { technicianId }),
+    conn('scheduled_services').where({ scheduled_date: date }).whereNotIn('status', DONE_STATUSES)
+      .modify((q) => { if (technicianId) q.where({ technician_id: technicianId }); }),
+  ]);
+  const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
+  const [gas, missingGateCodes] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn)]);
+  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, now }))), gas, missingGateCodes };
+}
+
+module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

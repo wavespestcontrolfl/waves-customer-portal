@@ -87,6 +87,22 @@ describe('adjust time on site', () => {
     expect(wrapUp.fields()).not.toHaveProperty('timeOnSite');
   });
 
+  test('opened from "Finish Dana P.?", the truck\'s minutes are filled in for an admin and can be cleared', async () => {
+    setRole('admin');
+    await show({ service: { ...SERVICE, onSiteMinutes: '34' } });
+    const input = screen.getByLabelText('Adjust time on site (minutes)');
+    expect(input.value).toBe('34');
+    expect(wrapUp.fields().timeOnSite).toBe(34);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(wrapUp.fields()).not.toHaveProperty('timeOnSite');
+  });
+
+  test('a technician opened the same way still posts no timeOnSite', async () => {
+    setRole('technician');
+    await show({ service: { ...SERVICE, onSiteMinutes: '34' } });
+    expect(wrapUp.fields()).not.toHaveProperty('timeOnSite');
+  });
+
   test('a value outside 1 to 720 stops the submit and says so; the number never ships', async () => {
     setRole('admin');
     await show();
@@ -504,7 +520,7 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
     setRole('admin');
     await show({ service: TRAPPING_SVC });
     expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
-    const link = screen.getByRole('link', { name: 'Quote Exclusion' });
+    const link = screen.getByRole('link', { name: 'Quote' });
     expect(link.getAttribute('href')).toBe('/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-9');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
@@ -517,7 +533,7 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
     setRole('technician');
     await show({ service: TRAPPING_SVC });
     expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'Quote Exclusion' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Quote' })).toBeNull();
     expect(document.body.textContent).not.toMatch(/\$/);
   });
 
@@ -540,7 +556,7 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
       />,
     );
     expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Quote Exclusion' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Quote' }).getAttribute('href')).toBe(
       '/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-77',
     );
 

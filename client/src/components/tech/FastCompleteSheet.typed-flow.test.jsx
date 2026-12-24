@@ -67,14 +67,14 @@ const REPORT = 'WHAT WE FOUND\nGerman roaches behind the refrigerator.\n\nWHAT W
 function makeRequest({
   visit = VISIT, typedType = 'cockroach', typedFacts = READ, trace = { enabled: true, treatmentZone: null }, complete = { success: true },
   traceOnReport, followupBooking, scheduleFollowup = () => ({ appointment: { scheduledDate: '2026-10-15' } }),
-  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend,
+  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend, products = CATALOG,
 } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options, body: options?.body ? JSON.parse(options.body) : null });
     if (path.split('?')[0].endsWith('/pest-recap/context')) {
       return {
-        ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products: CATALOG,
+        ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products,
         ...(traceOnReport === undefined ? {} : { traceOnReport }),
         ...(followupBooking === undefined ? {} : { followupBooking }),
         ...(dosageHints === undefined ? {} : { dosageHints }),
@@ -115,9 +115,10 @@ async function openSheet(request, service = SERVICE, props = {}) {
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
 }
 
-function addProduct(name, amount) {
+function addProduct(name, amount, { more = false } = {}) {
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
+  if (more) fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: 'More' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: new RegExp(`^${name}\\b`) }));
   fireEvent.change(within(screen.getByRole('group', { name })).getByLabelText('How much?'), { target: { value: amount } });
 }
@@ -140,7 +141,7 @@ const pick = (field, option, card = recordCard()) => {
   fireEvent.click(within(card).getByRole('button', { name: `Change ${field}` }));
   fireEvent.click(within(within(card).getByRole('group', { name: field })).getByRole('button', { name: option }));
 };
-const sendButton = () => screen.getByRole('button', { name: 'Complete & send' });
+const sendButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
 // Owner 2026-10-08: no short sheet has a "Swept eaves and webs" box; a plain pest
 // visit's sweep is read from its note, and a typed visit records none.
@@ -178,10 +179,10 @@ describe('the typed record on the sheet', () => {
     // one the note did not fill waits behind More detail.
     expect(within(recordCard()).queryByText('Work completed')).toBeNull();
     expect(within(recordCard()).queryByText('Activity locations')).toBeNull();
-    expect(within(recordCard()).getByRole('button', { name: 'More detail (1)' })).toBeTruthy();
+    expect(within(recordCard()).getByRole('button', { name: 'More (1)' })).toBeTruthy();
     // No pest facts line, no trace step.
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
 
     fireEvent.click(sendButton());
     await screen.findByTestId('fast-complete-sent');
@@ -223,9 +224,9 @@ describe('the typed record on the sheet', () => {
     // The words heard were for another value.
     expect(within(fieldRow('Species (required)')).queryByText('“german roaches”')).toBeNull();
     expect(screen.getByText(/You changed the visit after this report was written/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     // The pick goes to the reader as present; the answer naming German
     // again never writes over it.
@@ -260,7 +261,7 @@ describe('the typed record on the sheet', () => {
     expect(screen.getByText('Pick Activity level: tap Change beside it.')).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
     pick('Activity level', 'Moderate');
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     // One place goes on the product as its application area.
@@ -290,7 +291,7 @@ describe('the typed record on the sheet', () => {
     await openSheet(request);
     await generate();
     pick('Species', 'American');
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(within(recordCard()).queryByText('Couldn’t read your note for this just now. Pick each one, or write the report again.')).toBeNull();
     expect(request.bodies('generate-report')[1].structuredFindings.values).toEqual({ ...READ.values, species: 'American' });
@@ -323,7 +324,7 @@ describe('what holds a typed visit\'s send', () => {
     pick('Areas treated', 'Kitchen');
     // Areas take several: the list stays open.
     expect(within(recordCard()).getByRole('group', { name: 'Areas treated' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].areasServiced).toEqual(['Kitchen']);
     await waitFor(() => expect(sendButton().disabled).toBe(false));
@@ -416,13 +417,13 @@ describe('a form whose activity score the tech sets (rodent inspection)', () => 
     expect(within(fieldRow('Evidence observed (required)', card())).getByText('Not said')).toBeTruthy();
     expect(screen.getByText('Pick Evidence observed: tap Change beside it.')).toBeTruthy();
     pick('Evidence observed', 'Droppings', card());
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     // The score is the tech's: no read gives it.
     expect(await screen.findByText('Pick the rodent activity score, 0 to 5.')).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
     fireEvent.click(within(within(card()).getByRole('group', { name: 'Rodent Activity' })).getByRole('button', { name: '3 Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(3));
     expect(request.bodies('generate-report')[2]).toMatchObject({
       structuredFindings: { type: 'rodent_inspection', values: { ...RODENT_READ.values, evidence_observed: 'Droppings' } },
@@ -603,7 +604,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     await generate(TRAP_NOTE);
     fireEvent.click(scoreButton('4 High'));
     expect(within(trapCard()).queryByText('“i\'d call it a 2”')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('/typed-facts')[1].scoreSet).toBe(true);
     expect(scoreButton('4 High').getAttribute('aria-pressed')).toBe('true');
@@ -680,13 +681,13 @@ describe('counts and the technician\'s rating (step 4)', () => {
     // Setting traps_removed to 0 while final check is selected shows the count-out banner immediately and blocks Send after regenerating (PR #9217 guard).
     fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '0' } });
     expect(within(trapCard()).getByText(/Traps removed is 0 while "All traps removed \(final check\)" is selected/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(screen.getByText(/Traps removed cannot be 0 when "All traps removed \(final check\)" is selected/)).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
 
     fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '8' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(3));
     await waitFor(() => expect(sendButton().disabled).toBe(false));
 
@@ -746,7 +747,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Tank size' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Protocol product options' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Preview report' })).toBeNull();
     expect(screen.getByRole('note', { name: 'Same-driveway progress' }).textContent).toContain('Service 1 of 2');
     expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('true');
@@ -754,7 +755,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(onCustomerHomeChange).toHaveBeenCalledWith('not_home_full_access');
     cleanup();
 
-    // Direct closeout with #9363 autofill context sends products: [] and offers Same-Driveway handoff button.
+    // Direct closeout with #9363 autofill context sends products: [] and opens the next service at the home by itself.
     const directReq = trapRequest(TRAP_READ, {
       propertySizedAutofill: true,
       dosageHints,
@@ -768,7 +769,6 @@ describe('counts and the technician\'s rating (step 4)', () => {
     fireEvent.click(sendButton());
     await screen.findByTestId('fast-complete-sent');
     expect(directReq.bodies('/complete')[0]).toMatchObject({ products: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Next: Quarterly Pest →' }));
     expect(onOpenNextAfterSave).toHaveBeenCalledTimes(1);
   });
 
@@ -788,7 +788,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(screen.getByText('An initial setup must record how many traps were set — enter the count as a whole number, or set this visit to "Follow-up check"')).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
     fireEvent.change(within(trapCard()).getByLabelText('Traps set'), { target: { value: '6' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     await waitFor(() => expect(sendButton().disabled).toBe(false));
   });
@@ -888,9 +888,63 @@ describe('a typed visit already invoiced from the payment flow', () => {
     await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
     await generate('German roaches, low. Inspected and talked with the customer about sanitation.');
     await waitFor(() => expect(sendButton().disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
+  }, 20000);
+});
+
+// Owner 2026-12-24: palm injections left the Full form for this sheet.
+describe('a palm injection visit', () => {
+  const PALM_PRODUCTS = [
+    { id: 'jet', name: 'Example Palm-Jet', category: 'Micronutrient', application_method: 'trunk_injection', default_rate: '5-30', default_unit: 'ml/palm' },
+    { id: 'drench', name: 'Example Merit 2F', category: 'Insecticide' },
+  ];
+  const PALM_SCHEMA = {
+    type: 'palm_injection',
+    label: 'Palm Injection',
+    fields: [
+      { key: 'palm_species', label: 'Palm species', type: 'text', detail: true },
+      { key: 'palms_serviced', label: 'Palms serviced', type: 'count', detail: true },
+      { key: 'areas_treated', label: 'Palms treated', type: 'chips', options: ['Front landscape palms', 'Pool / lanai palms'] },
+      { key: 'palm_condition', label: 'Overall palm condition', type: 'select', required: true, options: ['Good', 'Fair', 'Poor', 'Declining'] },
+    ],
+    activity: null,
+  };
+  const PALM_VALUES = { palms_serviced: '3', areas_treated: 'Front landscape palms', palm_condition: 'Fair' };
+  const PALM = { ...SERVICE, serviceType: 'Palm Injection', typedType: 'palm_injection', typedSchema: PALM_SCHEMA };
+  const palmRequest = () => makeRequest({
+    visit: { ...VISIT, serviceType: 'Palm Injection', serviceKey: 'palm_injection_semiannual' },
+    typedType: 'palm_injection',
+    products: PALM_PRODUCTS,
+    typedFacts: { available: true, status: 'read', type: 'palm_injection', values: PALM_VALUES, heard: {}, unclearFields: [] },
+  });
+
+  test('sends the palm record, and an injected product as a trunk injection, never a spray', async () => {
+    const request = palmRequest();
+    await openSheet(request, PALM);
+    addProduct('Example Palm-Jet', '15', { more: true });
+    const ways = within(screen.getByRole('group', { name: 'Example Palm-Jet' })).getByRole('group', { name: 'How' });
+    expect(within(ways).getAllByRole('button').map((way) => way.textContent)).toEqual([
+      'Trunk injection', 'Soil drench', 'Foliar spray', 'Granular', 'Spot treatment', 'Broadcast spray',
+    ]);
+    await generate('Injected the three front palms. They look fair.');
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    fireEvent.click(sendButton());
+    await screen.findByTestId('fast-complete-sent');
+    const body = request.bodies('/complete')[0];
+    expect(body.structuredFindings).toEqual({ type: 'palm_injection', values: PALM_VALUES });
+    expect(body.areasServiced).toEqual(['Front landscape palms']);
+    expect(body.products).toEqual([expect.objectContaining({ productId: 'jet', applicationMethod: 'trunk_injection' })]);
+  }, 20000);
+
+  test('offers the ways palm products go down, not a perimeter spray', async () => {
+    await openSheet(palmRequest(), PALM);
+    addProduct('Example Merit 2F', '2');
+    const ways = within(screen.getByRole('group', { name: 'Example Merit 2F' })).getByRole('group', { name: 'How' });
+    expect(within(ways).getByRole('button', { name: 'Soil drench' })).toBeTruthy();
+    expect(within(ways).getByRole('button', { name: 'Foliar spray' })).toBeTruthy();
+    expect(within(ways).queryByRole('button', { name: 'Perimeter spray' })).toBeNull();
   }, 20000);
 });

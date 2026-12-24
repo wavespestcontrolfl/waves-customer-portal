@@ -12,8 +12,9 @@
  * What the unblock writes (read end to end, spam-blocker.js unblockSender): when the blocklist row has a Gmail filter
  * id, the Gmail filter that sends the sender's mail to Trash is deleted first (a filter Gmail already lost counts as
  * gone; a missing Gmail connection or any other Gmail failure refuses and keeps the row, so the sender is never
- * reported unblocked while Gmail still trashes it); then the blocklist row is deleted. Mail already in Trash is NOT
- * moved back. The automatic spam check can block an address again if it flags new mail from it. It sends NO text,
+ * reported unblocked while Gmail still trashes it); then, for the automatic
+ * spam check's own block, the mail it sent to Trash in the last 30 days goes back to the inbox (a failure keeps the
+ * row); then the blocklist row is deleted. Mail caught by a block a person set is NOT moved back. The automatic spam check can block an address again if it flags new mail from it. It sends NO text,
  * email or call.
  *
  * Always a confirm card (write-gates.js two-step), admin only (the Email routes are requireAdmin), never
@@ -37,7 +38,7 @@ const UNBLOCK_SENDER_TOOLS = [
   {
     name: 'unblock_sender',
     description: `Unblock ONE blocked email sender or domain: the Email page's blocklist "Unblock" button. The other half of block_sender. The first call returns a PREVIEW and writes nothing: the address or domain, when and why it was blocked, how many messages the block caught, and exactly what unblocking does. The operator approves on the confirmation card; the confirmed run re-checks the blocklist entry and refuses if it changed or is gone.
-Effects: the Gmail filter that sends this sender's mail to Trash is removed (when one is on file) and the blocklist entry is deleted, so new mail from it is no longer auto-trashed and is checked like any other mail. Mail already in Trash stays there. The automatic spam check can block an address again if it flags new mail from it. If Gmail can't be reached or the filter can't be removed, nothing changes and the sender stays blocked. Nothing is sent to anyone.
+Effects: the Gmail filter that sends this sender's mail to Trash is removed (when one is on file) and the blocklist entry is deleted, so new mail from it is no longer auto-trashed and is checked like any other mail. Mail the automatic spam check's own block sent to Trash in the last 30 days goes back to the inbox; mail caught by a block a person set stays in Trash. The automatic spam check can block an address again if it flags new mail from it. If Gmail can't be reached or the filter can't be removed, nothing changes and the sender stays blocked. Nothing is sent to anyone.
 Give exactly one of blocked_id (the entry id from get_blocked_senders), email_address (a blocked address) or domain (a blocked domain). Refused with the reason: entry not found. Admin only.
 Use for: "unblock spamsite.com", "unblock that sender", "take sales@vendor.com off the blocklist", "I blocked the wrong sender, undo it", "remove the block on this domain".`,
     input_schema: {
@@ -130,6 +131,10 @@ async function resolveRow(input) {
   return { row: rows[0] };
 }
 
+const trashedMail = (row) => (row.reason === 'spam_auto'
+  ? 'Mail this block sent to Trash in the last 30 days goes back to the inbox and is sorted like new mail.'
+  : 'Mail already in Trash stays there.');
+
 function planEffects({ row, who, scopeText, overlap }) {
   const domainBlock = overlap?.kind === 'domain_block' ? overlap.domain : null;
   const addressBlocks = overlap?.kind === 'address_blocks' ? overlap : null;
@@ -144,7 +149,7 @@ function planEffects({ row, who, scopeText, overlap }) {
     addressBlocks
       ? { kind: 'operational', text: `${addressBlocks.count >= OVERLAP_CAP ? `${OVERLAP_CAP} or more` : addressBlocks.count} address ${addressBlocks.count === 1 ? 'block' : 'blocks'} at @${addressBlocks.domain} stay in place, so ${addressBlocks.count === 1 ? 'that address stays' : 'those addresses stay'} blocked. Unblock each separately.` }
       : null,
-    { kind: 'operational', text: 'Mail already in Trash stays there. Unblocking does not move it back.' },
+    { kind: 'operational', text: trashedMail(row) },
     { kind: 'operational', text: 'If Gmail cannot be reached or the filter cannot be removed, nothing changes and the sender stays blocked.' },
     row.email_address
       ? { kind: 'operational', text: 'The automatic spam check can block this address again if it flags new mail from it. To undo, block it again from the bar or the Email page.' }
@@ -170,6 +175,7 @@ function planOf(row, overlap) {
     // Non-null when mail from this address keeps being blocked after the unblock (the domain block stays).
     still_blocked_by: stillBlockedBy,
     other_blocks_stay: overlap?.kind === 'address_blocks' ? overlap.count : 0,
+    trashed_mail: trashedMail(row),
     effects: planEffects({ row, who, scopeText, overlap }),
     sends_to_customer: false,
     _version: versionOf(row, overlap),
@@ -241,7 +247,7 @@ async function commitUnblock(input) {
     ? ` Mail from it is STILL blocked by the domain block ${plan.still_blocked_by}; that block was not touched.`
     : ` New mail from it is no longer auto-trashed${plan.other_blocks_stay ? ', except the addresses blocked on their own' : ''}.`;
   return { ...base, success: true, sent_to_customer: false, still_blocked_by: plan.still_blocked_by,
-    note: `${plan.blocked_target} is unblocked.${filterNote}${after} Mail already in Trash stays there. Nothing was sent to anyone.` };
+    note: `${plan.blocked_target} is unblocked.${filterNote}${after} ${plan.trashed_mail} Nothing was sent to anyone.` };
 }
 
 // ── card lines (authorization-contract.js) ──────────────────────

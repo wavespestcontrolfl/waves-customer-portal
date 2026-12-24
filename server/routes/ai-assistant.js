@@ -15,7 +15,9 @@ const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const logger = require('../services/logger');
 const { resolveSessionScope, isSecondarySelection } = require('../services/account-properties');
 const assistantTools = require('../services/ai-assistant/tools');
-const { closeAlertsWhenHandled: closePortalInboxAlerts } = require('../services/portal-inbox');
+const { closeAlertsWhenHandled: closePortalInboxAlerts, isOfficeOnly } = require('../services/portal-inbox');
+const { isTechnicianRequest } = require('../services/technician-visit-scope');
+const { officeMessagesAccess, bellRole, hideApplicantCalls, callsForLogin } = require('../services/tech-messages');
 const { sendManualCustomerSms } = require('../services/messaging/send-manual-customer-sms');
 const { preferredRouteDecisionForFeedback } = require('../services/call-route-decisions');
 const { withLockedRouteDecisions, innerJoinRouteFeedback, resolveDisplayedRouteDecision, STALE_ROUTE_DECISION, ROUTE_DECISION_REVISION_SQL } = require('../services/call-routing-gates');
@@ -23,7 +25,6 @@ const {
   addSourceRegistryJoin,
   applyCallListOrder,
   decorateCalls,
-  loadCurrentMonth,
   sourceSelectColumns,
 } = require('../services/call-log-analytics');
 const { loadRelatedVisits } = require('../services/related-visit-links');
@@ -354,8 +355,16 @@ router.get('/admin/escalations', adminAuthenticate, requireAdmin, async (req, re
 const ESCALATION_STATUSES = ['pending', 'claimed', 'resolved', 'dismissed'];
 
 // PUT /api/ai/admin/escalations/:id — claim, resolve, or dismiss (admin-only)
-router.put('/admin/escalations/:id', adminAuthenticate, requireAdmin, async (req, res, next) => {
+// The record holds office notes, so a technician gets back only what changed.
+const escalationForLogin = (req, esc) => (isTechnicianRequest(req) ? { id: esc.id, status: esc.status } : esc);
+
+// A technician who may use office messages only marks a portal chat handled (services/tech-messages.js).
+router.put('/admin/escalations/:id', adminAuthenticate, officeMessagesAccess, async (req, res, next) => {
   try {
+    if (isTechnicianRequest(req)) {
+      if (req.body?.status !== 'resolved') return res.status(403).json({ error: 'Admin access required' });
+      if (await isOfficeOnly('chat', req.params.id)) return res.status(404).json({ error: 'Escalation not found' });
+    }
     const { status, resolution_notes, claimed_by } = req.body;
     if (status !== undefined && !ESCALATION_STATUSES.includes(status)) {
       return res.status(400).json({ error: `status must be one of: ${ESCALATION_STATUSES.join(', ')}` });
@@ -376,10 +385,10 @@ router.put('/admin/escalations/:id', adminAuthenticate, requireAdmin, async (req
 
     // A finished hand-off also closes its bell alerts.
     if (status === 'resolved' || status === 'dismissed') {
-      await closePortalInboxAlerts('escalationId', esc.id, { technicianId: req.technicianId, role: req.techRole });
+      await closePortalInboxAlerts('escalationId', esc.id, { technicianId: req.technicianId, role: bellRole(req) });
     }
 
-    res.json({ escalation: esc });
+    res.json({ escalation: escalationForLogin(req, esc) });
   } catch (err) { next(err); }
 });
 
@@ -470,12 +479,12 @@ router.post('/admin/conversations/:id/reply', adminAuthenticate, requireAdmin, a
 
 // =========================================================================
 // CALL LOG — admin view of all calls
-// Admin-only (owner 2026-10-02): a technician login gets no customer calls —
-// no call list, no call row or transcript, no routing calibration.
+// For the office, and for a technician whose Can use office messages switch is
+// on (owner 2026-12-22, services/tech-messages.js). Routing review stays admin.
 // =========================================================================
 
 // GET /api/ai/admin/calls — call history
-router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, next) => {
+router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, res, next) => {
   try {
     const { days = 30, limit = 50, search, id } = req.query;
     const searchTerm = typeof search === 'string' ? cleanSearchInput(search) : '';
@@ -488,9 +497,6 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
     if (exactId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(exactId)) {
       return res.status(400).json({ error: 'id must be a UUID' });
     }
-    // Exact-id reads support pinned calls and lazy row details; the ordinary
-    // list/search request owns the one full-company monthly aggregation.
-    const includeCurrentMonth = !exactId && req.query.include_month !== '0';
 
     let q = db('call_log as cl')
       .leftJoin('customers as c', 'cl.customer_id', 'c.id')
@@ -506,7 +512,7 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
       // records, never customer calls — same exclusion the unified inbox
       // applies in conversations.syncVoiceMessageForCall. ?voicemail=1: the Voicemail tab's list.
       .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source')).modify(require('../services/voicemail-inbox').whereVoicemailList, req.query);
-    q = addSourceRegistryJoin(q, db, 'cl');
+    q = hideApplicantCalls(addSourceRegistryJoin(q, db, 'cl'), req);
 
     if (exactId) {
       q = q.where('cl.id', exactId);
@@ -545,12 +551,8 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
           return { status: 'unavailable', items: null };
         })
       : Promise.resolve(null);
-    const [calls, currentMonth, relatedOutcomes] = await Promise.all([
+    const [calls, relatedOutcomes] = await Promise.all([
       q.limit(effectiveLimit),
-      includeCurrentMonth ? loadCurrentMonth(db).catch((err) => {
-        logger.warn(`[ai-assistant] monthly call totals unavailable code=${err?.code || 'unknown'}`);
-        return null;
-      }) : Promise.resolve(null),
       outcomesPromise,
     ]);
     const callIds = calls.map((call) => call.id).filter(Boolean);
@@ -618,9 +620,8 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
     };
 
     res.json({
-      calls: callsWithRouting,
+      calls: await callsForLogin(req, callsWithRouting),
       stats,
-      ...(includeCurrentMonth ? { current_month: currentMonth } : {}),
     });
   } catch (err) { next(err); }
 });

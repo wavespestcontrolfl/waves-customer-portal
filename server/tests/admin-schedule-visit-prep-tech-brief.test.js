@@ -212,6 +212,16 @@ describe('GET /:id/visit-brief — tech_seen_at stamp', () => {
     });
   });
 
+  test("the technician's Schedule card, which reads the brief by itself (peek=1), does NOT stamp", async () => {
+    stubScheduledServices({ ownsVisit: true });
+    mockDeterministicVisitFacts.mockResolvedValue({ access: null, last_visit: null, customerFlagged: FLAGGED });
+    await withServer(async (base) => {
+      const res = await get(base, 'svc-1/visit-brief?peek=1', 'technician');
+      expect(res.status).toBe(200);
+      expect(db.__updates.find((u) => u.table === 'visit_prep_submissions')).toBeUndefined();
+    });
+  });
+
   test('an admin/dispatcher preview of the same stop does NOT stamp', async () => {
     stubScheduledServices({ ownsVisit: true });
     mockDeterministicVisitFacts.mockResolvedValue({ access: null, last_visit: null, customerFlagged: FLAGGED });

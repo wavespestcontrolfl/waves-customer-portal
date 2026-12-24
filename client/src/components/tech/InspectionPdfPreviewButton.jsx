@@ -67,7 +67,7 @@ function PdfPreviewBody({ loading, error, data, onRetry }) {
     return (
       <div style={{ maxWidth: 460, margin: '24px auto', display: 'grid', gap: 12 }}>
         <ActionFeedback error>{error}</ActionFeedback>
-        <Button type="button" variant="secondary" onClick={onRetry}>Try again</Button>
+        <Button type="button" variant="secondary" onClick={onRetry}>Retry</Button>
       </div>
     );
   }
@@ -137,8 +137,8 @@ function PdfPreviewModal({ previewRequest, onClose }) {
         }}
       >
         <strong style={{ fontSize: 15 }}>Exact customer PDF preview</strong>
-        <Button type="button" variant="secondary" className="tech-visit-action" onClick={onClose}>
-          Close preview
+        <Button aria-label="Close preview" type="button" variant="secondary" className="tech-visit-action" onClick={onClose}>
+          Close
         </Button>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px 12px calc(32px + env(safe-area-inset-bottom, 0px))', background: '#e7e5e4' }}>
@@ -162,7 +162,7 @@ export default function InspectionPdfPreviewButton({ show = true, previewRequest
         disabled={locked}
         onClick={() => setOpen(true)}
       >
-        <FileText size={16} aria-hidden="true" /> Preview exact PDF
+        <FileText size={16} aria-hidden="true" /> Preview
       </Button>
       {open && <PdfPreviewModal previewRequest={previewRequest} onClose={() => setOpen(false)} />}
     </>

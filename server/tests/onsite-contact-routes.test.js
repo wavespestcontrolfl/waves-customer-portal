@@ -103,6 +103,8 @@ jest.mock('../utils/customer-comms-lock', () => ({
   lockSmsPhone: jest.fn(async () => {}),
 }));
 
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn(async (_s3, cmd) => `https://s3.example.com/${cmd.input.Key}`) }));
+
 jest.mock('../services/twilio', () => ({
   deriveOutboundNumber: () => '+19412975749',
 }));
@@ -209,6 +211,24 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     else process.env.GATE_TWILIO_VOICE = prevVoice;
     if (prevHomeLine === undefined) delete process.env.GATE_HOME_LINE;
     else process.env.GATE_HOME_LINE = prevHomeLine;
+  });
+
+  test('a photo goes to the on-site contact with no words; an unverified photo, or nothing at all, does not send', async () => {
+    const config = require('../config');
+    config.jwt = { ...config.jwt, secret: 'test-jwt-secret' };
+    config.s3 = { ...config.s3, bucket: 'test-bucket', region: 'us-east-1', accessKeyId: 'test', secretAccessKey: 'test' };
+    const { createAttachmentToken } = require('../services/sms-media');
+    const file = { key: 'sms-attachments/gate.jpg', size: 10, mimeType: 'image/jpeg' };
+    const post = (mediaAttachments) => postJson('/api/admin/communications/sms', { to: ONSITE_PHONE, body: '', onSiteVisitId: VISIT_ID, mediaAttachments });
+    expect((await post([{ ...file, attachmentToken: createAttachmentToken(file) }])).status).toBe(200);
+    expect(mockSendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: '', standaloneContact: true, customerId: undefined,
+      metadata: expect.objectContaining({ onsite_contact: true, allowMediaUrls: true, mediaUrls: ['https://s3.example.com/sms-attachments/gate.jpg'], media: [expect.objectContaining({ key: file.key })] }),
+    }));
+    mockSendCustomerMessage.mockClear();
+    expect((await post([{ ...file, attachmentToken: 'bad' }])).status).toBe(400);
+    expect((await post([])).status).toBe(400);
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('POST /sms with onSiteVisitId sends standalone text with customerId=undefined and standaloneContact=true', async () => {

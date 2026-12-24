@@ -97,6 +97,8 @@ const dbWithOwner = (technician_id) => (table) => {
 const CATALOG = [
   { id: 'p-taurus', name: 'Taurus SC', category: 'insecticide', inventory_unit: 'fl_oz', formulation: 'SC' },
   { id: 'p-talak', name: 'Atticus Talak 7.9 F', category: 'insecticide', inventory_unit: 'fl_oz', formulation: 'SC' },
+  // No category or form on file, so every way the sheet has stays open for it.
+  { id: 'p-zenith', name: 'Zenith' },
 ];
 // A regular quarterly visit: a pest_control profile that is not the re-service.
 const regularVisit = () => resolveEligibility.mockResolvedValue({ ok: true, svc: { id: 'visit-1' }, profile: { serviceKey: 'quarterly_pest', category: 'pest_control' }, eligible: true });
@@ -137,6 +139,21 @@ describe('report flow voice fill', () => {
     expect(await hear()).toMatchObject({ ok: true, panCount: 1 });
     transcribeWithOpenAI.mockResolvedValue({ text: 'no card', panCount: 0 });
     expect(await hear()).not.toHaveProperty('panCount');
+  });
+
+  test('the note mic is told the most-used products first; equal use keeps catalog order, and a failed read changes nothing', async () => {
+    const wordBank = require('../services/dictation-word-bank');
+    const snapshot = jest.spyOn(wordBank, 'getDictationWordBankSnapshot').mockReturnValue({ productUsage: new Map([['p-zenith', 338]]) });
+    try {
+      await dictate();
+      const [, hint] = transcribeWithOpenAI.mock.calls[0];
+      expect(hint.prompt).toContain('may be said: Zenith, Taurus SC, Atticus Talak 7.9 F, Talstar P.');
+      expect(hint.keywords).toEqual(['Zenith', 'Taurus SC', 'Atticus Talak 7.9 F', 'Talstar P']);
+      snapshot.mockImplementation(() => { throw new Error('down'); });
+      const res = await dictate();
+      expect(res.body.text).toContain('Taurus');
+      expect(transcribeWithOpenAI.mock.calls[1][1].keywords[0]).toBe('Taurus SC');
+    } finally { snapshot.mockRestore(); }
   });
 
   test.each([
@@ -296,14 +313,14 @@ describe('report flow voice fill', () => {
     test('the three more ways its rows offer are heard from their own words', async () => {
       specialty({ lane: 'mosquito' });
       for (const [method, note, heard] of [
-        ['fog_ulv', 'Fogged the hedges with Taurus.', 'Fogged the hedges with Taurus'],
-        ['soil_drench', 'Drenched the mound with Taurus.', 'Drenched the mound with Taurus'],
-        ['broadcast_spray', 'Broadcast sprayed Taurus over the yard.', 'Broadcast sprayed Taurus'],
+        ['fog_ulv', 'Fogged the hedges with Zenith.', 'Fogged the hedges with Zenith'],
+        ['soil_drench', 'Drenched the mound with Zenith.', 'Drenched the mound with Zenith'],
+        ['broadcast_spray', 'Broadcast sprayed Zenith over the yard.', 'Broadcast sprayed Zenith'],
       ]) {
-        answerWith({ productId: 'p-taurus', method, heard });
+        answerWith({ productId: 'p-zenith', method, heard });
          
         const res = await readProducts(note);
-        expect(res.body.products).toEqual([expect.objectContaining({ productId: 'p-taurus', method })]);
+        expect(res.body.products).toEqual([expect.objectContaining({ productId: 'p-zenith', method })]);
         expect(callAnthropic.mock.calls.at(-1)[0].text).toContain(method);
       }
     });
@@ -340,6 +357,7 @@ describe('report flow voice fill', () => {
     const LAWN_CATALOG = [
       { id: 'p-celsius', name: 'Celsius WG', category: 'herbicide', inventory_unit: 'oz', formulation: 'WG' },
       { id: 'p-fert', name: 'LESCO 24-0-11', category: 'fertilizer', inventory_unit: 'lb', formulation: 'granular' },
+      { id: 'p-zenith', name: 'Zenith' },
     ];
     const LAWN_NOTE = 'Spot treated the dollarweed in the back lawn with half an ounce of Celsius, and drenched the front bed.';
     const lawnVisit = () => {
@@ -372,9 +390,16 @@ describe('report flow voice fill', () => {
     });
 
     test('a way the lawn sheet offers is kept when its word is said for the product', async () => {
+      callAnthropic.mockResolvedValue({ ok: true, json: { ...MODEL_ANSWER, products: [{ productId: 'p-zenith', amount: 0, unit: 'not_said', sameAsLast: false, method: 'soil_drench', heard: 'drenched the bed with Zenith' }] } });
+      const res = await readProducts('I drenched the bed with Zenith.');
+      expect(res.body.products).toEqual([expect.objectContaining({ productId: 'p-zenith', method: 'soil_drench' })]);
+    });
+
+    test('a way that does not fit the product is not filled, and says to check it', async () => {
       callAnthropic.mockResolvedValue({ ok: true, json: { ...MODEL_ANSWER, products: [{ productId: 'p-celsius', amount: 0, unit: 'not_said', sameAsLast: false, method: 'soil_drench', heard: 'drenched the bed with Celsius' }] } });
       const res = await readProducts('I drenched the bed with Celsius.');
-      expect(res.body.products).toEqual([expect.objectContaining({ productId: 'p-celsius', method: 'soil_drench' })]);
+      expect(res.body.products).toEqual([expect.objectContaining({ productId: 'p-celsius', method: '' })]);
+      expect(res.body.unclear.map((u) => u.reason)).toContain('method_not_heard');
     });
 
     const answerWith = (product) => callAnthropic.mockResolvedValue({ ok: true, json: { ...MODEL_ANSWER, products: [{ amount: 0, unit: 'not_said', sameAsLast: false, ...product }] } });
@@ -384,36 +409,36 @@ describe('report flow voice fill', () => {
 
     test('fog/ULV is heard from its own words', async () => {
       lawnMethods('spot_treatment', 'fog_ulv');
-      answerWith({ productId: 'p-celsius', method: 'fog_ulv', heard: 'fogged the hedge line with Celsius' });
-      const res = await readProducts('I fogged the hedge line with Celsius.');
-      expect(res.body.products).toEqual([expect.objectContaining({ productId: 'p-celsius', method: 'fog_ulv' })]);
+      answerWith({ productId: 'p-zenith', method: 'fog_ulv', heard: 'fogged the hedge line with Zenith' });
+      const res = await readProducts('I fogged the hedge line with Zenith.');
+      expect(res.body.products).toEqual([expect.objectContaining({ productId: 'p-zenith', method: 'fog_ulv' })]);
     });
 
     test.each([
-      ['a liquid broadcast is not filled as granular', 'Broadcast sprayed Celsius over the back lawn.', 'Broadcast sprayed Celsius', 'granular_broadcast', 'broadcast_spray'],
-      ['granules are not filled as a liquid broadcast', 'Spread the Celsius granules over the back lawn.', 'Spread the Celsius granules', 'broadcast_spray', 'granular_broadcast'],
+      ['a liquid broadcast is not filled as granular', 'Broadcast sprayed Zenith over the back lawn.', 'Broadcast sprayed Zenith', 'granular_broadcast', 'broadcast_spray'],
+      ['granules are not filled as a liquid broadcast', 'Spread the Zenith granules over the back lawn.', 'Spread the Zenith granules', 'broadcast_spray', 'granular_broadcast'],
     ])('%s', async (_name, note, heard, wrong, right) => {
       lawnMethods('spot_treatment', 'broadcast_spray', 'granular_broadcast');
-      answerWith({ productId: 'p-celsius', method: wrong, heard });
+      answerWith({ productId: 'p-zenith', method: wrong, heard });
       const refused = await readProducts(note);
-      expect(refused.body.products).toEqual([expect.objectContaining({ productId: 'p-celsius', method: '' })]);
+      expect(refused.body.products).toEqual([expect.objectContaining({ productId: 'p-zenith', method: '' })]);
       expect(refused.body.unclear.map((u) => u.reason)).toContain('method_not_heard');
-      answerWith({ productId: 'p-celsius', method: right, heard });
+      answerWith({ productId: 'p-zenith', method: right, heard });
       const kept = await readProducts(note);
-      expect(kept.body.products).toEqual([expect.objectContaining({ productId: 'p-celsius', method: right })]);
+      expect(kept.body.products).toEqual([expect.objectContaining({ productId: 'p-zenith', method: right })]);
     });
 
     test.each([
-      ['station_check', 'Checked the lawn and used Celsius.', 'Checked the lawn and used Celsius', 'Checked the bait station and used Celsius in it.', 'used Celsius in it'],
-      ['pin_stream', 'Stressed turf by the street, used Celsius.', 'used Celsius', 'Used Celsius with a pin stream along the cracks.', 'Used Celsius with a pin stream'],
+      ['station_check', 'Checked the lawn and used Zenith.', 'Checked the lawn and used Zenith', 'Checked the bait station and used Zenith in it.', 'used Zenith in it'],
+      ['pin_stream', 'Stressed turf by the street, used Zenith.', 'used Zenith', 'Used Zenith with a pin stream along the cracks.', 'Used Zenith with a pin stream'],
     ])('%s needs its own word, not a look-alike', async (method, lookAlike, lookAlikeHeard, real, realHeard) => {
       lawnMethods('spot_treatment', method);
-      answerWith({ productId: 'p-celsius', method, heard: lookAlikeHeard });
+      answerWith({ productId: 'p-zenith', method, heard: lookAlikeHeard });
       const refused = await readProducts(lookAlike);
-      expect(refused.body.products).toEqual([expect.objectContaining({ productId: 'p-celsius', method: '' })]);
-      answerWith({ productId: 'p-celsius', method, heard: realHeard });
+      expect(refused.body.products).toEqual([expect.objectContaining({ productId: 'p-zenith', method: '' })]);
+      answerWith({ productId: 'p-zenith', method, heard: realHeard });
       const kept = await readProducts(real);
-      expect(kept.body.products).toEqual([expect.objectContaining({ productId: 'p-celsius', method })]);
+      expect(kept.body.products).toEqual([expect.objectContaining({ productId: 'p-zenith', method })]);
     });
 
     test('a bare "broadcast" proves neither way: the tech picks it', async () => {

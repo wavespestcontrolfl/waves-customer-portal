@@ -67,10 +67,10 @@ describe('Field view preference', () => {
   });
   it('round-trips through this phone\'s storage and keeps the other saved settings', () => {
     mount({ id: 'acct-1', role: 'admin' });
-    act(() => navigation.togglePin('today'));
+    act(() => navigation.togglePin('schedule'));
     act(() => { expect(navigation.setFieldView(true)).toBe(true); });
     expect(saved('acct-1')).toMatchObject({ fieldView: true, version: 2 });
-    expect(saved('acct-1').pins).toEqual(['today']);
+    expect(saved('acct-1').pins).toEqual(['schedule']);
     cleanup();
     mount(FIELD);
     act(() => navigation.setFieldView(false));
@@ -79,7 +79,7 @@ describe('Field view preference', () => {
   it('survives the version change that drops saved groups', () => {
     localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 1, groups: { sales: true }, fieldView: true }));
     mount({ id: 'acct-1', role: 'admin' });
-    act(() => navigation.togglePin('today'));
+    act(() => navigation.togglePin('schedule'));
     expect(saved('acct-1').fieldView).toBe(true);
     expect(navigation.expanded.sales).toBeUndefined();
   });
@@ -87,24 +87,24 @@ describe('Field view preference', () => {
     mount({ id: 'acct-1', role: 'admin' });
     // Another tab turned Field view on; this tab has had no event yet.
     localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, groups: {}, pins: [], fieldView: true }));
-    act(() => navigation.togglePin('today'));
-    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['today'] });
+    act(() => navigation.togglePin('schedule'));
+    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['schedule'] });
   });
   // Pre-push P1 (round 2): the switch, a pin or a group in a tab that missed
   // another tab's pin keeps that pin; another tab's pins show at once.
   const otherTabSaved = (fields) => localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, groups: {}, pins: [], fieldView: false, ...fields }));
   it("the switch in a tab that missed another tab's pin keeps that pin", () => {
     mount({ id: 'acct-1', role: 'admin' });
-    otherTabSaved({ pins: ['today'] });
+    otherTabSaved({ pins: ['schedule'] });
     act(() => navigation.setFieldView(true));
-    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['today'] });
-    expect(navigation.pinnedItems.map(({ id }) => id)).toEqual(['today']);
+    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['schedule'] });
+    expect(navigation.pinnedItems.map(({ id }) => id)).toEqual(['schedule']);
   });
   it("a pin in a tab that missed another tab's pin keeps both", () => {
     mount({ id: 'acct-1', role: 'admin' });
-    otherTabSaved({ pins: ['today'] });
+    otherTabSaved({ pins: ['schedule'] });
     act(() => navigation.togglePin('customers'));
-    expect(saved('acct-1').pins).toEqual(['today', 'customers']);
+    expect(saved('acct-1').pins).toEqual(['schedule', 'customers']);
   });
   // The app runs in StrictMode, which renders twice in development: a change
   // queued behind another change in the same event runs twice. One pin tap
@@ -128,14 +128,14 @@ describe('Field view preference', () => {
     mount({ id: 'acct-1', role: 'admin' });
     let result;
     withFullStorage(() => {
-      act(() => navigation.togglePin('today'));
+      act(() => navigation.togglePin('schedule'));
       act(() => { result = navigation.setFieldView(true); });
       act(() => { navigation.togglePin('customers'); navigation.toggleGroup(navigation.groups[0].id); });
     });
     expect(result).toBe(false);
     expect(navigation.fieldView).toBe(false);
     // Pins and groups still change in this tab until the next page.
-    expect(navigation.pinnedItems.map(({ id }) => id)).toEqual(['today', 'customers']);
+    expect(navigation.pinnedItems.map(({ id }) => id)).toEqual(['schedule', 'customers']);
     expect(saved('acct-1')).toEqual({ version: 2, fieldView: false });
     cleanup();
     mount({ id: 'acct-1', role: 'admin' });
@@ -151,11 +151,11 @@ describe('Field view preference', () => {
   });
   it("when saving works again, the switch saves with this tab's unsaved pins", () => {
     mount({ id: 'acct-1', role: 'admin' });
-    withFullStorage(() => { act(() => navigation.togglePin('today')); });
+    withFullStorage(() => { act(() => navigation.togglePin('schedule')); });
     let result;
     act(() => { result = navigation.setFieldView(true); });
     expect(result).toBe(true);
-    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['today'] });
+    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['schedule'] });
   });
   // Pre-push P1 (round 11): only what this tab changed stays unsaved, so the
   // next change never writes back an old copy of another tab's settings.
@@ -163,11 +163,11 @@ describe('Field view preference', () => {
     mount({ id: 'acct-1', role: 'admin' });
     const [first, second] = navigation.groups.map(({ id }) => id).filter((id) => !navigation.expanded[id]);
     act(() => navigation.toggleGroup(first));
-    withFullStorage(() => { act(() => navigation.togglePin('today')); });
+    withFullStorage(() => { act(() => navigation.togglePin('schedule')); });
     // Another tab turned Field view on and closed that group; no event here yet.
     otherTabSaved({ fieldView: true, groups: { [first]: false } });
     act(() => navigation.toggleGroup(second));
-    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['today'], groups: { [first]: false, [second]: true } });
+    expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['schedule'], groups: { [first]: false, [second]: true } });
   });
   it("an unsaved group saves with the next change and never writes back another tab's pins", () => {
     mount({ id: 'acct-1', role: 'admin' });
@@ -181,27 +181,27 @@ describe('Field view preference', () => {
   // newest saved pins, so another tab's pins stay.
   it("an unsaved pin joins another tab's newest pins, and an unsaved unpin removes only that pin", () => {
     mount({ id: 'acct-1', role: 'admin' });
-    withFullStorage(() => { act(() => navigation.togglePin('today')); });
+    withFullStorage(() => { act(() => navigation.togglePin('schedule')); });
     otherTabSaved({ pins: ['customers'] });
     act(() => navigation.toggleGroup(navigation.groups[0].id));
-    expect(saved('acct-1').pins).toEqual(['customers', 'today']);
-    withFullStorage(() => { act(() => navigation.togglePin('today')); });
-    otherTabSaved({ pins: ['customers', 'today', 'pipeline'] });
+    expect(saved('acct-1').pins).toEqual(['customers', 'schedule']);
+    withFullStorage(() => { act(() => navigation.togglePin('schedule')); });
+    otherTabSaved({ pins: ['customers', 'schedule', 'pipeline'] });
     act(() => navigation.toggleGroup(navigation.groups[0].id));
     expect(saved('acct-1').pins).toEqual(['customers', 'pipeline']);
   });
   it('an unsaved pin waits while another tab holds 3 pins', () => {
     mount({ id: 'acct-1', role: 'admin' });
-    withFullStorage(() => { act(() => navigation.togglePin('today')); });
+    withFullStorage(() => { act(() => navigation.togglePin('schedule')); });
     otherTabSaved({ pins: ['customers', 'pipeline', 'schedule'] });
     act(() => navigation.toggleGroup(navigation.groups[0].id));
     expect(saved('acct-1').pins).toEqual(['customers', 'pipeline', 'schedule']);
   });
   it("another tab's pins show here at once", () => {
     mount({ id: 'acct-1', role: 'admin' });
-    otherTabSaved({ pins: ['today'] });
+    otherTabSaved({ pins: ['schedule'] });
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'waves_admin_navigation:acct-1' })); });
-    expect(navigation.pinnedItems.map(({ id }) => id)).toEqual(['today']);
+    expect(navigation.pinnedItems.map(({ id }) => id)).toEqual(['schedule']);
   });
   it('never applies to a login that is not an admin', () => {
     localStorage.setItem('waves_admin_navigation:acct-3', JSON.stringify({ version: 2, fieldView: true }));

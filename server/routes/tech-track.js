@@ -2102,7 +2102,7 @@ router.post('/:id/dictation', async (req, res, next) => {
 
     const { transcribeWithOpenAI, isImplausibleTranscript } = require('../services/call-recording-processor');
     const result = await transcribeWithOpenAI(req.file.buffer, {
-      model: process.env.OPENAI_DICTATION_MODEL || 'gpt-4o-transcribe',
+      model: process.env.OPENAI_DICTATION_MODEL || 'gpt-transcribe',
       prompt: DICTATION_TRANSCRIPTION_PROMPT,
       mimeType: baseType,
       filename,

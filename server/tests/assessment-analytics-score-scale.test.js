@@ -25,7 +25,7 @@ function useDb(rows) {
   global.__scaleDb = (table) => {
     const ops = [];
     const b = {};
-    for (const m of ['distinct', 'where', 'andWhere', 'orWhere', 'whereIn', 'select', 'orderBy', 'join']) {
+    for (const m of ['distinct', 'where', 'andWhere', 'orWhere', 'whereIn', 'select', 'orderBy', 'join', 'limit']) {
       b[m] = (...args) => { ops.push([m, args]); if (typeof args[0] === 'function') args[0].call(b); return b; };
     }
     b.leftJoin = (name, on) => { ops.push(['leftJoin', [name]]); const j = { on: () => j, andOnVal: () => j }; if (typeof on === 'function') on.call(j); return b; };
@@ -49,6 +49,8 @@ test('ROI improvement buckets: first to last on each customer\'s latest score sc
     visit('b', '2026-06-01', 80), visit('b', '2026-08-01', 60),
     // New scale only: 70 -> 95 is a big improvement.
     visit('c', '2026-11-01', 70, 2), visit('c', '2026-12-01', 95, 2),
+    // Lawns are no longer scored: a visit without a score is left out, never a drop to 0.
+    visit('c', '2026-12-23', null), visit('d', '2026-12-01', 90, 2), visit('d', '2026-12-23', null),
   ] : []));
   const roi = await analytics.computeROI();
   expect(roi.improvementBuckets).toEqual({ bigImprovers: 1, smallImprovers: 0, decliners: 1 });
@@ -91,4 +93,16 @@ describe('neighbor benchmarks', () => {
     await analytics.getCustomerBenchmark('c1');
     expect(keysRead).toEqual(['34202|st-augustine|s2', '34202|st-augustine']);
   });
+});
+
+test('customers without a score do not count toward a benchmark\'s minimum of 3', async () => {
+  const lawn = (id, overall) => ({ id, zip: '34202', grass_type: 'st_augustine', overall_score: overall, service_date: '2026-12-23' });
+  const inserts = useDb((table) => (table === 'customers as c' ? [lawn('c1', 70), lawn('c2', null), lawn('c3', null)] : []));
+  await analytics.computeNeighborhoodBenchmarks();
+  expect(inserts).toEqual([]);
+});
+
+test('a latest visit without a score gives no health signal from older scores', async () => {
+  useDb((table) => (table === 'lawn_assessments' ? [visit('a', '2026-12-23', null), visit('a', '2026-11-01', 90), visit('a', '2026-09-01', 60)] : []));
+  expect(await analytics.getLawnHealthSignal('a')).toEqual({ signal: 'neutral', score: 0, reason: 'insufficient_data' });
 });

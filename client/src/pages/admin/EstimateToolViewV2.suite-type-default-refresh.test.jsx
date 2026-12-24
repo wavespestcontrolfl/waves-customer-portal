@@ -190,7 +190,7 @@ describe("suite type-default provenance through termite and save", { timeout: 20
     pickRiskType("restaurant_food");
     calcHomeSqFt = 1800;
     await generate();
-    fireEvent.click(await screen.findByRole("button", { name: "Save draft" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/api/admin/estimates") && init?.method === "POST")).toBe(true));
     const [, init] = fetchMock.mock.calls.find(([url, i]) => String(url).endsWith("/api/admin/estimates") && i?.method === "POST");
     expect(JSON.parse(init.body).estimateData.inputs.homeSqFt).toBe("1800");

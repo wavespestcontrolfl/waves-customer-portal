@@ -3825,3 +3825,22 @@ Owner: the dashboard shows far too much; it should open on the few numbers that 
 - Fill Open Hours moved from the dashboard to the Schedule tab, admins only, where the hours are.
 - A number that is loading, unavailable or empty says so and never shows zero. A profit month stored without the owner's pay is labelled that way. A paid source that won no plan customer leads the cost list with no bar.
 - "Where $100 went" shows the costs Waves stores by month. Marketing has no line of its own there, so it sits in "Everything else" with vehicles and insurance.
+
+## 2026-12-23: lawn and tree visits carry no score
+
+Owner, 2026-12-22: customers get no lawn or tree score of any kind, and nobody, AI or technician, gives a replacement rating.
+
+- The lawn photo read (`lawn-visit-v2`) describes photos and findings only. Its prompt and answer shape hold no score, and confirming photos writes none.
+- Scores already saved stay on their rows. Nothing is deleted or rewritten; reports leave them out when they render.
+- The words the read gives (severity, confidence, urgency) stay. Weed suggestions follow what the technician says or types in the visit note.
+- The new read was not replayed against old visits: a replay is a paid run and needs the owner's yes.
+
+## 2026-12-23: bait stations are drawn as the real product
+
+Owner: station pins on the maps must be the Trelona and EVO Express stations "with the numbers on top", not dots.
+
+- `StationPin` is the one drawing for the technician map, Customer 360, the customer report and My Plan. The number sits on the station and reads at 11px on a 390px phone.
+- The outline around a station is its status color, the color the legend shows. An exception (activity, serviced, no access) also carries a mark, on the pin and in the legend, so it reads without color.
+- The picture stands just outside its saved spot, away from the house. The saved spot does not move; dragging shows it as a crosshair.
+- A map with three or more stations opens framed on them instead of on the whole photo.
+- Traps keep their own drawing. The printed report has no photo and keeps its numbered dots.

@@ -236,7 +236,7 @@ describe('P1-T4 & P2-T1: admin-schedule tech billing & dispatch-admin boundaries
     expect(huge.status).toBe(403);
   });
 
-  test('GET /api/admin/schedule/list omits office billing fields (and future estimatedPrice) for technicians while keeping today estimatedPrice', async () => {
+  test('GET /api/admin/schedule/list gives a technician the prices and prepayments of every visit, without the payer', async () => {
     const today = etDateString();
     const future = etDateString(addETDays(new Date(), 4));
     const visits = [
@@ -295,62 +295,20 @@ describe('P1-T4 & P2-T1: admin-schedule tech billing & dispatch-admin boundaries
     expect(res.body.services).toHaveLength(2);
     const [todayRow, futureRow] = res.body.services;
     expect(todayRow.estimatedPrice).toBe(155);
-    expect(todayRow.checkoutPrepaidCredit).toBe(75);
-    expect(futureRow.estimatedPrice).toBeUndefined();
-    expect(futureRow.checkoutPrepaidCredit).toBeUndefined();
+    expect(todayRow.prepaidAmount).toBe(75);
+    expect(futureRow.estimatedPrice).toBe(210);
+    expect(futureRow.prepaidAmount).toBe(50);
     for (const row of [todayRow, futureRow]) {
-      for (const key of ['primaryLinePrice', 'prepaidAmount', 'prepaidMethod', 'prepaidAt', 'payerId', 'poNumber', 'selfPayOverride', 'monthlyRate', 'leadScore']) {
+      for (const key of ['payerId', 'poNumber', 'selfPayOverride', 'leadScore']) {
         expect(row[key]).toBeUndefined();
       }
     }
   });
 
-  test('serializeCheckoutInvoiceForFeed preserves checkoutInvoicePrepaidApplied on today technician visits while redacting line items, credits, and amounts paid', () => {
-    const { serializeCheckoutInvoiceForFeed } = require('../routes/admin-schedule');
-    const today = etDateString();
-    const future = etDateString(addETDays(new Date(), 3));
-    const invoice = {
-      id: 'inv-1',
-      status: 'sent',
-      total: 160,
-      invoice_number: 'INV-100',
-      line_items: [{ description: 'Pest Control', amount: 160 }, { description: 'Owner courtesy', amount: -20 }],
-      credit_applied: 25,
-      amount_paid: 35,
-      payer_id: null,
-    };
-    const techReq = { techRole: 'technician' };
-    const todayOut = serializeCheckoutInvoiceForFeed(techReq, { scheduled_date: today }, invoice, true);
-    expect(todayOut).toEqual({
-      checkoutInvoiceId: 'inv-1',
-      checkoutInvoiceStatus: 'sent',
-      checkoutInvoiceTotal: 100,
-      checkoutInvoiceNumber: 'INV-100',
-      checkoutInvoiceLines: [],
-      checkoutInvoiceCreditApplied: 0,
-      checkoutInvoiceAmountPaid: 0,
-      checkoutInvoicePrepaidApplied: true,
-      checkoutInvoicePayerBilled: false,
-    });
-
-    const futureOut = serializeCheckoutInvoiceForFeed(techReq, { scheduled_date: future }, invoice, true);
-    expect(futureOut.checkoutInvoiceId).toBeNull();
-    expect(futureOut.checkoutInvoiceTotal).toBeNull();
-    expect(futureOut.checkoutInvoicePrepaidApplied).toBe(false);
-
-    const todayNoInvoicePrepaid = serializeCheckoutInvoiceForFeed(techReq, { scheduled_date: today }, null, true);
-    expect(todayNoInvoicePrepaid.checkoutInvoiceId).toBeNull();
-    expect(todayNoInvoicePrepaid.checkoutInvoicePrepaidApplied).toBe(true);
-  });
-
-  test('mapAddonRow omits prices for technicians while preserving hasBillablePrice boolean for WDO fee seeding', () => {
+  test('mapAddonRow carries the prices and whether the add-on is billable', () => {
     const { mapAddonRow } = require('../routes/admin-schedule');
-    const techAddon = mapAddonRow({ id: 'a1', service_name: 'Carpenter Ants', estimated_price: 80, base_price: 80 }, { forTech: true });
-    expect(techAddon.hasBillablePrice).toBe(true);
-    expect(techAddon.estimatedPrice).toBeUndefined();
-    expect(techAddon.basePrice).toBeUndefined();
-
-    const freeAddon = mapAddonRow({ id: 'a2', service_name: 'Free Check', estimated_price: 0, base_price: 0 }, { forTech: true });
-    expect(freeAddon.hasBillablePrice).toBe(false);
+    expect(mapAddonRow({ id: 'a1', service_name: 'Carpenter Ants', estimated_price: 80, base_price: 90 }))
+      .toMatchObject({ estimatedPrice: 80, basePrice: 90, hasBillablePrice: true });
+    expect(mapAddonRow({ id: 'a2', service_name: 'Free Check', estimated_price: 0, base_price: 0 }).hasBillablePrice).toBe(false);
   });
 });

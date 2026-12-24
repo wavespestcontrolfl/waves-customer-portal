@@ -25,6 +25,7 @@ const IbThreads = require('../services/intelligence-bar/threads');
 const PriceReadBack = require('../services/intelligence-bar/price-read-back');
 const { HISTORY_TOOLS, executeHistoryTool } = require('../services/intelligence-bar/history-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
+const { plainCard } = require('../services/intelligence-bar/plain-card');
 const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive, ibInvoiceEmailLive } = require('../config/feature-gates');
 const ModelFailure = require('../services/intelligence-bar/model-failure');
 const { dictatedAmountsNote } = require('../utils/spoken-money');
@@ -63,6 +64,7 @@ const { APIFY_OPS_TOOLS, executeApifyOpsTool } = require('../services/intelligen
 const { SOCIAL_OPS_TOOLS, executeSocialOpsTool } = require('../services/intelligence-bar/social-ops-tools');
 const { MANAGED_AGENTS_OPS_TOOLS, executeManagedAgentsOpsTool } = require('../services/intelligence-bar/managed-agents-ops-tools');
 const { JOB_HEALTH_TOOLS, executeJobHealthTool } = require('../services/intelligence-bar/job-health-tools');
+const { SWITCH_TOOLS, executeSwitchTool } = require('../services/intelligence-bar/switch-tools');
 const { NEEDS_ME_TOOLS, executeNeedsMeTool } = require('../services/intelligence-bar/needs-me-tools');
 const { CHOICE_TOOLS, executeChoiceTool, OFFER_CHOICES_TOOL_NAME } = require('../services/intelligence-bar/choice-tools');
 const { ADDRESS_TOOLS, executeAddressTool, CHECK_ADDRESS_TOOL_NAME } = require('../services/intelligence-bar/address-tools');
@@ -97,7 +99,7 @@ const ModelContext = require('../services/intelligence-bar/model-context');
 const MultiCard = require('../services/intelligence-bar/multi-card');
 const { getBreaker } = require('../services/intelligence-bar/circuit-breaker');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
-const { gapReportPromptLine, createGapCollector, firstOpenGapId } = require('../services/agent-gap-reports');
+const { gapReportPromptLine, createGapCollector } = require('../services/agent-gap-reports');
 const ToolAdditions = require('../services/intelligence-bar/tool-additions');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { approvedAgentEstimateMemoryPrompt } = require('../services/agent-estimate-memory');
@@ -203,8 +205,12 @@ const BOUNCIE_OPS_TOOL_NAMES = new Set(BOUNCIE_OPS_TOOLS.map(t => t.name));
 const APIFY_OPS_TOOL_NAMES = new Set(APIFY_OPS_TOOLS.map(t => t.name));
 const SOCIAL_OPS_TOOL_NAMES = new Set(SOCIAL_OPS_TOOLS.map(t => t.name));
 const MANAGED_AGENTS_OPS_TOOL_NAMES = new Set(MANAGED_AGENTS_OPS_TOOLS.map(t => t.name));
-const JOB_HEALTH_TOOL_NAMES = new Set(JOB_HEALTH_TOOLS.map(t => t.name));
-const NEEDS_ME_TOOL_NAMES = new Set(NEEDS_ME_TOOLS.map(t => t.name));
+// Read-only tools about the portal itself, by name: a new one is a row here, not another branch below.
+const PORTAL_READERS = new Map([
+  ...JOB_HEALTH_TOOLS.map(t => [t.name, executeJobHealthTool]),
+  ...SWITCH_TOOLS.map(t => [t.name, executeSwitchTool]),
+  ...NEEDS_ME_TOOLS.map(t => [t.name, executeNeedsMeTool]),
+]);
 const BILLING_READER_TOOL_NAMES = new Set(BILLING_READER_TOOLS.map(t => t.name));
 const RECEIPT_RESEND_TOOL_NAMES = new Set(RECEIPT_RESEND_TOOLS.map(t => t.name));
 const CUSTOMER_LINK_TOOL_NAMES = new Set(CUSTOMER_LINK_TOOLS.map(t => t.name));
@@ -223,7 +229,7 @@ const INFRA_TOOLS = [
   ...GOOGLE_ADS_OPS_TOOLS, ...TOKEN_HEALTH_TOOLS, ...SENDGRID_OPS_TOOLS,
   ...DATAFORSEO_OPS_TOOLS, ...GBP_OPS_TOOLS, ...GA4_OPS_TOOLS,
   ...META_ADS_OPS_TOOLS, ...BOUNCIE_OPS_TOOLS, ...APIFY_OPS_TOOLS,
-  ...SOCIAL_OPS_TOOLS, ...MANAGED_AGENTS_OPS_TOOLS, ...JOB_HEALTH_TOOLS,
+  ...SOCIAL_OPS_TOOLS, ...MANAGED_AGENTS_OPS_TOOLS, ...JOB_HEALTH_TOOLS, ...SWITCH_TOOLS,
   // needs_me: read-only list of open admin alerts + standing conditions. Alert text
   // names customers, so it rides the admin-only infra set, not the base tools.
   ...NEEDS_ME_TOOLS,
@@ -772,6 +778,18 @@ async function loadAppointmentPin(appointmentId) {
   };
 }
 
+// The city and technician a move card names. Words only: a failed read leaves them off the card.
+async function movePlace(toolName, params) {
+  if (toolName !== 'reschedule_appointment') return null;
+  try {
+    return await db('scheduled_services as ss')
+      .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('technicians as t', 't.id', 'ss.technician_id')
+      .where('ss.id', params.appointment_id)
+      // The visit's own address first: a customer can have homes in two cities.
+      .first(db.raw('COALESCE(ss.service_address_city, c.city) as city'), 't.name as technician') || null;
+  } catch { return null; }
+}
+
 // Mirrors replyViaSms's own resolution order (customer_id → email link →
 // sender address → typed name) so the pin is the recipient the executor
 // would pick. A supplied email_id must exist before anything else resolves.
@@ -1012,9 +1030,40 @@ const PINNED_DISPLAY_BUILDERS = {
   schedule_sms: (params, preview) => (preview?.preview === true && preview.tool === 'schedule_sms'
     ? { customer: preview.customer_name || preview.customer_id, to: `…${preview.to_last4 || '????'}`, from: preview.from_number, text: preview.message, send_at: preview.send_time_et, goes_out: 'on the first 5-minute check on or after that time (within about 5 minutes after it)', sends_now: 'no' }
     : null),
+  // split_visit: the card names the customer, the service that comes off and what stays.
+  split_visit: (params, preview) => (preview?.preview === true && preview.tool === 'split_visit'
+    ? { customer: preview.customer_name, service: preview.service, stays: preview.stays_at_stop.join(', ') }
+    : null),
+  // mark_en_route: the card names the customer, the visit and the technician; who is told rides the contract.
+  mark_en_route: (params, preview) => (preview?.preview === true && preview.tool === 'mark_en_route'
+    ? { customer: preview.customer_name, visit: preview.service, technician: preview.technician }
+    : null),
   // void_invoice: the card names the invoice, the customer and the amount; the lines ride the contract.
   void_invoice: (params, preview) => (preview?.preview === true && preview.tool === 'void_invoice'
     ? { invoice: preview.invoice_number, customer: preview.customer_name || preview.customer_id, amount: preview.amount, status: preview.status, sends_to_customer: 'nothing' }
+    : null),
+  // refund_payment: the card names who gets the money, how much and from which payment; the lines ride the contract.
+  refund_payment: (params, preview) => (preview?.preview === true && preview.tool === 'refund_payment'
+    ? { customer: preview.customer_name || preview.customer_id, refund: preview.refund_total, payment: preview.payment, sends_to_customer: 'a refund email' }
+    : null),
+  // charge_saved_card: the card names the invoice, the exact total and the saved method; the lines ride the contract.
+  charge_saved_card: (params, preview) => (preview?.preview === true && preview.tool === 'charge_saved_card'
+    ? { invoice: preview.invoice_number, customer: preview.customer_name, charge: preview.charge_total, method: preview.method, sends_to_customer: preview.notifies_customer ? 'a receipt' : 'nothing' }
+    : null),
+  // apply_account_credit: the card names the invoice, the credit used and what is left; the lines ride the contract.
+  apply_account_credit: (params, preview) => (preview?.preview === true && preview.tool === 'apply_account_credit'
+    ? { invoice: preview.invoice_number, customer: preview.customer_name, credit_used: preview.credit_used, credit_left: preview.credit_left }
+    : null),
+  // change_invoice_amounts: the card names the invoice and both totals; every changed line rides the contract.
+  change_invoice_amounts: (params, preview) => (preview?.preview === true && preview.tool === 'change_invoice_amounts'
+    ? { invoice: preview.invoice_number, customer: preview.customer_name, total_before: preview.total_before, total_after: preview.total_after }
+    : null),
+  // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
+  send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
+    ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
+    : null),
+  cancel_payout: (params, preview) => (preview?.preview === true && preview.tool === 'cancel_payout'
+    ? { payout: preview.payout_id, amount: preview.amount, arrives: preview.arrives }
     : null),
   // switch_visit_to_annual_prepay: the card names the customer, the visit, the year's price and the invoice total; the lines ride the contract.
   switch_visit_to_annual_prepay: (params, preview) => (preview?.preview === true && preview.tool === 'switch_visit_to_annual_prepay'
@@ -1135,10 +1184,25 @@ const VERIFIED_VERSION_PARAMS = {
   convert_lead: '_verified_lead_convert_version',
   // void_invoice binds the invoice state, credit, pay-page session and links the card showed.
   void_invoice: '_verified_invoice_void_version',
+  // refund_payment binds the payment, the amount and what was already refunded when the card was shown.
+  refund_payment: '_verified_refund_version',
+  // charge_saved_card binds the invoice, the saved method, the quoted total and any billing hold the card showed.
+  charge_saved_card: '_verified_charge_version',
+  // apply_account_credit binds the balance due, the credit balance and the visit it would close.
+  apply_account_credit: '_verified_apply_credit_version',
+  // change_invoice_amounts binds the invoice version and the exact lines and totals the save must produce.
+  change_invoice_amounts: '_verified_invoice_amounts_version',
+  // send_payout / cancel_payout bind the amount, speed, balance, the payout on its way and the one-time key, or the payout to cancel.
+  send_payout: '_verified_payout_version',
+  cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
   schedule_sms: '_verified_schedule_sms_version',
+  // split_visit binds the stop and every live service on it.
+  split_visit: '_verified_split_visit_version',
+  // mark_en_route binds the visit, its technician, the customer's message setting and the other visits at the stop.
+  mark_en_route: '_verified_en_route_version',
   // The invoice edit cards bind the invoice version (and, per card, the body, credit balance or visit) they showed.
   edit_invoice: '_verified_invoice_edit_version',
   archive_invoice: '_verified_invoice_archive_version',
@@ -2494,6 +2558,8 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     toolName, params, displayParams, preview, summary,
   });
   const contractHash = AuthorizationContract.contractHash(contract);
+  // The plain words ride beside the hashed contract: they say what it says and never change what Confirm binds.
+  const shownContract = { ...contract, plain: plainCard({ toolName, params, preview, contract, place: await movePlace(toolName, params) }) };
 
   const row = await PendingActions.createPendingAction({
     toolName,
@@ -2501,7 +2567,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     summary,
     requestedBy: getAdminActorId(req),
     context,
-    contract,
+    contract: shownContract,
     contractHash,
     // When this request started, on the platform-on and platform-off paths alike:
     // a request that finishes late must not out-rank one that started later.
@@ -2548,7 +2614,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
       params: Object.fromEntries(Object.entries(displayParams || {}).filter(([k]) => !String(k).startsWith('_'))),
       // The authorization contract the card renders, and the hash the card
       // must echo on Confirm (exact-effect approval — owner ruling 8).
-      contract: row.contract || contract,
+      contract: row.contract || shownContract,
       contract_hash: row.contract_hash || contractHash,
       expiresAt: row.expires_at,
       // Server-computed remaining ms — the client countdown anchors on
@@ -3300,7 +3366,7 @@ BANKING CAPABILITIES:
 - Payout history with transaction-level detail (which customers paid in each deposit)
 - Cash flow analysis (money in vs out, net, trend)
 - Fee analysis (effective processing rate, card vs ACH comparison)
-- Standard payout planning (no Instant Payout fee) and Instant payout planning (1.5% US fee estimate). Execution must go through the confirmed action endpoint.
+- Standard payout planning (no Instant Payout fee) and Instant payout planning (1.5% US fee estimate). send_payout and cancel_payout (when they are in your tools) do it on a confirmation card; otherwise point the operator to the Banking page.
 - Reconciliation tracking (match Stripe deposits to bank records)
 - CSV/OFX export for Capital One import or CPA handoff
 
@@ -3317,7 +3383,7 @@ RESPONSE STYLE:
 - For cash flow, always show net (in minus out) with a clear positive/negative indicator
 - When discussing fees, show both the dollar amount and the effective percentage rate
 - For standard payouts, say clearly that this avoids the Instant Payout fee but still uses Stripe's standard payout timing.
-- For instant payouts, ALWAYS show the fee calculation and ask for explicit confirmation. Do not execute payouts from the query flow.`,
+- For instant payouts, ALWAYS show the fee calculation. A payout happens only when the owner approves its card.`,
 };
 
 // Guidance for the infra tool modules. These tools load on EVERY admin
@@ -3343,6 +3409,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Managed agents: get_managed_agent_runs (recent autonomous agent sessions — BI briefing, blog engine, backlink, lead response — with status and token usage). The "did last night's runs succeed?" check.
 - Open work: needs_me (everything open: unresolved admin alerts + the dashboard's standing counts, each with area, link, done-when and who may act; older unlabeled alerts come back separately as "unsorted" and are not counted as work). Read-only; never resolve a "person" item.
 - Internal crons: get_scheduled_job_health (the portal's OWN scheduled jobs — pricing sweeps, syncs, reminder crons — last run/success, failure streaks, stuck-mid-run). The internal counterpart to the external checks above.
+- Switches: explain_switch (is a portal feature on or off, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
 - SendGrid: get_email_suppressions (recent bounces/blocks/spam reports), check_email_suppression (is ONE address suppressed). A suppressed address silently swallows every send.
 - Google Business Profiles: get_gbp_status (connection + verification/suspension + latest posts per location). Reviews use the review tools.
 - GA4: get_ga4_snapshot (live traffic + conversion events, lags ~1 day). Deeper trends live on the dashboard.
@@ -3611,11 +3678,8 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   if (MANAGED_AGENTS_OPS_TOOL_NAMES.has(toolName)) {
     return executeManagedAgentsOpsTool(toolName, input);
   }
-  if (JOB_HEALTH_TOOL_NAMES.has(toolName)) {
-    return executeJobHealthTool(toolName, input);
-  }
-  if (NEEDS_ME_TOOL_NAMES.has(toolName)) {
-    return executeNeedsMeTool(toolName, input, actionContext);
+  if (PORTAL_READERS.has(toolName)) {
+    return PORTAL_READERS.get(toolName)(toolName, input, actionContext);
   }
   if (toolName === OFFER_CHOICES_TOOL_NAME) {
     return executeChoiceTool(toolName, input);
@@ -3700,6 +3764,15 @@ function sendInvoicePromptText() {
     : 'it texts the customer one pay-link text (no email)';
 }
 
+// How every written answer reads, for the office bar and the technician bar (owner 2026-12-23, "ok build steps").
+const PLAIN_ANSWERS = `HOW TO WRITE AN ANSWER:
+- Put the answer in the first line. Add at most a few short lines after it, only when they help. No opening line about what you did or looked up.
+- Use everyday words and short sentences.
+- Write dates and times the way people say them, such as "Wed, Jan 20 at 12 PM". Add the year only when the date is more than about ten months away. Never write 2027-01-20 or 14:00.
+- Never show record ID numbers, field names, tool names or stored codes, and turn a stored value into words ("en_route" is "on the way"). An invoice number is fine. An ID may sit inside a link. Show one only when the operator asks for it.
+- When you did not do something, or cannot, say three things in this order: what did not happen, why, and the next step. Take the reason only from what the tool or these rules said. When no reason was given, say "I don't know why." Never guess a reason and never make one up.
+- When you do not know if something saved or sent, say that, and say how to check before trying again.`;
+
 const SYSTEM_PROMPT = `You are the Waves Intelligence Bar — a natural language command center for Waves Pest Control's admin portal. You help the operator (owner/admin) query, analyze, and take action on their business data.
 
 BUSINESS CONTEXT:
@@ -3714,7 +3787,9 @@ BUSINESS CONTEXT:
 RESPONSE FORMAT:
 You are talking to the business owner/operator through a command bar UI. Be concise and action-oriented.
 
-1. For DATA QUERIES: Return results in a structured way. Include customer names, key metrics, and counts. Summarize at the top ("Found 12 customers…"), then list the specifics.
+${PLAIN_ANSWERS}
+
+1. For DATA QUERIES: Give the count or the answer first ("12 customers are overdue."), then the specifics, one short line each.
 
 2. For DATA FIXES: Resolve the record and required facts, then prepare the confirmation card immediately when the operator requested the change. The card provides approval; do not ask for another conversational approval before preparing it.
 
@@ -3729,7 +3804,7 @@ RULES:
 - Follow next_offset / has_more when a complete list is requested. Report coverage and returned_count separately from total_matching.
 - En-route is not by itself a blanket prohibition on edits. Explain actual tool restrictions, and mention navigation coordination separately without inventing another approval requirement.
 - For write operations, prepare the required confirmation card; only the operator's approval can execute the proposed effects
-- Invoices: send_invoice (when it is in your tools) acts only on an EXISTING invoice — __SEND_INVOICE_CHANNELS__. void_invoice (when it is in your tools) voids ONE invoice that has collected nothing and never deletes it; "delete" or "cancel" an invoice means void. create_invoice (when it is in your tools) creates ONE new DRAFT invoice for a named customer and never sends it; the operator uses send_invoice to send. Never change an amount on an existing invoice, apply account credit, charge a card or refund from the bar; for those, say so and point the operator to that invoice on the Invoices page.
+- Invoices: send_invoice (when it is in your tools) acts only on an EXISTING invoice — __SEND_INVOICE_CHANNELS__. void_invoice (when it is in your tools) voids ONE invoice that has collected nothing and never deletes it; "delete" or "cancel" an invoice means void. create_invoice (when it is in your tools) creates ONE new DRAFT invoice for a named customer and never sends it; the operator uses send_invoice to send. refund_payment (when it is in your tools) returns money on ONE payment, always on a confirmation card. charge_saved_card (when it is in your tools) charges ONE invoice to a saved method, always on a confirmation card. apply_account_credit (when it is in your tools) covers ONE invoice with the customer's own credit, always on a confirmation card. change_invoice_amounts (when it is in your tools) changes the line amounts on ONE unpaid invoice, always on a confirmation card. Never refund, charge a card, apply account credit or change an amount on an existing invoice without those tools; for those, say so and point the operator to that invoice on the Invoices page.
 - Invoice edits (each only when it is in your tools, each its own confirmation card; none sends a message, charges a card or refunds): edit_invoice changes an unpaid invoice's title, notes or due date only (never a line item, the tax rate or the total: those stay on the Invoices page; it does not resend the invoice); archive_invoice / unarchive_invoice hide or restore a voided invoice in the list; unvoid_invoice turns a voided invoice back into a draft. Anything else on an invoice stays on the Invoices page.
 - Bill-To: set_customer_bill_to (when it is in your tools) sets the Bill-To payer for FUTURE billing on a customer who pays for themselves today and has no open unpaid invoice or checkout; no existing invoice moves. When the payer is not set up yet, pass new_payer_name (with new_payer_company, new_payer_email and new_payer_phone when known) to the same tool: its card adds the payer, as the customer page's New payer form does, then sets it. Renaming the customer is not a Bill-To. A customer with open invoices, moving existing invoices to a payer, or changing or removing an existing payer stays on the customer page. There is no per-invoice Bill-To: the payer is set on the account.
 - Extra contacts: set_customer_service_contact (when it is in your tools) adds, changes or removes ONE of the up to three contacts on a customer account besides the holder (a spouse, an authorized family member, a tenant, an on-site manager). Linking two customer profiles as one family for the multi-home discount is link_customer_family, not this tool.
@@ -3740,6 +3815,8 @@ RULES:
 - Blocked senders: unblock_sender (when it is in your tools) is the other half of block_sender: it unblocks ONE blocked address or domain on a confirmation card, removes its Gmail trash filter, and sends nothing. Mail already in Trash stays there.
 - Invoice reminders and payment plans (when they are in your tools): pause_invoice_reminders, resume_invoice_reminders and stop_invoice_reminders change one invoice's automatic reminders and send nothing; send_invoice_reminder_now texts and emails the customer the next reminder, and schedule_invoice_send sends the invoice later at a set Eastern time (give send_at_et as YYYY-MM-DDTHH:MM); create_payment_plan records a plan of equal installments and emails the customer the plan confirmation but never charges a card; cancel_payment_plan cancels the active plan. Each shows a confirmation card first. Never promise a plan collects money on its own.
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
+- En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
+- Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
 - Lead with the actual outcome or pending approval and a record link. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
@@ -3790,6 +3867,8 @@ WHAT YOU CAN DO (read only):
 WHAT YOU CANNOT DO:
 - You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
 - You cannot read customers who are not on the technician's current route, other technicians' work, prices, billing, text or call history, or email. If asked, say this portal cannot do it and the office can.
+
+${PLAIN_ANSWERS}
 
 RULES:
 - Always use tools to read real data. Never guess or make up numbers.
@@ -3851,13 +3930,14 @@ async function answerSpokenCommand({ req, res, context, activeTask, taskContext,
   await VoiceFast.record(result, { outcome, startedAt });
   if (!reply) return false;
   const saved = await require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,
-    userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), assistantText: appendTaintMarker(reply.response, true, PII_TAINT_MARKER) });
+    userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), // The v2 marker keeps a typed "yes" to a spoken command on a card too (owner-direct.js, DICTATED WORDS).
+    assistantText: appendTaintMarker(appendTaintMarker(reply.response, true, PII_TAINT_MARKER), true, UNTRUSTED_READ_V2_MARKER) });
   res.json(saved);
   return true;
 }
 
 // How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
-// and still cards every write after pasted text (owner-direct.js, PASTED TEXT).
+// and still cards every write after pasted or dictated words (owner-direct.js, PASTED TEXT, DICTATED WORDS).
 function wordSource(body) {
   return { ...(body.dictation_used === true ? { dictation_used: true } : {}), ...(body.pasted_text === true ? { pasted_text: true } : {}) };
 }
@@ -4125,8 +4205,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       fullAccess: actionScope.fullAccess, conversationHistory, prompt,
     });
     OwnerDirect.noteSameNameContext(requestTaint, taskContext);
-    // Text pasted or dropped into the message: every write shows its card (owner-direct.js, PASTED TEXT).
-    if (req.body.pasted_text === true) OwnerDirect.notePastedText(requestTaint);
+    // Pasted or dictated words: every write shows its card (owner-direct.js, PASTED TEXT, DICTATED WORDS).
+    OwnerDirect.noteWordSource(requestTaint, req.body);
     // Tool additions (tool-additions.js): a found tool is offered by a
     // system message before the next round, so `tools` (rendered first, the
     // start of the cached prefix and of every thinking block's checked prefix)
@@ -4549,7 +4629,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // discover_capabilities loop there to gather signals from); the admin
     // platform collector already searches first, so passing it there too is
     // inert on every request that already gathered a signal.
-    const savedGaps = await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
+    await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
 
     // Phantom-card guard (2026-09-25 production case): the model can write
     // "awaiting your Confirm on the card below" in plain prose with no tool
@@ -4701,11 +4781,6 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // none, and dropped when this turn made a card or committed a direct
       // edit: a button must never sit beside a Confirm control or a receipt.
       ...(offeredChoices && !pendingProposals.length && !directActionIds.length ? { choices: offeredChoices } : {}),
-      // The bar searched its tools and changed nothing. Owner login on the admin platform
-      // only; the palette shows "Claude has this as gap #N." or a Send to Claude button. Absent otherwise.
-      ...(platformEnabled && ibFullAccess(req) && gapCollector?.searched()
-        && !pendingProposals.length && !directActionIds.length
-        ? { answerClaude: { stuck: true, gapId: firstOpenGapId(savedGaps) } } : {}),
       // Return the structured data from the last tool call for UI rendering
       structuredData: toolResults.length > 0 ? toolResults[toolResults.length - 1].result : null,
       // Pending write proposals for the client confirmation card. This is the

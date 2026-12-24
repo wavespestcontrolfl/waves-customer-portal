@@ -156,7 +156,7 @@ function Quote({ priced, setup, keys, edits, onEdit, onReprice, raiseDrafts, onR
       </div>
       {/* The verdict is about the priced quote. With a change waiting it would say "ready, save it" over a Save that is off. */}
       {!blocked && <Verdict officeFirst={answer.officeFirst} holdDollars={setup.oneTimeHoldDollars} />}
-      <button type="button" style={{ ...s.primary, opacity: busy || blocked ? 0.6 : 1 }} disabled={busy || blocked} onClick={onSave}>{busy ? 'Working…' : 'Save estimate'}</button>
+      <button type="button" style={{ ...s.primary, opacity: busy || blocked ? 0.6 : 1 }} disabled={busy || blocked} onClick={onSave}>{busy ? 'Working…' : 'Save'}</button>
     </div>
   );
 }

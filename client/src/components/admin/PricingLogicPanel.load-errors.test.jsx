@@ -64,7 +64,7 @@ describe("PricingLogicPanel load errors", () => {
     expect(screen.queryByText("No prices saved for this service.")).not.toBeInTheDocument();
 
     failing = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Global adjustments")).toBeInTheDocument();
     expect(screen.queryByText(/Could not load prices/)).not.toBeInTheDocument();
   });
@@ -78,7 +78,7 @@ describe("PricingLogicPanel load errors", () => {
 
     renderPanel("global");
     expect(await screen.findByText("Could not load prices: Session expired")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("shows a lawn prices failure instead of the migration text", async () => {

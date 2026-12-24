@@ -50,7 +50,7 @@ function FeaturedStopActions({ stop, sameCommunity, onOpen, disabled }) {
       {service.gateGuidance && <GateNavigationPanel key={service.id} service={service} sameCommunity={Boolean(sameCommunity)} />}
       <div className={showDirections ? 'tf-actions tf-actions-pair' : 'tf-actions'}>
         {showDirections && <a className="tf-button tf-btn-outline" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>}
-        <button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open visit <ArrowRight aria-hidden="true" /></button>
+        <button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open <ArrowRight aria-hidden="true" /></button>
       </div>
     </>
   );
@@ -259,7 +259,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
   if (section === 'more') return <MoreSection hideTimeClock={hideTimeClock} timecardSignoff={timecardSignoff} timekeeping={timekeeping} />;
   // The saved-copy warning must sit above the visit view too: a reopen at a
   // persisted ?visit= URL lands here, never on the route list.
-  const savedNotice = notice && !error && <div role="status" className="tf-alert">{notice}<div><button type="button" className="tf-button" onClick={onRetry} disabled={loading || refreshing}>Try again</button></div></div>;
+  const savedNotice = notice && !error && <div role="status" className="tf-alert">{notice}<div><button type="button" className="tf-button" onClick={onRetry} disabled={loading || refreshing}>Retry</button></div></div>;
   if (visit) return <div className="tf-page">{savedNotice}{visit}</div>;
   const completed = stops.filter((stop) => stop.services.every((service) => service.status === 'completed')).length;
   const openCount = onSiteStopsOf(stops).length;
@@ -272,7 +272,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       <TodayHeading loading={loading} refreshing={refreshing} error={error} completed={completed} stops={stops} serviceCount={serviceCount} openCount={openCount} onRetry={onRetry} />
       {onboarding}
       {rainChance >= 40 && <div className="tf-alert"><CloudRain size={18} aria-hidden="true" /> {rainChance}% rain today</div>}
-      {error && <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>}
+      {error && <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={onRetry}>Retry</button></div></div>}
       {savedNotice}
       {reminders}
       <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} busy={busy} />

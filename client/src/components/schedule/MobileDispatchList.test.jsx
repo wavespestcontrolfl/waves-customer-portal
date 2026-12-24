@@ -39,34 +39,35 @@ it('the week list reports the totals of the week it shows', async () => {
 });
 
 describe('MobileDispatchList technician workflow', () => {
-  it('keeps earlier hours and reminders ahead of the highlighted visit, even for the same customer', () => {
+  it('leaves out the visit the card above already shows, and keeps another at the same door, earlier hours and reminders', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-18T11:30:00Z'));
       const date = etDateString();
       const next = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', scheduledDate: date,
         windowStart: '10:00', windowEnd: '11:00' };
-      const later = { ...next, id: 'svc-2', windowStart: '11:00', windowEnd: '12:00' };
+      const later = { ...next, id: 'svc-2', customerName: 'Lee Later', windowStart: '11:00', windowEnd: '12:00' };
+      const sibling = { ...next, id: 'svc-same-door', serviceType: 'Mosquito' };
       const reminder = { id: 'r1', status: 'active', reminderDate: date, reminderTime: '09:00', title: 'Restock' };
-      const onEdit = vi.fn();
-      const onEnRoute = vi.fn();
-      render(<MobileDispatchList mode="day" date={date} services={[later, next]} reminders={[reminder]}
-        compactDay inlineVisit={{ stop: next, notes: [] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()}
-        onEdit={onEdit} onEnRoute={onEnRoute} />);
-      const cue = screen.getByText('Next visit');
-      const scheduled = within(cue.closest('[data-place-id]'));
+      const { container } = render(<MobileDispatchList mode="day" date={date} services={[later, sibling, next]} reminders={[reminder]}
+        compactDay routeFocus={{ stop: next, members: [next, sibling] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
+      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-same-door', 'svc-2']);
       const earlier = screen.getByText('Restock');
-      expect(earlier.compareDocumentPosition(cue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getAllByText('Open')[0].compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      fireEvent.click(scheduled.getByRole('button', { name: 'Review visit' }));
-      expect(onEdit).toHaveBeenCalledWith(next);
-      expect(onEnRoute).not.toHaveBeenCalled();
-      fireEvent.click(scheduled.getByRole('button', { name: 'Tech En Route' }));
-      expect(onEnRoute).toHaveBeenCalledWith(next);
-      expect(onEdit).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lists one person's stops and reminders when the day is narrowed to them", () => {
+    const date = etDateString();
+    const mine = { ...SERVICE, technicianId: 'tech-1', scheduledDate: date };
+    const theirs = { ...mine, id: 'svc-2', technicianId: 'tech-2' };
+    const note = (id, assignedToId) => ({ id, status: 'active', reminderDate: date, title: `Note ${id}`, assignedToId });
+    const { container } = render(<MobileDispatchList mode="day" date={date} services={[mine, theirs]} compactDay onlyTechId="tech-1"
+      reminders={[note('a', 'tech-1'), note('b', 'tech-2')]} onOpenStopMenu={vi.fn()} />);
+    expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual([mine.id]);
+    expect(screen.queryByText('Note b')).toBeNull();
   });
 
   it('keeps En route, rain and the technician visible today and exposes assignment for an unassigned visit', () => {
@@ -593,7 +594,7 @@ describe('MobileDispatchList drive legs', () => {
     expect(screen.queryByText(/driving/)).toBeNull();
   });
 
-  it('turns the line red and names the missed window in clock time', () => {
+  it('says how far past the window a late drive lands', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -604,12 +605,16 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    const line = screen.getByText('23 min drive from Sample One · 2h 36m past the 4:00–6:00 PM window');
-    expect(line.parentElement.className).toContain('text-alert-fg');
-    expect(line.parentElement).toHaveClass('justify-center', 'text-center', 'font-medium');
+    const line = screen.getByText('2h 36m past 6:00 PM').closest('[data-drive-late]');
+    // The card above is not Sample One, so the line says where the drive starts.
+    expect(line).toHaveTextContent('2h 36m past 6:00 PM23 min drive from Sample One, about 8:36 PM');
+    expect(line.innerHTML).not.toMatch(/alert/);
+    // A 2-hour window against 2h 36m past it: 3 of 8 segments.
+    expect(line.querySelectorAll('[data-segment="filled"]')).toHaveLength(3);
+    expect(line.querySelectorAll('[data-segment="past"]')).toHaveLength(5);
   });
 
-  it('uses a transparent centered divider on compact phone cards and rounded alert styling when late', () => {
+  it('keeps the plain centered line on time, and leaves the name of the card just above off a late one', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -628,9 +633,7 @@ describe('MobileDispatchList drive legs', () => {
     expect(normalLine).toHaveAttribute('data-drive-line', 'true');
     expect(normalLine).not.toHaveAttribute('data-drive-late');
     expect(normalLine).not.toHaveClass('bg-zinc-50');
-    const lateLine = screen.getByText('23 min drive from Sample Two · 15 min past the 11:00 AM–1:00 PM window').parentElement;
-    expect(lateLine).toHaveClass('phone-drive-line', 'justify-center', 'text-center', 'font-medium', 'text-14', 'bg-alert-bg', 'text-alert-fg');
-    expect(lateLine).toHaveAttribute('data-drive-late', 'true');
+    expect(screen.getByText('15 min past 1:00 PM').closest('[data-drive-late]')).toHaveTextContent(/^15 min past 1:00 PM23 min drive, about 1:15 PM$/);
   });
 
   it("names the window the server measured, not the card's own, and never guesses one", () => {
@@ -647,11 +650,11 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    expect(screen.getByText('45 min drive from Sample One · 15 min past the 1:00–3:00 PM window')).toBeInTheDocument();
-    expect(screen.getByText('20 min drive from Sample Split · 1h past the arrival window')).toBeInTheDocument();
+    expect(screen.getByText('15 min past 3:00 PM')).toBeInTheDocument();
+    expect(screen.getByText('1h past the arrival window')).toBeInTheDocument();
   });
 
-  it('keeps the red on a completed first card whose stop is still at risk', () => {
+  it('stays late on a completed first card whose stop is still at risk', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -663,10 +666,10 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    expect(screen.getByText(/15 min past/).parentElement.className).toContain('text-alert-fg');
+    expect(screen.getByText(/15 min past/)).toBeInTheDocument();
   });
 
-  it('keeps the red while another at-risk visit at the stop is not on the way', () => {
+  it('stays late while another at-risk visit at the stop is not on the way', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -678,10 +681,10 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    expect(screen.getByText(/15 min past/).parentElement.className).toContain('text-alert-fg');
+    expect(screen.getByText(/15 min past/)).toBeInTheDocument();
   });
 
-  it('drops the red once the stop is en route', () => {
+  it('stops reading late once the stop is en route', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -692,8 +695,54 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    const line = screen.getByText('45 min drive from Sample One');
-    expect(line.parentElement.className).not.toContain('text-alert-fg');
+    expect(screen.getByText('45 min drive from Sample One').closest('[data-drive-line]')).not.toHaveAttribute('data-drive-late');
+    expect(screen.queryByText(/past/)).toBeNull();
+  });
+});
+
+describe('MobileDispatchList late line Message', () => {
+  const today = etDateString();
+  const LATE = { ...SERVICE, id: 'svc-late', customerId: 'c-late', customerName: 'Sample Late', customerPhone: '+19415550102',
+    windowStart: '15:00', windowEnd: '16:00', driveInShown: true, drivePrevName: 'Pat Sample', driveFromPrevMin: 16,
+    driveLateMin: 248, driveLateWindowStart: '15:00', driveLateWindowEnd: '17:00' };
+  const ON_TIME = { ...SERVICE, customerId: 'c-1', customerPhone: '+19415550101' };
+  const show = (services, props) => render(
+    <MobileDispatchList mode="day" compactDay date={today} services={services} technicians={[]}
+      onMessage={vi.fn()} onMessageLate={vi.fn()} {...props} />,
+  );
+  const lateButton = () => screen.queryByRole('button', { name: 'Message customer about running late' });
+
+  it('texts the late customer below the line, whose own card drops its Message; the on-time card keeps it', () => {
+    const onMessageLate = vi.fn();
+    show([ON_TIME, LATE], { onMessageLate });
+    fireEvent.click(lateButton());
+    expect(onMessageLate).toHaveBeenCalledWith(LATE, LATE);
+    expect(screen.getByRole('button', { name: 'Message Pat Sample' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Message Sample Late' })).toBeNull();
+  });
+
+  it('texts the visit still at risk, not a finished one on the same card', () => {
+    const onMessageLate = vi.fn();
+    const done = { ...LATE, id: 'svc-done', customerId: 'c-done', customerPhone: '+19415550103', status: 'completed', driveLateServiceIds: ['svc-open'] };
+    const open = { ...ON_TIME, id: 'svc-open', windowStart: '16:00', windowEnd: '17:00' };
+    show([done, open], { onMessageLate });
+    fireEvent.click(lateButton());
+    expect(onMessageLate).toHaveBeenCalledWith(open, done);
+  });
+
+  it.each([
+    ['two customers are late at one stop', [{ ...LATE, driveLateServiceIds: ['svc-late', 'svc-1'] }, ON_TIME], {}],
+    ['the day is not today', [LATE], { date: '2026-07-15' }],
+  ])('offers no late text when %s, and the card keeps its Message', (_why, services, props) => {
+    show(services, props);
+    expect(screen.getByText('4h 8m past 5:00 PM')).toBeInTheDocument();
+    expect(lateButton()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Message Sample Late' })).toBeInTheDocument();
+  });
+
+  it('offers no late text to a customer with no phone', () => {
+    show([{ ...LATE, customerPhone: '' }]);
+    expect(lateButton()).toBeNull();
   });
 });
 
@@ -1039,7 +1088,7 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('renders consistent icons across compact Next Visit buttons and uniform weight in route totals', () => {
+it('renders consistent icons across compact visit buttons and uniform weight in route totals', () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-07-15T14:00:00Z'));
   try {
@@ -1057,7 +1106,7 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
         mode="day"
         date="2026-07-15"
         compactDay
-        inlineVisit={{ stop: svc, notes: [] }}
+        routeFocus={{ stop: { id: 'card-above' } }}
         services={[svc]}
         canAssign
         onEdit={vi.fn()}
@@ -1077,7 +1126,6 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).toBeNull();
     expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).toBeNull();
     expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).toBeNull();
     expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).toBeNull();
 
     // Single-row horizontal slider: Map and En route show first; remaining actions scroll horizontally.
@@ -1085,10 +1133,9 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     expect(actionsRow).not.toBeNull();
     expect(actionsRow.querySelector('.phone-review-tools')).toBeNull();
     const actionLabels = Array.from(actionsRow.children).map((el) => el.getAttribute('aria-label') || el.textContent.trim());
-    expect(actionLabels.slice(0, 5)).toEqual([
+    expect(actionLabels.slice(0, 4)).toEqual([
       'Open 1 Test Lane in Google Maps',
       'Tech En Route',
-      'Review visit',
       'Message Pat Sample',
       'Reschedule Pat Sample',
     ]);

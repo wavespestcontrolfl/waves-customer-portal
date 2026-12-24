@@ -219,6 +219,28 @@ postgres('GATE_STATION_FAST_COMPLETE: the sheet\'s completion body writes the sa
     } finally { await cleanup(f); }
   });
 
+  test('an inspection only from the sheet or the full form: no invoice on a visit that bills when completed, and only the stations checked are written', async () => {
+    const counts = { total_stations: '4', stations_checked: '1', stations_inaccessible: '1', stations_with_activity: '0' };
+    const values = { ...counts, termite_activity: 'None observed', bait_consumption: 'None — bait intact' };
+    const invoicesOf = (f) => mockPg('invoices').where({ customer_id: f.customerId });
+    const inspected = await seedVisit();
+    const onFullForm = await seedVisit();
+    const completed = await seedVisit();
+    try {
+      for (const f of [inspected, onFullForm, completed]) await mockPg('scheduled_services').where({ id: f.serviceId }).update({ estimated_price: 95, create_invoice_on_complete: true });
+      const body = sheetBody(inspected, ['ok', null, null, 'inaccessible'], 'termite_bait_station', values);
+      expect(await complete(inspected, { ...body, visitOutcome: 'inspection_only' })).toMatchObject({ status: 200 });
+      expect(await checksByNumber(inspected)).toEqual([[1, 'ok'], [4, 'inaccessible']]);
+      expect(await invoicesOf(inspected)).toEqual([]);
+      const fullBody = fullFormBody(onFullForm, ['ok', null, null, 'inaccessible'], 'termite_bait_station', values);
+      expect(await complete(onFullForm, { ...fullBody, visitOutcome: 'inspection_only' })).toMatchObject({ status: 200 });
+      expect(await invoicesOf(onFullForm)).toEqual([]);
+      // The same visit completed does bill.
+      expect(await complete(completed, sheetBody(completed, [], 'termite_bait_station', { ...values, stations_checked: '4', stations_inaccessible: '0' }))).toMatchObject({ status: 200 });
+      expect(await invoicesOf(completed)).toHaveLength(1);
+    } finally { await cleanup(inspected); await cleanup(onFullForm); await cleanup(completed); }
+  });
+
   // The roster the sheet checked is bound to the completion: a station retired
   // or added between the sheet's read and Complete is refused under the lock,
   // and nothing is written.

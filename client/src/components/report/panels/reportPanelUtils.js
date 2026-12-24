@@ -213,6 +213,22 @@ export function reserviceCardView(card) {
 
 const textOf = (value) => (typeof value === 'string' ? value.trim() : '');
 
+// The re-service lead's rows and dated lines, for the live page and the PDF. No rows: the payload has no lead.
+export function reserviceLeadRows(report) {
+  const items = (Array.isArray(report?.items) ? report.items : [])
+    .map((item) => ({
+      label: textOf(item?.label),
+      words: textOf(item?.words),
+      line: textOf(item?.line),
+      why: textOf(item?.why?.text) ? { title: textOf(item.why.title), lines: textOf(item.why.text).split('\n').filter(Boolean) } : null,
+    }))
+    .filter((item) => item.label && item.line);
+  const steps = (Array.isArray(report?.expectationSteps) ? report.expectationSteps : [])
+    .map((step) => ({ when: textOf(step?.when), text: textOf(step?.text) }))
+    .filter((step) => step.when && step.text);
+  return { items, steps };
+}
+
 export function reserviceAsksView(report) {
   if (!report || typeof report !== 'object' || Number(report.version) !== 1) return null;
   const told = (Array.isArray(report.told) ? report.told : [])
@@ -234,25 +250,6 @@ export function reserviceAsksView(report) {
     expectation: textOf(report.expectation),
     topic: textOf(report.stillSeeing),
   };
-}
-
-export function lawnScoreLabel(score) {
-  const value = Number(score);
-  if (!Number.isFinite(value)) return 'Tracking';
-  if (value >= 85) return 'Strong';
-  if (value >= 70) return 'Healthy';
-  if (value >= 55) return 'Watch';
-  return 'Needs attention';
-}
-
-export function lawnMetricRows(assessment = {}) {
-  const scores = assessment.scores || {};
-  return [
-    ['Density / Coverage', scores.turfDensity],
-    ['Weed control', scores.weedSuppression],
-    ['Color / Nutrients', scores.colorHealth],
-    ['Stress / Damage', scores.stressDamage],
-  ];
 }
 
 export function formatIrrigationInches(value) {
@@ -298,14 +295,7 @@ export function lawnAssessmentBody(assessment = {}) {
     .map((finding) => String(finding.customerCopy || '').trim())
     .find(Boolean);
   if (snapshotFinding) return snapshotFinding;
-  const observations = String(assessment.observations || assessment.scores?.observations || '').trim();
-  if (observations) return observations;
-  const profile = assessment.turfProfile;
-  const rawGrass = String(profile?.grassType || '').toLowerCase().trim();
-  if (rawGrass && rawGrass !== 'unknown' && rawGrass !== 'mixed') {
-    return `Assessment captured for ${formatEnumLabel(profile.grassType).toLowerCase()} turf. Scores reflect visible turf density, weed control, color, fungus signal, and thatch conditions.`;
-  }
-  return 'Assessment scores reflect visible turf density, weed control, color health, fungus control, and thatch conditions documented during this lawn visit.';
+  return String(assessment.observations || assessment.scores?.observations || '').trim();
 }
 
 // Alt text for a lawn photo in the strip. GATE_LAWN_PHOTO_LABEL_PICK: a technician-chosen customer label

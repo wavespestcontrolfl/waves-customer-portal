@@ -55,29 +55,29 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.res
 const WAITS = { stage: 1, customer_name: 'Example' };
 const TEXT = { customer_name: 'Avery Example', body: 'Gate is open', reply_visit_id: 'v1' };
 it.each([
-  ['a moved visit', card('visit_rescheduled', { visit_id: 'v1' }), 'visit-notice', ['Open visit', 'Map', 'Message']],
-  ['a new visit', card('visit_assigned', { visit_id: 'v1' }), 'visit-notice', ['Open visit', 'Map', 'Message']],
+  ['a moved visit', card('visit_rescheduled', { visit_id: 'v1' }), 'visit-notice', ['Open', 'Map', 'Message']],
+  ['a new visit', card('visit_assigned', { visit_id: 'v1' }), 'visit-notice', ['Open', 'Map', 'Message']],
   ['a new visit since given to someone else', card('visit_assigned', { visit_id: 'v1' }, null), 'visit-notice', []],
-  ['a new visit with no phone or address', card('visit_assigned', {}, [{ ...VISIT, customerPhone: null, address: '' }]), 'visit-notice', ['Open visit']],
-  ['a cancelled visit', card('visit_cancelled', { date: '2026-12-29' }, null), 'visit-notice', ['See schedule']],
-  ['a visit moved to someone else', card('visit_unassigned', { date: '2026-12-29' }, null), 'visit-notice', ['See schedule']],
-  ['late, no departure', card('follow_through_tracking', WAITS), 'tracking-notice', ['En route', 'Message', 'Quick Move', 'Open visit']],
-  ['late, already on the way', card('follow_through_tracking', WAITS, [{ ...VISIT, status: 'en_route' }]), 'tracking-notice', ['Message', 'Quick Move', 'Open visit']],
-  ['late, moved to another day', card('follow_through_tracking', WAITS, [{ ...VISIT, date: '2030-01-02' }]), 'tracking-notice', ['Message', 'Quick Move', 'Open visit']],
-  ['late, on site by now', card('follow_through_tracking', WAITS, [{ ...VISIT, status: 'on_site' }]), 'tracking-notice', ['Message', 'Open visit']],
-  ['late, no arrival', card('follow_through_tracking', { ...WAITS, stage: 2 }), 'tracking-notice', ['Open visit', 'Message', 'Quick Move']],
-  ['a text', card('tech_line_sms', TEXT), 'tech-line-text', ['Reply', 'Call', 'Open visit']],
-  ['a text from an on-site contact', card('tech_line_sms', { ...TEXT, reply_target: 'onsite' }), 'tech-line-text', ['Reply', 'Open visit']],
-  ['a text with no visit in reach', card('tech_line_sms', { body: 'Hi' }, null), 'tech-line-text', ['Open messages']],
-  ['customer photos', card('customer_visit_photos', { scheduled_date: TODAY }), 'photo-notice', ['See photos', 'Message', 'Open visit']],
-  ['a storm', card('storm_watch_alert', { job_id: 'v1' }), 'storm-notice', ['Quick Move', 'Message', 'Open visit']],
-  ['heat or wind: never a move', card('weather_safety_advisory', { job_id: 'v1' }), 'weather-advisory-notice', ['Open visit']],
-  ['water this in', card('lawn_watering_tech_note', { service_id: 'v1' }), 'lawn-watering-tech-note', ['Open visit']],
-  ['block time', card('schedule_block_reminder', { date: TODAY }, null), 'tech-open-visits', ['See schedule']],
-  ['customers moved to the route', card('series_handover', {}, null), 'tech-open-visits', ['See schedule']],
-  ['a win', card('tech_win', { headline: 'Estimate accepted', scoreboard: true }, null), 'win-notice', ['View scoreboard']],
-  ['the truck set the clock-in', card('tech_clock_notice', { kind: 'truck_start' }, null), 'tech-open-visits', ['Open time clock']],
-  ['shift closed automatically', card('tech_auto_clock_out', { work_date: TODAY }, null), 'tech-open-visits', ['Report missed time']],
+  ['a new visit with no phone or address', card('visit_assigned', {}, [{ ...VISIT, customerPhone: null, address: '' }]), 'visit-notice', ['Open']],
+  ['a cancelled visit', card('visit_cancelled', { date: '2026-12-29' }, null), 'visit-notice', ['Schedule']],
+  ['a visit moved to someone else', card('visit_unassigned', { date: '2026-12-29' }, null), 'visit-notice', ['Schedule']],
+  ['late, no departure', card('follow_through_tracking', WAITS), 'tracking-notice', ['En route', 'Message', 'Move', 'Open']],
+  ['late, already on the way', card('follow_through_tracking', WAITS, [{ ...VISIT, status: 'en_route' }]), 'tracking-notice', ['Message', 'Move', 'Open']],
+  ['late, moved to another day', card('follow_through_tracking', WAITS, [{ ...VISIT, date: '2030-01-02' }]), 'tracking-notice', ['Message', 'Move', 'Open']],
+  ['late, on site by now', card('follow_through_tracking', WAITS, [{ ...VISIT, status: 'on_site' }]), 'tracking-notice', ['Message', 'Open']],
+  ['late, no arrival', card('follow_through_tracking', { ...WAITS, stage: 2 }), 'tracking-notice', ['Open', 'Message', 'Move']],
+  ['a text', card('tech_line_sms', TEXT), 'tech-line-text', ['Reply', 'Call', 'Open']],
+  ['a text from an on-site contact', card('tech_line_sms', { ...TEXT, reply_target: 'onsite' }), 'tech-line-text', ['Reply', 'Open']],
+  ['a text with no visit in reach', card('tech_line_sms', { body: 'Hi' }, null), 'tech-line-text', ['Messages']],
+  ['customer photos', card('customer_visit_photos', { scheduled_date: TODAY }), 'photo-notice', ['Photos', 'Message', 'Open']],
+  ['a storm', card('storm_watch_alert', { job_id: 'v1' }), 'storm-notice', ['Move', 'Message', 'Open']],
+  ['heat or wind: never a move', card('weather_safety_advisory', { job_id: 'v1' }), 'weather-advisory-notice', ['Open']],
+  ['water this in', card('lawn_watering_tech_note', { service_id: 'v1' }), 'lawn-watering-tech-note', ['Open']],
+  ['block time', card('schedule_block_reminder', { date: TODAY }, null), 'tech-open-visits', ['Schedule']],
+  ['customers moved to the route', card('series_handover', {}, null), 'tech-open-visits', ['Schedule']],
+  ['a win', card('tech_win', { headline: 'Estimate accepted', scoreboard: true }, null), 'win-notice', ['Scoreboard']],
+  ['the truck set the clock-in', card('tech_clock_notice', { kind: 'truck_start' }, null), 'tech-open-visits', ['Clock']],
+  ['shift closed automatically', card('tech_auto_clock_out', { work_date: TODAY }, null), 'tech-open-visits', ['Report']],
 ])('%s offers its buttons in order', async (_, n, testId, expected) => {
   show(n);
   await waitFor(async () => expect(await buttons(testId)).toEqual(expected));
@@ -86,15 +86,15 @@ it.each([
 
 it('without a Waves line a text offers Message, and no Reply or Call', async () => {
   show(card('tech_line_sms', TEXT), { techLine: null });
-  await waitFor(async () => expect(await buttons('tech-line-text')).toEqual(['Message', 'Open visit']));
+  await waitFor(async () => expect(await buttons('tech-line-text')).toEqual(['Message', 'Open']));
 });
 
 it.each([
-  ['visit_assigned', {}, 'Open visit', url('&appointment=v1')],
-  ['visit_cancelled', { date: '2026-12-29' }, 'See schedule', '/admin/dispatch?tab=schedule&date=2026-12-29'],
-  ['series_handover', {}, 'See schedule', url('')],
-  ['tech_win', { headline: 'Win', scoreboard: true }, 'View scoreboard', '/admin/dispatch?tab=scoreboard'],
-  ['tech_clock_notice', { kind: 'truck_start' }, 'Open time clock', '/admin/today'],
+  ['visit_assigned', {}, 'Open', url('&appointment=v1')],
+  ['visit_cancelled', { date: '2026-12-29' }, 'Schedule', '/admin/dispatch?tab=schedule&date=2026-12-29'],
+  ['series_handover', {}, 'Schedule', url('')],
+  ['tech_win', { headline: 'Win', scoreboard: true }, 'Scoreboard', '/admin/dispatch?tab=scoreboard'],
+  ['tech_clock_notice', { kind: 'truck_start' }, 'Clock', '/admin/dispatch?tab=schedule'],
 ])('%s: %s %s goes to its screen, and the alert stays', async (type, payload, name, target) => {
   show(card(type, payload));
   await tap(name);
@@ -103,9 +103,9 @@ it.each([
   expect(sent('POST', '/dismiss')).toHaveLength(0);
 });
 
-it('Open messages opens Messages for a text with no visit', async () => {
+it('Messages opens Messages for a text with no visit', async () => {
   show(card('tech_line_sms', { body: 'Hi' }, null));
-  await tap('Open messages');
+  await tap('Messages');
   expect(where()).toBe('/admin/communications');
 });
 
@@ -148,27 +148,26 @@ it('Call asks first, then rings through the Waves line', async () => {
   expect(await screen.findByText(/Ringing your phone/)).toBeInTheDocument();
 });
 
-it.each([['storm_watch_alert', 'weather_rain', true], ['follow_through_tracking', 'running_late', false]])('%s: Quick Move opens with %s picked; the schedule refreshes once it moved', async (type, reason, clears) => {
+it.each([['storm_watch_alert', 'weather_rain', true], ['follow_through_tracking', 'running_late', false]])('%s: Move opens with %s picked; the schedule refreshes once it moved', async (type, reason, clears) => {
   const onVisitMoved = vi.fn();
   show(card(type, WAITS), { onVisitMoved });
-  await tap('Quick Move');
+  await tap('Move');
   expect(screen.getByRole('dialog', { name: 'Move visit' })).toHaveTextContent(`v1 Avery Example ${reason}`);
   await tap('Close move');
   expect(onVisitMoved).not.toHaveBeenCalled();
   expect(sent('POST', '/read')).toHaveLength(0);
-  await tap('Quick Move');
+  await tap('Move');
   await tap('Moved');
   expect(onVisitMoved).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('dialog', { name: 'Move visit' })).toBeNull();
   expect(sent('POST', '/read')).toHaveLength(clears ? 1 : 0);
 });
 
-it('En route marks the visit through the schedule, as Schedule does', async () => {
+it('En route goes through the technician route, which moves their other visits in that driveway too', async () => {
   const onVisitMoved = vi.fn();
   show(card('follow_through_tracking', WAITS), { onVisitMoved });
   await tap('En route');
-  await waitFor(() => expect(sent('PUT', '/admin/schedule/v1/status')).toHaveLength(1));
-  expect(JSON.parse(sent('PUT', '/status')[0].body)).toEqual({ status: 'en_route' });
+  await waitFor(() => expect(sent('POST', '/tech/services/v1/en-route')).toHaveLength(1));
   await waitFor(() => expect(onVisitMoved).toHaveBeenCalledTimes(1));
 });
 
@@ -178,7 +177,7 @@ it('En route asks first while another stop is still on site, and Cancel sends no
   await tap('En route');
   expect(await screen.findByText(/Riley Example .* is still marked On site/)).toBeInTheDocument();
   await tap('Cancel');
-  expect(sent('PUT', '/status')).toHaveLength(0);
+  expect(sent('POST', '/en-route')).toHaveLength(0);
 });
 
 it('En route on a visit that changed says so and sends nothing', async () => {
@@ -186,16 +185,16 @@ it('En route on a visit that changed says so and sends nothing', async () => {
   show(card('follow_through_tracking', WAITS));
   await tap('En route');
   expect(await screen.findByRole('alert')).toHaveTextContent('This visit changed.');
-  expect(sent('PUT', '/status')).toHaveLength(0);
+  expect(sent('POST', '/en-route')).toHaveLength(0);
 });
 
-it('See photos shows them on the card', async () => {
+it('Photos shows them on the card', async () => {
   answers['/visit-prep-photos'] = () => ({ photos: [{ id: 'p1', url: 'https://example.test/one.jpg' }, { id: 'p2', url: 'https://example.test/two.jpg' }] });
   show(card('customer_visit_photos', { scheduled_date: TODAY }));
-  await tap('See photos');
+  await tap('Photos');
   expect(await screen.findAllByRole('img')).toHaveLength(2);
   expect(sent('GET', '/admin/schedule/v1/visit-prep-photos')).toHaveLength(1);
-  await tap('Hide photos');
+  await tap('Hide');
   expect(screen.queryAllByRole('img')).toHaveLength(0);
 });
 
@@ -240,7 +239,7 @@ it('no punch button once the clock already agrees; the time clock opens when it 
   cleanup();
   answers['/timetracking/status'] = () => ({ httpStatus: 500 });
   show(card('tech_clock_notice', { kind: 'not_clocked_in' }, null));
-  expect(await screen.findByRole('button', { name: 'Open time clock' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Clock' })).toBeInTheDocument();
 });
 
 it('the 7 PM alert lists each visit with its own Finish, and only counts what Unfinished visits already shows', async () => {
@@ -256,13 +255,28 @@ it('the 7 PM alert lists each visit with its own Finish, and only counts what Un
   expect(where()).toBe(url('&completeService=v2&completeSheet=1'));
 });
 
+it('the truck left an open stop: Close out opens that closeout with its minutes', async () => {
+  show({ ...card('truck_left_stop', { visit_id: 'v1', minutes: 34 }, [{ ...VISIT, status: 'on_site' }]), message: 'Finish Avery E.?' });
+  expect(await screen.findByTestId('truck-left-stop')).toHaveTextContent('Finish Avery E.?On site 34 min');
+  expect(await buttons('truck-left-stop')).toEqual(['Close out', "I'm coming back"]);
+  await tap('Close out');
+  expect(where()).toBe(url('&completeService=v1&completeSheet=1&onSiteMinutes=34'));
+});
+
+it("I'm coming back puts the question away and changes nothing on the visit", async () => {
+  show(card('truck_left_stop', { visit_id: 'v1', minutes: 34 }));
+  await tap("I'm coming back");
+  await waitFor(() => expect(screen.queryByTestId('truck-left-stop')).toBeNull());
+  expect(calls.filter((c) => c.method !== 'GET').map((c) => c.url)).toEqual([expect.stringContaining('/tech/notifications/n-truck_left_stop/dismiss')]);
+});
+
 it('a poll that finds the visit reassigned takes its buttons away', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   show(card('visit_assigned'));
-  expect(await screen.findByRole('button', { name: 'Open visit' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Open' })).toBeInTheDocument();
   answers['/tech/notifications'] = () => ({ notifications: [card('visit_assigned', {}, null)] });
   await act(async () => { vi.advanceTimersByTime(10_000); });
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Open visit' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Open' })).toBeNull());
   expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
   vi.useRealTimers();
 });

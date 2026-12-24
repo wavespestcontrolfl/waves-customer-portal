@@ -1302,7 +1302,7 @@ function callsStillMissed({ customerIds, since, until, callLogId = null }) {
     .orderBy('call_log.created_at');
 }
 
-// What Waves would say in the glasses about this call (spoken-alerts.js, dry run: only written down). After the bell,
+// What Waves says in the glasses about this call (spoken-alerts.js, its own push). After the bell,
 // never waited for, and a failure never reaches it.
 function noteCallForSpeech({ id: callLogId, customer_id: customerId }) {
   if (!customerId) return;
@@ -1340,6 +1340,7 @@ async function supersedeCalls(callLogIds, resolution) {
 //    minus a proactive draft), by the call's customer, or by the caller's phone
 //    only when the text or the call carries no customer id (people can share a
 //    phone: a text to another customer on this number is not contact);
+//  - a person emailed the call's customer (personEmailsAfter, admin-alert-contact-witnesses.js; owner 2026-12-24);
 //  - a visit was booked for the call's customer (the new-lead class's live
 //    top-level booking predicate, whereLiveBooking);
 //  - a quote was handed off to the call's customer (handedOffWithin +
@@ -1365,6 +1366,16 @@ const CONTACT_CLAUSES = [
             .orWhereRaw(`${callerKey} <> '' AND ${phoneIdentitySql('os.to_phone')} = ${callerKey}
               AND (os.customer_id IS NULL OR call_log.customer_id IS NULL)`));
       });
+    },
+  },
+  {
+    resolution: 'A person emailed the caller after the call',
+    clause: (q) => q.whereRaw('call_log.customer_id IS NOT NULL'),
+    narrow: async (rows) => {
+      const calls = rows.map((r) => ({ id: String(r.call_id), customerId: String(r.customer_id), anchor: new Date(r.started_at) }))
+        .filter((c) => !Number.isNaN(c.anchor.getTime()));
+      const emailed = await require('./admin-alert-contact-witnesses').personEmailsAfter(db, calls);
+      return rows.filter((r) => emailed.has(String(r.call_id)));
     },
   },
   {

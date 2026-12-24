@@ -23,7 +23,7 @@ describe('InvoiceAddressDialog', () => {
     // The stored unit folds into the street line (receipts print line 1 only).
     const street = await screen.findByDisplayValue('100 Wrong St Apt 2');
     fireEvent.change(street, { target: { value: '12 Corrected Way' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(adminFetch).toHaveBeenNthCalledWith(1, '/admin/invoices/inv-1/receipt-address');
     expect(adminFetch).toHaveBeenNthCalledWith(2, '/admin/invoices/inv-1/receipt-address', {
@@ -37,7 +37,7 @@ describe('InvoiceAddressDialog', () => {
     const onSaved = vi.fn();
     render(<InvoiceAddressDialog invoice={invoice} onClose={vi.fn()} onSaved={onSaved} />);
     await screen.findByDisplayValue('100 Wrong St Apt 2');
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('ZIP must be 5 digits (or ZIP+4).')).toBeInTheDocument();
     expect(onSaved).not.toHaveBeenCalled();
   });

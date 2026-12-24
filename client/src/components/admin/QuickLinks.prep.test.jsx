@@ -48,7 +48,7 @@ describe("Quick Links prep delivery", () => {
     expect(screen.getByText(/one-time seasonal tip/i)).toBeInTheDocument();
     expect(onPick).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Quick Links" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("searchbox")).toHaveValue("irrigation");
     await waitFor(() => expect(screen.getByRole("searchbox")).toHaveFocus());
   });
@@ -74,7 +74,7 @@ describe("Quick Links prep delivery", () => {
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(sends()).toHaveLength(1);
-    for (const name of ["Change customer", "Close", "Back to Quick Links"]) {
+    for (const name of ["Change customer", "Close", "Back"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
     expect(screen.getByRole("radio", { name: "Email only" })).toBeDisabled();

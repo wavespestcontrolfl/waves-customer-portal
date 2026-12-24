@@ -117,7 +117,7 @@ describe("KeyNumbers", () => {
   it("offers a retry when a number could not be read", () => {
     const onRetry = vi.fn();
     show({ values: { ...values, capAlloc: null }, errors: { capAlloc: new Error("x") }, onRetry });
-    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
     expect(onRetry).toHaveBeenCalled();
   });
 });

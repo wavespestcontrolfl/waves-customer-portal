@@ -236,7 +236,7 @@ it("keeps an international customer's history in the rewrite request", async () 
 
 it("the IMMEDIATE composer send carries replyToMessageId (the answered inbox row), not only the scheduled one (Codex #4623 r26 P1)", async () => {
   // Source contract: the recruiting rail decision on the server keys on this
-  // field, so the payload that Text back actually sends must include it.
+  // field, so the payload that Text actually sends must include it.
   const fs = await import("node:fs");
   const path = await import("node:path");
   // vitest runs from client/ locally and in CI; tolerate a repo-root cwd too
@@ -259,7 +259,7 @@ it("the IMMEDIATE composer send carries replyToMessageId (the answered inbox row
   const scheduled = src.slice(src.indexOf('adminFetch("/admin/communications/schedule-sms", {'));
   const scheduledPayload = scheduled.slice(0, scheduled.indexOf("});") + 3);
   expect(scheduledPayload).toMatch(/replyToMessageId: carriedReplyToMessageId,/);
-  // both Text back entry points feed that context, now tagged with the
+  // both Text entry points feed that context, now tagged with the
   // recipient (phone) and customer it was minted for.
   expect(src).toMatch(/onReply\(contactPhone, ourNumber, m\.customerId, \{ messageId: m\.id, messageType: m\.messageType(?:, createdAt: m\.createdAt \|\| null)? \}\)/);
   expect(src).toMatch(/onReply\(contactPhone, thread\.ourNumber, thread\.customerId, latestInboundContext\(thread\.messages\)\)/);
@@ -276,7 +276,7 @@ it("clears a stale reply context when the compose target diverges, and always on
   // the instant either no longer matches the values it was captured with —
   // an edited recipient, a different picked customer, or a new thread —
   // so a later send can't carry a messageId that answers something else.
-  const effectStart = src.indexOf("Invalidate a stale \"Text back\" context");
+  const effectStart = src.indexOf("Invalidate a stale \"Text\" context");
   expect(effectStart).toBeGreaterThan(-1);
   const effectBlock = src.slice(effectStart, src.indexOf("}, [toNumber, selectedCustomerId]);", effectStart) + "}, [toNumber, selectedCustomerId]);".length);
   expect(effectBlock).toMatch(/if \(!replyContext\) return;/);

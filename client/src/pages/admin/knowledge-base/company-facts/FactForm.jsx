@@ -8,8 +8,8 @@ const MAX_CHARS = 400;
 const FIELD_LABELS = { topic: "Topic", factText: "The fact", question: "Question it answers", ownerWords: "Owner's words" };
 
 const COPY = {
-  new: { save: "Save draft", note: "Write one to three plain sentences. Leave out numbers, prices, times and product names." },
-  draft: { save: "Save changes", note: "Saving runs the checks again." },
+  new: { save: "Save", note: "Write one to three plain sentences. Leave out numbers, prices, times and product names." },
+  draft: { save: "Save", note: "Saving runs the checks again." },
   approved: { save: "Save as a new draft", note: "The approved fact stays live until the owner approves this new draft." },
 };
 

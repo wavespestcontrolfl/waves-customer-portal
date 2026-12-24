@@ -4,8 +4,8 @@
 // of guessing by the calendar.
 
 const {
-  getSeason, dormancyPressure, seasonAwareAdjustment, visitSeasonAdjust, dormancyLikely,
-  crossSeasonNote, crossSeasonNoteFromSeasons,
+  getSeason, dormancyPressure, seasonAwareAdjustment, dormancyLikely,
+  crossSeasonNoteFromSeasons,
 } = require('../services/service-report/lawn-seasonality');
 const { applySeasonalAdjustment } = require('../services/lawn-assessment');
 
@@ -62,73 +62,26 @@ describe('lawn-seasonality', () => {
     });
   });
 
-  describe('crossSeasonNote', () => {
-    test('summer → winter flags a seasonal note', () => {
-      expect(crossSeasonNote('2026-07-01', '2026-01-10')).toMatch(/seasonal/i);
-    });
+  describe('crossSeasonNoteFromSeasons', () => {
     test('promises no regrowth or recovery (P16: no row supports a cross-season result)', () => {
-      expect(crossSeasonNote('2026-07-01', '2026-01-10')).not.toMatch(/greens back up|recover|as it warms/i);
       expect(crossSeasonNoteFromSeasons('peak', 'dormant')).not.toMatch(/greens back up|recover|as it warms/i);
     });
     test('the "returns as nights warm" clause is the seasonal_dip row\'s claim: it follows `approved` at call time (P16)', () => {
       const { ISSUE_ROWS } = require('../config/lawn-expectations');
       const row = ISSUE_ROWS.seasonal_dip;
       const was = row.approved;
-      expect(crossSeasonNote('2026-07-01', '2026-01-10')).toMatch(/, and color often returns as nights warm\.$/);
       expect(crossSeasonNoteFromSeasons('peak', 'dormant')).toMatch(/ and often returns as nights warm\.$/);
       row.approved = false;
       try {
-        expect(crossSeasonNote('2026-07-01', '2026-01-10'))
-          .toBe('Most of the color difference here is seasonal — St. Augustine slows and colors off in the cooler months.');
         expect(crossSeasonNoteFromSeasons('peak', 'dormant'))
           .toBe('Most of the change across these visits is seasonal — color naturally dips in the cooler months.');
       } finally {
         row.approved = was;
       }
     });
-    test('same season → no note', () => {
-      expect(crossSeasonNote('2026-06-01', '2026-07-01')).toBeNull();
-    });
     test('from season strings', () => {
       expect(crossSeasonNoteFromSeasons('peak', 'dormant')).toMatch(/seasonal/i);
       expect(crossSeasonNoteFromSeasons('peak', 'peak')).toBeNull();
-    });
-  });
-
-  describe('visitSeasonAdjust — GATE_LAWN_NO_SEASON_BOOST', () => {
-    const SCORES = { turf_density: 70, color_health: 64, weed_suppression: 80 };
-    const base = { calendarAdjust: applySeasonalAdjustment };
-
-    test('off: the weather read, else the calendar, exactly as before', () => {
-      expect(visitSeasonAdjust({ ...base, month: 11 })(SCORES)).toEqual(applySeasonalAdjustment(SCORES, 11));
-      expect(visitSeasonAdjust({ ...base, month: 1, noBoost: false })(SCORES)).toEqual(applySeasonalAdjustment(SCORES, 1));
-      expect(visitSeasonAdjust({ ...base, month: 1, recentMinTempF: 45 })(SCORES)).toEqual(seasonAwareAdjustment(SCORES, { month: 1, recentMinTempF: 45 }));
-      expect(visitSeasonAdjust({ ...base, month: 1 })(SCORES).turf_density).toBeGreaterThan(70);
-    });
-
-    test('on: identity in a cool month, with or without a weather read', () => {
-      for (const month of [11, 1]) {
-        expect(visitSeasonAdjust({ ...base, month, noBoost: true })(SCORES)).toEqual(SCORES);
-        expect(visitSeasonAdjust({ ...base, month, recentMinTempF: 45, noBoost: true })(SCORES)).toEqual(SCORES);
-      }
-      const input = { ...SCORES };
-      expect(visitSeasonAdjust({ ...base, month: 1, noBoost: true })(input)).not.toBe(input);
-      expect(visitSeasonAdjust({ ...base, month: 1, noBoost: true })(null)).toBeNull();
-    });
-
-    test('the gate reader is strict and read at call time', () => {
-      const { lawnNoSeasonBoostLive } = require('../config/feature-gates');
-      const prior = process.env.GATE_LAWN_NO_SEASON_BOOST;
-      try {
-        delete process.env.GATE_LAWN_NO_SEASON_BOOST;
-        expect(lawnNoSeasonBoostLive()).toBe(false);
-        process.env.GATE_LAWN_NO_SEASON_BOOST = '1';
-        expect(lawnNoSeasonBoostLive()).toBe(false);
-        process.env.GATE_LAWN_NO_SEASON_BOOST = 'true';
-        expect(lawnNoSeasonBoostLive()).toBe(true);
-      } finally {
-        if (prior === undefined) delete process.env.GATE_LAWN_NO_SEASON_BOOST; else process.env.GATE_LAWN_NO_SEASON_BOOST = prior;
-      }
     });
   });
 });

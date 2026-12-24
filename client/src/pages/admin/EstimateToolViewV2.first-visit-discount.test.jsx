@@ -124,7 +124,7 @@ describe("EstimateToolViewV2 First-Visit-Only Discount", () => {
       internalReason: "Matched intro promo",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Save draft$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
     await waitFor(() => {
       const saveCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/api/admin/estimates") && init?.method === "POST");
       expect(saveCall).toBeTruthy();
@@ -191,7 +191,7 @@ describe("EstimateToolViewV2 First-Visit-Only Discount", () => {
       expect(screen.queryByTestId("summary-first-visit-discount")).toBeNull();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Save draft$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
     await waitFor(() => {
       const putCalls = fetchMock.mock.calls.filter(([url, init]) => String(url).includes("/api/admin/estimates/est-fvd-edit") && init?.method === "PUT");
       expect(putCalls.length).toBeGreaterThanOrEqual(2);

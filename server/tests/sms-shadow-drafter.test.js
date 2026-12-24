@@ -611,7 +611,7 @@ describe('v10 — full-account grounding', () => {
     expect(none).not.toContain('LATEST CALL TRANSCRIPT');
   });
 
-  test('card on file renders brand + last4 only; LAWN HEALTH renders latest vs baseline', () => {
+  test('card on file renders brand + last4 only; LAWN HEALTH gives check dates and never a score', () => {
     const block = buildFactsBlock({
       summary: 'X',
       billing: {
@@ -619,19 +619,12 @@ describe('v10 — full-account grounding', () => {
         cardOnFile: { type: 'card', brand: 'Visa', last4: '4242', expMonth: 12, expYear: 2027, isAutopayCard: true },
       },
       lawnHealth: {
-        baseline: { date: '2026-03-01', overall: 58, turfDensity: 55, weedSuppression: 60, colorHealth: 60, stressDamage: 55 },
-        latest: { date: '2026-07-15', overall: 72, turfDensity: 70, weedSuppression: 80, colorHealth: 75, stressDamage: 62 },
-        assessments: 4,
+        latest: { date: '2026-07-15' },
       },
     });
     expect(block).toContain('Payment method on file: Visa ending 4242, exp 12/2027 (autopay card)');
-    expect(block).toContain('LAWN HEALTH: overall 72');
-    expect(block).toContain('baseline 58');
-    expect(block).toContain('weeds 80');
-    // only the four tech-confirmed categories — never raw fungus/thatch sub-reads
-    expect(block).toContain('stress 62');
-    expect(block).not.toContain('fungus');
-    expect(block).not.toContain('thatch');
+    expect(block).toMatch(/LAWN HEALTH: last checked .*Never give or estimate a lawn score/);
+    expect(block).not.toMatch(/LAWN HEALTH:.*(overall|baseline|turf \d|weeds \d)/);
 
     const bank = buildFactsBlock({
       summary: 'X',

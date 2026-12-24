@@ -61,7 +61,8 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { strongLinkMayBook, visitOfCall, newNumberBooking, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
+const { strongLinkMayBook, visitOfCall, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
+const { callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking, isSecondPhoneLinked } = require('./call-second-phone');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -221,7 +222,8 @@ function recoveryMarkerPayload(db, passStamp) {
     : db.raw('(coalesce(payload, \'{}\'::jsonb) - \'extraction_model\' - \'extraction_prompt_version\') || ?::jsonb',
       [JSON.stringify({ recovery_superseded_at: new Date().toISOString() })]);
 }
-const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload, CONTACT_DICTATION_TRANSCRIPTION_PROMPT } = require('./contact-dictation');
+const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload } = require('./contact-dictation');
+const { runContactPass } = require('./call-contact-pass');
 const { applyQuarantineArbiterVerdict, scrubSecondaryEmailFromCaller, buildDeferredStreetClarify, resolveDictationSecondaryGuard: runDictationSecondaryGuard, resolveStreetClarifyOwed: runStreetClarifyOwed } = require('./call-contact-clarify-guards');
 const { arbitrateQuarantinedEmail } = require('./contact-quarantine-arbiter');
 const { screenCallEmail, deadDomainQuestion } = require('./call-email-checks');
@@ -624,7 +626,7 @@ async function recheckCallBookingConflicts({
 }
 const OPENAI_TRANSCRIPTIONS_API = 'https://api.openai.com/v1/audio/transcriptions';
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
-const OPENAI_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-4o-transcribe-diarize';
+const OPENAI_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe';
 const OPENAI_TRANSCRIPT_LABEL_MODEL = process.env.OPENAI_TRANSCRIPT_LABEL_MODEL || process.env.OPENAI_MODEL || 'gpt-5-mini';
 const OPENAI_COMPLETENESS_FALLBACK_SECONDS = Number(process.env.OPENAI_COMPLETENESS_FALLBACK_SECONDS) || 600;
 const OPENAI_COMPLETENESS_FALLBACK_CHARS = Number(process.env.OPENAI_COMPLETENESS_FALLBACK_CHARS) || 7000;
@@ -6184,7 +6186,7 @@ async function closeDayBeforeAfterBookingText({ scheduledServiceId, scheduledDat
   }
 }
 
-async function registerScheduleSideEffects({ scheduledServiceId, customerId, scheduledDate, windowStart, serviceType, closeReminderWindows = false, callbackNumberHoldActive = false, disclaimedPhone = null, callLogId = null }) {
+async function registerScheduleSideEffects({ scheduledServiceId, customerId, scheduledDate, windowStart, serviceType, sendConfirmation, closeReminderWindows = false, callbackNumberHoldActive = false, disclaimedPhone = null, callLogId = null }) {
   // Codex round-2 finding #4 (PR #4807), tightened round 3: the AUTHORITATIVE
   // stamp for the two main call-booking paths (fresh insert, idempotency-
   // conflict reuse) now lands INSIDE the booking transaction itself
@@ -6263,7 +6265,8 @@ async function registerScheduleSideEffects({ scheduledServiceId, customerId, sch
         // reminder at a fabricated start — the cron must never text a time
         // nobody chose (Codex #3361 r24 P1; same rule the confirm hook's
         // registration leg applies).
-        { sendConfirmation: false, closeReminderWindows }
+        // sendConfirmation: only a second-phone booking (call-second-phone.js), which sends no text of its own below.
+        { sendConfirmation: !!sendConfirmation, closeReminderWindows }
       );
     } catch (err) {
       logger.error(`[call-proc] Appointment reminder registration failed: ${err.message}`);
@@ -10170,8 +10173,8 @@ function labeledTranscriptPreservesWords(original, labeled) {
 
 // ── Primary transcription via OpenAI (multipart upload) ──
 // opts.model/opts.prompt override the defaults for secondary passes (the
-// contact-dictation pass runs gpt-4o-transcribe with a dictation-focused
-// prompt). NOTE: gpt-4o-transcribe-diarize does NOT support the prompt
+// contact pass's OpenAI leg sends a dictation-focused prompt, see
+// call-contact-pass.js). NOTE: gpt-4o-transcribe-diarize does NOT support the prompt
 // parameter (or logprobs/timestamp_granularities) — prompting only ever
 // applies on non-diarize models, which is why the branch below exists.
 async function transcribeWithOpenAI(audioBuffer, opts = {}) {
@@ -10360,10 +10363,28 @@ function propagationExpectedSeconds(call) {
   return withinPropagationWindow ? (recordingDurationSeconds(call || {}) || null) : null;
 }
 
+// The second listen (Google, then OpenAI), card numbers scrubbed: see call-contact-pass.js.
+// `firstListen` is the transcript of the SAME audio, or null when there is none to compare with.
+function contactPass(audioBuffer, { call, firstListen, reportDown }) {
+  return runContactPass(audioBuffer, {
+    transcribeOpenAI: transcribeWithOpenAI,
+    reportDown,
+    problemWith: (text) => {
+      if (isImplausibleTranscript(text, recordingDurationSeconds(call || {}))) return 'more words than the recording can hold';
+      if (spokenCharCount(text) < spokenCharCount(firstListen) * CONTACT_PASS_MIN_SHARE) return 'stopped early';
+      return null;
+    },
+  });
+}
+// A second listen with under half the first one's words stopped early. The 95 passes of Nov-Dec 2026
+// ran from 0.76 to about 1; a long test clip came back "completed" with its first few lines only.
+const CONTACT_PASS_MIN_SHARE = 0.5;
+
 // One extra dictation-focused transcription pass over the call audio, scrubbed like the primary.
 // Returns { text, model, chars } or, when this pass is the first leg to hear a card number,
 // { pan: true, panCount } with no text: the caller quarantines the recording and decodes nothing.
-async function lateContactPass(call) {
+// { failure } alone means no engine gave usable words.
+async function lateContactPass(call, firstListen) {
   let buffer;
   try {
     buffer = await downloadRecording(call.recording_url, { expectedSeconds: propagationExpectedSeconds(call) });
@@ -10373,15 +10394,10 @@ async function lateContactPass(call) {
     logger.warn(`[call-proc] late contact pass: recording not ready, pass skipped: ${err.message}`);
     return null;
   }
-  const second = await transcribeWithOpenAI(buffer, {
-    model: process.env.OPENAI_CONTACT_PASS_MODEL || 'gpt-4o-transcribe',
-    prompt: CONTACT_DICTATION_TRANSCRIPTION_PROMPT,
-  });
-  if (!second?.text) return null;
-  const scrubbed = scrubPansDetailed(second.text);
-  const panCount = Math.max(Number(second.panCount || 0), scrubbed.count);
-  if (panCount > 0) return { pan: true, panCount };
-  return { text: scrubbed.text, model: second.model || null, chars: scrubbed.text.length };
+  const second = await contactPass(buffer, { call, firstListen });
+  if (second.panCount > 0) return { pan: true, panCount: second.panCount };
+  if (!second.text) return { failure: second.failure };
+  return { text: second.text, model: second.model, chars: second.text.length, failure: second.failure };
 }
 
 // The same card-number handling the normal wrapper and the choke-point scrub use: quarantine the
@@ -10424,7 +10440,7 @@ async function lateContactPassTrigger({ call, contactPhone, transcription, extra
 // wrapper could not see before the extraction existed (the near miss): one late second pass on a
 // fresh, verified download. A pass that hears a card number is quarantined and nothing is decoded.
 // Fail-open: any failure leaves the decoder off. `late` carries what the caller must persist;
-// `panCount` means the recording is gone.
+// `panCount` means the recording is gone; `failure` (only when set) says why no engine could listen.
 async function contactDecoderGate(args) {
   const { call, transcription, contactPassTranscript, callSid } = args;
   const off = { run: false, lateContactPass: null, late: null, panCount: 0 };
@@ -10435,9 +10451,10 @@ async function contactDecoderGate(args) {
     const trigger = await lateContactPassTrigger(args);
     if (!trigger) return off;
     logCollapseTrigger(trigger, callSid, 'decoder');
-    const late = await lateContactPass(call);
+    const late = await lateContactPass(call, args.recordedText || transcription);
     if (late?.pan) return { ...off, panCount: await quarantineLatePanPass(call, late.panCount) };
-    return late ? { ...off, run: true, lateContactPass: late.text, late } : off;
+    if (late?.text) return { ...off, run: true, lateContactPass: late.text, late };
+    return late?.failure ? { ...off, failure: late.failure } : off;
   } catch (err) {
     logger.warn(`[call-proc] spelling collapse decoder gate skipped for ${maskSid(callSid)}: ${err.message}`);
     return off;
@@ -10463,7 +10480,12 @@ function lateContactPassMeta({ provenanceMetadata, gate }) {
   if (gate.panCount > 0) {
     return { pan_detected: true, pan_count: Math.max(Number(provenanceMetadata?.pan_count || 0), gate.panCount) };
   }
-  return { contact_pass_model: gate.late.model, contact_pass_chars: gate.late.chars };
+  if (!gate.late) return { contact_pass_failure: gate.failure };
+  return {
+    contact_pass_model: gate.late.model,
+    contact_pass_chars: gate.late.chars,
+    ...(gate.late.failure ? { contact_pass_failure: gate.late.failure } : {}),
+  };
 }
 
 // Written through the same token-fenced, quarantine-preserving metadata write as the main
@@ -10472,7 +10494,7 @@ function lateContactPassMeta({ provenanceMetadata, gate }) {
 // composite relay call has no structured form, so only the metadata is written there. Returns
 // false when the fence says a peer owns the call.
 async function persistLateContactPass({ call, procToken, provenanceMetadata, gate, relay }) {
-  if (!gate?.late && !(gate?.panCount > 0)) return true;
+  if (!gate?.late && !gate?.failure && !(gate?.panCount > 0)) return true;
   const meta = lateContactPassMeta({ provenanceMetadata, gate });
   if (provenanceMetadata) Object.assign(provenanceMetadata, meta);
   // Only the new fields are merged into the CURRENT jsonb: a relay close or summary write between
@@ -10497,45 +10519,50 @@ async function settleLateContactPass({ callSid, ...rest }) {
   return { success: false, skipped: true, reason: 'terminal_write_ownership_lost' };
 }
 
+// Does this first listen buy a second one?
+function wantsContactPass(result, opts) {
+  if (!result?.transcription || process.env.CONTACT_DICTATION_ENABLED === 'false') return false;
+  // forceContactPass (bounce re-verify): the primary transcript may have
+  // normalized a misheard address into a shape that no longer trips the
+  // dictation signals — the caller knows an email was dictated.
+  return opts.forceContactPass === true
+    || contactPassTriggerLogged(result.transcription, opts.call, 'second_pass', { call: opts.call });
+}
+
+// Runs the second listen for the wrapper below and records it on `result`.
+async function addContactPass(result, audioBuffer, { call, quarantine }) {
+  // Recorded BEFORE the paid call: a pass that returns nothing or throws still counts as tried, so
+  // the late decoder gate never repeats it for the same signal.
+  result.contactPassAttempted = true;
+  const second = await contactPass(audioBuffer, {
+    call,
+    firstListen: result.transcription,
+    reportDown: quarantine === true, // the same opt-in that tells a live pipeline from a read-only replay
+  });
+  // Same audio as the primary — max(), not sum, so one blurted card heard by both passes still counts
+  // once for the quarantine trigger. Set with or without text: a card can be heard in words that were
+  // thrown away.
+  const metadata = result.metadata || {};
+  metadata.pan_count = Math.max(metadata.pan_count || 0, second.panCount);
+  if (second.failure) metadata.contact_pass_failure = second.failure;
+  result.metadata = metadata;
+  if (!second.text) return;
+  result.contactPassTranscript = second.text;
+  metadata.contact_pass_model = second.model;
+  metadata.contact_pass_chars = second.text.length;
+  logger.info(`[call-proc] contact-dictation pass complete: ${second.text.length} chars (${second.model})`);
+}
+
 // Wrapper: primary transcription + (when the call dictated contact info) a
-// SECOND full-call pass on a promptable model. The diarized primary cannot be
-// prompted, so token-level dictation fidelity ("W, C as in Charlie, W, six
-// three") comes from this pass; the contact-dictation decoder consumes both
-// transcripts as evidence. Best-effort — a contact-pass failure never affects
-// the primary result.
+// SECOND full-call pass by another engine (call-contact-pass.js). Token-level
+// dictation fidelity ("W, C as in Charlie, W, six three") comes from this pass;
+// the contact-dictation decoder consumes both transcripts as evidence.
+// Best-effort — a contact-pass failure never affects the primary result.
 async function transcribeRecording(mp3Url, opts = {}) {
   const bufferRef = {};
   const result = await transcribeRecordingPrimary(mp3Url, opts, bufferRef);
   try {
-    if (
-      result?.transcription
-      && bufferRef.buffer
-      && process.env.CONTACT_DICTATION_ENABLED !== 'false'
-      // forceContactPass (bounce re-verify): the primary transcript may have
-      // normalized a misheard address into a shape that no longer trips the
-      // dictation signals — the caller knows an email was dictated.
-      && (opts.forceContactPass === true || contactPassTriggerLogged(result.transcription, opts.call, 'second_pass', { call: opts.call }))
-    ) {
-      // Recorded BEFORE the paid call: a pass that returns nothing or throws still counts as tried, so
-      // the late decoder gate never repeats it for the same signal.
-      result.contactPassAttempted = true;
-      const contactModel = process.env.OPENAI_CONTACT_PASS_MODEL || 'gpt-4o-transcribe';
-      const second = await transcribeWithOpenAI(bufferRef.buffer, {
-        model: contactModel,
-        prompt: CONTACT_DICTATION_TRANSCRIPTION_PROMPT,
-      });
-      if (second?.text) {
-        result.contactPassTranscript = second.text;
-        if (result.metadata) {
-          result.metadata.contact_pass_model = second.model;
-          result.metadata.contact_pass_chars = second.text.length;
-          // Same audio as the primary — max(), not sum, so one blurted card
-          // heard by both passes still counts once for the quarantine trigger.
-          result.metadata.pan_count = Math.max(result.metadata.pan_count || 0, second.panCount || 0);
-        }
-        logger.info(`[call-proc] contact-dictation pass complete: ${second.text.length} chars (${contactModel})`);
-      }
-    }
+    if (bufferRef.buffer && wantsContactPass(result, opts)) await addContactPass(result, bufferRef.buffer, opts);
   } catch (err) {
     logger.warn(`[call-proc] contact-dictation pass skipped: ${err.message}`);
   }
@@ -12463,12 +12490,14 @@ async function resolveStep3LinksForCall(opts) {
   }
   const promotedBuyer = await createOrLinkPromotedBuyerCustomer(opts.buyerArgs);
   if (promotedBuyer.claimLost) return { promotedBuyer, crmAddrLink: { linked: false, claimLost: false } };
-  const crmAddrLink = await runCallCrmAddressLink({
+  const linkArgs = {
     ...opts.crmArgs,
     customerId: promotedBuyer.promoted ? promotedBuyer.customerId : opts.crmArgs.customerId,
     buyerPromotedAsCustomer: promotedBuyer.promoted,
-  });
-  return { promotedBuyer, crmAddrLink };
+  };
+  const secondPhoneLink = await linkCallBySecondPhone(db, linkArgs);
+  if (secondPhoneLink.linked || secondPhoneLink.claimLost) return { promotedBuyer, crmAddrLink: secondPhoneLink };
+  return { promotedBuyer, crmAddrLink: await runCallCrmAddressLink(linkArgs) };
 }
 
 function isStep6NonMarinEarlySkip({ skipCustomerForAiOrTollFree, pendingCrmLink }) {
@@ -13704,7 +13733,7 @@ const CallRecordingProcessor = {
         ? (customerLinkOverride.customer_id
           ? await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()
           : null)
-        : await findCustomerForCallContact(contactPhone, {});
+        : await callerLookup(findCustomerForCallContact, db, call)(contactPhone, {});
       knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer, contactPhone);
       knownCallerLastNameOnFile = !!knownCustomer
         && !require('./call-commitments').isMissingName(knownCustomer.last_name);
@@ -13742,9 +13771,7 @@ const CallRecordingProcessor = {
           knownCaller: bound,
           callCustomerId: call.customer_id,
           hasLinkOverride: !!customerLinkOverride,
-          resolveCustomer: (multiMatchOut) => findCustomerForCallContact(
-            resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut },
-          ),
+          resolveCustomer: (multiMatchOut) => callerLookup(findCustomerForCallContact, db, call)(resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut }),
         });
         if (!bound) return null;
       }
@@ -14527,7 +14554,7 @@ const CallRecordingProcessor = {
       // verdicts + terminal dispositions — it's the population the live
       // accrual exists to measure. Customer resolution hasn't run on this
       // path; enrichment keys on the webhook's pre-linked customer if any.
-      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
+      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, pendingCrmAddressLink: isSecondPhoneLinked(call), transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
 
       // An applicant's voicemail (name + callback
       // number, no service ask) ends on this path too; the step skips spam and
@@ -14824,7 +14851,7 @@ const CallRecordingProcessor = {
     // processing-failure path instead of marking the call processed with the late transcript
     // neither saved nor decoded.
     const decoderGate = transcription
-      ? await contactDecoderGate({ call, contactPhone, transcription, contactPassTranscript, contactPassAttempted, extracted, callSid })
+      ? await contactDecoderGate({ call, contactPhone, transcription, contactPassTranscript, contactPassAttempted, extracted, callSid, recordedText: recordedSegmentText })
       : null;
     if (decoderGate?.lateContactPass) contactPassTranscript = decoderGate.lateContactPass;
     const lost = decoderGate
@@ -17561,7 +17588,7 @@ const CallRecordingProcessor = {
     // side effects (a fresh booking, a follow-up, a default technician,
     // a card-request text, reminder repairs) are held while the dispute
     // stands.
-    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, callerPhoneUnverified, callSecondaryContacts, bookingAllowed: await strongLinkMayBook(db, { customerId, link: crmAddrLink, crmArgs }) });
+    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, secondPhone: await secondPhoneState(db, { call, customerId, linkedThisPass: crmAddrLink.secondPhone, v2: v2ApprovedExtraction }), callerPhoneUnverified, callSecondaryContacts, bookingAllowed: await strongLinkMayBook(db, { customerId, link: crmAddrLink, crmArgs }) });
     ({ callerPhoneUnverified, callSecondaryContacts } = pendingCrmLink);
     if (customerId && crmArgs.callerAni && !createdCustomerFromCall && !isOutboundCall(call)) {
       try {
@@ -18450,6 +18477,7 @@ const CallRecordingProcessor = {
     });
     if (!checkpointRows) return abandonToPeer('the customer checkpoint write');
 
+    const smsBlockedBeforeHold = v2SmsBlocked;
     ({ v2SmsBlocked, v2EmailBlocked } = pendingCrmLink.applyCommsHold(v2SmsBlocked, v2EmailBlocked));
     // GATE_NEW_CALLER_BOOKING (booking/new-caller-link-from-call.js): a visit
     // the office booked by address for this call, before the customer existed,
@@ -20459,7 +20487,7 @@ const CallRecordingProcessor = {
             const unitOwed = !!unitCard && !unitCard.answered;
             const streetCheck = await resolveStreetClarifyOwed({ clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid, callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction, voicemailLeadPath, v2DoNotContact });
             const streetOwed = streetCheck.owed;
-            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId, extracted });
+            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId: pendingCrmLink.verifiedCustomerId, extracted });
             const clarifyMissing = unitOwed ? ['unit_number'] : (streetOwed ? ['street_address'] : []);
             if (clarifyUnitOwed && !unitOwed) {
               logger.info(`[call-proc] clarify unit ask skipped for ${maskSid(callSid)}: ${unitCard ? 'customer already replied on the card' : 'no active card'}`);
@@ -20480,7 +20508,7 @@ const CallRecordingProcessor = {
                 missing: clarifyMissing,
                 phone: clarifyAni,
                 firstName: extracted.first_name || null,
-                customerId: customerId || null,
+                customerId: pendingCrmLink.verifiedCustomerId,
                 leadId,
                 callLogId: call.id,
                 source: unitOwed ? 'call_missing_unit_number' : 'call_missing_service_address',
@@ -21953,7 +21981,7 @@ const CallRecordingProcessor = {
                 customerId,
                 resolveLinkage: () => resolveCallBookingPropertyLinkage(customerId, callBookingLinkageInput, db, onFileAuthority),
               });
-              const newNumber = newNumberBooking({ pending: pendingCrmLink.pending, customerId, link: crmAddrLink, crmArgs });
+              const newNumber = callerBooking({ secondPhone: pendingCrmLink.secondPhone, pending: pendingCrmLink.pending, customerId, link: crmAddrLink, crmArgs, followUpPlan: callFollowUpPlan });
               const svc = await db.transaction(async (trx) => {
                 const commitBillingHoldInTrx = (row) => persistUnresolvedBillingHoldInTrx({
                   trx, scheduledServiceId: row?.id, isMarinTranscriptOnlyCall,
@@ -24116,6 +24144,7 @@ const CallRecordingProcessor = {
                   scheduledDate,
                   windowStart: windowStart || '09:00',
                   serviceType: svc.service_type,
+                  sendConfirmation: pendingCrmLink.secondPhone.confirms({ smsBlocked: smsBlockedBeforeHold, impliedYes: v2SmsClearedByImpliedConsent, doNotContact: v2DoNotContact, numberHold: callbackNumberNeededHoldActive, aiAnswered: isMarinTranscriptOnlyCall }),
                   callbackNumberHoldActive: callbackNumberNeededHoldActive,
                   disclaimedPhone: contactPhone,
                   callLogId: call.id,
@@ -24555,14 +24584,14 @@ const CallRecordingProcessor = {
                     // real schedule overlaps continue ringing the owner bell.
                     const bookingAlertVariant = [
                       { title: 'Call booking outside normal hours', extraMeta: { feed: 'activity', quiet: true } },
-                      { title: 'Call booking overlaps the schedule', extraMeta: {} },
+                      { title: 'Call booking overlaps the schedule', extraMeta: {}, bell: true },
                     ][Number(bookingTimeConflicts.length > 0)];
                     await require('./notification-service').notifyAdmin(
                       'schedule',
                       bookingAlertVariant.title,
                       `Phone-booked ${svc.service_type || 'visit'} on ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`,
                       {
-                        link: '/admin/dispatch',
+                        link: '/admin/dispatch', bell: bookingAlertVariant.bell,
                         metadata: {
                           scheduledServiceId: svc.id,
                           followUpScheduledServiceId: followUpCreated?.id || null,
@@ -25461,7 +25490,7 @@ const CallRecordingProcessor = {
       appointmentResult,
       extracted,
       procToken,
-      customerId,
+      customerId: pendingCrmLink.verifiedCustomerId,
       isOutbound: isOutboundCall(call),
       conn: db,
       call,

@@ -23,10 +23,8 @@ const ONSITE_HANDOFF_CONFLICT_CODES = new Set([
 
 const hasOnSiteVisitId = (req) => req?.body?.onSiteVisitId !== undefined && req.body.onSiteVisitId !== null && req.body.onSiteVisitId !== '';
 const sendError = (res, status, error, code) => res.status(status).json({ error, ...(code ? { code } : {}) });
-const hasAttachments = (body) => (Array.isArray(body.mediaUrls) && body.mediaUrls.length > 0)
-  || (Array.isArray(body.mediaAttachments) && body.mediaAttachments.length > 0);
 
-function validateOnSiteSmsEnvelope(req, allowReplyAnchor = false) {
+async function validateOnSiteSmsEnvelope(req, allowReplyAnchor = false) {
   const b = req.body || {};
   if (req.techRole !== 'admin') return { status: 403, error: 'Admin access required' };
   if (b.customerId) return { status: 400, error: 'Cannot specify customerId for a standalone on-site contact text' };
@@ -35,11 +33,13 @@ function validateOnSiteSmsEnvelope(req, allowReplyAnchor = false) {
     return { status: 409, code: 'ONSITE_STANDALONE_CONFLICT', error: 'Cannot combine customer or recruiting reply context with a visit on-site contact text.' };
   }
   const cleanBody = typeof b.body === 'string' ? b.body.trim() : '';
-  if (!cleanBody) return { status: 400, error: 'Message body is required' };
   if (cleanBody.length > 1600) return { status: 400, error: 'Message body must be 1600 characters or fewer' };
   if (b.fromNumber && !TWILIO_NUMBERS.findByNumber(b.fromNumber)) return { status: 400, error: 'fromNumber must be a Waves Twilio number' };
-  if (hasAttachments(b)) return { status: 400, error: 'Attachments are not supported for standalone on-site contact texts' };
-  return { cleanBody, fromNumber: b.fromNumber || undefined };
+  const photos = await require('./sms-media').resolveStaffTextMedia(b);
+  if (photos.error) return photos;
+  // A photo can go with no words (owner 2026-12-23).
+  if (!cleanBody && !photos.media.length) return { status: 400, error: 'Message or photo is required' };
+  return { cleanBody, fromNumber: b.fromNumber || undefined, mediaMetadata: photos.metadata };
 }
 
 async function resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocked = false, conn = db, lockRow = false }) {
@@ -99,7 +99,7 @@ function respondOnSiteSmsOutcome(res, result) {
 
 async function handleOnSiteSmsSend(req, res, next, anchorVisitId = null) {
   try {
-    const env = validateOnSiteSmsEnvelope(req, Boolean(anchorVisitId));
+    const env = await validateOnSiteSmsEnvelope(req, Boolean(anchorVisitId));
     if (env.error) return sendError(res, env.status, env.error, env.code);
     const onSiteVisitId = anchorVisitId || req.body.onSiteVisitId;
     const { to } = req.body;
@@ -121,7 +121,7 @@ async function handleOnSiteSmsSend(req, res, next, anchorVisitId = null) {
       withSmsHandoff: buildOnSiteSmsHandoff({ req, onSiteVisitId, targetPhone: target.phone }),
       metadata: {
         original_message_type: 'manual', scheduled_service_id: target.visit.id, onsite_contact: true,
-        adminUserId: req.technicianId, humanAuthored: true, fromNumber: env.fromNumber,
+        adminUserId: req.technicianId, humanAuthored: true, fromNumber: env.fromNumber, ...env.mediaMetadata,
       },
     });
     const realProviderSend = result?.sent === true && Boolean(result?.providerMessageId) && result?.suppressed !== true;

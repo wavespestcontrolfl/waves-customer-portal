@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// The 7 PM open-visits reminder (tech-open-visit-nudge.js → tech_open_visit_nudge)
+// The evening open-visits reminder (tech-open-visit-nudge.js → tech_open_visit_nudge)
 // renders as a kept card: headline + the server's stop lines, an X to dismiss —
 // never the 5-minute timer (it is the durable copy when the push misses).
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
@@ -75,7 +75,7 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(card).toHaveTextContent('you have been clocked in for 10 hours');
   });
 
-  it('hides Report missed time on legacy undated tech_auto_clock_out cards so wrong date is never submitted', async () => {
+  it('hides Report on legacy undated tech_auto_clock_out cards so wrong date is never submitted', async () => {
     stubFeed([{
       id: 'n-legacy-out',
       type: 'tech_auto_clock_out',
@@ -86,7 +86,7 @@ describe('TechNoticeFeed — open visits card', () => {
     render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('tech-open-visits')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Report missed time' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report' })).not.toBeInTheDocument();
   });
 
   it('lets a technician report missed time directly from a tech_auto_clock_out card', async () => {
@@ -100,14 +100,48 @@ describe('TechNoticeFeed — open visits card', () => {
     render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Report missed time' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Report' }));
     fireEvent.change(screen.getByPlaceholderText(/Extra minutes/i), { target: { value: '15' } });
     fireEvent.change(screen.getByPlaceholderText(/What did you work on/i), { target: { value: 'Fueled truck on the way home' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send to office' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await act(async () => { await Promise.resolve(); });
 
     expect(await screen.findByTestId('missed-time-sent')).toHaveTextContent('Missed time sent to the office');
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/api/tech/timetracking/report-missed-time'))).toBe(true);
+  });
+
+  it('keeps a missed-time report being written, and then its sent note, when the notices fold', async () => {
+    const calls = stubFeed([{
+      id: 'n-auto-out', type: 'tech_auto_clock_out', created_at: '2026-12-16T22:20:00Z',
+      message: 'Your shift ended automatically at 5:05 PM after your last stop.',
+      payload: { headline: 'Clocked out after your last stop', work_date: '2026-12-16' },
+    }]);
+    const { rerender } = render(<TechNoticeFeed collapsed={false} />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Report' }));
+    fireEvent.change(screen.getByPlaceholderText(/What did you work on/i), { target: { value: 'Fueled truck' } });
+    rerender(<TechNoticeFeed collapsed />);
+    expect(screen.getByPlaceholderText(/What did you work on/i)).toHaveValue('Fueled truck');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByTestId('missed-time-sent')).toBeInTheDocument();
+    rerender(<TechNoticeFeed collapsed={false} />);
+    rerender(<TechNoticeFeed collapsed />);
+    expect(screen.getByTestId('missed-time-sent')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report' })).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith('/report-missed-time'))).toHaveLength(1);
+  });
+
+  it('holds the other notices while a missed-time report is written, and frees them once it is sent', async () => {
+    stubFeed([
+      { id: 'n-auto-out', type: 'tech_auto_clock_out', created_at: '2026-12-16T22:20:00Z', message: 'Your shift ended automatically.', payload: { headline: 'Clocked out', work_date: '2026-12-16' } },
+      { id: 'n-block', type: 'schedule_block_reminder', created_at: '2026-12-16T22:10:00Z', message: 'Team meeting at 8 AM.', payload: { headline: 'Team meeting' } },
+    ]);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Report' }));
+    expect(screen.getByRole('button', { name: 'Schedule' })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText(/What did you work on/i), { target: { value: 'Fueled truck' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByTestId('missed-time-sent');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Schedule' })).toBeEnabled());
   });
 
   it('renders the one series_handover summary card the same way', async () => {

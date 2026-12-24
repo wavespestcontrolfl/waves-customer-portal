@@ -54,7 +54,7 @@ function IssueFooter({ stage, canPreview, canCreate, busy, onClose, onBack, onPr
   }
   return (
     <DialogFooter>
-      <Button variant="ghost" onClick={onBack}>Back to edit</Button>
+      <Button variant="ghost" onClick={onBack}>Back</Button>
       <Button onClick={onCreate} disabled={!canCreate}>{busy ? "Creating…" : "Create warranty"}</Button>
     </DialogFooter>
   );

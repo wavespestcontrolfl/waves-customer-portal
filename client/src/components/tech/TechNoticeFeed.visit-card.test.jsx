@@ -69,6 +69,15 @@ describe('TechNoticeFeed — visit cards', () => {
     vi.useRealTimers();
   });
 
+  it('an approved Treat today shows who approved and what to treat, and stays until dismissed (it showed nothing before 2026-12-24)', async () => {
+    stubFeed([notification('onsite_assessment_visit1', { visit_id: 'v1', customer_name: 'Jordan E.', service_type: 'Lawn Care', scheduled_date: '2026-09-08' })]);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    const card = await screen.findByTestId('treat-today-notice');
+    expect(card).toHaveTextContent('Treat today approved');
+    expect(card).toHaveTextContent('Jordan E.');
+    expect(card).toHaveTextContent('Lawn Care');
+  });
+
   it('a card already on screen takes the server\'s re-read: a new time, then a cancellation under the same id', async () => {
     const movedAgain = { ...ASSIGNED, type: 'visit_rescheduled', payload: { ...ASSIGNED.payload, previous_when: 'Thu Sep 10, 9–11 AM', when: 'Mon Sep 14, 8–9 AM', actor: 'by the office', changed_again: true } };
     const cancelled = { ...ASSIGNED, type: 'visit_cancelled', payload: { ...ASSIGNED.payload, headline: 'Visit cancelled', actor: null } };

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Sending a saved estimate from the phone (GATE_TECH_ESTIMATES, step 4): the Send button, its confirm step and what
-// each answer of the server looks like. A text cannot be taken back, so nothing is posted before "Send text" and no
+// each answer of the server looks like. A text cannot be taken back, so nothing is posted before "Send" and no
 // failure is ever retried by the screen.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
@@ -56,7 +56,7 @@ const openDetail = async (row = ROW, detail = row) => {
   await screen.findByRole('button', { name: 'Back' });
 };
 const tapSend = () => fireEvent.click(screen.getByRole('button', { name: 'Send to customer' }));
-const confirmSend = () => fireEvent.click(screen.getByRole('button', { name: 'Send text' }));
+const confirmSend = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
 describe('where the Send button shows', () => {
   it('on the detail only while the server says canSend', async () => {
@@ -89,7 +89,7 @@ describe('where the Send button shows', () => {
     fireEvent.click(screen.getByLabelText('Recurring pest control'));
     fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
     await screen.findByText('This estimate is ready. Save it.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. Send it now, or later from My estimates.');
     expect(screen.getByRole('button', { name: 'Send to customer' })).toBeInTheDocument();
     cleanup();
@@ -101,7 +101,7 @@ describe('where the Send button shows', () => {
     fireEvent.click(screen.getByLabelText('Recurring pest control'));
     fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
     await screen.findByText('The office checks this one first.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. The office checks it and sends it.');
     expect(screen.queryByRole('button', { name: 'Send to customer' })).not.toBeInTheDocument();
   });
@@ -132,14 +132,14 @@ describe('the confirm step', () => {
     reply('POST /est-2/send', 200, { id: 'est-2', status: 'sent', sentAt: '2026-11-09T15:00:00Z' });
     await openDetail(NEW_PERSON_ROW);
     tapSend();
-    const button = screen.getByRole('button', { name: 'Send text' });
+    const button = screen.getByRole('button', { name: 'Send' });
     expect(button).toBeDisabled();
     fireEvent.click(button);
     expect(sendCalls()).toHaveLength(0);
     const box = screen.getByLabelText('Pat asked me to text this estimate.');
     expect(box).not.toBeChecked();
     fireEvent.click(box);
-    expect(screen.getByRole('button', { name: 'Send text' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
     confirmSend();
     await screen.findByText('Sent to Pat Example.');
     expect(sendCalls()).toEqual([{ method: 'POST', path: '/est-2/send', body: { askedForText: true } }]);
@@ -150,7 +150,7 @@ describe('the confirm step', () => {
     await openDetail();
     fetch.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ ok: true, status: 200, json: async () => ({ id: 'est-1', status: 'sent', sentAt: null }) }); }));
     tapSend();
-    const button = screen.getByRole('button', { name: 'Send text' });
+    const button = screen.getByRole('button', { name: 'Send' });
     fireEvent.click(button);
     expect(screen.getByRole('button', { name: 'Sending…' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Sending…' }));
@@ -165,7 +165,7 @@ describe('the confirm step', () => {
     tapSend();
     confirmSend();
     expect(await screen.findByLabelText('Sample asked me to text this estimate.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send text' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     expect(sendCalls()).toHaveLength(1);
   });
 });
@@ -290,7 +290,7 @@ describe('what each answer shows', () => {
       fireEvent.click(screen.getByLabelText('Recurring pest control'));
       fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
       await screen.findByText('This estimate is ready. Save it.');
-      fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await screen.findByText('Saved. Send it now, or later from My estimates.');
       tapSend();
       confirmSend();
@@ -310,7 +310,7 @@ describe('what each answer shows', () => {
       fireEvent.click(screen.getByLabelText('Recurring pest control'));
       fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
       await screen.findByText('This estimate is ready. Save it.');
-      fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await screen.findByText('Saved. Send it now, or later from My estimates.');
       // The saved screen offers Send. He goes to My estimates and sends from there; the connection drops.
       fireEvent.click(screen.getAllByRole('button', { name: 'My estimates' })[0]);
@@ -408,7 +408,7 @@ describe('what each answer shows', () => {
     fireEvent.click(screen.getByLabelText('Recurring pest control'));
     fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
     await screen.findByText('This estimate is ready. Save it.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. Send it now, or later from My estimates.');
     tapSend();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();

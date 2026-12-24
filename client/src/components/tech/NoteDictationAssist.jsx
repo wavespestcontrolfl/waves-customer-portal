@@ -25,7 +25,7 @@ export default function NoteDictationAssist({ clip, locked = false }) {
           <span>{clip.error || "Couldn't reach Waves — your recording is safe."}</span>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <Button type="button" size="sm" variant="primary" loading={clip.retrying || undefined} disabled={disabled} onClick={clip.retryPending}>
-              Try again
+              Retry
             </Button>
             <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={clip.discardPending}>
               Discard

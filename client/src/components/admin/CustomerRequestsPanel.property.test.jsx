@@ -95,7 +95,7 @@ describe('CustomerRequestsPanel property line', () => {
     expect(screen.getByText('No request photos are available.')).toBeInTheDocument();
     requestPhotos.unavailableCount = 0;
     requestPhotos.value = ['data:image/jpeg;base64,YQ=='];
-    fireEvent.click(screen.getByRole('button', { name: 'Retry unavailable photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByAltText('Photo 1 for HEIC evidence')).toBeInTheDocument();
     expect(screen.queryByText('Some attached photos are unavailable.')).not.toBeInTheDocument();
   });
@@ -109,7 +109,7 @@ describe('CustomerRequestsPanel property line', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Check photos' }));
     expect(await screen.findByText('Could not load request photos')).toBeInTheDocument();
     requestPhotos.error = '';
-    fireEvent.click(screen.getByRole('button', { name: 'Retry photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     expect(await screen.findByAltText('Photo 1 for Brown patch')).toHaveAttribute('src', requestPhotos.value[0]);
     expect(adminFetch).toHaveBeenCalledTimes(3);
@@ -122,7 +122,7 @@ describe('CustomerRequestsPanel property line', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Server busy');
     rows.error = '';
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Ants in kitchen')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });

@@ -12,7 +12,6 @@ jest.mock('../services/turf-height-service', () => ({
   getLatestTurfHeight: jest.fn().mockResolvedValue(null),
   getTurfHeightTrend: jest.fn().mockResolvedValue([]),
 }));
-jest.mock('../services/lawn-intelligence', () => ({ getCustomerPercentile: jest.fn().mockResolvedValue(null) }));
 jest.mock('../services/photos', () => ({ getViewUrl: jest.fn() }));
 jest.mock('../services/fawn-weather', () => ({
   getSeasonalContext: jest.fn(() => ({})), getPressureSignals: jest.fn(() => []),

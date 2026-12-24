@@ -104,7 +104,8 @@ function findingText(finding) {
 // breeding site was documented when the report recorded the opposite. Only
 // the clause containing the match is inspected, so "No debris found. Standing
 // water at the AC drain." still flags correctly.
-const NEGATION_RE = /\b(no|none|not|never|without|zero|free (?:of|from)|clear(?:ed)? (?:of|from)|absent|absence of)\b/;
+// "Breeding source could not be removed" says the water is still there, so that "not" is no absence.
+const NEGATION_RE = /\b(no|none|not(?! be removed\b)|never|without|zero|free (?:of|from)|clear(?:ed)? (?:of|from)|absent|absence of)\b/;
 function mentionsCondition(text, pattern) {
   const match = pattern.exec(text);
   if (!match) return false;

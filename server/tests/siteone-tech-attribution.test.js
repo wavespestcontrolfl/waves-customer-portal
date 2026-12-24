@@ -116,6 +116,17 @@ describe('siteone-tech-attribution (PR 2A)', () => {
       expect(resolved).toBe(TECH_TWO);
     });
 
+    test('on a PO shared by the office and a technician, each product goes to whoever asked for it', async () => {
+      const conn = jest.fn((table) => (table === 'vendor_orders as vo'
+        ? makeBuilder([
+          { product_id: PROD_TAURUS, request_payload: { poNumber: 'WAVES-1234ABCD' }, evidence: null, request_metadata: null },
+          { product_id: 'office-and-tech', request_payload: { poNumber: 'WAVES-1234ABCD' }, evidence: null, request_metadata: { technicianId: TECH_TWO } },
+        ])
+        : makeBuilder(table === 'technicians' ? [{ id: TECH_TWO, name: 'Sample Tech', supply_store: 'Sarasota', employment_status: 'active', active: true }] : [])));
+      const whose = (productId) => resolveSiteOneTechnician({ purchaseOrder: 'WAVES-1234ABCD', branchName: 'Sarasota', productId }, conn);
+      expect([await whose(PROD_TAURUS), await whose('office-and-tech')]).toEqual([null, TECH_TWO]);
+    });
+
     test('falls back to unique supply_store branch match when PO has no technician', async () => {
       const conn = jest.fn((table) => {
         if (table === 'vendor_orders as vo') return makeBuilder([]);

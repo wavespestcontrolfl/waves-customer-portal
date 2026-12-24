@@ -396,12 +396,16 @@ function trenchingKnobSignalForReplay(estData = {}) {
   return null;
 }
 
+// The renewal terms and the treatment depth a stored trench line priced with. The starting depth went from 0.5 ft to 1 ft (owner
+// 2026-12-23, new quotes only), so an input saved without a depth replays its line's. A line with no depth multiplier predates the
+// depth price: it replays at 0.5 ft, the 1.0 multiplier it was sold at, whatever depth it printed.
 function trenchingRenewalSignalForReplay(estData = {}) {
   const { storedTrenchingRows } = require('./estimate-result-container');
   for (const row of storedTrenchingRows(estData)) {
     const renewalPrice = positiveOrNull(row.annualRenewalOffer?.annualPrice);
     return {
       annualRenewalOptIn: Boolean(row.annualRenewalOffer),
+      trenchDepthFt: (row.trenchDepthPriceMultiplier && positiveOrNull(row.trenchDepthFt)) || 0.5,
       ...(renewalPrice ? { annualRenewalPrice: renewalPrice } : {}),
     };
   }

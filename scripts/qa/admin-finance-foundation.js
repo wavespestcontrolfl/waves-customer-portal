@@ -1012,7 +1012,7 @@ async function workflows(page, server, state, report, device) {
     .waitFor();
   await shot(page, report, `${device}-expenses-read-error`);
   state.failures.delete("GET /api/admin/tax/expenses");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.getByText("Total expenses", { exact: true }).waitFor();
   state.empty = true;
   await taxSection(page, "Assets");
@@ -1031,7 +1031,7 @@ async function workflows(page, server, state, report, device) {
   );
   await shot(page, report, `${device}-balance-read-error`);
   state.failures.delete("GET /api/admin/banking/balance");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.waitForTimeout(250);
   assert.equal(
     await page

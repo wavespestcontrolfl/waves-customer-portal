@@ -207,6 +207,22 @@ describe('PUT /admin/drafts/:id/approve', () => {
     expect(input.metadata.customerLocationId).toBeUndefined();
   });
 
+  test('a text that changed after it was confirmed is not sent', async () => {
+    enqueue('message_drafts', { returning: [] });
+    enqueue('message_drafts', { first: draftRow({ status: 'pending' }) });
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/drafts/draft-1/approve`, {
+        method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedText: 'The words I read.' }),
+      });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/This text changed/);
+    });
+
+    expect(db.mock.results[0].value.where).toHaveBeenCalledWith({ id: 'draft-1', status: 'pending', draft_response: 'The words I read.' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
   test('marketing-purpose draft sends under purpose=marketing with consentBasis + customer audience', async () => {
     const draft = draftRow();
     enqueueApproveHappyPath(draft);

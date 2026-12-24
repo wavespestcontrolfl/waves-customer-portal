@@ -94,7 +94,7 @@
    stay content-sized. ActionSlider sizes its rows from the longest label. */
 /* Quiet (ghost, border-0) exits keep their own width, as in ActionSlider. */
 .u-action-row > :is(button, a):not(.border-0) {
-  min-width: 120px;
+  min-width: 88px;
   justify-content: center;
 }
 
@@ -130,6 +130,12 @@
     white-space: nowrap;
     scroll-snap-align: start;
   }
+}
+
+/* A phone row that fits is centered; one that overflows starts at the left edge (owner 2026-12-23). :where() lets
+   a row's own justify class win. */
+@media (max-width: 767px) {
+  :where(.u-scroll-strip, .u-mobile-slider) { justify-content: safe center; }
 }
 
 /* Plain end or center alignment pushes the first button of an overflowing row

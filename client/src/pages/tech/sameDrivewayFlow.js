@@ -6,6 +6,7 @@ import { TERMINAL_STATUSES } from './routeStops';
 import { CUSTOMER_HOME_CHOICES } from '../../components/tech/FastCompleteReport';
 import { deleteFastCompletionAttempt, getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
+import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
 
 export const VALID_CUSTOMER_HOME = new Set(CUSTOMER_HOME_CHOICES.map((c) => c.value));
 
@@ -69,11 +70,18 @@ function readStoredHolds(operatorId) {
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch { return {}; }
 }
+// What a reload must not lose: whose closeout it is and, once it went out, what it still needs.
+function keptOf(h) {
+  const own = { mine: h.mine === true, followupBooking: h.followupBooking === true };
+  if (h.status !== 'sent') return own;
+  const { id, customerName, customer_name, customerId, customer_id, technicianId } = h.serviceRow || {};
+  return { ...own, needs: h.needs, result: h.result, serviceRow: { id, customerName: customerName || customer_name, customerId: customerId || customer_id, technicianId } };
+}
 function writeStoredHolds(operatorId, map) {
   try {
     const key = storageKeyFor(operatorId);
     if (!key || typeof window === 'undefined' || !window.sessionStorage) return;
-    const clean = Object.fromEntries(Object.entries(map || {}).filter(([, h]) => h?.serviceId && h?.stageId).map(([k, h]) => [k, { serviceId: h.serviceId, serviceName: h.serviceName, stageId: h.stageId, idempotencyKey: h.idempotencyKey || null, sendAfter: h.sendAfter || null, status: h.status || 'pending', error: h.error || '' }]));
+    const clean = Object.fromEntries(Object.entries(map || {}).filter(([, h]) => h?.serviceId && h?.stageId).map(([k, h]) => [k, { serviceId: h.serviceId, serviceName: h.serviceName, stageId: h.stageId, idempotencyKey: h.idempotencyKey || null, sendAfter: h.sendAfter || null, status: h.status || 'pending', error: h.error || '', ...keptOf(h) }]));
     if (Object.keys(clean).length) window.sessionStorage.setItem(key, JSON.stringify(clean));
     else window.sessionStorage.removeItem(key);
   } catch { /* ignore storage quota/privacy errors */ }
@@ -91,7 +99,7 @@ async function clearSettledBackgroundAttempt(serviceId, operatorId, idempotencyK
 export const extractCustomerHomeFromStage = (staged) => (VALID_CUSTOMER_HOME.has(staged?.submittedBody?.customerInteraction) ? staged.submittedBody.customerInteraction : null);
 
 function holdRowFromPoll(prev, next) {
-  if (!next || next.status === 'cancelled' || next.status === 'committed') return null;
+  if (prev.dayDone || !next || next.status === 'cancelled' || next.status === 'committed') return null;
   if (next.status === 'failed') return { ...prev, status: 'failed', error: next.lastError || next.result?.error || next.result?.message || 'Held closeout did not send.' };
   return { ...prev, status: next.status || prev.status, sendAfter: next.sendAfter || prev.sendAfter };
 }
@@ -100,6 +108,8 @@ const ACTIVE_HOLD_STATUSES = new Set(['pending', 'committing', 'failed']);
 
 function buildHydratedHoldEntry(svc, hold, existing) {
   return {
+    mine: existing?.mine === true,
+    followupBooking: existing?.followupBooking === true,
     serviceId: String(svc.id),
     serviceName: serviceLabelOf(svc),
     stageId: hold.id,
@@ -121,25 +131,31 @@ function holdMatchesEntry(existing, entry) {
   );
 }
 
-const STAGE_RANK = { pending: 0, committing: 1, failed: 2 };
+const STAGE_RANK = { pending: 0, committing: 1, failed: 2, sent: 3 };
+
+// The row a closeout leaves behind once it went out: only for the person who finished it, and only while something is left to do.
+function sentRowOf(hold, result, operatorId) {
+  const row = hold.serviceRow || {};
+  const own = hold.mine === true || String(row.technicianId || row.technician_id || '') === String(operatorId);
+  if (!own || !result) return null;
+  const needs = finishedVisitNeeds(result, { visitId: hold.serviceId, collects: row.completionInvoiceAlreadySent !== true, followupBooking: hold.followupBooking === true });
+  return needs ? { ...hold, status: 'sent', error: '', needs, result } : null;
+}
 const isStaleStageSnapshot = (cur, hold) => Boolean(
   cur && cur.stageId === hold.id && (STAGE_RANK[cur.status] ?? 0) > (STAGE_RANK[hold.status] ?? 0),
 );
 
 function mergeServerActiveHolds(prev, stops) {
-  if (!Array.isArray(stops) || !stops.length) return { next: prev, droppedCompleted: [] };
-  const services = stops.flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
+  const services = (Array.isArray(stops) ? stops : []).flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : [])).filter((svc) => svc?.id);
   let changed = false;
   const next = { ...prev };
-  const droppedCompleted = [];
   for (const svc of services) {
-    if (!svc || !svc.id) continue;
     const id = String(svc.id);
     if (TERMINAL_STATUSES.has(svc.status)) {
       const prevHold = next[id];
-      if (!prevHold) continue;
-      if (svc.status === 'completed') droppedCompleted.push(prevHold);
-      delete next[id];
+      if (!prevHold || prevHold.status === 'sent' || prevHold.dayDone) continue;
+      if (svc.status === 'completed') next[id] = { ...prevHold, status: 'committing', dayDone: true, serviceRow: svc };
+      else delete next[id];
       changed = true;
       continue;
     }
@@ -150,8 +166,31 @@ function mergeServerActiveHolds(prev, stops) {
     next[id] = entry;
     changed = true;
   }
-  return { next: changed ? next : prev, droppedCompleted };
+  return changed ? next : prev;
 }
+
+// Went out: what it still needs. Still finishing: kept, so the poll below learns that.
+function leftoverOf(hold, staged, operatorId) {
+  if (staged?.status === 'committing') return { ...hold, status: 'committing' };
+  return staged?.status === 'committed' ? sentRowOf(hold, staged.result, operatorId) : null;
+}
+
+function withoutHold(holds, serviceId) {
+  if (!holds[serviceId]) return holds;
+  const next = { ...holds };
+  delete next[serviceId];
+  return next;
+}
+// `row` null: the closeout is settled. A send that is still running never brings back a row that was taken off meanwhile.
+function withPolledRow(holds, serviceId, row) {
+  if (!row) return withoutHold(holds, serviceId);
+  return row.status === 'sent' || holds[serviceId] ? { ...holds, [serviceId]: row } : holds;
+}
+const isDue = (hold) => {
+  if (hold.dayDone) return true;
+  const sendAt = hold.sendAfter ? Date.parse(hold.sendAfter) : 0;
+  return !Number.isFinite(sendAt) || Date.now() + 200 >= sendAt;
+};
 
 export function useBackgroundStagedHolds({ request, onCommitted, stops = [], operatorId = null }) {
   const [holdsById, setHoldsById] = useState(() => readStoredHolds(operatorId));
@@ -159,35 +198,21 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   holdsRef.current = holdsById;
   const loadedOpRef = useRef(operatorId);
   const onCommittedRef = useRef(onCommitted);
+  const liveById = new Map((Array.isArray(stops) ? stops : []).flatMap((s) => (s?.services || []).map((m) => [String(m.id), m])));
+  const rowsRef = useRef(liveById);
+  rowsRef.current = liveById;
   onCommittedRef.current = onCommitted;
   useEffect(() => {
     if (loadedOpRef.current !== operatorId) { loadedOpRef.current = operatorId; setHoldsById(readStoredHolds(operatorId)); return; }
     writeStoredHolds(operatorId, holdsById);
   }, [operatorId, holdsById]);
 
-  // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch).
-  // Verify the specific stage actually committed before clearing its local IndexedDB draft so a
-  // failed or still-committing hold is never discarded just because another submission completed the row.
-  useEffect(() => {
-    const { droppedCompleted } = mergeServerActiveHolds(holdsRef.current, stops);
-    setHoldsById((prev) => mergeServerActiveHolds(prev, stops).next);
-    if (!operatorId || !droppedCompleted.length || typeof request !== 'function') return;
-    droppedCompleted.forEach((hold) => {
-      if (!hold.stageId) return;
-      void request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`)
-        .then((res) => {
-          // The visit already reads completed: a stage still finishing its last steps went out too.
-          if (['committing', 'committed'].includes(res?.staged?.status)) onCommittedRef.current?.(hold.serviceId);
-          if (res?.staged?.status === 'committed') {
-            return clearSettledBackgroundAttempt(hold.serviceId, operatorId, res.staged.idempotencyKey || hold.idempotencyKey);
-          }
-          return null;
-        })
-        .catch(() => {});
-    });
-  }, [stops, operatorId, request]);
+  // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch). A visit that already reads
+  // completed keeps its row (`dayDone`) until the poll below learns what became of that stage: another submission may have
+  // completed it, and a lost answer must not lose a payment still due.
+  useEffect(() => { setHoldsById((prev) => mergeServerActiveHolds(prev, stops)); }, [stops]);
 
-  const trackHold = useCallback((serviceRow, staged) => {
+  const trackHold = useCallback((serviceRow, staged, { followupBooking = false } = {}) => {
     if (!serviceRow?.id || !staged?.id) return;
     const id = String(serviceRow.id);
     const status = staged.status || 'pending';
@@ -195,14 +220,13 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     const idempotencyKey = staged.idempotencyKey || staged.submittedBody?.idempotencyKey || null;
     setHoldsById((prev) => {
       if (prev[id]?.stageId === staged.id) return prev;
-      return { ...prev, [id]: { serviceId: id, serviceName: serviceLabelOf(serviceRow), stageId: staged.id, idempotencyKey, sendAfter, status, error: '', serviceRow } };
+      return { ...prev, [id]: { mine: true, followupBooking, serviceId: id, serviceName: serviceLabelOf(serviceRow), stageId: staged.id, idempotencyKey, sendAfter, status, error: '', serviceRow } };
     });
   }, []);
 
   const clearHold = useCallback((serviceId) => {
     if (!serviceId) return;
-    const id = String(serviceId);
-    setHoldsById((prev) => { if (!prev[id]) return prev; const next = { ...prev }; delete next[id]; return next; });
+    setHoldsById((prev) => withoutHold(prev, String(serviceId)));
   }, []);
 
   const activeKey = Object.values(holdsById).filter(isActiveBackgroundHold).map((h) => `${h.serviceId}:${h.stageId}:${h.status}`).join('|');
@@ -210,21 +234,16 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     if (!activeKey || !operatorId || typeof request !== 'function') return undefined;
     let cancelled = false;
     const pollDue = async () => {
-      for (const hold of Object.values(holdsRef.current).filter(isActiveBackgroundHold)) {
-        const sendAt = hold.sendAfter ? Date.parse(hold.sendAfter) : 0;
-        if (Number.isFinite(sendAt) && Date.now() + 200 < sendAt) continue;
+      for (const hold of Object.values(holdsRef.current).filter((h) => isActiveBackgroundHold(h) && isDue(h))) {
         try {
           const res = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`);
           if (cancelled) return;
-          const next = res?.staged || null;
-          const updated = holdRowFromPoll(hold, next);
-          if (!updated) {
-            clearHold(hold.serviceId);
-            if (next?.status === 'committed') {
-              await clearSettledBackgroundAttempt(hold.serviceId, operatorId, next?.idempotencyKey || hold.idempotencyKey);
-              onCommittedRef.current?.(hold.serviceId);
-            }
-          } else setHoldsById((prev) => (prev[hold.serviceId] ? { ...prev, [hold.serviceId]: updated } : prev));
+          const staged = res?.staged || null;
+          const row = holdRowFromPoll(hold, staged) || leftoverOf({ ...hold, serviceRow: hold.serviceRow || rowsRef.current.get(hold.serviceId) }, staged, operatorId);
+          setHoldsById((prev) => withPolledRow(prev, hold.serviceId, row));
+          if (staged?.status !== 'committed') continue;
+          onCommittedRef.current?.(hold.serviceId); // with the change above, so the stop never reads as open in between
+          await clearSettledBackgroundAttempt(hold.serviceId, operatorId, staged.idempotencyKey || hold.idempotencyKey);
         } catch (err) {
           if (!cancelled && (err?.status === 403 || err?.status === 404)) clearHold(hold.serviceId);
         }
@@ -235,7 +254,6 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     return () => { cancelled = true; clearInterval(iv); };
   }, [activeKey, operatorId, request, clearHold]);
 
-  const liveById = new Map((Array.isArray(stops) ? stops : []).flatMap((s) => (s?.services || []).map((m) => [String(m.id), m])));
   const holds = Object.values(holdsById).map((h) => ({ ...h, serviceRow: liveById.get(h.serviceId) || h.serviceRow || { id: h.serviceId, serviceType: h.serviceName } }));
   return { holdsById, holds, trackHold, clearHold };
 }
@@ -310,16 +328,20 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
   }
 }
 
-function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule }) {
-  const onOneTapStaged = (staged) => {
+// `closeOnHold`: the page shows the held send itself (the green strip), so no sheet waits on it.
+function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule, onFinished }) {
+  const onOneTapStaged = (staged, facts) => {
     const ch = extractCustomerHomeFromStage(staged);
     if (ch && progress) customerHomeByStopRef.current.set(progress.stopKey, ch);
-    trackHold(serviceRow, staged);
+    trackHold(serviceRow, staged, facts);
     clearActiveSheets();
+    fetchSchedule({ background: true });
     if (progress?.nextService) openServiceReport(progress.nextService);
+    else onFinished?.();
   };
   const baseCallbacks = {
-    onStaged: (staged) => trackHold(serviceRow, staged),
+    closeOnHold: true,
+    onStaged: (staged, facts) => trackHold(serviceRow, staged, facts),
     onOneTapStaged,
     onUndoCancelled: () => clearHold(serviceRow.id),
   };
@@ -342,8 +364,15 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
 const visitRowOf = (stops, id) => (Array.isArray(stops) ? stops : []).flatMap((stop) => stop?.services || [])
   .find((row) => String(row?.id) === String(id)) || { id };
 
-export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
-  const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out, for its review code
+// A finished visit's own page closes with it, back to the day, where the next visit is first.
+export function useLeaveVisitPage(visitKey, setSearchParams) {
+  return useCallback(() => {
+    if (visitKey) setSearchParams((params) => { params.delete('visit'); return params; });
+  }, [visitKey, setSearchParams]);
+}
+
+export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule, onFinished = null }) {
+  const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
     request, stops, operatorId, onCommitted: (id) => { fetchSchedule({ background: true }); setSentVisit(visitRowOf(stops, id)); },
   });
@@ -391,13 +420,14 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
     if (!serviceRow?.id) return {};
     const progress = findDrivewayProgress(stops, serviceRow.id, holdsById);
     return {
-      ...buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule }),
+      ...buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule, onFinished }),
       ...(serviceRow.restoredFromUndo ? { restoredFromUndo: serviceRow.restoredFromUndo } : {}),
     };
-  }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule]);
+  }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule, onFinished]);
 
   return {
-    sentVisit, clearSentVisit: () => setSentVisit(null),
+    sentVisit,
+    finishVisit: (serviceId) => { clearHold(serviceId); fetchSchedule(); onFinished?.(); },
     holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor, handleEnRoute,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
     guardProps: {

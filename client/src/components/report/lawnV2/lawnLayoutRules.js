@@ -208,9 +208,8 @@ export function pageCarriesInstruction(data, nowMs, printing = false) {
 // A finding the findings block prints has a next step of its own (after the dedupe against the banner).
 function findingsCarryStep(v2, nowMs, printing) {
   const cards = insightsWithoutRepeats(v2.insights, { banner: v2.banner, aftercare: v2.aftercare, nowMs, printing }).filter(Boolean);
-  const shown = [...cards].sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)).slice(0, FINDING_CARD_LIMIT);
-  if (!shown.length || shown.every((card) => card.category === 'overall')) return false;
-  return shown.some((card) => isText(card.customerAction));
+  if (cards.every((card) => card.category === 'overall')) return false;
+  return cards.some((card) => isText(card.customerAction));
 }
 
 // ── Dedupe ──────────────────────────────────────────────────────────────────
@@ -277,22 +276,18 @@ export function bannerRepeatsAftercare(banner, aftercare, nowMs, printing) {
 
 // The v6 copy's fixed "watching" sentence (lawn-copy-v6.js buildWatching).
 const WATCHING_SENTENCE = /^We are also keeping an eye on\b/;
-// How many finding cards the findings block prints (LawnInsightCards limit, sorted by priority).
-const FINDING_CARD_LIMIT = 3;
 
 /**
- * The lead's Watching line, minus the v6 sentence once the findings block is on the page with a card for
- * EVERY watched finding: the block prints (LawnInsightCards prints nothing when all its cards are the
- * healthy "overall" one) and every watch / needs-attention finding is among the cards it prints.
+ * The lead's Watching line, minus the v6 sentence once the findings block is on the page with a watched
+ * finding: the block prints every finding (LawnInsightCards prints nothing when all its cards are the
+ * healthy "overall" one).
  * Any other sentence in the field (the rainfast note) stays.
  */
 export function watchingLine(lead, insights) {
   if (!isText(lead?.watching)) return null;
   const cards = (Array.isArray(insights) ? insights : []).filter(Boolean);
-  const shown = [...cards].sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)).slice(0, FINDING_CARD_LIMIT);
-  const blockPrints = shown.length > 0 && !shown.every((card) => card.category === 'overall');
-  const watched = cards.filter((card) => card.status === 'watch' || card.status === 'needs_attention');
-  const repeatsFindings = blockPrints && watched.length > 0 && watched.every((card) => shown.includes(card));
+  const blockPrints = cards.some((card) => card.category !== 'overall');
+  const repeatsFindings = blockPrints && cards.some((card) => card.status === 'watch' || card.status === 'needs_attention');
   const kept = sentencesOf(lead.watching).filter((sentence) => !(repeatsFindings && WATCHING_SENTENCE.test(sentence)));
   return kept.length ? kept.join(' ') : null;
 }

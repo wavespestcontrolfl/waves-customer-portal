@@ -2038,6 +2038,13 @@ router.get('/calls-by-source', dashboardCache, async (req, res, next) => {
   }
 });
 
+// GET /api/admin/dashboard/calls-this-month: this month's inbound calls, each source marked new lead or other.
+router.get('/calls-this-month', dashboardCache, async (_req, res, next) => {
+  try {
+    res.json(await require('../services/call-log-analytics').loadCurrentMonth(db));
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/dashboard/leads-by-source?period=mtd
 //
 // Groups the `leads` table by lead_source_id (top-of-funnel attribution

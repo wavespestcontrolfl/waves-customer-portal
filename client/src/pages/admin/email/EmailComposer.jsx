@@ -157,7 +157,7 @@ export default function EmailComposer({ active, editor, onSent }) {
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t-hairline border-zinc-200 px-4 py-3 max-md:order-first max-md:border-t-0 max-md:border-b-hairline">
           <Button variant="ghost" onClick={close} disabled={composeLocked} className="max-md:hidden">Close</Button>
-          <Button variant="ghost" disabled={composeLocked} onClick={() => { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }}>Discard draft</Button>
+          <Button variant="ghost" disabled={composeLocked} onClick={() => { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }}>Discard</Button>
           <div className="flex gap-px">
             <Button onClick={() => handleComposeSend(onSent)} loading={composeBusy} disabled={sendDisabled}>Send</Button>
             {editor.scheduleEnabled && <ScheduleSendMenu disabled={scheduleDisabled} opensDown={isMobile}

@@ -84,7 +84,7 @@ describe("archived staff documents", () => {
     expect(screen.queryByText("Vehicle policy")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Archive / })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Upload document" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Restore Old uniform policy" }));
     expect(await screen.findByText("No archived documents")).toBeInTheDocument();

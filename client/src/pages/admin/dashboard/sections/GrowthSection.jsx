@@ -20,6 +20,9 @@ import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import FunnelBySource from "../FunnelBySource";
+import LeadSourceActions from "../LeadSourceActions";
+import LeadReportCards from "../LeadReportCards";
+import { CallsThisMonth } from "../CallReports";
 import ServiceLineTiles from "../ServiceLineTiles";
 import {
   captureVerdict,
@@ -139,11 +142,9 @@ export default function GrowthSection({
   callsBySource,
   leadsBySource,
   channelMix,
-  attributionLoading,
-  attributionError,
-  leadFunnel,
-  serviceLines,
-  onDrillSource,
+  attributionLoading, attributionError,
+  leadFunnel, leadReports,
+  serviceLines, onDrillSource,
   pending = {},
   errors = {},
   onRetry,
@@ -217,12 +218,12 @@ export default function GrowthSection({
       <FoldCard title="Marketing attribution" sub={periodTag(callsBySource, kpis)}>
         <DashboardFeed value={attribution} pending={attributionLoading} label="marketing attribution" onRetry={onRetry}>
           <AttributionScorecard
-            callsBySource={callsBySource}
-            leadsBySource={leadsBySource}
-            channelMix={channelMix}
+            callsBySource={callsBySource} leadsBySource={leadsBySource} channelMix={channelMix}
             onDrillSource={onDrillSource}
           />
         </DashboardFeed>
+        <CallsThisMonth reports={leadReports} feed={feed} />
+        <LeadSourceActions onSaved={onRetry} />
       </FoldCard>
 
       <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
@@ -231,6 +232,7 @@ export default function GrowthSection({
           <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
         </DashboardFeed>
       </FoldCard>
+      <LeadReportCards reports={leadReports} feed={feed} />
     </DashboardSection>
   );
 }

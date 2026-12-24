@@ -32,13 +32,7 @@ jest.mock('../services/lawn-visit-referee', () => ({
 const { photo, answer } = require('./helpers/lawn-visit-fixtures');
 
 const PHOTOS = [photo('YQ==', 'Front'), photo('Yg==', 'close_up')];
-const VALID_JSON = answer({
-  scores: {
-    turf_density: { determinable: true, value: 82 },
-    weed_coverage: { determinable: true, value: 12 },
-    color_health: { determinable: true, value: 8 },
-  },
-});
+const VALID_JSON = answer();
 
 function geminiHttpOk(json) {
   return {

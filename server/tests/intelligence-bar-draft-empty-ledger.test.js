@@ -56,6 +56,13 @@ describe('draft_email_reply (email-tools.js)', () => {
     };
   }
 
+  test('a draft already written is checked and handed over without asking the AI', async () => {
+    wire();
+    const result = await draftEmailReply('email-1', null, null, undefined, [], 'It is $39 a month.');
+    expect(result).toMatchObject({ reply_draft: 'It is $39 a month.', check: ['$39'] });
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   test('an empty vision/text answer flags the ledger row and still returns a blank draft (never crashes)', async () => {
     wire();
     mockCreate.mockResolvedValue({ content: [] }); // no text block — e.g. a refusal
@@ -96,6 +103,47 @@ describe('draft_email_reply (email-tools.js)', () => {
     const result = await draftEmailReply('email-1', null, null, null, ['customer-1']);
     expect(result.code).toBe('target_clarification_required');
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  test('the AI reads an HTML-only email almost whole, with its subject, beside the company facts', async () => {
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, subject: 'Lawn quote', body_html: `<p>${'We have weeds. '.repeat(200)}</p><p>Can you treat the back yard?</p>` }] : []);
+    mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks.' }] });
+    await draftEmailReply('email-1', null, null, 'Be brief', []);
+    const { system, messages: [{ content }] } = mockCreate.mock.calls[0][0];
+    expect(content).toContain('SUBJECT: Lawn quote');
+    expect(content).toContain('Can you treat the back yard?');
+    expect(content).toContain('STAFF INSTRUCTIONS: Be brief');
+    expect(system).toContain('Never invent a price');
+    expect(system).toMatch(/COMPANY FACTS/i);
+  });
+
+  test.each([
+    ['text', { body_text: 'Can you help with this?\n\n---------- Forwarded message ---------\nFrom: Sam\nWe have ants in the attic.' }],
+    ['HTML', { body_html: '<div>Can you help with this?</div><div class="gmail_quote">---------- Forwarded message ---------<br>From: Sam<br><blockquote>We have ants in the attic.</blockquote></div>' }],
+  ])('a request forwarded in the email reaches the AI (%s)', async (_, body) => {
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, body_text: null, ...body }] : []);
+    mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks.' }] });
+    await draftEmailReply('email-1', null, null, null, []);
+    expect(mockCreate.mock.calls[0][0].messages[0].content).toMatch(/Can you help with this\?[\s\S]*We have ants in the attic\./);
+  });
+
+  test('prices, days and times nobody mentioned are listed for the writer to check', async () => {
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, body_text: 'You quoted $45.00. Is December 29th at 10:00 AM fine, or Tuesday?' }] : []);
+    const answer = async (text) => {
+      mockCreate.mockResolvedValue({ content: [{ type: 'text', text }] });
+      return (await draftEmailReply('email-1', null, null, null, [])).check;
+    };
+    expect(await answer('Yes, $45.00 stands. See you Tuesday, Dec 29 at 10 am.')).toEqual([]);
+    expect(await answer('It is $39 a month. See you Friday, Jan 2 at 9am.')).toEqual(['$39', 'Jan 2', '9am']);
+    expect(await answer('See you on 12/29 at 10:00.')).toEqual([]);
+    expect(await answer('See you on 12/29/2027.')).toEqual(['12/29/2027']);
+    expect(await answer('See you on 1/2/2027 at 14:30, or 9pm. We answer 24/7.')).toEqual(['1/2/2027', '14:30', '9pm']);
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, body_text: 'You quoted $45.00. Is 12/29/2026 fine?' }] : []);
+    expect(await answer('See you Dec 29, or December 29th, 2026, or 12/29/26, or 2026-12-29.')).toEqual([]);
+    expect(await answer('It is $12.')).toEqual(['$12']);
+    expect(await answer('See you 12/29/2027, or Dec 29, 2025, or 2028-12-29.')).toEqual(['12/29/2027', 'Dec 29, 2025', '2028-12-29']);
+    expect(await answer('That is $45, as quoted.')).toEqual([]);
+    expect(await answer('That is $4500, or $4,500.50.')).toEqual(['$4500', '$4,500.50']);
   });
 
   test('a usable answer is not flagged', async () => {

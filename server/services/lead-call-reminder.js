@@ -33,7 +33,7 @@
  * The paged scan, its cursor across capped sweeps, the stamp, the open-row recheck and the push are shared with
  * new-lead-reminder.js (lead-reminder-sweep.js); the bells, the clock, the hours and "reached" are this file's own.
  *
- * Runs inside the alert-relevance sweep (every 10 minutes), after its closes. Read-only apart from the stamp.
+ * Runs inside the alert-relevance sweep (every 2 minutes), after its closes. Read-only apart from the stamp.
  */
 
 const db = require('../models/db');

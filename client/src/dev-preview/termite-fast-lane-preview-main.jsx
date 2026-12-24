@@ -1,0 +1,93 @@
+/**
+ * DEV HARNESS — the termite and trapping short forms (?visit=inspection, ?visit=trapping), the REAL components
+ * full-screen over synthetic data and a fake `request` (no network, no API,
+ * no database). Served by `npx vite` at /preview-termite-fast-lane.html.
+ * NOT part of the app build (no rollup input) — never a public route.
+ * Same page setup as preview-lawn-fast-lane.html (admin-app class, the admin
+ * entry's global stylesheets).
+ */
+import '../index.css';
+import '../styles/brand-tokens.css';
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { AdminPortalShellContext } from '../components/tech/fieldPortal';
+import '../styles/admin-waves.css';
+import FastCompleteTermiteTreatmentSheet from '../components/tech/FastCompleteTermiteTreatmentSheet';
+import FastCompleteTermiteInspectionSheet from '../components/tech/FastCompleteTermiteInspectionSheet';
+import FastCompleteRodentTrappingSheet from '../components/tech/FastCompleteRodentTrappingSheet';
+import FastCompleteMosquitoSheet from '../components/tech/FastCompleteMosquitoSheet';
+
+document.documentElement.classList.add('admin-app');
+document.body.style.margin = '0';
+document.body.style.background = '#fafafa';
+
+const FORM = new URLSearchParams(window.location.search).get('visit');
+const INSPECTION = FORM === 'inspection';
+const [Sheet, SERVICE_TYPE] = {
+  inspection: [FastCompleteTermiteInspectionSheet, 'Termite Inspection Service'],
+  trapping: [FastCompleteRodentTrappingSheet, 'Rodent Trapping Service'],
+  mosquito: [FastCompleteMosquitoSheet, 'Monthly Mosquito Control Service'],
+}[FORM] || [FastCompleteTermiteTreatmentSheet, 'Termite Trenching Service'];
+
+// ── synthetic data ──────────────────────────────────────────────────────────
+const CATALOG = [
+  { id: 'sc', name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', formulation: 'SC' },
+  { id: 'foam', name: 'Termidor Foam', category: 'termiticide', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%', formulation: 'liquid' },
+  { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },
+  { id: 'new', name: 'Sample Termiticide', category: 'termiticide', formulation: 'SC' },
+];
+const MOSQUITO_CATALOG = [
+  { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' },
+  { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' },
+  { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
+];
+const VISIT = {
+  id: 'svc-preview', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-termite',
+  serviceType: SERVICE_TYPE, scheduledDate: '2026-12-23', address: { line1: '100 Sample Street' }, status: 'confirmed',
+};
+const SERVICE = { id: 'svc-preview', customerName: 'Jordan Sample', serviceType: SERVICE_TYPE, address: '100 Sample Street', timeLabel: '9:00 AM', inspectionCredit: INSPECTION };
+const CONTEXT = {
+  eligible: true,
+  reason: null,
+  service: VISIT,
+  products: FORM === 'mosquito' ? MOSQUITO_CATALOG : CATALOG,
+  yardSqft: 6500,
+  bookedWork: 'trench',
+  tracedFeet: 160,
+  wrapUp: true,
+};
+const TIPS = {
+  available: true,
+  groups: [{
+    id: 'termite',
+    tips: [
+      { id: 'termite-mulch', label: 'Keep mulch back', copy: 'Keep mulch a few inches back from the foundation.', keywords: ['mulch'] },
+    ],
+  }],
+};
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function request(path, options) {
+  if (path.endsWith('/fast-context')) return CONTEXT;
+  if (path.endsWith('/tech-tips')) return TIPS;
+  if (path.endsWith('/complete')) { await wait(500); return { success: true }; }
+  return {};
+}
+
+function Preview() {
+  const [closed, setClosed] = React.useState(null);
+  if (closed) return <main style={{ maxWidth: 480, margin: '0 auto', padding: '48px 16px', fontSize: 16 }}><p>{closed}</p></main>;
+  return (
+    <AdminPortalShellContext.Provider value="admin-shell-v2">
+    <Sheet
+      service={SERVICE}
+      request={request}
+      onClose={() => setClosed('Closed without completing.')}
+      onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}
+      onFullForm={() => setClosed('The server would open the full form for this visit.')}
+    />
+    </AdminPortalShellContext.Provider>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<Preview />);

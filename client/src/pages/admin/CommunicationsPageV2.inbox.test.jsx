@@ -33,7 +33,7 @@ const pileTab = (name) => screen.getByRole("tab", { name: PILES[name] });
 const pile = async (name) => { fireEvent.click(pileTab(name)); await tick(); };
 const searchBox = () => screen.getByRole("searchbox", { name: "Search texts by name, phone, or message" });
 const chatIsOpen = () => Boolean(screen.queryByRole("button", { name: "Back" }));
-// Text back keeps the chat open; Back returns to the list.
+// Text keeps the chat open; Back returns to the list.
 const back = () => fireEvent.click(screen.getByRole("button", { name: "Back" }));
 const markAll = () => screen.queryByRole("button", { name: "Mark all read" });
 const setup = (route = "/") => render(<SmsTab active />, { wrapper: ({ children }) => <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter> });
@@ -79,7 +79,7 @@ it("shows a recoverable load error instead of an empty inbox", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
   expect(screen.queryByText("No conversations found.")).not.toBeInTheDocument();
   failLog = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" })); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" })); await tick();
   expect(screen.getByText("Please check the gate")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
@@ -89,7 +89,7 @@ it.each(["thread", "log"])("dismisses a callback if the text %s changes linked a
   setup(); await tick();
   if (view === "log") await pile("log");
   fireEvent.click(screen.getByText("Please check the gate")); await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Call back" })); await tick(0);
+  fireEvent.click(screen.getByRole("button", { name: "Call" })); await tick(0);
   const approval = screen.getByRole("dialog", { name: "Confirmation" });
   await tick(30000);
   expect(approval).toBeVisible();
@@ -148,7 +148,7 @@ it("requires a recipient before composing text, media, or a scheduled send", asy
 it("keeps refreshed arrivals first in the log and uses the latest inbound for AI Draft", async () => {
   setup(); await tick();
   fireEvent.click(screen.getByText("Please check the gate"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   back();
   messages = [{ ...inbound("new", "The gate is now open"), createdAt: "2024-07-01T12:02:00Z" }, ...messages];
   await tick(30000);
@@ -408,7 +408,7 @@ it("refreshes every loaded unanswered page after a successful send", async () =>
   await pile("unanswered");
   fireEvent.click(screen.getByRole("button", { name: /Load older/ })); await tick();
   fireEvent.click(screen.getByText("Pending page 2"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "We can help" } });
   const beforeSend = logRequests().length;
 
@@ -446,7 +446,7 @@ it("restores each conversation's own text and attachments when switching custome
   messages.push(inbound("b", "Please check the lawn", "+19415550101"));
   const { container } = setup(); await tick();
   fireEvent.click(screen.getByText("Please check the gate"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   const field = screen.getByRole("textbox", { name: "Text message" });
   fireEvent.change(field, { target: { value: "Gate reply" } });
   fireEvent.click(screen.getByRole("button", { name: "Override" }));
@@ -458,13 +458,13 @@ it("restores each conversation's own text and attachments when switching custome
   expect(screen.getByRole("button", { name: "Remove gate.png" })).toBeInTheDocument();
   back();
   fireEvent.click(screen.getByText("Please check the lawn"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   expect(field).toHaveValue("");
   expect(screen.queryByRole("button", { name: "Remove gate.png" })).not.toBeInTheDocument();
   fireEvent.change(field, { target: { value: "Lawn reply" } });
   back();
   fireEvent.click(screen.getByText("Please check the gate"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   expect(field).toHaveValue("Gate reply");
   expect(sender).toHaveValue(chosenLine);
   expect(screen.getByRole("button", { name: "Remove gate.png" })).toBeInTheDocument();
@@ -473,18 +473,18 @@ it("restores each conversation's own text and attachments when switching custome
   expect(JSON.parse(request[1].body)).toMatchObject({ to: "+19415550100", body: "Gate reply", replyToMessageId: "a", mediaUrls: [attachment.url] });
   back();
   fireEvent.click(screen.getByText("Please check the gate"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   expect(field).toHaveValue("");
   back();
   fireEvent.click(screen.getByText("Please check the lawn"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   expect(field).toHaveValue("Lawn reply");
 });
 
 it("does not carry a reply target into a manually changed recipient", async () => {
   setup(); await tick();
   fireEvent.click(screen.getByText("Please check the gate"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Gate reply" } });
   fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550102" } });
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("");
@@ -495,6 +495,8 @@ it("does not carry a reply target into a manually changed recipient", async () =
   expect(JSON.parse(request[1].body)).not.toHaveProperty("replyToMessageId");
 });
 
+// The open chat's own Text button, not the one above the list.
+const chatText = () => screen.getAllByRole("button", { name: "Text" }).find((button) => !button.classList.contains("staff-inbox-new-text"));
 it.each(["text", "media"])("keeps a saved %s draft's sender and reply target together across lines", async (content) => {
   messages = [
     { ...inbound("request-a", "Request on original line"), messageType: "inbound" },
@@ -503,7 +505,7 @@ it.each(["text", "media"])("keeps a saved %s draft's sender and reply target tog
   const { container } = setup(); await tick();
   await pile("log");
   fireEvent.click(screen.getByText("Request on original line"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(chatText());
   if (content === "text") fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Keep this draft" } });
   else {
     fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [new File(["test"], "gate.png", { type: "image/png" })] } });
@@ -511,7 +513,7 @@ it.each(["text", "media"])("keeps a saved %s draft's sender and reply target tog
   }
   fireEvent.click(screen.getByText("Request on original line"));
   fireEvent.click(screen.getByText("Reply on recruiting line"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(chatText());
   expect(screen.getByText(/Saved draft kept on its original sending number and reply target/)).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Send from" })).toHaveValue(line);
   if (content === "text") expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Keep this draft");
@@ -528,7 +530,7 @@ it("replies to a historical phone without attaching the customer's changed phone
   }];
   setup("/admin/communications?needsResponse=true"); await tick();
   fireEvent.click(screen.getByText("Question from the original phone"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Confirmed." } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
   const request = fetch.mock.calls.find(([url]) => String(url).endsWith("/communications/sms"));
@@ -545,7 +547,7 @@ it("replies to the outstanding request on its own line after newer recruiting ac
   setup(); await tick();
   await pile("unanswered");
   fireEvent.click(screen.getByText("Applicant reply"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   expect(screen.getByRole("combobox", { name: "Send from" })).toHaveValue(line);
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "We can help" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
@@ -671,9 +673,9 @@ it.each([line, "+19412972606"])("keeps recovered sender, reply target, and overr
   expect(JSON.parse(request[1].body)).toMatchObject({ fromNumber: line, replyToMessageId: "a", mediaUrls: [attachment.url] });
 });
 
-// The web-only line is on no picker (REPLY_LINE_NUMBERS): a Text back from a
+// The web-only line is on no picker (REPLY_LINE_NUMBERS): a Text from a
 // call to it must still reply from it, or the conversation splits.
-it("a Text back for a call to the web-only reply line sends from that line", async () => {
+it("a Text for a call to the web-only reply line sends from that line", async () => {
   const webLine = "+19412542617";
   window.history.replaceState({}, "", `/?phone=%2B19415550100&fromNumber=${encodeURIComponent(webLine)}`);
   setup(); await tick();
@@ -968,19 +970,29 @@ it("shows Analyze photos for an admin operator with an inbound photo on the OPEN
   }];
   setupWithOwner("admin-analyze-photos"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   expect(screen.getByRole("button", { name: "Analyze photos" })).toBeInTheDocument();
 });
 
 it("hides Analyze photos for an admin operator when the open thread has no inbound photos", async () => {
   setupWithOwner("admin-analyze-photos-no-photos"); await tick();
   fireEvent.click(screen.getByText("Please check the gate"));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
 });
 
-it("hides Analyze photos for a technician — the endpoint is admin-only (403 otherwise)", async () => {
+it.each([["shows", "a customer", "customer-visible"], ["hides", "an unknown number", null]])("%s Analyze photos for a technician when the photo is from %s", async (shown, _who, customerId) => {
+  const photoPhone = "+19415550600";
+  messages = [{
+    id: "photo-technician", from: photoPhone, to: line, direction: "inbound", body: "A photo",
+    isRead: true, createdAt: "2024-07-01T12:00:00Z", customerId,
+    media: [{ key: "sms-media/inbound/visible", url: "https://signed.example/visible", contentType: "image/jpeg" }],
+  }];
   render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id: "tech-1", role: "technician" } }} />}><Route path="*" element={<SmsTab active />} /></Route></Routes></MemoryRouter>);
   await tick();
-  expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
+  expect(screen.queryAllByRole("button", { name: "Analyze photos" })).toHaveLength(shown === "shows" ? 1 : 0);
 });
 
 it("blocks submit when the selected photos belong to different customers", async () => {
@@ -999,6 +1011,7 @@ it("blocks submit when the selected photos belong to different customers", async
   ];
   setupWithOwner("mixed-customer-owner"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   // photo-b (newest) starts pre-checked; check photo-a too so the selection
   // spans both customer-aaa and customer-bbb.
@@ -1026,6 +1039,7 @@ it("blocks submit when a linked photo is mixed with an UNLINKED one (null custom
   ];
   setupWithOwner("linked-unlinked-owner"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   // photo-unlinked (newest) starts pre-checked; check photo-linked too so
   // the selection spans a linked customer AND an unlinked (null) one.
@@ -1050,6 +1064,7 @@ it("a successful Analyze photos submit navigates to the new assessment and close
     : originalFetch(url, options));
   setupWithOwner("analyze-photos-success"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   fireEvent.click(screen.getByRole("button", { name: "Run analysis" })); await tick();
   expect(mockNavigate).toHaveBeenCalledWith("/admin/lawn-assessments?open=lawn:assessment-789");
@@ -1069,6 +1084,7 @@ it("a failed Analyze photos submit keeps the dialog open with the server's error
     : originalFetch(url, options));
   setupWithOwner("analyze-photos-failure"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   fireEvent.click(screen.getByRole("button", { name: "Run analysis" })); await tick();
   expect(screen.getByText("At least one photo is required")).toBeInTheDocument();
@@ -1089,6 +1105,7 @@ it("Analyze photos offers Tree & shrub and posts a tree_shrub assessment, then d
     : originalFetch(url, options));
   setupWithOwner("analyze-photos-tree-shrub"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   const dialog = screen.getByRole("dialog", { name: "Analyze photos from this thread" });
   const typeSelect = within(dialog).getByDisplayValue("Lawn assessment");
@@ -1106,7 +1123,7 @@ it("Analyze photos offers Tree & shrub and posts a tree_shrub assessment, then d
 // Either must open the conversation even when it is not in the loaded page.
 const inboundFrom = (id, body, phone, extra = {}) => ({ ...inbound(id, body, phone), ...extra });
 const logFor = (byQuery) => (url) => response({ messages: byQuery(url.searchParams), hasMore: false, page: 1 });
-const openedConversation = () => screen.queryByRole("button", { name: "Text back" });
+const openedConversation = () => screen.queryByRole("button", { name: "Text" });
 
 it("opens a thread deep link for a customer beyond the loaded page by fetching that customer's messages", async () => {
   const loaded = inboundFrom("l", "Newer text from someone else", "+19415550111", { customerId: "cust-other", customerName: "Other Person" });
@@ -1348,14 +1365,6 @@ it("phones get no Log tab, and a window that narrows while the Log is open goes 
   } finally {
     window.innerWidth = width;
   }
-});
-
-it("the open tab says how many loaded conversations it shows", async () => {
-  messages = [{ ...inbound("a", "Please check the gate"), isRead: false }, inbound("b", "Another request", "+19415550101")];
-  setup(); await tick();
-  expect(screen.getByText("2 shown")).toBeInTheDocument();
-  await pile("unread");
-  expect(screen.getByText("1 shown")).toBeInTheDocument();
 });
 
 it("an open conversation keeps the search and Refresh, so a search that still filters new replies stays in view", async () => {
@@ -1681,7 +1690,7 @@ it("keeps a reply in place across both read-only details and closes on a recipie
   expect(input).toHaveValue("Keep this reply");
   expect(fetch.mock.calls.slice(start).every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
   expect(mockNavigate).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   back();
   await tick();
   let finish;
@@ -1985,7 +1994,7 @@ it.each(["filter", "search"])("waits for the phone reply %s before offering Done
   expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
   expect(done()).toBeNull();
   loadLog = () => response({ messages: [older], page: 1 });
-  fireEvent.click(phoneButton("Try again")); await tick();
+  fireEvent.click(phoneButton("Retry")); await tick();
   expect(done()).toBeEnabled();
 });
 
@@ -2021,7 +2030,7 @@ it("offers Done for older chats in phone Needs reply from the list and reader, n
   expect(phoneButton("Mark Office 1 done")).toBeEnabled();
   fireEvent.click(screen.getByText("Question 1")); await tick();
   fireEvent.click(phoneButton("Done")); await tick();
-  expect(phoneButton("Keep on top")).toBeVisible();
+  expect(phoneButton("Pin")).toBeVisible();
   const action = fetch.mock.calls.find(([url]) => String(url).endsWith("/conversations/triage"));
   expect(JSON.parse(action[1].body)).toMatchObject({ action: "done", conversationIds: ["conv-1"] });
 });
@@ -2278,7 +2287,7 @@ it("ignores a delayed phone detail after Back and searches full history", async 
   };
   phoneInbox(); await tick();
   fireEvent.click(screen.getByText("Short preview")); await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   resolve(response({ inboxRows: [{ ...inbound("a", "Late text"), isRead: false }] }));
   await tick();
   expect(screen.getByText("Short preview")).toBeVisible();

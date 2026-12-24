@@ -389,6 +389,7 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
     .where((ps) => ps.whereNull('cu.pipeline_stage').orWhereNotIn('cu.pipeline_stage', ['churned', 'lost']))
     .where((ch) => ch.whereNull('cc.channel').orWhereIn('cc.channel', ['email', 'unknown']))
     .modify((q) => whereNotSandboxCall(q, 'cl.source'))
+    .whereRaw(require('./call-second-phone').notHeldBySecondPhoneSql('cl'))
     .whereRaw("NOT (COALESCE(cl.answered_by, '') = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND COALESCE(cl.transcription_provider, '') = ?)", [RELAY_TRANSCRIPTION_PROVIDER])
     .whereNotExists(function noPriorAttempt() {
       this.select(database.raw('1'))

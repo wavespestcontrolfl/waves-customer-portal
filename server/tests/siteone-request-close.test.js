@@ -76,6 +76,7 @@ function scriptedTrx({ live = [], ledger, request, lockHeld = false }) {
     const q = { table };
     q.where = (cond) => { q.cond = cond; return q; };
     q.whereIn = () => q;
+    q.whereRaw = () => q;
     q.select = async () => live;
     q.forUpdate = () => { q.locking = true; return q; };
     q.noWait = () => { calls.locks.push(table); return q; };

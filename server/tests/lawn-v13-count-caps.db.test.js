@@ -519,6 +519,35 @@ describeDb('v13 count caps through PostgreSQL', () => {
         expect(await submittedProductLimitFindings({ svc: visit, productIds: [catalog[name].id], serviceDate: '2026-06-10', database: knex })).toEqual([]);
       });
 
+      test('the job card says how much of the year an UNTICKED spot product has used, leaving out this visit and the other property', async () => {
+        const { attachProductFacts } = require('../services/product-card-facts');
+        process.env.GATE_LAWN_V13 = 'true';
+        const f = await fixture(knex);
+        const visit = await f.visit(0, { scheduled_date: '2026-06-10' });
+        const [other] = await knex('customer_properties').insert({ customer_id: f.customerId, address_line1: '200 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: false }).returning('*');
+        const apply = async (name, date, { service = null, property_id = f.property.id, rate = 0.147 } = {}) => {
+          const at = service || (await knex('scheduled_services').insert({ customer_id: f.customerId, property_id, scheduled_date: date, service_type: 'Lawn fixture' }).returning('*'))[0];
+          const [rec] = await knex('service_records').insert({ customer_id: f.customerId, scheduled_service_id: at.id, service_date: date, service_type: 'Lawn fixture' }).returning('*');
+          await knex('property_application_history').insert({ customer_id: f.customerId, product_id: catalog[name].id, application_date: date, application_rate: rate, rate_unit: 'oz', service_record_id: rec.id });
+        };
+        const read = async (name) => {
+          const card = { id: catalog[name].id, conditional: true, lawnDose: {} };
+          const [out] = await attachProductFacts([card], { catalog: [catalog[name]], labelSources: {}, limitsOf: () => ({}), serviceId: visit.id, dbh: knex });
+          return out.yearUse;
+        };
+        expect(await read(ARENA)).toMatchObject({ text: '0 of 2 used this year', alert: null });
+        await apply(ARENA, '2026-02-02');
+        await apply(ARENA, '2026-06-10', { service: visit });
+        await apply(ARENA, '2026-03-16', { property_id: other.id });
+        expect(await read(ARENA)).toMatchObject({ text: '1 of 2 used this year', alert: null, details: expect.arrayContaining(['At least 56 days between treatments']) });
+        await apply(CERTAINTY, '2026-05-20', { rate: 0.0286 });
+        expect(await read(CERTAINTY)).toMatchObject({ text: '1 of 2 used', alert: 'Next allowed June 17.' });
+        await apply(ARENA, '2026-05-01');
+        expect(await read(ARENA)).toMatchObject({ text: '2 of 2 used', alert: 'Yearly limit reached.' });
+        delete process.env.GATE_LAWN_V13;
+        expect(await read(ARENA)).toBeUndefined();
+      });
+
       test('a stored product row is lowered, never replaced or raised: an admin Arena row of 1 stays 1 under the gate', async () => {
         await knex('product_limits').insert({ product_id: catalog[ARENA].id, match_type: 'product', limit_type: 'annual_max_apps', limit_value: 1, limit_unit: 'applications', severity: 'hard_block', description: 'admin' });
         const one = await history(ARENA, ['2026-02-02']);

@@ -15,7 +15,7 @@ it("waits for a current catalog and retries a failed load before mounting a visi
   render(<Panel visitId="Visit" onClose={vi.fn()} />);
   expect(screen.getByRole("status")).toHaveTextContent("Loading visit products");
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Visit • Fixture")).toBeVisible();
   expect(adminFetch).toHaveBeenCalledTimes(2);
 });

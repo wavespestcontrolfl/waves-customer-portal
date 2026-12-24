@@ -121,21 +121,19 @@ describe('scoring', () => {
     expect(evalLib.costUsd('gpt-6-astra', { input_tokens: null, output_tokens: null, reasoning_tokens: null })).toBeNull();
     expect(evalLib.costUsd('gpt-6-astra', { input_tokens: 100, output_tokens: null })).toBeNull();
     expect(evalLib.costUsd('gemini-3.8-flash', { input_tokens: 100, output_tokens: 10, reasoning_tokens: null })).toBe(evalLib.costUsd('gemini-3.8-flash', { input_tokens: 100, output_tokens: 10, reasoning_tokens: 0 }));
-    const nullUsage = evalLib.scoreResult(testCase, analysis({ usage: { input_tokens: null, output_tokens: null, reasoning_tokens: null } }), { adjust: (s) => s });
+    const nullUsage = evalLib.scoreResult(testCase, analysis({ usage: { input_tokens: null, output_tokens: null, reasoning_tokens: null } }));
     expect(nullUsage.costUsd).toBeNull();
     expect(nullUsage.unpricedLegs).toBe(1);
   });
 
   test('a complete replay scores deltas per known metric, reports undeterminable keys and the model\'s naming discipline', () => {
-    const r = evalLib.scoreResult(testCase, analysis(), { adjust: (scores) => ({ ...scores, turf_density: scores.turf_density + 5 }) });
+    const r = evalLib.scoreResult(testCase, analysis());
     expect(r.status).toBe('complete');
-    // derived: turf 70, weeds 80, color null, fungus 75 (minor), thatch 60 (moderate), stress 50 (drought moderate; insect unknown ignored)
-    expect(r.derived).toMatchObject({ turf_density: 70, weed_suppression: 80, color_health: null, fungus_control: 75, thatch_level: 60, stress_damage: 50 });
-    expect(r.adjusted.turf_density).toBe(75);
-    expect(r.adjusted.color_health).toBeNull();
-    expect(r.deltas.vsConfirmed).toEqual({ turf_density: 0, weed_suppression: -5, fungus_control: 0, thatch_level: 0, stress_damage: -5 });
-    expect(r.deltas.vsLegacyAi).toEqual({ turf_density: 0, weed_suppression: -5, fungus_control: 0, thatch_level: 0, stress_damage: 0 });
-    expect(r.undeterminable).toEqual(['color_health']);
+    // derived: fungus 75 (minor), thatch 60 (moderate), stress 50 (drought moderate; insect unknown ignored)
+    expect(r.derived).toMatchObject({ fungus_control: 75, thatch_level: 60, stress_damage: 50 });
+    expect(r.deltas.vsConfirmed).toEqual({ fungus_control: 0, thatch_level: 0, stress_damage: -5 });
+    expect(r.deltas.vsLegacyAi).toEqual({ fungus_control: 0, thatch_level: 0, stress_damage: 0 });
+    expect(r.undeterminable).toEqual(['turf_density', 'weed_suppression', 'color_health']);
     expect(r.causeNamedBelowModerate).toEqual([{ finding_id: 'F2', name: 'Chinch bug damage', confidence: 'low', label: undefined }]);
     // The vocabulary is the production governed-cause lexicon, generic classes included: a low "fungal activity",
     // "disease pressure" or "insect damage" counts; a symptom-only name never does.
@@ -233,21 +231,22 @@ describe('scoring', () => {
   });
 
   test('summary: MAE + bias per metric, undeterminable and unavailable rates, provider mix, percentiles, cost, repeat variance', () => {
-    const a1 = evalLib.scoreResult(testCase, analysis(), { adjust: (s) => s });
-    const a2 = evalLib.scoreResult(testCase, analysis({ scores: { turf_density: 80, weed_coverage: 20, color_health: 8 }, latencyMs: 6000, provider: 'openai', model: 'gpt-6-astra', fallbackUsed: true }), { adjust: (s) => s });
+    const a1 = evalLib.scoreResult(testCase, analysis());
+    const a2 = evalLib.scoreResult(testCase, analysis({ severities: { ...analysis().severities, fungal_activity: { level: 'none', confidence: 'high', evidence: '' } }, latencyMs: 6000, provider: 'openai', model: 'gpt-6-astra', fallbackUsed: true }));
     const u = evalLib.scoreResult({ ...testCase, assessmentId: 'a2' }, { status: 'unavailable', reason: 'all_providers_failed', latencyMs: 500 });
     const summary = evalLib.summarize([a1, a2, u]);
     expect(summary).toMatchObject({ runs: 3, cases: 2, unavailable: 1, unavailableRate: 0.333 });
     expect(summary.byProvider).toEqual({ 'gemini:gemini-3.8-flash': 1, 'openai:gpt-6-astra (fallback)': 1, unavailable: 1 });
-    // turf: |70-75| = 5 and |80-75| = 5 → MAE 5, bias (−5 + 5)/2 = 0
-    expect(summary.mae.vsConfirmed.turf_density).toEqual({ mae: 5, bias: 0, n: 2 });
-    expect(summary.mae.vsLegacyAi.turf_density).toEqual({ mae: 5, bias: 5, n: 2 });
+    // stress: 50 both times against a confirmed 55 → MAE 5, bias −5. Density has no number to compare.
+    expect(summary.mae.vsConfirmed.stress_damage).toEqual({ mae: 5, bias: -5, n: 2 });
+    expect(summary.mae.vsConfirmed.fungus_control.n).toBe(2);
+    expect(summary.mae.vsConfirmed.turf_density).toEqual({ mae: null, bias: null, n: 0 });
     // No priced leg is an unknown spend, never $0.
-    const unpriced = evalLib.summarize([evalLib.scoreResult(testCase, analysis({ model: 'gemini-override' }), { adjust: (s) => s })]);
+    const unpriced = evalLib.summarize([evalLib.scoreResult(testCase, analysis({ model: 'gemini-override' }))]);
     expect(unpriced.costUsd).toEqual({ total: null, perRun: null, priced: 0, unpriced: 1 });
     expect(evalLib.renderMarkdown(unpriced)).toMatch(/est\. cost \$n\/a .*1 with an unpriced leg — spend unknown/);
     // A partially priced chain sits outside the total and is disclosed next to it.
-    const partial = evalLib.summarize([a1, evalLib.scoreResult(testCase, analysis({ failures: [{ provider: 'gemini', model: 'gemini-override', reason: 'x', usage: { input_tokens: 5, output_tokens: 5 } }] }), { adjust: (s) => s })]);
+    const partial = evalLib.summarize([a1, evalLib.scoreResult(testCase, analysis({ failures: [{ provider: 'gemini', model: 'gemini-override', reason: 'x', usage: { input_tokens: 5, output_tokens: 5 } }] }))]);
     expect(partial.costUsd).toEqual({ total: 0.0255, perRun: 0.0255, priced: 1, unpriced: 1 });
     // Omitted context is counted per field and disclosed in the report.
     const omittedCase = { ...testCase, context: { ...testCase.context, omitted: [{ field: 'grassType', reason: 'profile_touched_since_visit' }, { field: 'irrigation', reason: 'no_profile' }] } };
@@ -259,22 +258,21 @@ describe('scoring', () => {
     expect(evalLib.renderMarkdown(summary, [], { promptVersion: 'lawn-visit-v1', promptDigest: 'abcdef0123456789', propertyHistory: false })).toMatch(/\nprompt lawn-visit-v1 · digest abcdef0123456789 · fixture property history off\n/);
     expect(evalLib.provenanceLine({})).toBe('prompt unknown · digest unknown · fixture property history unknown');
     expect(evalLib.provenanceLine({ promptVersion: 'v', promptDigest: 'd', propertyHistory: true })).toBe('prompt v · digest d · fixture property history on');
-    expect(summary.mae.vsConfirmed.color_health).toEqual({ mae: 0, bias: 0, n: 1 }); // a2 color 8 → 80 = confirmed 80; a1 undeterminable
-    expect(summary.undeterminableRate.color_health).toBe(0.5);
+    expect(summary.undeterminableRate).toMatchObject({ color_health: 1, stress_damage: 0 });
     expect(summary.causeNamedBelowModerate).toBe(2);
     expect(summary.latencyMs).toEqual({ p50: 4200, p95: 6000 });
     expect(summary.tokens).toEqual({ input: 18000, output: 8000, reasoning: 2000 });
     expect(summary.costUsd.priced).toBe(2);
-    expect(summary.repeatVariance.turf_density).toBe(7.1); // stddev of [70, 80]
-    expect(summary.repeatVariance.color_health).toBeNull(); // only one determinable value
+    expect(summary.repeatVariance.stress_damage).toBe(0); // 50 both times
+    expect(summary.repeatVariance.color_health).toBeNull(); // never a number
   });
 
   test('the markdown report names the run, the metric table and one row per replay', () => {
-    const r = { ...evalLib.scoreResult(testCase, analysis(), { adjust: (s) => s }), inputHash: 'a'.repeat(64), contextHash: 'b'.repeat(64), repeatIndex: 1 };
+    const r = { ...evalLib.scoreResult(testCase, analysis()), inputHash: 'a'.repeat(64), contextHash: 'b'.repeat(64), repeatIndex: 1 };
     const md = evalLib.renderMarkdown(evalLib.summarize([r]), [r], { title: 'T' });
     expect(md).toContain('## T');
-    expect(md).toContain('| turf_density | 5 |');
-    expect(md).toMatch(/\| a1 \| 2026-08-30 \| 2 \| complete \| gemini \| 4200 \| 70 \(-5\) \| 80 \(-5\) \| n\/d \|/);
+    expect(md).toContain('| stress_damage | 5 | -5 | 1 |');
+    expect(md).toMatch(/\| a1 \| 2026-08-30 \| 2 \| complete \| gemini \| 4200 \| n\/d \| n\/d \| n\/d \| 75 \(0\) \|/);
     expect(md).toContain('general lawn stress @ low (n/d)');
     expect(md).toContain(`| a1 | 2 | ${'a'.repeat(64)} | ${'b'.repeat(64)} |`);
   });
@@ -509,7 +507,7 @@ describe('runner', () => {
       loadPhoto: async () => ({ data: 'YQ==', mimeType: 'image/jpeg' }),
     }, { repeat: 2 });
     expect(output.results[0]).toMatchObject({
-      status: 'complete', derived: { turf_density: 70, weed_suppression: 80, color_health: null },
+      status: 'complete', undeterminable: expect.arrayContaining(['turf_density', 'weed_suppression', 'color_health']),
     });
     expect(output.results[1]).toMatchObject({ status: 'unavailable', derived: null });
     for (const result of output.results) expect(result.inputHash).toBe(result.contextHash);

@@ -22,7 +22,10 @@
 const {
   TERMITE_LIQUID_DILUTION_METHODS,
   TERMITE_NON_DILUTION_METHODS,
+  TERMITE_NO_LENGTH_METHODS,
+  TERMITE_NO_DEPTH_METHODS,
   TERMITE_PERIMETER_METHODS,
+  FOUNDATION_TYPES,
 } = require('../../shared/termite-treatment-methods.json');
 
 // Palm names for the T&S "Palm types seen" chips: the rows of the field guide's
@@ -125,7 +128,7 @@ const PROJECT_TYPES = {
       // notice was affixed. The routine-maintenance clause covers the FORM,
       // not the content.
       { key: 'areas_not_inspected', label: 'Areas not inspected / why', type: 'textarea', placeholder: 'Visible accessible areas not inspected and why; inaccessible areas (e.g. attic decked over, locked shed). Write "None" if everything visible was inspected.' },
-      { key: 'termite_type', label: 'Termite species (if found)', type: 'select', options: ['None observed', 'Eastern subterranean', 'Formosan', 'Drywood', 'Dampwood', 'Unknown — sample collected'] },
+      { key: 'termite_type', label: 'Termite species (if found)', type: 'select', options: ['None observed', 'Eastern subterranean', 'Formosan', 'Drywood', 'Dampwood', 'Unknown', 'Unknown — sample collected'] },
       { key: 'activity_status', label: 'Activity status', type: 'select', options: ['No activity', 'Old / inactive damage', 'Active infestation'] },
       { key: 'infestation_extent', detail: true, label: 'Infestation extent', type: 'textarea' },
       { key: 'treatment_recommendation', detail: true, label: 'Recommended treatment', type: 'textarea' },
@@ -1024,7 +1027,12 @@ const PROJECT_TYPES = {
       // is a liquid-dilution one.
       { key: 'percent_solution', label: '% solution', type: 'text', placeholder: 'e.g. 0.06%', requiredUnless: { field: 'treatment_method', values: TERMITE_NON_DILUTION_METHODS } },
       { key: 'epa_registration', label: 'EPA reg. no.', type: 'text', placeholder: 'e.g. 100-1503' },
-      { key: 'linear_feet_or_stations', label: 'Linear feet / stations', type: 'textarea' },
+      // Foam, spot, drilled and wood work has no run of soil to measure (owner 2026-12-23).
+      { key: 'linear_feet_or_stations', label: 'Linear feet / stations', type: 'textarea', requiredUnless: { field: 'treatment_method', values: TERMITE_NO_LENGTH_METHODS } },
+      // The label's volume is per foot of treatment depth, never the size of the trench dug (owner 2026-12-23).
+      { key: 'foundation_type', label: 'Foundation type', type: 'select', options: FOUNDATION_TYPES, requiredUnless: { field: 'treatment_method', values: TERMITE_NO_DEPTH_METHODS }, tapOnly: true },
+      { key: 'treatment_depth_ft', label: 'Treatment depth (ft)', type: 'text', placeholder: 'From grade to the top of the footing', requiredUnless: { field: 'treatment_method', values: TERMITE_NO_DEPTH_METHODS } },
+      { key: 'trench_size', label: 'Trench dug', type: 'text', placeholder: 'e.g. 6 in wide × 6 in deep' },
       { key: 'gallons_or_amount', label: 'Gallons / amount applied', type: 'textarea' },
       // FS 482.2265 posted-notice duty on exterior/perimeter applications —
       // the report asserts field practice was followed (owner Q2 answer).
@@ -1180,7 +1188,8 @@ const PROJECT_TYPES = {
       { key: 'concentration_pct', label: 'Concentration (%)', type: 'text', section: 'Application 1 — product & chemistry', placeholder: 'e.g. 0.060', disableDictation: true },
       { key: 'square_footage', label: 'Square footage treated', type: 'text', section: 'Application 1 — product & chemistry', disableDictation: true },
       { key: 'linear_feet', label: 'Linear feet treated', type: 'text', section: 'Application 1 — product & chemistry', placeholder: 'For trenching / perimeter applications', disableDictation: true },
-      { key: 'trench_depth_ft', label: 'Trench / rod depth (ft)', type: 'text', section: 'Application 1 — product & chemistry', placeholder: 'Vertical barrier depth, e.g. 0.5 (label rate is per ft of depth)', disableDictation: true },
+      { key: 'foundation_type', label: 'Foundation type', type: 'select', section: 'Application 1 — product & chemistry', options: FOUNDATION_TYPES },
+      { key: 'trench_depth_ft', label: 'Treatment depth (ft)', type: 'text', section: 'Application 1 — product & chemistry', placeholder: 'From grade to the top of the footing, not the size of the trench', disableDictation: true },
       { key: 'gallons_applied', label: 'Gallons of finished solution applied', type: 'text', section: 'Application 1 — product & chemistry', disableDictation: true },
       // Jobs that combine methods (e.g. a Bora-Care wood treatment plus a
       // Termidor soil barrier) record each product as its own application so
@@ -1206,7 +1215,8 @@ const PROJECT_TYPES = {
           { key: 'concentration_pct', label: 'Concentration (%)', type: 'text', placeholder: 'e.g. 0.060', disableDictation: true },
           { key: 'square_footage', label: 'Square footage treated', type: 'text', disableDictation: true },
           { key: 'linear_feet', label: 'Linear feet treated', type: 'text', placeholder: 'For trenching / perimeter applications', disableDictation: true },
-          { key: 'trench_depth_ft', label: 'Trench / rod depth (ft)', type: 'text', placeholder: 'Vertical barrier depth, e.g. 0.5 (label rate is per ft of depth)', disableDictation: true },
+          { key: 'foundation_type', label: 'Foundation type', type: 'select', options: FOUNDATION_TYPES },
+          { key: 'trench_depth_ft', label: 'Treatment depth (ft)', type: 'text', placeholder: 'From grade to the top of the footing, not the size of the trench', disableDictation: true },
           { key: 'gallons_applied', label: 'Gallons of finished solution applied', type: 'text', disableDictation: true },
         ],
       },
@@ -1536,6 +1546,7 @@ module.exports = {
   WDO_CONSTRUCTION_OPTIONS,
   TERMITE_LIQUID_DILUTION_METHODS,
   TERMITE_NON_DILUTION_METHODS,
+  TERMITE_NO_LENGTH_METHODS,
   TERMITE_PERIMETER_METHODS,
   getProjectType,
   isValidProjectType,

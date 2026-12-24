@@ -5,7 +5,7 @@
 // actually rendered — never the raw query value.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // header (same spot as Schedule's Add Appointment), so exercise that wiring.
 const mockAddAssessment = vi.fn();
 vi.mock("./PhotoAssessmentsPage", () => ({
+  stageOf: () => ({ key: "analyzed", label: "Analyzed" }),
   default: ({ embedded, onSecondaryNav }) => {
     React.useEffect(() => {
       if (!embedded || !onSecondaryNav) return undefined;
@@ -33,12 +34,14 @@ vi.mock("./PhotoAssessmentsPage", () => ({
 vi.mock("./LawnAssessmentPanel", () => ({
   default: () => <div>Field workspace</div>,
 }));
+vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminUsage", () => ({
   trackAdminPageView: vi.fn(),
 }));
 
 import AssessmentsHubPage from "./AssessmentsHubPage";
 import { trackAdminPageView } from "../../lib/adminUsage";
+import { adminFetch } from "../../lib/adminFetch";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -95,9 +98,9 @@ describe("AssessmentsHubPage usage reporting", () => {
     );
     trackAdminPageView.mockClear();
 
-    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
     expect(await screen.findByText("Field workspace")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
 
     expect(trackAdminPageView).toHaveBeenCalledTimes(1);
     expect(trackAdminPageView).toHaveBeenCalledWith({
@@ -113,12 +116,12 @@ describe("AssessmentsHubPage usage reporting", () => {
     const add = screen.getByRole("button", { name: "Add Assessment" });
     // Header actions share the title row across command presentations.
     expect(add.closest(".ui-command-heading")).toContainElement(
-      screen.getByRole("heading", { level: 1, name: "Assessments" }),
+      screen.getByRole("heading", { level: 1, name: "Documents" }),
     );
     fireEvent.click(add);
     expect(mockAddAssessment).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /Field/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
     expect(await screen.findByText("Field workspace")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Add Assessment" }),
@@ -143,7 +146,7 @@ describe("AssessmentsHubPage tabs by staff role", () => {
         screen.queryByText("Lead magnets workspace"),
       ).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Leads" }),
+        screen.queryByRole("button", { name: "Prospects" }),
       ).not.toBeInTheDocument();
       expect(trackAdminPageView).toHaveBeenCalledWith({
         pathname: "/admin/lawn-assessments",
@@ -161,13 +164,38 @@ describe("AssessmentsHubPage tabs by staff role", () => {
     expect(screen.queryByText("Lead magnets workspace")).not.toBeInTheDocument();
   });
 
+  it("opens one assessment for a technician to read and send to the contact on file, and closes back to Field", async () => {
+    signIn("technician");
+    adminFetch.mockResolvedValue({ ok: true, json: async () => ({
+      assessment: { id: "a1", status: "analyzed", headline: "Chinch bug damage", can_release: true, report_url: "https://example.test/r", contact: { first_name: "Pat", email: "pat@example.test" } },
+      photos: [], tech_view: null, edits: null, sent: true, channels: { email: { sent: true } }, reportUrl: "https://example.test/r",
+    }) });
+    renderHub("/admin/lawn-assessments?open=lawn:a1");
+
+    expect(await screen.findByText("Chinch bug damage")).toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledWith("/admin/photo-assessments/lawn/a1");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Send report to customer" }));
+    expect(dialog.getByLabelText("Recipient email")).toHaveValue("pat@example.test");
+    expect(dialog.getByLabelText("Recipient email")).toHaveAttribute("readonly");
+    fireEvent.click(dialog.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/photo-assessments/lawn/a1/send-report", { method: "POST", body: { email: "pat@example.test" } }));
+    fireEvent.click(await dialog.findByRole("button", { name: "Done" }));
+    for (const name of ["Copy", "Get link", "Link…", "Edit"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByText("Chinch bug damage")).not.toBeInTheDocument());
+    expect(screen.getByText("Field workspace")).toBeInTheDocument();
+  });
+
   it("keeps Leads as the default with both tabs for an admin", () => {
     signIn("admin");
     renderHub();
 
     expect(screen.getByText("Lead magnets workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Leads" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Field" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prospects" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lawn" })).toBeInTheDocument();
   });
 });
 

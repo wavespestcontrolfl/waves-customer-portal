@@ -369,7 +369,7 @@ function SessionFooterBar({ sessionId, copied, busy, onCopy, onNewSession, onDel
           label="Session actions"
           className="min-w-0"
           actions={[
-            { key: "copy", label: copied ? "Copied" : "Copy ID", quiet: true, disabled: !sessionId, onClick: onCopy },
+            { key: "copy", label: copied ? "Copied" : "Copy", quiet: true, disabled: !sessionId, onClick: onCopy },
             { key: "new", label: "New session", quiet: true, disabled: busy, onClick: onNewSession },
             { key: "delete", label: "Delete session", quiet: true, disabled: !sessionId || busy, onClick: onDeleteSession },
           ]}

@@ -210,7 +210,7 @@ describe('Newsletter subscriber list reads', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Subscribers could not be loaded: Synthetic outage');
     expect(screen.queryByText('No subscribers in this filter.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('reader@example.com');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });

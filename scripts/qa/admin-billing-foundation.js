@@ -220,13 +220,13 @@ async function recoveryWorkflow(page, server, state, report, name) {
   await page.getByText("Visits couldn't be loaded.").waitFor();
   assert.equal(await page.getByText(/No uninvoiced visits/).count(), 0);
   state.failures.delete('GET /api/admin/billing-recovery/leaks');
-  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByRole('button', { name: 'Create draft', exact: true }).first().waitFor();
   state.failures.add('GET /api/admin/billing-recovery/at-risk-mrr');
   await page.goto(`${server.baseUrl}/admin/billing-recovery?tab=at-risk`);
   await page.getByText("Accounts at risk couldn't be loaded.").waitFor();
   state.failures.delete('GET /api/admin/billing-recovery/at-risk-mrr');
-  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByRole('link', { name: /Casey Example/ }).waitFor();
 }
 
@@ -246,10 +246,10 @@ async function payerWorkflow(page, server, state, report, name) {
   await geometry(page, state, 'Payer editor');
   await screenshot(page, report, `${name}-payer-editor`);
   const key = 'PUT /api/admin/payers/42';
-  await pendingAction(page, state, editor.getByRole('button', { name: 'Save payer' }), key, holdFailure(state, key));
+  await pendingAction(page, state, editor.getByRole('button', { name: 'Save', exact: true }), key, holdFailure(state, key));
   assert.equal(await editor.getByLabel('Notes').inputValue(), 'Retain this payer draft.');
   assert.equal(await editor.getByLabel('Payment terms').inputValue(), 'net15');
-  await editor.getByRole('button', { name: 'Save payer' }).click();
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.waitFor({ state: 'hidden' });
   const writes = state.requests.filter((request) => request.method === 'PUT');
   assert.equal(writes.length, 2);
@@ -294,7 +294,7 @@ async function payerWorkflow(page, server, state, report, name) {
   await aging.getByText('Synthetic request failed. Try again.', { exact: true }).waitFor();
   assert.equal(await aging.getByText(/No unpaid statements/).count(), 0);
   state.failures.delete('GET /api/admin/payers/ar-aging');
-  await aging.getByRole('button', { name: 'Try again', exact: true }).click();
+  await aging.getByRole('button', { name: 'Retry', exact: true }).click();
   await aging.getByRole('button', { name: payerName, exact: true }).waitFor();
   await geometry(page, state, 'Unpaid statements');
   await screenshot(page, report, `${name}-payer-aging`);

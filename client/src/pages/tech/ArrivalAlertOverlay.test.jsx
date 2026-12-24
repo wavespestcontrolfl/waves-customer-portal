@@ -23,9 +23,9 @@ it('keeps the technician retry pair available without Dispatch or acknowledgemen
     onOpenDispatch={vi.fn()} onDismissNotice={vi.fn()} />);
   const dialog = screen.getByRole('dialog', { name: 'Arrival alert status' });
   expect(within(dialog).getAllByRole('button')).toHaveLength(2);
-  expect(button('Try again')).toHaveClass('ui-btn-primary', 'ui-control-touch');
-  expect(button('Back to Today')).toHaveClass('ui-control-touch');
-  fireEvent.click(button('Try again'));
+  expect(button('Retry')).toHaveClass('ui-btn-primary', 'ui-control-touch');
+  expect(button('Back')).toHaveClass('ui-control-touch');
+  fireEvent.click(button('Retry'));
   expect(retry).toHaveBeenCalledOnce();
   expect(close).not.toHaveBeenCalled();
   fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -37,12 +37,12 @@ it('shows only Back while loading and keeps the admin actions in one row after l
   const props = { target, isAdminRole: true, onClose: () => order.push('close'),
     onOpenDispatch: () => order.push('dispatch'), onDismissNotice: id => order.push(id) };
   const { rerender } = render(<ReadOnlyAlertVisitSheet {...props} loading />);
-  expect(screen.getAllByRole('button')).toEqual([button('Back to Today')]);
+  expect(screen.getAllByRole('button')).toEqual([button('Back')]);
   rerender(<ReadOnlyAlertVisitSheet {...props} />);
-  expect(button('Got it').parentElement).toHaveClass('u-mobile-slider');
-  fireEvent.click(button('Got it'));
+  expect(button('Done').parentElement).toHaveClass('u-mobile-slider');
+  fireEvent.click(button('Done'));
   expect(order).toEqual(['sample', 'close']);
-  fireEvent.click(button('Open Dispatch'));
+  fireEvent.click(button('Dispatch'));
   expect(order).toEqual(['sample', 'close', 'close', 'dispatch']);
 });
 
@@ -54,8 +54,18 @@ it('keeps the active visit and notice callbacks distinct', () => {
   expect(button('Actions')).toHaveClass('ui-btn-primary', 'ui-control-touch');
   fireEvent.click(button('Actions'));
   expect(open).toHaveBeenCalledWith(service);
-  fireEvent.click(button('Got it'));
+  fireEvent.click(button('Done'));
   expect(dismiss).toHaveBeenCalledWith('sample');
+});
+
+it.each([
+  ['Leave now', 1, 60000],
+  ['Arrival window passed', 1, -60000],
+  ['Arrival window passed', 2, 60000],
+])('the visit banner says "%s" (stage %i, window ends in %i ms)', (title, stage, left) => {
+  const notice = { id: 'sample', payload: { stage, promised_window: { end_at: new Date(Date.now() + left).toISOString() } } };
+  render(<VisitArrivalBanner alert={{ ...target, notice, service: { id: 'example-visit' } }} onOpenActions={vi.fn()} />);
+  expect(screen.getByTestId('visit-arrival-banner')).toHaveTextContent(title);
 });
 
 it('only offers Dismiss on a visible error', () => {

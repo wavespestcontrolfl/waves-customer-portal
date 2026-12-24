@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+// Termite treatment short form: what it asks, what holds Complete, what only
+// reminds, and the /complete body checked against the server's own rules.
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+vi.mock('../../lib/service-photo-recovery', async (original) => ({
+  ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
+}));
+vi.mock('../../lib/completion-photo', () => ({
+  prepareCompletionPhoto: async (file) => ({ data: `data:image/jpeg;base64,${file.name}`, name: file.name, capturedAt: null }),
+}));
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import FastCompleteTermiteTreatmentSheet from './FastCompleteTermiteTreatmentSheet';
+import { validateTypedFindings } from '../../../../server/services/service-report/activity-indicators.js';
+
+vi.setConfig({ testTimeout: 30000 });
+beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const VISIT = {
+  id: 'svc-t', customerId: 'cust-1', propertyId: 'prop-1', catalogServiceId: 'cat-t', serviceKey: 'termite_trenching',
+  serviceType: 'Termite Trenching Service', scheduledDate: '2026-12-23', address: { line1: '100 Sample Street' }, status: 'confirmed',
+};
+const SERVICE = { id: 'svc-t', customerName: 'Pat Sample', serviceType: 'Termite Trenching Service', address: '100 Sample Street' };
+const CONTEXT = {
+  enabled: true, eligible: true, reason: null, service: VISIT, bookedWork: 'trench', tracedFeet: null, wrapUp: false,
+  products: [
+    { id: 'sc', name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', formulation: 'SC' },
+    { id: 'foam', name: 'Termidor Foam', category: 'termiticide', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%', formulation: 'liquid' },
+    { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },
+    { id: 'new', name: 'Newguard Termiticide', category: 'termiticide', formulation: 'SC' },
+  ],
+};
+
+async function open(context = {}, props = {}) {
+  const calls = [];
+  const request = vi.fn(async (path, options) => {
+    calls.push({ path, options });
+    if (path.endsWith('/termite-treatment/fast-context')) {
+      if (context instanceof Error) throw context;
+      return { ...CONTEXT, ...context };
+    }
+    if (path.endsWith('/complete')) return { success: true };
+    return {};
+  });
+  render(<FastCompleteTermiteTreatmentSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} {...props} />);
+  await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
+  return { body: () => JSON.parse(calls.find((call) => call.path.endsWith('/complete')).options.body) };
+}
+const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText(/What you treated/), { target: { value } });
+const footer = () => document.querySelector('.tech-visit-complete');
+async function addPhoto(label) {
+  fireEvent.change(screen.getByLabelText(`${label} photo file`), { target: { files: [new File(['x'], `${label}.jpg`, { type: 'image/jpeg' })] } });
+  await screen.findByRole('button', { name: `Retake ${label} photo` });
+}
+const accepted = (values) => validateTypedFindings({ type: 'termite_treatment', values, expectedType: 'termite_treatment', enforceRequired: true });
+
+describe('termite treatment short form', () => {
+  test('a trench job completes with a record the server accepts', async () => {
+    const { body } = await open();
+    expect(screen.getByRole('button', { name: 'Trench' }).getAttribute('aria-pressed')).toBe('true');
+    for (const gone of [/activity score/i, /warranty/i, /Evidence observed/i]) expect(screen.queryByText(gone)).toBeNull();
+    note('Trenched around the whole house for subterranean termites.');
+    tap(/^Termidor SC/);
+    type('Feet treated', '160');
+    expect(screen.getByText('Pick the foundation type.')).toBeTruthy();
+    tap('Slab-on-grade');
+    expect([screen.getByLabelText('Trench width (in)').value, screen.getByLabelText('Trench depth (in)').value]).toEqual(['6', '6']);
+    expect(screen.getByText('Enter the treatment depth.')).toBeTruthy();
+    expect(screen.getByLabelText('Gallons of mix').value).toBe('');
+    type('Treatment depth (ft)', '1');
+    expect(screen.getByLabelText('Gallons of mix').value).toBe('64');
+    expect(screen.getByText('51.2 fl oz Termidor SC · 0.06% · EPA 7969-210')).toBeTruthy();
+    // A hard job may go stronger; a spot treatment offers no choice and stays at 0.06%.
+    expect(screen.getByRole('button', { name: '0.06%' }).getAttribute('aria-pressed')).toBe('true');
+    tap('0.125%');
+    expect(screen.getByText('102 fl oz Termidor SC · 0.125% · EPA 7969-210')).toBeTruthy();
+    tap('Spot treatment');
+    expect(screen.queryByRole('button', { name: '0.125%' })).toBeNull();
+    tap('Trench');
+    tap('0.09%');
+    tap('Yes');
+    await addPhoto('Before');
+    await addPhoto('After');
+    await addPhoto('Posted notice');
+    expect(screen.queryByText(/doesn’t say which termites/)).toBeNull();
+    fireEvent.click(footer());
+    await screen.findByText('Termite treatment complete');
+
+    const sent = body();
+    expect(sent.structuredFindings.type).toBe('termite_treatment');
+    expect(accepted(sent.structuredFindings.values)).toEqual({ ok: true, errors: [], missing: [] });
+    expect(sent.structuredFindings.values).toMatchObject({ target_termite: 'Subterranean termites', areas_treated: 'Foundation perimeter', posted_notice: 'Yes', foundation_type: 'Slab-on-grade', percent_solution: '0.09%', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep' });
+    expect(sent.products).toEqual([expect.objectContaining({ productId: 'sc', totalAmount: 76.8, rate: 1.2, targets: ['Subterranean termites'], areaValue: 160 })]);
+    expect(sent.completionPhotos.map((photo) => [photo.photoType, photo.caption])).toEqual([['before', undefined], ['after', undefined], ['after', 'Posted notice']]);
+    expect(sent).not.toHaveProperty('activityScore');
+    expect(sent.expectedVisit).toBeTruthy();
+  });
+
+  test('no termite type in the note reminds and never holds; a foam job asks no feet', async () => {
+    const { body } = await open({ bookedWork: 'foam' });
+    note('Foamed the wall void.');
+    tap(/^Termidor Foam/);
+    expect(screen.queryByLabelText('Feet treated')).toBeNull();
+    type('How much?', '20');
+    tap('Not needed');
+    tap('Can’t take the photos?');
+    expect(screen.getByText(/doesn’t say which termites/)).toBeTruthy();
+    expect(footer().disabled).toBe(false);
+    fireEvent.click(footer());
+    await screen.findByText('Termite treatment complete');
+    const { values } = body().structuredFindings;
+    expect(values).not.toHaveProperty('target_termite');
+    expect(accepted(values)).toEqual({ ok: true, errors: [], missing: [] });
+  });
+
+  test('a trench job waits for the notice; the notice is never read from the note', async () => {
+    await open({ tracedFeet: 160 });
+    note('Posted the notice. Trenched the house.');
+    expect(screen.getByRole('button', { name: 'Yes' }).getAttribute('aria-pressed')).toBe('false');
+    tap(/^Termidor SC/);
+    expect(screen.getByLabelText('Feet treated').value).toBe('160');
+    expect(screen.getByText('From your map trace')).toBeTruthy();
+    tap('Slab-on-grade');
+    type('Treatment depth (ft)', '1');
+    type('Gallons of mix', '');
+    expect(screen.getByText('Enter the gallons of mix for Termidor SC.')).toBeTruthy();
+    type('Gallons of mix', '60');
+    type('Treatment depth (ft)', '2');
+    expect(screen.getByLabelText('Gallons of mix').value).toBe('60');
+    expect(screen.getByText('Was the notice posted?')).toBeTruthy();
+    for (const answer of ['No', 'Not needed']) {
+      tap(answer);
+      expect(screen.getByText('Post the notice, then tap Yes.')).toBeTruthy();
+      expect(footer().disabled).toBe(true);
+    }
+    tap('Yes');
+    expect(footer().textContent).toBe('Add the 2 required photos');
+  });
+
+  test('a wrong read is tapped off, and an unknown product asks its strength and EPA number', async () => {
+    const { body } = await open({ bookedWork: 'spot' });
+    note('Treated the garage for drywood termites.');
+    tap('Garage / slab edge');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search products' }), { target: { value: 'Newguard' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Newguard/ }));
+    type('How much?', '3');
+    expect(screen.getByText('Enter the strength for Newguard Termiticide.')).toBeTruthy();
+    type('Strength', '0.05%');
+    expect(screen.getByText('Enter the EPA number for Newguard Termiticide.')).toBeTruthy();
+    type('EPA number', '1-23');
+    tap('Not needed');
+    tap('Can’t take the photos?');
+    fireEvent.click(footer());
+    await screen.findByText('Termite treatment complete');
+    const { values } = body().structuredFindings;
+    expect(values).toMatchObject({ target_termite: 'Drywood termites', percent_solution: '0.05%', epa_registration: '1-23' });
+    expect(values).not.toHaveProperty('areas_treated');
+  });
+
+  test('a visit the server refuses points to the full form; a failed read offers Try again', async () => {
+    await open({ eligible: false, reason: 'grouped_visit' });
+    expect(screen.getByText('This visit needs the full form.')).toBeTruthy();
+    cleanup();
+    await open(Object.assign(new Error('not_termite_treatment'), { status: 409 }));
+    expect(screen.getByText('This visit needs the full form.')).toBeTruthy();
+    cleanup();
+    await open({ eligible: false, reason: 'catalog_unavailable' });
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+});

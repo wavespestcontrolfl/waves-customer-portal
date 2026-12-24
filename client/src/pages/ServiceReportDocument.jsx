@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { WAVES_FL_LICENSE_LINE, WAVES_PRODUCTS_SAFETY_URL, WAVES_SUPPORT_PHONE_DISPLAY } from '../constants/business';
-import { cleanVisitSummary, printedVisitSummary, hidesTreatedAreas, reserviceCardView, reserviceAsksView } from './ReportViewPage';
+import { cleanVisitSummary, withoutFormNote, printedVisitSummary, hidesTreatedAreas, reserviceCardView, reserviceAsksView } from './ReportViewPage';
+import { reserviceLeadRows } from '../components/report/panels/reportPanelUtils';
 import { epaReg, isProductApplication, reportHasRodenticide } from '../lib/product-application';
 import { TERMITE_V2_DASHBOARD_FIELD_KEYS } from '../components/report/termiteV2/fieldKeys';
 import { COCKROACH_V2_DASHBOARD_FIELD_KEYS } from '../components/report/cockroachV2/fieldKeys';
@@ -406,6 +407,101 @@ function ReportFooterInteractiveLink({ reportUrl }) {
   );
 }
 
+const PRINT_LINE = { margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK };
+
+// The re-service lead in print: the same rows as the live page, then the dated lines. No button.
+function ReserviceLeadPrint({ items, steps, expectation }) {
+  return (
+    <>
+      {items.map((item, index) => (
+        <div className="doc-keep" key={`lead-${index}`}>
+          <SectionHeader>{item.label}</SectionHeader>
+          {item.words && <p style={{ ...PRINT_LINE, fontWeight: 600 }}>{item.words}</p>}
+          <p style={PRINT_LINE}>{item.line}</p>
+          {item.why && <InfoRow label={item.why.title}>{item.why.lines.join(' ')}</InfoRow>}
+        </div>
+      ))}
+      {(steps.length > 0 || expectation) && (
+        <div className="doc-keep">
+          <SectionHeader>What to expect</SectionHeader>
+          {steps.map((step) => <InfoRow key={step.when} label={step.when}>{step.text}</InfoRow>)}
+          {!steps.length && <p style={PRINT_LINE}>{expectation}</p>}
+        </div>
+      )}
+    </>
+  );
+}
+
+// Your re-service: the lead when the payload carries it (pest), otherwise the four cards (lawn).
+function ReserviceAsksPrint({ report, view }) {
+  const { items, steps } = reserviceLeadRows(report);
+  if (items.length) return <ReserviceLeadPrint items={items} steps={steps} expectation={view.expectation} />;
+  return <ReserviceCardsPrint view={view} />;
+}
+
+// With the lead in print, the record says each thing once: no generic re-service sentences or expectation lines, and
+// no whole-visit "No activity" row (older reports stored one) beside a pest we treated.
+function reserviceLeadPrintRules(data, reservice) {
+  const { items, steps } = reserviceLeadRows(data.reserviceAsksReport);
+  const shown = items.length > 0;
+  return {
+    callbackLines: shown ? [] : [reservice?.result, reservice?.expectation].filter((line) => typeof line === 'string' && line.trim()),
+    expectationLines: (!shown && data.pestReportV2?.expectations?.whatToExpect?.lines) || [],
+    findings: (Array.isArray(data.findings) ? data.findings : []).filter((finding) => !(steps.length && finding?.category === 'no_activity')),
+  };
+}
+
+function ReserviceCardsPrint({ view }) {
+  return (
+    <>
+      <div className="doc-keep">
+        <SectionHeader>{view.title}</SectionHeader>
+        {view.summary && (
+          <p style={PRINT_LINE}>{view.summary}</p>
+        )}
+      </div>
+      <div className="doc-keep">
+        <SectionHeader>1. What you told us</SectionHeader>
+        {view.told.map((row, index) => (row.words ? (
+          <InfoRow key={`told-${index}`} label={row.label}>{row.words}</InfoRow>
+        ) : (
+          // A message shown by its label only: the same label style as every other row, never body text.
+          <div key={`told-${index}`} className="field-info-row" style={{ display: 'flex', gap: 8, minWidth: 0 }}><Label>{row.label}</Label></div>
+        )))}
+      </div>
+      {view.did.length > 0 && (
+        <div className="doc-keep">
+          <SectionHeader>2. What we did for each</SectionHeader>
+          {view.did.map((row, index) => (
+            <InfoRow key={`did-${index}`} label={row.chip}>
+              {[row.subject, row.line].filter(Boolean).join(': ')}
+            </InfoRow>
+          ))}
+        </div>
+      )}
+      {view.products.length > 0 && (
+        <div className="doc-keep">
+          <SectionHeader>{`${view.did.length > 0 ? 3 : 2}. Products and how they help`}</SectionHeader>
+          {view.products.map((row, index) => (
+            <div key={`product-${index}`} style={{ margin: '3px 0' }}>
+              <InfoRow label={row.name}>{[row.where && `Where: ${row.where}`, row.how && `How it helps: ${row.how}`].filter(Boolean).join(' ') || null}</InfoRow>
+              {!row.where && !row.how && (
+                <p style={PRINT_LINE}>{row.name}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {view.expectation && (
+        <div className="doc-keep">
+          <SectionHeader>{`${[true, view.did.length > 0, view.products.length > 0].filter(Boolean).length + 1}. What to expect`}</SectionHeader>
+          <p style={PRINT_LINE}>{view.expectation}</p>
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function ServiceReportDocument({ data, token }) {
   // Remote images (the traced S3 snapshot, photos) can fail during the
   // headless capture. A heading with no image under it is a broken-looking
@@ -681,6 +777,7 @@ export default function ServiceReportDocument({ data, token }) {
   const reserviceNoApplication = Boolean(reservice && ['inspection_only', 'customer_declined'].includes(reservice.outcome));
   const reserviceIncomplete = Boolean(reservice && reservice.outcome === 'incomplete');
   const reserviceNotPerformed = reserviceNoApplication || reserviceIncomplete;
+  const leadRules = reserviceLeadPrintRules(data, reservice);
   const summaryParagraphs = [];
   if (cockroachV2) {
     summaryParagraphs.push(String(cockroachV2.status.label).replace(/\.$/, '') + '.');
@@ -704,7 +801,8 @@ export default function ServiceReportDocument({ data, token }) {
   const frozenVisitSummary = data.summarySource === 'lawn_visit_summary' && typeof data.summary === 'string' ? data.summary.trim() : '';
   const summaryBody = (termiteV2Summary || cockroachV2 || reserviceNoApplication) ? '' : (frozenVisitSummary || technicianSummary
     || reconciledResult || result?.body || printedVisitSummary(data) || data.dynamicContext?.aiSummary?.body || '');
-  if (summaryBody && !summaryParagraphs.includes(summaryBody)) summaryParagraphs.push(summaryBody);
+  const printedBody = withoutFormNote(summaryBody);
+  if (printedBody && !summaryParagraphs.includes(printedBody)) summaryParagraphs.push(printedBody);
   // The four-section report carries its own "What to expect": the separate
   // block below would print the same thing twice (as the live pest
   // dashboard already suppresses it).
@@ -712,14 +810,14 @@ export default function ServiceReportDocument({ data, token }) {
   if (reservice) {
     // Same precedence as the web hero (smartStatusSummary): an honest
     // warning — cockroach/termite V2 status, a Pest V2 "recommended"/
-    // "action" status, or a lawn/T&S needs_attention/watch/urgent snapshot
+    // "action" status, or a lawn/T&S report that is watching something
     // — leads and the re-service framing follows it. Otherwise the
     // re-service sentence leads the summary.
     const pestStatus = data.pestReportV2?.status;
-    const pestAttention = ['recommended', 'action'].includes(String(pestStatus?.key || ''));
+    const pestAttention = String(pestStatus?.key || '') === 'action';
     const snapshot = data.reportV2?.snapshot;
-    const snapshotAttention = ['needs_attention', 'watch', 'urgent'].includes(String(snapshot?.status || ''));
-    const lines = [reservice.result, reservice.expectation].filter((line) => typeof line === 'string' && line.trim());
+    const snapshotAttention = Boolean(snapshot?.watching?.length);
+    const lines = leadRules.callbackLines;
     const fresh = lines.filter((line) => !summaryParagraphs.includes(line));
     if (reserviceNoApplication) {
       // No application happened: every other summary source — the cockroach/
@@ -761,7 +859,7 @@ export default function ServiceReportDocument({ data, token }) {
   // termite bait-station dashboard (termite-report-v2.js) — same status /
   // defense / primaryMove contract as pest and mosquito.
   const termiteV2 = suppressProgramDashboards ? null : (data.termiteReportV2 || null);
-  // reportV2 serves BOTH lawn and tree_shrub (same snapshot/diagnosis/insights).
+  // reportV2 serves BOTH lawn and tree_shrub (same snapshot/insights).
   const v2 = data.reportV2 || null;
   // Only lawn payloads ever carry `lead` (the server
   // derives it for lawn alone); tree & shrub is excluded here too, so it
@@ -781,32 +879,17 @@ export default function ServiceReportDocument({ data, token }) {
   const lawnV2Watering = data.serviceLine === 'lawn' && Boolean(v2);
 
   const v2StatusLine = (() => {
-    if (pestV2?.status?.label) return { label: 'Protection status', value: pestV2.status.label, detail: pestV2.statusSummary };
-    if (mosquitoV2?.status?.label) return { label: 'Yard usability', value: mosquitoV2.status.label, detail: mosquitoV2.statusSummary };
-    if (v2?.snapshot?.statusHeadline) {
-      return {
-        label: 'Overall',
-        // The lead's headline when it has one: with the v6 copy
-        // that is the FROZEN headline the live report replays, which a later
-        // assessment correction must not make the PDF contradict. Without the
-        // v6 copy the lead headline is this same statusHeadline (or null).
-        value: (v2Lead && v2Lead.headline) || v2.snapshot.statusHeadline,
-        // The PDF has no word budget: a lead "why" the web dropped for its
-        // budget or watering wording falls back to the score explanation
-        // (Fable P2 #5517).
-        detail: v2Lead ? (v2Lead.why || v2.snapshot.scoreExplanation) : (v2.snapshot.rootCause || v2.snapshot.scoreExplanation),
-        score: v2.snapshot.overallScore,
-      };
-    }
+    // Pest and mosquito print no status word ("Protected", owner 2026-12-24): the summary and findings say it.
+    // The findings below carry the headline; only the cause behind them is not
+    // printed anywhere else. No score or rating prints (owner 2026-12-22).
+    const cause = v2Lead?.why || v2?.snapshot?.rootCause;
+    if (cause) return { label: 'Main cause', value: cause };
     return null;
   })();
 
-  // insights are already confidence-gated by the V2 builders; diagnosis rows
-  // carry the per-category customer explanation.
+  // insights are already confidence-gated by the V2 builders.
   const v2Insights = (Array.isArray(v2?.insights) ? v2.insights : [])
     .filter((insight) => insight && (insight.headline || insight.whatWeSaw));
-  const v2Diagnosis = (Array.isArray(v2?.diagnosis) ? v2.diagnosis : [])
-    .filter((row) => row && row.customerExplanation);
   // buildBugFilesContext sets confirmedByTech:false for cards that exist only
   // because a product LISTS that pest as a target — no sighting was recorded
   // (premium-experience.js:540). Printing those plain under "What we found"
@@ -822,15 +905,6 @@ export default function ServiceReportDocument({ data, token }) {
   // PEST_REPORT_V2 puts the approved concern card here; non-V2 pest reports
   // use the top-level customerConcernCard. Both must survive into the PDF.
   const v2Concern = pestV2?.customerConcern || mosquitoV2?.customerConcern || null;
-  // buildPrimaryMove returns { title, why, impact, dueLabel } in BOTH builders
-  // (pest-report-v2.js / mosquito-report-v2.js) — an earlier customerText/text
-  // lookup here silently always resolved to null (codex P1 r2).
-  const primaryMove = pestV2?.primaryMove || mosquitoV2?.primaryMove || null;
-  const moveText = (move) => (move?.title
-    ? [move.title, move.why, move.impact].filter(Boolean).join(' ')
-      + (move.dueLabel ? ` (${move.dueLabel})` : '')
-    : null);
-  const v2NextMove = moveText(primaryMove);
   // Termite V2 rows render INDEPENDENTLY of the pest/mosquito/lawn chain —
   // a combined pest + termite visit carries BOTH pestReportV2 and a
   // companion termiteReportV2, and the permanent PDF must print both
@@ -848,7 +922,6 @@ export default function ServiceReportDocument({ data, token }) {
   // map — print it so the documented servicing survives (codex P2 #3600 r18).
   const termiteServicedMetric = (Array.isArray(termiteV2?.metrics) ? termiteV2.metrics : [])
     .find((m) => m && m.label === 'Stations serviced' && m.value && m.value !== '0') || null;
-  const termiteNextMove = moveText(termiteV2?.primaryMove);
 
 
   const recommendations = [];
@@ -914,8 +987,6 @@ export default function ServiceReportDocument({ data, token }) {
     if (!bannerSentences.length) { pushRec(text); return; }
     pushRec(bannerSentences.reduce((acc, line) => acc.split(line).join(' '), String(text || '')).replace(/\s+/g, ' '));
   };
-  pushRec(v2NextMove);
-  pushRec(termiteNextMove);
   // "Your next step" — the homeowner task a V2 top issue assigns. Lives on
   // snapshot.customerAction and per-insight customerAction; omitting it drops
   // required actions (e.g. correcting irrigation) from the artifact.
@@ -1003,7 +1074,7 @@ export default function ServiceReportDocument({ data, token }) {
   const issueRecorded = wholeVisitLine && ((Array.isArray(data.findings) ? data.findings : []).some((f) => f && f.category !== 'no_activity' && String(f.title || '').trim())
     || (Array.isArray(v2?.insights) ? v2.insights : []).some((i) => i && v2IssueStatus(i.status))
     || v2IssueStatus(v2?.snapshot?.status));
-  const recordFindings = (Array.isArray(data.findings) ? data.findings : [])
+  const recordFindings = leadRules.findings
     .filter((finding) => finding && String(finding.title || '').trim())
     .filter((finding) => !(issueRecorded && finding.category === 'no_activity'))
     .filter((finding) => String(finding.detail || '').trim() || String(finding.recommendation || '').trim());
@@ -1028,30 +1099,14 @@ export default function ServiceReportDocument({ data, token }) {
 
   // When reportV2 exists the live report renders LawnReportV2Section INSTEAD of
   // LawnAssessmentCard, so the raw assessment paragraph would duplicate the
-  // governed diagnosis/insights above. Legacy (no V2) reports still show it.
+  // governed insights above. Legacy (no V2) reports still show it.
   const lawnObservations = data.reportV2
     ? null
     : (String(data.lawnAssessment?.observations || '').trim() || null);
   // Legacy lawn reports (no reportV2 — historical payloads and the fail-soft
-  // V2 build path) carry the visit's principal lawn-health result in
-  // lawnAssessment.scores + its customer summary. Reducing that to the
-  // observations string dropped it from the permanent record (codex P1 r2).
+  // V2 build path) print their customer summary; their scores never print.
   const legacyLawn = !data.reportV2 && data.lawnAssessment ? data.lawnAssessment : null;
-  const legacyLawnScores = legacyLawn?.scores || null;
   const legacyLawnSummary = legacyLawn?.recommendations?.summary || legacyLawn?.aiSummary || null;
-  const LEGACY_LAWN_SCORE_LABELS = [
-    ['turfDensity', 'Turf density'],
-    ['colorHealth', 'Color & vigor'],
-    ['weedSuppression', 'Weed control'],
-    ['stressDamage', 'Stress / damage'],
-    ['fungusControl', 'Fungus control'],
-    ['thatchScore', 'Thatch'],
-  ];
-  const legacyLawnRows = legacyLawnScores
-    ? LEGACY_LAWN_SCORE_LABELS
-      .filter(([key]) => legacyLawnScores[key] != null)
-      .map(([key, label]) => `${label} ${legacyLawnScores[key]}`)
-    : [];
   const mowing = data.mowingHeight || null;
   const interaction = interactionLabel(data.customerInteraction);
 
@@ -1173,57 +1228,7 @@ export default function ServiceReportDocument({ data, token }) {
             scrubbed server-side; quote marks only for verbatim words) and the
             performed-visit summary. The web page's "Still seeing…" button has
             no print equivalent. */}
-        {/* Your re-service: the same four cards as the web page, in the
-            document's own style. The "Still seeing…" button has no print
-            equivalent, so the last card prints the expectation line only. */}
-        {reserviceAsks && (
-          <>
-            <div className="doc-keep">
-              <SectionHeader>{reserviceAsks.title}</SectionHeader>
-              {reserviceAsks.summary && (
-                <p style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{reserviceAsks.summary}</p>
-              )}
-            </div>
-            <div className="doc-keep">
-              <SectionHeader>1. What you told us</SectionHeader>
-              {reserviceAsks.told.map((row, index) => (row.words ? (
-                <InfoRow key={`told-${index}`} label={row.label}>{row.words}</InfoRow>
-              ) : (
-                // A message shown by its label only: the same label style as every other row, never body text.
-                <div key={`told-${index}`} className="field-info-row" style={{ display: 'flex', gap: 8, minWidth: 0 }}><Label>{row.label}</Label></div>
-              )))}
-            </div>
-            {reserviceAsks.did.length > 0 && (
-              <div className="doc-keep">
-                <SectionHeader>2. What we did for each</SectionHeader>
-                {reserviceAsks.did.map((row, index) => (
-                  <InfoRow key={`did-${index}`} label={row.chip}>
-                    {[row.subject, row.line].filter(Boolean).join(': ')}
-                  </InfoRow>
-                ))}
-              </div>
-            )}
-            {reserviceAsks.products.length > 0 && (
-              <div className="doc-keep">
-                <SectionHeader>{`${reserviceAsks.did.length > 0 ? 3 : 2}. Products and how they help`}</SectionHeader>
-                {reserviceAsks.products.map((row, index) => (
-                  <div key={`product-${index}`} style={{ margin: '3px 0' }}>
-                    <InfoRow label={row.name}>{[row.where && `Where: ${row.where}`, row.how && `How it helps: ${row.how}`].filter(Boolean).join(' ') || null}</InfoRow>
-                    {!row.where && !row.how && (
-                      <p style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{row.name}</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-            {reserviceAsks.expectation && (
-              <div className="doc-keep">
-                <SectionHeader>{`${[true, reserviceAsks.did.length > 0, reserviceAsks.products.length > 0].filter(Boolean).length + 1}. What to expect`}</SectionHeader>
-                <p style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{reserviceAsks.expectation}</p>
-              </div>
-            )}
-          </>
-        )}
+        {reserviceAsks && <ReserviceAsksPrint report={data.reserviceAsksReport} view={reserviceAsks} />}
         {reserviceCard?.showTold && (
           <div className="doc-keep">
             <SectionHeader>You told us</SectionHeader>
@@ -1284,10 +1289,10 @@ export default function ServiceReportDocument({ data, token }) {
             )}
           </div>
         )}
-        {pestV2?.expectations?.whatToExpect?.lines?.length > 0 && !summarySectionsShown && (
+        {leadRules.expectationLines.length > 0 && !summarySectionsShown && (
           <div className="doc-keep">
             <SectionHeader>What to expect</SectionHeader>
-            {pestV2.expectations.whatToExpect.lines.map((line) => (
+            {leadRules.expectationLines.map((line) => (
               <Bullet key={line}>{line}</Bullet>
             ))}
           </div>
@@ -1309,8 +1314,8 @@ export default function ServiceReportDocument({ data, token }) {
         {/* Findings — avoid outer doc-keep so long multi-item findings paginate
             cleanly across pages instead of clipping or leaving blank pages. */}
         {(findingsForStandardList(typed, findings).length > 0 || recordFindings.length > 0 || activity || lawnObservations
-          || mowing?.heightIn != null || v2StatusLine || v2Insights.length > 0 || v2Diagnosis.length > 0 || pestBugFiles.length > 0
-          || defenseItems.length > 0 || termiteStatusLine || termiteDefenseItems.length > 0 || pressure || legacyLawnScores?.overallScore != null) && (
+          || mowing?.heightIn != null || v2StatusLine || v2Insights.length > 0 || pestBugFiles.length > 0
+          || defenseItems.length > 0 || termiteStatusLine || termiteDefenseItems.length > 0 || pressure || legacyLawnSummary) && (
           <div>
             <SectionHeader>What we found</SectionHeader>
             {pressure && (
@@ -1323,23 +1328,16 @@ export default function ServiceReportDocument({ data, token }) {
             {v2StatusLine && (
               <Bullet>
                 <strong>{v2StatusLine.label}:</strong> {v2StatusLine.value}
-                {v2StatusLine.score != null ? ` (${v2StatusLine.score}/100)` : ''}
                 {v2StatusLine.detail ? ` — ${v2StatusLine.detail}` : ''}
               </Bullet>
             )}
             {/* Lawn v6 copy: the approved expectation sentences the web
-                lead prints. Its headline is the Overall line above, and its
-                watching line names insights this list already prints in full. */}
+                lead prints. Its watching line names insights this list already prints in full. */}
             {v2Lead?.whatToExpect ? (
               <Bullet>
                 <strong>What to expect:</strong> {v2Lead.whatToExpect}
               </Bullet>
             ) : null}
-            {v2Diagnosis.map((row) => (
-              <Bullet key={row.key || row.label}>
-                <strong>{row.label}{row.score != null ? ` (${row.score})` : ''}:</strong> {row.customerExplanation}
-              </Bullet>
-            ))}
             {v2Insights.map((insight, i) => (
               <Bullet key={insight.category ? `${insight.category}-${i}` : i}>
                 <strong>{insight.headline}{insight.headline ? ':' : ''}</strong> {(v2Lead
@@ -1347,7 +1345,7 @@ export default function ServiceReportDocument({ data, token }) {
                   : [insight.whatWeSaw, insight.whyItMatters, insight.wavesAction]).filter(Boolean).join(' ')}
               </Bullet>
             ))}
-            {defenseBlock?.summary && !sameSentence(defenseBlock.summary, v2StatusLine?.detail) && <Bullet>{defenseBlock.summary}</Bullet>}
+            {defenseBlock?.summary && !sameSentence(defenseBlock.summary, (pestV2 || mosquitoV2).statusSummary) && <Bullet>{defenseBlock.summary}</Bullet>}
             {defenseItems.map((item) => (
               <Bullet key={item.key || item.label}>
                 <strong>{item.label}{item.status ? ` (${item.status})` : ''}:</strong> {item.detail}
@@ -1374,12 +1372,6 @@ export default function ServiceReportDocument({ data, token }) {
                 {[bug.whereSeen ? `Seen at ${bug.whereSeen}.` : '', bug.whyItMatters, bug.whatWeDid].filter(Boolean).join(' ')}
               </Bullet>
             ))}
-            {legacyLawnScores?.overallScore != null && (
-              <Bullet>
-                <strong>Lawn health:</strong> {legacyLawnScores.overallScore}/100
-                {legacyLawnRows.length ? ` — ${legacyLawnRows.join(' · ')}` : ''}
-              </Bullet>
-            )}
             {legacyLawnSummary && <Bullet>{legacyLawnSummary}</Bullet>}
             {lawnObservations && <Bullet>{lawnObservations}</Bullet>}
             {mowing && mowing.heightIn != null && (

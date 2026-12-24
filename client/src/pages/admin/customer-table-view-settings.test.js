@@ -13,42 +13,27 @@ describe("customer table view settings", () => {
       .toEqual(ALL_CUSTOMER_TABLE_COLUMNS);
   });
 
-  it("allowlists filters without erasing editable health-score bounds", () => {
+  it("keeps known values only, and drops the filters of the removed popup", () => {
     const normalized = normalizeCustomerTableViewState({
       search: "x".repeat(200),
-      section: "injected",
-      filterTier: "Diamond",
+      section: "no_house_note",
+      filterTier: "Gold",
+      filterLastVisited: "30",
+      filterCards: "none",
+      healthFilters: { healthGrade: "A" },
       sortBy: "privateField",
       pageSize: 75,
-      healthFilters: {
-        healthGrade: "Z",
-        healthRisk: "unknown",
-        minHealthScore: "80",
-        maxHealthScore: "20",
-        minChurnProbability: "42",
-        retention: "private",
-        customerId: "must-not-survive",
-      },
-      customerId: "also-must-not-survive",
+      customerId: "must-not-survive",
     });
 
-    expect(normalized.search).toHaveLength(160);
-    expect(normalized).toMatchObject({
+    expect(normalized).toEqual({
+      search: "x".repeat(160),
       section: "all",
-      filterTier: "all",
       sortBy: "lastName",
+      sortDir: "asc",
       pageSize: 100,
-      healthFilters: {
-        healthGrade: "",
-        healthRisk: "",
-        minHealthScore: "80",
-        maxHealthScore: "20",
-        minChurnProbability: "",
-        retention: "",
-      },
+      visibleColumns: ALL_CUSTOMER_TABLE_COLUMNS,
     });
-    expect(normalized).not.toHaveProperty("customerId");
-    expect(normalized.healthFilters).not.toHaveProperty("customerId");
   });
 
   it.each([

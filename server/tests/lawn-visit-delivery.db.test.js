@@ -107,13 +107,19 @@ const deferred = () => { let resolve; const promise = new Promise((r) => { resol
     expect(await db.knex('tech_calibration').where({ assessment_id: assessment.id })).toHaveLength(1);
   });
 
-  test('health database failures cannot be mistaken for an insufficient-history skip', async () => {
+  test('a decline flagged before lawns stopped being scored closes at the next confirmed visit, and none is raised', async () => {
     const assessment = await seed();
-    await db.knex('lawn_assessments').insert({ customer_id: assessment.customer_id, service_date: etDateString(), confirmed_by_tech: true, ...AI });
+    await db.knex('customer_signals').insert({ customer_id: assessment.customer_id, signal_type: 'LAWN_SCORE_DECLINING', signal_value: '{}', severity: 'warning', detected_at: new Date(), resolved: false });
+    expect(await LawnIntel.emitHealthSignal(assessment.customer_id, { knex: db.knex, strict: true })).toEqual({ closed: 1 });
+    expect(await db.knex('customer_signals').where({ customer_id: assessment.customer_id })).toEqual([expect.objectContaining({ resolved: true })]);
+  });
+
+  test('a health database failure leaves the step owed', async () => {
+    const assessment = await seed();
     const deps = dependencies();
     await db.knex.schema.renameTable('customer_signals', 'fixture_hidden_signals');
     try {
-      expect(await LawnIntel.emitHealthSignal(assessment.customer_id, { knex: db.knex })).toMatchObject({ trend: expect.any(Array) });
+      expect(await LawnIntel.emitHealthSignal(assessment.customer_id, { knex: db.knex })).toBeNull();
       await expect(deliver(assessment.id, deps)).rejects.toMatchObject({ code: '42P01' });
     }
     finally { await db.knex.schema.renameTable('fixture_hidden_signals', 'customer_signals'); }

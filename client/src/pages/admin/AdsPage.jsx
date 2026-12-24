@@ -9,6 +9,7 @@ import AdsFunnelAttributionCard from "../../components/admin/AdsFunnelAttributio
 import AdsNegativeKeywordsCard from "../../components/admin/AdsNegativeKeywordsCard";
 import AdsRouteFillTab from "../../components/admin/AdsRouteFillTab";
 import { SourceLabel } from "../../components/admin/brandMarks";
+import { BarList, CHART_SUCCESS, CHART_WARN, ChartFigures } from "../../components/dashboard/chartPrimitives";
 import { ActionFeedback, Button, Card as UiCard, cn, UiSurface } from "../../components/ui";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -162,7 +163,7 @@ function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, 
           <div className="text-ui-body font-medium text-ink-primary">Call matching (Bridge)</div>
           <div className="text-ui-body text-ink-secondary">Main call asset: {targetNumber}</div>
         </div>
-        {onBack && <Button variant="ghost" onClick={onBack}>Back to Dashboard</Button>}
+        {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <PeriodToggle value={period} onChange={setPeriod} options={BRIDGE_PERIODS} />
@@ -350,31 +351,35 @@ function verdictBorderClass(roas) {
 
 function ServiceBucketCard({ bucket }) {
   const b = bucket;
-  const metrics = [
-    ["Leads", b.leads],
-    ["Booked", b.booked],
-    ["Lead → Book %", pct(b.leadToBookRate), b.leadToBookRate >= 60 ? "text-green-700" : "text-amber-700"],
-    ["Book → Complete %", pct(b.bookToCompleteRate), b.bookToCompleteRate >= 80 ? "text-green-700" : "text-amber-700"],
-    ["Ad Spend", fmt(b.adSpend)],
-    ["Cost/Lead", fmtDec(b.costPerLead)],
-    ["Cost/Booked Job", fmtDec(b.costPerBookedJob)],
-    ["Completed Revenue", fmt(b.completedRevenue)],
-    ["ROAS", `${b.roas}x`, roasToneClass(b.roas)],
-    ["Avg Ticket", fmt(b.avgTicket)],
-    ["Gross Margin", pct(b.grossMargin)],
-    [b.ltvToCAC != null ? "LTV:CAC" : "Proj LTV 12mo", b.ltvToCAC != null ? `${b.ltvToCAC}x` : fmt(b.projectedLTV12mo), (b.ltvToCAC || 0) >= 10 ? "text-green-700" : "text-amber-700"],
-  ];
   return (
     <UiCard className="p-4 flex flex-col gap-3">
       <h2 className="m-0 text-18 font-medium text-ink-primary">{BUCKET_LABELS[b.bucket] || b.bucket.toUpperCase()}</h2>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-ui-body u-nums">
-        {metrics.map(([label, value, tone]) => (
-          <div key={label} className="waves-surface-tile p-3">
-            <div className="text-ink-secondary">{label}</div>
-            <div className={`font-medium ${tone || "text-ink-primary"}`}>{value}</div>
-          </div>
-        ))}
+      <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
+        <div>
+          <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Leads to finished jobs</h3>
+          <BarList rows={[
+            { label: "Leads", amount: b.leads, value: fmtInt(b.leads) },
+            { label: "Booked", amount: b.booked, value: `${fmtInt(b.booked)} · ${pct(b.leadToBookRate)} of leads` },
+            { label: "Completed", amount: b.completed, value: `${fmtInt(b.completed)} · ${pct(b.bookToCompleteRate)} of booked`, color: CHART_SUCCESS },
+          ]} />
+        </div>
+        <div>
+          <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Money in and out</h3>
+          <BarList rows={[
+            { label: "Ad spend", amount: b.adSpend, value: fmt(b.adSpend), color: CHART_WARN },
+            { label: "Completed revenue", amount: b.completedRevenue, value: `${fmt(b.completedRevenue)} · ${b.roas}x ROAS`, color: CHART_SUCCESS },
+          ]} />
+        </div>
       </div>
+      <ChartFigures items={[
+        ["Cost/lead", fmtDec(b.costPerLead)],
+        ["Cost/booked job", fmtDec(b.costPerBookedJob)],
+        ["Avg ticket", fmt(b.avgTicket)],
+        ["Gross margin", pct(b.grossMargin)],
+        b.ltvToCAC != null
+          ? ["LTV:CAC", `${b.ltvToCAC}x`, b.ltvToCAC >= 10 ? "text-green-700" : "text-amber-700"]
+          : ["Proj LTV 12mo", fmt(b.projectedLTV12mo)],
+      ]} />
       {b.verdict && (
         <div className={`waves-surface-tile p-3 text-ui-body text-ink-primary ${verdictBorderClass(b.roas)}`}>
           {b.verdict}

@@ -47,6 +47,7 @@ jest.mock('../services/newsletter-proof', () => ({
   maybeHandleProofApproval: jest.fn(async () => false),
   isProofApprovalEnabled: () => false,
   parseProofToken: () => null,
+  extractTopReplyText: (text) => text,
 }));
 jest.mock('../services/staff-oauth-state', () => ({}));
 
@@ -235,9 +236,9 @@ describe('C2-03: display-name attribution & draftEmailReply senderOwnsCustomerFa
     };
     installDb({ customers: [victim], emails: [forgedEmail] });
     await emailTools.executeEmailTool('draft_email_reply', { email_id: 'e-forged' });
-    const forgedPrompt = mockAnthropicCreate.mock.calls[0][0].messages[0].content;
+    const forgedPrompt = mockAnthropicCreate.mock.calls[0][0].system;
     expect(forgedPrompt).not.toContain('123 Secret Ln');
-    expect(forgedPrompt).not.toContain('CUSTOMER CONTEXT');
+    expect(forgedPrompt).not.toContain('CUSTOMER:');
 
     mockAnthropicCreate.mockClear();
     const realEmail = {
@@ -248,7 +249,7 @@ describe('C2-03: display-name attribution & draftEmailReply senderOwnsCustomerFa
     };
     installDb({ customers: [victim], emails: [realEmail] });
     await emailTools.executeEmailTool('draft_email_reply', { email_id: 'e-real' });
-    const realPrompt = mockAnthropicCreate.mock.calls[0][0].messages[0].content;
+    const realPrompt = mockAnthropicCreate.mock.calls[0][0].system;
     expect(realPrompt).toContain('123 Secret Ln');
     expect(realPrompt).toContain('Gold');
   });

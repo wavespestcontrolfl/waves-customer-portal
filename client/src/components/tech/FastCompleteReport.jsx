@@ -18,9 +18,10 @@ import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
 import { WavesFace } from '../WavesIcons';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
-import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
+import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction, specialtyFindingActionConflict } from '../../lib/service-completion-presets';
 import { rodentTrapCountOutWarning, typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
 import { formatETDateOnly } from '../../lib/timezone';
+import { SETTLED_BILL, collectibleBill } from '../../lib/finished-visit-needs';
 import '../../styles/tech-workflow.css';
 
 // The full form's own three customer choices (its fourth, "Customer had
@@ -134,7 +135,7 @@ export function PhotoStripSection({ photos, locked, onOpen, quiet = false }) {
         </ul>
       )}
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={onOpen} disabled={locked}>
-        {count ? 'Add or view photos' : 'Add photos'}
+        Photos
       </Button>
     </section>
   );
@@ -229,7 +230,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
         <div className="tech-note-photo-confirm">
           <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
           <div className="tech-note-photo-confirm-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Read the photos again</Button>
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Retry</Button>
           </div>
         </div>
       )}
@@ -238,7 +239,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
           <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
           <div className="tech-note-photo-confirm-actions">
             <Button type="button" variant="secondary" className="tech-visit-action" onClick={onConfirmRemove}>
-              Remove photo
+              Remove
             </Button>
             <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeep}>Keep</Button>
           </div>
@@ -553,7 +554,7 @@ function TraceOffer({ trace, locked, onTrace, optional, outlineReuse }) {
       />
       <p className="tech-visit-muted">Drag along where you sprayed on the satellite photo of the home. The line shows on the customer’s report.</p>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
-        {trace.zone ? 'Trace again' : 'Trace where we sprayed'}
+        {trace.zone ? 'Retrace' : 'Trace'}
       </Button>
     </>
   );
@@ -620,7 +621,7 @@ function withLine(photoCount, traced) {
 // and nobody picked; Change is the tech's own pick and the words it came from
 // no longer show beside it. The report and the completion are written from
 // this record.
-export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, heard: { areas: {}, values: {} }, picked: [] });
+export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, actions: [], heard: { areas: {}, values: {}, actions: {} }, picked: [] });
 const LANE_TITLES = {
   bed_bug_treatment: 'Bed bug',
   fire_ant: 'Fire ant',
@@ -628,17 +629,46 @@ const LANE_TITLES = {
   bee_wasp_removal: 'Bee & wasp',
   mud_dauber_removal: 'Mud dauber',
   mosquito: 'Mosquito',
+  mosquito_misting_service: 'Misting system',
+  mosquito_misting_install: 'Misting install',
+  dethatching: 'Dethatching',
+  plugging: 'Plugging',
+  top_dressing: 'Top dressing',
+  lawn_soil_test: 'Soil test',
 };
 
-// The record after a read (the lane reader's answer): the areas while none
+// The work the sheet offers: never the inspection-only or deferred choices,
+// which end the visit another way and stay on the full form.
+const workActions = (preset) => preset.protocols.filter((action) => action.exclusive !== true);
+
+// What the record's work still needs before Complete ('' when nothing).
+export function laneWorkHold(preset, record, productCount) {
+  if (!record.actions.length && !productCount) return 'Pick the work you did (Change beside Work done), or add the product you applied.';
+  const applied = !productCount && workActions(preset).find((action) => action.treatmentApplied && record.actions.includes(action.label));
+  if (applied) return `Add the product you applied for “${applied.label}”.`;
+  const findings = Object.values(record.values);
+  return specialtyFindingActionConflict(preset, findings, record.actions)
+    || (specialtyCompletedWorkWithoutAction(preset, findings, record.actions) ? 'Pick the work you did: tap Change beside Work done.' : '');
+}
+
+
+// A list on the record (the places, the work done) after a read: what the
+// lane offers of what was heard, only while nothing is on it and nobody picked.
+function heardList(record, key, entries, entryKey, offered) {
+  if (record[key].length || record.picked.includes(key)) return [record[key], record.heard[key]];
+  const kept = entries.filter((entry) => offered.includes(entry[entryKey]));
+  return [kept.map((entry) => entry[entryKey]), Object.fromEntries(kept.map((entry) => [entry[entryKey], entry.quote]))];
+}
+
+// The record after a read (the lane reader's answer): the places and the work while none
 // are set or picked, and a group's value when the group is empty, nobody
 // picked it, and the value sits with what is chosen by the tap's own rule (a
 // value that would drop a chosen one stays unpicked).
 export function mergeLaneRecord(record, facts, preset) {
   if (facts?.status !== 'read' || !preset) return record;
   const picked = new Set(record.picked);
-  const fillAreas = !record.areas.length && !picked.has('areas');
-  const areas = fillAreas ? facts.areas.filter((entry) => preset.areas.includes(entry.area)) : [];
+  const [areas, heardAreas] = heardList(record, 'areas', facts.areas, 'area', preset.areas);
+  const [actions, heardActions] = heardList(record, 'actions', facts.actions || [], 'action', workActions(preset).map((action) => action.label));
   const values = { ...record.values };
   const heardValues = { ...record.heard.values };
   for (const finding of facts.findings) {
@@ -652,15 +682,7 @@ export function mergeLaneRecord(record, facts, preset) {
       heardValues[group.key] = { value: finding.value, quote: finding.quote };
     }
   }
-  return {
-    ...record,
-    areas: fillAreas ? areas.map((entry) => entry.area) : record.areas,
-    values,
-    heard: {
-      areas: fillAreas ? Object.fromEntries(areas.map((entry) => [entry.area, entry.quote])) : record.heard.areas,
-      values: heardValues,
-    },
-  };
+  return { ...record, areas, actions, values, heard: { areas: heardAreas, actions: heardActions, values: heardValues } };
 }
 
 // The tech's own pick: a place toggled, or a group's value set (or cleared,
@@ -671,10 +693,10 @@ export function mergeLaneRecord(record, facts, preset) {
 // it (Codex P2 r3 on #5632, the typed record's rule).
 export function changeLaneRecord(record, key, value, preset) {
   const picked = [...new Set([...record.picked, key])];
-  if (key === 'areas') {
-    const areas = record.areas.includes(value) ? record.areas.filter((area) => area !== value) : [...record.areas, value];
-    const heardAreas = Object.fromEntries(Object.entries(record.heard.areas).filter(([area]) => area !== value));
-    return { ...record, areas, picked, heard: { ...record.heard, areas: heardAreas } };
+  if (key === 'areas' || key === 'actions') {
+    const list = record[key].includes(value) ? record[key].filter((item) => item !== value) : [...record[key], value];
+    const heardList = Object.fromEntries(Object.entries(record.heard[key]).filter(([item]) => item !== value));
+    return { ...record, [key]: list, picked, heard: { ...record.heard, [key]: heardList } };
   }
   const group = preset.findingGroups.find((item) => item.key === key);
   const kept = reconcileDependentFindingSelections(preset, Object.values(record.values), group, value);
@@ -686,21 +708,18 @@ export function changeLaneRecord(record, key, value, preset) {
   return { ...record, values, picked, heard: { ...record.heard, values: heardValues } };
 }
 
-// Whether the completion would refuse this record without an action beside
-// it: a lane whose closeout defines its work state takes a completed-work
-// finding only with the work performed (specialtyCompletedWorkWithoutAction,
-// the client mirror of the server's rule), and the sheet records no actions.
-// None of the six voice lanes defines a work state today.
-export const laneRecordNeedsAction = (preset, record) => !!specialtyCompletedWorkWithoutAction(preset, Object.values(record.values), []);
-
 // "<Lane> record heard from you": each field with what was heard and a
 // Change; a group the note left unclear asks to be picked.
 export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed = false, locked, onChange }) {
   const [open, setOpen] = useState(null);
   const titleId = useId();
-  const areaQuotes = [...new Set(record.areas.map((area) => record.heard.areas[area]).filter(Boolean))];
+  const listRow = (key, label, options) => ({
+    key, label, options, multi: true, value: record[key].join(' · '),
+    quotes: [...new Set(record[key].map((item) => record.heard[key][item]).filter(Boolean))],
+  });
   const rows = [
-    { key: 'areas', label: 'Where', value: record.areas.join(' · '), quotes: areaQuotes, options: preset.areas, multi: true },
+    listRow('areas', 'Where', preset.areas),
+    listRow('actions', 'Work done', workActions(preset).map((action) => action.label)),
     ...preset.findingGroups.map((group) => {
       const heard = record.heard.values[group.key];
       return {
@@ -745,7 +764,7 @@ export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed 
                   key={option}
                   label={option}
                   disabled={locked}
-                  pressed={row.multi ? record.areas.includes(option) : row.value === option}
+                  pressed={row.multi ? record[row.key].includes(option) : row.value === option}
                   onClick={() => {
                     onChange(row.key, row.multi || row.value !== option ? option : '');
                     // One value per finding: the pick is the answer. Places
@@ -929,7 +948,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
       ))}
       {!showDetail && hidden > 0 && (
         <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => setShowDetail(true)}>
-          {`More detail (${hidden})`}
+          {`More (${hidden})`}
         </Button>
       )}
       {typedScoreIsTechs(schema) && (
@@ -990,7 +1009,7 @@ export function ReportCard({
         <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Write again to try the writer.</p>
       )}
       {stale && (
-        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this report was written. Write it again so it matches{edited ? "; that replaces your edits" : ""}.</p>
+        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this report was written. Tap Rewrite so it matches{edited ? "; that replaces your edits" : ""}.</p>
       )}
       {editing ? (
         <Field label="Edit the report" className="tech-visit-field">
@@ -1039,7 +1058,7 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
       </div>
       {fixed && <p className="tech-visit-muted">{fixedNoteLine(draft.noteReason)}</p>}
       {stale && (
-        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this was written. Write it again so it matches.</p>
+        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this was written. Tap Rewrite so it matches.</p>
       )}
       <p className="tech-report-part-text">{draft.text}</p>
       {extra && <p className="tech-visit-muted">{extra}</p>}
@@ -1111,8 +1130,6 @@ const money = (value) => `$${Number(value).toFixed(2)}`;
 // gets it there, so a sent message never says "text", and the report email
 // goes out on its own, so a message that did not go never says nothing went.
 const SMS_RESULT = {
-  sent: () => 'The report went to the customer.',
-  sending: () => 'The report is on its way to the customer.',
   deferred: () => 'The report is queued and goes out in the customer’s messaging hours.',
   no_phone: () => 'No phone on file, so no text or app message went out. The report is in the customer’s portal.',
   skipped_recap_sms_already_sent: () => 'A message already went to the customer for this visit.',
@@ -1120,20 +1137,18 @@ const SMS_RESULT = {
   blocked: (reason) => `No text or app message went out: ${reason || 'the customer’s message settings held it'}.`,
   failed: (reason) => `The text or app message did not go out${reason ? ` (${reason})` : ''}. The office can resend it.`,
 };
+// Nothing to tell the technician: it went out, or none was asked for.
+const SMS_FINE = new Set(['sent', 'sending', 'not_requested']);
 function smsLine(result) {
   const status = result?.completionSmsStatus;
-  if (!status || status === 'not_requested') return null;
+  if (!status || SMS_FINE.has(status)) return null;
   const reason = String(result.completionSmsError || '').trim();
   return SMS_RESULT[status]?.(reason) || `No text or app message went to the customer${reason ? `: ${reason}` : ''}.`;
 }
 
-// An invoice settled by the annual prepay keeps its total (status
-// 'prepaid'), so it is settled, never shown as due or collected.
-const SETTLED_BILL = { paid: 'Bill: paid.', prepaid: 'Bill: covered by the annual prepay.', processing: 'Bill: payment processing.' };
-
 function billLine(result) {
   if (!result?.invoiceId) return null;
-  if (SETTLED_BILL[result.invoiceStatus]) return SETTLED_BILL[result.invoiceStatus];
+  if (SETTLED_BILL.has(result.invoiceStatus)) return null;
   // invoiceTotal is the amount still due, so a paid bill names no amount.
   const due = Number(result.invoiceTotal);
   if (!(result.invoiceTotal != null && Number.isFinite(due) && due > 0)) return null;
@@ -1162,7 +1177,7 @@ function usePromisesStillOpen({ base, request, ids }) {
   return open;
 }
 
-// After Complete & send: what the server says went out, what it billed, and
+// After Send and finish: a report that did not go out, a bill still due, and
 // which promises are off the customer's open list. Off the list is not proof
 // the completion closed one (the office may have moved it to another
 // customer), so it never says "closed".
@@ -1170,15 +1185,39 @@ export function SentSummary({ result, doneMarks = [], base, request, followupBoo
   const open = usePromisesStillOpen({ base, request, ids: doneMarks.map((mark) => String(mark.id)) });
   if (!result) return null;
   const lines = [smsLine(result), billLine(result)].filter(Boolean);
+  const booking = followupBooking && result.followupSuggestion?.required && result.followupSuggestion.suggestedDate;
+  if (!lines.length && !booking && !(open && doneMarks.length)) return null;
   return (
-    <div data-testid="fast-complete-sent">
+    <div>
       {lines.map((line) => <p key={line} className="tech-visit-muted">{line}</p>)}
       {open && doneMarks.map((mark) => (
         <p key={mark.id} className="tech-visit-muted">
           {open.has(String(mark.id)) ? `Still open: ${mark.description}. The office will settle it.` : `Off the customer’s open list: ${mark.description}`}
         </p>
       ))}
-      {followupBooking && <FollowupBooking suggestion={result.followupSuggestion} base={base} request={request} />}
+      {booking && <FollowupBooking suggestion={result.followupSuggestion} base={base} request={request} />}
+    </div>
+  );
+}
+
+// After Complete: the exact text the server sent (its words, shown as sent),
+// or why none went. Nothing when the sheet never asked for one.
+// A held message's channel is only known once the replay picks it.
+function queuedLabel(channel) {
+  if (channel === 'push') return 'Queued for the customer\'s app';
+  if (channel === 'sms') return 'Text queued';
+  return 'Message queued';
+}
+
+export function CustomerTextResult({ outcome }) {
+  if (!outcome || outcome.sent) return null; // only a text that did not go is worth a line
+  const { queued, unverified, body, reason, channel } = outcome;
+  return (
+    <div data-testid="fast-complete-text-result">
+      {queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
+      {!queued && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
+      {!queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
+      {body && <blockquote data-testid="fast-complete-text-body">{body}</blockquote>}
     </div>
   );
 }
@@ -1239,20 +1278,6 @@ export function InspectionCreditToggle({ checked, locked, onChange }) {
       <p className="tech-visit-muted">Applies as account credit only if they book. Nothing is credited now.</p>
     </section>
   );
-}
-
-// A bill the completion says still needs collecting on the spot: an unpaid
-// invoice whose pay link did not go out with the report (a blocked text, no
-// phone). Requires invoiceId (never invoiceToken — technicians do not receive
-// public bearer pay tokens, and MobilePaymentSheet collects cards via Tap to
-// Pay / Card on File using invoiceId alone).
-const INVOICE_TEXT_TYPES = new Set(['service_complete_with_invoice', 'service_report_v1_with_invoice']);
-export function collectibleBill(result) {
-  const amount = Number(result?.invoiceTotal || 0);
-  const linkWent = INVOICE_TEXT_TYPES.has(result?.completionSmsType) && result?.completionSmsStatus === 'sent';
-  const owed = result?.invoiceId && amount > 0
-    && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL[result?.invoiceStatus];
-  return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 
 // An accepted tender can still be pending. Some card flows return only an

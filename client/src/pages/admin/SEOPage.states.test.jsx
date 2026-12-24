@@ -118,7 +118,7 @@ describe("SEO Actions workflow", () => {
     expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
   });
 
-  it("keeps an approved action visible in Progress with a Mark done step (SEO-03)", async () => {
+  it("keeps an approved action visible in Progress with a Done step (SEO-03)", async () => {
     let approved = false;
     route([
       ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
@@ -150,7 +150,7 @@ describe("SEO Actions workflow", () => {
       requested("execution_status=queued,in_progress,manual_required,failed"),
     ).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() =>
       expect(requested(`/admin/seo/actions/${PENDING.id}/execute`)).toHaveLength(1),
     );
@@ -183,7 +183,7 @@ describe("SEO Actions workflow", () => {
     });
     expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
     expect(screen.queryByText(APPROVED.url)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
   });
 
   it("shows an approved draft's status instead of Approve and Reject (SEO-03)", async () => {
@@ -220,7 +220,7 @@ describe("SEO Actions workflow", () => {
     ).not.toBeInTheDocument();
 
     failing = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
       await screen.findByText("No pending actions. Run the pipeline to generate."),
     ).toBeInTheDocument();
@@ -244,7 +244,7 @@ describe("SEO read views", () => {
     if (empty) expect(screen.queryByText(empty)).not.toBeInTheDocument();
 
     failing = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() =>
       expect(screen.queryByText(`${failure}: Synthetic outage`)).not.toBeInTheDocument(),
     );

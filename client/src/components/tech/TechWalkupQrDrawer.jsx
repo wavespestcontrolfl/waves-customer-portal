@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
+import WavesQr, { makeWavesQr } from '../WavesQr';
 import { Share2 } from 'lucide-react';
 import { Button, Tab, TabList, TabPanel, Tabs } from '../ui';
 import { shareDocumentLink } from '../DocumentActionBar';
@@ -43,7 +44,7 @@ function RouterNavigateBridge({ navRef }) {
 }
 
 // One code with its Share button. The customer reads this screen: no credit, pay or staff words on it.
-function CodePanel({ label, getUrl, shareTitle, children }) {
+function CodePanel({ label, getUrl, shareTitle, branded = false, children }) {
   const [url, setUrl] = useState('');
   const [qrSrc, setQrSrc] = useState('');
   const [failed, setFailed] = useState(false);
@@ -55,14 +56,14 @@ function CodePanel({ label, getUrl, shareTitle, children }) {
       .then(getUrl)
       .then(async (link) => {
         // Navy on white in light and dark mode, a 4-module white border, and 4x pixels so it stays sharp on a phone.
-        const src = await QRCode.toDataURL(link, {
+        const src = branded ? await makeWavesQr(link) : await QRCode.toDataURL(link, {
           errorCorrectionLevel: 'M', margin: 4, width: 1040, color: { dark: QR_NAVY, light: '#ffffff' },
         });
         if (!cancelled) { setUrl(link); setQrSrc(src); }
       })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [getUrl]);
+  }, [getUrl, branded]);
 
   const share = async () => {
     setShareNote('');
@@ -74,7 +75,8 @@ function CodePanel({ label, getUrl, shareTitle, children }) {
   return (
     <div className="space-y-3 pt-3">
       <div className="tf-qr-card rounded-[14px] !p-1">
-        {qrSrc ? <img src={qrSrc} alt={`QR code: ${label}`} width={320} height={320} className="tf-qr-img !max-w-[min(100%,42dvh)]" /> : null}
+        {qrSrc && branded && <WavesQr src={qrSrc} label={label} size="min(320px, 42dvh)" />}
+        {qrSrc && !branded ? <img src={qrSrc} alt={`QR code: ${label}`} width={320} height={320} className="tf-qr-img !max-w-[min(100%,42dvh)]" /> : null}
         {!qrSrc && !failed && <p role="status" className="tf-qr-error py-36">Making the code…</p>}
         {failed && <p role="alert" className="tf-qr-error">The code did not load. Close this and open it again.</p>}
       </div>
@@ -160,7 +162,7 @@ function CodesCard({ quoteUrl, canHandPhone, canTextLink, onClose, onHandPhone, 
               </CodePanel>
             </TabPanel>
             <TabPanel value="review">
-              <CodePanel label="Scan to leave a Google review" getUrl={currentReviewCodeUrl} shareTitle="Leave Waves Pest Control a Google review">
+              <CodePanel label="Scan to leave a Google review" getUrl={currentReviewCodeUrl} shareTitle="Leave Waves Pest Control a Google review" branded>
                 {canText && <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={() => setStep('find')}>Find a customer</Button>}
               </CodePanel>
             </TabPanel>

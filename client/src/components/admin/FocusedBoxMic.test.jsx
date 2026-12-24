@@ -289,7 +289,7 @@ describe("FocusedBoxMic", () => {
     expect(retryBar).toHaveTextContent(/Not transcribed/);
     expect(confirm).not.toHaveBeenCalled();
     expect(alertSpy).not.toHaveBeenCalled();
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(2));
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "Resent note" }) }); });
     await waitFor(() => expect(screen.getByLabelText("notes")).toHaveValue("Resent note"));

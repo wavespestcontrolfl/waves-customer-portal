@@ -26,11 +26,11 @@ const entry = (assessmentId, headline, over = {}) => ({
   fields: { headline, whatWeDid: null, whatToExpect: null, watching: null }, expectRows: [], ...over,
 });
 
-// The headline is the snapshot's own fixed sentence, so a test varies it there.
-const report = (statusHeadline = 'Stable — watching weed pressure') => ({
-  snapshot: { status: 'watch', statusHeadline },
+// whatWeDid names the active ingredient, so a test varies the facts there.
+const report = (activeIngredient = 'Halosulfuron') => ({
+  snapshot: { status: 'watch', statusHeadline: 'Weeds along the edge' },
   diagnosis: [],
-  treatment: { products: [{ name: 'Test Herbicide B', kind: 'herbicide', targets: [] }] },
+  treatment: { products: [{ name: 'Test Herbicide B', activeIngredient, kind: 'herbicide', targets: [] }] },
   insights: [{ category: 'weeds', status: 'watch', priority: 1 }],
 });
 
@@ -102,24 +102,24 @@ describeIfDb.each([['jsonb'], ['text']])('lawn copy v6 freeze (postgres, structu
   });
 
   test('A -> B -> A: the re-render of A after its facts changed never overwrites A, and B keeps its own entry', async () => {
-    const run = (assessmentId, headline) => knex('service_records').where({ id: 's1' }).first('structured_notes').then((row) => resolveLawnCopyV6ForRender({
-      structuredNotes: row.structured_notes, serviceRecordId: 's1', assessmentId, reportV2: report(headline), knex,
+    const run = (assessmentId, name) => knex('service_records').where({ id: 's1' }).first('structured_notes').then((row) => resolveLawnCopyV6ForRender({
+      structuredNotes: row.structured_notes, serviceRecordId: 's1', assessmentId, reportV2: report(name), knex,
     }));
-    const a1 = await run('as-A', 'Looking healthy, original A');
-    const b = await run('as-B', 'Looking healthy, re-do B');
-    const a2 = await run('as-A', 'Looking healthy, different A');
+    const a1 = await run('as-A', 'original A');
+    const b = await run('as-B', 'redo B');
+    const a2 = await run('as-A', 'different A');
     expect(a2.copy).toEqual(a1.copy);
-    expect(a2.copy.headline).toBe('Looking healthy, original A');
+    expect(a2.copy.whatWeDid).toContain('original A');
     const map = (await notes()).lawnCopyV6;
-    expect(map['as-A'].fields.headline).toBe('Looking healthy, original A');
-    expect(map['as-B'].fields.headline).toBe('Looking healthy, re-do B');
-    expect(b.copy.headline).toBe('Looking healthy, re-do B');
+    expect(map['as-A'].fields.whatWeDid).toContain('original A');
+    expect(map['as-B'].fields.whatWeDid).toContain('redo B');
+    expect(b.copy.whatWeDid).toContain('redo B');
   });
 
   test('a frozen entry replays as frozen, whatever the facts now say', async () => {
     await freezeLawnCopyV6('s1', entry('as-A', 'Frozen headline'), knex);
     const out = await resolveLawnCopyV6ForRender({
-      structuredNotes: await notes(), serviceRecordId: 's1', assessmentId: 'as-A', reportV2: report('Needs attention — weed pressure'), knex,
+      structuredNotes: await notes(), serviceRecordId: 's1', assessmentId: 'as-A', reportV2: report('Something else'), knex,
     });
     expect(out.copy.headline).toBe('Frozen headline');
   });

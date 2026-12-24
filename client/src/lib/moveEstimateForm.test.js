@@ -43,6 +43,13 @@ const data = {
 };
 
 describe('moveEstimateForm', () => {
+  it('keeps a program the office sells today (9x and 4x) on the new address', () => {
+    for (const tsTier of ['enhanced', 'four_x']) {
+      const source = { ...data.source, inputs: { ...data.source.inputs, tsTier } };
+      expect(moveEstimateForm({ ...data, source }, { base, clearedProperty }).form.tsTier).toBe(tsTier);
+    }
+  });
+
   it('keeps only the five recurring service flags and forces every other svc flag off', () => {
     const { form } = moveEstimateForm(data, { base, clearedProperty });
     expect(MOVE_KEPT_SERVICE_FLAGS).toEqual(['svcLawn', 'svcPest', 'svcTs', 'svcMosquito', 'svcRodentBait']);

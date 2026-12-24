@@ -87,7 +87,7 @@ const addPhoto = async (slot, name) => {
   fireEvent.change(screen.getByLabelText(`${slot} photo file`), { target: { files: [new File(['x'], name, { type: 'image/jpeg' })] } });
   await screen.findByAltText(`${slot} photo`);
 };
-const completeButton = () => screen.getByRole('button', { name: 'Complete tree & shrub' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const tick = (label) => fireEvent.click(screen.getByRole('button', { name: label }));
 const pressed = (name) => screen.getByRole('button', { name }).getAttribute('aria-pressed');
 const completeBody = async (request) => {

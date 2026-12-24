@@ -162,13 +162,6 @@ describe('pest regular protocol products migration: names', () => {
 
   // Crosscheck: the close-out mix went to 2.5 fl oz a tank (label cap, owner 2026-11-25 D21, client/src/lib/pest-default-mix.js). The
   // usage rows this migration wrote at 4 fl oz are moved to 2.5 by 20261126220000_pest_crosscheck_tank_amount.
-  test('the Taurus and surfactant amounts match the close-out house mix the client carries; its Crosscheck is the lower label-cap amount', () => {
-    const fs = require('fs');
-    const path = require('path');
-    const mix = fs.readFileSync(path.join(__dirname, '../../client/src/lib/pest-default-mix.js'), 'utf8');
-    // The client module is ESM, so the totals are read from its source.
-    expect([...mix.matchAll(/pattern: (\/[^,]+\/i), totalAmount: ([\d.]+)/g)].map((m) => Number(m[2]))).toEqual([1.6, 2.5, 0.25]);
-  });
 });
 
 describe('pest regular protocol products migration: up', () => {

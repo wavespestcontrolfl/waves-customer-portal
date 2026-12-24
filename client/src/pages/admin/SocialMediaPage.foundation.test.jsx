@@ -149,7 +149,7 @@ describe("Social media workspace foundation", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         "/api/admin/social-media/campaign-builder/save",
@@ -288,19 +288,19 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Generate Drafts" }));
     const caption = await screen.findByDisplayValue("Synthetic Facebook draft");
     fireEvent.change(caption, { target: { value: "Edited caption" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saveBody().preview.drafts.facebook).toBe("Edited caption"));
     expect(saveBody().city).toBe("Sarasota");
 
     fireEvent.change(screen.getByDisplayValue("Sarasota"), { target: { value: "Bradenton" } });
     expect(screen.queryByDisplayValue("Edited caption")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save Draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     const saves = () => fetch.mock.calls.filter(([url]) => url.endsWith("/campaign-builder/save")).length;
     expect(saves()).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Generate Drafts" }));
     await screen.findByDisplayValue("Synthetic Facebook draft");
-    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saves()).toBe(2));
     expect(saveBody().city).toBe("Bradenton");
   });
@@ -312,12 +312,12 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     await screen.findByText("Local Campaign");
     fireEvent.click(screen.getByRole("button", { name: "Generate Drafts" }));
     await screen.findByDisplayValue("Synthetic Facebook draft");
-    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(release).toBeTypeOf("function"));
     fireEvent.change(screen.getByDisplayValue("Sarasota"), { target: { value: "Venice" } });
     const savedPreview = fixtureFor("/admin/social-media/campaign-builder/preview", { method: "POST" });
     await act(async () => { release(response({ success: true, preview: savedPreview })); });
-    expect(screen.getByRole("button", { name: "Save Draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("ignores a campaign preview that returns after the form changed", async () => {
@@ -368,14 +368,14 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Review graphics unavailable: HTTP 503");
     expect(screen.queryByText("No eligible unsaved 5-star reviews found.")).not.toBeInTheDocument();
     healthy = true;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No eligible unsaved 5-star reviews found.")).toBeInTheDocument();
 
     healthy = false;
     fireEvent.click(screen.getByRole("button", { name: "Competitors" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Competitor swipe file unavailable: HTTP 503");
     healthy = true;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Copyable Patterns")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -388,7 +388,7 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     expect(screen.getByText("Status unknown")).toBeInTheDocument();
     expect(screen.queryByText("Not fully enabled")).not.toBeInTheDocument();
     healthy = true;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Autonomous")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -400,11 +400,9 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     ] })]]);
     renderPage(["/admin/social-media?tab=history"]);
     await screen.findByText("Saved draft");
-    const channel = (name) => screen.getByText(name).closest("span");
-    expect(channel("facebook")).toHaveTextContent(/^facebook$/);
-    expect(channel("instagram")).toHaveTextContent(/^instagram$/);
-    // Only the real gbp failure keeps the failure rendering.
-    expect(screen.queryByText(/(facebook|instagram): failed/)).not.toBeInTheDocument();
-    expect(screen.getAllByText(/gbp: failed/).length).toBeGreaterThan(0);
+    // The saved draft's channels are targets with no result; only gbp failed.
+    expect(screen.getByText("Facebook")).toBeInTheDocument();
+    expect(screen.getByText("Instagram")).toBeInTheDocument();
+    expect(screen.getByText("Google Business: failed").closest("li")).toHaveClass("text-alert-fg");
   });
 });

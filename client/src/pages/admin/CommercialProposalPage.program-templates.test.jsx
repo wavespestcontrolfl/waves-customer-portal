@@ -66,7 +66,7 @@ const addTemplate = (name) => { openChooser(); fireEvent.click(screen.getByRole(
 const respBox = () => screen.getByLabelText('Customer responsibilities');
 const lines = (el) => el.value.split('\n');
 const save = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   return puts[0].proposal;
 };
@@ -230,7 +230,7 @@ it('an unpriced template row stays out of the totals and Save asks for the price
   addTemplate('Pest control · Monthly');
   // Unpriced: the row adds nothing to the totals, and Save refuses with the minimum-price message (like a blank row).
   expect(screen.getByText('Annual recurring').nextSibling).toHaveTextContent('$0.00');
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText(/Program “Pest control” needs a name, a per-application price of at least \$0\.01/)).toBeInTheDocument();
   expect(puts).toHaveLength(0);
 

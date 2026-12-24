@@ -164,7 +164,7 @@ describe('StationMarkingStep', () => {
     firePointer(svg, 'pointerup', 160, 170);
     expect(screen.getByRole('button', { name: 'Retire station' })).toBeInTheDocument();
     firePointer(svg, 'pointerup', 480, 170);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove pin' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(onRemoveStation).toHaveBeenCalledWith('new-1');
   });
 
@@ -582,6 +582,29 @@ describe('StationMarkingStep', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Undo move' }));
       expect(onMoveStation).toHaveBeenCalledTimes(1);
       expect(screen.getByRole('status')).toHaveTextContent(/occupied by another pin/i);
+    });
+
+    it('zooms out from an opening view that is only slightly zoomed in', () => {
+      const corners = [[0.15, 0.35], [0.85, 0.35], [0.85, 0.65], [0.15, 0.65]];
+      const { container } = render(
+        <StationMarkingStep {...baseProps} program="rodent" stations={corners.map(([cx, cy], i) => station(`st-${i}`, i + 1, cx, cy))} />,
+      );
+      const svg = container.querySelector('svg');
+      expect(svg.getAttribute('viewBox')).not.toBe('0 0 640 340');
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+      expect(svg.getAttribute('viewBox')).toBe('0 0 640 340');
+    });
+
+    it('opens afresh on the pins of another program, and stays put when a pin is edited', () => {
+      const left = [[0.1, 0.4], [0.25, 0.4], [0.25, 0.6], [0.1, 0.6]].map(([cx, cy], i) => station(`st-${i}`, i + 1, cx, cy));
+      const { container, rerender } = render(<StationMarkingStep {...baseProps} program="termite" stations={left} />);
+      const svg = container.querySelector('svg');
+      const opened = svg.getAttribute('viewBox');
+      expect(opened).not.toBe('0 0 640 340');
+      rerender(<StationMarkingStep {...baseProps} program="termite" stations={[...left, station('new-1', 5, 0.2, 0.7)]} />);
+      expect(svg.getAttribute('viewBox')).toBe(opened);
+      rerender(<StationMarkingStep {...baseProps} program="trapping" stations={[station('trap', 1, 0.9, 0.5)]} />);
+      expect(svg.getAttribute('viewBox')).toBe('0 0 640 340');
     });
   });
 });

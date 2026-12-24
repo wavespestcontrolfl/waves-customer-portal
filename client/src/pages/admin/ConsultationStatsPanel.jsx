@@ -1,14 +1,7 @@
-// Consultations analytics section for the Leads page → Analytics tab.
-// Reads the existing GET /api/admin/consultations/stats endpoint
-// (server/routes/admin-consultations.js) — no backend changes here.
-//
-// Fetched independently of LeadsTabs' loadAnalytics Promise.all so a
-// failure here never breaks the rest of the Analytics tab; failure and
-// loading are handled entirely inside this component.
-import React, { useCallback, useEffect, useState } from "react";
-import { adminFetch as sharedAdminFetch } from "../../utils/admin-fetch";
+// Consultation (Waves Assessment) outcomes for Dashboard -> Growth, from
+// GET /api/admin/consultations/stats (server/routes/admin-consultations.js).
+import React from "react";
 import {
-  ActionFeedback,
   Card,
   Table,
   THead,
@@ -128,67 +121,10 @@ function RateTable({ title, rows, nameLabel, emptyText }) {
   );
 }
 
-// `adminFetch` is injectable (default: the shared client/src/utils/admin-fetch.js
-// helper) so tests can stub it directly, same pattern as CompletionPricingCard.
-export default function ConsultationStatsPanel({ adminFetch = sharedAdminFetch }) {
-  const [status, setStatus] = useState("loading");
-  const [stats, setStats] = useState(null);
-  const [error, setError] = useState(null);
-
-  const load = useCallback(() => {
-    setStatus("loading");
-    setError(null);
-    adminFetch("/admin/consultations/stats")
-      .then((data) => {
-        setStats(data);
-        setStatus("ready");
-      })
-      .catch((err) => {
-        setError(err);
-        setStatus("error");
-      });
-  }, [adminFetch]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  if (status === "loading") {
-    return (
-      <Card className="p-5 mb-[24px] text-ink-secondary text-ui-body">
-        Loading consultation stats…
-      </Card>
-    );
-  }
-
-  if (status === "error") {
-    return (
-      <Card className="p-5 mb-[24px]">
-        <h2 className="m-0 mb-[12px] text-zinc-900 text-ui-body font-medium">
-          Consultations · visits in the last 90 days
-        </h2>
-        <ActionFeedback error onRetry={load}>
-          Couldn&apos;t load consultation stats
-          {error?.message ? `: ${error.message}` : "."}
-        </ActionFeedback>
-      </Card>
-    );
-  }
-
-  const s = stats || {};
+export default function ConsultationStatsPanel({ stats: s }) {
   const booked = s.booked || 0;
-
   if (booked === 0) {
-    return (
-      <Card className="p-5 mb-[24px]">
-        <h2 className="m-0 mb-[6px] text-zinc-900 text-ui-body font-medium">
-          Consultations · visits in the last 90 days
-        </h2>
-        <div className="text-ink-secondary text-ui-body">
-          No Waves Assessment visits in the last 90 days.
-        </div>
-      </Card>
-    );
+    return <div className="text-ink-secondary text-ui-body">No Waves Assessment visits in the last 90 days.</div>;
   }
 
   const showed = s.showed || 0;
@@ -215,15 +151,7 @@ export default function ConsultationStatsPanel({ adminFetch = sharedAdminFetch }
       : "—";
 
   return (
-    <div className="mb-[24px]">
-      <div className="mb-[10px]">
-        <h2 className="m-0 mb-[6px] text-zinc-900 text-ui-body font-medium">
-          Consultations · visits in the last 90 days
-        </h2>
-        <div className="m-0 text-ink-secondary text-ui-body">
-          Waves Assessment outcomes for the selected window.
-        </div>
-      </div>
+    <div>
       <div className="flex gap-[16px] flex-wrap mb-[16px]">
         <StatTile label="Booked" value={booked} />
         <StatTile

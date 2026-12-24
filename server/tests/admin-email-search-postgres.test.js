@@ -47,19 +47,21 @@ jest.setTimeout(30000);
     await database.raw('CREATE SCHEMA ??', [schema]);
     await database.schema.createTable('emails', (t) => {
       t.uuid('id').primary().defaultTo(database.raw('gen_random_uuid()'));
-      ['gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'reply_to', 'subject', 'snippet', 'classification', 'auto_action'].forEach((name) => t.string(name));
-      ['to_address', 'cc_address', 'body_text', 'body_html'].forEach((name) => t.text(name));
+      ['gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'reply_to', 'subject', 'snippet', 'classification', 'auto_action', 'draft_gmail_id'].forEach((name) => t.string(name));
+      ['to_address', 'cc_address', 'bcc_address', 'body_text', 'body_html'].forEach((name) => t.text(name));
       ['has_attachments', 'is_read', 'is_starred', 'is_archived'].forEach((name) => t.boolean(name).defaultTo(false));
       ['extracted_data', 'label_ids'].forEach((name) => t.jsonb(name));
       ['customer_id', 'expense_id'].forEach((name) => t.uuid(name));
       t.timestamp('received_at', { useTz: true }).defaultTo(database.fn.now());
+      t.timestamp('draft_claimed_at', { useTz: true }).defaultTo(database.fn.now());
     });
     await database.schema.createTable('email_attachments', (t) => { t.uuid('email_id'); });
+    await database.schema.createTable('scheduled_emails', (t) => { t.uuid('reply_email_id'); t.string('status'); });
     mockConn = database;
     const mail = (gmailId, over = {}) => ({ gmail_id: gmailId, from_name: 'Pat Sample', from_address: 'pat@example.invalid', subject: 'Hello', snippet: 'Short', ...over });
     await database('emails').insert([
       mail('body', { body_text: 'Please check the palmetto hedge by the gate' }),
-      mail('recipient', { to_address: 'office-two@example.invalid', cc_address: 'sam@example.invalid' }),
+      mail('recipient', { to_address: 'office-two@example.invalid', cc_address: 'sam@example.invalid', draft_gmail_id: 'r-1' }),
       mail('lead', { classification: 'lead_inquiry' }),
       mail('invoice', { classification: 'vendor_invoice' }),
       mail('hold', { auto_action: 'spam_quarantined', is_archived: true }),
@@ -108,6 +110,13 @@ jest.setTimeout(30000);
 
   test('a row says who was copied, for Reply all', async () => {
     expect((await read({ search: 'office-two' })).emails).toEqual([expect.objectContaining({ gmail_id: 'recipient', cc_address: 'sam@example.invalid' })]);
+  });
+
+  test('a row, and the email it opens, says whether an agent draft waits', async () => {
+    const [waiting] = (await read({ search: 'office-two' })).emails, [none] = (await read({ search: 'palmetto' })).emails;
+    expect([waiting.draft_ready, none.draft_ready]).toEqual([true, false]);
+    await database('emails').where('id', waiting.id).update({ is_read: true });
+    expect(await (await fetch(`http://127.0.0.1:${server.address().port}/email/message/${waiting.id}`)).json()).toMatchObject({ gmail_id: 'recipient', draft_ready: true });
   });
 
   test('Archived lists mail that was put away, and a search there finds sent mail too', async () => {

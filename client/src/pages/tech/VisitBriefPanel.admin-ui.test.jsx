@@ -53,7 +53,7 @@ describe('open visit screen — admin look', () => {
   it('labels the flag button and keeps it opening the lead modal handler', () => {
     const { onLead } = renderVisit();
     const flag = screen.getByRole('button', { name: 'Flag opportunity' });
-    expect(flag).toHaveTextContent('Flag opportunity');
+    expect(flag).toHaveTextContent('Flag');
     fireEvent.click(flag);
     expect(onLead).toHaveBeenCalledWith(SERVICE);
   });
@@ -111,7 +111,7 @@ describe('open visit screen — admin look', () => {
     const panel = screen.getByTestId('visit-brief-panel');
     const controls = [...panel.querySelectorAll('button, a')];
     expect(controls.map((el) => el.textContent.trim())).toEqual(
-      expect.arrayContaining(['Call', 'Text', 'Report', 'Photos', 'Zone', 'Flag opportunity']),
+      expect.arrayContaining(['Call', 'Text', 'Report', 'Photos', 'Zone', 'Flag']),
     );
     controls.forEach((el) => {
       expect(el.textContent).not.toMatch(/\p{Extended_Pictographic}/u);

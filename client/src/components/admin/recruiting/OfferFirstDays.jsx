@@ -32,9 +32,9 @@ export default function OfferFirstDays({ firstDays, busy, canAct, onSet }) {
                 className="sm:ml-auto sm:shrink-0"
                 onClick={() => onSet(item.key, !item.doneAt, item.doneAt)}
                 disabled={busy}
-                aria-label={`${item.doneAt ? "Undo" : "Mark done"}: ${item.label}`}
+                aria-label={`${item.doneAt ? "Undo" : "Done"}: ${item.label}`}
               >
-                {item.doneAt ? "Undo" : "Mark done"}
+                {item.doneAt ? "Undo" : "Done"}
               </Button>
             )}
           </li>

@@ -23,7 +23,7 @@ export function RestoredQuoteDraftNotice({ restoredAt, onDiscard }) {
         className="rounded-sm border border-hairline border-[#065A8C] bg-white px-3 text-14 font-bold text-[#065A8C] hover:bg-zinc-50 u-focus-ring"
         style={{ minHeight: 44 }}
       >
-        Discard draft
+        Discard
       </button>
     </div>
   );

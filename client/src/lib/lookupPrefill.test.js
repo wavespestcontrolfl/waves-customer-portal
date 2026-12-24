@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { palmPrefillAllowed, subdivisionMedianPrefillSqFt, permitPlanPrefillSqFt, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "./lookupPrefill";
+import { palmPrefillAllowed, pricedPalmFields, profilePalmCount, withProfilePalmCount, subdivisionMedianPrefillSqFt, permitPlanPrefillSqFt, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "./lookupPrefill";
 
 describe("palm-count prefill gate", () => {
   it("prefills a server-trusted count", () => {
@@ -274,5 +274,30 @@ describe("reopened estimate scrub (legacy-reopen follow-up to #4862 / #4871)", (
     expect(form).toEqual(input);
     expect(cleared).toEqual([]);
     expect(scrubReopenedEstimateForm(input, null).cleared).toEqual([]);
+  });
+});
+
+describe("palms priced from the profile when the box is blank", () => {
+  it("reads the saved count, then the inventory, then a trusted estimate", () => {
+    expect(profilePalmCount({ palmCount: 4, estimatedPalmCount: 9 })).toBe(4);
+    expect(profilePalmCount({ palmInventory: { palmCount: 5 } })).toBe(5);
+    expect(profilePalmCount({ estimatedPalmCount: 7 })).toBe(7);
+    expect(profilePalmCount({ estimatedPalmCount: 7, palmCountTrusted: false })).toBeUndefined();
+    expect(profilePalmCount({ palmCount: 0 })).toBeUndefined();
+    expect(profilePalmCount(null)).toBeUndefined();
+  });
+
+  it("sends the typed count over the profile's, and nothing when there is neither", () => {
+    expect(pricedPalmFields({ palmCount: 4, palmInventory: { source: "tech", palmCount: 4 } }, 6))
+      .toEqual({ palmCount: 6, estimatedPalmCount: 6, palmInventory: { source: "tech", palmCount: 6 } });
+    expect(pricedPalmFields({ estimatedPalmCount: 7 })).toEqual({ palmCount: 7, estimatedPalmCount: 7, palmInventory: { palmCount: 7 } });
+    expect(pricedPalmFields({ estimatedPalmCount: 7, palmCountTrusted: false })).toEqual({});
+  });
+
+  it("fills only a blank box the operator did not clear", () => {
+    expect(withProfilePalmCount({ palmCount: "" }, { palmCount: 4 })).toEqual({ palmCount: "4", _palmCountAuto: true });
+    expect(withProfilePalmCount({ palmCount: "2" }, { palmCount: 4 })).toEqual({ palmCount: "2" });
+    expect(withProfilePalmCount({ palmCount: "", _palmCountAuto: false }, { palmCount: 4 }).palmCount).toBe("");
+    expect(withProfilePalmCount({ palmCount: "" }, null)).toEqual({ palmCount: "" });
   });
 });

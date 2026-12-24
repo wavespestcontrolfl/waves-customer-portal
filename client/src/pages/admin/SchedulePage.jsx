@@ -1,3 +1,4 @@
+import { ProductPhotoById } from "../../components/ProductPhoto";
 import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
@@ -8,15 +9,18 @@ import {
   STATION_FRAME_W,
   STATION_FULL_VIEW,
   STATION_MAX_ZOOM,
-  STATION_TAP_RADIUS_PX,
   clampStationView,
   createStationPointerGesture,
   draggedPinPoint,
   findNearestPin,
+  framedView,
+  layoutPins,
+  tapHitsStation,
   nudgeStationPoint,
   overlapsOtherPin,
   svgPointFromClient,
 } from "../../components/stationPinGeometry";
+import { LegendMark } from "../../components/StationPin";
 import {
   STATION_ARROW_DELTAS,
   StationPinGlyph,
@@ -99,9 +103,19 @@ import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import StopLookFor from "../../components/admin/StopLookFor";
+import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
+import { shownTanks } from "../../lib/pest-tanks";
+import { pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import LawnMixSheet from "../../components/admin/LawnMixSheet";
+import { ProductFacts } from "../../components/admin/YearUse";
+import StopSheet from "../../components/admin/StopSheet";
+import { OpenProductContext, stockWord } from "../../components/admin/ProductName";
+import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
+import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
 import VisitTextsSection from "../tech/VisitTextsSection";
@@ -111,7 +125,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
 import AutoDispatchLockBox, { autoDispatchLockSaveValue, autoDispatchLockSeed, isCoveredByAskedTime } from "../../components/schedule/AutoDispatchLockBox";
-import { elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
+import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
   FIRST_ASK_OPT_OUT_REASONS,
@@ -143,6 +157,7 @@ import {
   reviewScheduledForOf,
 } from "../../lib/completion-review-timing";
 import { completionInvoicePrediction, isCallbackVisit } from "../../lib/completion-invoice-prediction";
+import { FullFormNotBilledNote } from "../../components/schedule/InspectionNotBilledNote";
 import { sprayEvidence, sprayProductFromSelection } from "../../lib/spray-evidence";
 import { prepareCompletionPhoto } from "../../lib/completion-photo";
 import {
@@ -152,6 +167,8 @@ import {
   isPercentDiscountType,
 } from "../../lib/discountStack";
 import { useDiscountStackingState, ensureStackingFresh } from "../../hooks/useDiscountStacking";
+import { normalizeApplicationMethod } from "@application-method";
+import { fullFormMethods } from "../../lib/full-form-methods";
 import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
@@ -168,7 +185,6 @@ import {
   followTank,
   clearTankOnUnitChange,
   joinTankOnUnitChange,
-  normalizeApplicationMethod,
   resolveRatePrefill,
 } from "../../lib/product-rate-prefill";
 import FERTILIZER_EVIDENCE from "../../../../shared/tree-shrub-fertilizer-evidence.json";
@@ -194,6 +210,8 @@ import {
 } from "../../lib/protocol-completion-defaults";
 import {
   applyTaurusYearlyLimit,
+  productForVisit,
+  termiteMixNote,
   productEpaRegNumber,
   taurusYearlyNote,
   taurusYearlyOf,
@@ -7107,13 +7125,11 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
 function JobCardStrip({ strip, D }) {
   const [shown, setShown] = useState({});
   const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = { ...D.action, flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
+  const btn = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 16, fontWeight: 500, color: D.heading }}>{strip?.name || "Customer"}</div>
-      {strip?.program && <div style={{ fontSize: 13, color: D.muted, marginTop: 2 }}>{strip.program}</div>}
       {phoneHref && (
-        <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <div style={{ display: "flex", gap: 8 }}>
           <a href={`tel:${phoneHref}`} style={btn}>Call</a>
           <a href={`sms:${phoneHref}`} style={btn}>Text</a>
         </div>
@@ -7233,20 +7249,7 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
         type="button"
         onClick={submit}
         disabled={!ready || state === "sending" || state === "done"}
-        style={{
-          minHeight: 44,
-          padding: "0 12px",
-          borderRadius: 2,
-          border: `1px solid ${D.heading}`,
-          background: state === "confirm" ? D.heading : D.card,
-          color: state === "confirm" ? D.white : D.heading,
-          fontSize: 14,
-          fontWeight: 500,
-          textTransform: "uppercase",
-          letterSpacing: "0.06em",
-          cursor: state === "done" ? "default" : "pointer",
-          opacity: state === "done" ? 0.6 : 1,
-        }}
+        style={{ ...D.action, opacity: !ready || state === "done" ? 0.6 : 1 }}
       >
         {state === "confirm" ? "Tap again to add" : state === "sending" ? "Adding…" : state === "done" ? "On the order list" : "Add to order list"}
       </button>
@@ -7332,7 +7335,7 @@ function JobCardMixingOrder({ title, steps, D }) {
       <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
         {steps.map((step) => (
           <div key={`${step.step}-${step.productId}`} style={{ display: "flex", gap: 10, fontSize: 14, color: D.text }}>
-            <span style={{ width: 22, height: 22, borderRadius: 2, background: D.heading, color: D.white, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{step.step}</span>
+            <span style={{ width: 22, height: 22, borderRadius: 8, background: D.heading, color: D.white, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{step.step}</span>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 500 }}>{step.productName}</div>
               <div style={{ color: D.muted }}>{step.instruction}</div>
@@ -7349,7 +7352,7 @@ function JobCardMixingOrder({ title, steps, D }) {
 function JobCardRequired({ title, notes, D }) {
   if (!notes?.length) return null;
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, background: D.card, padding: "10px 14px", marginBottom: 8, fontSize: 14, color: D.text, display: "grid", gap: 4 }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, padding: "10px 14px", marginBottom: 8, fontSize: 14, color: D.text, display: "grid", gap: 4 }}>
       <div style={{ fontWeight: 500 }}>{title}</div>
       {notes.map((note) => (
         <div key={note.text}>{note.products?.length ? `${note.products.join(", ")}: ` : ""}{note.text}</div>
@@ -7363,13 +7366,6 @@ function JobCardRequired({ title, notes, D }) {
 function JobCardSpreader({ spreader, pending, D }) {
   if (pending || !spreader?.text) return null;
   return <div style={{ fontSize: 14, color: D.text }}>{spreader.text}</div>;
-}
-
-// The schedule bar's words for company stock. Never an amount: an amount on the closed row is the dose.
-function jobCardStock(p) {
-  if (p.onHand != null && Number(p.onHand) <= 0) return { tone: "hold", label: "Out" };
-  if (p.short) return { tone: "hold", label: "Short" };
-  return p.lowStock ? { tone: "caution", label: "Low stock" } : null;
 }
 
 // The protocol's rates for a product no plan has sized for this visit (tree & shrub, pest): one line per place it goes.
@@ -7394,13 +7390,24 @@ function JobCardRateDetails({ rates, pending }) {
   return rates.map((rate, i) => rate.detail && <div key={i}>{rates.length > 1 ? `${rate.where}: ` : ""}{rate.detail}</div>);
 }
 
+function ProductSheetBody({ right, aside, summary, children }) {
+  return (
+    <>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>{aside}{right}</div>
+      {summary}
+      {children}
+    </>
+  );
+}
+
 // `pending`: a "Use" tick is being read again; the amounts on this card belong to the old selection, so none shows.
-function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck }) {
+// `Frame`: a card in the list, or a product's own sheet, which already names it.
+function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck, Frame }) {
   const weatherIssue = sprayIssue(p, sprayCheck);
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
   // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
   const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
-  const stock = pending ? null : jobCardStock(p);
+  const stock = pending ? null : stockWord(p);
   const right = (
     <>
       {p.conditional && <span style={{ fontSize: 11, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>If needed</span>}
@@ -7413,8 +7420,8 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
     </>
   );
   return (
-    <JobCardCollapsible title={jobCardProductTitle(p)} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
-      <div style={{ fontSize: 13, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
+    <Frame title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+      <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardRateDetails rates={rates} pending={pending} />
@@ -7423,6 +7430,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
           <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
+        <ProductFacts product={p} D={D} />
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.onHand != null && (
@@ -7430,17 +7438,12 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         )}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
-        {(p.labelUrl || p.sdsUrl) && (
-          <div style={{ display: "flex", gap: 12 }}>
-            {p.labelUrl && <a href={p.labelUrl} target="_blank" rel="noreferrer" style={{ color: D.heading }}>Label</a>}
-            {p.sdsUrl && <a href={p.sdsUrl} target="_blank" rel="noreferrer" style={{ color: D.heading }}>SDS</a>}
-          </div>
-        )}
+        <StopDocuments product={p} D={D} />
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
         {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
       </div>
-    </JobCardCollapsible>
+    </Frame>
   );
 }
 
@@ -7503,13 +7506,10 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
     border: `1px solid ${selected ? D.teal : D.inputBorder}`,
     background: selected ? "var(--waves-ice, #e3f5fd)" : D.card,
     color: selected ? D.teal : D.text,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: 500,
-    textTransform: "uppercase",
-    letterSpacing: "0.06em",
     cursor: "pointer",
   });
-  // A rig row carries the rig's full name, so it reads in sentence case.
   const rigRow = (selected) => ({
     ...pill(selected),
     display: "flex",
@@ -7517,20 +7517,11 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
     alignItems: "center",
     gap: 12,
     padding: "0 12px",
-    fontSize: 14,
-    textTransform: "none",
-    letterSpacing: 0,
     textAlign: "left",
   });
 
   return (
-    <JobCardCollapsible
-      title="Tank"
-      defaultOpen
-      D={D}
-      right={tank && !tank.calibrated ? <JobCardChip tone="hold" label="No carrier" D={D} /> : null}
-    >
-      <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
+      <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
         {tank && !tank.calibrated && (
           <div style={{ fontSize: 13, color: D.red }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
@@ -7540,7 +7531,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
         </div>
         {rigs.length > 0 && (
           <div style={{ display: "grid", gap: 8 }}>
-            <div style={{ fontSize: 14, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>Rigs · full tank</div>
+            <div style={{ fontSize: 14, color: D.muted }}>Rigs · full tank</div>
             {rigs.map((r) => (
               <button key={r.equipmentSystemId} type="button" style={rigRow(r.equipmentSystemId === pickedRigId)} onClick={() => setRigId(r.equipmentSystemId)}>
                 <span>{r.name}</span>
@@ -7557,17 +7548,17 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
           style={{
             width: "100%",
             boxSizing: "border-box",
-            minHeight: 44,
+            minHeight: 48,
             padding: "0 12px",
-            borderRadius: 2,
+            borderRadius: 8,
             border: `1px solid ${D.inputBorder}`,
             background: D.input,
             color: D.text,
-            fontSize: 14,
+            fontSize: 16,
           }}
         />
         {!picked && results.length > 0 && (
-          <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, overflow: "hidden" }}>
+          <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, overflow: "hidden" }}>
             {results.map((r) => (
               <button
                 key={r.id}
@@ -7592,7 +7583,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
           </div>
         )}
         {picked && (
-          <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: 12, display: "grid", gap: 8 }}>
+          <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
             <div style={{ fontSize: 14, fontWeight: 500, color: D.heading, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
               <span>{picked.name}</span>
               {mix?.sprayCheck && <JobCardChip tone={mix.sprayCheck.level === "warning" ? "warning" : mix.sprayCheck.verdict} D={D} />}
@@ -7630,7 +7621,6 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
           </div>
         )}
       </div>
-    </JobCardCollapsible>
   );
 }
 
@@ -7648,7 +7638,7 @@ export function JobCardCustomerRequest({ request, D }) {
   if (!request || (!request.text && !request.pests?.length)) return null;
   const how = JOB_CARD_REQUEST_LABELS[request.source] || { label: "Why they booked", quoted: false };
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
       <div style={{ fontWeight: 500, marginBottom: 4 }}>Why they booked</div>
       {request.text && (
         <div>
@@ -7681,7 +7671,7 @@ export function JobCardCustomerTexts({ texts, card = null, visitTextsRequest = a
   }
   if (texts === undefined || (Array.isArray(texts) && texts.length === 0)) return null;
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
       <div style={{ fontWeight: 500, marginBottom: 4 }}>Customer texts (last 14 days)</div>
       {texts === null
         ? <div style={{ color: D.muted }}>Text history unavailable right now.</div>
@@ -7707,7 +7697,7 @@ export function JobCardPrepPhotos({ serviceId, submissions, D, request = adminFe
   const { urls, failed, retry } = useVisitPrepPhotoState(serviceId, !!photoSignature, request, photoSignature, { retryOnFailure: true });
   if (!submissions?.length) return null;
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
       <div style={{ fontWeight: 500, marginBottom: 4 }}>Photos the customer sent</div>
       {failed && (
         <div style={{ color: D.muted, marginBottom: 6 }}>
@@ -7724,8 +7714,8 @@ export function JobCardPrepPhotos({ serviceId, submissions, D, request = adminFe
             {s.photoIds?.length > 0 && (
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
                 {s.photoIds.map((id, n) => (urls[id]
-                  ? <a key={id} href={urls[id]} target="_blank" rel="noopener noreferrer"><img src={urls[id]} alt={`Customer photo ${n + 1}`} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 2, border: `1px solid ${D.border}` }} /></a>
-                  : <div key={id} aria-label={`Customer photo ${n + 1} ${failed ? "unavailable" : "loading"}`} style={{ width: 64, height: 64, borderRadius: 2, border: `1px solid ${D.border}` }} />))}
+                  ? <a key={id} href={urls[id]} target="_blank" rel="noopener noreferrer"><img src={urls[id]} alt={`Customer photo ${n + 1}`} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: `1px solid ${D.border}` }} /></a>
+                  : <div key={id} aria-label={`Customer photo ${n + 1} ${failed ? "unavailable" : "loading"}`} style={{ width: 64, height: 64, borderRadius: 8, border: `1px solid ${D.border}` }} />))}
               </div>
             )}
           </div>
@@ -7753,10 +7743,10 @@ function JobCardWeatherSection({ card, products, D }) {
       data-testid="job-card-heat-safety"
       style={{
         border: `1px solid ${D.border}`,
-        borderRadius: 2,
+        borderRadius: 14,
         padding: "10px 12px",
         marginBottom: 10,
-        fontSize: 13,
+        fontSize: 16,
         color: D.amber,
         fontWeight: heat.level === "extreme" ? 600 : 500,
       }}
@@ -7767,7 +7757,7 @@ function JobCardWeatherSection({ card, products, D }) {
 }
 
 function JobCardMixSection({ card, lawn, D }) {
-  if (lawn?.pending) return null;
+  if (lawn?.pending) return <p role="status">Checking the amounts…</p>;
   const ticks = lawn?.ticks || "";
   const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
   return (
@@ -7790,12 +7780,31 @@ function JobCardMixSection({ card, lawn, D }) {
   );
 }
 
-// `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), onOpenPlan() } from the panel, which
-// holds the "Use" ticks. Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
+// The "Use" tick of a line the primary lawn plan lets a technician pick, or null.
+function tickFor(p, products, lawn) {
+  if (!lawn || !p.planOption) return null;
+  // The bermuda removal step is one selection: its lines tick together.
+  // A tick is matched by the id the engine selects by (`selectionId`: the original product's when a substitution swaps it).
+  const ids = (p.bermudaStep ? products.filter((c) => c.bermudaStep) : [p]).map((c) => String(c.selectionId || c.id));
+  return {
+    checked: lawn.pending ? lawn.selectedIds.includes(String(p.selectionId || p.id)) : !p.conditional,
+    disabled: lawn.pending,
+    onSet: (wanted) => lawn.onSet(ids, wanted),
+  };
+}
+
+const JOB_CARD_NOTES = [["chemicalSensitivity", "Chemical sensitivity"], ["petsSecured", "Pets"], ["instructions", "Instructions"], ["visitNotes", "Visit note"]];
+
+// The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
+// Tank and SOP open over it.
+// `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), plan } from the panel, which holds the
+// "Use" ticks; `plan` is the lawn plan's read ({ data, error, retry }). Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, visitTextsRequest, onInfoChanged }) {
+export function JobCardTab({ card, customerId, loading, error, D, lawn = null, pestSize, grassBox, visitTextsRequest, onInfoChanged }) {
+  // By row id, so an open product shows the card's newest read.
+  const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7803,8 +7812,17 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
     return <div style={{ padding: 24, textAlign: "center", color: D.muted }}>Job card unavailable right now.</div>;
   }
   const products = card.products || [];
+  const notes = card.notes || {};
+  const pending = Boolean(lawn?.pending);
   // The grass and size box says these plan blocks in plain words, so the warnings below it list only the others.
   const planBlocks = (card.planBlocks || []).filter((b) => !card.lawnGrass?.covers.includes(b.code));
+  const closeSheet = () => setOpenSheet(null);
+  const openProduct = (product) => setOpenSheet(jobCardRowId(product));
+  const opened = products.find((p) => jobCardRowId(p) === openSheet);
+  const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
+  const productCard = (p, Frame = JobCardCollapsible) => (
+    <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} sprayCheck={card.sprayCheck} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
+  );
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
@@ -7813,35 +7831,15 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
       <JobCardAwayWatch lines={card.awayWatch?.lines} D={D} />
-      <JobCardCustomerRequest request={card.notes?.customerRequest} D={D} />
-      {card.notes?.chemicalSensitivity && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>Chemical sensitivity: {card.notes.chemicalSensitivity}</p>
-      )}
-      {card.notes?.petsSecured && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>Pets: {card.notes.petsSecured}</p>
-      )}
-      {card.notes?.instructions && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>Instructions: {card.notes.instructions}</p>
-      )}
-      {card.notes?.visitNotes && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>Visit note: {card.notes.visitNotes}</p>
-      )}
+      <JobCardCustomerRequest request={notes.customerRequest} D={D} />
+      {JOB_CARD_NOTES.filter(([key]) => notes[key]).map(([key, label]) => (
+        <p key={key} style={{ fontSize: 16, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>{label}: {notes[key]}</p>
+      ))}
       <JobCardWeatherSection card={card} products={products} D={D} />
-      {!lawn?.pending && planBlocks.length > 0 && (
-        <div style={{ border: `1px solid ${D.red}`, borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
-          <div style={{ fontWeight: 500, color: D.red, marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
-          {planBlocks.map((b, i) => <div key={b.code || i}>{b.message}</div>)}
-          {lawn?.onOpenPlan && (
-            <button
-              type="button"
-              onClick={lawn.onOpenPlan}
-              style={{ marginTop: 8, minHeight: 44, padding: "0 12px", border: `1px solid ${D.inputBorder}`, borderRadius: 2, background: D.card, color: D.heading, fontSize: 14, fontWeight: 500, cursor: "pointer" }}
-            >
-              See Plan tab
-            </button>
-          )}
-        </div>
-      )}
+      {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
+      <OpenProductContext.Provider value={openProduct}>
+      <PestMixSheet card={card} colors={D} {...pestSize}>
+      <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
@@ -7851,26 +7849,26 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
       {(card.addons || []).filter((a) => a.note).map((a) => (
         <div key={a.name} style={{ fontSize: 13, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
       ))}
-      {products.map((p) => {
-        // The bermuda removal step is one selection: its lines tick together.
-        // A tick is matched by the id the engine selects by (`selectionId`: the original product's when a substitution swaps it).
-        const ids = (p.bermudaStep ? products.filter((c) => c.bermudaStep) : [p]).map((c) => String(c.selectionId || c.id));
-        const use = lawn && p.planOption ? {
-          checked: lawn.pending ? lawn.selectedIds.includes(String(p.selectionId || p.id)) : !p.conditional,
-          disabled: lawn.pending,
-          onSet: (wanted) => lawn.onSet(ids, wanted),
-        } : null;
-        return <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={use} pending={Boolean(lawn?.pending)} sprayCheck={card.sprayCheck} rates={visitProductRates(card.protocol, p)} />;
-      })}
+      {products.map((p) => productCard(p))}
       {products.length === 0 && (
         <div style={{ fontSize: 13, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>
       )}
-      <JobCardMixSection card={card} lawn={lawn} D={D} />
       </TreeShrubMixSheet>
+      </LawnMixSheet>
+      </PestMixSheet>
+      </OpenProductContext.Provider>
+      {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
-      <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} onChanged={onInfoChanged} />
-      <JobCardCustomerTexts texts={card.notes?.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
-      <JobCardPrepPhotos serviceId={card.serviceId} submissions={card.notes?.prepPhotos} D={D} />
+      <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} customerId={customerId} onChanged={onInfoChanged} />
+      <JobCardCustomerTexts texts={notes.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
+      <JobCardPrepPhotos serviceId={card.serviceId} submissions={notes.prepPhotos} D={D} />
+      {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
+      {openSheet === "tank" && (
+        <StopSheet title="Tank" onClose={closeSheet} D={D}>
+          <JobCardMixSection card={card} lawn={lawn} D={D} />
+        </StopSheet>
+      )}
     </div>
   );
 }
@@ -7939,7 +7937,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const [protocolMatchReason, setProtocolMatchReason] = useState(null);
   const [productLabels, setProductLabels] = useState([]);
   const [loading, setLoading] = useState(true);
-  // Job card (GATE_JOB_CARD): { enabled:false } from the server hides the tab.
+  // Job card (GATE_JOB_CARD): { enabled:false } from the server shows the older tabs instead of the one screen.
   const [jobCard, setJobCard] = useState(null);
   const [jobCardLoading, setJobCardLoading] = useState(true);
   const [jobCardError, setJobCardError] = useState(false);
@@ -7947,21 +7945,22 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const [jobCardQuery, setJobCardQuery] = useState("");
   // "Use" ticks on "if needed" lawn lines: product ids for this visit. Not saved to the visit; a new visit starts clean.
   const [useTicks, setUseTicks] = useState({ serviceId: null, ids: [] });
+  const pestSize = usePickedHomeFeet(service);
   const selectedConditionalIds = useTicks.serviceId === service?.id ? useTicks.ids : NO_TICKS;
   const selectedQuery = selectedConditionalIds.length
     ? `?selectedConditionalProductIds=${encodeURIComponent(selectedConditionalIds.join(","))}`
     : "";
-  // The lawn plan (GET /admin/treatment-plans), read with the same ticks. It feeds only the Plan tab, so it is read
-  // from the first time that tab opens (the server builds a full plan for it).
+  // The lawn plan (GET /admin/treatment-plans), read with the same ticks: a lawn stop's warnings and nitrogen, and the
+  // Plan tab shown without a job card (read from the first time that tab opens).
   const [planSeenFor, setPlanSeenFor] = useState(null);
   const [lawnPlan, setLawnPlan] = useState(null);
   // The tick query the shown plan was read with: a plan read with other ticks is not shown as current.
   const [lawnPlanQuery, setLawnPlanQuery] = useState("");
   const [lawnPlanLoading, setLawnPlanLoading] = useState(false);
   const [lawnPlanError, setLawnPlanError] = useState("");
-  // The Plan tab's Refresh re-reads the plan AND the job card, so the two tabs never show two reads.
+  // A re-read takes the plan AND the job card, so the screen never mixes two reads.
   const [refreshKey, setRefreshKey] = useState(0);
-  // Until the card's re-read lands the Job tab is pending: no amount from the old read shows.
+  // Until the card's re-read lands the screen is pending: no amount from the old read shows.
   const rereadCard = () => { setJobCardQuery(null); setRefreshKey((k) => k + 1); };
   // A saved grass type or lawn size changes the card, the turf profile and mix read below, and the schedule's bar.
   const onLawnGrassSaved = () => { rereadCard(); setLoadAttempt((attempt) => attempt + 1); onLawnSaved?.(); };
@@ -7978,16 +7977,11 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   // Fail closed: only an affirmative { enabled: true } opens the gated tab and
   // ask bar. A failed request is shown as a notice under the header instead.
   const jobCardEnabled = Boolean(jobCard?.enabled);
-  const protocolEnabled = Boolean(jobCard?.protocol?.enabled);
   // The shown card was read with other ticks, or a Refresh is out: nothing that card says about amounts, blocks or
-  // mixes shows as current on the Job or Protocol tab until the new read lands.
+  // mixes shows as current until the new read lands.
   const cardPending = Boolean(jobCard) && jobCardQuery !== selectedQuery;
   const wantedSection = initialSection === "lawn_plan" && !isLawn ? null : initialSection;
-  const defaultSection = wantedSection || (jobCardEnabled
-    ? "job_card"
-    : isLawn
-      ? "lawn_protocol"
-      : "service_protocol");
+  const defaultSection = wantedSection || (isLawn ? "lawn_protocol" : "service_protocol");
   const [requestedSection, setActiveSection] = useState(defaultSection);
   const userPickedSectionRef = useRef(false);
   const selectSection = useCallback((sectionId) => {
@@ -8048,7 +8042,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
     setLawnPlan(null);
   }, [service?.id]);
 
-  const planTabOpen = isLawn && requestedSection === "lawn_plan";
+  // The one screen shows the plan's warnings and nitrogen; without a job card, the Plan tab reads the plan when it opens.
+  const planTabOpen = isLawn && (jobCardEnabled || requestedSection === "lawn_plan");
   useEffect(() => {
     if (planTabOpen) setPlanSeenFor(service?.id);
   }, [planTabOpen, service?.id]);
@@ -8064,6 +8059,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         if (cancelled) return;
         setLawnPlanQuery(selectedQuery);
         setLawnPlan(data?.plan || null);
+        if (!data?.plan) setLawnPlanError("No lawn plan came back");
       })
       .catch((err) => {
         if (!cancelled) setLawnPlanError(err?.message || "Failed to load treatment plan");
@@ -8189,11 +8185,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
     loadAttempt,
   ]);
 
+  // Only without a job card (its gate off, or its read failed): the one screen has no tabs.
   const SECTIONS = [
-    ...(jobCardEnabled ? [{ id: "job_card", label: "Job", count: null }] : []),
     ...(isLawn ? [{ id: "lawn_plan", label: "Plan", count: null }] : []),
-    ...(protocolEnabled ? [{ id: "visit_protocol", label: " Protocol", count: null }] : []),
-    ...(!protocolEnabled && isLawn
+    ...(isLawn
       ? [
           {
             id: "lawn_protocol",
@@ -8202,7 +8197,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           },
         ]
       : []),
-    ...(!protocolEnabled && !isLawn && serviceProtocol
+    ...(!isLawn && serviceProtocol
       ? [
           {
             id: "service_protocol",
@@ -8240,7 +8235,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="service-protocol-title"
+        aria-label="Service Protocol"
         style={{
           width: isMobile ? "100%" : "60%",
           maxWidth: isMobile ? "100%" : 600,
@@ -8280,9 +8275,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         {" "}
         <div>
           {" "}
-          <h2 id="service-protocol-title" style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
-            Service Protocol
+          <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
+            {jobCard?.strip?.name || "Service Protocol"}
           </h2>{" "}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>{jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType} — {service.customerName}
@@ -8297,19 +8293,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close service protocol"
-          style={{
-            background: "none",
-            border: "none",
-            color: D.muted,
-            fontSize: 20,
-            cursor: "pointer",
-            width: 48,
-            height: 48,
-            flexShrink: 0,
-          }}
+          style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}
         >
-          <span aria-hidden="true">×</span>
+          Close
         </button>{" "}
       </div>
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
@@ -8321,7 +8307,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
@@ -8331,7 +8317,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           />
         </div>
       )}
-      <div
+      {!jobCardEnabled && !jobCardLoading && <div
         role="group"
         aria-label="Service sections"
         style={{
@@ -8368,10 +8354,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             </button>
           );
         })}
-      </div>
+      </div>}
       {/* Content */}
       <div style={{ padding: "16px 20px" }}>
-        {loadErrors.length > 0 && activeSection !== "job_card" && activeSection !== "visit_protocol" && activeSection !== "lawn_plan" && (
+        {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
             <div style={{ marginTop: 4 }}>Available guidance is shown below.</div>
@@ -8380,16 +8366,15 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
               onClick={() => { if (jobCardError) rereadCard(); setLoadAttempt((attempt) => attempt + 1); }}
               style={{ ...D.action, marginTop: 8 }}
             >
-              Retry loading
+              Retry
             </button>
           </div>
         )}
-        {activeSection === "job_card" && jobCardEnabled ? (
+        {jobCardEnabled || jobCardLoading ? (
           <JobCardTab
-            card={jobCard}
-            loading={jobCardLoading}
-            error={jobCardError}
-            D={D} onInfoChanged={rereadCard}
+            card={jobCard} customerId={service.customerId}
+            loading={jobCardLoading} error={jobCardError}
+            D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,
@@ -8401,23 +8386,17 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
                   ? [...new Set([...selectedConditionalIds, ...productIds])]
                   : selectedConditionalIds.filter((id) => !productIds.includes(id)),
               }),
-              onOpenPlan: () => setActiveSection("lawn_plan"),
+              plan: { data: lawnPlanQuery === selectedQuery ? lawnPlan : null, loading: lawnPlanLoading, error: lawnPlanError, retry: rereadCard },
             } : null}
           />
         ) : activeSection === "lawn_plan" && isLawn ? (
           <LawnPlanTab
-            jobTab={jobCard ? jobCardEnabled : null}
+            jobTab={jobCard ? false : null}
             plan={lawnPlanQuery === selectedQuery ? lawnPlan : null}
             loading={lawnPlanLoading || (Boolean(lawnPlan) && lawnPlanQuery !== selectedQuery)}
             error={lawnPlanError}
             onRefresh={rereadCard}
           />
-        ) : activeSection === "visit_protocol" && protocolEnabled ? (
-          cardPending ? (
-            <div style={{ padding: 40, textAlign: "center", color: D.muted, fontSize: 14 }}>Checking the amounts…</div>
-          ) : (
-            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} onJobCard={() => setActiveSection("job_card")} />
-          )
         ) : loading ? (
           <div style={{ padding: 40, textAlign: "center", color: D.muted }}>
             Loading protocol...
@@ -8526,7 +8505,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
                         while the card loads, after a failed read (503, a failed tick re-read), or while a Refresh is out. */}
                     {lawnMix && (jobCard?.enabled !== false || cardPending ? (
                       <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
-                        {jobCardEnabled ? "Amounts show on the Job tab." : "Amounts show once the job card loads."}
+                        Amounts show once the job card loads.
                       </div>
                     ) : (
                       <div
@@ -10162,10 +10141,6 @@ export function TypedFindingsSection({
 }
 
 function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onReload, loading, error, disabled, hideArea = false }) {
-  const history = defaults.history;
-  const score = (row) => row?.overall_score == null ? "—" : `${Math.round(Number(row.overall_score))}/100`;
-  const delta = history.progress.baselineDelta;
-  const latest = history?.current || history?.previous;
   return (
     <section aria-label="Lawn visit plan" style={{ margin: "16px 0", padding: 16, background: CP_DESKTOP.card, border: `1px solid ${CP_DESKTOP.border}`, borderRadius: "var(--cp-card-radius, 12px)", color: CP_DESKTOP.heading }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
@@ -10182,25 +10157,6 @@ function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onR
       {loading && <p role="status" style={{ fontSize: 14 }}>Updating plan suggestions…</p>}
       {error && <p role="status" style={{ fontSize: 14 }}>Plan could not be refreshed. Enter actual amounts or retry.</p>}
       {defaults.message && <p style={{ fontSize: 14 }}>{defaults.message}</p>}
-      <div style={{ borderTop: `1px solid ${CP_DESKTOP.border}`, paddingTop: 14, marginTop: 14 }}>
-        <div style={{ fontSize: 16, fontWeight: 500 }}>Property progress</div>
-        {!history?.available ? <p style={{ fontSize: 14 }}>The service property could not be resolved. Earlier scores are unavailable.</p>
-          : !latest ? <p style={{ fontSize: 14 }}>No installed assessment in the current baseline period.</p>
-            : <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginTop: 12, fontSize: 14 }}>
-                <div>{history.current ? "This visit’s confirmed score" : "Previous visit"}<div style={{ fontSize: 20, marginTop: 4 }}>{score(latest)}</div><div>{formatETDateOnly(latest.date)}</div></div>
-                <div>Baseline<div style={{ fontSize: 20, marginTop: 4 }}>{score(history.baseline)}</div><div>{history.baseline?.date && formatETDateOnly(history.baseline.date)}</div></div>
-              </div>
-              {delta != null && <p style={{ fontSize: 14 }}>{delta > 0 ? "+" : ""}{Math.round(delta)} points from baseline</p>}
-              <details style={{ marginTop: 12, fontSize: 14 }}>
-                <summary style={{ cursor: "pointer", padding: "8px 0" }}>Confirmed visit history</summary>
-                <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>
-                  {history.rows.map(row => <li key={row.id} style={{ padding: "6px 0" }}>{formatETDateOnly(row.date)} · {score(row)}</li>)}
-                </ol>
-                <p style={{ color: CP_DESKTOP.muted, lineHeight: 1.5 }}>Scores reflect the photos and conditions recorded at each visit. Seasons and assessment models can affect comparisons.</p>
-              </details>
-            </>}
-      </div>
     </section>
   );
 }
@@ -10456,6 +10412,12 @@ function productApplicationMethod(product = {}, serviceType = "") {
   if (product.lawnPlanDefaults && product.applicationMethod === "") return "";
   return normalizeApplicationMethod(product.applicationMethod) ||
     defaultApplicationMethod(product, serviceType);
+}
+
+// The ways this product can go down on the full form (lib/full-form-methods.js), read from its catalog row (none: every way).
+function fullFormMethodChoices(row, serviceType, products) {
+  const product = (products || []).find((p) => String(p.id) === String(row.productId));
+  return fullFormMethods(product, { line: serviceLineFromType(serviceType), serviceType, current: productApplicationMethod(row, serviceType) });
 }
 
 function normalizeProductArea(product = {}, serviceType = "", treeShrubWork = false) {
@@ -11587,7 +11549,7 @@ export function ZoneMarkingStep({
           </span>
         ) : null}
         {activeMark ? (
-          <button type="button" disabled={disabled} onClick={() => { if (!disabled) onClearMark(activeLabel); }} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}>Remove mark</button>
+          <button type="button" disabled={disabled} onClick={() => { if (!disabled) onClearMark(activeLabel); }} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}>Remove</button>
         ) : null}
       </div>
     </div>
@@ -11647,11 +11609,12 @@ export function StationMarkingStep({
   const gestureRef = useRef(null);
 
   useEffect(() => {
-    setView(STATION_FULL_VIEW);
+    // Opens framed on the pins as they stand; a pin moved later never moves the view.
+    setView(framedView(stations, program));
     setDragPreview(null);
     setLastMove(null);
     setMoveHint("");
-  }, [map?.image?.url]);
+  }, [map?.image?.url, program]);
 
   if (!map?.available || !map.image?.url) return null;
 
@@ -11661,14 +11624,14 @@ export function StationMarkingStep({
   const hairline = dark ? "#334155" : "#e4e4e4";
   const accent = "#0ea5e9";
 
-  const pinned = stations.filter((station) => station.shape);
+  const viewScale = view.w / STATION_FRAME_W;
+  const pinned = layoutPins(stations, program, viewScale);
   const stale = stations.filter((station) => !station.shape);
   const selected = stations.find((station) => station.key === selectedKey) || null;
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  const viewScale = view.w / STATION_FRAME_W;
-  const zoomLevel = Math.round(1 / viewScale);
+  const zoomLevel = 1 / viewScale;
   const canPan = view.w < STATION_FRAME_W;
 
   const svgPointFromEvent = (evt) => svgPointFromClient({
@@ -11678,11 +11641,7 @@ export function StationMarkingStep({
     view,
   });
 
-  const nearestPin = (pt) => findNearestPin(pinned, pt, {
-    radiusPx: STATION_TAP_RADIUS_PX,
-    rect: svgRef.current?.getBoundingClientRect(),
-    view,
-  });
+  const nearestPin = (pt) => findNearestPin(pinned, pt, { byPicture: true, rect: svgRef.current?.getBoundingClientRect(), view });
 
   const commitMove = (stationKey, origin, nextPt, { selectAfter = true } = {}) => {
     if (origin) setLastMove({ key: stationKey, prev: origin });
@@ -11759,8 +11718,7 @@ export function StationMarkingStep({
 
   const applyCanvasTap = (pt) => {
     if (armedMoveKey) {
-      const occupied = nearestPin(pt);
-      if (occupied && occupied.key !== armedMoveKey) return;
+      if (tapHitsStation(pinned, pt, { ownKey: armedMoveKey, rect: svgRef.current?.getBoundingClientRect(), view })) return;
       const target = stations.find((s) => s.key === armedMoveKey);
       const origin = target?.shape ? { cx: target.shape.cx, cy: target.shape.cy } : null;
       commitMove(armedMoveKey, origin, pt, { selectAfter: true });
@@ -11768,7 +11726,7 @@ export function StationMarkingStep({
       return;
     }
     if (addMode) {
-      if (nearestPin(pt) || stations.length >= maxStations) return;
+      if (tapHitsStation(pinned, pt, { rect: svgRef.current?.getBoundingClientRect(), view }) || stations.length >= maxStations) return;
       setMoveHint("");
       onAddStation({ cx: pt.x, cy: pt.y });
       return;
@@ -11846,7 +11804,9 @@ export function StationMarkingStep({
   const renderPin = (station) => (
     <StationPinGlyph
       key={station.key}
+      program={program}
       station={station}
+      status={showStatuses ? statusOf(station.key) : null}
       fill={showStatuses ? (STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok).color : "#64748b"}
       viewScale={viewScale}
       isSelected={station.key === selectedKey}
@@ -11873,10 +11833,10 @@ export function StationMarkingStep({
         {addMode
           ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
-            ? `Tap the photo to place station ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
+            ? `Tap the photo to place ${programUi.noun} ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
             : showStatuses
               ? `${programUi.hint} Drag any pin to move it.`
-              : "Drag any pin to move it, tap a pin to nudge or retire, or add stations."}
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add more."}
       </div>
       {moveHint && (
         <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
@@ -11886,7 +11846,7 @@ export function StationMarkingStep({
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span>
-            The satellite image changed — re-pin station{stale.length === 1 ? "" : "s"}{" "}
+            The satellite image changed — re-pin {programUi.noun}{stale.length === 1 ? "" : "s"}{" "}
             {stale.map((station) => station.number).join(", ")}:
           </span>
           {stale.map((station) => (
@@ -11929,7 +11889,7 @@ export function StationMarkingStep({
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
           <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
-            {zoomLevel}× · drag to pan
+            {Math.round(10 / viewScale) / 10}× · drag to pan
           </div>
         ) : null}
         {map.image.attributionText ? (
@@ -11951,10 +11911,10 @@ export function StationMarkingStep({
           }}
           style={chipStyle(addMode, accent)}
         >
-          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : "Add stations"}
+          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : `Add ${programUi.noun}s`}
         </button>
         {selected && !addMode && (
-          <StationSelectedControls
+          <StationSelectedControls noun={programUi.noun}
             selected={selected}
             showStatuses={showStatuses}
             statusEntries={Object.entries(STATION_STATUS_UI).filter(([status]) => (
@@ -11988,6 +11948,7 @@ export function StationMarkingStep({
             .map(([status, meta]) => (
               <span key={status} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: mutedInk }}>
                 <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color }} />
+                <LegendMark program={program} status={status} />
                 {stationStatusLabel(status, program)}
               </span>
             ))}
@@ -12120,7 +12081,7 @@ function RecapVideoPreview({ videoUrl, videoError, onRetry }) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, fontSize: 14, color: CP_M.warn }}>
         <span>Couldn’t load video preview.</span>
         <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: "6px 10px", borderRadius: 8, border: `1px solid ${CP_M.hairline}`, background: "transparent", color: CP_M.ink, fontSize: 14, cursor: "pointer" }}>
-          Retry preview
+          Retry
         </button>
       </div>
     );
@@ -12280,7 +12241,7 @@ export function PestRecapCard({ serviceId }) {
             ) : (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ flex: 1, fontSize: 14, color: CP_M.warn, fontWeight: 500, minWidth: 130 }}>Approved — the text didn’t send</span>
-                <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("approve")}>Retry send</button>
+                <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("approve")}>Retry</button>
                 <button style={btn("transparent", CP_M.ink3)} disabled={busy} onClick={regenerate}>Regenerate</button>
               </div>
             )
@@ -12295,7 +12256,7 @@ export function PestRecapCard({ serviceId }) {
       {s === "failed" && (
         <>
           <div style={{ fontSize: 14, color: CP_M.warn, marginBottom: 10 }}>Recap render didn’t complete.{state.error ? ` (${state.error})` : ""}</div>
-          <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={regenerate}>Try again</button>
+          <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={regenerate}>Retry</button>
         </>
       )}
       {s === "error" && (
@@ -12711,7 +12672,7 @@ export function CompletionPanel({
   // inflated). Starts EMPTY — blank records the timer exactly as before.
   // Admin-only server-side (403 for a tech token), so like backfill the
   // input never renders for technician users.
-  const [adjustedTimeOnSite, setAdjustedTimeOnSite] = useState("");
+  const [adjustedTimeOnSite, setAdjustedTimeOnSite] = useState(() => onSiteMinutesOf(service));
   // A backdated quiet closeout suppresses every customer send server-side —
   // the client-side flags must agree, or the success overlay and CTA
   // sub-label claim sends for a completion that texted nobody. Derived here,
@@ -13949,10 +13910,10 @@ export function CompletionPanel({
   const areasTreatedFieldHidden = areasTreatedHidden || isRegularPestVisit;
 
   // Auto-run the AI photo review once enough closeout photos are captured. The
-  // dual-vision scoring lives server-side (no persistence); the result rides the
+  // photo read lives server-side (no persistence); the result rides the
   // submit body silently. Keyed by a photo FINGERPRINT (not just count) so swapping
   // a photo for another at the same count still re-runs. Fully guarded — on failure
-  // the server's auto-score at completion still backstops.
+  // the server's own read at completion still backstops.
   useEffect(() => {
     if (!treeShrubCloseoutOn) return undefined;
     const photos = (servicePhotos || []).filter((p) => p && p.data);
@@ -13963,8 +13924,8 @@ export function CompletionPanel({
     treeShrubScoredKeyRef.current = fingerprint;
     let cancelled = false;
     // Clear the previous review BEFORE re-scoring: if the new request is still pending
-    // or fails, completing must NOT submit the stale scores (the server's count check
-    // could otherwise persist them against the new photos). Null → server auto-scores.
+    // or fails, completing must NOT submit the stale read (the server's count check
+    // could otherwise persist them against the new photos). Null → the server reads them.
     setTreeShrubReview(null);
     // adminFetch resolves to the parsed JSON (and throws on non-2xx) — consume it
     // directly; do NOT treat the result as a Response.
@@ -13974,7 +13935,7 @@ export function CompletionPanel({
     })
       .then((result) => {
         if (cancelled) return;
-        if (result && result.scores) {
+        if (result && result.signs) {
           setTreeShrubReview({ ...result, _fingerprint: fingerprint });
         }
       })
@@ -14096,7 +14057,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults?.pestBand)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -14116,7 +14077,7 @@ export function CompletionPanel({
     if (!rows.length) return;
     pestDefaultMixSnapshotRef.current = JSON.stringify(rows);
     setSelectedProducts(rows);
-  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
+  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
   // Server-curated protocol/default-products prefill (owner ruling
   // 2026-09-26) for every non-lawn, non-pest program the server has a
   // curated product list for — cockroach today (Alpine WSG + Gentrol IGR +
@@ -17223,16 +17184,6 @@ export function CompletionPanel({
     }
     const payload = {
       scheduledServiceId: service.id || null,
-      // The CURRENTLY confirmed assessment: an id grounds exactly that row,
-      // null means a retake is pending, and the field is OMITTED while the
-      // block's existing-assessment lookup is still in flight (the server
-      // then falls back to the visit-linked row) or for non-lawn visits.
-      // Tri-state: true = lookup succeeded (send id or explicit null);
-      // "failed"/false = omit the field so the server grounds from its own
-      // visit-linked lookup (DB truth) instead of trusting a blind client.
-      ...(isLawn && lawnAssessmentReady === true
-        ? { lawnAssessmentId: lawnAssessmentId || null }
-        : {}),
       customerName: service.customerName,
       serviceType: service.serviceType,
       serviceLine: service.serviceLine || service.service_line || undefined,
@@ -17301,9 +17252,6 @@ export function CompletionPanel({
       Boolean(concern) ||
       payload.pestActivityRating !== null ||
       typedHasFindingInput ||
-      // A confirmed photo-scored assessment is substantive visit detail on
-      // its own — a scores-only lawn visit can still generate.
-      Boolean(payload.lawnAssessmentId) ||
       // Reviewed photo captions do NOT open Generate on their own here
       // (pre-push P2, Codex #5145 r1) — GATE_REPORT_PHOTO_CONTENT is a
       // deploy-wide GATE_* flag, not a per-user flag `useFeatureFlag` can
@@ -17315,10 +17263,6 @@ export function CompletionPanel({
       // still RIDE ALONG in the payload above whenever some other input
       // already opens Generate — this only removes them as an independent
       // opener; the server stays the sole authority on whether they count.
-      // The omitted-field fallback state must REACH the server — after a
-      // failed lookup the client can't know whether a visit-linked confirmed
-      // row exists; the server's validated gate decides.
-      (isLawn && lawnAssessmentReady === "failed") ||
       // A marked promise is visit detail the report can speak to (Codex #5516).
       promiseMarksForRequest.length > 0;
     return { payload, hasReportInput };
@@ -17476,7 +17420,7 @@ export function CompletionPanel({
 
   function buildSelectedProduct(catalogProduct, { applicationMethodOverride: methodOverride } = {}) {
     // A card-rate product (Tekko Pro on the cockroach card) keeps its card's rate and method however it lands on the form.
-    const { product, applicationMethodOverride, startRate } = cardRateRow(protocolCompletionDefaults, catalogProduct, methodOverride);
+    const { product, applicationMethodOverride, startRate } = cardRateRow(protocolCompletionDefaults, productForVisit(catalogProduct, service), methodOverride);
     // The protocol visit's own method for this line (e.g. Alpine WSG's
     // crack-and-crevice work on the German-roach protocol) wins over the
     // catalog-inferred default — Codex r2, PR #5049: Alpine WSG and
@@ -18993,19 +18937,19 @@ export function CompletionPanel({
         recommendations: reportRecommendations,
         lawnAssessmentId,
         // Tree & Shrub AI photo assessment. When the background review ran,
-        // carry the signed scores so the server persists them without a second
+        // carry the signed read so the server persists them without a second
         // vision pass. There is no tech review step (owner 2026-07-23) — every
         // finding rides as its default "monitor" action, which keeps the
-        // report's signals-only language. Absent → server auto-scores.
+        // report's signals-only language. Absent → the server reads the photos.
         treeShrubReview:
-          treeShrubCloseoutOn && treeShrubReview && treeShrubReview.scores
+          treeShrubCloseoutOn && treeShrubReview && treeShrubReview.signs
             ? {
-                scores: treeShrubReview.scores,
+                signs: treeShrubReview.signs,
                 observations: treeShrubReview.observations || "",
                 // How many photos the preview actually scored — lets the server detect a
                 // preview that skipped a photo (vision failure) and re-score instead.
                 scoredCount: treeShrubReview.scoredCount,
-                // Server HMAC proving these scores came from /assess-preview (anti-tamper).
+                // Server HMAC proving this read came from /assess-preview (anti-tamper).
                 signature: treeShrubReview.signature,
                 // GATE_TS_LIGHTING: the signed light read, echoed back as received (absent while dark).
                 ...(treeShrubReview.photoLights && treeShrubReview.lightSignature
@@ -19854,7 +19798,7 @@ export function CompletionPanel({
       {!photoRetryConflict && !photoReconcileHandedOff && (
         <button type="button" onClick={retryCompletionPhotos} disabled={photoRetrying}
           style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
-          {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry photo uploads")}
+          {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry")}
         </button>
       )}
       {!photoReconcileOwed && (
@@ -19903,7 +19847,7 @@ export function CompletionPanel({
   const lawnProgressPanel = completionImprovements && isLawn && (
     !currentLawnPlanReady ? <p role="status" style={{ fontSize: 14 }}>Loading lawn plan…</p>
       : lawnCompletionDefaults?.serviceId !== service.id ? <div role="status" style={{ margin: "16px 0", fontSize: 14 }}>Lawn plan unavailable.
-        <button type="button" onClick={() => setLawnPlanReloadKey(key => key + 1)} style={{ marginLeft: 12, padding: 8, fontSize: 14 }}>Retry plan</button></div>
+        <button type="button" onClick={() => setLawnPlanReloadKey(key => key + 1)} style={{ marginLeft: 12, padding: 8, fontSize: 14 }}>Retry</button></div>
       : lawnDefaultsEnabled ? <LawnVisitPlanSummary defaults={lawnCompletionDefaults} protocol={treatmentPlanStructuredProtocol}
         hideArea={!!currentPropertyAreas} areaValue={lawnVisitArea} loading={treatmentPlanLoading} error={treatmentPlanError} disabled={submitting || generating}
         onAreaChange={value => { invalidateGeneratedReportOnTypedEdit(); setLawnAreaOverride(value); setLawnAreaOverrideFor(propertyAreasIdentity); }}
@@ -19912,11 +19856,11 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const taurusNoteText = taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled,
     service,
-  });
+  }), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -20585,7 +20529,7 @@ export function CompletionPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>{" "}
+              </select>{" "}<FullFormNotBilledNote service={service} visitOutcome={visitOutcome} />
               {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 14, cursor: "pointer" }}>
                   <input
@@ -21364,7 +21308,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+              {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -21635,17 +21579,7 @@ export function CompletionPanel({
                         }}
                       >
                         <option value="" disabled>Application method</option>
-                        <option value="perimeter_spray">Perimeter spray</option>
-                        <option value="broadcast_spray">Broadcast spray</option>
-                        <option value="spot_treatment">Spot treatment</option>
-                        <option value="granular_broadcast">Granular</option>
-                        <option value="soil_drench">Soil drench</option>
-                        <option value="bait_placement">Bait</option>
-                        <option value="station_check">Station check</option>
-                        <option value="fog_ulv">Fog/ULV</option>
-                        <option value="foliar_spray">Foliar spray</option>
-                        <option value="trunk_injection">Trunk injection</option>
-                        <option value="pin_stream">Pin stream</option>
+                        {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                       </select>
                       {(() => {
                         const areaRequirement = requiredApplicationArea(
@@ -23034,7 +22968,7 @@ export function CompletionPanel({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </select><FullFormNotBilledNote service={service} visitOutcome={visitOutcome} color={D.text} />
           {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
             <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8, fontSize: 14, cursor: "pointer", color: D.text }}>
               <input
@@ -23781,7 +23715,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+          {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
           {quickComplete ? (
             <div
               style={{
@@ -24048,17 +23982,7 @@ export function CompletionPanel({
                     }}
                   >
                     <option value="" disabled>Application method</option>
-                    <option value="perimeter_spray">Perimeter spray</option>
-                    <option value="broadcast_spray">Broadcast spray</option>
-                    <option value="spot_treatment">Spot treatment</option>
-                    <option value="granular_broadcast">Granular</option>
-                    <option value="soil_drench">Soil drench</option>
-                    <option value="bait_placement">Bait</option>
-                    <option value="station_check">Station check</option>
-                    <option value="fog_ulv">Fog/ULV</option>
-                    <option value="foliar_spray">Foliar spray</option>
-                    <option value="trunk_injection">Trunk injection</option>
-                    <option value="pin_stream">Pin stream</option>
+                    {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                   </select>
                   {(() => {
                     const areaRequirement = requiredApplicationArea(
@@ -24762,7 +24686,7 @@ export const ALL_TARGET_LINES = ["pest", "lawn", "tree_shrub", "termite", "mosqu
 // substring-loose because catalog target_pests values are free text pulled
 // from labels ("Southern Chinch Bugs", "sod webworm", "chinch bug (southern)").
 const LAWN_ONLY_TARGET_RE =
-  /chinch|sod webworm|armyworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
+  /chinch|sod webworm|armyworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|dandelion|plantain|oxalis|matchweed|pennywort|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
 
 // Bed/hardscape work happens on lawn AND tree & shrub visits — the quarterly
 // T&S protocol applies Snapshot for bed pre-emergence, and the bed-only
@@ -24778,7 +24702,7 @@ const BED_WORK_TARGET_RE =
 // borers, and foliar issues. Checked BEFORE the structural set so "Spider
 // mites" classifies as ornamental instead of matching the spider pattern.
 const ORNAMENTAL_ONLY_TARGET_RE =
-  /whitefl|spiraling|scale insect|soft scale|mealybug|aphid|thrips|\bmites?\b|leafminer|\bborer|weevil|sooty mold|powdery mildew|fungal leaf spot/i;
+  /whitefl|spiraling|scale insect|soft scale|mealybug|aphid|thrips|\bmites?\b|leafminer|\bborer|weevil|sooty mold|powdery mildew|fungal leaf spot|oleander\s+caterpillar/i;
 
 // Targets NOTHING controls. UF/IFAS is explicit that Ganoderma butt rot has no
 // chemical control and Thielaviopsis trunk rot has no prevention or cure, so
@@ -24859,8 +24783,9 @@ export function labelTargetLines(target) {
   if (ORNAMENTAL_DISEASE_RE.test(target)) return ["tree_shrub"];
   if (BED_WORK_TARGET_RE.test(target)) return ["lawn", "tree_shrub"];
   if (LAWN_ONLY_TARGET_RE.test(target)) return ["lawn"];
-  if (CATERPILLAR_TARGET_RE.test(target)) return ["tree_shrub", "lawn"];
+  // Before the caterpillars: the oleander caterpillar is a shrub pest only.
   if (ORNAMENTAL_ONLY_TARGET_RE.test(target)) return ["tree_shrub"];
+  if (CATERPILLAR_TARGET_RE.test(target)) return ["tree_shrub", "lawn"];
   if (TERMITE_TARGET_RE.test(target)) return ["termite"];
   if (CARPENTER_ANT_RE.test(target)) return ["termite", "pest"];
   if (MOSQUITO_TARGET_RE.test(target)) return ["mosquito"];

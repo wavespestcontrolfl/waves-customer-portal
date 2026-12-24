@@ -540,7 +540,7 @@ describe("ProtocolGlancePanel", () => {
     expect(await screen.findByText(/Some protocols did not load/)).toBeInTheDocument();
     expect(screen.queryByText("No matching protocol cards.")).toBeNull();
     down = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: /German roach cleanout/ })).toBeInTheDocument();
     expect(screen.queryByText(/Some protocols did not load/)).toBeNull();
   });

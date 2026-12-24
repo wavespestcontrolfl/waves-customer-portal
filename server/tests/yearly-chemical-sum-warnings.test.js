@@ -68,7 +68,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     const product = { id: 'p-dim', name: 'Dimension 2EW', epa_reg_number: '62719-542', category: 'herbicide', moa_group: null };
     const queries = mockCheckDb({ product });
     const res = await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-08-15T16:00:00Z'), db);
-    expect(res).toEqual({ allowed: true, warnings: [], blocks: [] });
+    expect(res).toEqual({ allowed: true, warnings: [], blocks: [], uses: [] });
     expect(queries).not.toContain('property_application_history as pah');
   });
 
@@ -148,7 +148,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
         serviceType: 'General Pest Control (Quarterly)',
         serviceCategory: 'pest_control',
       });
-      expect(res).toEqual({ allowed: true, warnings: [], blocks: [] });
+      expect(res).toEqual({ allowed: true, warnings: [], blocks: [], uses: [] });
       expect(queries).not.toContain('property_application_history as pah');
       expect(isNonTurfCheckContext({ serviceType: 'Monthly Lawn Care' })).toBe(false);
       expect(isNonTurfCheckContext({ serviceKey: 'lawn_care_6wk' })).toBe(false);
@@ -287,6 +287,22 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect(pahQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-09-01']);
     });
 
+    test('counts Snapshot and its generic, Quali-Pro T/I, toward one 365-day total', async () => {
+      const generic = { id: 'p-ti', name: 'Quali-Pro T/I 2.5 G', epa_reg_number: '53883-435', category: 'herbicide', moa_group: null };
+      mockCheckDb({
+        product: generic,
+        familyHistory: [
+          { id: 'sn1', property_id: 'prop-1', application_date: '2026-01-15', application_rate: '4.6', rate_unit: 'lb', name: 'Snapshot 2.5TG', epa_reg_number: '62719-175' },
+          { id: 'sn2', property_id: 'prop-1', application_date: '2026-04-15', application_rate: '4.6', rate_unit: 'lb', name: generic.name, epa_reg_number: generic.epa_reg_number },
+        ],
+      });
+      // 9.2 lb recorded across both + 4.6 lb proposed = 13.8 lb (100.2%)
+      const res = await applicationLimits.checkLimits('cust-1', generic.id, new Date('2026-10-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: 4.6, unit: 'lb' } });
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'snapshot_2_5tg' })]);
+      expect(res.warnings[0].message).toContain('THIS APPLICATION WOULD EXCEED IT');
+    });
+
     test('warns when a proposed bed pre-emergent add-on dose would push Snapshot over 13.774 lb/1,000 in 365 days', async () => {
       mockCheckDb({
         product: snapshot,
@@ -310,10 +326,88 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     });
   });
 
+  describe('weed-spot products: the ounces recorded on the lawn in 365 days against the label maximum for its size', () => {
+    const celsius = { id: 'p-cel', name: 'Celsius WG', epa_reg_number: '101563-141', category: 'herbicide', moa_group: null };
+    const entry = (day, amount, unit = 'oz', extra = {}) => ({ application_date: day, name: 'Celsius WG', epa_reg_number: '101563-141', sp_total_amount: amount, sp_amount_unit: unit, ...extra });
+    // 10,000 sq ft: the label allows 1.7 oz of Celsius (48.2 g) and 0.573 oz of sulfosulfuron a year.
+    const check = async (familyHistory, { product = celsius, property = { id: 'prop-1', is_primary: true }, lawnSqft = 10000, opts = { propertyId: 'prop-1' } } = {}) => {
+      mockCheckDb({ product, familyHistory });
+      const base = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        if (table === 'customer_properties') return chain({ first: property });
+        if (table === 'customer_turf_profiles') return chain({ first: lawnSqft == null ? undefined : { lawn_sqft: lawnSqft } });
+        return base(table);
+      });
+      const res = await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-12-22T16:00:00Z'), db, opts);
+      expect(res).toMatchObject({ allowed: true, blocks: [] });
+      return res.warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    };
+
+    test('quiet below three quarters, a note from there to the maximum, a warning just over it', async () => {
+      expect(await check([entry('2026-06-01', 0.6), entry('2026-09-01', 0.6)])).toEqual([]);
+      expect(await check([entry('2026-06-01', 0.85), entry('2026-09-01', 0.85)])).toEqual([expect.objectContaining({ severity: 'info', current: 100 })]);
+      const [over] = await check([entry('2026-06-01', 0.85), entry('2026-09-01', 0.87)]);
+      expect(over).toMatchObject({ severity: 'warning', matchValue: 'celsius_lawn_amount', current: 101.2 });
+      expect(over.message).toBe('Celsius WG: 48.8 g recorded on this lawn in the last 365 days. The label allows 48.2 g a year on 10,000 sq ft, so it is over the yearly limit. Warning only.');
+    });
+
+    test('an entry that alone passes the year counts, and is named with its date', async () => {
+      const [one] = await check([entry('2026-09-04', 4), entry('2026-11-27', 5, 'g')]);
+      expect(one.message).toContain("Check 4 oz on Sep 4, 2026: more than a full year's amount in one entry.");
+      const [two] = await check([entry('2026-09-22', '4.000'), entry('2026-12-02', '4.000')]);
+      expect(two.message).toContain("Check 4 oz on Sep 22, 2026 and 4 oz on Dec 2, 2026: each is more than a full year's amount in one entry.");
+    });
+
+    test('reads the corrected amount on the visit before the ledger copy, and names entries with no amount', async () => {
+      // A real slip: the ledger kept 6,500 (the square feet) and the visit was corrected to 0.55 oz.
+      expect(await check([entry('2026-08-31', 0.55, 'oz', { quantity_applied: '6500.000', quantity_unit: 'oz' })])).toEqual([]);
+      const [warning] = await check([entry('2026-06-01', null, null, { quantity_applied: 2, quantity_unit: 'oz' }), entry('2026-07-01', null, null)]);
+      expect(warning.message).toContain('1 with no amount recorded is not counted.');
+    });
+
+    test('Certainty and Sertay share one maximum', async () => {
+      const certainty = { id: 'p-cer', name: 'Certainty Turf Herbicide', epa_reg_number: '59639-226', category: 'herbicide', moa_group: null };
+      const sertay = entry('2026-06-01', 0.3, 'oz', { name: 'Atticus Sertay', epa_reg_number: '91234-120' });
+      const [warning] = await check([sertay, entry('2026-09-01', 8.5, 'g', { name: certainty.name, epa_reg_number: '59639-226' })], { product: certainty });
+      expect(warning).toMatchObject({ severity: 'warning', matchValue: 'sulfosulfuron_lawn_amount' });
+    });
+
+    test('says nothing without a size for the treated lawn', async () => {
+      const rows = [entry('2026-09-04', 4)];
+      expect(await check(rows, { lawnSqft: null })).toEqual([]);
+      expect(await check(rows, { property: { id: 'prop-2', is_primary: false }, opts: { propertyId: 'prop-2' } })).toEqual([]);
+      expect(await check(rows, { property: null })).toEqual([]);
+      expect(await check(rows, { opts: {} })).toHaveLength(1); // no property named: the primary lawn
+    });
+  });
+
+  test.each([
+    ['Tenacity Herbicide', '100-1267', 'Torocity Herbicide', '91234-75', 0.184, 'fl_oz'],
+    ['Heritage WDG', '100-1093', 'Azoxy 50WDG Select', '89442-35', 1.9, 'oz'],
+    ['Medallion SC', '100-1448', 'Fludioxonil SC Fungicide', '42750-255', 3.1, 'fl_oz'],
+    ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', '81880-1-10163', 'Halo 75WDG Select', '89442-34', 1.8, 'g'],
+  ])('%s and its generic share one yearly total', async (brand, brandEpa, generic, genericEpa, rate, unit) => {
+    const product = { id: 'p-gen', name: generic, epa_reg_number: genericEpa, category: 'herbicide', moa_group: null };
+    const brandDose = { id: 'b1', property_id: 'prop-1', application_date: '2026-03-15', application_rate: String(rate), rate_unit: unit, name: brand, epa_reg_number: brandEpa };
+    const run = async (familyHistory) => {
+      mockCheckDb({ product, familyHistory });
+      return applicationLimits.checkLimits('cust-1', product.id, new Date('2026-10-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: rate, unit } });
+    };
+    // One dose is about half the cap; the brand's dose takes it over. A warning, never a block.
+    expect((await run([])).warnings).toEqual([]);
+    const over = await run([brandDose]);
+    expect(over).toMatchObject({ allowed: true, blocks: [], warnings: [{ type: 'yearly_chemical_sum', severity: 'warning' }] });
+    expect(over.warnings[0].message).toContain('THIS APPLICATION WOULD EXCEED IT');
+    // The names alone find the same pair; a neighbour with another label does not.
+    expect(matchChemicalSumFamily({ name: brand })?.family.key).toBe(matchChemicalSumFamily({ name: generic })?.family.key);
+    for (const name of ['Heritage G', 'Artavia 2 SC (Azoxy)', 'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide']) expect(matchChemicalSumFamily({ name })).toBeNull();
+  });
+
   test('matches EPA numbers even if product display name changed, and dedupes completion advisories', () => {
     expect(matchChemicalSumFamily({ name: 'Renamed Bifen', epa_reg_number: '10404-120' })?.family.key).toBe('turf_bifenthrin');
     expect(matchChemicalSumFamily({ name: 'Renamed Sulf', epa_reg_number: '101563-315' })?.member.key).toBe('dismiss_nxt');
     expect(matchChemicalSumFamily({ name: 'Renamed Pre-Em', epa_reg_number: '62719-175' })?.family.key).toBe('snapshot_2_5tg');
+    expect(matchChemicalSumFamily({ name: 'Quali-Pro T/I 2.5 G' })?.family.key).toBe('snapshot_2_5tg');
 
     const seen = new Set();
     const first = extractYearlySumAdvisoryLines([

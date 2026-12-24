@@ -40,23 +40,28 @@ export const STATION_STATUS_UI = {
 export const STATION_PROGRAM_UI = {
   termite: {
     title: "Bait station map",
+    noun: "station",
     hint: "Every station starts as OK — tap a pin to flag activity, service, or no access.",
     activityLabel: "Activity",
     activityCounter: "with activity",
   },
   rodent: {
     title: "Rodent bait station map",
+    noun: "station",
     hint: "Every station starts as OK — tap a pin to flag consumption, service, or no access.",
     activityLabel: "Consumption",
     activityCounter: "with consumption",
   },
   trapping: {
     title: "Rodent trap map",
+    noun: "trap",
     hint: "Every trap starts as OK — tap a pin to record a capture, service, or no access.",
     activityLabel: "Capture",
     activityCounter: "with captures",
   },
 };
+// What one pin of a program is called.
+export const pinNoun = (program) => STATION_PROGRAM_UI[program].noun;
 export function stationStatusLabel(status, program) {
   if (status === "activity") return STATION_PROGRAM_UI[program]?.activityLabel || "Activity";
   return STATION_STATUS_UI[status]?.label || status;
@@ -147,23 +152,28 @@ const HEARD_STATUSES = ["activity", "serviced", "inaccessible"];
 // the tech's word over the note); `quotes` holds the words an exception was
 // heard from. A note's read replaces what an earlier read heard and never
 // touches a station the tech tapped. Only ids the sheet shows can be marked.
+// UNCHECKED in `picked` is an inspection's station the tech took back: not checked,
+// and a later read of the note does not check it again. A completed visit checked
+// every station, so there the note speaks for it again.
+const UNCHECKED = "unchecked";
 export const EMPTY_STATION_MARKS = Object.freeze({ statuses: {}, picked: {}, quotes: {} });
 
-export function mergeHeardStationExceptions(marks, exceptions, validIds) {
+export function mergeHeardStationExceptions(marks, exceptions, validIds, inspectionOnly = false) {
   if (!Array.isArray(exceptions)) return marks;
+  const tapped = (id) => marks.picked[id] === true || (inspectionOnly && marks.picked[id] === UNCHECKED);
   const valid = new Set(validIds.map(String));
   const statuses = { ...marks.statuses };
   const quotes = { ...marks.quotes };
   // What an earlier read heard goes first (the note may have changed).
   for (const id of Object.keys(quotes)) {
-    if (!marks.picked[id]) {
+    if (!tapped(id)) {
       delete statuses[id];
       delete quotes[id];
     }
   }
   for (const item of exceptions) {
     const id = String(item?.id);
-    if (!valid.has(id) || marks.picked[id] || !HEARD_STATUSES.includes(item?.status) || typeof item?.quote !== "string") continue;
+    if (!valid.has(id) || tapped(id) || !HEARD_STATUSES.includes(item?.status) || typeof item?.quote !== "string") continue;
     statuses[id] = item.status;
     quotes[id] = item.quote;
   }
@@ -181,6 +191,29 @@ export function tapStationMark(marks, id) {
   if (next === "ok") delete statuses[key];
   else statuses[key] = next;
   return { statuses, quotes, picked: { ...marks.picked, [key]: true } };
+}
+
+// The stations this visit has a word on, { id -> status }. A completed visit checked
+// every station, so only the exceptions are named. An inspection only checked just the
+// stations the tech tapped (OK included) or the note named: no other is claimed.
+export function checkedStatuses(marks, inspectionOnly) {
+  if (!inspectionOnly) return marks.statuses;
+  return { ...Object.fromEntries(Object.keys(marks.picked).filter((id) => marks.picked[id] !== UNCHECKED).map((id) => [id, "ok"])), ...marks.statuses };
+}
+
+// A tap on an inspection's station: not checked, OK, then the cycle, and past "No
+// access" not checked again (a station tapped by mistake can be taken back).
+export function tapInspectedStation(marks, id) {
+  const key = String(id);
+  if (checkedStatuses(marks, true)[key] === undefined) return { ...marks, picked: { ...marks.picked, [key]: true } };
+  const next = tapStationMark(marks, key);
+  if (marks.statuses[key] && !next.statuses[key]) next.picked[key] = UNCHECKED;
+  return next;
+}
+
+// "All stations checked": every station with nothing on it yet is OK.
+export function checkEveryStation(marks, ids) {
+  return { ...marks, picked: { ...marks.picked, ...Object.fromEntries(ids.map((id) => [String(id), true])) } };
 }
 
 // The tech flags a station the note did not name: activity (consumption for

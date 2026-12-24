@@ -111,7 +111,7 @@ describe("ServiceLibraryPage hub", () => {
     fireEvent.click(await screen.findByText(service.name));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Renamed Service" } });
     if (editDuration) fireEvent.change(screen.getByRole("spinbutton", { name: "Duration (min)" }), { target: { value: "40" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(true));
     const [url, options] = fetch.mock.calls.find(([, options]) => options?.method === "PUT");
     expect(url).toBe("/api/admin/services/fixture-service");
@@ -157,7 +157,7 @@ describe("ServiceLibraryPage hub", () => {
     expect(from).toHaveAccessibleDescription("Changing any box sets all of them by hand.");
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Customer signature" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(true));
     const [, options] = fetch.mock.calls.find(([, options]) => options?.method === "PUT");
     const sent = JSON.parse(options.body);
@@ -268,11 +268,11 @@ describe("ServiceLibraryPage hub", () => {
     );
     renderServices();
     fireEvent.click(await screen.findByText(service.name));
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Renamed Service" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(
       await screen.findByRole("button", { name: "Saving..." }),

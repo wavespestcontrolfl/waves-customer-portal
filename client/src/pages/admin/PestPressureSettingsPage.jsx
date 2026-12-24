@@ -543,7 +543,7 @@ export default function PestPressureSettingsPage() {
             { key: "restore", label: "Restore defaults", icon: RotateCcw, variant: "ghost", onClick: handleRestoreDefaults },
             {
               key: "save",
-              label: saving ? "Saving…" : "Save changes",
+              label: saving ? "Saving…" : "Save",
               icon: Save,
               onClick: handleSave,
               disabled: !canSave || saving,
@@ -1024,7 +1024,7 @@ export default function PestPressureSettingsPage() {
                 Cancel
               </Button>
               <Button onClick={submitOverride} loading={overrideSaving}>
-                {overrideSaving ? "Saving…" : "Save override"}
+                {overrideSaving ? "Saving…" : "Save"}
               </Button>
             </DialogFooter>
           </>

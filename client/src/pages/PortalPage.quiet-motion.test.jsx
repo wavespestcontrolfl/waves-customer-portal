@@ -82,17 +82,18 @@ describe('lawn charts draw at once', () => {
     expect(screen.getByText('80')).toBeInTheDocument();
   });
 
-  it('LawnHealthCard bars render at their real width on the first render, with no width transition', () => {
-    const scores = { turfDensity: 82, weedSuppression: 64, colorHealth: 71, stressDamage: 93, overallScore: 78 };
-    const initialScores = { turfDensity: 40, weedSuppression: 40, colorHealth: 40, stressDamage: 40, overallScore: 40 };
-    const { container } = render(<LawnHealthCard customerId="cust-1" scores={scores} initialScores={initialScores} embedded />);
-    for (const pct of ['82%', '64%', '71%', '93%']) {
-      const bars = [...container.querySelectorAll('div')].filter((el) => el.style.width === pct);
-      expect(bars).toHaveLength(1);
-      expect(bars[0].style.transition).toBe('');
-    }
-    const ring = container.querySelectorAll('circle')[1];
-    expect(ring.style.transition).toBe('');
+  it('LawnHealthCard shows the visit, the photo and the tip, and no score', () => {
+    const { container } = render(<LawnHealthCard
+      embedded
+      latestVisit={{ assessmentDate: '2026-12-10', aiSummary: 'Dollarweed by the walk.' }}
+      photos={[{ id: 'p1', url: '/front.jpg', type: 'front_yard', isBest: true }]}
+      recommendations={{ customerTip: 'Mow at 4 inches.' }}
+    />);
+    expect(screen.getByText('Dollarweed by the walk.')).toBeInTheDocument();
+    expect(screen.getByAltText('front yard photo')).toBeInTheDocument();
+    expect(screen.getByText('Mow at 4 inches.')).toBeInTheDocument();
+    expect(container.querySelector('circle')).toBeNull();
+    expect(container.textContent).not.toMatch(/score|%|density|overall|pts/i);
   });
 });
 

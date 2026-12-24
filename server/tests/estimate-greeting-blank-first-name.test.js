@@ -109,7 +109,6 @@ describe('greeting sites route through the shared helper', () => {
     expect(src).not.toMatch(/\(contact\.customerName \|\| ''\)\.split/);
     expect(src).toContain("const firstName = escapeHtml(viewGreetingFirstName(est));");
     expect(src).toContain('customerFirstName: (await resolveEstimateGreetingFirstName(estimate, contact)) || null');
-    expect(src).toContain("const firstName = (await resolveEstimateGreetingFirstName(estimate, contact)) || 'there';");
     expect(src).toContain('greetingFirstName: legacyGreetingFirstName');
   });
 

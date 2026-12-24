@@ -2,7 +2,12 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import AutonomousContentReviewPage from './AutonomousContentReviewPage';
+import { MemoryRouter } from 'react-router-dom';
+import './AutonomousContentReviewPage';
+import BlogPage from './BlogPage';
+
+// Autopilot's views are chosen in the Blog header, so it is tested inside the Blog page.
+const Autopilot = () => <MemoryRouter initialEntries={['/admin/blog?tab=autopilot']}><BlogPage /></MemoryRouter>;
 
 let revision;
 function item(id = 'blog-1') {
@@ -53,7 +58,7 @@ async function resumeRefresh() {
 
 describe('autonomous blog monitor', () => {
   it('shows failed topic checks and offers no human publishing decisions', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     expect(screen.getAllByText('Needs fix')).toHaveLength(50);
     expect(screen.getByText(/Another article owns this topic/)).toBeTruthy();
@@ -62,7 +67,7 @@ describe('autonomous blog monitor', () => {
     expect(screen.queryByRole('button', { name: 'Publish PR' })).toBeNull();
   });
   it('preserves non-blog recovery in Review while keeping blog controls absent', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await screen.findByRole('button', { name: 'Requeue' });
@@ -82,7 +87,7 @@ describe('autonomous blog monitor', () => {
       else if (url.includes('/autonomous/review/')) data = { item: hold('blog-1') };
       return { ok: true, json: async () => data };
     });
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText(/may already be on GitHub/);
     expect(screen.queryByRole('button', { name: 'Requeue' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Approve & publish' })).toBeNull();
@@ -99,7 +104,7 @@ describe('autonomous blog monitor', () => {
       else if (url.includes('/autonomous/review/')) data = { item: parked('blog-2') };
       return { ok: true, json: async () => data };
     });
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText(/never published/);
     expect(screen.queryByText(/may already be on GitHub/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Requeue' })).toBeNull();
@@ -107,7 +112,7 @@ describe('autonomous blog monitor', () => {
     await waitFor(() => expect(fetch.mock.calls.some(([url, opts]) => url.includes('/blog-2/decision') && opts?.method === 'POST' && JSON.parse(opts.body).decision === 'dismiss')).toBe(true));
   });
   it('refreshes the selected detail even when its opportunity id is unchanged', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     revision = 2;
     await resumeRefresh();
@@ -115,7 +120,7 @@ describe('autonomous blog monitor', () => {
     expect(screen.queryByText('Full draft revision 1')).toBeNull();
   });
   it('reaches older activity and resets pagination when filtering', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('1–50 of 51');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByText('51–51 of 51');
@@ -125,22 +130,74 @@ describe('autonomous blog monitor', () => {
 });
 
 
+describe('Autopilot views', () => {
+  it('offers the review decisions in order and sends the one chosen for the run on screen', async () => {
+    render(<Autopilot />);
+    await screen.findByText('Full draft revision 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    await screen.findByRole('button', { name: 'Approve & publish' });
+    const decisions = screen.getByRole('group', { name: 'Review decisions' });
+    expect([...decisions.querySelectorAll('button')].map((node) => node.textContent)).toEqual(['Requeue', 'Approve & publish', 'Dismiss']);
+    expect(fetch.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve & publish' }));
+    await waitFor(() => expect(fetch.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(true));
+    const sent = fetch.mock.calls.filter(([url, opts]) => opts?.method === 'POST' && url.includes('/decision'));
+    expect(sent.map(([, opts]) => JSON.parse(opts.body))).toEqual([{ decision: 'approve_named_competitor', note: '', run_id: 'run-1' }]);
+  });
+
+  it('asks for each view only with that view’s own filters', async () => {
+    render(<Autopilot />);
+    await screen.findByText('1–50 of 51');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('51–51 of 51');
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    await screen.findByRole('button', { name: 'Requeue' });
+    const queries = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('actionType=other'));
+    expect(queries).toEqual([expect.stringContaining('status=pending_review&limit=50&offset=0&actionType=other')]);
+  });
+});
+
+describe('empty values', () => {
+  it('leaves out what a run or link does not have instead of showing a dash', async () => {
+    const original = fetch.getMockImplementation();
+    const bare = { id: 'bare', action_type: 'refresh_existing_blog', status: 'pending', run: null, draft: {}, review_actions: {} };
+    const link = { id: 'link-1', anchor_text: 'ant help', status: 'pr_open', target_http_status: 200, target_indexable: false, failure_reason: 'Could not read ant_help.md', review_actions: {} };
+    fetch.mockImplementation(async (url, opts) => {
+      let data;
+      if (url.includes('/review?')) data = { items: [bare], total: 1 };
+      else if (url.includes('/review/')) data = { item: bare };
+      else if (url.includes('/internal-links?')) data = { items: [link] };
+      else if (url.includes('/internal-links/')) data = { item: link };
+      return data ? { ok: true, json: async () => data } : original(url, opts);
+    });
+    const { container } = render(<Autopilot />);
+    await screen.findByText('Untitled run');
+    expect(screen.getByText('not scored')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/—|Keyword|Score \d/);
+    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
+    expect(await screen.findByText('HTTP 200 · indexable no')).toBeTruthy();
+    expect(screen.getByText('Could not read ant_help.md')).toBeTruthy();
+    expect(screen.getAllByText('pr open')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/—|canonical|Verified\s*$/);
+  });
+});
+
 describe('review regressions', () => {
   it('clears content notes on selection changes but preserves them on refresh', async () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => url.includes('actionType=other')
       ? { ok: true, json: async () => ({ items: [item('other-1'), { ...item('other-2'), action_type: 'refresh_existing_blog' }], total: 2 }) }
       : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    const note = await screen.findByPlaceholderText('Reviewer note (optional)');
+    const note = await screen.findByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'First record note' } });
     note.blur();
     revision = 2;
     await resumeRefresh();
     expect(screen.getByText('Full draft revision 2')).toBeTruthy();
-    expect(screen.getByPlaceholderText('Reviewer note (optional)').value).toBe('First record note');
+    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('First record note');
     fireEvent.click(screen.getByText('Seasonal ants other-2'));
     await waitFor(() => expect(screen.queryByDisplayValue('First record note')).toBeNull());
   });
@@ -151,12 +208,12 @@ describe('review regressions', () => {
     fetch.mockImplementation(async (url, opts) => url.includes('/internal-links')
       ? { ok: true, json: async () => url.includes('?') ? { items: links } : { item: links.find(it => url.endsWith(it.id)) } }
       : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    const note = await screen.findByPlaceholderText('Reviewer note (optional)');
+    const note = await screen.findByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Link one note' } });
     fireEvent.click(screen.getByText('link-2'));
-    await waitFor(() => expect(screen.getByPlaceholderText('Reviewer note (optional)').value).toBe(''));
+    await waitFor(() => expect(screen.getByLabelText('Reviewer note (optional)').value).toBe(''));
   });
 
   it.each([
@@ -169,7 +226,7 @@ describe('review regressions', () => {
     record.run.quality_gate_result = quality;
     fetch.mockImplementation(async url => ({ ok: true, json: async () => url.includes('/review?')
       ? { items: [record], total: 1 } : url.includes('/review/') ? { item: record } : { items: [] } }));
-    const { container } = render(<AutonomousContentReviewPage embedded />);
+    const { container } = render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     expect(screen.getByText(label)).toBeTruthy();
     expect(container.querySelectorAll('.lucide-triangle-alert, .lucide-alert-triangle').length).toBe(label === 'Needs fix' ? 1 : 0);
@@ -181,7 +238,7 @@ describe('review regressions', () => {
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => ({ items: [item()], total: 1 }) }); })
       : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await resumeRefresh();
     await resumeRefresh();
     expect(fetch.mock.calls.filter(([url]) => url.includes('/review?'))).toHaveLength(1);
@@ -197,7 +254,7 @@ describe('activity observability', () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes(endpoint)
       ? Promise.reject(new Error(`${tab} unavailable`)) : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await act(async () => {});
     fireEvent.click(screen.getByRole('button', { name: tab, exact: true }));
     expect(screen.getByText(`${tab} unavailable`)).toBeTruthy();
@@ -212,7 +269,7 @@ describe('activity observability', () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? Promise.resolve({ ok: true, json: async () => ({ items: records, total: 5 }) }) : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByRole('button', { name: /Seasonal ants pending Queued/ });
     for (const [index, label] of ['Queued', 'Running', 'Processing / held', 'Completed', 'Skipped'].entries()) {
       expect(screen.getByRole('button', { name: new RegExp(`Seasonal ants ${statuses[index]} `) }).textContent).toContain(label);
@@ -222,7 +279,7 @@ describe('activity observability', () => {
 
 describe('failed activity queries', () => {
   it.each(['page', 'status', 'lane'])('clears old cards and detail after a failed %s request', async (change) => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/review?')
@@ -234,7 +291,8 @@ describe('failed activity queries', () => {
     expect(screen.queryByText('Seasonal ants blog-1')).toBeNull();
     expect(screen.queryByText('Full draft revision 1')).toBeNull();
     expect(screen.getByText('0–0 of 0')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Next' }).disabled).toBe(true);
+    // One page shows no pager; past the first page, Next stays but is off.
+    expect(screen.queryByRole('button', { name: 'Next' })?.disabled ?? 'absent').toBe(change === 'page' ? true : 'absent');
     expect(screen.queryByRole('button', { name: 'Requeue' })).toBeNull();
   });
 });
@@ -244,7 +302,7 @@ describe('background refresh boundaries', () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => opts?.method === 'POST'
       ? Promise.reject(new Error('Decision failed')) : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await act(async () => {});
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Review' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Requeue' })); });
@@ -256,7 +314,7 @@ describe('background refresh boundaries', () => {
   });
 
   it('can filter expired activity', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('1–50 of 51');
     fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'expired' } });
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('status=expired&limit=50&offset=0'))).toBe(true));
@@ -267,7 +325,7 @@ describe('background refresh boundaries', () => {
     let vanished = false;
     fetch.mockImplementation((url, opts) => vanished && url.includes('/review?')
       ? Promise.resolve({ ok: true, json: async () => ({ items: [item('blog-2')], total: 1 }) }) : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await act(async () => {});
     fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-1 / }));
     vanished = true;
@@ -285,7 +343,7 @@ describe('slow and failed detail refresh', () => {
     let finish;
     fetch.mockImplementation((url, opts) => url.endsWith('/review/blog-1')
       ? new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => ({ item: item() }) }); }) : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await act(async () => {});
     await resumeRefresh();
     await resumeRefresh();
@@ -298,22 +356,22 @@ describe('slow and failed detail refresh', () => {
   });
 
   it('preserves selected content and unsaved notes after a background list failure', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await act(async () => {});
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Review' })); });
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByPlaceholderText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Reviewer note (optional)').blur();
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? Promise.reject(new Error('Poll failed')) : original(url, opts));
     await resumeRefresh();
     expect(screen.getByText('Poll failed')).toBeTruthy();
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    expect(screen.getByPlaceholderText('Reviewer note (optional)').value).toBe('Keep this note');
+    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('Keep this note');
   });
 
   it('shows a failed query alongside an earlier decision failure', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await screen.findByRole('button', { name: 'Requeue' });
@@ -336,7 +394,7 @@ describe('navigation and background loading', () => {
     let finish;
     fetch.mockImplementation((url, opts) => opts?.method === 'POST'
       ? new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => ({ item: item('other-1') }) }); }) : original(url, opts));
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     await screen.findByRole('button', { name: 'Requeue' });
@@ -351,7 +409,7 @@ describe('navigation and background loading', () => {
   });
 
   it('keeps loaded cards visible and selectable while a background poll is pending', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await act(async () => {});
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/review?') ? new Promise(() => {}) : original(url, opts));
@@ -378,10 +436,10 @@ describe('3916 follow-ups', () => {
       }
       return original(url, opts);
     });
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByPlaceholderText('Reviewer note (optional)');
+    await screen.findByLabelText('Reviewer note (optional)');
     if (query === 'page') fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     else fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(release).toBeTypeOf('function'));
@@ -407,12 +465,12 @@ describe('3916 follow-ups', () => {
       }) };
       return response;
     });
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Review' })));
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByPlaceholderText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Reviewer note (optional)').blur();
     hold = true;
     await resumeRefresh();
     expect(release).toBeTypeOf('function');
@@ -426,11 +484,11 @@ describe('3916 follow-ups', () => {
   });
 
   it('treats clicking the active tab as a no-op for review notes and queries', async () => {
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByPlaceholderText('Reviewer note (optional)');
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), { target: { value: 'Unsaved review' } });
+    await screen.findByLabelText('Reviewer note (optional)');
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Unsaved review' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
     await screen.findByText('Full draft revision 1');
@@ -465,7 +523,7 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
@@ -508,10 +566,10 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
-    const note = screen.getByPlaceholderText('Reviewer note (optional)');
+    const note = screen.getByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Keep this link note' } });
     note.blur();
 
@@ -538,13 +596,13 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
     act(() => { window.dispatchEvent(new Event('online')); });
     await waitFor(() => expect(finishPoll).toBeTypeOf('function'));
 
-    const note = screen.getByPlaceholderText('Reviewer note (optional)');
+    const note = screen.getByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Typed during the poll' } });
     note.blur();
     await act(async () => finishPoll({
@@ -572,10 +630,10 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
-    const note = screen.getByPlaceholderText('Reviewer note (optional)');
+    const note = screen.getByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Temporary note' } });
     links = [linkItem('link-2', 2)];
     await resumeRefresh();
@@ -600,7 +658,7 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
 
@@ -632,7 +690,7 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
     await resumeRefresh();
@@ -667,7 +725,7 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
@@ -675,7 +733,7 @@ describe('internal-link refresh ownership', () => {
 
     fireEvent.click(screen.getByText('link-2'));
     await screen.findByText('Link detail revision 2');
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), {
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), {
       target: { value: 'Note for link two' },
     });
 
@@ -708,7 +766,7 @@ describe('internal-link refresh ownership', () => {
       return original(url, opts);
     });
 
-    render(<AutonomousContentReviewPage embedded />);
+    render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
 

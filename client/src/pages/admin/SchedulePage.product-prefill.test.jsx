@@ -5,6 +5,7 @@ import {
   isPerBasisUnit,
   resolveRatePrefill,
 } from "../../lib/product-rate-prefill";
+import { pestTanks } from "../../lib/pest-tanks";
 import {
   isPestDefaultMixVisit,
   pestDefaultMixSelections,
@@ -33,6 +34,10 @@ import {
 // this fixture is the tripwire: add a target the patterns don't recognize and
 // this test fails instead of the prefill quietly going empty in the field.
 const CATALOG_TARGETS = [
+  // Written by migration 20261224130000.
+  "Dandelion", "Plantain", "Oxalis", "Matchweed", "Pennywort",
+  "Oleander caterpillar", "Aedes mosquitoes", "Culex mosquitoes", "White clover", "Common chickweed", "Annual bluegrass (Poa annua)",
+  "Crabgrass (pre-emergent)", "Take-all patch", "Gray leaf spot", "Florida pusley", "Virginia buttonweed", "Mealybugs", "Soft scale",
   "Aedes mosquitoes", "Aedes mosquitoes (container breeders)", "American cockroach",
   "American cockroaches", "Annual bluegrass (Poa annua)", "annual grassy weeds",
   "Anthracnose", "ants", "Ants", "Aphids", "Armyworms", "Bed bugs",
@@ -326,6 +331,13 @@ describe("labelTargetLines", () => {
   it("classifies every target in the live catalog", () => {
     const unclassified = CATALOG_TARGETS.filter((t) => labelTargetLines(t).length === 0);
     expect(unclassified).toEqual([]);
+  });
+
+  it("keeps the oleander caterpillar off a lawn visit", () => {
+    const targets = ["Oleander caterpillar", "Armyworms", "Sod webworms"];
+    expect(filterLabelTargetsForLine(targets, lines("Lawn Care"))).toEqual(["Armyworms", "Sod webworms"]);
+    expect(filterLabelTargetsForLine(targets, lines("Tree & Shrub Care"))).toEqual(["Oleander caterpillar"]);
+    expect(labelTargetLines("Caterpillars")).toEqual(["tree_shrub", "lawn"]);
   });
 
   it("fails closed on a target no pattern recognizes", () => {
@@ -664,7 +676,7 @@ describe("isPerBasisUnit", () => {
       "fl_oz/gal", "g/gal", "ml/gal", "fl_oz/100gal", "oz/100gal", "g/spot",
       "ml/inch dbh", "g/inch dbh", "ml/palm", "oz/acre", "fl_oz/acre",
       "lb/acre", "gal/acre", "lb/100sf", "each/100sf", "each/acre",
-      "fl_oz/50ft", "each/20ft", "each/station", "each/placement",
+      "fl_oz/50ft", "each/15ft", "each/20ft", "each/station", "each/placement",
       "lb/gal", "gal/gal",
     ]) {
       expect(isPerBasisUnit(unit)).toBe(true);
@@ -806,12 +818,22 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
   it("resolves Taurus SC, LESCO Crosscheck Plus, and the LESCO 90/10 surfactant with the house totals", () => {
     const selections = pestDefaultMixSelections(CATALOG);
     expect(selections.map((s) => [s.product.name, s.totalAmount])).toEqual([
-      ["Taurus SC", 1.6],
-      ["LESCO Crosscheck Plus", 2.5],
+      ["Taurus SC", 0.292],
+      ["LESCO Crosscheck Plus", 1.25],
       // Exact identity only — the bare "Non-ionic Surfactant", the
       // retired "Talstar P" and the old "Atticus Talak 7.9 F" rows are never eligible.
-      ["LESCO 90/10 Nonionic Surfactant", 0.25],
+      ["LESCO 90/10 Nonionic Surfactant", 0.125],
     ]);
+  });
+
+  it("takes the amounts of the home the Job tab showed, with the starting rate on the same number", () => {
+    const selections = pestDefaultMixSelections(CATALOG, pestTanks(400));
+    expect(selections.map((s) => [s.product.name, s.totalAmount])).toEqual([
+      ["Taurus SC", 0.5],
+      ["LESCO Crosscheck Plus", 2.15],
+      ["LESCO 90/10 Nonionic Surfactant", 0.208],
+    ]);
+    expect(resolveRatePrefill(selections[1].product, { applicationMethod: "perimeter_spray", serviceLine: "pest" }).rate).toBe(2.15);
   });
 
   it("skips a missing entry instead of substituting another product", () => {

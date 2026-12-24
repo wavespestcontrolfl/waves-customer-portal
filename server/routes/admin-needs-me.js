@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
+const { listBetweenStops } = require('../services/between-stops');
 const { listNeedsMe, decodeCursor } = require('../services/needs-me');
 const { AREAS, WHO } = require('../services/admin-alert-compose');
 
@@ -23,6 +24,14 @@ router.get('/', async (req, res, next) => {
     if (area !== undefined && !AREAS.includes(area)) return res.status(400).json({ error: `area must be one of: ${AREAS.join(', ')}` });
     res.set('Cache-Control', 'no-store');
     res.json(await listNeedsMe({ who, area, limit, after, role: req.techRole, technicianId: req.technicianId, fullAccess: ibFullAccess(req) }));
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/needs-me/between-stops -> { items, failed }: the open decisions that take one tap (services/between-stops.js).
+router.get('/between-stops', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json(await listBetweenStops({ fullAccess: ibFullAccess(req) }));
   } catch (err) { next(err); }
 });
 

@@ -187,6 +187,82 @@ describeDb('Message office', () => {
     expect(messages.at(-1).gotItAt).toBeTruthy();
   });
 
+  const message = (who, technicianId, fields, files) => call(who, 'POST', `/api/admin/staff-chat/threads/${technicianId}/message`,
+    form({ technicianName: Object.values(staff).find((s) => s.id === technicianId)?.name || '', ...fields }, files));
+  const listed = async () => (await get('owner', '/api/admin/staff-chat/threads')).body;
+  const threadOf = async (id) => (await listed()).threads.find((t) => t.technicianId === id);
+
+  test('the office writes first: one alert to that technician, nothing waiting, then Got it and a talk back', async () => {
+    const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
+    expect((await listed()).technicians).toContainEqual({ id: staff.tech.id, name: 'tech Tester' });
+    expect((await get('owner', url)).body).toEqual({ technician: { id: staff.tech.id, name: 'tech Tester', canMessage: true }, messages: [] });
+
+    const fields = { clientId: crypto.randomUUID(), body: 'Truck wash at 4' };
+    const sent = await message('owner', staff.tech.id, fields, ['image/png']);
+    expect(sent.status).toBe(201);
+    expect(sent.body.message).toMatchObject({ sender: 'owner', body: 'Truck wash at 4', replyToId: null, gotItAt: null });
+    expect(sent.body.message.photos).toHaveLength(1);
+    expect((await message('owner', staff.tech.id, fields, ['image/png'])).body.message.id).toBe(sent.body.message.id);
+    await settle();
+    expect(push.sendToAdminUsers).toHaveBeenCalledTimes(1);
+    expect(push.sendToAdminUsers.mock.calls[0]).toEqual([[staff.tech.id], expect.objectContaining({
+      title: 'Message from the office', body: 'Truck wash at 4', alertRef: { source: 'chat', ids: [sent.body.message.id] },
+    })]);
+    expect(await threadOf(staff.tech.id)).toMatchObject({ unread: 0, needsReply: false, snippet: 'Truck wash at 4' });
+    expect((await get('other', '/api/tech/office-chat')).body.messages).toEqual([]);
+
+    expect((await get('tech', '/api/tech/office-chat')).body.messages.map((m) => m.id)).toEqual([sent.body.message.id]);
+    expect((await call('tech', 'POST', `/api/tech/office-chat/${sent.body.message.id}/got-it`)).status).toBe(200);
+    expect((await get('owner', url)).body.messages[0].gotItAt).toBeTruthy();
+    await ask('tech', { body: 'On my way' });
+    expect(await threadOf(staff.tech.id)).toMatchObject({ unread: 1, needsReply: true });
+  });
+
+  test('a new message leaves an open question open, and goes through once every question is answered', async () => {
+    const question = (await ask('tech')).body.message;
+    expect((await message('owner', staff.tech.id, { body: 'Truck wash at 4' })).body.message.replyToId).toBeNull();
+    expect((await threadOf(staff.tech.id)).needsReply).toBe(true);
+    await call('owner', 'POST', `/api/admin/staff-chat/threads/${staff.tech.id}/reply`, form({ replyToId: question.id }));
+    expect((await message('owner', staff.tech.id, { body: 'Thanks' })).status).toBe(201);
+    expect((await threadOf(staff.tech.id)).needsReply).toBe(false);
+  });
+
+  test('only the owner writes first, and only to an active technician', async () => {
+    expect((await message('office', staff.tech.id)).status).toBe(403);
+    expect((await message('owner', staff.office.id)).body.error).toBe('Only an active technician can get a new message.');
+    expect((await message('owner', crypto.randomUUID())).status).toBe(409);
+    expect((await message('owner', 'not-an-id')).status).toBe(404);
+    await ask('other');
+    await db('technicians').where({ id: staff.other.id }).update({ active: false });
+    try {
+      expect((await message('owner', staff.other.id)).status).toBe(409);
+      expect((await listed()).technicians.map((t) => t.id)).toContain(staff.tech.id);
+      expect((await listed()).technicians.map((t) => t.id)).not.toContain(staff.other.id);
+      // The old thread still opens; a technician who has left and never wrote has none.
+      expect((await get('owner', `/api/admin/staff-chat/threads/${staff.other.id}`)).body.technician.canMessage).toBe(false);
+      await db('staff_chat_messages').where({ technician_id: staff.other.id }).del();
+      expect((await get('owner', `/api/admin/staff-chat/threads/${staff.other.id}`)).status).toBe(404);
+    } finally {
+      await db('technicians').where({ id: staff.other.id }).update({ active: true });
+    }
+    expect(push.sendToAdminUsers.mock.calls.flatMap(([ids]) => ids)).toEqual([staff.owner.id]);
+    delete process.env.GATE_OFFICE_CHAT;
+    expect((await message('owner', staff.tech.id)).status).toBe(404);
+  });
+
+  test('a first message is refused when the staff record went to a new person after the thread was opened', async () => {
+    const { id, name } = staff.tech;
+    await db('technicians').where({ id }).update({ name: 'New Person' });
+    try {
+      expect((await message('owner', id)).body.error).toMatch(/staff record just changed/);
+      expect((await message('owner', id, { technicianName: '' })).status).toBe(409);
+      expect(await db('staff_chat_messages').where({ technician_id: id })).toEqual([]);
+      expect((await message('owner', id, { technicianName: 'New Person' })).status).toBe(201);
+    } finally {
+      await db('technicians').where({ id }).update({ name });
+    }
+  });
+
   test('an answer keeps the question it was written for, and a newer question still needs a reply', async () => {
     const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
     const reply = (replyToId) => call('owner', 'POST', `${url}/reply`, form({ body: 'Ring the bell', replyToId }));
@@ -285,12 +361,15 @@ describeDb('Message office', () => {
     }
   });
 
-  test('a message sent while its staff row is being given to a new person is not saved for that person', async () => {
+  test.each([
+    ['from the technician', () => ask('tech', {}, ['image/png'])],
+    ['from the office', (id) => message('owner', id, {}, ['image/png'])],
+  ])('a message %s sent while the staff row is being given to a new person is not saved for that person', async (_from, send) => {
     const { id, name } = staff.tech;
     // As a rename does: lock the row, then change who it is. The message's photo is already uploaded.
     const rename = await db.transaction();
     await rename('technicians').where({ id }).forUpdate().first('id');
-    const sending = ask('tech', {}, ['image/png']);
+    const sending = send(id);
     try {
       while (!photos.putPhotoBuffer.mock.calls.length) await settle();
       await settle();

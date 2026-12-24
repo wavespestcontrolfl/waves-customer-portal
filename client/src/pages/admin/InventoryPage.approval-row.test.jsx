@@ -12,7 +12,7 @@ vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 const reply = (data) => ({ ok: true, json: async () => data });
 const APPROVAL = {
   id: 'a1', product_name: 'Synthetic product', vendor_name: 'Synthetic Vendor', category: 'test',
-  old_price: '8.00', new_price: '10.00', new_quantity: '2.5 gal', source_url: 'https://vendor.example/item',
+  old_price: '8.00', new_price: '10.00', new_quantity: '2.5 gal', savedPrice: 8, savedPack: '2.5 gal', unitChange: { percent: 25, unit: 'gallon' }, source_url: 'https://vendor.example/item',
 };
 let posts;
 let finishDecision;
@@ -38,17 +38,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 test('an approval shows the pack the price is for and the page it came from', async () => {
-  expect(await screen.findByText('2.5 gal')).toBeInTheDocument();
-  expect(screen.getByText('$10.00')).toBeInTheDocument();
-  expect(screen.getByText('+25.0%')).toBeInTheDocument();
+  expect(await screen.findByText('$10.00 · 2.5 gal')).toBeInTheDocument();
+  expect(screen.getByText('$8.00 · 2.5 gal')).toBeInTheDocument();
+  expect(screen.getByText('25% more per gallon than the saved price')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Price page/ })).toHaveAttribute('href', 'https://vendor.example/item');
 });
 
-test('a price that was zero before shows no percent change', async () => {
+test('packs that cannot be compared show both prices and no percent', async () => {
   cleanup();
-  readList = async () => reply({ approvals: [{ ...APPROVAL, old_price: '0.00' }], total: 1 });
+  readList = async () => reply({ approvals: [{ ...APPROVAL, savedPack: '12 count', unitChange: null }], total: 1 });
   show();
-  expect(await screen.findByText('$10.00')).toBeInTheDocument();
+  expect(await screen.findByText('$10.00 · 2.5 gal')).toBeInTheDocument();
+  expect(screen.getByText('$8.00 · 12 count')).toBeInTheDocument();
   expect(screen.queryByText(/%/)).not.toBeInTheDocument();
 });
 

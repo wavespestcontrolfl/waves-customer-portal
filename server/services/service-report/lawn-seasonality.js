@@ -11,8 +11,8 @@
  *      slowdown. Weather-driven when a recent min temp is supplied; otherwise it
  *      EXACTLY matches the legacy month-bucket multipliers (backward compatible).
  *   2. dormancyLikely — is a low color reading seasonal rather than a problem?
- *   3. crossSeasonNote — when two compared visits span different seasons, say so, so
- *      a winter-vs-summer photo/score diff never reads as decline.
+ *   3. crossSeasonNoteFromSeasons — when compared visits span different seasons, say so, so
+ *      a winter-vs-summer diff never reads as decline.
  */
 
 const { ISSUE_ROWS } = require('../../config/lawn-expectations');
@@ -57,18 +57,6 @@ function seasonAwareAdjustment(scores, { month, recentMinTempF } = {}) {
   };
 }
 
-// The adjuster the lawn assessment route hands to the score writers. Weather-driven when a
-// recent min temp is known, else the caller's calendar adjuster (applySeasonalAdjustment).
-// noBoost (GATE_LAWN_NO_SEASON_BOOST, owner 2026-10-24) makes it the identity: the model's
-// turf_density and color_health are stored as derived; the prompt already asks for color
-// "for the season". Off = the boost exactly.
-function visitSeasonAdjust({ month, recentMinTempF, calendarAdjust, noBoost = false } = {}) {
-  if (noBoost) return (scores) => (scores ? { ...scores } : null);
-  return (scores) => (Number.isFinite(recentMinTempF)
-    ? seasonAwareAdjustment(scores, { month, recentMinTempF })
-    : calendarAdjust(scores, month));
-}
-
 // A low color score reads as SEASONAL (not stress) when there's real dormancy pressure,
 // the color is genuinely down, and nothing else is flagging a stress problem.
 function dormancyLikely({ colorHealth, stressDamage, month, recentMinTempF } = {}) {
@@ -95,35 +83,18 @@ function seasonalDipClaimApproved() {
 
 // GATE_LAWN_REPORT_COPY_FIXES: the seasonal color lines print only when the visit month is in
 // the cool season this module defines (shoulder and dormant) AND the overall score did not rise.
-// "Did not rise" is against the prior visit and, when the line compares against a base visit,
-// against that base too. A score that is not known can not prove it, so no line (fail closed).
-function seasonalColorLineAllowed({ month, currentScore, priorScore, baseScore } = {}) {
+// "Did not rise" is against the prior visit. A score that is not known can not prove it, so no line (fail closed).
+function seasonalColorLineAllowed({ month, currentScore, priorScore } = {}) {
   const m = Number(month);
   if (!Number.isInteger(m) || m < 1 || m > 12 || !isCoolSeason(getSeason(m))) return false;
   const cur = Number(currentScore);
   const prior = Number(priorScore);
   if (currentScore == null || priorScore == null || !Number.isFinite(cur) || !Number.isFinite(prior)) return false;
-  if (cur > prior) return false;
-  if (baseScore !== undefined) {
-    const base = Number(baseScore);
-    if (baseScore === null || !Number.isFinite(base) || cur > base) return false;
-  }
-  return true;
+  return cur <= prior;
 }
 
-// When two compared visits fall in different seasons, surface that the difference is
-// largely seasonal so the before/after wipe + trend never imply decline from dormancy.
-function crossSeasonNote(dateA, dateB) {
-  const a = seasonOfDate(dateA);
-  const b = seasonOfDate(dateB);
-  if (!a || !b || a === b) return null;
-  if (isCoolSeason(a) || isCoolSeason(b)) {
-    return `Most of the color difference here is seasonal — St. Augustine slows and colors off in the cooler months${seasonalDipClaimApproved() ? ', and color often returns as nights warm' : ''}.`;
-  }
-  return 'These visits fall in different parts of the growing season, so some change is expected.';
-}
-
-// Same, from already-resolved season strings (trend rows carry `season`).
+// When the first and last compared visits fall in different seasons (trend rows carry `season`), say the difference is
+// largely seasonal so a trend never implies decline from dormancy.
 function crossSeasonNoteFromSeasons(seasonA, seasonB) {
   if (!seasonA || !seasonB || seasonA === seasonB) return null;
   if (isCoolSeason(seasonA) || isCoolSeason(seasonB)) {
@@ -140,8 +111,6 @@ module.exports = {
   seasonOfDate,
   dormancyPressure,
   seasonAwareAdjustment,
-  visitSeasonAdjust,
   dormancyLikely,
-  crossSeasonNote,
   crossSeasonNoteFromSeasons,
 };

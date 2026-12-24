@@ -50,7 +50,7 @@ describe('PastVisitsSection', () => {
     expect(screen.getByText(/2026-08-01/)).toBeInTheDocument();
     expect(screen.getByText(/2026-07-01/)).toBeInTheDocument();
     expect(screen.getByText('Fourth visit note.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Less' }));
     expect(screen.queryByText(/2026-08-01/)).toBeNull();
   });
 

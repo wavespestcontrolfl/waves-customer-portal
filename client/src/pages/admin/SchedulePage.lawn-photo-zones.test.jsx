@@ -127,10 +127,7 @@ it('sends zone only for photos with a picked slot, and omits it otherwise', asyn
   ];
   fireEvent.change(fileInput, { target: { files } });
   fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'trouble' } });
-  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
-  }
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
   await waitFor(() => expect(assessRequests).toHaveLength(1));
   expect(assessRequests[0].photos).toEqual([
     { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'trouble' },
@@ -145,10 +142,7 @@ it('locks the slot pickers while the confirm request is in flight', async () => 
   fireEvent.change(fileInput, { target: { files: [new File(['photo1'], 'a.jpg', { type: 'image/jpeg' })] } });
   const select = await screen.findByLabelText('Slot for photo 1');
   fireEvent.change(select, { target: { value: 'front' } });
-  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
-  }
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
   await waitFor(() => expect(assessRequests).toHaveLength(1));
   // Confirming succeeds once settled; in flight, confirm button disables.
   expect(screen.getByRole('button', { name: 'Confirming...' }).disabled).toBe(true);

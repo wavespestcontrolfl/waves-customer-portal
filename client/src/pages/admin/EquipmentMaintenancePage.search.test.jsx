@@ -72,7 +72,7 @@ describe('search and filters', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'sprayer' } });
     expect(cards()).toEqual([SPRAYER.name]);
     expect(screen.getByRole('button', { name: /Filters\s*1/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(cards()).toEqual([TRUCK.name, REEL.name, SPRAYER.name].sort());
   });
 
@@ -148,19 +148,19 @@ describe('record maintenance form', () => {
   it('does not save a task name of only spaces', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
     fireEvent.change(inputAfter('Task Name *'), { target: { value: '   ' } });
-    expect(screen.getByRole('button', { name: 'Save Record' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
-    expect(screen.getByRole('button', { name: 'Save Record' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
   });
 
   it('a follow-up needs its date: without one the nightly reminder never fires', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
     fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
     fireEvent.click(screen.getByLabelText('Follow-up needed'));
-    expect(screen.getByRole('button', { name: 'Save Record' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByText('Needed for the reminder')).toBeInTheDocument();
     fireEvent.change(inputAfter('Follow-up Date'), { target: { value: '2027-01-15' } });
-    expect(screen.getByRole('button', { name: 'Save Record' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
     expect(screen.queryByText('Needed for the reminder')).not.toBeInTheDocument();
   });
 });

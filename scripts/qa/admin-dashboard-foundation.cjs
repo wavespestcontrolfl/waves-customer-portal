@@ -101,6 +101,13 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/churn-reasons') return { reasons: [], totals: { customers: 0, mrr: 0 } };
   if (api === '/admin/command-center/stale-visits') return { visits: [], total: 0 };
   if (api === '/admin/dashboard/calls-by-source') return { sources: [], period: { label: 'This month' } };
+  if (api === '/admin/dashboard/calls-this-month') return { start: '2026-09-01', total: 250, sources: [
+    { kind: 'google_ads', label: 'Google Ads', detail: 'Pest', segment: 'new_lead', count: 24 },
+    { kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Sarasota', segment: 'new_lead', count: 41 },
+    { kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: '', segment: 'other', count: 185 },
+  ] };
+  if (api === '/admin/call-recordings/stats') return { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 };
+  if (api === '/ai/admin/calls/route-calibration') return { windowDays: 30, total: 40, accepted: 36, denied: 4, denyRate: 0.1, byAction: [{ key: 'auto_route', denied: 3, total: 30 }, { key: 'needs_review', denied: 1, total: 10 }] };
   if (api === '/admin/dashboard/leads-by-source') return { sources: [], period: { label: 'This month' } };
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };
   if (api === '/admin/dashboard/lead-funnel') return { sources: [], totals: {} };
@@ -109,6 +116,12 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/report-engagement') return { total: { visits: 0, openRatePct: null, reservice14dCount: 0, reservice14dPct: null } };
   if (api === '/admin/dashboard/cash-runway') return { today: '2026-09-11', window_end: '2026-12-11', opening: { bank_usd: 15000, card_owed_usd: 1200, partial: false }, expected_available: true, lowest: { booked: { usd: 12000, week_start: '2026-10-05' }, expected: { usd: 14500, week_start: '2026-10-12' } } };
   if (api === '/admin/dashboard/recurring-plans-bridge') return { today: '2026-09-11', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 0, monthly: 0, byLane: {} }, months: [] };
+  if (api === '/admin/leads/analytics/lost') return { reasons: [{ reason: 'no_response', count: 3 }, { reason: 'price', count: 1 }] };
+  if (api === '/admin/leads/analytics/quote-paths') return { bookedDays: 14, paidDays: 30, minGroup: 30, existingCustomers: 2, rows: [
+    { path: 'form', label: 'Quote request', people: 80, stillOpen: 7, priceSeen: 20, linkSent: 24, booked: 16, assessment: 12, paid: 15, paidOf: 60, small: false },
+    { path: 'wizard', label: 'Quote wizard', people: 18, stillOpen: 3, priceSeen: 15, linkSent: 12, booked: 6, assessment: 1, paid: 3, paidOf: 13, small: true },
+  ] };
+  if (api === '/admin/consultations/stats') return { booked: 4, showed: 3, won: 1, warm: 1, cold: 0, lost_by_reason: { price: 1 }, won_by_via: { estimate_accept: 1 }, by_technician: [], by_source: [], median_days_to_close: 3 };
   if (api === '/admin/dashboard/widgets' && method === 'GET') return { widgets: [] };
   if (api === '/admin/dashboard/ai-chart/preview' && method === 'POST') return {
     spec: { title: 'Synthetic revenue', chartType: 'kpi', y: ['value'], yFormat: 'currency' },

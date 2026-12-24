@@ -167,6 +167,18 @@ describe('runSeriesMove: Confirm runs the board move bound to the card', () => {
     expect(mockPlanVisitMoveForStaff).not.toHaveBeenCalled();
   });
 
+  test('the fingerprint ignores key order (jsonb reorders keys) but not array order or a value', async () => {
+    const plan = await approvedPlan({ start: '09:00', end: '10:00' });
+    const reversed = (v) => (Array.isArray(v) ? v.map(reversed)
+      : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reversed(x)])) : v);
+    const print = SeriesMove.seriesPlanFingerprint;
+    expect(print(reversed(plan))).toBe(print(plan));
+    expect(print({ ...plan, occurrences: [...plan.occurrences].reverse() })).not.toBe(print(plan));
+    expect(print({ ...plan, window: { start: '10:00', end: '09:00' } })).not.toBe(print(plan));
+    const [first, ...rest] = plan.occurrences;
+    expect(print({ ...plan, occurrences: [{ ...first, to_start: '11:00:00' }, ...rest] })).not.toBe(print(plan));
+  });
+
   test('the overlaps the card counted ride the plan and bind the commit', async () => {
     const snapshot = [{ target_id: 'svc-b', target_date: '2099-06-03', conflict_id: 'other-1', conflict_date: '2099-06-03' }];
     mockPreviewSeriesMove.mockResolvedValueOnce({ ...PREVIEW, conflictSnapshot: snapshot, conflicts: [{ occurrenceId: 'svc-b', date: '2099-06-03' }] });

@@ -86,7 +86,7 @@ function PhotoAndNoteBlock({ spotFlag, uploading, uploadError, onPhotoFile, onRe
       {spotFlag?.photoId ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {spotFlag.photoUrl ? <img src={spotFlag.photoUrl} alt="Yard finding preview" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--tech-border)' }} /> : <span className="tech-visit-muted">Photo attached</span>}
-          <Button type="button" variant={admin ? 'ghost' : 'secondary'} className="tech-visit-action" onClick={onRemovePhoto}>Remove photo</Button>
+          <Button type="button" variant={admin ? 'ghost' : 'secondary'} className="tech-visit-action" onClick={onRemovePhoto}>Remove</Button>
         </div>
       ) : (
         <Button type="button" variant={admin ? 'primary' : 'secondary'} className="tech-visit-action tech-visit-wide" loading={uploading} onClick={() => fileRef.current?.click()}>

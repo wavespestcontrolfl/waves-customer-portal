@@ -31,6 +31,7 @@ const migration = require('../models/migrations/20260906000001_sms_operational_a
 const irrigationRevisionMigration = require('../models/migrations/20260907000020_property_irrigation_revision');
 const replayMigration = require('../models/migrations/20260907000021_sms_replay_contact_preference');
 const { listOpenCommitments } = require('../services/call-commitments');
+const { withoutIds } = require('./helpers/without-ids');
 const connection = process.env.SMS_OPERATIONS_TEST_DATABASE_URL;
 const postgres = connection ? describe : describe.skip;
 const schema = `sms_operations_${randomUUID().replaceAll('-', '')}`;
@@ -1053,7 +1054,7 @@ postgres('SMS operations on PostgreSQL', () => {
     await recordMessageOperations(mockPg, message, { ...result, facts }, context);
     const [, title, body, opts] = NotificationService.notifyAdmin.mock.calls[0];
     const everything = JSON.stringify([title, body, opts.detail, opts.metadata]);
-    for (const secret of ['BLUE', 'US 41', 'PO Box', '4821', 'keypad']) expect(everything).not.toContain(secret);
+    for (const secret of ['BLUE', 'US 41', 'PO Box', '4821', 'keypad']) expect(withoutIds(everything)).not.toContain(secret);
     expect(title).toBe("Comms — check Synthetic Fixture's text note");
   });
 

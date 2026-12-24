@@ -236,13 +236,13 @@ describe('ServiceRecapModal default pest tank mix', () => {
     expect(screen.getByRole('button', { name: 'Non-ionic Surfactant' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Non-ionic Surfactant', pressed: true })).toBeNull();
     // Rates seed from the same catalog prefill a manual tap would use —
-    // for Taurus the house mix's own 1.6 fl oz (it outranks the dilution
+    // for Taurus the house mix's own 0.292 fl oz (it outranks the dilution
     // band's low bound, same precedence the Adjourn SC test pins). The
     // surfactant gets its own real label rate (0.2 fl_oz/gal) — an
     // adjuvant with a genuine catalog rate is never overridden by the
     // insecticide 4-oz house default (isAdjuvantProduct only suppresses
     // that default for a RATELESS adjuvant).
-    expect(screen.getByLabelText('Application rate for Taurus SC').value).toBe('1.6');
+    expect(screen.getByLabelText('Application rate for Taurus SC').value).toBe('0.292');
     expect(screen.getByLabelText('Application rate for LESCO 90/10 Nonionic Surfactant').value).toBe('0.2');
   });
 

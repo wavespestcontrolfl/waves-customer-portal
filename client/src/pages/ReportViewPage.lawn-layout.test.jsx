@@ -174,33 +174,39 @@ describe('gate on: the phone order (the story order)', () => {
     expect(screen.queryByTestId('lawn-lead-watching')).toBeNull();
   });
 
-  it('the score and the Visit Summary start collapsed', async () => {
+  it('the root cause and every finding print, with no score (owner 2026-12-22)', async () => {
+    const payload = clone(spotOn);
+    const why = 'Uneven sprinkler coverage and short mowing are stressing the driveway edge.';
+    payload.reportV2.lead.why = why;
+    payload.reportV2.insights = [1, 2, 3, 4, 5].map((n) => ({ priority: n, status: 'watch', category: 'coverage', headline: `Finding ${n}`, whatWeSaw: `Seen ${n}.` }));
+    const { container } = renderReport(payload);
+    await waitForReport();
+    expect(count(container, why)).toBe(1);
+    [1, 2, 3, 4, 5].forEach((n) => expect(text(container)).toContain(`Seen ${n}.`));
+    expect(text(container)).not.toMatch(/\d+\s*\/\s*100|Score details/);
+  });
+
+  it('the Visit Summary starts collapsed', async () => {
     const { container } = renderReport(clone(spotOn));
     await waitForReport();
     const details = [...container.querySelectorAll('details.lawn-layout-collapse')];
-    expect(details.map((d) => d.className.includes('lawn-layout-score') || d.className.includes('lawn-story-summary'))).toEqual([true, true]);
+    expect(details.map((d) => d.className.includes('lawn-story-summary'))).toEqual([true]);
     details.forEach((d) => expect(d.open).toBe(false));
-    expect(screen.getByTestId('lawn-layout-score')).toHaveTextContent('Score details');
   });
 
-  it('shows the before/after progression slider in the photos section outside collapsed Score details when 2+ frames exist', async () => {
-    const { container } = renderReport(clone(spotOn));
+  it('the photo slider sits right under the greeting, above the status card, and its photo is not repeated in the strip', async () => {
+    const payload = clone(spotOn);
+    const [front] = payload.reportV2.photoSet || payload.reportV2.photos;
+    Object.assign(front, { url: 'https://img.test/dec.jpg', inSlider: true });
+    const frame = (label, date, url) => ({ label, date, url, originalUrl: url, isDefaultBaseline: false });
+    payload.progressSlider = { subject: 'lawn', note: null, frames: [frame('Oct 28', '2026-10-28', 'https://img.test/oct.jpg'), frame('Dec 9', '2026-12-09', front.url)] };
+    const { container } = renderReport(payload);
     await waitForReport();
-    const photosSection = container.querySelector('#lawn-section-photos');
-    const scoreDetails = container.querySelector('#lawn-section-score details.lawn-layout-score');
-    const slider = screen.getByRole('slider', { name: /photo comparison divider/i });
-    expect(photosSection).toContainElement(slider);
-    expect(scoreDetails).not.toContainElement(slider);
-    expect(scoreDetails.open).toBe(false);
-
-    cleanup();
-    const firstVisit = clone(spotOn);
-    firstVisit.reportV2.progression = [];
-    firstVisit.reportV2.beforeAfter = null;
-    renderReport(firstVisit);
-    await waitForReport();
-    expect(screen.queryByRole('slider', { name: /photo comparison divider/i })).toBeNull();
-    expect(screen.getByTestId('lawn-baseline-photo-note')).toHaveTextContent('These photos are your starting point. Your before-and-after starts next visit.');
+    const hero = container.querySelector('#service-status');
+    expect([...hero.children].map((el) => el.dataset.testid || el.className)).toEqual([
+      expect.stringContaining('report-header'), 'progress-slider', 'service-status-card',
+    ]);
+    expect([...container.querySelectorAll('img')].filter((img) => img.getAttribute('src') === front.url)).toHaveLength(1);
   });
 
   it('segments engagement CTAs across front (review), middle (cross-sell), and last (referral), and tags nested boxes with lawn-glass-inner', async () => {
@@ -421,7 +427,7 @@ describe('gate on: nothing the standard page shows is lost', () => {
     expect(highlights).toHaveTextContent('The thin strip before treatment.');
     const at = (needle) => text(container).indexOf(needle);
     expect(at('Priority findings')).toBeLessThan(at('Service Highlights'));
-    expect(at('Service Highlights')).toBeLessThan(at('Score details'));
+    expect(at('Service Highlights')).toBeLessThan(at('What to expect'));
   });
 
   it('records the re-entry timer view once for timed content, and not for a condition-only card', async () => {
@@ -618,7 +624,7 @@ describe('the story order', () => {
     await waitForReport();
     const markers = [
       "Today's result", 'How did Alex do today', 'A note from Alex', 'Your part', 'Lawn photos', 'Priority findings', 'Your treatment, explained',
-      'Score details', 'What to expect', 'Lawn care this week', 'Water This Week', 'Ideal range', 'Ask Waves', 'Your plan', 'When to call us',
+      'What to expect', 'Lawn care this week', 'Water This Week', 'Ideal range', 'Ask Waves', 'Your plan', 'When to call us',
     ];
     const at = positions(container, markers);
     at.forEach((index, i) => expect(index, markers[i]).toBeGreaterThan(-1));
@@ -629,7 +635,7 @@ describe('the story order', () => {
     expect(container.querySelector('[data-story-section="ask"] .waves-ask-card')).not.toBeNull();
   });
 
-  it('uses compact neutral/navy toolbar, unified hero+score, yellow active Your part, tap-open treatment details, and one stacked weekly care card', async () => {
+  it('uses compact neutral/navy toolbar, one hero card, yellow active Your part, tap-open treatment details, and one stacked weekly care card', async () => {
     const payload = clone(spotOn);
     const { container } = renderReport(payload, '', 'tok-hybrid');
     await waitForReport();
@@ -638,10 +644,6 @@ describe('the story order', () => {
     expect(bar.querySelectorAll('[data-glass-accent]')).toHaveLength(0);
     expect(bar.querySelector('.report-tool-primary')).toHaveTextContent('Download PDF');
     expect(bar.querySelectorAll('.report-tool-secondary').length).toBeGreaterThanOrEqual(3);
-
-    // Unified hero: score lives inside .service-status-card (not a second top-level card).
-    const statusCard = container.querySelector('.service-status-card');
-    expect(statusCard).toContainElement(container.querySelector('.lawn-story-condition'));
 
     // Active Your part card gets solid Waves Yellow; empty clean visit stays quiet.
     expect(container.querySelector('.lawn-your-part-action')).not.toBeNull();
@@ -678,7 +680,7 @@ describe('the story order', () => {
     expect(container.querySelector('#visit-summary')).toBeNull();
   });
 
-  it('the applied sentence opens the products section; the products and the Poison Control note stay visible; the summary and score are collapsed', async () => {
+  it('the applied sentence opens the products section; the products and the Poison Control note stay visible; the summary is collapsed', async () => {
     const payload = clone(spotOn);
     const { container } = renderReport(payload);
     await waitForReport();
@@ -693,7 +695,7 @@ describe('the story order', () => {
     expect(products.querySelector('.poison-control-note').closest('details')).toBeNull();
     expect(count(container, 'Poison Control Center')).toBe(count(products, 'Poison Control Center'));
     const details = [...container.querySelectorAll('details.lawn-layout-collapse')];
-    expect(details.map((d) => d.className.includes('lawn-layout-score') || d.className.includes('lawn-story-summary'))).toEqual([true, true]);
+    expect(details.map((d) => d.className.includes('lawn-story-summary'))).toEqual([true]);
     details.forEach((d) => expect(d.open).toBe(false));
     expect(screen.getByText('Full visit summary')).toBeInTheDocument();
   });
@@ -715,29 +717,19 @@ describe('the story order', () => {
     expect(products).toHaveTextContent('Why we used it');
   });
 
-  it('the status card names the lawn service plainly and shows the score once, with its breakdown below', async () => {
+  it('the status card names the lawn service plainly, and a payload full of scores prints none', async () => {
     const payload = clone(spotOn);
+    expect(payload.reportV2.snapshot.overallScore).toBeGreaterThan(0);
+    expect(payload.reportV2.diagnosis.length).toBeGreaterThan(0);
     const { container } = renderReport(payload);
     await waitForReport();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/your lawn care service/i);
-    const condition = container.querySelector('.lawn-story-condition');
-    expect(condition).toHaveTextContent('Your lawn today');
-    expect(condition).toHaveTextContent(`${Math.round(payload.reportV2.snapshot.overallScore)}/100`);
-    expect(condition.querySelector('a').getAttribute('href')).toBe('#lawn-section-score');
-    const scoreSection = container.querySelector('#lawn-section-score');
-    expect(scoreSection.querySelector('summary')).toHaveTextContent('Score details');
-    expect(scoreSection.querySelector('summary')).not.toHaveTextContent(String(Math.round(payload.reportV2.snapshot.overallScore)));
-    expect(count(container, payload.reportV2.lead.headline)).toBe(1);
-    expect(scoreSection).toHaveTextContent('Turf Health Analysis');
-    // The hero shortcut should reveal its destination in one action and carry keyboard focus there.
-    const breakdown = scoreSection.querySelector('details');
-    scoreSection.scrollIntoView = vi.fn();
-    expect(breakdown.open).toBe(false);
-    fireEvent.click(condition.querySelector('a'));
-    expect(breakdown.open).toBe(true);
-    expect(scoreSection.querySelector('summary')).toHaveFocus();
-    expect(scoreSection.scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'instant' });
-    expect(window.location.hash).toBe('#lawn-section-score');
+    const page = text(container);
+    expect(page).not.toMatch(/\/\s?100|\bscore|Turf Health Analysis|Lawn Health Trend|Your lawn today|Overall Lawn/i);
+    expect(container.querySelector('#lawn-section-score')).toBeNull();
+    expect(container.querySelector('svg[aria-label^="Score"]')).toBeNull();
+    // The findings and their status words stay.
+    expect(page).toContain('Priority findings');
   });
 });
 

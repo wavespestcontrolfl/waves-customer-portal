@@ -116,7 +116,7 @@ async function saveWithAPhotoThatFails(props) {
   const pickers = document.querySelectorAll('input[type="file"]:not([capture])');
   fireEvent.change(pickers[pickers.length - 1], { target: { files: [new File(['photo'], 'evidence.jpg', { type: 'image/jpeg' })] } });
   await screen.findByText('evidence.jpg');
-  fireEvent.click(screen.getByRole('button', { name: /^Save (Report|Draft)$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Save( Report)?$/ }));
   await screen.findByText(/some photos did not upload/);
 }
 
@@ -235,10 +235,16 @@ describe('what the sign step says and offers', () => {
     expect(hits('POST /admin/projects')).toHaveLength(1);
   });
 
-  it('a technician signs without the billing, and is never sent for saved cards', async () => {
+  it('a technician sends the report once, without the billing, saved cards or closing the visit', async () => {
     server.load = failure();
     await saveAndSign({ allowInvoiceCompletion: false });
-    expect(await screen.findByText(/saved for office review/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send report' }));
+    expect(await screen.findByText(/report was delivered\. The office bills and finishes the visit\./)).toBeTruthy();
+    expect(buttons()).toEqual(expect.arrayContaining(['Done']));
+    expect(screen.queryByRole('button', { name: /Send/ })).toBeNull();
+    expect(realSends(SEND).map(([, opts]) => bodyOf(opts))).toEqual([{ expected_sent: false }]);
+    expect(hits(SEND_WITH_INVOICE)).toHaveLength(0);
+    expect(hits(CLOSE)).toHaveLength(0);
     expect(hits('GET /admin/customers/9/cards')).toHaveLength(0);
   });
 
@@ -297,7 +303,7 @@ it('report fields that did not load can be asked for again', async () => {
   const opened = openForm();
   expect((await screen.findByRole('alert')).textContent).toMatch(/Could not load the report fields/);
   server.types = () => reply({ types: PROJECT_TYPES });
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await opened;
   expect(screen.queryByRole('alert')).toBeNull();
 });

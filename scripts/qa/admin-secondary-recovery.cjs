@@ -55,7 +55,7 @@ async function main() {
       assert.equal(await page.getByText('Total Applications').count(), 0);
       await capture('stats-error');
       failStats = false;
-      await page.getByRole('button', { name: 'Try again' }).click();
+      await page.getByRole('button', { name: 'Retry', exact: true }).click();
       await page.getByText('$0.00', { exact: true }).waitFor();
       assert.equal(await page.getByRole('alert').count(), 0);
       await capture('stats-zero');

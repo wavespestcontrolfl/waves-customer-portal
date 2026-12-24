@@ -18,7 +18,25 @@ function savedOrder(order, row) {
   return { ...order, onList: row.status === 'ordered' ? 'Bought' : 'On the list', request: changeable ? { id: row.id, quantity, count } : null };
 }
 
+// A technician's own cart (`order.cart`): added without telling the office, and stepped through their own route.
+async function changeTechCart(item, order, count) {
+  const { request } = order;
+  if (request) {
+    const data = await adminFetch(`/admin/inventory/tech-cart/${request.id}/count`, {
+      method: 'POST', body: JSON.stringify({ count, sizeKey: order.orderSize.key, expectedQuantity: request.quantity }),
+    });
+    return { order: count < 1 ? { ...order, onList: null, request: null } : savedOrder(order, data.request), at: data.request.updated_at };
+  }
+  const data = await adminFetch('/admin/inventory/tech-cart/lines', {
+    method: 'POST', body: JSON.stringify({ productId: item.productId, count, sizeKey: order.orderSize.key }),
+  });
+  const row = data.restockRequest;
+  if (!row || data.existing) return { order: { ...order, onList: row ? 'Asked' : 'On the list', request: null }, at: row?.createdAt };
+  return { order: savedOrder(order, { ...row, requested_quantity: row.requestedQuantity }), at: row.createdAt };
+}
+
 async function sendChange(item, order, count, isAdmin) {
+  if (order.cart) return changeTechCart(item, order, count);
   if (!order.request) {
     const data = await adminFetch('/admin/inventory/restock-requests', {
       method: 'POST', body: JSON.stringify({ productId: item.productId, count, sizeKey: order.orderSize.key }),
@@ -42,6 +60,8 @@ async function sendChange(item, order, count, isAdmin) {
 // `onStale`: reads the day's checks again after the server said the list changed under us.
 export function StockOrdersProvider({ isAdmin, onStale, children }) {
   const [changes, setChanges] = useState({});
+  const [saves, setSaves] = useState(0);
+  const [refused, setRefused] = useState(0);
   const sending = useRef(new Set());
 
   const setCount = useCallback(async (item, order, count) => {
@@ -54,9 +74,14 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
       const saved = await sendChange(item, order, count, isAdmin);
       // Server times on both sides. A read older than the change keeps showing the change; a newer read wins.
       save({ busy: false, order: saved.order, at: [saved.at, item.ordersReadAt].filter(Boolean).sort().at(-1) });
+      setSaves((n) => n + 1);
     } catch (err) {
       save({ busy: false, order: null, error: err.message || 'Not saved. Try again.' });
-      if (err.status === 409) onStale?.();
+      if (err.status === 409) {
+        onStale?.();
+        setSaves((n) => n + 1); // the cart shows the old amount too
+        setRefused((n) => n + 1);
+      }
     } finally {
       sending.current.delete(id);
     }
@@ -65,11 +90,15 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
   const value = useMemo(() => ({
     isAdmin,
     setCount,
+    // Goes up with every saved change, and with one refused as out of date, so the cart reads itself again. `reread`: the day's checks too.
+    saves,
+    refused, // goes up only with a refused change: what else is low may hold an old container size
+    reread: () => onStale?.(),
     stateOf: (item) => {
       const change = changes[item.productId];
       const order = change?.order && change.at >= item.ordersReadAt ? change.order : item.order;
       return { order, busy: change?.busy === true, error: change?.error || '' };
     },
-  }), [changes, isAdmin, setCount]);
+  }), [changes, isAdmin, onStale, refused, saves, setCount]);
   return <StockOrdersContext.Provider value={value}>{children}</StockOrdersContext.Provider>;
 }

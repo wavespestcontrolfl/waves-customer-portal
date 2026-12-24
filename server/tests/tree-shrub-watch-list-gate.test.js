@@ -301,6 +301,17 @@ describe('analyzePhoto: gate on with a valid month', () => {
     expect(result.watchSignals).toEqual(['scale']);
   });
 
+  test("a visit's read sends the no-score prompt and refuses a reply that rates the plants instead", async () => {
+    const VISIT = { thin_foliage: 'none', off_color_foliage: 'moderate', pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'minor', pruning_mechanical: 'none', observations: 'Older fronds are yellowing along the edges.' };
+    serve({ main: VISIT, watch: watchAnswer({ watch_signals: [] }) });
+    const result = await analyzePhoto('b64', 'image/jpeg', { visit: true, month: 10 });
+    const [, payload, options] = mainCalls()[0];
+    expect(payload.text).not.toMatch(/score|0-100/i);
+    expect(options.validate({ ok: true, json: VISIT })).toBeNull();
+    expect(options.validate({ ok: true, json: SCORES })).toBe('schema_invalid:tree_shrub');
+    expect(result.composite).toMatchObject({ off_color_foliage: 'moderate' });
+  });
+
   test('a main read that cannot be had is null, as today, whatever the watch read says', async () => {
     serve({ main: { ok: false, reason: 'all_providers_failed' }, watch: watchAnswer({ watch_signals: ['scale'] }) });
     expect(await analyzePhoto('b64', 'image/jpeg', { month: 10 })).toBeNull();
@@ -360,10 +371,10 @@ describe('previewTreeShrubAssessment', () => {
     return jest.fn(async () => ({ composite, watchSignals: perPhoto[i++] }));
   };
 
-  test('gate off: analyze gets two arguments and the response has no watchSignals key', async () => {
+  test('gate off: analyze gets no month and the response has no watchSignals key', async () => {
     const analyze = analyzeWith([['scale'], [], ['whitefly']]);
     const result = await previewTreeShrubAssessment({ photos, loadImage, analyze, month: 10 });
-    expect(analyze.mock.calls.every((call) => call.length === 2)).toBe(true);
+    expect(analyze.mock.calls.every((call) => call[2].visit === true && !('month' in call[2]))).toBe(true);
     expect('watchSignals' in result).toBe(false);
   });
 
@@ -376,7 +387,7 @@ describe('previewTreeShrubAssessment', () => {
     expect(result.scoredCount).toBe(3);
   });
 
-  test('gate on: scores and findings are the same with or without signals', async () => {
+  test('gate on: signs and findings are the same with or without signals', async () => {
     const off = await previewTreeShrubAssessment({ photos, loadImage, analyze: analyzeWith([[], [], []]), month: 10 });
     process.env.GATE_TS_WATCH_LIST = 'true';
     const on = await previewTreeShrubAssessment({ photos, loadImage, analyze: analyzeWith([['scale'], ['scale'], ['scale']]), month: 10 });
@@ -393,11 +404,11 @@ describe('previewTreeShrubAssessment', () => {
     expect(result.watchSignalsComplete).toBe(false);
   });
 
-  test('gate on, no or bad month: no signals key and the two-argument call', async () => {
+  test('gate on, no or bad month: no signals key and no month in the call', async () => {
     process.env.GATE_TS_WATCH_LIST = 'true';
     const analyze = analyzeWith([['scale'], [], []]);
     const result = await previewTreeShrubAssessment({ photos, loadImage, analyze });
-    expect(analyze.mock.calls.every((call) => call.length === 2)).toBe(true);
+    expect(analyze.mock.calls.every((call) => call[2].visit === true && !('month' in call[2]))).toBe(true);
     expect('watchSignals' in result).toBe(false);
     expect(Object.keys(MONTHS)).toHaveLength(12);
   });

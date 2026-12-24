@@ -2,8 +2,8 @@
 // (lib/station-checks.js, GATE_STATION_FAST_COMPLETE).
 import { describe, expect, it } from "vitest";
 import {
-  EMPTY_STATION_MARKS, flagStationMark, mergeHeardStationExceptions, nextStationStatus, rodentConsumptionHold,
-  stationAutoCounts, stationCheckEntry, stationSheetProgram, stationStatusLabel, tapStationMark,
+  EMPTY_STATION_MARKS, checkedStatuses, checkEveryStation, flagStationMark, mergeHeardStationExceptions, nextStationStatus, rodentConsumptionHold,
+  stationAutoCounts, stationCheckEntry, stationSheetProgram, stationStatusLabel, tapInspectedStation, tapStationMark,
 } from "./station-checks";
 
 describe("stationSheetProgram", () => {
@@ -100,6 +100,29 @@ describe("mergeHeardStationExceptions", () => {
 
   it("an answer that is not a list leaves the marks as they are", () => {
     expect(mergeHeardStationExceptions(EMPTY_STATION_MARKS, undefined, ids)).toBe(EMPTY_STATION_MARKS);
+  });
+});
+
+describe("an inspection only", () => {
+  it("counts only the stations tapped or named, and a tap past No access takes the station back", () => {
+    let marks = { statuses: { s2: "activity" }, picked: {}, quotes: { s2: "station 2 had activity" } };
+    expect(checkedStatuses(marks, true)).toEqual({ s2: "activity" });
+    const seen = [];
+    for (let i = 0; i < 5; i += 1) {
+      marks = tapInspectedStation(marks, "s1");
+      seen.push(checkedStatuses(marks, true).s1);
+    }
+    expect(seen).toEqual(["ok", "activity", "serviced", "inaccessible", undefined]);
+    expect(checkedStatuses(checkEveryStation(marks, ["s1", "s2", "s3"]), true)).toEqual({ s1: "ok", s2: "activity", s3: "ok" });
+    // Taken back stays taken back when the note is read again; tapping checks it again.
+    const heard = [{ id: "s1", status: "activity", quote: "station 1 had activity" }];
+    const reread = mergeHeardStationExceptions(marks, heard, ["s1", "s2"], true);
+    expect(checkedStatuses(reread, true).s1).toBeUndefined();
+    expect(checkedStatuses(tapInspectedStation(reread, "s1"), true).s1).toBe("ok");
+    // On a completed visit the note speaks for it again, so no activity is lost.
+    expect(mergeHeardStationExceptions(marks, heard, ["s1", "s2"]).statuses.s1).toBe("activity");
+    // A completed visit names the exceptions alone.
+    expect(checkedStatuses(checkEveryStation(marks, ["s1"]), false)).toEqual({ s2: "activity" });
   });
 });
 

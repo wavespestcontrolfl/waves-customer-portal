@@ -1,0 +1,66 @@
+import { formatMeasuredRange } from "./mix-amount";
+
+// A lawn product's amounts as a technician measures them, from the numbers the server put on the card (`lawnDose`,
+// services/lawn-dose-plan.js). Rounded down, so the rounding never goes over the plan.
+
+const FL_OZ_PER_GAL = 128;
+const isFlOz = (unit) => /^fl[\s_]*oz$/i.test(unit || "");
+const floorTo = (value, step) => Number((Math.floor(value / step + 1e-6) * step).toFixed(2));
+
+export function amountText({ amount, unit }) {
+  if (/^lb/i.test(unit || "")) return `${floorTo(amount, amount < 1 ? 0.01 : 0.1)} lb`;
+  if (!isFlOz(unit) || amount < 16) return formatMeasuredRange(amount, null, unit);
+  const flOz = Math.floor(amount + 1e-6);
+  const gal = Math.floor(flOz / FL_OZ_PER_GAL);
+  return [gal && `${gal} gal`, flOz % FL_OZ_PER_GAL && `${flOz % FL_OZ_PER_GAL} fl oz`].filter(Boolean).join(" + ");
+}
+
+// A spot product: what goes in the picked backpack when its spray volume is known, else its rate.
+// `bare`: without the tank, for a row under a heading that says it.
+export function spotText({ dry, rate }, gallons, { bare = false } = {}) {
+  const tank = bare ? "" : ` in ${gallons} gal`;
+  if (!rate) return null;
+  if (rate.percent) return `${formatMeasuredRange((rate.percent / 100) * gallons * FL_OZ_PER_GAL, null, "fl oz")}${tank}`;
+  if (!(rate.ratePer1000 > 0)) return rate.text?.replace(/^Label rate /, "") || null;
+  if (!dry && rate.galPer1000 > 0) return `${formatMeasuredRange((rate.ratePer1000 / rate.galPer1000) * gallons, null, rate.unit)}${tank}`;
+  return `${formatMeasuredRange(rate.ratePer1000, null, rate.unit)} per 1,000 sq ft`;
+}
+
+// The lawn one backpack must cover for that amount to be the label's rate.
+export function coversText({ dry, rate }, gallons) {
+  if (dry || !(rate?.galPer1000 > 0) || !(rate.ratePer1000 > 0)) return null;
+  return `${gallons} gal covers ${(Math.round((gallons / rate.galPer1000) * 100) * 10).toLocaleString("en-US")} sq ft`;
+}
+
+// "Rust on zoysia" is not for a St. Augustine lawn. A line that also names this lawn's grass stays; so does every line
+// when the grass is mixed or not known.
+const GRASSES = { st_augustine: /st\.? augustine/i, bermuda: /bermuda/i, zoysia: /zoysia/i };
+const forOtherGrass = (text, own) => Boolean(own) && /\bon (bermuda|zoysia|st\.? augustine)/i.test(text || "") && !own.test(text);
+export const isForGrass = ({ lawnDose, line }, grassType) => !forOtherGrass(lawnDose.reason, GRASSES[grassType]) || GRASSES[grassType].test(line || "");
+// The same for the other uses listed on a product's line.
+export const forThisGrass = (product, grassType) => ({ ...product, lawnDose: { ...product.lawnDose, conditions: product.lawnDose.conditions?.filter((text) => !forOtherGrass(text, GRASSES[grassType])) } });
+
+// Spot products the program puts in one mix ("Tank mix with Celsius WG."), each set led by the product the others name.
+export function spotMixes(products) {
+  const leadOf = (product) => {
+    const named = product.lawnDose.notes.map((note) => note.match(/^Tank mix with (.+)\.$/)?.[1]).find(Boolean);
+    return (named && products.find((other) => other !== product && other.name.startsWith(named) && !other.lawnDose.notes.some((note) => note.startsWith("Tank mix with")))) || product;
+  };
+  return products.filter((product) => leadOf(product) === product).map((lead) => products.filter((product) => leadOf(product) === lead).sort((a, b) => (b === lead) - (a === lead)));
+}
+
+// The same facts for Waves AI, which answers from the open card.
+export function lawnDoseForAsk({ lawnDose: dose, planned, yearUse }) {
+  if (!dose) return {};
+  return {
+    for: dose.reason,
+    year_use: yearUse ? [yearUse.text, yearUse.alert, ...yearUse.details].filter(Boolean) : undefined,
+    lawn_sqft: planned ? dose.sqft : undefined,
+    water_gal: planned ? dose.waterGal : undefined,
+    spot_rate: planned ? undefined : [1, 4].map((gallons) => spotText(dose, gallons)).filter((text, i, all) => all.indexOf(text) === i),
+    spot_coverage: planned ? undefined : coversText(dose, 1),
+    must_be_true_first: dose.required,
+    notes: [...(dose.conditions || []), ...dose.notes],
+    not_today: dose.skip,
+  };
+}

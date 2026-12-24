@@ -832,7 +832,7 @@ function derivePerApplication(estimate) {
 // key ('pest_control', 'rodent_bait') and no name — echoing that key would
 // print "pest_control" on the quote widget, or force the external consumer to
 // invent its own mapping (codex #3124 r1). Shapes match the existing
-// customer-facing copy in BOOKING_FUNNEL_SERVICE_LABELS / UPSELL_LABELS.
+// customer-facing copy in BOOKING_FUNNEL_SERVICE_LABELS.
 const RECURRING_LINE_LABELS = {
   pest_control: 'Pest Control',
   lawn_care: 'Lawn Care',
@@ -4735,114 +4735,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
   } catch (err) {
     logger.error(`[public-quote] calculate failed: ${err.message}`, { stack: err.stack });
     res.status(500).json({ error: `Something went wrong. Please call ${WAVES_SUPPORT_PHONE_DISPLAY} for a quote.` });
-  }
-});
-
-// Upsell labels: legacy clients send IDs; the server owns the copy that hits
-// the lead row and admin SMS while already-open portal sessions age out.
-const UPSELL_LABELS = {
-  mosquito: 'Mosquito & No-See-Um Control',
-  lawn_care: 'Lawn Care',
-  pest_control: 'Pest Control',
-  tree_shrub: 'Tree & Shrub Care',
-  termite: 'Termite Protection',
-};
-
-router.post('/upsell', quoteLimiter, async (req, res) => {
-  try {
-    const { leadId, email, addOns } = req.body || {};
-    if (!leadId || !email || !Array.isArray(addOns) || addOns.length === 0) {
-      return res.status(400).json({ error: 'Missing leadId, email, or addOns.' });
-    }
-
-    const valid = addOns.filter(id => UPSELL_LABELS[id]);
-    if (valid.length === 0) {
-      return res.status(400).json({ error: 'No recognized add-ons.' });
-    }
-
-    // leadId + email match = good-enough public auth (customer just typed the
-    // email in the same session). Avoids any-id-overwrite abuse. Never a
-    // web-form lead: its id reaches a visitor only through the quiz hand-off,
-    // and no page of the hand-off calls this route.
-    const lead = await db('leads')
-      .where({ id: leadId })
-      .whereNull('deleted_at')
-      .whereRaw('LOWER(email) = ?', [String(email).toLowerCase().trim()])
-      .whereRaw("lead_type IS DISTINCT FROM 'form_submission'")
-      .first();
-    if (!lead) return res.status(404).json({ error: 'Lead not found.' });
-
-    const addLabels = valid.map(id => UPSELL_LABELS[id]);
-    const existing = (lead.service_interest || '').split(' + ').filter(Boolean);
-    const mergedInterest = Array.from(new Set([...existing, ...addLabels])).join(' + ');
-
-    // pg returns jsonb columns as already-parsed JS objects; only JSON.parse if
-    // it somehow came back as a string (legacy rows, manual edits).
-    let existingData = {};
-    if (lead.extracted_data && typeof lead.extracted_data === 'object') {
-      existingData = lead.extracted_data;
-    } else if (typeof lead.extracted_data === 'string') {
-      try { existingData = JSON.parse(lead.extracted_data); } catch { existingData = {}; }
-    }
-    // Merge with any prior upsell IDs so a second /upsell call (retry, back-nav,
-    // or double-fire) doesn't drop what the customer already added.
-    const prevUpsells = Array.isArray(existingData.upsell_interests) ? existingData.upsell_interests : [];
-    const mergedUpsells = Array.from(new Set([...prevUpsells, ...valid]));
-    const updatedData = { ...existingData, upsell_interests: mergedUpsells, upsell_added_at: new Date().toISOString() };
-
-    await db('leads').where({ id: leadId }).update({
-      service_interest: mergedInterest,
-      extracted_data: JSON.stringify(updatedData),
-      updated_at: new Date(),
-    });
-
-    // Keep the quote_wizard estimate row in sync — admins viewing the pipeline
-    // should see the merged service_interest after an upsell add, not the
-    // original /calculate snapshot. Scope to status='draft' so a late upsell
-    // submission can't mutate an estimate that's already been sent/viewed/
-    // accepted (admins may have edited service_interest by hand at that
-    // point — the customer-side flow shouldn't overwrite that).
-    try {
-      await db('estimates')
-        .where({ source: 'quote_wizard', status: 'draft' })
-        .whereNull('archived_at')
-        .whereRaw("estimate_data->>'lead_id' = ?", [leadId])
-        .update({ service_interest: mergedInterest, updated_at: new Date() });
-    } catch (e) { logger.error(`[public-quote] Estimate upsell sync failed: ${e.message}`); }
-
-    // Cascade to the customer row's lead_service_interest (varchar(32), so use
-    // the compact label set instead of slicing a full label mid-word).
-    // Same scope guard as the estimate sync — only if pipeline_stage is still
-    // 'new_lead', so we don't mutate active/won customer profiles.
-    if (lead.customer_id) {
-      const compactCustomerInterest = buildCompactCustomerServiceInterest([...existing, ...addLabels]);
-      try {
-        await db('customers')
-          .where({ id: lead.customer_id, pipeline_stage: 'new_lead' })
-          .update({
-            lead_service_interest: compactCustomerInterest,
-            last_contact_date: new Date(),
-            last_contact_type: 'website_quote',
-          });
-      } catch (e) { logger.error(`[public-quote] Customer upsell sync failed: ${e.message}`); }
-    }
-
-    const firstName = lead.first_name || '';
-    const lastName = lead.last_name || '';
-    try {
-      const NotificationService = require('../services/notification-service');
-      await NotificationService.notifyAdmin(
-        'estimate',
-        `Upsell added: ${firstName} ${lastName}`.trim(),
-        `+ ${addLabels.join(', ')}`,
-        { icon: '\u{2728}', link: `/admin/leads?lead=${lead.id}`, metadata: { leadId: lead.id } }
-      );
-    } catch (e) { logger.error(`[public-quote] Upsell admin notification failed: ${e.message}`); }
-
-    res.json({ ok: true, service_interest: mergedInterest });
-  } catch (err) {
-    logger.error(`[public-quote] upsell failed: ${err.message}`, { stack: err.stack });
-    res.status(500).json({ error: 'Something went wrong.' });
   }
 });
 

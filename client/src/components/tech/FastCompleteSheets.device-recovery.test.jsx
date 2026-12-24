@@ -39,7 +39,9 @@ for (const [name, Sheet, reportFlow] of [
     const retry = await screen.findByRole('button', { name: 'Retry', exact: true });
     expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
     fireEvent.click(retry);
-    const next = await screen.findByRole('button', { name: 'Next stop' });
+    // Nothing left to do goes straight on; the saved-already note and the assessment's own step wait for the tap.
+    const waits = outcome === 'already_saved' || name === 'assessment';
+    const next = waits ? await screen.findByRole('button', { name: 'Next stop' }) : await screen.findByTestId('fast-complete-sent');
     expect(screen.queryByRole('button', { name: 'Retry', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText(/An unfinished completion/)).not.toBeInTheDocument();
     const posts = request.mock.calls.filter(([path]) => path.endsWith('/complete'));
@@ -48,9 +50,9 @@ for (const [name, Sheet, reportFlow] of [
     await waitFor(async () => expect((await getFastCompletionAttempt('visit-a', 'tech-a')).attempt).toBeNull());
     if (reportFlow && outcome === 'receipt') {
       expect(screen.getByText(/report is queued/)).toBeInTheDocument();
-      expect(screen.getByText('Bill: paid.')).toBeInTheDocument();
+      expect(screen.queryByText(/^Bill:/)).not.toBeInTheDocument();
     }
-    fireEvent.click(next);
+    if (waits) fireEvent.click(next);
     expect(completed).toHaveBeenCalledTimes(1);
   });
 
@@ -99,7 +101,7 @@ for (const [name, Sheet, reportFlow] of [
     expect(onFullForm).not.toHaveBeenCalled();
     expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
     globalThis.indexedDB = store;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'Retry', exact: true })).toBeInTheDocument();
   });
 

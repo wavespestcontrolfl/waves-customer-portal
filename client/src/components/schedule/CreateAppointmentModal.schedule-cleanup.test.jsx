@@ -10,6 +10,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
 
 vi.mock('../../hooks/useStaffCallAccess', () => ({
   useCanAccessCalls: vi.fn(() => false),
+  useIsTechnicianLogin: vi.fn(() => true),
 }));
 
 vi.mock('../AddressAutocomplete', () => ({

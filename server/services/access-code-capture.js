@@ -57,6 +57,7 @@ const Ajv = require('ajv/dist/2020');
 const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
+const { isSecondPhoneLinked, notHeldBySecondPhoneSql } = require('./call-second-phone');
 const { gateEnvTimestamp } = require('../config/feature-gates');
 const { dispatchWithFallback } = require('./llm/call');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
@@ -1378,7 +1379,7 @@ async function runAccessCodeNet({ now = new Date(), conn = db, read = readAccess
 // ---- the calls pass --------------------------------------------------------------------
 
 const CALL_COLUMNS = ['id', 'customer_id', 'direction', 'from_phone', 'to_phone', 'transcription', 'transcription_status',
-  'processing_status', 'source', 'created_at'];
+  'processing_status', 'source', 'created_at', 'metadata'];
 const TRANSCRIPTION_REJECTED_PREFIX = '[Recording had no usable speech';
 
 // ONE ownership resolver for a call (JS: callOwnerId, SQL: callOwnerSql, kept
@@ -1386,13 +1387,16 @@ const TRANSCRIPTION_REJECTED_PREFIX = '[Recording had no usable speech';
 // is the far-end number (outbound: to_phone, inbound: from_phone), else nobody.
 // Reads, accept, link, retirement, the sweep and the receipt hash all use it, so
 // a phone that now belongs to someone else (or to nobody) moves the call's rows.
+// A call known only by a saved second phone names nobody here: its codes wait for the office (call-second-phone.js).
+const callCustomerSql = (x) => `CASE WHEN ${notHeldBySecondPhoneSql(x)} THEN ${x}.customer_id END`;
+const callCustomerId = (row) => (isSecondPhoneLinked(row) ? null : row.customer_id || null);
 const callOwnerSql = (x) => {
   const key = `right(regexp_replace(coalesce(CASE WHEN lower(coalesce(${x}.direction, '')) LIKE 'outbound%' THEN ${x}.to_phone ELSE ${x}.from_phone END, ''), '[^0-9]', '', 'g'), 10)`;
-  return `COALESCE(${x}.customer_id, (SELECT CASE WHEN count(*) = 1 THEN min(k.id::text) END FROM customers k WHERE k.deleted_at IS NULL `
+  return `COALESCE(${callCustomerSql(x)}, (SELECT CASE WHEN count(*) = 1 THEN min(k.id::text) END FROM customers k WHERE k.deleted_at IS NULL AND ${notHeldBySecondPhoneSql(x)} `
     + `AND length(${key}) = 10 AND right(regexp_replace(coalesce(k.phone, ''), '[^0-9]', '', 'g'), 10) = ${key})::uuid)`;
 };
 async function callOwnerId(conn, row) {
-  if (row.customer_id) return row.customer_id;
+  if (row.customer_id) return callCustomerId(row);
   const key = tail10(isOutboundDirection(row.direction) ? row.to_phone : row.from_phone);
   if (key.length !== 10) return null;
   const matches = await conn('customers').whereNull('deleted_at')
@@ -1405,7 +1409,7 @@ async function callOwnerId(conn, row) {
 // with no customer_id; an email with no owner (an address on two customers
 // included), as OWNED_SOURCE_SQL reads it.
 const sourceRowOwned = (source, ownerId, row) => (ownerId || null) === (row.customer_id || null)
-  || (!!row.linked_at && !(row.source_type === 'email' ? ownerId : source.customer_id));
+  || (!!row.linked_at && !(row.source_type === 'email' ? ownerId : callCustomerId(source)));
 
 // A call's receipt covers everything that decides whether and how it is read, as
 // a text's does: its owner (above), direction, both numbers, a spam verdict, the
@@ -1429,11 +1433,11 @@ const isOurNumber = (v) => !!numbers.findByNumber(e164(v));
 // customer the row will belong to (the call's owner, if live, else null: filed
 // unlinked). The owner as callOwnerId reads it (live or not) is in owner_id for
 // the receipt; it defaults to the call's own customer.
-function callAsMessage(row, customerId, ownerId = row.customer_id) {
+function callAsMessage(row, customerId, ownerId = callCustomerId(row)) {
   const outbound = isOutboundDirection(row.direction);
   const body = String(row.transcription || '');
   return {
-    source_kind: 'call', id: row.id, customer_id: customerId || null, owner_id: ownerId || null, source_customer_id: row.customer_id || null,
+    source_kind: 'call', id: row.id, customer_id: customerId || null, owner_id: ownerId || null, source_customer_id: callCustomerId(row),
     transcription_status: row.transcription_status, sandbox: row.source === VOICE_RELAY_SANDBOX_SOURCE,
     direction: outbound ? 'outbound' : 'inbound', raw_direction: row.direction, from_phone: row.from_phone, to_phone: row.to_phone,
     far_phone: String((outbound ? row.to_phone : row.from_phone) || '').trim(), message_body: body,
@@ -2148,7 +2152,7 @@ const OWNED_SOURCE_SQL = `(a.source_id IS NULL OR (
   AND (a.source_type <> 'call' OR NOT EXISTS (
     SELECT 1 FROM call_log src WHERE src.id IN (a.source_id)
       AND ${callOwnerSql('src')} IS DISTINCT FROM a.customer_id
-      AND NOT (a.linked_at IS NOT NULL AND src.customer_id IS NULL)))
+      AND NOT (a.linked_at IS NOT NULL AND ${callCustomerSql('src')} IS NULL)))
   AND (a.source_type <> 'email' OR NOT EXISTS (
     SELECT 1 FROM emails src WHERE src.id = a.source_id
       AND ${emailOwnerSql('src')} IS DISTINCT FROM a.customer_id

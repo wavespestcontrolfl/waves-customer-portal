@@ -29,7 +29,6 @@ describe('ScheduleStatusTicker', () => {
           zoneLabels: { sarasota: 'Sarasota' },
         }}
         totals={{
-          inlineVisit: true,
           doneCount: 1,
           leftCount: 5,
           openHoursCount: 3,
@@ -54,7 +53,7 @@ describe('ScheduleStatusTicker', () => {
       '0% rain',
       'Spray: Go',
       'Sarasota 60%',
-      '1 of 6 done',
+      '1 done',
       '5 left',
       '3 open hrs',
       '~1h 15m driving',
@@ -75,7 +74,7 @@ describe('ScheduleStatusTicker', () => {
     const { container } = render(
       <ScheduleStatusTicker
         weather={{ weatherTemp: 57, windSpeed: 5, rainProbability: 0, sprayStatus: 'CHECK WIND' }}
-        totals={{ inlineVisit: false, doneCount: 0, leftCount: 2, openHoursCount: 1, driveLabel: null }}
+        totals={{ doneCount: 0, leftCount: 2, openHoursCount: 1, driveLabel: null }}
       />,
     );
     const ticker = container.querySelector('[data-status-ticker="true"]');

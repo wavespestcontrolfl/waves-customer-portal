@@ -2,15 +2,10 @@ import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import AdminLink from "../../components/admin/AdminLink";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import {
-  History,
-  Share2,
-} from "lucide-react";
+import { Share2 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import YouTubeShortsCard from "../../components/social/YouTubeShortsCard";
 import { SourceLabel } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
-import { formatETDate } from "../../lib/timezone";
 import {
   ActionFeedback,
   Badge,
@@ -19,33 +14,16 @@ import {
   Checkbox,
   Input,
   Select,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-  Table,
   Textarea,
   UiSurface,
   cn,
 } from "../../components/ui";
+import { platformLabel, safeHttpHref } from "./social/labels";
+import PostHistory from "./social/PostHistory";
+import SocialAnalytics from "./social/SocialAnalytics";
+import { AutomationStatus, FailureAlert } from "./social/SocialStatus";
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Defense-in-depth: the server already rejects non-http(s) competitor URLs at
-// the storage boundary, but never render a stored URL as an href without
-// re-checking the scheme — guards any legacy/edited row against javascript:/
-// data: links.
-function safeHttpHref(url) {
-  if (typeof url !== "string") return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:"
-      ? url
-      : null;
-  } catch {
-    return null;
-  }
-}
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
     headers: {
@@ -76,26 +54,6 @@ function statusTone(value) {
   return ["failed", "error", "expired", "compliance_rejected"].includes(value) ? "alert" : "neutral";
 }
 
-// Raw platform keys came off the API lowercase and were displayed through
-// textTransform: "capitalize". The shared type stack drops that, so the label
-// has to be built rather than styled.
-const PLATFORM_LABELS = { gbp: "GBP", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", gemini: "Gemini", x: "X", tiktok: "TikTok", youtube: "YouTube" };
-function platformLabel(key, overrides = {}) {
-  if (overrides[key]) return overrides[key];
-  if (PLATFORM_LABELS[key]) return PLATFORM_LABELS[key];
-  return typeof key === "string" && key ? key.charAt(0).toUpperCase() + key.slice(1) : key;
-}
-
-// A history row is only an alert when the publish actually failed. draft,
-// scheduled and dry_run are routine workflow states (social-content-studio.js
-// creates drafts, content-scheduler.js creates scheduled rows).
-// compliance_rejected is persisted by content-scheduler.js:746 when the
-// compliance judge parks a scheduled post — a genuine publishing failure, not a
-// routine workflow state.
-const FAILED_POST_STATUSES = ["failed", "error", "expired", "rejected", "compliance_rejected"];
-function postStatusTone(value) {
-  return FAILED_POST_STATUSES.includes(value) ? "alert" : "neutral";
-}
 const SOCIAL_TABS = [
   {
     key: "campaigns",
@@ -188,15 +146,6 @@ function useIsMobile() {
   }, []);
   return isMobile;
 }
-// Extracted so the page component itself stays under the configured complexity
-// maximum: the automation banner alone carried four status branches and the
-// pause control two more.
-function AUTOMATION_LABEL(automation) {
-  if (automation.paused) return "Paused";
-  if (automation.dryRun) return "Dry Run";
-  return automation.enabled ? "Active" : "Disabled";
-}
-
 // Table-driven so adding a tab does not add a branch to the page component.
 const TAB_BODIES = {
   campaigns: ({ showToast, loadData }) => <CampaignBuilderTab showToast={showToast} onSaved={loadData} />,
@@ -206,81 +155,14 @@ const TAB_BODIES = {
   compose: ({ showToast, loadData }) => <ComposeTab showToast={showToast} onPublished={loadData} />,
   rss: ({ showToast, loadData }) => <RSSTab showToast={showToast} onPublished={loadData} />,
   calendar: () => <CalendarTab />,
-  analytics: () => <AnalyticsTab />,
+  analytics: () => <SocialAnalytics />,
   templates: ({ showToast }) => <TemplatesTab showToast={showToast} />,
-  history: ({ history }) => <HistoryTab history={history} />,
+  history: ({ history, stats, failed }) => <PostHistory posts={history} stats={stats} failed={failed} />,
 };
 
 function TabBody(props) {
   const render = TAB_BODIES[props.tab];
   return render ? render(props) : null;
-}
-
-function FailureAlertBanner({ alert, onDismiss }) {
-  if (!alert) return null;
-  return (
-      <Card className="mb-3 flex items-center justify-between gap-3 border-alert-fg bg-alert-bg border-l-4">
-        <div>
-          <div className="text-ui-body font-medium text-alert-fg">
-            {alert.message}
-          </div>
-          <div className="text-ui-body text-ink-secondary">
-            Since{" "}
-            {new Date(alert.raised_at).toLocaleString("en-US", {
-              timeZone: "America/New_York",
-            })}
-          </div>
-        </div>
-        <Button onClick={onDismiss} variant="ghost">
-          Dismiss
-        </Button>
-      </Card>
-  );
-}
-
-function AutomationStatusBanner({ automation, pauseLoading, onTogglePause }) {
-  if (!automation) return null;
-  return (
-      <Card
-        className={cn(
-          "mb-4 flex items-center justify-between border-l-4 flex-wrap gap-3",
-          automation.paused
-            ? "border-l-alert-fg"
-            : automation.enabled
-              ? "border-l-zinc-900"
-              : "border-l-zinc-400",
-        )}
-      >
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              "w-2.5 h-2.5 rounded-full",
-              automation.paused ? "bg-alert-fg" : "bg-[var(--waves-ring-quality)]",
-            )}
-          />
-          <div>
-            <div className="text-ui-body font-medium text-zinc-900">
-              Automation: {AUTOMATION_LABEL(automation)}
-            </div>
-            <div className="text-ui-body text-ink-secondary">
-              RSS: {automation.rssAutopublish ? "On" : "Off"} ·{" "}
-              Scheduled: {automation.scheduledPosts ? "On" : "Off"} ·{" "}
-              Newsletter:{" "}
-              {automation.newsletterAutoshare ? "On" : "Off"}
-            </div>
-          </div>
-        </div>
-        {automation.enabled && (
-          <Button onClick={onTogglePause} disabled={pauseLoading}>
-            {pauseLoading
-              ? "..."
-              : automation.paused
-                ? "Resume"
-                : "Pause All"}
-          </Button>
-        )}
-      </Card>
-  );
 }
 
 export default function SocialMediaPage() {
@@ -307,7 +189,7 @@ export default function SocialMediaPage() {
   const [status, setStatus] = useState(null);
   const [stats, setStats] = useState(null);
   const [rssItems, setRssItems] = useState([]);
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState(null);
   const [toast, setToast] = useState("");
   const [pauseLoading, setPauseLoading] = useState(false);
   const [alert, setAlert] = useState(null);
@@ -351,7 +233,6 @@ export default function SocialMediaPage() {
   };
   return (
     <UiSurface density="comfortable" className="max-w-[1300px] mx-auto text-ui-body text-ink-primary">
-      {" "}
       <AdminCommandHeader
         title="Social media"
         icon={Share2}
@@ -372,12 +253,9 @@ export default function SocialMediaPage() {
         variant="workspace"
       />
       {readError && (
-        <Card className="mb-3 flex items-center justify-between gap-3 border-alert-fg bg-alert-bg border-l-4 text-alert-fg">
-          <span>{readError}</span>
-          <Button onClick={loadData}>Retry</Button>
-        </Card>
+        <ActionFeedback error onRetry={loadData} className="mb-4">{readError}</ActionFeedback>
       )}
-      <FailureAlertBanner
+      <FailureAlert
         alert={alert}
         onDismiss={async () => {
           loadGen.current += 1;
@@ -393,10 +271,10 @@ export default function SocialMediaPage() {
           showToast("Alert dismissed");
         }}
       />
-      <AutomationStatusBanner
+      <AutomationStatus
         automation={status?.automation}
-        pauseLoading={pauseLoading}
-        onTogglePause={async () => {
+        busy={pauseLoading}
+        onToggle={async () => {
           setPauseLoading(true);
           try {
             await adminFetch("/admin/social-media/pause", {
@@ -414,55 +292,18 @@ export default function SocialMediaPage() {
           }
         }}
       />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
-        <span>Social platform connections and health live in Settings &gt; Integrations.</span>
-        <AdminLink
-          href="/admin/settings?tab=integrations&category=social"
-          className="font-medium text-[var(--waves-ocean)] underline"
-        >
-          Open Integrations
-        </AdminLink>
-      </div>
-      {/* Stats — kept; sit below the platform connection row. */}
-      {stats && (
-        <div className="flex gap-2.5 mb-5 flex-wrap">
-          {[
-            { label: "Total Posts", value: stats.total },
-            { label: "Published", value: stats.published },
-            { label: "Failed", value: stats.failed, alert: stats.failed > 0 },
-            { label: "Last 7d", value: stats.last7d },
-          ].map((s) => (
-            <Card
-              key={s.label}
-              className="flex-[1_1_120px] min-w-[120px] mb-0 text-center"
-            >
-              {" "}
-              <div
-                className={cn(
-                  "text-22 font-medium u-nums",
-                  s.alert && "text-alert-fg",
-                )}
-              >
-                {s.value}
-              </div>{" "}
-              <div className="text-ui-body text-ink-secondary mt-0.5">
-                {s.label}
-              </div>{" "}
-            </Card>
-          ))}
-        </div>
-      )}
-      <TabBody tab={tab} showToast={showToast} loadData={loadData} history={history} />
-      <div
-        style={{
-          transform: toast ? "translateY(0)" : "translateY(-80px)",
-          opacity: toast ? 1 : 0,
-        }}
-        className="fixed top-[calc(20px+env(safe-area-inset-top,0px))] right-5 bg-white border-hairline border-zinc-300 rounded-md px-4 py-2.5 flex items-center gap-2 z-[300] text-ui-body transition-all pointer-events-none"
+      <AdminLink
+        href="/admin/settings?tab=integrations&category=social"
+        className="mb-4 flex min-h-11 w-fit items-center text-14 font-medium text-[var(--waves-ocean)] u-focus-ring"
       >
-        {" "}
-        <span className="text-zinc-900">{toast}</span>{" "}
-      </div>{" "}
+        Open Integrations
+      </AdminLink>
+      <TabBody tab={tab} showToast={showToast} loadData={loadData} history={history} stats={stats} failed={Boolean(readError)} />
+      {toast && (
+        <UiCard role="status" className="pointer-events-none fixed right-4 top-[calc(20px+env(safe-area-inset-top))] z-[300] max-w-[calc(100vw-32px)] px-4 py-3 text-14">
+          {toast}
+        </UiCard>
+      )}
     </UiSurface>
   );
 }
@@ -1376,7 +1217,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
                 disabled={!preview || saving}
                 className="flex-1"
               >
-                {saving ? "Saving..." : "Save Draft"}
+                {saving ? "Saving..." : "Save"}
               </Button>
             </div>
           </Card>
@@ -2342,100 +2183,6 @@ function RSSTab({ showToast, onPublished }) {
   );
 }
 
-// ── History Tab ──
-function HistoryTab({ history }) {
-  return (
-    <div>
-      {" "}
-      <div className="flex justify-between items-center mb-4">
-        {" "}
-        <div className="text-ui-body font-medium text-zinc-900">
-          Post History
-        </div>{" "}
-      </div>
-      {history.length === 0 ? (
-        <Card className="text-center p-10 text-ink-secondary">
-          No posts yet
-        </Card>
-      ) : (
-        history.map((post) => {
-          let platforms = [];
-          try {
-            platforms =
-              typeof post.platforms_posted === "string"
-                ? JSON.parse(post.platforms_posted)
-                : post.platforms_posted || [];
-            if (!Array.isArray(platforms)) platforms = [];
-          } catch {
-            platforms = [];
-          }
-          return (
-            <Card key={post.id} className="mb-2">
-              {" "}
-              <div className="flex flex-wrap justify-between items-start gap-x-3 gap-y-1 mb-2">
-                {" "}
-                <div className="min-w-0 max-w-full">
-                  {" "}
-                  <div className="text-ui-body font-medium text-zinc-900 break-words">
-                    {post.title}
-                  </div>
-                  {post.source_url && (
-                    <a
-                      href={post.source_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-ui-body text-zinc-900 no-underline overflow-hidden text-ellipsis whitespace-nowrap block max-w-full md:max-w-[400px]"
-                    >
-                      {post.source_url}
-                    </a>
-                  )}
-                </div>{" "}
-                <div className="flex flex-wrap gap-1 items-center">
-                  {" "}
-                  <Badge tone={postStatusTone(post.status)}>
-                    {post.status}
-                  </Badge>{" "}
-                  <span className="text-ui-body text-ink-secondary">
-                    {new Date(post.created_at).toLocaleString()}
-                  </span>{" "}
-                </div>{" "}
-              </div>{" "}
-              <div className="flex gap-1.5 flex-wrap">
-                {platforms.map((p, i) =>
-                  typeof p === "string" ? (
-                    // A saved draft stores plain channel names: a target that
-                    // has not been attempted, not a failed publication.
-                    <Badge key={i} tone="neutral">
-                      {p}
-                    </Badge>
-                  ) : (
-                    <Badge
-                      key={i}
-                      tone={!p.success && !p.skipped ? "alert" : "neutral"}
-                    >
-                      {p.platform}
-                      {p.location ? ` (${p.location})` : ""}:{" "}
-                      {p.success
-                        ? ""
-                        : p.skipped
-                          ? "skipped"
-                          : p.error
-                            ? p.error.length > 30
-                              ? p.error.substring(0, 30) + "..."
-                              : p.error
-                            : "failed"}
-                    </Badge>
-                  ),
-                )}
-              </div>{" "}
-            </Card>
-          );
-        })
-      )}
-    </div>
-  );
-}
-
 // ── Calendar Tab ──
 function CalendarTab() {
   return (
@@ -2448,217 +2195,6 @@ function CalendarTab() {
     >
       <ContentCalendar />
     </Suspense>
-  );
-}
-
-// ── Analytics Tab ──
-function AnalyticsTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/social-media/analytics")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "request failed"))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary p-10 text-center">
-        Loading analytics...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback error onRetry={load}>
-        Analytics unavailable: {loadError}
-      </ActionFeedback>
-    );
-  if (!data)
-    return (
-      <Card className="text-center p-10 text-ink-secondary">
-        No analytics data yet
-      </Card>
-    );
-  const {
-    byPlatform = {},
-    weeklyTrend = [],
-    summary = {},
-    topPosts = [],
-  } = data;
-  return (
-    <div>
-      {/* Summary */}
-      <div className="flex gap-2.5 mb-5 flex-wrap">
-        {[
-          { label: "Total Posts", value: summary.totalPosts || 0 },
-          { label: "Published", value: summary.published || 0 },
-          { label: "Success Rate", value: `${summary.successRate || 0}%` },
-          { label: "Posts/Week", value: summary.postsPerWeek || 0 },
-          { label: "Most Active", value: summary.mostActivePlatform || "—" },
-        ].map((s) => (
-          <Card
-            key={s.label}
-            className="flex-[1_1_120px] min-w-[120px] mb-0 text-center"
-          >
-            {" "}
-            <div className="text-18 font-medium text-zinc-900 u-nums">
-              {s.value}
-            </div>{" "}
-            <div className="text-ui-body text-ink-secondary mt-0.5">
-              {s.label}
-            </div>{" "}
-          </Card>
-        ))}
-      </div>
-      {/* By Platform */}
-      <Card className="mb-4">
-        {" "}
-        <div className="text-ui-body font-medium text-zinc-900 mb-3">
-          Performance by Platform
-        </div>{" "}
-        <div className="grid [grid-template-columns:repeat(auto-fill,_minmax(180px,_1fr))] gap-2.5">
-          {Object.entries(byPlatform).map(([platform, stats]) => (
-            <div
-              key={platform}
-              className="p-3.5 bg-zinc-50 rounded-md text-center border-hairline border-zinc-200"
-            >
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
-              </div>{" "}
-              <div className="flex gap-2 justify-center mt-2 text-ui-body">
-                {" "}
-                <span className="text-zinc-900">{stats.success} </span>{" "}
-                <span className={stats.failed > 0 ? "text-alert-fg" : "text-ink-secondary"}>
-                  {stats.failed} Failed
-                </span>{" "}
-                <span className="text-ink-secondary">
-                  {stats.skipped || 0} skipped
-                </span>{" "}
-                <span className="text-ink-secondary">
-                  {stats.total} total
-                </span>{" "}
-              </div>{" "}
-            </div>
-          ))}
-        </div>{" "}
-      </Card>
-      {/* Top posts — ranked by ingested engagement once the sync has data */}
-      <Card className="mb-4">
-        <div className="flex justify-between items-baseline mb-3">
-          <div className="text-ui-body font-medium text-zinc-900">
-            {summary.engagementRanked
-              ? "Top Posts by Engagement"
-              : "Recent Published Posts"}
-          </div>
-          <div className="text-ui-body text-ink-secondary">
-            {summary.engagementRanked
-              ? `${summary.engagementSyncedPosts} posts with engagement data`
-              : "No engagement data yet — enable SOCIAL_ENGAGEMENT_SYNC_ENABLED"}
-          </div>
-        </div>
-        {topPosts.length === 0 ? (
-          <div className="text-ui-body text-ink-secondary">
-            No published posts
-          </div>
-        ) : (
-          <div>
-            <Table layout="records" className="w-full border-collapse text-ui-body">
-              <THead>
-                <TR className="text-ink-secondary text-left">
-                  <TH className="px-2 py-1.5 font-medium">Post</TH>
-                  <TH className="px-2 py-1.5 font-medium">Published</TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">Likes</TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">
-                    Comments
-                  </TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">Shares</TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">Score</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {topPosts.map((p) => {
-                  const e = p.engagement;
-                  const num = (v) => (e ? v : "—");
-                  return (
-                    <TR key={p.id}>
-                      <TD data-label="Post" className="px-2 py-1.5 text-zinc-900 min-[1101px]:max-w-[360px] min-[1101px]:overflow-hidden min-[1101px]:text-ellipsis min-[1101px]:whitespace-nowrap">
-                        {p.title || "(untitled)"}
-                      </TD>
-                      <TD data-label="Published" className="px-2 py-1.5 text-ink-secondary whitespace-nowrap">
-                        {p.publishedAt ? formatETDate(p.publishedAt) : "—"}
-                      </TD>
-                      <TD nums data-label="Likes" className="px-2 py-1.5 text-right">
-                        {num(e?.likes)}
-                      </TD>
-                      <TD nums data-label="Comments" className="px-2 py-1.5 text-right">
-                        {num(e?.comments)}
-                      </TD>
-                      <TD nums data-label="Shares" className="px-2 py-1.5 text-right">
-                        {e && e.shares != null ? e.shares : "—"}
-                      </TD>
-                      <TD nums data-label="Score" className="px-2 py-1.5 text-right text-zinc-900 font-medium">
-                        {num(e?.score)}
-                      </TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </div>
-        )}
-      </Card>
-      {/* Weekly Trend */}
-      {weeklyTrend.length > 0 && (
-        <Card>
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 mb-3">
-            Weekly Posting Trend
-          </div>{" "}
-          {/* Up to 12 weekly buckets: each column keeps a floor width so the
-              12px MM-DD labels never collide, and the row scrolls sideways on
-              phones instead of widening the Analytics tab (Codex round 4). */}
-          <div className="overflow-x-auto">
-            <div className="flex items-end gap-1 h-[136px] pb-4 min-w-max">
-              {weeklyTrend.map((w, i) => {
-                const max = Math.max(...weeklyTrend.map((x) => x.total), 1);
-                const h = Math.max(4, (w.total / max) * 80);
-                return (
-                  <div
-                    key={i}
-                    className="flex-1 min-w-9 flex flex-col items-center gap-0.5"
-                  >
-                    {" "}
-                    <div className="text-ui-body text-ink-secondary u-nums">
-                      {w.total}
-                    </div>{" "}
-                    <div
-                      style={{
-                        height: h,
-                      }}
-                      className={cn(
-                        "w-full rounded-xs",
-                        w.published > 0 ? "bg-[var(--waves-ocean)]" : "bg-zinc-200",
-                      )}
-                    />{" "}
-                    <div className="text-ui-body text-ink-secondary -rotate-45 origin-center whitespace-nowrap">
-                      {w.week?.substring(5)}
-                    </div>{" "}
-                  </div>
-                );
-              })}
-            </div>{" "}
-          </div>
-        </Card>
-      )}
-      <YouTubeShortsCard />
-    </div>
   );
 }
 

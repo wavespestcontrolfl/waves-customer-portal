@@ -2,11 +2,11 @@
 // Virginia's admin surface for the business_credentials single source of truth.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Dialog, DialogBody,
+  ActionFeedback, Button, Checkbox, Dialog, DialogBody,
   DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea, UiSurface, useConfirmDialog,
 } from "../../components/ui";
 import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
-import { formatETDate, formatETDateOnly } from "../../lib/timezone";
+import { CredentialList, TYPE_LABELS, customersSeeIt } from "./compliance/CredentialList";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -25,12 +25,6 @@ async function adminFetch(path, options = {}) {
   return body;
 }
 
-const TYPE_LABELS = {
-  license: "License",
-  insurance: "Insurance",
-  certification: "Certification",
-  registration: "Registration",
-};
 const STATUS_LABELS = {
   active: "Active",
   expired: "Expired",
@@ -43,18 +37,6 @@ const EMPTY_FORM = {
   status: "active", jurisdictions: "", displayFormatShort: "", displayFormatLong: "",
   displayFormatLegal: "", isPublic: true, sortOrder: 100, notes: "",
 };
-
-// `days` is the server's count of Eastern calendar days to the expiry day. A credential is valid through that day (0).
-function ExpirationBadge({ days, status }) {
-  if (status === "expired") return <Badge tone="alert">Expired</Badge>;
-  if (status === "pending_renewal") return <Badge tone="warn">Pending renewal</Badge>;
-  if (status === "revoked") return <Badge tone="neutral">Revoked</Badge>;
-  if (days == null) return <Badge tone="neutral">No expiry date</Badge>;
-  if (days < 0) return <Badge tone="alert">Expired</Badge>;
-  if (days === 0) return <Badge tone="alert">Expires today</Badge>;
-  if (days <= 60) return <Badge tone="warn">{`Expires in ${days} ${days === 1 ? "day" : "days"}`}</Badge>;
-  return <Badge tone="strong">Active</Badge>;
-}
 
 // Reports and sites find a credential by its slug, so a new one is named after the credential and then never changes.
 const slugFromName = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
@@ -118,7 +100,7 @@ function CredentialForm({ initial, onSave, onCancel, saving, error }) {
     {error && <ActionFeedback error className="shrink-0 px-5 py-2">{error}</ActionFeedback>}
     <DialogFooter>
       <Button variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
-      <Button type="submit" loading={saving}>{initial ? "Save changes" : "Create credential"}</Button>
+      <Button type="submit" loading={saving}>{initial ? "Save" : "Create credential"}</Button>
     </DialogFooter>
   </form>;
 }
@@ -209,7 +191,7 @@ export default function CredentialsPage() {
 
   const onArchive = async (row) => {
     // A public, active credential is what customers are shown (the pest license prints on service reports).
-    const shown = row.isPublic && row.status === "active";
+    const shown = customersSeeIt(row);
     const ok = await confirm(
       `Archive "${row.displayName}"?${shown ? " It is public: customers will no longer see it." : ""} You can restore it later.`,
       { title: "Archive credential", confirmLabel: "Archive credential" },
@@ -219,39 +201,16 @@ export default function CredentialsPage() {
 
   const onRestore = (row) => runRowAction(row, () => adminFetch(`/admin/credentials/${row.id}/restore`, { method: "POST" }), "Restore failed");
 
-  const active = rows.filter((row) => !row.archivedAt);
-  const archived = rows.filter((row) => row.archivedAt);
-
   return <UiSurface density="comfortable" className="space-y-5">
     {/* The tab already says "Credentials". On a phone the button moves above the tabs, and this row goes with it. */}
     <div className="flex justify-end empty:hidden"><MobileCreateAction onClick={(event) => openForm(event)}>Add credential</MobileCreateAction></div>
     {error && <ActionFeedback error onRetry={load}>{`Couldn't load credentials: ${error}`}</ActionFeedback>}
     {actionError && !showForm && <ActionFeedback error>{actionError}</ActionFeedback>}
-    {loading ? <ActionFeedback className="min-h-20">Loading…</ActionFeedback> : <>
-      <div className="flex flex-col gap-3">
-        {/* A failed load is not an empty list: the "no credentials" card shows only after a load that worked. */}
-        {active.length === 0 ? !error && <Card><CardBody className="text-ui-body text-ink-secondary">No credentials yet</CardBody></Card> : active.map((row) => <Card key={row.id}><CardBody className="flex flex-wrap items-center gap-3">
-          <div className="min-w-0 flex-1 basis-64">
-            <div className="flex flex-wrap items-center gap-2"><span className="text-ui-body font-medium text-zinc-900">{row.displayName}</span><ExpirationBadge days={row.daysUntilExpiration} status={row.status} />{!row.isPublic && <Badge tone="neutral">Internal</Badge>}</div>
-            <div className="mt-1 break-words text-ui-caption text-ink-secondary u-nums">
-              {TYPE_LABELS[row.credentialType] || row.credentialType} · {row.credentialNumber}
-              {row.expirationDate ? ` · Expires ${formatETDateOnly(row.expirationDate)}` : ""}
-            </div>
-          </div>
-          <div className="grid w-full grid-cols-2 gap-2 md:flex md:w-auto"><Button onClick={(event) => openForm(event, row)}>Edit</Button><Button variant="ghost" disabled={busyId !== null} onClick={() => onArchive(row)}>Archive</Button></div>
-        </CardBody></Card>)}
-      </div>
-      {archived.length > 0 && <section className="space-y-3" aria-labelledby="archived-credentials-title">
-        <h3 id="archived-credentials-title" className="text-14 font-medium text-zinc-900">Archived</h3>
-        <div className="flex flex-col gap-3">{archived.map((row) => <Card key={row.id} className="bg-zinc-50"><CardBody className="flex flex-wrap items-center gap-3">
-          <div className="min-w-0 flex-1 basis-64">
-            <div className="text-ui-body text-zinc-900">{row.displayName}</div>
-            <div className="mt-1 break-words text-ui-caption text-ink-secondary u-nums">{row.credentialNumber} · archived {formatETDate(row.archivedAt)}</div>
-          </div>
-          <Button className="w-full md:w-auto" loading={busyId === row.id} disabled={busyId !== null} onClick={() => onRestore(row)}>Restore</Button>
-        </CardBody></Card>)}</div>
-      </section>}
-    </>}
+    {/* A reload after a save keeps the list, its search and the open row on screen. */}
+    {loading && !rows.length && <ActionFeedback className="min-h-20">Loading…</ActionFeedback>}
+    {/* A failed load is not an empty list: "No credentials yet" shows only after a load that worked. */}
+    {!loading && !error && !rows.length && <p className="m-0 text-ui-body text-ink-secondary">No credentials yet</p>}
+    {rows.length > 0 && <CredentialList rows={rows} busyId={busyId} actions={{ onEdit: openForm, onArchive, onRestore }} />}
 
     <Dialog open={showForm} onClose={closeForm} size="lg">
       <DialogHeader><DialogTitle>{editing ? "Edit credential" : "Add credential"}</DialogTitle></DialogHeader>

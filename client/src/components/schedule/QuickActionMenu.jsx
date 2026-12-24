@@ -5,6 +5,7 @@ import { CalendarDays, ClipboardList, Link2, MessageSquare, Navigation, Phone, U
 import { Button, UiSurface } from '../ui';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import useSwipeDownToClose from '../../hooks/useSwipeDownToClose';
 import { callViaBridge } from '../admin/CallBridgeLink';
 import { customerMessageHref, stopPhone } from './customerMessageHref';
 import LinkCode from '../admin/LinkCode';
@@ -72,7 +73,7 @@ function QuickLinksGroup({ service, office, href, settled, onQuickLink, linkPend
         <SheetBody>
           <Button variant="ghost" className="mb-4" onClick={texting ? () => setTexting(false) : closeCode}>Back</Button>
           {code && texting && <ReviewTextCompose visitId={service.id} onShowCode={() => setTexting(false)} onDone={closeCode} />}
-          {code && !texting && <LinkCode name={codeTitle(code)} getUrl={() => visitLinkForCode(service, code.key)} />}
+          {code && !texting && <LinkCode name={codeTitle(code)} getUrl={() => visitLinkForCode(service, code.key)} branded={code.key === REVIEW_REQUEST} />}
           {code?.key === REVIEW_REQUEST && !texting && canTextReview && (
             <Button variant="primary" className="mt-4 w-full" onClick={() => setTexting(true)}>Text the link</Button>
           )}
@@ -133,11 +134,13 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
 // The phone stop menu is open while service is set. A technician's
 // day actions carry no technician list, so the page offers them no reassignment.
 // Review email, reassignment and en route each require a separate choice. The page closes the menu after a link is made.
+// Pulling the menu down closes it; the bar is also the way out for a tap, a keyboard or a screen reader.
 export default function QuickActionMenu({ service, office, dayActions, onMessage, onQuickLink, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
   const openedAt = useRef(0);
   const pressStartedAt = useRef(0);
   const dialogRef = useModalFocus(Boolean(service), onClose);
   useLockBodyScroll(Boolean(service));
+  useSwipeDownToClose(dialogRef, Boolean(service), onClose);
   useEffect(() => {
     openedAt.current = Date.now();
     pressStartedAt.current = 0;
@@ -181,11 +184,13 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
         role="dialog"
         aria-modal="true"
         aria-label={name ? `Actions for ${name}` : 'Stop actions'}
-        className="admin-shell-v2 fixed bottom-0 inset-x-0 mx-auto w-full max-w-xl max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[14px] bg-[var(--surface-page)] text-[color:var(--text-primary)] px-4 pt-3 space-y-3 z-[9999] [overflow-wrap:anywhere]"
+        className="admin-shell-v2 fixed bottom-0 inset-x-0 mx-auto w-full max-w-xl max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[14px] bg-[var(--surface-page)] text-[color:var(--text-primary)] px-4 space-y-3 z-[9999] transition-transform duration-150 motion-reduce:transition-none [overflow-wrap:anywhere]"
         style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
       >
         <header>
-          <div aria-hidden="true" className="mx-auto mb-3 w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+          <button type="button" aria-label="Close" className="mx-auto flex h-11 w-24 items-center justify-center rounded-[10px] border-0 bg-transparent u-focus-ring" onClick={onClose}>
+            <span aria-hidden="true" className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+          </button>
           <div className="text-18 font-semibold">{name || 'Appointment'}</div>
           {subtitle && <div className="mt-1 text-14 text-ink-secondary">{subtitle}</div>}
         </header>
@@ -225,14 +230,11 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
             <CalendarDays {...iconProps} /> Reschedule
           </Button>
         )}
-        <div className="flex gap-2">
-          {canCancelVisit && (
-            <Button variant="ghost" className="flex-auto" onClick={rowAction(() => onCancel(service))}>
-              <XCircle {...iconProps} /> Cancel appointment
-            </Button>
-          )}
-          <Button variant="ghost" className="flex-auto" onClick={onClose}>Close</Button>
-        </div>
+        {canCancelVisit && (
+          <Button variant="ghost" className="w-full" onClick={rowAction(() => onCancel(service))}>
+            <XCircle {...iconProps} /> Cancel appointment
+          </Button>
+        )}
       </UiSurface>
     </div>,
     document.body,

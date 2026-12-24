@@ -1,0 +1,10 @@
+{
+  "serviceKeys": [
+    "rodent_trapping",
+    "rodent_trapping_followup",
+    "rodent_trap_check_additional",
+    "trap_only_retainer_monthly",
+    "trap_only_retainer_standard",
+    "trap_only_retainer_plus"
+  ]
+}

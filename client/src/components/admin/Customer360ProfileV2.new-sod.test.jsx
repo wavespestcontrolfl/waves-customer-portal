@@ -109,7 +109,7 @@ async function openEditor() {
   render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
   await screen.findAllByText('Avery Customer');
   fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-  await screen.findByText('Access & Preferences');
+  await screen.findByText('Access');
   fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
   await screen.findByText('New sod');
 }
@@ -515,7 +515,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-    await screen.findByText('Access & Preferences');
+    await screen.findByText('Access');
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/new-sod'))).toBe(false);
     expect(screen.queryByText('New sod')).not.toBeInTheDocument();
     expect(screen.queryByText('Sod Laid On')).not.toBeInTheDocument();

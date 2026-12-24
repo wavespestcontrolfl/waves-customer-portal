@@ -109,7 +109,7 @@ const KNOWN_PAGE_KEYS = new Set([
   'ppc', 'price-change', 'price-match', 'pricing', 'pricing-logic',
   'pricing-reality-check', 'projects', 'rate-review', 'recruiting', 'referrals', 'revenue', 'reviews',
   'schedule', 'seo', 'service-library', 'settings', 'social-media', 'tax',
-  'timetracking', 'today', 'tool-health', 'turf-height', 'walkup-estimate',
+  'timetracking', 'today', 'tool-health', 'truck', 'turf-height', 'walkup-estimate',
   // Multi-line <Route\n path="…"> tags the old single-line scan skipped;
   // both are real admin pages that beacon (nesting-aware scan, PR #5573).
   'kb', 'lawn-protocol',

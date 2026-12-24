@@ -15,7 +15,7 @@ function revealAction(event) {
 // so short labels (Map, Call) do not render narrower than long ones.
 function sharedWidth(shown) {
   const longest = Math.max(0, ...shown.filter((a) => !a.quiet && typeof a.label === "string").map((a) => a.label.length));
-  return { minWidth: `max(120px, calc(${longest * 0.85}ch + 32px))` };
+  return { minWidth: `max(88px, calc(${longest * 0.85}ch + 32px))` };
 }
 
 export default function ActionSlider({ label, actions, className }) {

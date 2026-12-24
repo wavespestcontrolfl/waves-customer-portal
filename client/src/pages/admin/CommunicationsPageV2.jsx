@@ -98,11 +98,6 @@ import {
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
 import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "../../components/admin/PartnerHeadsUpBar";
-const LINK_SHEET_GROUP_CAPTIONS = {
-  partners: "Local pros you refer out — inserts name, phone, and optional link",
-  howto: HOW_TO_CAPTION,
-  website: "Every wavespestcontrol.com page, synced nightly from the sitemap",
-};
 import "./staffInbox.css";
 import React, {
   Suspense,
@@ -115,14 +110,13 @@ import React, {
 import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES } from "../../lib/composerLinks";
+import AnalyzePhotosAction from "../../components/admin/AnalyzePhotos";
+import { QuickLinksButton, RewriteButton } from "../../components/admin/TextBoxButtons";
+import { CUSTOMER_COMPOSER_LINKS, LINK_SHEET_GROUP_CAPTIONS, describeCustomerLink, quickLinkRows } from "../../lib/customerComposerLinks";
+import { appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines } from "../../lib/composerLinks";
 import {
   Bot,
-  Loader2,
-  Link2,
   MessageSquare,
-  ScanSearch,
-  Sparkles,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import OwnLineMissedCalls from "./OwnLineMissedCalls";
@@ -134,13 +128,13 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import SmsTemplatesScreen from "./SmsTemplatesScreen";
 import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
+import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 
 // Secondary channel tabs and the Customer 360 sheet stay out of the initial
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
 const EmailPage = lazyPanel(() => import("./EmailPage"));
-const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
@@ -154,8 +148,7 @@ const Customer360ProfileV2 = lazyPanel(
   () => import("../../components/admin/Customer360ProfileV2"),
   { dialog: "Customer profile" },
 );
-import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
-import { PRICE_LINK_KEYS, customerLinkForCode } from "../../lib/quickLinkCodes";
+import { customerLinkForCode } from "../../lib/quickLinkCodes";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { messagesHash, templateNavigation } from "./messageTemplateViews";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
@@ -164,12 +157,6 @@ import {
   Button,
   buttonStyles,
   Card,
-  Checkbox,
-  Dialog,
-  DialogHeader,
-  DialogTitle,
-  DialogBody,
-  DialogFooter,
   Field,
   Input,
   Textarea,
@@ -178,22 +165,19 @@ import {
   cn,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
+import { usesOfficeMessages } from "../../hooks/useStaffRole";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
-import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, MessageTechnicianButton, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
+import SmsDictationAssist, { MESSAGE_BOX_MAX_HEIGHT, SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
-import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import { EXPIRED_PHOTO_TEXT, TextPhotoTray, hasExpiredPhoto, photoBytes, photosToSend, useTextPhotos } from "../../components/admin/TextPhotos";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
 import { OfficeLikeButton, SmsLikeBadges } from "../../components/admin/SmsLikeControls";
 import { smsLikeThread } from "../../lib/smsLikes";
 import { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
-import {
-  MMS_TOTAL_BUDGET_BYTES,
-  fitImagesToBudget,
-  formatBytes,
-} from "../../utils/imageCompression";
+import { formatBytes } from "../../utils/imageCompression";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -398,7 +382,7 @@ function EmergencyTabPanel() {
   );
 }
 
-const SIMPLE_TABS = { queue: WorkQueue, owed: OwedTabV2, emergency: EmergencyTabPanel };
+const SIMPLE_TABS = { portal: PortalInboxTabV2, owed: OwedTabV2, emergency: EmergencyTabPanel };
 
 function ConversationReadError({ error }) {
   if (!error) return null;
@@ -414,27 +398,26 @@ function useVisitedTabs(initialTab, activeTab) {
 }
 
 // One call log serves Calls and Voicemail (owner 2026-12-21), so the list loads and auto-processes once.
-function CallsPanelMount({ isAdmin, visitedTabs, activeTab, mobileActionTarget, onVoicemailChange }) {
+function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTarget, onView }) {
   const view = ["calls", "voicemail"].includes(activeTab) ? activeTab : null;
-  if (!isAdmin || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
+  if (!open || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
   return (
     <div hidden={!view}>
-      <CallLogTabV2 active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onVoicemailChange={onVoicemailChange} />
+      <CallLogTabV2 technician={!isAdmin} active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onView={onView} />
     </div>
   );
 }
-// One row of direct tabs: where people write to us, then the work lists, then the setup parts.
-// Triage is reached by link only (owner 2026-12-01). A tab with a `summary` shows its count in the label.
+// One row of direct tabs: the work everyone has, then the admin's email and setup parts.
+// Triage is reached by link only (owner 2026-12-01).
 const TABS = [
-  { key: "sms", label: "SMS" },
+  { key: "sms", label: "Texts" },
   { key: "calls", label: "Calls" },
-  // Open voicemails callers left (owner 2026-12-21): the count drops as each is marked done.
-  { key: "voicemail", label: "Voicemail", summary: "/admin/voicemail/summary", countField: "count" },
-  { key: "email", label: "Email" },
+  // A filter inside Calls (owner 2026-12-22); links to it still open it.
+  { key: "voicemail", label: "Voicemail", hiddenFromNav: true, within: "calls" },
   // What customers asked for inside the customer portal and nobody answered.
-  { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
-  { key: "queue", label: "Queue" },
+  { key: "portal", label: "Portal", hiddenFromNav: true },
   { key: "owed", label: "Promises" },
+  { key: "email", label: "Email" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
   { key: "templates", label: "Templates" },
   { key: "email_templates", label: "Emails", hiddenFromNav: true },
@@ -444,16 +427,25 @@ const TABS = [
   { key: "emergency", label: "Emergency", hiddenFromNav: true },
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
-// Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too.
-const TECH_TABS = ["sms", "emergency", "owed"].map((key) => TABS.find((tab) => tab.key === key));
-const INBOX_TABS = TABS.filter((tab) => tab.summary);
+// Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too. A technician whose
+// Can use office messages switch is on (owner 2026-12-22) also gets calls, voicemail and the Portal tab.
+const NAV_KEYS = Object.fromEntries(TABS.map(({ key, within = key }) => [key, within])); // the tab lit in the row
+const tabsNamed = (keys) => TABS.filter((tab) => keys.includes(tab.key));
+const TECH_TABS = tabsNamed(["sms", "emergency", "owed"]);
+const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["sms", "calls", "voicemail", "portal", "owed", "emergency"]);
+const isOwnRouteTechnician = (user) => user.role === "technician" && !usesOfficeMessages(user);
+function tabsFor(user) {
+  if (user?.role === "admin") return TABS;
+  return usesOfficeMessages(user) ? OFFICE_MESSAGES_TECH_TABS : TECH_TABS;
+}
 
+// Messages opens on Texts. What is waiting rings the admin bell (owner 2026-12-23).
 function parseCommunicationsHashTab(hashValue, tabs) {
   const raw = String(hashValue || "").replace(/^#/, "");
   if (!raw) return "sms";
   const nextTab = new URLSearchParams(raw).get("tab");
   if (!nextTab) return null;
-  return tabs.some((item) => item.key === nextTab) ? nextTab : "sms";
+  return tabs.some((item) => item.key === nextTab) ? nextTab : "sms"; // saved links to the old Queue and Needs you land here too
 }
 const SMS_LOG_PAGE_SIZE = 500;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -629,7 +621,7 @@ function TypeBadgeV2({ type }) {
 }
 
 // The newest inbound row of a thread, as the reply context a thread-level
-// "Text back" carries.
+// "Text" carries.
 function latestInboundContext(messages) {
   const list = Array.isArray(messages) ? messages : [];
   const unansweredReply = unansweredSmsReply(messages);
@@ -648,7 +640,7 @@ function latestInboundContext(messages) {
 }
 
 function SmsLogItemV2({ msg: m, onReply }) {
-  // "Call back" rides the owner-only call bridge: a technician gets no button.
+  // "Call" rides the call bridge: a technician without office messages gets no button.
   const canCall = useCanAccessCalls();
   const [expanded, setExpanded] = useState(false);
   const [copyLabel, setCopyLabel] = useState("Copy");
@@ -720,7 +712,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 callViaBridge(contactPhone, contactLabel, ourNumber, m.linkedCustomerId || m.customerId);
               }}
             >
-              Call back
+              Call
             </Button>
           )}
           {contactPhone && (
@@ -732,7 +724,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType, createdAt: m.createdAt || null });
               }}
             >
-              Text back
+              Text
             </Button>
           )}
           <Button
@@ -804,7 +796,9 @@ function mergeThreadIdentity(thread, m) {
     thread.customerName = m.customerName;
   }
 }
-const profileCustomerIdOf = (t) => t.profileCustomerId || t.linkedCustomerId || t.customerId || t.householdContact?.customerId || null;
+const profileCustomerIdOf = (t) => (t.messages?.some((m) => m.profileClosed) ? null : anyCustomerIdOf(t));
+// A customer's thread is never offered as spam, whether or not this login opens their profile.
+const anyCustomerIdOf = (t) => t.profileCustomerId || t.linkedCustomerId || t.customerId || t.householdContact?.customerId || null;
 function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadData, searchRef) {
   if (Array.isArray(refreshedMessages) && refreshedMessages.length) {
     setMessages((prev) => mergeSmsMessages(prev, refreshedMessages, { reconcileHousehold: true }));
@@ -1011,7 +1005,7 @@ function SpamTagButton({ thread, contactPhone, canNotSpam, canMarkSpam, onMarkSp
           title="Tag this number as spam: its texts stay here, marked read, with no alerts"
           onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
         >
-          Mark spam
+          Spam
         </Button>
       ) : null}
     </>
@@ -1022,14 +1016,14 @@ function ConversationViewV2({
   thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts, active,
   onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
-  // "Call back" rides the owner-only call bridge: a technician gets no button.
+  // "Call" rides the call bridge: a technician without office messages gets no button.
   const canCall = useCanAccessCalls();
   const contactPhone = thread.contactPhone;
   const contactName = thread.customerName || contactPhone;
   const profileCustomerId = profileCustomerIdOf(thread);
   const canOpenProfile = !!(thread.customerName && profileCustomerId);
   const hasInbound = Array.isArray(thread.messages) && thread.messages.some((m) => m.direction === "inbound");
-  const canMarkSpam = !profileCustomerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
+  const canMarkSpam = !anyCustomerIdOf(thread) && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
   const { spamTagged, canNotSpam, callViaBridge, callDialog } = useConversationActions(thread, canCall, onNotSpam);
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
@@ -1067,7 +1061,7 @@ function ConversationViewV2({
               className="flex-1 md:flex-none"
               onClick={() => callViaBridge(contactPhone, contactName, thread.ourNumber, thread.linkedCustomerId || thread.customerId)}
             >
-              Call back
+              Call
             </Button>
           )}{" "}
           <Button
@@ -1078,7 +1072,7 @@ function ConversationViewV2({
               onReply(contactPhone, thread.ourNumber, thread.customerId, latestInboundContext(thread.messages))
             }
           >
-            Text back
+            Text
           </Button>{" "}
         </div>{" "}
         {shortcuts}
@@ -1176,328 +1170,11 @@ function ConversationViewV2({
 
 // ── SMS tab ───────────────────────────────────────────────────
 
-// Personalized compose prefill for the link-insert buttons. Only used when
-// the composer is EMPTY — an operator-typed draft gets the bare server
-// clause appended instead, so the greeting never lands mid-message. Returns
-// null when there is no first name to greet with (fall back to the clause).
-// The TEMPLATE copy stays plain ASCII on purpose — an em dash or curly
-// quote silently flips the SMS to UCS-2 and cuts each segment from 160 to
-// 70 chars. Dynamic values (name, service type) pass through untouched: a
-// customer named José still gets greeted correctly, and the operator sees
-// the resulting body (and char count) before sending.
-// Say "Waves" once (owner ruling 2026-09-28). These bodies send as custom
-// copy, so the server's template brand dedupe never sees them: a service
-// name that itself starts with "Waves " (the catalog's "Waves Assessment")
-// drops the prefix, and a clause that already names Waves skips the
-// "it's Waves." intro (buildCustomerLinkPrefill, lib/composerLinks.js).
-function withoutBrandPrefix(value) {
-  return String(value || "").replace(/^Waves\s+/, "");
-}
-
-export function buildReschedulePrefill({ firstName, day, serviceType, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  const service = withoutBrandPrefix(serviceType);
-  return `Hi ${first}, it's Waves. Reschedule your ${day}${
-    service ? ` ${service}` : ""
-  } visit here: ${url}`;
-}
-
-export function buildReservicePrefill({ firstName, laneLabel, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  const lane = withoutBrandPrefix(laneLabel);
-  return `Hi ${first}, it's Waves. Book your free${
-    lane ? ` ${lane}` : ""
-  } re-service here: ${url}`;
-}
-
-// Moving link text (owner 2026-11-02): fixed words, no price.
-export function buildMovingPrefill({ firstName, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  return `Hi ${first}, it's Waves. Moving? Tell us your new address and move dates here: ${url}`;
-}
-
-// The Quick Links sheet's "For this customer" rows. reschedule/reservice
-// keep their dedicated endpoints; the other minted kinds go through
-// POST /admin/communications/customer-link. portal_login is the one static
-// row in the group — same link for everyone, scheme-less per the SMS
-// link policy for portal hosts. Keywords feed the sheet's search.
-export const CUSTOMER_COMPOSER_LINKS = [
-  { key: "reschedule", name: "Reschedule link", keywords: "appointment move change visit time", dynamic: true },
-  { key: "reservice", name: "Re-service link", keywords: "free callback between visit retreat", dynamic: true },
-  { key: "moving", name: "Moving link", keywords: "moving move relocating new address new home moved", dynamic: true },
-  // Review requests send by SMS only (owner ruling 2026-12-21): 1-tap inserts the personal link.
-  { key: "review_request", name: "Review request", keywords: "rate rating feedback stars ask google", dynamic: true },
-  { key: "pay_balance", name: "Pay balance link", keywords: "pay payment invoice bill billing owe money", dynamic: true },
-  { key: "estimate", name: "Latest estimate link", keywords: "estimate proposal open pending price quote", dynamic: true },
-  { key: "referral", name: "Referral link", keywords: "refer friend neighbor share reward", dynamic: true },
-  { key: "consultation", name: "Free consultation", description: "Pick a time page for this lead. 14-day link.", keywords: "consultation inspection lead book adam free visit assessment", dynamic: true },
-  { key: "autopay_setup", name: "Auto Pay setup link", keywords: "autopay auto pay card on file save payment method bank ach enroll secure", dynamic: true },
-  { key: "appointment", name: "Appointment page link", keywords: "appointment visit details confirm calendar upcoming next", dynamic: true },
-  { key: "card_request", name: "Card request link", keywords: "card request secure appointment hold card on file first visit", dynamic: true },
-  { key: "prep_guide", name: "Upcoming visit prep link", category: "guides", description: "Insert the prep link for this customer's upcoming visit", keywords: "prep prepare checklist flea bed bug cockroach roach treatment", dynamic: true },
-  { key: "service_report", name: "Latest service report link", keywords: "report service report visit summary last recap", dynamic: true },
-  { key: "contract", name: "Contract signing link", keywords: "contract sign signature agreement document esign", dynamic: true },
-  { key: "statement", name: "Statement pay link", keywords: "statement payer bill-to property manager builder net30 pay", dynamic: true },
-  { key: "receipt", name: "Latest receipt link", keywords: "receipt paid payment record proof bookkeeping refund", dynamic: true },
-  { key: "project_report", name: "Project report link", keywords: "project report wdo termite inspection specialty findings pdf", dynamic: true },
-  ...STATIC_COMPOSER_LINKS,
-].map((l) => ({ category: "customer", ...l }));
-
-// The customer rows this login can use now. The office needs a recipient; a technician needs a customer record (the
-// server makes a link only for a customer on their own route), never gets a page that shows prices, and has only the
-// codes until texting is switched on for technicians.
-export function customerLinkRows({ isAdmin, recipient, customerId, techTexts, receiptLinks, consultationLinks }) {
-  const canMake = isAdmin ? Boolean(recipient) : Boolean(recipient && customerId);
-  const hidden = { receipt: !receiptLinks, consultation: !consultationLinks };
-  return CUSTOMER_COMPOSER_LINKS.filter((l) => !l.dynamic || (canMake && !hidden[l.key] && (isAdmin || !PRICE_LINK_KEYS.includes(l.key))))
-    .map((l) => (l.dynamic ? { ...l, noCode: PRICE_LINK_KEYS.includes(l.key), codeOnly: !isAdmin && !techTexts } : l));
-}
-
-
-const ANALYZE_PHOTOS_MAX = 5;
-// Mirrors MESSAGE_PHOTO_ALLOWED_MIME in server/services/photo-assessment-create.js
-// — only these get resized+analyzed server-side; a non-image MMS (video,
-// audio, vcard) must never appear in the picker or count toward "has photos".
-const ANALYZE_PHOTOS_ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-
-// Pure: flat, newest-first list of every inbound photo in `messages`,
-// filtered to `allowedMime` — one entry per media item, not per message,
-// since one MMS can carry several photos. Module-level (not a SmsTab
-// closure) so it is unit-testable on its own and SmsTab's own body gains
-// only the one useMemo call site below, not this function's branching.
-// Shared by the general inbox (activeThread.messages) and the Customer
-// 360-embedded composer (customerMessages) — see AnalyzePhotosAction below.
-export function collectAnalyzablePhotos(messages, allowedMime) {
-  if (!Array.isArray(messages)) return [];
-  const items = [];
-  for (const m of messages) {
-    if (m.direction !== "inbound" || !Array.isArray(m.media)) continue;
-    for (const media of m.media) {
-      if (!media?.url || !media?.key) continue;
-      const mime = String(media.contentType || media.mimeType || "").toLowerCase();
-      if (!allowedMime.has(mime)) continue;
-      items.push({ messageId: m.id, key: media.key, url: media.url, createdAt: m.createdAt, customerId: m.customerId || null });
-    }
-  }
-  items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  return items;
-}
-
-// "Analyze photos" — pulls inbound MMS photos from the open thread straight
-// into the photo-assessment pipeline (POST /admin/photo-assessments/:type
-// with message_photos, same server-side analysis lawn/pest funnel rows use).
-// `photos` is a flat, newest-first list of { messageId, key, url, customerId }
-// built from the active thread's inbound messages — one entry per media
-// item, not per message, since one MMS can carry several photos.
-// `fixedCustomerId`/`fixedCustomerName` are set ONLY for the Customer 360-
-// embedded composer, where the customer is the mount's own prop, not a
-// thread-derived guess — see the general-inbox note on AnalyzePhotosAction.
-function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCustomerName, onCreated, layer }) {
-  const [type, setType] = useState("lawn");
-  // Selections are keyed by the photo's own S3 key (globally unique), NOT
-  // array index — the inbox polls every ~30s and can replace `photos` with a
-  // new array (a fresh inbound MMS shifts everything newest-first) while
-  // this dialog sits open. Index-based selection would then silently submit
-  // whatever photo happened to land on the same position instead of what the
-  // operator actually checked.
-  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!open) return;
-    setType("lawn");
-    // Most recent photo (index 0 — the list is already newest-first) starts checked.
-    setSelectedKeys(new Set(photos.length ? [photos[0].key] : []));
-    setNote("");
-    setError("");
-    setBusy(false);
-    // Only reset when the dialog opens — re-running on every `photos`
-    // recompute would clobber the operator's picks mid-edit. `photos` is
-    // deliberately left out of the deps for that reason.
-  }, [open]);
-
-  const toggle = (key) => {
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else if (next.size < ANALYZE_PHOTOS_MAX) {
-        next.add(key);
-      }
-      return next;
-    });
-  };
-
-  const submit = async () => {
-    if (busy) return;
-    const selected = photos.filter((p) => selectedKeys.has(p.key));
-    if (!selected.length) {
-      setError("Select at least one photo.");
-      return;
-    }
-    // General inbox: thread membership is keyed by phone, and a shared or
-    // reassigned number can hold messages from more than one customer — the
-    // open thread's own customerId is not trustworthy enough to attribute a
-    // submission. Derive it from the SELECTED photos' own messages instead,
-    // and refuse to guess when they disagree. Mirrors the server's
-    // resolveMessagePhotos: null (an unlinked message) is a DISTINCT
-    // ownership state, not "no opinion" — filtering it out first would let
-    // a customer-linked photo mixed with an unlinked one silently pass as
-    // "one distinct customer". The Customer 360-embedded composer is
-    // exempt: fixedCustomerId there is the mount's own prop, not a thread
-    // guess.
-    if (!fixedCustomerId) {
-      const distinctCustomerIds = new Set(selected.map((p) => p.customerId || null));
-      if (distinctCustomerIds.size > 1) {
-        setError("Selected photos belong to different customers — pick photos from one customer.");
-        return;
-      }
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const data = await adminFetch(`/admin/photo-assessments/${type}`, {
-        method: "POST",
-        body: JSON.stringify({
-          message_photos: selected.map((p) => ({ message_id: p.messageId, key: p.key })),
-          // Only the Customer 360-embedded mode passes customer_id — general
-          // inbox submissions let the server default it from the selected
-          // messages' own conversation (same "first rung wins" rule the
-          // admin-created path already uses), never a thread-level guess.
-          customer_id: fixedCustomerId || undefined,
-          note: note.trim() || undefined,
-        }),
-      });
-      onClose();
-      onCreated(type, data.id);
-    } catch (err) {
-      setError(err.message);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} aria-label="Analyze photos from this thread" layer={layer}>
-      <DialogHeader>
-        <DialogTitle>Analyze photos from this thread</DialogTitle>
-      </DialogHeader>
-      <DialogBody className="space-y-3">
-        <div>
-          <label className="block text-14 text-zinc-500 mb-1">Type</label>
-          <Select value={type} onChange={(e) => setType(e.target.value)} disabled={busy}>
-            <option value="lawn">Lawn assessment</option>
-            <option value="pest">Pest identification</option>
-            <option value="tree_shrub">Tree &amp; shrub assessment</option>
-          </Select>
-        </div>
-        {fixedCustomerId ? (
-          <div>
-            <label className="block text-14 text-zinc-500 mb-1">Customer</label>
-            <div className="text-14 text-zinc-900">{fixedCustomerName || "Linked customer"}</div>
-          </div>
-        ) : null}
-        <div>
-          <label className="block text-14 text-zinc-500 mb-1">
-            Photos ({selectedKeys.size}/{ANALYZE_PHOTOS_MAX} selected)
-          </label>
-          {photos.length === 0 ? (
-            <div className="text-14 text-zinc-500">No inbound photos in this thread.</div>
-          ) : (
-            <div className="grid grid-cols-3 gap-2">
-              {photos.map((p) => {
-                const checked = selectedKeys.has(p.key);
-                const capped = !checked && selectedKeys.size >= ANALYZE_PHOTOS_MAX;
-                return (
-                  <label
-                    key={p.key}
-                    className={cn(
-                      "relative block rounded-sm border-hairline overflow-hidden cursor-pointer",
-                      checked ? "border-zinc-900" : "border-zinc-300",
-                      capped && "opacity-40 cursor-not-allowed",
-                    )}
-                    style={{ aspectRatio: "1 / 1" }}
-                  >
-                    <img
-                      src={p.url}
-                      alt="Inbound MMS attachment"
-                      className="absolute inset-0 w-full h-full object-cover"
-                    />
-                    <div className="absolute top-1 left-1">
-                      <Checkbox
-                        checked={checked}
-                        disabled={capped || busy}
-                        onChange={() => toggle(p.key)}
-                      />
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        <div>
-          <label className="block text-14 text-zinc-500 mb-1">Note (optional)</label>
-          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
-        </div>
-        {error ? <div className="text-14 text-alert-fg">{error}</div> : null}
-      </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button onClick={submit} disabled={busy || !selectedKeys.size}>{busy ? "Analyzing…" : "Run analysis"}</Button>
-      </DialogFooter>
-    </Dialog>
-  );
-}
-
-// Analyze photos — the toolbar affordance + its dialog, owned together so
-// SmsTab carries none of the feature's decisions: this component derives the
-// open thread's inbound MMS photos (general inbox → activeThread.messages;
-// Customer 360-embedded composer → customerMessages), renders nothing for a
-// technician (the endpoint is requireAdmin — a tech would get a 403) or a
-// photo-less thread, and otherwise renders the button and the (portaled)
-// dialog. Only the Customer 360 mount has a trustworthy fixed customer (its
-// own prop) — the general inbox's activeThread is keyed by phone, which a
-// shared/reassigned number can hold messages from more than one customer
-// under, so the dialog derives the customer per-selection there instead.
-// Customer 360's overlay is z-[1000] (CustomerOverlayPresentation), so the
-// dialog is raised to 1120 there, same as CancelPlanDialog and its siblings.
-function AnalyzePhotosAction({ active, isAdmin, activeThread, customerMessages, customer, onCreated }) {
-  const [open, setOpen] = useState(false);
-  const photos = useMemo(
-    () => collectAnalyzablePhotos(customer ? customerMessages : activeThread?.messages, ANALYZE_PHOTOS_ALLOWED_MIME),
-    [customer, customerMessages, activeThread],
-  );
-  if (!isAdmin || photos.length === 0) return null;
-  return (
-    <>
-      <Button
-        variant="primary"
-        onClick={() => setOpen(true)}
-        title="Run a lawn, pest, or tree & shrub assessment on photos from this thread"
-        aria-label="Analyze photos"
-        className="sms-writing-tool ui-icon-action"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-      >
-        <ScanSearch size={16} strokeWidth={2.2} aria-hidden />
-      </Button>
-      <AnalyzePhotosDialog
-        open={active && open}
-        onClose={() => setOpen(false)}
-        photos={photos}
-        fixedCustomerId={customer?.id || null}
-        fixedCustomerName={customer ? getCustomerOptionName(customer) : null}
-        layer={customer ? 1120 : undefined}
-        onCreated={onCreated}
-      />
-    </>
-  );
-}
+// What Analyze photos reads: the customer's own thread in Customer 360, whose overlay is z-[1000]
+// (CustomerOverlayPresentation), else the open thread.
+const photosToAnalyze = (customer, customerMessages, activeThread) => (customer
+  ? { messages: customerMessages, customer: { id: customer.id, name: getCustomerOptionName(customer) }, layer: 1120 }
+  : { messages: activeThread?.messages });
 
 // With a customer, render the same composer used by Messages, locked to that
 // profile. The caller keys it by customer id/phone to discard another person's
@@ -1536,7 +1213,7 @@ export function isStaffComposerActive(s) {
     s.selectedAgentDraft, s.agentDraft, s.agentDraftLoading, s.translationAssist,
     s.threadAssistDrafts?.length, s.recoveryWarning, s.sendResult, s.sending, s.uploading, s.compressing,
     s.rewritingSms, s.aiDrafting, s.hearing, s.insertingResched, s.insertingReservice, s.insertingMoving,
-    s.insertingCustomerLink, s.showLinkSheet, s.showAttachSheet, s.threadLock, s.replyContext, s.sendTiming
+    s.insertingCustomerLink, s.showLinkSheet, s.threadLock, s.replyContext, s.sendTiming
     && s.sendTiming !== "now", s.sendCustomAt, s.fromNumber?.trim(), s.selectedCustomerId,
     s.insertedResched, s.insertedReservice, s.insertedMoving, Object.keys(s.insertedCustomerLinks ||
     {}).length, hasComposerDeepLink(s.search), hasComposerDeepLink(typeof window !== "undefined" ?
@@ -1632,7 +1309,7 @@ function OpeningConversation({ thread, active, route, onBack }) {
   const inbound = thread.lastDirection === "inbound";
   return (
     <div className="space-y-3">
-      <Button variant="ghost" onClick={onBack}>Back to conversations</Button>
+      <Button variant="ghost" onClick={onBack}>Back</Button>
       <section aria-busy="true" aria-label="Conversation preview" className="admin-waves-panel p-4">
         <div className="flex items-center gap-3">
           <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-700">{getInitials(thread.name)}</span>
@@ -1687,8 +1364,7 @@ export function SmsTab({
   const routeNeedsResponse = new URLSearchParams(location.search).get("needsResponse") === "true";
   const staff = smsOutletContext?.user || {};
   const smsIsAdminRole = staff.role === "admin";
-  // Deferred sends are office-only: the server replays a queued text later with
-  // no re-check of the sender's route, so a technician login only sends now.
+  // A queued text is sent later with no re-check of the sender's route, so a technician login only sends now.
   const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
   const navigate = useNavigate();
   const [inboxRows, setMessages] = useState([]);
@@ -1711,7 +1387,7 @@ export function SmsTab({
   const [toResults, setToResults] = useState([]);
   const previousSenderRef = useRef(null);
   const automaticCustomerSenderRef = useRef(null);
-  // The inbox row a "Text back" answers — sent as replyToMessageId so the
+  // The inbox row a "Text" answers — sent as replyToMessageId so the
   // server routes a recruiting reply onto the recruiting rail (Codex r25 P1).
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
@@ -1782,16 +1458,13 @@ export function SmsTab({
   const threadMessages = customer ? customerMessages : messages;
   const threadVersion = `${threadMessages.length}:${threadMessages[0]?.id || ""}:${threadMessages[threadMessages.length - 1]?.id || ""}`;
   // MMS attachments: [{ url, key, fileName, size, mimeType, previewUrl }, ...]
-  const [uploading, setUploading] = useState(false);
-  // Purely a label distinction — `uploading` gates the controls for the whole
-  // compress-then-upload span. Downscaling several phone photos takes a beat,
-  // and "Uploading…" while the network is still idle reads as a stall.
-  const [compressing, setCompressing] = useState(false);
+  const { uploading, compressing, addPhotos, removePhoto } = useTextPhotos({ attachments, setAttachments, report: setSendResult });
   // Delayed send: 'now' | 'tomorrow_8' | 'custom'. Mirrors invoice builder pattern.
   // Scheduled rows land in sms_log with status='scheduled' and are picked up by
   // the /5min cron in server/services/scheduler.js.
   const smsComposerRef = useRef(null);
-  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled: sending });
+  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody });
+  useAutoGrowTextarea(smsComposerRef, msgBody, MESSAGE_BOX_MAX_HEIGHT);
   const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } = smsDict.dictation;
   // The mic is open, opening or its clip is being transcribed: words are on the way, so Send waits.
   const hearing = smsDict.hearing;
@@ -1802,9 +1475,6 @@ export function SmsTab({
     if (listening) toggleDictation();
     else if (dictationStarting) cancelDictation();
   }, [active, listening, dictationStarting, toggleDictation, cancelDictation]);
-  const fileInputRef = useRef(null);
-  const cameraInputRef = useRef(null);
-  const [showAttachSheet, setShowAttachSheet] = useState(false);
   // Insert Link sheet — the searchable link library (customer links +
   // reviews + the whole website + app stores + socials).
   const [showLinkSheet, setShowLinkSheet] = useState(false);
@@ -2490,7 +2160,7 @@ export function SmsTab({
     }
   }, [fromNumber, loadedMessageDraft, toNumber]);
 
-  // Invalidate a stale "Text back" context the moment the compose target no
+  // Invalidate a stale "Text" context the moment the compose target no
   // longer matches the row it was minted for — an edited recipient number,
   // a different picked customer, or opening another thread. Without this a
   // recruiting inbox row's messageId could ride onto an unrelated send and
@@ -2577,7 +2247,7 @@ export function SmsTab({
       setSendResult({ ok: false, text: preSendBlock });
       return;
     }
-    // The inbox row this send answers — only when the retained "Text back"
+    // The inbox row this send answers — only when the retained "Text"
     // context still matches the live compose target (Codex #4623 P1); a
     // diverged recipient/customer sends `undefined`, never a stale id. The
     // same value rides BOTH the immediate and the scheduled send (r30 P1):
@@ -2669,13 +2339,8 @@ export function SmsTab({
       setSendResult({ ok: false, text: "Choose a sending number before sending this message." });
       return;
     }
-    // Upload keys contain their creation time; the attachment route signs URLs for 24 hours.
-    const expiredAttachment = attachments.some(({ key }) => {
-      const uploadedAt = /^sms-attachments\/(\d+)-/.exec(key || "")?.[1];
-      return uploadedAt && Number(uploadedAt) + 24 * 60 * 60 * 1000 <= Date.now();
-    });
-    if (expiredAttachment) {
-      setSendResult({ ok: false, text: "An attachment has expired. Remove it and attach it again before sending." });
+    if (hasExpiredPhoto(attachments)) {
+      setSendResult({ ok: false, text: EXPIRED_PHOTO_TEXT });
       return;
     }
     const linkedVisitIds = trackedVisitIdsInBody(msgBody, insertedResched, insertedCustomerLinks);
@@ -2757,10 +2422,7 @@ export function SmsTab({
               attachments.length > 0
                 ? attachments.map((a) => a.url)
                 : undefined,
-            mediaAttachments:
-              attachments.length > 0
-                ? attachments.map(({ previewUrl, ...a }) => a)
-                : undefined,
+            mediaAttachments: photosToSend(attachments),
             agentDecisionId: selectedAgentDraft?.decisionId || undefined,
             agentDraft: selectedAgentDraft?.decisionId ? selectedAgentDraft.suggestedMessage || undefined : undefined,
             // Use Reply on the translation card: the server re-checks the reply is still current
@@ -2827,92 +2489,6 @@ export function SmsTab({
     setSendResult({ ok: true, text: "Agent draft discarded." });
   };
 
-  // Upload one-or-more image files → S3 → mediaUrls. Called from the hidden
-  // <input type="file">triggered by the + button.
-  const uploadAttachments = async (fileList) => {
-    const files = Array.from(fileList || []);
-    if (files.length === 0) return;
-    const remaining = 10 - attachments.length;
-    if (remaining <= 0) {
-      setSendResult({ ok: false, text: "A text holds up to 10 photos. Remove one to add another." });
-      return;
-    }
-    setSendResult(null);
-    const queue = files.slice(0, remaining);
-    // Twilio rejects an MMS whose body + all media exceeds 5MB total, so the
-    // per-file 5MB cap isn't enough once several images are attached. Rather
-    // than refuse the batch, shrink it to fit: a batch that already fits
-    // uploads untouched, and one that doesn't sheds the least quality that
-    // gets it under budget. Compressing HERE — before the upload — means the
-    // multer per-file cap, the attachment token's bound size, and the
-    // send-time aggregate check all see the final bytes.
-    const existingBytes = attachments.reduce((s, a) => s + (a.size || 0), 0);
-    setUploading(true);
-    setCompressing(true);
-    try {
-      const fit = await fitImagesToBudget(queue, {
-        availableBytes: MMS_TOTAL_BUDGET_BYTES - existingBytes,
-      });
-      if (!fit.ok) {
-        // Report the whole tray, not just this selection, and name the target
-        // we actually enforce — a 4.7MB uncompressible file is over our 4.5MB
-        // safety budget while still under Twilio's 5MB ceiling.
-        setSendResult({
-          ok: false,
-          text: `Attachments would total ${
-            fit.bestBytesIsFloor ? "at least " : ""
-          }${formatBytes(
-            existingBytes + fit.bestBytes,
-          )} even after compression, over the ${formatBytes(
-            MMS_TOTAL_BUDGET_BYTES,
-          )} per-message budget. Remove an image and try again.`,
-        });
-        return;
-      }
-      setCompressing(false);
-      const fd = new FormData();
-      for (const f of fit.files) fd.append("attachments", f);
-      const token = localStorage.getItem("waves_admin_token");
-      const r = await fetch(`${API_BASE}/admin/communications/attach`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: fd,
-      });
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        throw new Error(err.error || `Upload failed (${r.status})`);
-      }
-      const d = await r.json();
-      const withPreview = d.attachments.map((a, idx) => ({
-        ...a,
-        previewUrl: URL.createObjectURL(fit.files[idx]),
-      }));
-      setAttachments((prev) => [...prev, ...withPreview]);
-      if (files.length > queue.length) {
-        setSendResult({ ok: false, text: `A text holds up to 10 photos. Not added: ${files.length - queue.length}.` });
-      }
-    } catch (e) {
-      setSendResult({ ok: false, text: `Upload failed: ${e.message}` });
-    } finally {
-      setCompressing(false);
-      setUploading(false);
-    }
-  };
-
-  // Photos are compressed before their upload starts, so no save is open yet,
-  // and the upload lands in the stored text draft even after a page move. Each
-  // upload holds an out-of-date tab's reload until it settles
-  // (lib/reloadHolds.js).
-  const handleUpload = (fileList) => holdReloadWhileSending("text-attachment", () => uploadAttachments(fileList));
-
-  const removeAttachment = (idx) => {
-    setAttachments((prev) => {
-      const next = [...prev];
-      const [removed] = next.splice(idx, 1);
-      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
-      return next;
-    });
-  };
 
   // Insert the recipient's self-serve reschedule link (their next upcoming
   // visit's tokened /reschedule page) into the message body. The server
@@ -2956,25 +2532,10 @@ export function SmsTab({
         }),
       });
       if (rescheduleContextChanged()) return;
-      const clause = (d.line || "").trim() || `Reschedule online: ${d.url}`;
-      // Noon anchor keeps the Y-M-D string on its own calendar day in every
-      // US zone (same idiom as the server's reschedule confirmation copy).
-      const day = new Date(
-        `${d.appointment.scheduledDate}T12:00:00`,
-      ).toLocaleDateString("en-US", {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-      });
       // Empty composer → prefill a full greeting message (recipient first
       // name + the visit the link points to); anything already typed keeps
       // the bare clause-append behavior.
-      const prefill = buildReschedulePrefill({
-        firstName: d.firstName,
-        day,
-        serviceType: d.appointment.serviceType,
-        url: d.url,
-      });
+      const { clause, prefill, note } = describeCustomerLink("reschedule", d);
       // Replace-don't-stack: every lookup mints a FRESH short code, and the
       // strip-on-recipient-change effect only knows the one tracked URL — a
       // second click stacking a second clause would leave the first link
@@ -3003,12 +2564,7 @@ export function SmsTab({
         // The visit the link points at: the send carries it so a street-level address hold blocks the text.
         visitId: d.appointment?.id || null,
       });
-      setSendResult({
-        ok: true,
-        text: `Reschedule link added — points to the ${day}${
-          d.appointment.serviceType ? ` ${d.appointment.serviceType}` : ""
-        } visit.`,
-      });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!rescheduleContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3087,20 +2643,9 @@ export function SmsTab({
         }),
       });
       if (reserviceContextChanged()) return;
-      const clause = (d.line || "").trim() || `Book your free re-service: ${d.url}`;
-      const laneLabel =
-        Array.isArray(d.lanes) && d.lanes.length
-          ? d.lanes
-              .map((l) => (l === "pest" ? "pest" : l === "lawn" ? "lawn" : l))
-              .join(" + ")
-          : null;
       // Empty composer → full greeting message; typed draft → clause append
       // (same contract as the reschedule insert).
-      const prefill = buildReservicePrefill({
-        firstName: d.firstName,
-        laneLabel,
-        url: d.url,
-      });
+      const { clause, prefill, note } = describeCustomerLink("reservice", d);
       // Replace-don't-stack, same as the reschedule insert: drop any line
       // carrying the previously tracked URL before appending the fresh one.
       const prevUrl = insertedReservice?.url || null;
@@ -3122,10 +2667,7 @@ export function SmsTab({
         recipientKey: requestRecipientKey,
         customerId: requestCustomerId,
       });
-      setSendResult({
-        ok: true,
-        text: `Re-service link added${laneLabel ? ` — covers the ${laneLabel} plan` : ""}.`,
-      });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!reserviceContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3205,8 +2747,7 @@ export function SmsTab({
       // A new text by phone has no selected customer: take the one the server
       // resolved (same as the other minted links).
       adoptResolvedOwner(d, requestCustomerId, requestRecipientKey);
-      const clause = `Moving? Tell us your new address and move dates here: ${d.url}`;
-      const prefill = buildMovingPrefill({ firstName: d.firstName, url: d.url });
+      const { clause, prefill, note } = describeCustomerLink("moving", d);
       const prevUrl = insertedMoving?.url || null;
       setMsgBody((b) => {
         const base = prevUrl
@@ -3226,7 +2767,7 @@ export function SmsTab({
         recipientKey: requestRecipientKey,
         customerId: d.customerId || requestCustomerId,
       });
-      setSendResult({ ok: true, text: "Moving link added." });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!movingContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3338,8 +2879,7 @@ export function SmsTab({
   // insertedCustomerLinks so an edit that makes bodyHasLink(url) false
   // doesn't lose the memory needed to find and replace it.
   const insertCustomerLinkLine = ({ kind, channel, d, requestRecipientKey, linkCustomerId }) => {
-    const clause = String(d.line || "").trim() || `${d.url}`;
-    const prefill = d.standalone ? clause : buildCustomerLinkPrefill({ firstName: d.firstName, clause });
+    const { clause, prefill, note } = describeCustomerLink(kind, d, channel);
     if (kind === "consultation") {
       const addition = prefill || clause;
       const remembered = consultationLineRef.current
@@ -3382,7 +2922,7 @@ export function SmsTab({
         immediateOnly: !!d.immediateOnly,
       },
     }));
-    setSendResult({ ok: true, text: (CUSTOMER_LINK_NOTES[kind] || (() => "Link added."))({ ...d, channel }) });
+    setSendResult({ ok: true, text: note });
   };
 
   const handleInsertCustomerLink = async (kind, channel = null, extra = null) => {
@@ -3503,16 +3043,9 @@ export function SmsTab({
     }
   }, [msgBody, toNumber, selectedCustomerId, sending]);
 
-  // The sheet's full list: the customer group first, then the rows that are the same for everyone.
   const insertSheetLinks = useMemo(
-    () => [
-      ...customerLinkRows({ isAdmin: smsIsAdminRole, recipient: toNumber.trim(), customerId: selectedCustomerId, techTexts: techLinkTextsEnabled,
-        receiptLinks: receiptLinksEnabled, consultationLinks: consultationLinksEnabled }),
-      ...referralPartners,
-      ...STATIC_BOOKING_LINKS,
-      ...HOW_TO_GUIDE_LINKS, ...labelLinks,
-      ...(libraryLinks || []),
-    ],
+    () => quickLinkRows({ isAdmin: smsIsAdminRole, recipient: toNumber.trim(), customerId: selectedCustomerId, library: {
+      links: libraryLinks, labels: labelLinks, referralPartners, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled } }),
     [libraryLinks, labelLinks, referralPartners, smsIsAdminRole, toNumber, selectedCustomerId, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled],
   );
 
@@ -3631,8 +3164,7 @@ export function SmsTab({
   const focusReplyPendingRef = useRef(hasFocusReplyQuery());
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
-    if (!active || customer || loading || (threadDeepLinkDone.current &&
-      (!location.state?.fromWorkQueue || location.key === threadDeepLinkDone.current))) return;
+    if (!active || customer || loading || threadDeepLinkDone.current) return;
     threadDeepLinkDone.current = location.key;
     const params = new URLSearchParams(window.location.search);
     const [threadCustomerId, messageSid] = [params.get("thread"), params.get("message")];
@@ -3665,7 +3197,7 @@ export function SmsTab({
           : loaded ? smsThreadKey(loaded.contactPhone) : smsMessageThreadKey(data.messages[0]));
       })
       .catch(() => { if (loaded && request === deepLinkRequestRef.current) setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone)); }); // the list is still there
-  }, [active, customer, loading, completeThreads, location.key, location.state]);
+  }, [active, customer, loading, completeThreads, location.key]);
   // Open the thread once it is among the loaded ones, and bring the message
   // the alert was about (?message=<sid>) into view and briefly mark it; with
   // no sid, or one not in the thread, the newest message.
@@ -3921,7 +3453,7 @@ export function SmsTab({
     loadedMessageDraft, selectedAgentDraft, agentDraft, agentDraftLoading, translationAssist,
     threadAssistDrafts: threadAssist.drafts, recoveryWarning, sendResult, sending, uploading, compressing,
     rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving,
-    insertingCustomerLink, showLinkSheet, showAttachSheet, threadLock, replyContext, sendTiming, sendCustomAt,
+    insertingCustomerLink, showLinkSheet, threadLock, replyContext, sendTiming, sendCustomAt,
     fromNumber, selectedCustomerId, insertedResched, insertedReservice, insertedMoving, insertedCustomerLinks,
     search: location.search,
   });
@@ -3954,8 +3486,8 @@ export function SmsTab({
   // An open chat comes first and its reply box sits under it, as in a messaging app.
   const chatOpen = !customer && smsView === "conversation" && !!activeThread;
   const listControls = (
-    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
-      refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError}
+      messageTechnician={<MessageTechnicianButton chat={staffChat} />} refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
       markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
       search={{ value: smsSearch, onChange: (e) => {
         smsSearchRef.current = e.target.value.trim();
@@ -3967,7 +3499,7 @@ export function SmsTab({
       {spamDialog}
       {!customer && (
         <>
-          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} />
+          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} beside={<MessageTechnicianButton chat={staffChat} phone />} />
           <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
         </>
       )}
@@ -3979,7 +3511,7 @@ export function SmsTab({
             olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
             highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
-            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={smsIsTechnicianRole}
+            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={isOwnRouteTechnician(staff)}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
             isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
           />{" "}
@@ -4149,7 +3681,7 @@ export function SmsTab({
                     setSelectedAgentDraft({ translationTrialId: translationAssist.trialId, suggestedMessage: translationAssist.replyTranslated });
                     // it is sent now or not at all (the server refuses to schedule it)
                     setSendTiming("now");
-                    // and it answers the customer's text, never a retained "Text back" target (a job applicant row on a shared phone)
+                    // and it answers the customer's text, never a retained "Text" target (a job applicant row on a shared phone)
                     setReplyContext(null);
                   }}
                 >
@@ -4270,201 +3802,57 @@ export function SmsTab({
             hasDraft={Boolean(msgBody.trim())}
             dictationSupported={dictationSupported}
             disabled={rewritingSms || smsDict.busy}
+            busy={linkBusy || insertingMoving || uploading || attachments.length > 0}
             onToggle={toggleDictation}
+            attaching={uploading}
+            addAttachments={addPhotos}
+            extra={<>
+              <RewriteButton onClick={handleRewriteSms} busy={rewritingSms}
+                disabled={rewritingSms || hearing || sending || uploading || !msgBody.trim()} />
+              {/* Insert Link — opens the searchable link library sheet: the
+                  per-customer minted links, per-office review links, the whole
+                  website, app stores, and socials. */}
+              <QuickLinksButton open={showLinkSheet} onOpen={openLinkSheet} disabled={linkBusy || insertingMoving}
+                busy={insertingResched || insertingReservice || insertingMoving || insertingCustomerLink} />
+              {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
+                  which renders nothing for a photo-less thread. */}
+              <AnalyzePhotosAction
+                active={active}
+                isAdmin={smsIsAdminRole}
+                {...photosToAnalyze(customer, customerMessages, activeThread)}
+                onCreated={(type, id) => navigate(`/admin/lawn-assessments?open=${type}:${id}`)}
+              />
+            </>}
           >
-            <Textarea
-              id="sms-composer-message"
-              ref={smsComposerRef}
-              aria-label="Text message"
-              name="smsMessage"
-              data-own-mic="true"
-              placeholder="Type your message…"
-              value={msgBody}
-              onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
-              readOnly={rewritingSms || sending}
-              rows={3}
-              className="ui-talk-composer__input w-full text-16 md:text-ui-body text-zinc-900"
-            />
+            {(inUse) => (
+              <Textarea
+                id="sms-composer-message"
+                ref={smsComposerRef}
+                aria-label="Text message"
+                name="smsMessage"
+                data-own-mic="true"
+                placeholder={inUse ? "Type your message…" : undefined}
+                value={msgBody}
+                onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
+                readOnly={rewritingSms || sending}
+                rows={1}
+                className="ask-bar__input"
+              />
+            )}
           </SmsTalkComposer>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <div className={`mt-2 flex items-center gap-2${smsDict.hearing ? " opacity-40" : ""}`}>
-            <Button
-              variant="primary"
-              onClick={handleRewriteSms}
-              disabled={
-                rewritingSms ||
-                hearing ||
-                sending ||
-                uploading ||
-                !msgBody.trim()
-              }
-              aria-label="Rewrite message in Waves tone"
-              title="Rewrite in Waves tone"
-              className="sms-writing-tool ui-icon-action"
-            >
-              {rewritingSms ? (
-                <Loader2 size={16} strokeWidth={2.2} className="animate-spin" />
-              ) : (
-                <Sparkles size={16} strokeWidth={2.2} />
-              )}
-            </Button>
-            <Button variant="primary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
-            {/* Insert Link — opens the searchable link library sheet: the
-                per-customer minted links, per-office review links, the whole
-                website, app stores, and socials. */}
-            <Button
-              variant="primary"
-              onClick={(event) => {
-                event.currentTarget.focus({ preventScroll: true });
-                openLinkSheet();
-              }}
-              disabled={linkBusy || insertingMoving}
-              title="Quick Links — insert a link or send a prep guide"
-              aria-label="Quick Links"
-              className="sms-writing-tool ui-icon-action"
-              aria-haspopup="dialog"
-              aria-expanded={showLinkSheet}
-            >
-              {insertingResched || insertingReservice || insertingMoving || insertingCustomerLink ? (
-                <Loader2 size={16} strokeWidth={2.2} className="animate-spin" aria-hidden />
-              ) : (
-                <Link2 size={16} strokeWidth={2.2} aria-hidden />
-              )}
-            </Button>{" "}
-            {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
-                which renders nothing for a technician or a photo-less thread. */}
-            <AnalyzePhotosAction
-              active={active}
-              isAdmin={smsIsAdminRole}
-              activeThread={activeThread}
-              customerMessages={customerMessages}
-              customer={customer}
-              onCreated={(type, id) => navigate(`/admin/lawn-assessments?open=${type}:${id}`)}
-            />{" "}
-            {/* Plus — attachment menu. Photo upload is office-only (the upload route answers a technician 403). */}
-            {!smsIsTechnicianRole && (
-            <div className="relative">
-              {" "}
-              <Button
-                variant="primary"
-                onClick={() => setShowAttachSheet((v) => !v)}
-                disabled={uploading}
-                aria-label="Add attachment"
-                title="Add image"
-                className="sms-writing-tool ui-icon-action"
-              >
-                {" "}
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  {" "}
-                  <line x1="12" y1="5" x2="12" y2="19" />{" "}
-                  <line x1="5" y1="12" x2="19" y2="12" />{" "}
-                </svg>{" "}
-              </Button>
-              {showAttachSheet && (
-                <div
-                  className="absolute bottom-full right-0 mb-2 z-10 bg-white border-hairline border-zinc-300 rounded-sm shadow-lg overflow-hidden"
-                  style={{ width: 180 }}
-                >
-                  {" "}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAttachSheet(false);
-                      cameraInputRef.current?.click();
-                    }}
-                    className="block w-full min-h-11 text-left px-3 py-2.5 text-ui-body text-zinc-900 hover:bg-zinc-100 u-focus-ring"
-                  >
-                    Take photo
-                  </button>{" "}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAttachSheet(false);
-                      fileInputRef.current?.click();
-                    }}
-                    className="block w-full min-h-11 text-left px-3 py-2.5 text-ui-body text-zinc-900 hover:bg-zinc-100 border-t border-hairline border-zinc-200 u-focus-ring"
-                  >
-                    Photo library
-                  </button>{" "}
-                </div>
-              )}
-            </div>
-            )}{" "}
-          </div>
           <SmsDictationAssist dict={smsDict} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} />
         </div>
-        {/* Attachment tray */}
-        {attachments.length > 0 && (
-          <div className="flex gap-2 flex-wrap mt-2">
-            {attachments.map((a, i) => (
-              <div
-                key={a.key || i}
-                className="relative"
-                style={{ width: 56, height: 56 }}
-              >
-                {" "}
-                <img
-                  src={a.previewUrl || a.url}
-                  alt={a.fileName}
-                  className="object-cover rounded-sm border-hairline border-zinc-300"
-                  style={{ width: 56, height: 56 }}
-                />{" "}
-                <button
-                  type="button"
-                  onClick={() => removeAttachment(i)}
-                  aria-label={`Remove ${a.fileName}`}
-                  className="absolute -top-1.5 -right-1.5 flex items-center justify-center rounded-sm bg-zinc-900 text-white u-focus-ring"
-                  style={{ width: 28, height: 28, fontSize: 16, lineHeight: 1 }}
-                >
-                  ×
-                </button>{" "}
-              </div>
-            ))}
-          </div>
-        )}
+        <TextPhotoTray attachments={attachments} onRemove={removePhoto} />
         <div className="flex items-center justify-between text-ui-body md:text-ui-caption text-ink-tertiary u-nums mt-1 mb-3">
           {" "}
           <span>
             {attachments.length > 0
-              ? `${attachments.length} attached · ${formatBytes(
-                  attachments.reduce((s, a) => s + (a.size || 0), 0),
-                )}`
+              ? `${attachments.length} attached · ${formatBytes(photoBytes(attachments))}`
               : ""}
           </span>{" "}
           <span>{rewritingSms ? "Rewriting…" : `${msgBody.length} chars`}</span>{" "}
         </div>
-        {/* Hidden file inputs, triggered by the + menu buttons. */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            handleUpload(e.target.files);
-            e.target.value = "";
-          }}
-        />{" "}
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(e) => {
-            handleUpload(e.target.files);
-            e.target.value = "";
-          }}
-        />{" "}
         {!smsIsTechnicianRole && <Field label="Send" className={sendTiming === "custom" ? "mb-2" : "mb-3"}>
         <Select
           aria-label="Send timing"
@@ -4606,7 +3994,7 @@ export function SmsTab({
         </div>
       )}
       {/* Thread list / log */}
-      {smsIsTechnicianRole && !customer && !chatOpen && <OwnLineMissedCalls />}
+      {isOwnRouteTechnician(staff) && !customer && !chatOpen && <OwnLineMissedCalls />}
       {chatOpen ? null : smsView === "threads" ? (
         <Card className="phone-inbox-list">
           <ConversationReadError error={listReadError} />
@@ -4652,7 +4040,7 @@ export function SmsTab({
                           {!t.waitLabel && <span className="font-mono text-14 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <InboxRowActions thread={t} displayName={displayName} booking={booking}>
-                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
+                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={isOwnRouteTechnician(staff)} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
                         </InboxRowActions>
                       </div>
                       <div className="w-2 flex-shrink-0 flex justify-center">
@@ -4753,49 +4141,14 @@ function useCommunicationsHashSync(tabs, tab, location, setTab) {
 export default function CommunicationsPageV2() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
   // Server-verified role from the shell's Outlet context (never localStorage).
-  const outletContext = useOutletContext();
-  const isAdminRole = outletContext?.user?.role === "admin";
-  const tabs = isAdminRole ? TABS : TECH_TABS;
-  // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
-  // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
-  // countSetters, which keep one identity for the life of the page.
-  const [counts, setCounts] = useState({});
-  const countSeqRef = useRef({});
-  const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ key }) => [
-    key, (n) => {
-      countSeqRef.current[key] = (countSeqRef.current[key] || 0) + 1;
-      setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
-    },
-  ])), []);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-  const refreshInboxCounts = useCallback(() => {
-    tabs.filter((item) => item.summary).forEach(async ({ key, summary, countField }) => {
-      const seq = (countSeqRef.current[key] || 0) + 1;
-      countSeqRef.current[key] = seq;
-      try {
-        const answer = await adminFetch(summary);
-        if (mountedRef.current && countSeqRef.current[key] === seq) {
-          const n = Number(answer?.[countField]) || 0;
-          setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
-        }
-      } catch {
-        /* no count when the summary cannot be read */
-      }
-    });
-  }, [tabs]);
-  useEffect(() => {
-    refreshInboxCounts();
-  }, [refreshInboxCounts]);
+  const staffUser = useOutletContext()?.user;
+  const isAdminRole = staffUser?.role === "admin";
+  const tabs = tabsFor(staffUser);
+  const [tab, setTab] = useState(() => parseCommunicationsHashTab(location.hash, tabs) || "sms");
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
   const SimpleTab = SIMPLE_TABS[activeTab];
-  const InboxTab = INBOX_TABS.find(({ key }) => key === activeTab)?.Component;
   const smsParams = new URLSearchParams(location.search);
   const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
   const smsTargetKey = smsTarget.some(Boolean) ? JSON.stringify(smsTarget) : "";
@@ -4808,7 +4161,6 @@ export default function CommunicationsPageV2() {
   }, [activeTab, smsTargetKey]);
   const visitedTabs = useVisitedTabs(tab, activeTab);
   const selectTab = (nextTab, view) => {
-    if (nextTab !== tab) refreshInboxCounts();
     setTab(nextTab);
     navigate({ pathname: location.pathname, search: location.search, hash: messagesHash(location.hash, nextTab, view) });
   };
@@ -4822,9 +4174,8 @@ export default function CommunicationsPageV2() {
   const navigation = {
     title: "Messages", workspaceKey: "communications",
     icon: MessageSquare,
-    sections: tabs.filter((t) => !t.hiddenFromNav)
-      .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
-    activeKey: activeTab,
+    sections: tabs.filter((t) => !t.hiddenFromNav),
+    activeKey: NAV_KEYS[activeTab],
     onSectionChange: (key) => selectTab(key),
     ariaLabel: "Messages section",
     ...templateNavigation(activeTab, location.hash, selectTab),
@@ -4836,17 +4187,16 @@ export default function CommunicationsPageV2() {
       <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading email…</div>}>
-          <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
+          <EmailPage key={staffUser.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
       {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
-        <CallsPanelMount isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
+        <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onView={selectTab} />
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
-        {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}

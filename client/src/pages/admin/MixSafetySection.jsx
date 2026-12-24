@@ -518,7 +518,7 @@ export default function MixSafetySection({ opened, saving, setSaving, onNotice }
                 <div className="mt-2 border-t border-hairline border-zinc-200 pt-4">
                   {/* A phone does not always focus a tapped button; the question gives focus back to this one. */}
                   <Button variant="ghost" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); removeRule(editing); }}>
-                    Remove rule
+                    Remove
                   </Button>
                 </div>
               )}

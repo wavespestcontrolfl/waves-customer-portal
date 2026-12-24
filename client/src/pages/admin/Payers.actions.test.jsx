@@ -223,7 +223,7 @@ describe("payer list and editor", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit Example Builders" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Edit payer" }));
     fireEvent.change(dialog.getByLabelText("Notes"), { target: { value: "Gate code at the office" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Save payer" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(puts(fetch)).toEqual([["/api/admin/payers/41", { notes: "Gate code at the office" }]]));
   });
 
@@ -233,14 +233,14 @@ describe("payer list and editor", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit Example Builders" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Edit payer" }));
     fireEvent.click(dialog.getByLabelText("Active"));
-    fireEvent.click(dialog.getByRole("button", { name: "Save payer" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     let confirm = await confirmDialog();
     expect(confirm.getByText(/will go to the homeowner/)).toBeInTheDocument();
     fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument());
     expect(puts(fetch)).toEqual([]);
 
-    fireEvent.click(dialog.getByRole("button", { name: "Save payer" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     confirm = await confirmDialog();
     fireEvent.click(confirm.getByRole("button", { name: "Turn off payer" }));
     await waitFor(() => expect(puts(fetch)).toEqual([["/api/admin/payers/41", { active: false }]]));
@@ -251,7 +251,7 @@ describe("payer list and editor", () => {
     render(<MemoryRouter><PayersPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: /New payer/ }));
     const dialog = within(await screen.findByRole("dialog", { name: "New payer" }));
-    fireEvent.click(dialog.getByRole("button", { name: "Save payer" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     const name = dialog.getByLabelText(/Payer name/);
     expect(name).toHaveAttribute("aria-invalid", "true");
     expect(name).toHaveFocus();

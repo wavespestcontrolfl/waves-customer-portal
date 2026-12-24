@@ -13,6 +13,16 @@ const visitWasPerformed = (visitOutcome) => !NON_PERFORMED_VISIT_OUTCOMES.includ
 // Closeout outcomes after which a saved-card charge must not run: the two non-performed outcomes plus 'incomplete'.
 const NON_CHARGEABLE_CLOSEOUT_OUTCOMES = Object.freeze([...NON_PERFORMED_VISIT_OUTCOMES, 'incomplete']);
 
+// What the customer's report says of a visit they declined: it happened, and the service was not done.
+// Same facts as the completion text (completion-recap.js). ReportViewPage.jsx declinedVisitStatus words the page's banner.
+const CUSTOMER_DECLINED = 'customer_declined';
+const DECLINED_VISIT_COPY = Object.freeze({
+  headline: 'Service was not completed today.',
+  body: 'We stopped by for your scheduled service, but it was not completed at this visit. Please contact us if you would like to reschedule.',
+  timelineLabel: 'Visit ended',
+  timelineDescription: 'Your technician stopped by, but the service was not completed at this visit.',
+});
+
 /**
  * Whether a visit's CURRENT closeout (its latest service_records row: status, structured_notes) is a performed
  * visit a saved-card charge may rest on (stripe.js chargeInvoiceWithSavedCard requirePerformedVisit). Pure.
@@ -33,4 +43,4 @@ function closeoutPerformedForCharge(record, { issuedCloseoutInvoiceId = null } =
     && String(notes?.issuedInvoiceCloseout?.invoiceId || '') === String(issuedCloseoutInvoiceId);
 }
 
-module.exports = { NON_CHARGEABLE_CLOSEOUT_OUTCOMES, NON_PERFORMED_VISIT_OUTCOMES, visitWasPerformed, closeoutPerformedForCharge };
+module.exports = { CUSTOMER_DECLINED, DECLINED_VISIT_COPY, NON_CHARGEABLE_CLOSEOUT_OUTCOMES, NON_PERFORMED_VISIT_OUTCOMES, visitWasPerformed, closeoutPerformedForCharge };

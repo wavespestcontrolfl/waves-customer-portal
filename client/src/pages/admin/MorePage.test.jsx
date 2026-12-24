@@ -33,7 +33,7 @@ import MorePage from "./MorePage";
 import { warmFieldViewLanding } from "../../lib/fieldView";
 import { reloadAdmin } from "../../lib/fieldViewRole";
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
-import { clearEmailDrafts, loadEmailDrafts, setEmailSending, updateEmailDrafts } from "../../lib/emailDrafts";
+import { clearEmailDrafts, holdEmail, loadEmailDrafts, setEmailSending, updateEmailDrafts } from "../../lib/emailDrafts";
 import { readLastAdminRoute, saveLastAdminRoute } from "../../lib/lastAdminRoute";
 
 function renderMore(role = "admin", navigation = true, name, extra = {}) {
@@ -44,6 +44,7 @@ function renderMore(role = "admin", navigation = true, name, extra = {}) {
           <Route path="/admin/more" element={<MorePage />} />
         </Route>
         <Route path="/admin/login" element={<div>Signed out</div>} />
+        <Route path="/admin/email" element={<div>Email page</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -74,20 +75,20 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/admin/invoices')).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Field', exact: true }));
-    expect(screen.getByRole('link', { name: 'Time clock and truck check', exact: true })).toHaveAttribute('href', '/admin/today');
-    expect(screen.getByRole('link', { name: 'Assessments', exact: true })).toHaveAttribute('href', '/admin/lawn-assessments?tab=field');
+    expect(screen.queryByRole('link', { name: 'Time clock and truck check', exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Documents', exact: true })).toHaveAttribute('href', '/admin/projects');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sales', exact: true }));
-    expect(screen.getByRole('link', { name: 'Contracts', exact: true })).toHaveAttribute('href', '/admin/contracts');
+    fireEvent.click(screen.getByRole('button', { name: 'Company', exact: true }));
+    expect(screen.queryByRole('link', { name: 'Contracts', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Gate codes', exact: true })).not.toBeInTheDocument();
   });
 
-  it("shows plain group headings with no descriptions, keeps Staff in Team with tree connectors, and leaves Settings unselected on Menu", () => {
+  it("shows plain group headings with no descriptions, keeps Staff in Company with tree connectors, and leaves Settings unselected on Menu", () => {
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
     const groups = within(screen.getByRole("region", { name: "Workspaces" }));
-    const headings = ["Money", "Field", "Sales", "Growth", "Team"];
+    const headings = ["Money", "Field", "Growth", "Company"];
     expect(groups.getAllByRole("button").map((button) => button.textContent)).toEqual(headings);
     for (const name of headings) {
       const button = groups.getByRole("button", { name, exact: true });
@@ -95,16 +96,16 @@ describe("MorePage — the compact phone Menu", () => {
       expect(button).not.toHaveAccessibleDescription();
       expect(button).not.toHaveAttribute("aria-describedby");
     }
-    const team = groups.getByRole("button", { name: "Team" });
-    expect(team).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(team);
-    expect(team).toHaveAttribute("aria-expanded", "true");
-    expect(team.closest(".admin-nav-group-header")).toHaveClass("admin-nav-group-open");
-    const teamStaff = groups.getByRole("link", { name: "Staff" });
-    expect(teamStaff).toHaveAttribute("href", "/admin/timetracking");
-    expect(teamStaff.closest("li")).toHaveClass("admin-nav-child-item");
-    expect(teamStaff.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
-    fireEvent.click(team);
+    const company = groups.getByRole("button", { name: "Company" });
+    expect(company).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(company);
+    expect(company).toHaveAttribute("aria-expanded", "true");
+    expect(company.closest(".admin-nav-group-header")).toHaveClass("admin-nav-group-open");
+    const companyStaff = groups.getByRole("link", { name: "Staff" });
+    expect(companyStaff).toHaveAttribute("href", "/admin/timetracking");
+    expect(companyStaff.closest("li")).toHaveClass("admin-nav-child-item");
+    expect(companyStaff.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(company);
     expect(groups.queryByRole("link", { name: "Staff" })).toBeNull();
   });
 
@@ -116,14 +117,14 @@ describe("MorePage — the compact phone Menu", () => {
   });
 
   it("renders saved pins in order inside Pinned pages without a Quick access section or changing stored pins", () => {
-    const pins = ["assessments", "invoices", "referrals"];
+    const pins = ["jobs", "invoices", "referrals"];
     localStorage.setItem("waves_admin_navigation:fixture", JSON.stringify({ version: 2, pins }));
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     const pinned = within(screen.getByRole("group", { name: "Pinned pages" }));
     const links = pinned.getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/admin/lawn-assessments?tab=field", "/admin/invoices", "/admin/referrals",
+      "/admin/projects", "/admin/invoices", "/admin/referrals",
     ]);
     expect(JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).pins).toEqual(pins);
   });
@@ -141,7 +142,7 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.queryByRole('button', { name: 'Sales', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Growth', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Field', exact: true })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Team', exact: true })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Company', exact: true })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('href', '/admin/settings');
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).not.toHaveAttribute('aria-current');
   });
@@ -222,6 +223,18 @@ describe("MorePage — the compact phone Menu", () => {
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);
     expect(leaving.defaultPrevented).toBe(false);
+  });
+
+  it.each([[true, "Signed out"], [false, "Email page"]])("signs out only after a held email is settled (sent: %s)", async (sent, page) => {
+    localStorage.setItem("waves_admin_token", "fixture-token");
+    let settle;
+    holdEmail(loadEmailDrafts("fixture-owner"), "reply:a", () => new Promise((resolve) => { settle = resolve; }));
+    renderMore();
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+    expect(localStorage.getItem("waves_admin_token")).toBe("fixture-token");
+    settle(sent);
+    expect(await screen.findByText(page)).toBeInTheDocument();
+    expect(localStorage.getItem("waves_admin_token")).toBe(sent ? null : "fixture-token");
   });
 
   describe("Field view switch", () => {

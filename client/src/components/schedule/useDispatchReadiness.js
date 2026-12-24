@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
-const PENDING = { issues: [{ kind: 'readiness', status: 'unknown', label: 'Checking readiness…' }] };
+const PENDING = { pending: true, issues: [{ kind: 'readiness', status: 'unknown', label: 'Checking readiness…' }] };
 const UNAVAILABLE = { issues: [{ kind: 'readiness', status: 'unknown', label: 'Check unavailable' }] };
 
 // One reader at the page boundary, shared by the desktop grid and phone list.

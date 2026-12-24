@@ -194,7 +194,7 @@ async function findSourceCall({ bouncedEmail, customerId = null, requireRecordin
     .modify((qb) => {
       if (requireRecording) qb.whereNotNull('recording_url');
       if (requireSettled) qb.whereRaw('COALESCE(ai_extraction, \'\') LIKE ?', ['%"email_spelling_settled"%']);
-      if (onlyCustomerId) qb.where('customer_id', onlyCustomerId);
+      if (onlyCustomerId) qb.where('customer_id', onlyCustomerId).whereRaw(require('./call-second-phone').notHeldBySecondPhoneSql());
     })
     .whereRaw(`created_at >= now() - interval '${SOURCE_CALL_LOOKBACK_DAYS} days'`)
     .whereRaw('LOWER(COALESCE(ai_extraction, \'\')) ~ ?', [emailBoundaryRegex(bounced)])

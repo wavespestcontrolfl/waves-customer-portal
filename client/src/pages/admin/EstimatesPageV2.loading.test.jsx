@@ -132,9 +132,8 @@ describe("estimate filter request recovery", () => {
     if (width === 390) fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Archived" }));
     fireEvent.click(screen.getByText("Unarchive", { exact: true }));
     expect(mutate).toHaveBeenCalledTimes(1);
-    // While archived rows show, All carries no count.
-    if (width === 390) filterMobile(/^All( \(|$)/);
-    else fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
+    // While archived rows show on a phone, All carries no count.
+    filterMobile(/^All( \(|$)/);
     await screen.findByText("Synthetic Active");
     loadActive.mockClear();
     loadArchive.mockClear();
@@ -202,12 +201,12 @@ it("offers no Schedule, Mark Won or Annual Prepay on an open plan-start quote, w
   mount(1440);
   const card = async (name) => (await screen.findByText(name)).closest("[data-estimate-id]");
   const open = await card("Synthetic Plan Start");
-  for (const name of ["Schedule", "Mark Won", "Annual Prepay"]) {
+  for (const name of ["Schedule", "Won", "Annual Prepay"]) {
     expect(within(open).queryByRole("button", { name, exact: true })).not.toBeInTheDocument();
   }
   // A staff quote in the same state still offers all three.
   const staff = await card("Synthetic Active");
-  for (const name of ["Schedule", "Mark Won", "Annual Prepay"]) {
+  for (const name of ["Schedule", "Won", "Annual Prepay"]) {
     expect(within(staff).getByRole("button", { name, exact: true })).toBeInTheDocument();
   }
 });
@@ -219,10 +218,10 @@ it("offers no Edit estimate on a customer's own mint at desktop width (codex pre
   mount(1440);
   await screen.findByText("Synthetic Plan Restart");
   fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Plan Restart" }));
-  expect(screen.queryByText("Edit estimate")).not.toBeInTheDocument();
+  expect(screen.queryByText("Edit")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Plan Restart" }));
   fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Active" }));
-  expect(screen.getByText("Edit estimate")).toBeInTheDocument();
+  expect(screen.getByText("Edit")).toBeInTheDocument();
 });
 
 it("keeps a reopened estimate booking draft while a cancelled booking refreshes", async () => {
@@ -336,7 +335,7 @@ it("keeps Archived rows accessible when the active analytics fetch fails and hid
   mount(1440);
   await screen.findByText("Synthetic Reprice Hold");
   fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Reprice Hold" }));
-  expect(screen.queryByText("Mark lost")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Lost" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Reprice Hold" }));
 
   loadActive.mockResolvedValueOnce(response({ error: "Analytics unavailable" }, 503));

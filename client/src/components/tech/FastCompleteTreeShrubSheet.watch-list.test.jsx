@@ -50,7 +50,7 @@ const BASE_CONTEXT = {
 const CONTEXT = { ...BASE_CONTEXT, watchList: WATCH_LIST };
 
 const PREVIEW = {
-  scores: { foliageFullness: 80 },
+  signs: { foliageFullness: 'minor' },
   observations: 'Some thin foliage.',
   scoredCount: 2,
   photoCount: 2,
@@ -58,7 +58,6 @@ const PREVIEW = {
   aiSummary: 'AI flagged 1 item to review.',
   findings: [{ key: 'pest_activity', label: 'Pest-pressure signals', detail: 'Possible pest-pressure signals on foliage.', defaultAction: 'monitor' }],
   watchSignals: ['scale', 'trunk_conk_base'],
-  suggestedCondition: 'Fair',
   status: 'complete',
 };
 
@@ -99,7 +98,7 @@ test('a context with a watch list shows no list, asks for no watch read and send
   expect(screen.queryByText(/watch list/i)).toBeNull();
   expect(screen.queryByText('Possible scale')).toBeNull();
   expect(JSON.parse(request.calls.find((c) => c.path.endsWith('/assess-preview')).options.body)).toEqual({ photos: [{ data: expect.any(String) }, { data: expect.any(String) }] });
-  fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
   const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
   expect(body.treeShrubReview).not.toHaveProperty('watchItems');

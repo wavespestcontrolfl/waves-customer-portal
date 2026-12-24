@@ -75,7 +75,7 @@ function routeStatusItems(totals) {
     {
       id: 'done',
       Icon: CheckCircle2,
-      label: totals.inlineVisit ? `${doneCount} of ${doneCount + leftCount} done` : `${doneCount} done`,
+      label: `${doneCount} done`,
       tone: 'default',
     },
     { id: 'left', Icon: MapPin, label: `${leftCount} left`, tone: 'default' },

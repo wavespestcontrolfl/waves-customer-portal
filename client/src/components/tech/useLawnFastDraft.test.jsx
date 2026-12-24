@@ -112,8 +112,7 @@ describe("useLawnFastDraft", () => {
     expect([...nextTouched].sort()).toEqual(["p-fert", "p-iron", "p-spot"]);
   });
 
-  it("clears the stored form draft when edits return to defaults while preserving any score draft", () => {
-    localStorage.setItem("waves_completion_draft_svc-revert_lawn_scores", JSON.stringify({ savedAt: Date.now(), typedKeys: ["turf_density"], scores: { turf_density: 88 } }));
+  it("clears the stored form draft when edits return to defaults", () => {
     const view = render(
       <DraftHarness
         serviceId="svc-revert"
@@ -125,7 +124,7 @@ describe("useLawnFastDraft", () => {
         saved={false}
       />
     );
-    // Revert note back to empty default: stored form draft must be removed, score draft stays intact.
+    // Revert note back to empty default: stored form draft must be removed.
     view.rerender(
       <DraftHarness
         serviceId="svc-revert"
@@ -139,6 +138,5 @@ describe("useLawnFastDraft", () => {
     );
     view.unmount();
     expect(readLawnFastDraft("svc-revert")).toBeNull();
-    expect(localStorage.getItem("waves_completion_draft_svc-revert_lawn_scores")).toBeTruthy();
   });
 });

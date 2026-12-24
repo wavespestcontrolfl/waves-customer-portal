@@ -32,7 +32,7 @@ export function SmsTriageActionButton({ thread, spamTagged, disabled = false, on
       title="Pin this thread back into Needs reply without texting the customer"
       onClick={() => onTriageThread(thread, "pin")}
     >
-      Keep on top
+      Pin
     </Button>
   );
 }
@@ -57,7 +57,7 @@ export function SmsThreadSectionHeader({ waiting, index, staffWaiting = 0 }) {
 // The piles of the text list. The Log of single texts is for the desktop.
 const SMS_PILES = [["all", "All"], ["unanswered", "Unanswered"], ["unread", "Unread"], ["unknown", "Unknown"], ["spam", "Spam"], ["log", "Log"]];
 
-export function SmsListControls({ view, filter, onPile, search, refreshing, onRefresh, loadError, markAllRead, shown }) {
+export function SmsListControls({ view, filter, onPile, search, refreshing, onRefresh, loadError, markAllRead, messageTechnician }) {
   const phone = useIsMobile();
   // The Log is a desktop view: a window that narrows to a phone while it is open goes back to All.
   useEffect(() => { if (phone && view === "log") onPile("all"); }, [phone, view, onPile]);
@@ -70,12 +70,12 @@ export function SmsListControls({ view, filter, onPile, search, refreshing, onRe
   if (view === "conversation") return <>{bar}{error}</>;
   return <>
     {bar}
+    {messageTechnician}
     <Tabs variant="section" value={view === "log" ? "log" : filter} onValueChange={onPile} className="mb-3">
       <TabList scrollable aria-label="Conversations">
         {(phone ? SMS_PILES.slice(0, -1) : SMS_PILES).map(([key, label]) => <Tab key={key} value={key} className="min-w-11">{label}</Tab>)}
       </TabList>
     </Tabs>
-    {view !== "log" && <p className="mb-2 text-14 text-ink-secondary u-nums">{shown} shown</p>}
     {error}
     {markAllRead.offered && view !== "log" && <div className="mb-3">
       <Button className="w-full md:w-auto" disabled={markAllRead.busy} onClick={markAllRead.run}>Mark all read</Button>
@@ -84,15 +84,16 @@ export function SmsListControls({ view, filter, onPile, search, refreshing, onRe
   </>;
 }
 
-// On a phone the button sits above the tabs. An open chat has its reply box open already.
-export function NewTextButton({ slot, forced, open, onToggle }) {
+// On a phone the button sits above the tabs, with `beside` next to it. An open chat has its reply box open already.
+export function NewTextButton({ slot, forced, open, onToggle, beside }) {
   if (forced) return null;
-  const button = (
+  const buttons = <>
     <Button variant={open ? "ghost" : "primary"} className="md:hidden staff-inbox-new-text" aria-expanded={open} aria-controls="sms-compose-v2" onClick={onToggle}>
-      {open ? "Close new text" : "New text"}
+      {open ? "Close" : "Text"}
     </Button>
-  );
-  return slot ? createPortal(button, slot) : button;
+    {beside}
+  </>;
+  return slot ? createPortal(buttons, slot) : buttons;
 }
 
 export function SmsThreadRowTriageButton({

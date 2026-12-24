@@ -50,7 +50,7 @@ describe("PricingLogicPanel foundation", () => {
 
     renderPanel("?service=history");
 
-    expect(await screen.findByText("Sep 12, 2026, 03:08:09 PM")).toBeInTheDocument(); // Eastern, on any machine
+    expect(await screen.findByText("Sep 12, 2026, 03:08:09 PM · Fixture admin")).toBeInTheDocument(); // Eastern, on any machine
   });
 
   it("says the one-time pest floor and multiple price only quotes made before 11-26 (new quotes use fixed numbers)", async () => {

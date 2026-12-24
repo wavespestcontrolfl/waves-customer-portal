@@ -131,6 +131,26 @@ postgres('payment_failed bells close when their invoice is paid', () => {
     expect((await state(stillOwed)).done_at).toBeNull();
   });
 
+  test('the repair sweep closes a parked Auto Pay alert once its month is paid, never while its stuck charge could still go through', async () => {
+    const { sweepSettledPaymentFailedAlerts } = require('../services/payment-failed-alert-close');
+    const parked = async (month, outcome) => {
+      const pi = `pi_${randomUUID()}`;
+      await db('payments').insert({ customer_id: customerId, processor: 'stripe', stripe_payment_intent_id: pi, amount: 89, status: 'failed',
+        payment_date: `${month}-05`, description: 'WaveGuard Monthly', metadata: JSON.stringify({ billed_month: month, requires_action: true }) });
+      const [row] = await db('notifications').insert({ recipient_type: 'admin', category: 'billing', title: 'Billing', body: 'parked',
+        metadata: JSON.stringify({ dedupeKey: `autopay-sca-parked:${customerId}:${pi}`, customer_id: customerId, stripe_payment_intent_id: pi, intent_outcome: outcome }) }).returning('id');
+      notificationIds.push(row.id);
+      return row.id;
+    };
+    const [paid, stuck, processing, unpaid] = [await parked('2026-08', 'cancelled'), await parked('2026-08', 'unverified'), await parked('2026-09', 'cancelled'), await parked('2026-10', 'cancelled')];
+    for (const [month, status] of [['2026-08', 'paid'], ['2026-09', 'processing']]) {
+      await db('payments').insert({ customer_id: customerId, processor: 'stripe', amount: 89, status, payment_date: `${month}-20`, description: 'WaveGuard Monthly', metadata: JSON.stringify({ billed_month: month }) });
+    }
+    await sweepSettledPaymentFailedAlerts({ conn: db });
+    expect(await state(paid)).toMatchObject({ done_by: 'payments', resolution: 'Monthly dues were paid' });
+    for (const open of [stuck, processing, unpaid]) expect((await state(open)).done_at).toBeNull();
+  });
+
   test('the repair sweep closes a combined bell once both invoices are paid, even when neither hook saw the other', async () => {
     const { sweepSettledPaymentFailedAlerts } = require('../services/payment-failed-alert-close');
     const piId = `pi_${randomUUID()}`;

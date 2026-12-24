@@ -37,14 +37,15 @@
 // same three products — its payload records rates only, so the totals
 // live on the full form. Everything stays editable/deselectable on both.
 
+// Owner 2026-12-23: two tanks at the same strengths, so the totals are for a home 240 ft around. pest-tanks.js sizes any other.
 // Matching is by EXACT catalog identity — an entry whose row is missing
 // (renamed/retired) is skipped, never substituted (codex P1 on #3611: a
 // broad /surfactant/ fallback could silently auto-record the LESCO lawn
 // surfactant as the applied chemical at the pest total).
 export const PEST_DEFAULT_MIX = [
-  { pattern: /^taurus\s*sc\b/i, totalAmount: 1.6 },
-  { pattern: /^lesco\s*cross-?check\s*plus\b/i, totalAmount: 2.5 },
-  { pattern: /^lesco\s*90\s*\/?\s*10\s*non-?ionic\s+surfactant$/i, totalAmount: 0.25 },
+  { key: "taurus", pattern: /^taurus\s*sc\b/i, totalAmount: 0.292 },
+  { key: "crosscheck", pattern: /^lesco\s*cross-?check\s*plus\b/i, totalAmount: 1.25 },
+  { key: "surfactant", pattern: /^lesco\s*90\s*\/?\s*10\s*non-?ionic\s+surfactant$/i, totalAmount: 0.125 },
 ];
 
 // Everything the mix must NOT seed on: other service lines (lawn, T&S,
@@ -129,7 +130,8 @@ export function isPestDefaultMixVisit(service) {
 
 // Resolve the mix against the loaded catalog: first row matching each
 // entry's identity wins, no row claimed twice, missing entries skipped.
-export function pestDefaultMixSelections(products) {
+// `tanks` (pestTanks): amounts for that home; houseAmount starts the row's rate on the same number.
+export function pestDefaultMixSelections(products, tanks = null) {
   const rows = Array.isArray(products) ? products : [];
   const used = new Set();
   const selections = [];
@@ -139,7 +141,8 @@ export function pestDefaultMixSelections(products) {
     );
     if (match) {
       used.add(match.id);
-      selections.push({ product: match, totalAmount: entry.totalAmount });
+      const totalAmount = tanks ? Math.round(tanks[entry.key] * 1000) / 1000 : entry.totalAmount;
+      selections.push({ product: tanks ? { ...match, houseAmount: totalAmount } : match, totalAmount });
     }
   }
   return selections;

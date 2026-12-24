@@ -27,7 +27,7 @@ export default function FieldViewStrip({ isMobile, hold }) {
       style={{ position: "fixed", top: isMobile ? "calc(52px + env(safe-area-inset-top) + var(--vv-offset-top, 0px))" : 0, left: isMobile ? 0 : 240, right: 0, height: FIELD_VIEW_STRIP_HEIGHT, zIndex: 80 }}
     >
       <span role={notSaved ? "alert" : undefined} className="min-w-0 truncate">{notSaved ? "Not saved: storage is full" : "Field view: a technician's screens"}</span>
-      <Button variant="ghost" density="touch" className="shrink-0 whitespace-nowrap" onClick={leave}>Back to admin</Button>
+      <Button variant="ghost" density="touch" className="shrink-0 whitespace-nowrap" onClick={leave}>Back</Button>
     </div>
   );
 }

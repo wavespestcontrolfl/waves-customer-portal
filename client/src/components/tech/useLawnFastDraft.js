@@ -7,7 +7,6 @@
 // blog post choices. Cleared immediately on completion or Undo restore.
 import { useCallback, useEffect, useRef } from 'react';
 import { completionDraftKey } from '../../lib/completion-drafts';
-import { clearLawnScoreDraft } from '../lawn/lawnAssessmentDraft';
 
 const MAX_DRAFT_AGE_MS = 48 * 3600 * 1000;
 const SAVE_DEBOUNCE_MS = 250;
@@ -41,7 +40,7 @@ export function readLawnFastDraft(serviceId, { skip = false } = {}) {
   }
 }
 
-function clearLawnFormDraftOnly(serviceId) {
+export function clearLawnFastDraft(serviceId) {
   const key = draftKey(serviceId);
   if (!key) return;
   try {
@@ -49,11 +48,6 @@ function clearLawnFormDraftOnly(serviceId) {
   } catch {
     /* ignore */
   }
-}
-
-export function clearLawnFastDraft(serviceId) {
-  clearLawnScoreDraft(serviceId);
-  clearLawnFormDraftOnly(serviceId);
 }
 
 function writeLawnFastDraft(serviceId, payload) {
@@ -199,7 +193,7 @@ export default function useLawnFastDraft(opts) {
       writeLawnFastDraft(serviceId, payloadRef.current);
       hadDraftRef.current = true;
     } else if (hadDraftRef.current) {
-      clearLawnFormDraftOnly(serviceId);
+      clearLawnFastDraft(serviceId);
       hadDraftRef.current = false;
     }
   }, [serviceId, savedRef]);
@@ -213,7 +207,7 @@ export default function useLawnFastDraft(opts) {
     }
     if (!dirty) {
       if (hadDraftRef.current) {
-        clearLawnFormDraftOnly(serviceId);
+        clearLawnFastDraft(serviceId);
         hadDraftRef.current = false;
       }
       return undefined;

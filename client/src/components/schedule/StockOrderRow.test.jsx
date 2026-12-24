@@ -9,7 +9,7 @@ import { StockOrdersProvider } from './StockOrders';
 
 const READ_AT = '2026-12-22T10:00:00.000Z';
 const orderSize = { key: 'pack:78:fl_oz', label: '78 fl oz', unit: 'fl_oz', amountPerUnit: 78, isPack: true };
-const taurus = (order = {}, rest = {}) => ({ productId: 'taurus', name: 'Taurus SC', status: 'low', note: '20 fl oz left', order: { orderSize, onList: null, request: null, ...order }, ...rest });
+const taurus = (order = {}, rest = {}) => ({ productId: 'taurus', name: 'Taurus SC', status: 'low', share: 0.25, note: '20 fl oz left', order: { orderSize, onList: null, request: null, ...order }, ...rest });
 const readiness = (stock, issues = [{ kind: 'stock', status: 'low', label: 'Low stock: Taurus SC, 20 fl oz left' }], ordersReadAt = READ_AT) => ({ issues, stock, ordersReadAt });
 const row = (count, rest = {}) => ({ id: 'req-1', status: 'open', source: 'admin_order_screen', unit: 'fl_oz', requested_quantity: String(78 * count), updated_at: '2026-12-22T10:00:05.000Z', ...rest });
 const sent = () => adminFetch.mock.calls.map(([path, init]) => [path, JSON.parse(init.body)]);
@@ -26,8 +26,8 @@ describe('low-stock row', () => {
   it('orders one container, counts it up and down, and takes it off, on every stop that needs it', async () => {
     render(page([readiness([taurus()]), readiness([taurus()])]));
     adminFetch.mockResolvedValueOnce({ success: true, restockRequest: row(1) });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Order Taurus SC' })[0]);
-    await waitFor(() => expect(screen.getAllByText('On the list, 78 fl oz')).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add Taurus SC' })[0]);
+    await waitFor(() => expect(screen.getAllByText('In the cart, 78 fl oz')).toHaveLength(2));
     adminFetch.mockResolvedValueOnce({ request: row(2) });
     fireEvent.click(within(screen.getByTestId('stop-1')).getByRole('button', { name: 'One more Taurus SC' }));
     await waitFor(() => expect(screen.getAllByLabelText('2 on the order list')).toHaveLength(2));
@@ -36,7 +36,7 @@ describe('low-stock row', () => {
     await waitFor(() => expect(screen.getAllByLabelText('1 on the order list')).toHaveLength(2));
     adminFetch.mockResolvedValueOnce({ request: row(1, { status: 'cancelled' }) });
     fireEvent.click(screen.getAllByRole('button', { name: 'Take Taurus SC off the order list' })[0]);
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Order Taurus SC' })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Add Taurus SC' })).toHaveLength(2));
     expect(sent()).toEqual([
       ['/admin/inventory/restock-requests', { productId: 'taurus', count: 1, sizeKey: orderSize.key }],
       ['/admin/inventory/restock-requests/req-1/count', { count: 2, sizeKey: orderSize.key, expectedQuantity: 78 }],
@@ -55,11 +55,20 @@ describe('low-stock row', () => {
     expect(await screen.findByLabelText('5 on the order list')).toBeTruthy();
   });
 
+  it('shows the product photo, and only the name when there is none or it will not load', () => {
+    render(page([readiness([taurus({ photoUrl: 'https://signed.example/taurus' }), taurus({}, { productId: 'cross', name: 'Crosscheck' })])]));
+    const [photo, ...rest] = document.querySelectorAll('img');
+    expect([photo.src, rest.length]).toEqual(['https://signed.example/taurus', 0]);
+    fireEvent.error(photo);
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByText('Taurus SC')).toBeTruthy();
+  });
+
   it('two quick taps send one order', async () => {
     let finish;
     adminFetch.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     render(page([readiness([taurus()]), readiness([taurus()])]));
-    const [first, second] = screen.getAllByRole('button', { name: 'Order Taurus SC' });
+    const [first, second] = screen.getAllByRole('button', { name: 'Add Taurus SC' });
     fireEvent.click(first);
     fireEvent.click(second);
     finish({ restockRequest: row(1) });
@@ -70,7 +79,7 @@ describe('low-stock row', () => {
   it('a technician asks once and gets no minus or plus', async () => {
     adminFetch.mockResolvedValue({ success: true, alreadyOnList: false, restockRequest: { id: 'req-1', createdAt: '2026-12-22T10:00:05.000Z' } });
     render(page([readiness([taurus()])], false));
-    expect(screen.queryByRole('button', { name: 'Order Taurus SC' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add Taurus SC' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ask Taurus SC' }));
     expect(await screen.findByText('Asked')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^(One more|Ask) / })).toBeNull();
@@ -91,15 +100,25 @@ describe('low-stock row', () => {
     expect(screen.queryByRole('button', { name: /One more/ })).toBeNull();
   });
 
-  it('puts the worst first, keeps the weather beside the products, and the name opens the Job Card', () => {
-    const issues = [{ kind: 'stock', status: 'hold', label: 'Out of stock: Tekko Pro' }, { kind: 'stock', status: 'low', label: 'Low, if needed: Taurus SC' }, { kind: 'weather', status: 'caution', label: 'Rain likely 2 pm' }];
-    render(page([readiness([taurus({}, { productId: 'tekko', name: 'Tekko Pro', status: 'hold', note: 'Out of stock' }), taurus()], issues)]));
-    const text = screen.getByRole('group').textContent;
-    expect(text.indexOf('Tekko Pro')).toBeLessThan(text.indexOf('Rain likely'));
-    expect(text.indexOf('Rain likely')).toBeLessThan(text.indexOf('Taurus SC'));
-    expect(text).not.toContain('Out of stock: Tekko Pro');
-    fireEvent.click(screen.getByRole('button', { name: /^Tekko Pro/ }));
+  it('gives each product a slide with its bar and no red, keeps the weather on its own strip, and the name opens the Job Card', () => {
+    const issues = [{ kind: 'stock', status: 'hold', label: 'Out of stock: Tekko Pro' }, { kind: 'weather', status: 'hold', label: 'Wind hold' }];
+    render(page([readiness([taurus({}, { productId: 'tekko', name: 'Tekko Pro', status: 'hold', share: 0, note: 'Out of stock' }), taurus()], issues)]));
+    const slides = screen.getByRole('group', { name: 'Products to order' });
+    expect([...slides.children].map((slide) => slide.querySelectorAll('[data-segment="filled"]').length)).toEqual([0, 2]);
+    expect(slides.innerHTML).not.toMatch(/alert/);
+    expect(screen.getByRole('button', { name: 'Wind hold. Open Job Card' })).toBeTruthy();
+    expect(screen.queryByText(/Out of stock: Tekko Pro/)).toBeNull();
+    fireEvent.click(within(slides).getByRole('button', { name: /^Tekko Pro/ }));
     expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the slides while the checks are read again, and drops them when the new answer has none', () => {
+    const { rerender } = render(page([readiness([taurus()])]));
+    rerender(page([{ pending: true, issues: [{ kind: 'readiness', status: 'unknown', label: 'Checking readiness…' }] }]));
+    expect(screen.getByRole('button', { name: 'Add Taurus SC' })).toBeTruthy();
+    expect(screen.queryByText('Checking readiness…')).toBeNull();
+    rerender(page([readiness([], [])]));
+    expect(screen.queryByRole('button', { name: 'Add Taurus SC' })).toBeNull();
   });
 
   it('shows the plain strip with no low product, and no button when the order list could not be read', () => {

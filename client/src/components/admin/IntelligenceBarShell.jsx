@@ -255,7 +255,7 @@ export default function IntelligenceBarShell({
       {(tasksAvailable || taskHistoryError) && <details className="px-4 pb-3 text-14 text-ink-secondary" onToggle={event => { if (event.currentTarget.open) void loadTasks(); }}>
         <summary className="!min-h-12 flex items-center cursor-pointer u-focus-ring">Saved requests</summary>
         <p className="mb-2">Clearing a chat does not cancel actions.</p>
-        {taskHistoryError && <div role="status"><p>{taskHistoryError}</p><Button variant="primary" density="comfortable" onClick={() => loadTasks()}>Retry saved requests</Button></div>}
+        {taskHistoryError && <div role="status"><p>{taskHistoryError}</p><Button variant="primary" density="comfortable" onClick={() => loadTasks()}>Retry</Button></div>}
         {savedTasks.map(task => <button key={task.id} type="button" disabled={loading}
           onClick={() => refreshTask(task.id)} className="block w-full !min-h-12 border-0 bg-transparent p-2 text-left text-ink-primary rounded-lg hover:bg-zinc-50 u-focus-ring">
           {task.target?.target?.label || 'Platform request'} · {task.state.replaceAll('_', ' ')}

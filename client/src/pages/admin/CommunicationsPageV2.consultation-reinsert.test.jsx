@@ -59,7 +59,8 @@ it("replaces an edited consultation link on re-insert instead of appending a sec
   render(<SmsTab active onSent={vi.fn()} />, { wrapper: MemoryRouter });
 
   // First insert.
-  fireEvent.click(await screen.findByRole("button", { name: "Quick Links" }));
+  fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Text Free consultation/i }));
   await waitFor(() => expect(requests("/admin/communications/customer-link")).toHaveLength(1));
   const textbox = await screen.findByRole("textbox", { name: "Text message" });
@@ -74,7 +75,8 @@ it("replaces an edited consultation link on re-insert instead of appending a sec
 
   // Second insert, same kind — must replace the (now-edited, dead) prior
   // clause rather than stack a second one.
-  fireEvent.click(await screen.findByRole("button", { name: "Quick Links" }));
+  fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Text Free consultation/i }));
   await waitFor(() => expect(requests("/admin/communications/customer-link")).toHaveLength(2));
   await waitFor(() => expect(textbox.value).toContain("token2"));

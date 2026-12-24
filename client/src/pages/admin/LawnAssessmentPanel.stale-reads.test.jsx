@@ -91,7 +91,7 @@ it("all photos rejected: stays on capture with the server's retake message", asy
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
   await screen.findByText(/All photos failed quality check. Please retake/);
   expect(screen.getByRole("button", { name: /Analyze 1 Photo/ })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Confirm Scores" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Confirm photos" })).not.toBeInTheDocument();
 });
 
 it("a failed customer read is a failure with Try again, not an empty schedule", async () => {
@@ -101,21 +101,19 @@ it("a failed customer read is a failure with Try again, not an empty schedule", 
   expect(await screen.findByText("Couldn't load today's lawn customers.")).toBeInTheDocument();
   expect(screen.queryByText(/No lawn visits left today/)).not.toBeInTheDocument();
   fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Alice Example")).toBeInTheDocument();
   expect(screen.queryByText("Couldn't load today's lawn customers.")).not.toBeInTheDocument();
 });
 
-it("history shows the stored calendar day, unscored metrics as not scored, and measured zero as 0%", async () => {
+it("history shows the stored calendar day and no score, even from a visit that saved one", async () => {
   answers["/admin/lawn-assessment/history/customer-a"] = () => ok({ history: [historyRow("Synthetic pending read", {
     confirmed_by_tech: false, turf_density: 0, weed_suppression: null, color_health: null, fungus_control: null,
   })] });
   render(<LawnAssessmentPanel />);
   await clickFor(alice, "History");
   expect(await screen.findByText("10/30/2026")).toBeInTheDocument();
-  expect(screen.getAllByText("Not scored")).toHaveLength(3);
-  expect(screen.getByText("0%")).toBeInTheDocument();
-  expect(screen.getByText("40%")).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/\d+%|Not scored|Turf|Thatch/);
   expect(screen.getByText("Not confirmed")).toBeInTheDocument();
 });
 
@@ -198,7 +196,7 @@ it("server search rows show only while their search is typed", async () => {
   expect(screen.getByText("Blair Example")).toBeInTheDocument();
 });
 
-it("history lists the latest visit first and shows Condition on score scale 2", async () => {
+it("history lists the latest visit first", async () => {
   answers["/admin/lawn-assessment/history/customer-a"] = () => ok({ history: [
     historyRow("Older visit", { service_date: "2026-09-01T00:00:00.000Z", score_scale: 1, stress_damage: 33 }),
     historyRow("Newer visit", { service_date: "2026-11-01T00:00:00.000Z", score_scale: 2, stress_damage: 65 }),
@@ -207,9 +205,6 @@ it("history lists the latest visit first and shows Condition on score scale 2", 
   await clickFor(alice, "History");
   await screen.findByText("Newer visit");
   expect(screen.getAllByText(/^(Newer|Older) visit$/).map((n) => n.textContent)).toEqual(["Newer visit", "Older visit"]);
-  expect(screen.getAllByText("Condition")).toHaveLength(1);
-  expect(screen.getByText("65%")).toBeInTheDocument();
-  expect(screen.queryByText("33%")).not.toBeInTheDocument();
 });
 
 it("Back warns before dropping an unconfirmed review, and Stay keeps it", async () => {
@@ -222,12 +217,12 @@ it("Back warns before dropping an unconfirmed review, and Stay keeps it", async 
   await clickFor(alice, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: photoFiles("front") } });
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
-  await screen.findByRole("button", { name: "Confirm Scores" });
+  await screen.findByRole("button", { name: "Confirm photos" });
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(await screen.findByText("Leave without confirming the scores?")).toBeInTheDocument();
+  expect(await screen.findByText("Leave without confirming the photos?")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Stay" }));
-  await waitFor(() => expect(screen.queryByText("Leave without confirming the scores?")).not.toBeInTheDocument());
-  expect(screen.getByRole("button", { name: "Confirm Scores" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("Leave without confirming the photos?")).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "Confirm photos" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
   expect(await screen.findByText("Blair Example")).toBeInTheDocument();
@@ -270,7 +265,7 @@ async function reachReview(container, customer = alice) {
   await clickFor(customer, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: photoFiles("front") } });
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
-  await screen.findByRole("button", { name: "Confirm Scores" });
+  await screen.findByRole("button", { name: "Confirm photos" });
 }
 
 it("a confirmation that lands after the operator left changes nothing on screen", async () => {
@@ -278,60 +273,31 @@ it("a confirmation that lands after the operator left changes nothing on screen"
   answers["/admin/lawn-assessment/assess"] = () => scoredRead();
   const { container } = render(<LawnAssessmentPanel />);
   await reachReview(container);
-  fireEvent.click(screen.getByRole("button", { name: "Confirm Scores" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm photos" }));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
   await screen.findByText("Blair Example");
   await reachReview(container, blair);
   await act(async () => pending["/admin/lawn-assessment/confirm"](ok({ success: true, confirmed: true, assessment: { id: "fixture-assessment", confirmed_by_tech: true } })));
   expect(screen.queryByText("Assessment confirmed.")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Confirm Scores" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Confirm photos" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
 });
 
-it("a confirmed review locks the fill-in score and the irrigation check", async () => {
+it("the review shows no score, and a confirmed one locks the irrigation check", async () => {
   stubPhotoReads();
   answers["/admin/lawn-assessment/assess"] = () => scoredRead({ color_health: null });
   answers["/admin/lawn-assessment/confirm"] = () => ok({ success: true, confirmed: true, assessment: { id: "fixture-assessment", confirmed_by_tech: true } });
   const { container } = render(<LawnAssessmentPanel />);
   await reachReview(container);
-  fireEvent.change(screen.getByLabelText("Enter Color Health"), { target: { value: "70" } });
-  fireEvent.click(screen.getByRole("button", { name: "Confirm Scores" }));
+  expect(document.body.textContent).not.toMatch(/\d+%|Scorecard|Color Health|AI left this blank/);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm photos" }));
   expect(await screen.findByText("Assessment confirmed.")).toBeInTheDocument();
-  expect(screen.getByLabelText("Enter Color Health")).toBeDisabled();
   expect(screen.getByLabelText("Inches per week")).toBeDisabled();
   expect(screen.getByLabelText("Irrigation notes")).toBeDisabled();
   // Done takes the whole row; Retake no longer applies.
   expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Retake" })).not.toBeInTheDocument();
-});
-
-it("each scored metric shows its read once, in its score band's theme color", async () => {
-  stubPhotoReads();
-  answers["/admin/lawn-assessment/assess"] = () => scoredRead({ weed_suppression: 60, thatch_level: 40, color_health: null });
-  const { container } = render(<LawnAssessmentPanel />);
-  await reachReview(container);
-  expect(screen.getAllByText("80%")).toHaveLength(2);
-  for (const tile of screen.getAllByText("80%")) expect(tile).toHaveClass("text-waves-success");
-  expect(screen.getByText("60%")).toHaveClass("text-warn-fg");
-  expect(screen.getByText("40%")).toHaveClass("text-alert-fg");
-  expect(screen.getAllByText("AI left this blank")).toHaveLength(1);
-  expect(screen.getByLabelText("Enter Color Health")).toHaveValue(null);
-});
-
-it("a model disagreement tints its own tile, not a card surface that dark mode paints over", async () => {
-  stubPhotoReads();
-  answers["/admin/lawn-assessment/assess"] = () =>
-    scoredRead({}, { divergenceFlags: [{ metric: "color_health", claude: 82, gemini: 58 }] });
-  const { container } = render(<LawnAssessmentPanel />);
-  await reachReview(container);
-  expect(screen.getByText(/AI models disagreed on 1 metric by more than 20 points/)).toBeInTheDocument();
-  const tile = screen.getByText("Claude 82% · Gemini 58%").parentElement;
-  expect(tile).toHaveTextContent("Color Health");
-  expect(tile).toHaveClass("waves-tint-warn");
-  // admin-dark.css gives every .bg-white surface the dark card color, over the tint.
-  expect(tile).not.toHaveClass("bg-white");
-  expect(screen.getByText("Turf Density").parentElement).not.toHaveClass("waves-tint-warn");
 });
 
 it("turf profile choices read as words while the saved values stay the same", async () => {

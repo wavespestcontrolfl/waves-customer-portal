@@ -5,7 +5,7 @@ const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 // Route notices expire at the end of the visit's ET day. Watering notes
 // follow the actual completion day. Keep disputes and standing notes.
-const DAY_SCOPED_NOTICE_TYPES_SQL = "'customer_visit_photos', 'tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'schedule_block_reminder'";
+const DAY_SCOPED_NOTICE_TYPES_SQL = "'customer_visit_photos', 'tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'schedule_block_reminder', 'truck_left_stop', 'onsite_assessment_visit1'";
 const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$';
 
 function pastDayRouteNoticeSql(alias, today) {
@@ -41,6 +41,35 @@ function pastDayRouteNoticeSql(alias, today) {
   };
 }
 
+// A visit's arrival, to the microsecond. A moved visit keeps its row and gets a new one.
+const arrivalSql = (alias) => `to_char(${alias}.arrived_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')`;
+// "Finish Dana P.?" goes by itself once the visit is closed, moved, arrived at again or someone else's.
+const LEFT_STOP_CLOSED_SQL = "(tech_notifications.type = 'truck_left_stop' AND NOT EXISTS (SELECT 1 FROM scheduled_services ls"
+  + ` WHERE ls.id = CASE WHEN tech_notifications.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (tech_notifications.payload->>'visit_id')::uuid END`
+  + " AND ls.technician_id = tech_notifications.technician_id AND ls.status = 'on_site'"
+  + ` AND ${arrivalSql('ls')} = tech_notifications.payload->>'arrival'))`;
+
+// Not asked yet: the truck left less than 5 minutes ago (truck-left-stop.js).
+const LEFT_STOP_WAITING_SQL = "(tech_notifications.type = 'truck_left_stop' AND COALESCE(tech_notifications.payload->>'waiting', '') = 'true')";
+
+// A text on the technician's own line goes by itself once a person answered that number after it, from the technician's
+// line or the office: a text on its way, a call that reached them, or their call a person took (owner 2026-12-24).
+// People can share a phone, so a reply to another customer on the number is not an answer.
+const { operatorReplySql, withoutProactiveDraftSql, personCallBackSql } = require('./staff-contact');
+const { HOLD_VOICEMAIL_AT_SQL } = require('./admin-alert-contact-witnesses');
+const { callEndedAtSql } = require('./sms-pending-conversations');
+const { phoneIdentitySql } = require('./sms-response-policy');
+const sameSender = (alias, column) => `${phoneIdentitySql(`${alias}.${column}`)} = ${phoneIdentitySql("(tech_notifications.payload->>'from')")}`
+  + ` AND (${alias}.customer_id IS NULL OR tech_notifications.payload->>'customer_id' IS NULL OR ${alias}.customer_id::text = tech_notifications.payload->>'customer_id')`;
+const callAfterText = (endedAt) => `cl.status = 'completed' AND cl.created_at > tech_notifications.created_at - interval '1 day' AND ${endedAt} > tech_notifications.created_at`;
+// A held call sent to voicemail had a person on it only up to then, not until the recording ended.
+const personLeftAt = `COALESCE(${HOLD_VOICEMAIL_AT_SQL}, ${callEndedAtSql('cl')})`;
+const TEXT_ANSWERED_SQL = "(tech_notifications.type = 'tech_line_sms' AND ("
+  + "EXISTS (SELECT 1 FROM sms_log os WHERE os.direction = 'outbound' AND os.status IN ('sent', 'delivered')"
+  + ` AND os.created_at > tech_notifications.created_at AND ${operatorReplySql('os')} AND ${withoutProactiveDraftSql('os')} AND ${sameSender('os', 'to_phone')})`
+  + ` OR EXISTS (SELECT 1 FROM call_log cl WHERE cl.direction = 'outbound' AND ${callAfterText(callEndedAtSql('cl'))} AND ${personCallBackSql('cl')} AND ${sameSender('cl', 'to_phone')})`
+  + ` OR EXISTS (SELECT 1 FROM call_log cl WHERE cl.direction = 'inbound' AND cl.answered_by = 'human' AND ${callAfterText(personLeftAt)} AND ${sameSender('cl', 'from_phone')})))`;
+
 // Apply exactly the same live rules to Today and to the space available
 // for a milestone. A disabled detector no longer clears old tracking cards.
 function scopeRouteNotices(q, conn, today, unreadOnly = true) {
@@ -48,6 +77,8 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   for (const type of ['storm_watch_alert', 'weather_safety_advisory']) {
     q = q.where(function fresh() { this.whereNot({ type }).orWhereRaw("created_at >= now() - interval '6 hours'"); });
   }
+  // Four days covers a weekend off (tech-win-alerts.js recent).
+  q = q.whereRaw("(type NOT IN ('scoreboard_win', 'tech_win') OR created_at >= now() - interval '96 hours')");
   const photos = require('./visit-prep-tech-alert');
   if (!require('../config/feature-gates').gateEnvValue('GATE_NOSHOW_DETECTOR')) {
     q = q.whereNot({ type: 'follow_through_tracking' });
@@ -56,6 +87,7 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   const hidden = hiddenVisitCardSql('tech_notifications', today);
   const past = pastDayRouteNoticeSql('tech_notifications', today);
   q = q.whereRaw('NOT ' + hidden.sql, hidden.bindings).whereRaw('NOT ' + past.sql, past.bindings);
+  q = q.whereRaw('NOT ' + LEFT_STOP_CLOSED_SQL).whereRaw(`NOT ${LEFT_STOP_WAITING_SQL}`).whereRaw(`NOT ${TEXT_ANSWERED_SQL}`);
   return unreadOnly ? q.where({ read: false }) : q;
 }
-module.exports = { scopeRouteNotices, UUID_PATTERN, FEED_LIMIT };
+module.exports = { scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };

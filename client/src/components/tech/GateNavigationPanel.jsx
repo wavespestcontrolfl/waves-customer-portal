@@ -91,7 +91,7 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
   const submit = async (ev) => {
     ev.preventDefault();
     if (outcome === 'verified_here' && !coords && !gateId) {
-      setError('Tap "Use my parked GPS" first to pin this open gate.'); return;
+      setError('Tap GPS first to pin this open gate.'); return;
     }
     setBusy(true); setError('');
     try {
@@ -124,9 +124,9 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
       />
       <div className={ACTION_STRIP}>
         <Button density="touch" onClick={grabGps} disabled={busy}>
-          {coords ? `GPS pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})` : 'Use my parked GPS'}
+          {coords ? `GPS pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})` : 'GPS'}
         </Button>
-        <Button density="touch" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send report'}</Button>
+        <Button density="touch" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send'}</Button>
         <Button density="touch" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
       </div>
       {error && <div className="text-14 text-alert-fg">{error}</div>}
@@ -196,24 +196,24 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
 
 function GateActionButtons({ entryHref, hideEntry, houseHref, canSpeak, speaking, onToggleSpeak, hasTrack, showTrack, onToggleTrack }) {
   // With a visitor gate known, the gate is the way in: the straight-to-house link is quiet and comes last.
-  const [houseLook, houseLabel] = entryHref ? ['ghost', 'Direct to house'] : ['primary', 'Drive to house'];
-  const house = houseHref && <a key="house" href={houseHref} target="_blank" rel="noopener noreferrer" className={driveLink(houseLook)}>{houseLabel}</a>;
+  const [houseLook, houseName] = entryHref ? ['ghost', 'Direct to house'] : ['primary', 'Drive to house'];
+  const house = houseHref && <a key="house" href={houseHref} target="_blank" rel="noopener noreferrer" aria-label={houseName} className={driveLink(houseLook)}>House</a>;
   // A control that stops or hides what it started takes the quiet look.
-  const [speakLook, speakLabel] = speaking ? ['ghost', 'Stop brief'] : ['primary', 'Read gate brief'];
-  const [trackLook, trackLabel] = showTrack ? ['ghost', 'Hide inside path'] : ['primary', 'Guide inside (offline)'];
+  const [speakLook, speakLabel, speakName] = speaking ? ['ghost', 'Stop', 'Stop brief'] : ['primary', 'Read', 'Read gate brief'];
+  const [trackLook, trackLabel, trackName] = showTrack ? ['ghost', 'Hide', 'Hide inside path'] : ['primary', 'Inside', 'Guide inside (offline)'];
   const actions = [
     entryHref && !hideEntry && (
-      <a key="entry" href={entryHref} target="_blank" rel="noopener noreferrer" className={driveLink('primary')}>
-        <Navigation size={16} aria-hidden="true" />Drive to Visitor Gate
+      <a key="entry" aria-label="Drive to Visitor Gate" href={entryHref} target="_blank" rel="noopener noreferrer" className={driveLink('primary')}>
+        <Navigation size={16} aria-hidden="true" />Gate
       </a>
     ),
     !entryHref && house,
     canSpeak && (
-      <Button key="speak" density="touch" variant={speakLook} onClick={onToggleSpeak}>
+      <Button key="speak" density="touch" aria-label={speakName} variant={speakLook} onClick={onToggleSpeak}>
         <Volume2 size={16} aria-hidden="true" />{speakLabel}
       </Button>
     ),
-    hasTrack && <Button key="track" density="touch" variant={trackLook} onClick={onToggleTrack}>{trackLabel}</Button>,
+    hasTrack && <Button key="track" density="touch" aria-label={trackName} variant={trackLook} onClick={onToggleTrack}>{trackLabel}</Button>,
     entryHref && house,
   ].filter(Boolean);
   return <div className={actions.length > 2 ? ACTION_STRIP : ACTION_PAIR}>{actions}</div>;
@@ -228,7 +228,7 @@ function ExitBriefRow({ exitGate, hasRestrictedExit }) {
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-zinc-200 pt-2 text-ink-secondary">
       <span>{label}</span>
-      {exitHref && <a href={exitHref} target="_blank" rel="noopener noreferrer" className={driveLink('primary')}>Drive to Exit Gate</a>}
+      {exitHref && <a aria-label="Drive to Exit Gate" href={exitHref} target="_blank" rel="noopener noreferrer" className={driveLink('primary')}>Exit</a>}
     </div>
   );
 }
@@ -266,17 +266,17 @@ function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleRep
   const showRecorder = Boolean(visitId && entryGateId) && !hasTrack;
   if (!visitId || (!onToggleReport && !showRecorder)) return null;
   const canSave = recorder.recording || recorder.hasPending;
-  const recLabel = recorder.recording ? `Save inside path (${recorder.count} pts)` : recorder.hasPending ? `Retry save path (${recorder.count} pts)` : 'Record inside path';
+  const [recLabel, recName] = recorder.recording ? ['Save', `Save inside path (${recorder.count} pts)`] : recorder.hasPending ? ['Retry', `Retry save path (${recorder.count} pts)`] : ['Record', 'Record inside path'];
   return (
     <div className={`mt-2 border-0 border-t border-solid border-zinc-200 pt-2 ${ACTION_PAIR}`}>
       {onToggleReport && (
         <Button density="touch" variant={showReport ? 'ghost' : 'primary'} onClick={onToggleReport}>
-          {showReport ? 'Close report' : 'Report gate issue'}
+          {showReport ? 'Close' : 'Report gate issue'}
         </Button>
       )}
       {showRecorder && (
-        <Button density="touch" disabled={recorder.saving} onClick={canSave ? recorder.finish : recorder.start}>
-          {recLabel}
+        <Button density="touch" aria-label={recName} disabled={recorder.saving} onClick={canSave ? recorder.finish : recorder.start}>
+          {recLabel}{canSave && ` (${recorder.count})`}
         </Button>
       )}
     </div>

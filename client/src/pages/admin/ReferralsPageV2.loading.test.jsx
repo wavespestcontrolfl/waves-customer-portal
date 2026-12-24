@@ -56,7 +56,7 @@ describe("Referrals page: one Overview", () => {
       }[key] || {});
     }));
     const { container } = renderPage("/admin/referrals?tab=analytics");
-    expect(await screen.findByText("30 unique")).toBeInTheDocument();
+    expect(await screen.findByText("41 · 30 unique")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Analytics" })).toBeNull();
     expect(screen.getAllByText(/rewards/i)).toHaveLength(1);
@@ -102,7 +102,7 @@ describe("Referrals page: promoters past the first page", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Queue \(/ }, { timeout: 15000 }));
     fireEvent.click(screen.getByRole("button", { name: "Promoters" }));
     expect(await screen.findByText("Example Promoter 1")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Example Promoter 51")).toBeInTheDocument();
     expect(promoterCalls.at(-1)).toContain("page=2");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search promoters" }), { target: { value: "Promoter 60" } });

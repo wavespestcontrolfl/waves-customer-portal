@@ -1,10 +1,11 @@
 const { lawnScoreValue, resolveStressDamage, calculateLawnOverallScore } = require('../../../shared/lawn-scores.cjs');
+const { normalizeApplicationMethod } = require('../../../shared/application-method.cjs');
 const crypto = require('crypto');
 const { deriveIrrigationInchesPerWeek } = require('@waves/irrigation-runtime');
 const { irrigationRateOptions, storedRateTable, liveRateTable } = require('../irrigation-rates');
 const db = require('../../models/db');
 const logger = require('../logger');
-const { pairBeforeAfterPhotos, photoZoneLabel } = require('../lawn-visit-input');
+const { photoZoneLabel } = require('../lawn-visit-input');
 const { SHOT_CAP: LAWN_SHOT_LIST_CAP, carriesShotListMarker, labelPicksFromStored, pickedReportLabel } = require('../lawn-photo-shots');
 const { buildLawnPhotoSet } = require('./lawn-photo-set');
 const { frozenCoverageDefaultsOnly, coverageVerdictStamp } = require('./lawn-coverage-verdict');
@@ -32,10 +33,8 @@ const { lawnNewSodPayload } = require('../lawn-sod-report-card');
 const { attachLongerCycles } = require('./lawn-longer-cycles');
 const { buildMowingHeightContext } = require('./turf-height');
 const { buildLawnReportV2 } = require('./lawn-report-v2');
-const { selectPriorVisit, resolveVisitMemoryForRender, storedVisitMemoryFor, publicSinceLast, hasTreatmentMemory } = require('./lawn-visit-memory');
-const {
-  buildLawnProgress, deriveAssessmentConfidence, divergentMetricsFrom, photoQualityForConfidence, scoresFromAssessmentRow,
-} = require('./lawn-progress');
+const { selectPriorVisit, resolveVisitMemoryForRender, publicSinceLast, hasTreatmentMemory } = require('./lawn-visit-memory');
+const { dropLawnScores, withoutScoreText } = require('./report-without-scores');
 const { buildSinceLastCopy } = require('./lawn-since-last-copy');
 const { resolveNitrogenApplied, resolveProgramVisit } = require('./lawn-program-line');
 const { roundStepForVisit } = require('../lawn-rounds');
@@ -108,6 +107,7 @@ const {
 const PLAN_CALLBACK_RESERVICE_KEYS = new Set(['pest_re_service', 'lawn_re_service']);
 const { isActivePlanCustomer } = require('../waveguard-existing-services');
 const { isPerformedVisitOutcome, NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+const { CUSTOMER_DECLINED, DECLINED_VISIT_COPY } = require('../visit-outcomes');
 const { serviceRecordSuppressesCustomerArtifacts, customerVisibleServiceRecordPredicate } = require('../pest-pressure/history-filter');
 // "Near you" privacy floor: a lawn pest is named for a city only once this
 // many OTHER customers there had it in the window, so one household's
@@ -1287,8 +1287,7 @@ function isSpotApplication(app) {
   // Only a RECORDED spot method: a legacy row with no stored method has one inferred from its
   // category (every herbicide reads as a spot), and its area is a whole-lawn area.
   if (app?.methodInferred === true) return false;
-  const { normalizeServiceReportApplicationMethod } = require('../complete-scheduled-service');
-  return normalizeServiceReportApplicationMethod(app?.method ?? app?.applicationMethod) === 'spot_treatment';
+  return normalizeApplicationMethod(app?.method ?? app?.applicationMethod) === 'spot_treatment';
 }
 
 function metricValue(metric, context) {
@@ -2393,13 +2392,6 @@ function findingSeverityForObservation(text) {
   return 'low';
 }
 
-// A category delta is meaningful only when BOTH visits scored that category.
-// A missing value means "not assessed", not 0 — returning null keeps the report
-// from fabricating a full-magnitude improvement/regression against a blank.
-function lawnScoreDelta(afterValue, beforeValue) {
-  return afterValue == null || beforeValue == null ? null : afterValue - beforeValue;
-}
-
 // Legacy lawn assessments (pre single-voice fix) joined each photo's/model's
 // observations with ' | ', which surfaced as contradictory run-on prose on the
 // report. The current pipeline stores a single primary voice; collapse any
@@ -2426,36 +2418,11 @@ function formatLawnAssessmentScore(row) {
     fungusControl: lawnScoreValue(row.fungus_control),
     thatchScore: lawnScoreValue(row.thatch_level),
     season: row.season || null,
-    observations: row.observations || '',
-    aiSummary: row.ai_summary || null,
-    recommendations: parseJsonObject(row.recommendations),
+    observations: withoutScoreText(row.observations || ''),
+    aiSummary: withoutScoreText(row.ai_summary) || null,
+    recommendations: withoutScoreText(parseJsonObject(row.recommendations)),
     stressFlags: parseJsonObject(row.stress_flags),
   };
-}
-
-function lawnAssessmentSummary(current, initial, count) {
-  if (!current) return '';
-  if (!initial || count < 2) {
-    return 'This is your first lawn health assessment. Future reports will show the trend.';
-  }
-  const delta = lawnScoreDelta(current.overallScore, initial.overallScore);
-  // One of the two assessments has no overall score yet — don't claim a trend.
-  if (delta == null) return 'Lawn health is being tracked across your assessments.';
-  if (delta > 0) return `Lawn health is up ${delta} point${delta === 1 ? '' : 's'} since your first assessment.`;
-  if (delta < 0) return `Lawn health is down ${Math.abs(delta)} point${Math.abs(delta) === 1 ? '' : 's'} since your first assessment.`;
-  return 'Lawn health is holding steady since your first assessment.';
-}
-
-function hasLawnAssessmentCustomerSignal(lawnAssessment) {
-  if (!lawnAssessment) return false;
-  if (String(lawnAssessment.snapshot?.summary || '').trim()) return true;
-  if (String(lawnAssessment.customerSummary || '').trim()) return true;
-  if (Array.isArray(lawnAssessment.photos) && lawnAssessment.photos.length) return true;
-  const scores = lawnAssessment.scores || {};
-  if (Object.values(scores).some((value) => value != null && value !== '')) return true;
-  if (String(lawnAssessment.observations || '').trim()) return true;
-  const recommendations = lawnAssessment.recommendations || {};
-  return Object.values(recommendations).some((value) => String(value || '').trim());
 }
 
 function lawnProgramFallbackContext() {
@@ -2773,41 +2740,27 @@ async function lawnPhotoUrl(photo) {
   return signLawnPhotoS3Key(preferredPhotoS3Key(photo));
 }
 
-async function loadLawnProgressionFrames({ historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights }) {
-  if (!Array.isArray(historyRows) || historyRows.length < 2) return null;
-  const ids = [...new Set(historyRows.map((r) => r?.id).filter(Boolean))];
-  if (ids.length < 2) return null;
-  const allPhotos = await knex('lawn_assessment_photos')
-    .whereIn('assessment_id', ids)
-    .where({ customer_visible: true })
-    .orderBy('is_best_photo', 'desc')
-    .orderBy('quality_score', 'desc')
-    .orderBy('photo_order', 'asc')
-    .catch(() => []);
-  const photosByAssessment = new Map();
-  for (const p of allPhotos) {
-    const key = String(p.assessment_id);
-    if (!photosByAssessment.has(key)) photosByAssessment.set(key, []);
-    photosByAssessment.get(key).push(p);
+// `{ progressSlider }` for the top of the live lawn and tree & shrub reports (owner 2026-12-22), else `{}`. Read only
+// by the live /data render (opts.lawnLighting, as for the visit light): never the PDF or /ask.
+// A failed read leaves the slider off; the report still renders.
+async function loadProgressSlider({ service, serviceLine, opts, photos, lawnAssessment, reportV2, propertyHistoryEnabled, readVisitLights, knex }) {
+  const liveView = opts.lawnLighting === true && opts.mode === 'live';
+  if (!liveView || !['lawn', 'tree_shrub'].includes(serviceLine)) return {};
+  const { loadLawnSliderForReport, loadTreeShrubSlider, flagSliderPhoto } = require('../progress-slider');
+  try {
+    const progressSlider = serviceLine === 'tree_shrub'
+      ? await loadTreeShrubSlider({ service, knex, signUrl: signLawnPhotoS3Key })
+      : await loadLawnSliderForReport({
+        assessmentId: lawnAssessment?.assessmentId, customerId: service.customer_id, propertyHistoryEnabled, knex, readVisitLights,
+        signUrl: signLawnPhotoS3Key, lightMatchLive: lawnPhotoLightMatchLive(),
+      });
+    if (!progressSlider) return {};
+    flagSliderPhoto(progressSlider, [photos, lawnAssessment?.photos, reportV2?.photos, reportV2?.photoSet]);
+    return { progressSlider };
+  } catch (err) {
+    logger.warn(`[report-data] photo slider unavailable for ${service.id}: ${err?.code || err?.name || 'Error'}`);
+    return {};
   }
-  let lightsByAssessment = new Map();
-  if (readVisitLights) {
-    try {
-      lightsByAssessment = await readVisitLights(ids);
-    } catch { /* fail-soft: unknown light falls back to Visit 1 */ }
-  }
-  const { buildProgressionFrames } = require('../lawn-photo-progression');
-  const result = await buildProgressionFrames({
-    historyRows,
-    photosByAssessment,
-    lightsByAssessment,
-    currentAssessment: assessment,
-    scoreOf: (row) => calculateLawnOverallScore(row),
-    dateOf: (row) => (propertyHistoryEnabled ? (row.visit_date || row.service_date) : row.service_date),
-    signUrl: signLawnPhotoS3Key,
-    lightMatchLive: lawnPhotoLightMatchLive(),
-  });
-  return result?.frames?.length >= 2 ? { progression: result.frames } : {};
 }
 
 // Raised when a render pins an assessment that this report cannot legitimately
@@ -2890,7 +2843,7 @@ class PinnedAssessmentUnavailable extends Error {
 // p14 (2026-12-21): resolveCustomerPhotoSummary falls back to screened aiSummary
 // when observations contains internal tech coaching, photo-linked kept symptom
 // findings print on 70-84 healthy cards, and seasonal filler strips from todaysResult.
-const LAWN_RENDER_STRATEGY = 'p14-lawn-ai-summary-and-findings-20261221';
+const LAWN_RENDER_STRATEGY = 'p15-no-lawn-scores-20261223';
 
 // ':wr=1' for a frozen visit; otherwise ':wr=1:<hash>' of the (product, rule)
 // pairs the render would use. Reads the record itself, so a partial row from a
@@ -3450,7 +3403,7 @@ async function resolveLawnPhotoAssessmentIds(service, knex = db, options = {}) {
   return ids;
 }
 
-async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, trendOut, preview = false, readVisitLights = null } = {}) {
+async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, preview = false } = {}) {
   if (serviceLine !== 'lawn') return null;
   const { assessment, historyRows } = await resolveLawnAssessmentAndHistory(service, knex, { pinnedAssessmentId, propertyHistoryEnabled, lawnHistory });
   if (!assessment) return null;
@@ -3465,9 +3418,7 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     visitMemoryOut.serviceDate = ymd(assessment.visit_date || assessment.service_date);
     visitMemoryOut.priorVisit = propertyHistoryEnabled ? selectPriorVisit(historyRows, assessment.id) : null;
   }
-  const initialRow = historyRows[0] || assessment;
   const currentScore = formatLawnAssessmentScore(assessment);
-  const initialScore = formatLawnAssessmentScore(initialRow);
 
   // GATE_LAWN_SHOT_LIST (P18): a visit can carry up to 8 photos, and each
   // payload photo gains its customer-facing zoneLabel. Off = the 5-photo limit
@@ -3504,13 +3455,6 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     ...(pickedLabelFor(photo) ? { labelPicked: pickedLabelFor(photo) } : {}),
     isBest: !!photo.is_best_photo,
     qualityScore: photo.quality_score ?? null,
-    scores: {
-      turfDensity: lawnScoreValue(photo.turf_density),
-      weedCoverage: lawnScoreValue(photo.weed_coverage),
-      colorHealth: photo.color_health != null ? Number(photo.color_health) : null,
-      fungalActivity: photo.fungal_activity || null,
-      thatchVisibility: photo.thatch_visibility || null,
-    },
     observations: photo.observations || '',
     takenAt: photo.taken_at || photo.created_at || null,
   })));
@@ -3554,116 +3498,6 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
       photoFindingsUnresolved = 1;
     }
   }
-  // GATE_LAWN_VISIT_MEMORY (P13): the progress engine's score inputs, handed
-  // out through the same internal out-param (never the payload). The prior is
-  // the property-scoped history row selectPriorVisit chose; confidence is read
-  // from what this render already loaded (the visible photos' quality and the
-  // models' divergence flags), so there is no extra query.
-  if (visitMemoryOut && typeof visitMemoryOut === 'object') {
-    // A prior is any strictly earlier history row (property-scoped, capped at
-    // this visit). The call site resolves it by the FROZEN sinceLast's
-    // priorAssessmentId, so treatments are never judged on another visit's
-    // scores when history changes after the freeze.
-    const currentDay = String(visitMemoryOut.serviceDate || '').slice(0, 10);
-    const priorInputFor = (assessmentId) => {
-      if (assessmentId == null) return null;
-      const row = historyRows.find((r) => String(r.id) === String(assessmentId));
-      const date = row ? ymd(row.service_date) : null;
-      if (!row || !date || !currentDay || date >= currentDay) return null;
-      return {
-        assessmentId: String(row.id),
-        date,
-        season: row.season || null,
-        scores: scoresFromAssessmentRow(row),
-        divergentMetrics: divergentMetricsFrom(parseJsonArray(row.divergence_flags)),
-      };
-    };
-    visitMemoryOut.progressInput = {
-      current: {
-        date: visitMemoryOut.serviceDate,
-        season: assessment.season || null,
-        isBaseline: !!assessment.is_baseline,
-        scores: scoresFromAssessmentRow(assessment),
-        confidence: deriveAssessmentConfidence({
-          photos: latestPhotos.map(photoQualityForConfidence),
-          divergenceFlags: parseJsonArray(assessment.divergence_flags),
-        }),
-      },
-      prior: priorInputFor(visitMemoryOut.priorVisit?.assessmentId),
-      priorInputFor,
-    };
-  }
-
-  let beforeAfter = null;
-  let progressionPart = {};
-  if (historyRows.length >= 2) {
-    // The before/after slider claims "the same lawn, then vs now" — pairing the
-    // best photo of each visit regardless of WHERE it was taken produced a bed
-    // photo next to a curb-strip photo (audit 2026-07-28). Pair by ZONE: pull
-    // both visits' visible photos (already rank-ordered), find the first shared
-    // zone, and take each side's best photo from it — anchoring on only the
-    // single best "before" photo missed valid pairs when a lower-ranked zone
-    // matched (pre-push audit P1). Photos without recorded zones (older rows)
-    // fall back to best-vs-best; when both sides record zones but none match,
-    // drop the photo pair (the score delta still reports) rather than show a
-    // false comparison.
-    //
-    // Owner ruling 2026-09-24: the technician zone vocabulary is now front /
-    // close_up / trouble. Only 'front' is the same spot every visit, so only
-    // 'front' pairs across visits going forward. 'close_up' and 'trouble' are
-    // a different spot each time and must NEVER pair, even when both sides
-    // happen to record the same zone value. Legacy 'back'/'side' rows
-    // (recorded before this rename, no longer accepted as new input) still
-    // pair with each other — a same-legacy-zone match is still a real
-    // same-location comparison, so history keeps its existing pairs.
-    const photosFor = (assessmentId) => knex('lawn_assessment_photos')
-      .where({ assessment_id: assessmentId, customer_visible: true })
-      .orderBy('is_best_photo', 'desc')
-      .orderBy('quality_score', 'desc')
-      .orderBy('photo_order', 'asc')
-      // read-failure-exempt: before/after photo pair only
-      .catch(() => []);
-    const [beforeCandidates, afterCandidates] = await Promise.all([
-      photosFor(initialRow.id),
-      photosFor(assessment.id),
-    ]);
-    // Only an explicitly recorded zone is a location claim. photo_type looks
-    // locational ('front_yard') but the primary save path synthesizes it from
-    // UPLOAD ORDER (admin-lawn-assessment.js — i===0 → 'front_yard'), so
-    // keying on it would falsely pair two arbitrary first-selected photos as
-    // the same area (codex P1 #3038 r3). Photos without real zones fall back
-    // to best-vs-best, same as before this change.
-    const { before: beforePhoto, after: afterPhoto } = pairBeforeAfterPhotos(beforeCandidates, afterCandidates);
-    beforeAfter = {
-      before: {
-        date: initialRow.service_date,
-        photoUrl: beforePhoto ? await lawnPhotoUrl(beforePhoto) : null,
-        overallScore: calculateLawnOverallScore(initialRow),
-        notes: initialRow.observations || '',
-      },
-      after: {
-        date: propertyHistoryEnabled ? assessment.visit_date : assessment.service_date,
-        photoUrl: afterPhoto ? await lawnPhotoUrl(afterPhoto) : null,
-        overallScore: calculateLawnOverallScore(assessment),
-        notes: assessment.observations || '',
-      },
-      improvement: {
-        turfDensity: lawnScoreDelta(lawnScoreValue(assessment.turf_density), lawnScoreValue(initialRow.turf_density)),
-        weedSuppression: lawnScoreDelta(lawnScoreValue(assessment.weed_suppression), lawnScoreValue(initialRow.weed_suppression)),
-        colorHealth: lawnScoreDelta(lawnScoreValue(assessment.color_health), lawnScoreValue(initialRow.color_health)),
-        stressDamage: lawnScoreDelta(resolveStressDamage(assessment), resolveStressDamage(initialRow)),
-        fungusControl: lawnScoreDelta(lawnScoreValue(assessment.fungus_control), lawnScoreValue(initialRow.fungus_control)),
-        thatchLevel: lawnScoreDelta(lawnScoreValue(assessment.thatch_level), lawnScoreValue(initialRow.thatch_level)),
-        overall: lawnScoreDelta(calculateLawnOverallScore(assessment), calculateLawnOverallScore(initialRow)),
-      },
-    };
-    progressionPart = await loadLawnProgressionFrames({
-      historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights,
-    })
-      // read-failure-exempt: display-only photo progression slider frames
-      .catch(() => ({}));
-  }
-
   const turfProfile = await knex('customer_turf_profiles')
     .where({ customer_id: service.customer_id, active: true })
     .first()
@@ -3678,10 +3512,6 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     .where({ customer_id: service.customer_id })
     .first()
     .catch(() => { prefsReadFailed = true; if (readFailures) readFailures.add('property_preferences'); return null; });
-  // Lighting: which visit each trend point is (internal; never the payload).
-  if (trendOut && typeof trendOut === 'object') {
-    trendOut.rows = historyRows.map((row) => ({ id: String(row.id), date: row.service_date, colorHealth: lawnScoreValue(row.color_health) }));
-  }
   const trend = historyRows.map((row) => ({
     date: row.service_date,
     overallScore: calculateLawnOverallScore(row),
@@ -3706,7 +3536,6 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
       snapshotId: snapshot.id,
     }, knex)
     : [];
-  const defaultCustomerSummary = lawnAssessmentSummary(currentScore, initialScore, trend.length);
   const fawnSnapshot = parseJsonObject(assessment.fawn_snapshot);
   // Mirror the report payload's conditions merge (service.conditions +
   // service.weather_data) so the water line reads the same rain the hero
@@ -3941,15 +3770,12 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     serviceId: assessment.service_id || null,
     assessmentDate: propertyHistoryEnabled ? assessment.visit_date : assessment.service_date,
     scores: currentScore,
-    initialScores: initialScore,
     trend,
     photos,
     ...(photoSet.length ? { photoSet } : {}),
-    beforeAfter,
-    ...progressionPart,
-    recommendations: parseJsonObject(assessment.recommendations),
-    observations: singleVoiceObservation(assessment.observations),
-    aiSummary: assessment.ai_summary || null,
+    recommendations: currentScore.recommendations,
+    observations: singleVoiceObservation(currentScore.observations),
+    aiSummary: currentScore.aiSummary,
     // Explicit vision overwatering tell (mushrooms/standing water/algae), persisted
     // in composite_scores. Cross-checked with the water-balance surplus on the
     // report. Older assessments lack it → client also falls back to a low
@@ -4008,8 +3834,7 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     } : (propertyPrefs ? {
       irrigationInchesPerWeek: reportScheduleUnconfirmed({ propertyPrefs, turfProfile: null, assessment }) ? null : prefsInchesFor(propertyPrefs, portalIrrigationInches),
     } : null),
-    customerSummary: snapshot?.summary || defaultCustomerSummary,
-    trendSummary: defaultCustomerSummary,
+    customerSummary: withoutScoreText(snapshot?.summary) || null,
   };
   if (photoSetUnresolved) {
     Object.defineProperty(lawnAssessmentPayload, 'photoSetUnresolved', { value: photoSetUnresolved, enumerable: false });
@@ -4883,8 +4708,27 @@ async function loadUpcomingVisitsCardContext({ service, serviceLine, knex, previ
   }
 }
 
-function shouldRunLiveNarrative(opts) {
-  return opts?.mode === 'live' && opts?.skipNarrativeGeneration !== true;
+// A frozen card on a visit the customer declined: its result, findings and gauge all say work was done or
+// something was checked, so the report prints none of them. Only the technician's reviewed report stands.
+// The stored card keeps every answer.
+function declinedVisitCard(card, visitOutcome) {
+  if (!card || visitOutcome !== CUSTOMER_DECLINED) return card;
+  const reviewed = card.todaysResult?.bodySource === 'technician_report' && card.todaysResult.body;
+  const { headline, body } = DECLINED_VISIT_COPY;
+  const todaysResult = reviewed ? { headline, body: reviewed, bodySource: 'technician_report' } : { headline, body };
+  return { ...card, todaysResult, findings: [], activity: null };
+}
+
+function declinedVisitEvents(events, visitOutcome) {
+  if (visitOutcome !== CUSTOMER_DECLINED) return events;
+  const { timelineLabel: label, timelineDescription: customerVisibleDescription } = DECLINED_VISIT_COPY;
+  return events.map((event) => (event.type === 'service_completed' ? { ...event, label, customerVisibleDescription } : event));
+}
+
+// Never on a visit the customer declined: the writers describe the work done, and the
+// recap already says the service was not completed.
+function shouldRunLiveNarrative(opts, visitOutcome) {
+  return visitOutcome !== CUSTOMER_DECLINED && opts?.mode === 'live' && opts?.skipNarrativeGeneration !== true;
 }
 
 function attachBoraCareSummary(service, payload) {
@@ -4939,7 +4783,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const ownNote = carriesReportNote(service.structured_notes);
   const reportCard = (snapshot) => {
     const card = withoutDarkFourSectionBody(snapshot);
-    return ownNote ? withoutReportTextBody(card) : card;
+    return declinedVisitCard(ownNote ? withoutReportTextBody(card) : card, protocol.visitOutcome);
   };
   // Typed specialty completion snapshot (persisted at completion — the
   // immutable source for Today's Result + customer-labeled findings). Its
@@ -5393,7 +5237,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // runs: no reads, no writes, no new payload key.
   const visitMemoryLive = serviceLine === 'lawn' && typeof featureGates.lawnVisitMemoryLive === 'function' && featureGates.lawnVisitMemoryLive();
   const visitMemoryOut = {};
-  const trendOut = {};
   // Lawn lighting-aware color & smart progression (owner 2026-10-04 / 2026-12-03;
   // needs GATE_LAWN_VISIT_ASSESSMENT). Read at most once per render (memoized)
   // and ONLY when opts.lawnLighting === true (live /data); /ask & PDF read nothing.
@@ -5415,13 +5258,11 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       // undefined = unpinned (live snapshot); null = the signature saw none.
       pinnedWeekPlanAvailableAt: opts.pinnedWeekPlanAvailableAt,
       ...(visitMemoryLive ? { visitMemoryOut } : {}),
-      trendOut,
       readFailures,
       // Opt-in: only the renders that print the block read the run (never /ask).
       photoFindings: opts.lawnPhotoFindings === true,
       // Admin preview: the week-weather freeze is skipped (see `preview` above).
       preview,
-      readVisitLights,
     }),
     serviceLine === 'lawn'
       ? loadLawnMowingHeightContext(service, knex, { lawnEligibleVisitIds, readFailures })
@@ -5553,7 +5394,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       console.warn(`[report-data] render-time treatment reconciliation skipped: ${guardErr.message}`);
     }
   }
-  const hasLawnAssessmentSignal = hasLawnAssessmentCustomerSignal(lawnAssessment);
+  const hasLawnAssessmentSignal = Boolean(lawnAssessment);
 
   // Typed reports carry their real findings in the snapshot (rendered by
   // TypedFindingsCard) — the legacy no-activity fallback would contradict
@@ -5757,7 +5598,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     areaLabels,
     evidenceLevel,
   });
-  const workflowEvents = buildWorkflowEvents({
+  const workflowEvents = declinedVisitEvents(buildWorkflowEvents({
     service: {
       ...service,
       scheduled_en_route_at: scheduledService?.en_route_at || null,
@@ -5771,7 +5612,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     structured,
     serviceData,
     serviceLine,
-  });
+  }), protocol.visitOutcome);
   const visitTimeline = buildVisitTimeline({
     service: {
       ...service,
@@ -5792,7 +5633,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     // Typed specialty reports name the actual service in the completed event.
     serviceLabel: typedSnapshot ? (linkedServiceName || null) : null,
     customerInteraction: service.customer_interaction || structured.customerInteraction || structured.customer_interaction || null,
-    config: visitTimelineConfig,
+    config: visitTimelineConfig, visitOutcome: protocol.visitOutcome,
   });
   const timingOptions = { structured, serviceData, workflowEvents };
   const arrivalTime = resolveReportArrivalTime(service, scheduledService, timingOptions);
@@ -6059,17 +5900,8 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     pressureIndex,
     linearFt,
     serviceData,
-  }).map((metric) => {
-    if (lawnAssessment && metric.key === 'pressure_index') {
-      return {
-        ...metric,
-        key: 'lawn_health',
-        label: 'Lawn health',
-        value: lawnAssessment.scores?.overallScore ?? null,
-        unit: '%',
-        format: 'integer',
-      };
-    }
+  // A lawn visit has no pressure reading, and its lawn score is never shown.
+  }).filter((metric) => !(lawnAssessment && metric.key === 'pressure_index')).map((metric) => {
     // Typed gauge types replace the pressure metric with their activity
     // level (worded, not numeric, in the client — value drives the band).
     if (activity && metric.key === 'pressure_index') {
@@ -6313,29 +6145,12 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       }
       // GATE_LAWN_REPORT_POLISH: the longer-cycles line, from the decision frozen at completion (lawn-longer-cycles.js).
       attachLongerCycles(reportV2, reportFacts.frozenLongerCycles('lawn', service.structured_notes));
-      // The "Color & Vigor" trend states a latest-versus-previous color reading, so
-      // it stays only when those two visits are in known, compatible light (the
-      // series is never rebuilt or relabeled: it is whole or absent). The overall
-      // and the other category trends are raw readings and stay.
-      if (lightingGateOn && reportV2 && reportV2.trends && reportV2.trends.color) {
-        const lighting = require('../lawn-lighting');
-        let keep = false;
-        try {
-          const tail = lighting.colorTrendTail(trendOut.rows, require('./lawn-report-v2').monthLabel);
-          if (tail) {
-            const lights = await readVisitLights([tail.latestId, tail.previousId]);
-            keep = lighting.colorComparability(lights.get(tail.latestId), lights.get(tail.previousId)).comparable;
-          }
-        } catch { keep = false; }
-        if (!keep) delete reportV2.trends.color;
-      }
       // GATE_LAWN_VISIT_MEMORY (P12): freeze this visit's treatment memory
       // (first writer wins) from the deterministic pre-narrative reportV2 and
       // carry the PRIOR visit's frozen entry as sinceLast. Computed here, attached
       // after the narrative overlay so no rewrite can touch it. Failure only
       // marks the render uncacheable; it never breaks the report.
       let visitMemorySinceLast;
-      let lawnProgress = null;
       if (reportV2 && visitMemoryLive) {
         try {
           const outcome = await resolveVisitMemoryForRender({
@@ -6366,75 +6181,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
           if (outcome.unfrozen) lawnAssessment.weekWeatherUncacheable = true;
         } catch {
           lawnAssessment.weekWeatherUncacheable = true;
-        }
-        // P13 progress engine: pure over the inputs above, so it cannot
-        // fail a render. Server-internal until P14 writes copy from it.
-        try {
-          const input = visitMemoryOut.progressInput;
-          const frozenPriorId = visitMemorySinceLast?.priorAssessmentId;
-          // Only a FROZEN prior identity is compared: with no frozen sinceLast
-          // the live resolver could pick a different (backfilled) visit on a
-          // later render of the same permanent report, so nothing is judged.
-          const prior = frozenPriorId != null && typeof input?.priorInputFor === 'function'
-            ? input.priorInputFor(frozenPriorId)
-            : null;
-          // This visit's FROZEN date (a corrected schedule date must not move a
-          // permanent report across a treatment window); the prior's frozen
-          // date rides sinceLast.priorDate.
-          const frozenEntry = storedVisitMemoryFor(service.structured_notes, lawnAssessment.assessmentId);
-          const current = input?.current
-            ? { ...input.current, date: frozenEntry?.serviceDate || input.current.date }
-            : input?.current;
-          let priorForProgress = prior;
-          if (prior) {
-            // The prior read's own photo confidence, read the way this visit's
-            // is (top five visible). A failed read is UNKNOWN: fail closed.
-            const priorPhotos = await knex('lawn_assessment_photos')
-              .where({ assessment_id: prior.assessmentId, customer_visible: true })
-              .orderBy('is_best_photo', 'desc')
-              .orderBy('quality_score', 'desc')
-              .orderBy('photo_order', 'asc')
-              .limit(5)
-              .catch(() => null);
-            priorForProgress = {
-              ...prior,
-              confidence: Array.isArray(priorPhotos)
-                ? deriveAssessmentConfidence({ photos: priorPhotos.map(photoQualityForConfidence) })
-                : 'unknown',
-            };
-          }
-          // Lawn lighting (owner 2026-10-04): color is
-          // compared between the two visits only in known, compatible light, and
-          // the overall direction is decided without color. The two visits' stored
-          // light is read ONLY by the live /data render (opts.lawnLighting, the same
-          // opt-in as lawnRainfastWatch): the Q&A endpoint and the PDF builder pay
-          // for nothing and see both lights as unknown, so they never speak to
-          // color. A failed read is unknown too (fewer sentences, never a claim),
-          // and it is not a render input anything stores: the lines it feeds are
-          // live-view only, so the PDF key needs no stamp for this gate.
-          let colorGuard = null;
-          if (lightingGateOn) {
-            colorGuard = { currentLight: null, priorLight: null };
-            if (opts.mode === 'live' && priorForProgress && lawnAssessment.assessmentId != null) {
-              try {
-                const lights = await readVisitLights([lawnAssessment.assessmentId, priorForProgress.assessmentId]);
-                colorGuard = {
-                  currentLight: lights.get(String(lawnAssessment.assessmentId)) ?? null,
-                  priorLight: lights.get(String(priorForProgress.assessmentId)) ?? null,
-                };
-              } catch { /* unreadable light = unknown light: color stays uncompared */ }
-            }
-          }
-          lawnProgress = buildLawnProgress({
-            current,
-            prior: priorForProgress,
-            sinceLast: visitMemorySinceLast || null,
-            // P19b kill switch on the READ: gate off = a stored photo_pair recheck is ignored.
-            photoPair: typeof featureGates.lawnPairedRecheckLive === 'function' && featureGates.lawnPairedRecheckLive(),
-            ...(colorGuard ? { colorGuard } : {}),
-          });
-        } catch {
-          lawnProgress = null;
         }
       }
       // AI "What we applied today" narrative — same contract as the T&S path
@@ -6557,14 +6303,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
           // applied empty rather than fall back to the AI treatment narrative
           // that has replaced snapshot.treatmentSummary by now.
           Object.defineProperty(reportV2, 'copyV6', { value: outcome.copy || LAWN_COPY_V6_EMPTY, enumerable: false, writable: true, configurable: true });
-          // The frozen headline IS this report's status line from now on: the
-          // lead's banner rule may drop it and fall back to the snapshot, and
-          // the PDF prints the snapshot's Overall line, so a later assessment
-          // correction must not reach either through statusHeadline (a no-op
-          // on the render that froze it: the copy was built from this value).
-          if (outcome.copy && outcome.copy.headline && reportV2.snapshot) {
-            reportV2.snapshot.statusHeadline = outcome.copy.headline;
-          }
           // A failed next-visit read leaves this render's schedule content
           // unknown even when frozen copy replayed: never durably cached.
           if (readFailures.has('next_visit')) lawnAssessment.weekWeatherUncacheable = true;
@@ -6604,14 +6342,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       // publicSinceLast leaves the paired-photo recheck (engine input, P19b) off the
       // payload; it hands back the same block when there is none.
       if (reportV2 && visitMemorySinceLast) reportV2.sinceLast = publicSinceLast(visitMemorySinceLast);
-      // P13: the progress block rides the report object but NOT the public
-      // payload (non-enumerable: JSON, spread and Object.keys never see it), so
-      // no state word reaches a customer before P14's guarded copy does.
-      if (reportV2 && lawnProgress) {
-        Object.defineProperty(reportV2, 'progress', { value: lawnProgress, enumerable: false, writable: true, configurable: true });
-      }
-      // "Since your last visit" sentences, selected here because the progress
-      // block never leaves this process (always on while GATE_LAWN_VISIT_MEMORY
+      // "Since your last visit" sentences (always on while GATE_LAWN_VISIT_MEMORY
       // is live). Handed to the lead (applyLawnReportReconciliation) the same
       // non-enumerable way, so the payload gains a key only through
       // reportV2.lead.sinceLast. LIVE VIEWS ONLY: the PDF and static builds
@@ -6622,7 +6353,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         try {
           const sinceLastCopy = buildSinceLastCopy({
             sinceLast: visitMemorySinceLast,
-            progress: lawnProgress,
             insights: reportV2.insights,
             bannerPresent: Array.isArray(reportV2.banner?.lines) && reportV2.banner.lines.length > 0,
           });
@@ -6970,7 +6700,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       reportSections = Array.isArray(technicianReport.sections) ? technicianReport.sections : null;
     }
   }
-  const allowLiveNarrative = shouldRunLiveNarrative(opts);
+  const allowLiveNarrative = shouldRunLiveNarrative(opts, protocol.visitOutcome);
   if (
     serviceLine === 'pest'
     && !typedSnapshot
@@ -7238,9 +6968,12 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     }
   }
 
+  dropLawnScores(lawnAssessment);
+  const progressPart = await loadProgressSlider({ service, serviceLine, opts, photos: photoPayload, lawnAssessment, reportV2, propertyHistoryEnabled, readVisitLights, knex });
   return attachBoraCareSummary(service, {
     reportVersion: 'service_report_v1',
     reportV2,
+    ...progressPart,
     token,
     serviceRecordId: service.id,
     serviceType: service.service_type,
@@ -7694,7 +7427,6 @@ module.exports = {
   stripLiveOnlyReportProductCopy,
   attachLawnWateringCloseOut,
   loadNearYouLawnPest,
-  lawnScoreDelta,
   singleVoiceObservation,
   parseJsonObject,
   parseJsonArray,

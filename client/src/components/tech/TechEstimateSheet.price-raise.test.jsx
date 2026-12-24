@@ -98,7 +98,7 @@ describe('TechEstimateSheet upward-only price raises', () => {
     fireEvent.change(priceInput, { target: { value: '125' } });
     expect(screen.getByRole('alert')).toHaveTextContent(/only raise a price/i);
     expect(screen.getByRole('button', { name: 'Update price' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save estimate' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
     // Raising without reason prompts for internal reason.
     fireEvent.change(priceInput, { target: { value: '155' } });
@@ -124,7 +124,7 @@ describe('TechEstimateSheet upward-only price raises', () => {
     });
 
     // Save sends the exact priceRaises + fresh digest and offers immediate send.
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. Send it now, or later from My estimates.');
     const saveReq = calls.find((c) => c.method === 'POST' && c.path === '/');
     expect(saveReq.body.priceRaises).toEqual({
@@ -302,7 +302,7 @@ describe('TechEstimateSheet upward-only price raises', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
     await screen.findByText('List raised +$10.00 / visit');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('$150.00 per visit');
     expect(screen.getByText('List prices changed. Check the new list prices and re-enter any price raise.')).toBeInTheDocument();
     const after409Price = calls.filter((c) => c.path === '/price').at(-1);

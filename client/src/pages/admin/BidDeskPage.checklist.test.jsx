@@ -315,10 +315,10 @@ it("edits a line's wording, source text and required flag", async () => {
   fireEvent.change(screen.getByLabelText("Line"), { target: { value: "Line one, reworded" } });
   fireEvent.change(form.getByLabelText("Quote or page from the solicitation"), { target: { value: "Page 4, item 2" } });
   fireEvent.click(screen.getByLabelText("Required"));
-  fireEvent.click(screen.getByRole("button", { name: "Save line" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(edit).toHaveBeenCalled());
   expect(edit.mock.calls[0][0].body).toEqual({ label: "Line one, reworded", sourceText: "Page 4, item 2", required: false });
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Save line" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
 });
 
 it("keeps the edit form open and shows the server's answer when a line cannot be saved", async () => {
@@ -330,9 +330,9 @@ it("keeps the edit form open and shows the server's answer when a line cannot be
   renderPage();
   fireEvent.click(await screen.findByRole("button", { name: "Edit: Line 1" }));
   fireEvent.change(screen.getByLabelText("Line"), { target: { value: "Changed" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save line" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Not saved: Invalid checklist update")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save line" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
 });
 
 it("offers Add missing lines for a bid with no solicitation type when template lines are missing", async () => {

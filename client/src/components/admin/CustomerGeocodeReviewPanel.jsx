@@ -176,7 +176,7 @@ function ReviewActions({ record, disabled, saving, onEdit, onResolve }) {
   return (
     <div className="mt-3 grid grid-cols-2 gap-2 sm:flex">
       <Button className="w-full only:col-span-2 sm:w-auto" disabled={disabled} onClick={onEdit}>Review location</Button>
-      {retryAvailable && <Button className="w-full sm:w-auto" disabled={disabled} loading={saving} onClick={() => onResolve({ revision: record.revision, action: "retry" })}>Retry saved address</Button>}
+      {retryAvailable && <Button className="w-full sm:w-auto" disabled={disabled} loading={saving} onClick={() => onResolve({ revision: record.revision, action: "retry" })}>Retry</Button>}
       {canRevokePin(record) && (
         <Button
           variant="ghost"

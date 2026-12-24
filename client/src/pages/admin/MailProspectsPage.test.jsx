@@ -159,7 +159,7 @@ it("shows a plain error with Try again when the list fails, and recovers", async
   route({ "/admin/prospects/mail?view=live": () => (++calls === 1 ? reply({ error: "Could not load the mail list." }, { ok: false, status: 500 }) : reply(LIVE)) });
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the mail list.");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("TESTER CAL D")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -170,7 +170,7 @@ it("a success answer whose body cannot be read shows Try again, and recovers", a
   route({ "/admin/prospects/mail?view=live": () => (++calls === 1 ? cutOff() : reply(LIVE)) });
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("The answer could not be read.");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("TESTER CAL D")).toBeInTheDocument();
 });
 

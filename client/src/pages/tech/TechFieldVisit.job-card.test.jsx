@@ -42,9 +42,9 @@ describe('Job card action on the Today visit', () => {
     const onJobCard = vi.fn();
     renderVisit({ stop: grouped, onJobCard });
     expect(screen.queryByRole('button', { name: 'Job card' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Job card: Lawn Care' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Job: Lawn Care' }));
     expect(onJobCard).toHaveBeenCalledWith(lawn);
-    fireEvent.click(screen.getByRole('button', { name: 'Job card: Quarterly Pest Control' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Job: Quarterly Pest Control' }));
     expect(onJobCard).toHaveBeenLastCalledWith(SERVICE);
   });
 

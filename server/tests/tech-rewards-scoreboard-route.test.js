@@ -22,6 +22,7 @@ jest.mock('../services/tech-scorecard-v2-scoreboard', () => ({
   getScoreboardV2: jest.fn(),
   getWaitingOnYou: jest.fn(),
 }));
+jest.mock('../services/tech-scoreboard-game', () => ({ pickChallenge: jest.fn(), markPerkSeen: jest.fn(), sendPerk: jest.fn() }));
 jest.mock('../services/tech-rewards-pay-lines', () => ({
   ...jest.requireActual('../services/tech-rewards-pay-lines'),
   setSeasonPrizeChoice: jest.fn(),
@@ -31,6 +32,9 @@ jest.mock('../services/tech-truck-photo-check', () => ({
 }));
 jest.mock('../services/tech-rewards-year-statement', () => ({ getYearStatement: jest.fn() }));
 
+jest.mock('../services/sales-ladder-start', () => ({ getLadderStart: jest.fn(), saveLadderStart: jest.fn() }));
+jest.mock('../services/commission-sales-check', () => ({ listSales: jest.fn(), checkSale: jest.fn() }));
+
 const express = require('express');
 const logger = require('../services/logger');
 const scoreboard = require('../services/tech-rewards-scoreboard');
@@ -39,6 +43,9 @@ const { setSeasonPrizeChoice } = require('../services/tech-rewards-pay-lines');
 const { PayrollError } = require('../services/payroll-w4');
 const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
+const game = require('../services/tech-scoreboard-game');
+const salesCheck = require('../services/commission-sales-check');
+const ladderStart = require('../services/sales-ladder-start');
 const techRouter = require('../routes/tech-rewards-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
 
@@ -263,5 +270,81 @@ describe('admin preview, waiting-on-you, truck-photo resolve, and prize choice (
     expect((await get(adminBase, `/${OTHER}?month=bad`, 'admin')).status).toBe(400);
     scoreboardV2.getScoreboardV2.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'XX' }));
     expect((await get(adminBase, `/${OTHER}`, 'admin')).status).toBe(500);
+  });
+});
+
+describe('challenge and perks', () => {
+  const PERK = '00000000-0000-4000-8000-0000000000aa';
+  const post = (base, path, options) => req(base, path, { method: 'POST', body: {}, ...options });
+
+  test('a pick and a closed perk always use the caller, whatever the body names', async () => {
+    expect((await post(techBase, '/challenge', { body: { key: 'reviews', technicianId: OTHER } })).status).toBe(200);
+    expect(game.pickChallenge).toHaveBeenCalledWith(OWN, 'reviews');
+    expect((await post(techBase, `/perks/${PERK}/seen`)).status).toBe(200);
+    expect(game.markPerkSeen).toHaveBeenCalledWith(OWN, PERK);
+  });
+  test('gate off refuses both before any write', async () => {
+    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
+    expect((await post(techBase, '/challenge', { body: { key: 'reviews' } })).status).toBe(404);
+    expect((await post(techBase, `/perks/${PERK}/seen`)).status).toBe(404);
+    expect(game.pickChallenge).not.toHaveBeenCalled();
+    expect(game.markPerkSeen).not.toHaveBeenCalled();
+  });
+  test('only a full-access admin sends a perk', async () => {
+    game.sendPerk.mockResolvedValue({ id: PERK, title: 'Lunch' });
+    const body = { title: 'Lunch' };
+    expect((await post(adminBase, `/${OTHER}/perks`, { role: 'technician', body })).status).toBe(403);
+    expect((await post(adminBase, `/${OTHER}/perks`, { role: 'admin', email: 'someone@example.com', body })).status).toBe(403);
+    expect(game.sendPerk).not.toHaveBeenCalled();
+    expect((await post(adminBase, `/${OTHER}/perks`, { role: 'admin', body })).status).toBe(200);
+    expect(game.sendPerk).toHaveBeenCalledWith(OTHER, 'Lunch', { actorId: OWN });
+  });
+});
+
+describe('sales ladder start', () => {
+  const put = (options) => req(adminBase, '/ladder-start', { method: 'PUT', role: 'admin', body: { startsOn: '2027-01-11' }, ...options });
+
+  it('reads for any admin and saves only for the owner account, as the signed-in admin', async () => {
+    ladderStart.getLadderStart.mockResolvedValue({ startsOn: null });
+    ladderStart.saveLadderStart.mockResolvedValue({ startsOn: '2027-01-11' });
+    expect((await get(adminBase, '/ladder-start')).status).toBe(403);
+    expect(await (await get(adminBase, '/ladder-start', 'admin')).json()).toEqual({ startsOn: null });
+    expect((await put({ role: 'technician' })).status).toBe(403);
+    expect((await put({ email: 'office@example.com' })).status).toBe(403);
+    expect(ladderStart.saveLadderStart).not.toHaveBeenCalled();
+    expect(await (await put()).json()).toEqual({ startsOn: '2027-01-11' });
+    expect(ladderStart.saveLadderStart).toHaveBeenCalledWith({ startsOn: '2027-01-11' }, { actorId: OWN });
+  });
+});
+
+describe('sales check', () => {
+  const path = `/sales-check/${OTHER}`;
+  const post = (options) => req(adminBase, path, { method: 'POST', role: 'admin', body: { kind: 'check' }, ...options });
+
+  it('lists for any admin, never a technician', async () => {
+    salesCheck.listSales.mockResolvedValue({ asOf: '2027-01-20', dueCount: 0, items: [] });
+    expect((await get(adminBase, '/sales-check')).status).toBe(403);
+    const res = await get(adminBase, '/sales-check', 'admin');
+    expect([res.status, res.headers.get('cache-control'), await res.json()]).toEqual([200, 'no-store', { asOf: '2027-01-20', dueCount: 0, items: [] }]);
+  });
+
+  it('checks only for the owner account, as the signed-in admin, and saves only when asked', async () => {
+    salesCheck.checkSale.mockReset().mockResolvedValue({ rateBps: 500 });
+    expect((await post({ role: 'technician' })).status).toBe(403);
+    expect((await post({ email: 'office@example.com' })).status).toBe(403);
+    expect(salesCheck.checkSale).not.toHaveBeenCalled();
+    expect((await post({ body: { apply: 'true', actorId: OTHER } })).status).toBe(200);
+    expect(salesCheck.checkSale).toHaveBeenLastCalledWith(OTHER, expect.anything(), { actorId: OWN, apply: false });
+    await post({ body: { apply: true } });
+    expect(salesCheck.checkSale).toHaveBeenLastCalledWith(OTHER, { apply: true }, { actorId: OWN, apply: true });
+  });
+
+  it('passes a refusal on and hides anything else', async () => {
+    salesCheck.checkSale.mockRejectedValueOnce(Object.assign(new Error('The rate changed. Review it again.'), { statusCode: 409 }));
+    const refused = await post();
+    expect([refused.status, await refused.json()]).toEqual([409, { error: 'The rate changed. Review it again.' }]);
+    salesCheck.checkSale.mockRejectedValueOnce(Object.assign(new Error('secret column detail'), { code: '23514' }));
+    const broken = await post();
+    expect([broken.status, await broken.json()]).toEqual([500, { error: 'Could not save the sale check.' }]);
   });
 });

@@ -372,7 +372,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
       },
     };
     render(<ServiceReportDocument data={data} token="tok123" />);
-    expect(screen.getByText(/Protected/)).toBeInTheDocument();
+    expect(screen.queryByText(/Protected/)).toBeNull();
     expect(screen.getByText(/Tied to interior moisture/)).toBeInTheDocument();
   });
 
@@ -388,7 +388,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
       photos: [{ id: 'lawn-9', url: 'https://cdn.example.com/lawn.jpg', caption: rawBlurb }],
     };
     const { container } = render(<ServiceReportDocument data={data} token="tok123" />);
-    expect(screen.getByText(/St\. Augustine lawn looking strong/)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/86|looking strong/);
     expect(screen.getByText(/A wet week to keep in mind/)).toBeInTheDocument();
     expect(screen.getByText(/Turf is dense across the yard/)).toBeInTheDocument();
     expect(container.textContent).not.toContain(rawBlurb);
@@ -563,14 +563,6 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     // Another service line never prints a tree & shrub key.
     const pest = { ...BASE_DATA, serviceLine: 'pest', reportV2: { snapshot, techParagraph: text } };
     expect(render(<ServiceReportDocument data={pest} token="tok132" />).container.textContent).not.toContain(text);
-  });
-
-  it('prints the lead headline (the frozen v6 one) as Overall, so a later assessment correction cannot make the PDF disagree', () => {
-    const snapshot = { overallScore: 86, statusHeadline: 'Needs attention — weed pressure' };
-    const data = { ...BASE_DATA, serviceLine: 'lawn', reportV2: { snapshot, lead: { headline: 'Stable — watching weed pressure' } } };
-    const text = render(<ServiceReportDocument data={data} token="tok125" />).container.textContent;
-    expect(text).toContain('Overall: Stable — watching weed pressure');
-    expect(text).not.toContain('Needs attention — weed pressure');
   });
 
   it('keeps approved visual moments and the turf-height gauge photo', () => {
@@ -762,24 +754,22 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).not.toContain('Where we treated');
   });
 
-  it('reads primaryMove from the builders\' real fields (title/why/impact/dueLabel)', () => {
-    // buildPrimaryMove returns exactly these keys in pest-report-v2.js and
-    // mosquito-report-v2.js — a customerText/text lookup silently yields null.
+  it('prints no generated next step (owner 2026-12-24)', () => {
     const data = {
       ...BASE_DATA,
       pestReportV2: { primaryMove: { title: 'Clear the mulch bed', why: 'It holds moisture against the slab.', impact: 'Cuts ant harborage.', dueLabel: 'Before next service' } },
     };
     const { container } = render(<ServiceReportDocument data={data} token="tok123" />);
-    expect(container.textContent).toMatch(/Clear the mulch bed/);
-    expect(container.textContent).toMatch(/Before next service/);
+    expect(container.textContent).not.toMatch(/Clear the mulch bed/);
+    expect(container.textContent).not.toMatch(/Before next service/);
   });
 
   it('renders V2 defense / habitat items', () => {
-    const defense = { summary: 'Your property is in a strong position after this visit.', items: [
+    const defense = { summary: 'We are watching the garage.', items: [
       { key: 'perimeter_shield', label: 'Perimeter shield', status: 'active', detail: 'Exterior protection was applied today.' },
     ] };
     render(<ServiceReportDocument data={{ ...BASE_DATA, pestReportV2: { defense } }} token="t" />);
-    expect(screen.getByText(/strong position after this visit/)).toBeInTheDocument();
+    expect(screen.getByText(/We are watching the garage/)).toBeInTheDocument();
     expect(screen.getByText(/Exterior protection was applied today/)).toBeInTheDocument();
     cleanup();
     // mosquito stores the same shape under `habitat`
@@ -787,7 +777,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(hab.container.textContent).toMatch(/Perimeter shield/);
   });
 
-  it('prints the termite V2 status, station network, and primary move', () => {
+  it('prints the termite V2 status, and station network, and no generated next step', () => {
     const data = {
       ...BASE_DATA,
       termiteReportV2: {
@@ -803,7 +793,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).toMatch(/Station protection/);
     expect(container.textContent).toMatch(/No termite activity observed/);
     expect(container.textContent).toMatch(/12 inspected/);
-    expect(container.textContent).toMatch(/Keep mulch off the slab/);
+    expect(container.textContent).not.toMatch(/Keep mulch off the slab/);
   });
 
   it('prints the documented serviced count in the termite block (static PDFs draw no map)', () => {
@@ -890,13 +880,13 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     const { container } = render(<ServiceReportDocument data={data} token="t" />);
     const text = container.textContent;
     // pest dashboard rows AND termite dashboard rows both print
-    expect(text).toMatch(/Protection status: Home protected/);
+    expect(text).not.toMatch(/Protection status|Home protected/);
     expect(text).toMatch(/Perimeter shield/);
-    expect(text).toMatch(/Clear the mulch bed/);
+    expect(text).not.toMatch(/Clear the mulch bed/);
     expect(text).toMatch(/Station protection: Termite activity observed at 2 stations/);
     expect(text).toMatch(/12 inspected · 2 with activity/);
     expect(text).toMatch(/Moderate bait feeding/);
-    expect(text).toMatch(/Pull mulch back from foundation/);
+    expect(text).not.toMatch(/Pull mulch back from foundation/);
     expect(text).toMatch(/Roach activity was light today/);
     expect(text).toMatch(/We treated the kitchen/);
     expect(text).toMatch(/Station protection/);
@@ -1022,7 +1012,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).not.toContain('Where we treated');
   });
 
-  it('keeps the legacy lawn assessment result when reportV2 is absent', () => {
+  it('keeps the legacy lawn summary when reportV2 is absent, and prints no saved score', () => {
     const data = {
       ...BASE_DATA,
       lawnAssessment: {
@@ -1032,8 +1022,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
       },
     };
     const { container } = render(<ServiceReportDocument data={data} token="tok123" />);
-    expect(container.textContent).toMatch(/86\/100/);
-    expect(container.textContent).toMatch(/Turf density 90/);
+    expect(container.textContent).not.toMatch(/86|\/100|Turf density|Lawn health/);
     expect(screen.getByText(/performing very well for peak season/)).toBeInTheDocument();
   });
 
@@ -1121,17 +1110,15 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).toMatch(/Avoid overhead watering/);
   });
 
-  it('does not print a hidden tree score or replace it with a healthy explanation', () => {
+  it('prints no tree score, category rating or status headline from an old payload', () => {
     const data = { ...BASE_DATA, serviceLine: 'tree_shrub', reportV2: {
-      snapshot: { overallScore: null, status: 'tracking', statusHeadline: 'Plant health being tracked' },
-      diagnosis: [
-        { key: 'pest_activity', label: 'Pest Activity Signals', score: null, status: 'tracking', customerExplanation: '' },
-        { key: 'foliage_fullness', label: 'Foliage Fullness', score: 82, status: 'healthy', customerExplanation: 'Recorded foliage coverage.' },
-      ],
+      snapshot: { overallScore: 78, status: 'healthy', statusHeadline: 'Plant health being tracked' },
+      diagnosis: [{ key: 'foliage_fullness', label: 'Foliage Fullness', score: 82, status: 'healthy', customerExplanation: 'Recorded foliage coverage.' }],
+      insights: [{ category: 'pest_pressure', headline: 'Light insect feeding on some leaves', whatWeSaw: 'A few leaves are marked.' }],
     } };
     const { container } = render(<ServiceReportDocument data={data} token="tok123" />);
-    expect(container.textContent).toContain('Foliage Fullness (82)');
-    expect(container.textContent).not.toMatch(/Pest Activity Signals \(78\)|little to no pest-pressure|\(0\/100\)/i);
+    expect(container.textContent).toContain('Light insect feeding on some leaves');
+    expect(container.textContent).not.toMatch(/\(78|\(82|\/100|Foliage Fullness|being tracked/);
   });
 
   it('substitutes the week\'s rain on LAWN reports only', () => {
@@ -1941,7 +1928,7 @@ describe('ServiceReportDocument — re-service (callback) block', () => {
     expect(screen.getByText(reservice.result)).toBeInTheDocument();
   });
 
-  it('a Pest V2 attention status or a needs-attention snapshot leads the summary; the re-service framing follows', () => {
+  it('a Pest V2 attention status or a snapshot that is watching something leads the summary; the re-service framing follows', () => {
     const { container, unmount } = render(<ServiceReportDocument data={{
       ...BASE_DATA,
       reserviceReport: reservice,
@@ -1958,7 +1945,7 @@ describe('ServiceReportDocument — re-service (callback) block', () => {
       ...BASE_DATA,
       serviceLine: 'lawn',
       reserviceReport: { ...reservice, serviceLine: 'lawn', result: 'Lawn re-service completed — we returned between your regular applications to re-treat the problem areas you reported.' },
-      reportV2: { snapshot: { status: 'needs_attention', statusHeadline: 'Fungus noted in the back lawn.' }, todaysResult: 'We noted fungus in the back lawn and treated it today.' },
+      reportV2: { snapshot: { watching: ['Fungus noted in the back lawn.'], statusHeadline: 'Fungus noted in the back lawn.' }, todaysResult: 'We noted fungus in the back lawn and treated it today.' },
     }} token="tok123" />);
     const lawnText = lawn.container.textContent;
     const fungusAt = lawnText.indexOf('Fungus noted in the back lawn.');
@@ -2170,9 +2157,10 @@ describe('lawn PDF lead diet', () => {
     expect(out).toContain(STOCK);
   });
 
-  it('a lead "why" the web dropped falls back to the score explanation in the PDF', () => {
+  it('a lead "why" the web dropped falls back to the root cause, never the score explanation', () => {
     const out = text(lawn(lawnV2({ lead: { headline: 'x', why: null, yourPart: [], next: null } })));
-    expect(out).toContain('Score explanation sentence.');
+    expect(out).toContain('Main cause: Snapshot root cause sentence.');
+    expect(out).not.toContain('Score explanation sentence.');
   });
 
   it('the mowing step still prints when the gauge line is dropped', () => {

@@ -42,11 +42,11 @@
  * while the manual receive, waiting on the product row, added the same
  * delivery again.
  */
-const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { restockMeta } = require('../inventory-restock-queue');
 const { convertInventoryQuantity } = require('../inventory-units');
 
-const ROBOT_SOURCES = new Set(['auto_reorder', 'auto_inventory']);
+const ROBOT_SOURCES = new Set(['auto_reorder', 'auto_inventory', 'cart_order']);
 const ROBOT_ADAPTER = 'siteone';
 // Postgres lock_not_available: what FOR UPDATE NOWAIT raises on a held row.
 const LOCK_NOT_AVAILABLE = '55P03';
@@ -117,8 +117,8 @@ async function quantitiesInOrderUnit(trx, request, product, lineQty, lineUnit) {
 const REQUEST_HELD = 'RESTOCK_REQUEST_HELD';
 
 async function onlyLiveRequest(trx, productId) {
-  const live = await trx('product_restock_requests').where({ product_id: productId })
-    .whereIn('status', LIVE_RESTOCK_STATUSES).select('id', 'status', 'source');
+  const live = await exceptDrafts(trx('product_restock_requests').where({ product_id: productId })
+    .whereIn('status', LIVE_RESTOCK_STATUSES)).select('id', 'status', 'source');
   return live.length === 1 && isRobotOrderedRequest(live[0]) ? live[0] : null;
 }
 

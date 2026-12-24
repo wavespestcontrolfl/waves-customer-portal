@@ -217,7 +217,8 @@ async function unitCallLinkage(trx, callLogId, { lock = false } = {}) {
   const parse = (v) => { if (!v) return null; if (typeof v === 'string') { try { return JSON.parse(v); } catch { return null; } } return v; };
   const meta = parse(row.metadata);
   return {
-    customerId: row.customer_id ? String(row.customer_id) : null,
+    // A saved second phone alone is not a customer to write to (call-second-phone.js).
+    customerId: row.customer_id && !require('./call-second-phone').isSecondPhoneLinked(row) ? String(row.customer_id) : null,
     // The call's durable lead linkage is the metadata stamp — a call that
     // REUSED an existing lead leaves that lead's twilio_call_sid on its
     // original call (codex r3 P1; context-builder follows the stamp first).

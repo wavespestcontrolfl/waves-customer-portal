@@ -54,6 +54,7 @@ describe('rate basis (item 5)', () => {
     expect(rateWithBasis({ rateUnit: 'lb/acre' }, '2')).toBe('2 lb per acre');
     expect(rateWithBasis({ rateUnit: 'gal', areaUnit: 'sqft' }, '1')).toBe('1 gal per 1,000 sq ft');
     expect(rateWithBasis({ rateUnit: 'ml/inch dbh' }, '3')).toBe('3 ml per inch of trunk width');
+    expect(rateWithBasis({ rateUnit: 'each/15ft' }, '1')).toBe('1 each per 15 ft');
     // bare unit with no square-foot area, a count unit, an unknown basis: no guess
     expect(rateWithBasis({ rateUnit: 'oz' }, '1')).toBeNull();
     expect(rateWithBasis({ rateUnit: 'oz', areaUnit: 'linear_ft' }, '1')).toBeNull();
@@ -143,7 +144,7 @@ describe('photo cards and the trouble-spot line (items 10 and 4)', () => {
   });
 });
 
-describe('one pest summary sentence, once under What we found', () => {
+describe('one pest summary sentence, never the stock status line', () => {
   const SENTENCE = 'We treated your property today and are watching activity levels between visits \u2014 the breakdown below shows what we\u2019re tracking.';
   const pest = (over = {}) => data({
     serviceLine: 'pest',
@@ -160,8 +161,9 @@ describe('one pest summary sentence, once under What we found', () => {
   });
   const count = (d, token) => text(d, token).split('watching activity levels between visits').length - 1;
 
-  it('prints the sentence once', () => {
-    expect(count(pest(), 'tok-k')).toBe(1);
+  it('prints neither the status word nor its stock sentence (owner 2026-12-24)', () => {
+    expect(count(pest(), 'tok-k')).toBe(0);
+    expect(text(pest(), 'tok-l')).not.toContain('Protection status');
   });
 
   it('keeps the defense summary when it says something the status line does not', () => {

@@ -78,8 +78,6 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
   const [expanded, setExpanded] = useState(false);
   const href = helpers.linkFor(n);
   const unread = !n.read_at;
-  const canSendToClaude = Boolean(n.sendToClaude && handlers.sendRowToClaude);
-  const canCopyToClaude = Boolean(!n.sendToClaude && n.sendCopyToClaude && handlers.sendRowCopyToClaude);
   const area = helpers.areaChipLabel(n);
   const title = titleWithoutArea(helpers.displayTitle(n), area);
 
@@ -124,8 +122,6 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         setDetailOpen={setExpanded}
         reportLink={helpers.reportLinkFor(n)}
         allowDone={helpers.canMarkDone(n, 'admin')}
-        canSendToClaude={canSendToClaude}
-        canCopyToClaude={canCopyToClaude}
         moreOpen={moreOpen}
         setMoreOpen={setMoreOpen}
         onOpen={activateRow}
@@ -133,8 +129,6 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         onRunAction={(e, a) => handlers.runAction(e, n, a)}
         onDone={handlers.markDone}
         onOpenReport={handlers.openReport}
-        onSendToClaude={handlers.sendRowToClaude}
-        onSendCopyToClaude={handlers.sendRowCopyToClaude}
       />
     </div>
   );
@@ -178,7 +172,7 @@ export function RecentlyDoneSection({
           ))}
           {!doneLoading && (doneNext || retry) && (
             <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={() => loadDone({ more: Boolean(doneNext) })}>
-              {retry ? 'Try again' : 'Load more done'}
+              {retry ? 'Retry' : 'Load more done'}
             </button>
           )}
         </div>
@@ -197,7 +191,7 @@ function AdminBellBody({
       <div className="admin-bell-empty">
         <div style={{ marginBottom: 12 }}>Notifications couldn&apos;t be loaded.</div>
         <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={loadNotifications}>
-          Try again
+          Retry
         </button>
       </div>
     );
@@ -220,7 +214,7 @@ function AdminBellBody({
         <div className="admin-bell-footer-block">
           {moreFailed && <div role="alert" className="admin-bell-error" style={{ marginBottom: 8 }}>Older notifications couldn&apos;t be loaded.</div>}
           <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={loadMore} disabled={loadingMore}>
-            {loadingMore ? 'Loading\u2026' : moreFailed ? 'Try again' : 'Load more'}
+            {loadingMore ? 'Loading\u2026' : moreFailed ? 'Retry' : 'Load'}
           </button>
         </div>
       )}
@@ -248,7 +242,7 @@ function AdminBellBody({
 export default function AdminBellPanel({
   panelRef, isMobile, unreadCount, onClose, markAllRead,
   showPushStrip, pushEnabling, pushError, handleEnablePush,
-  actionNote, undoOffer, canUndo, undoSend,
+  actionNote,
   loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
   loadNotifications, loadMore, helpers, handlers, doneProps, settingsHref,
 }) {
@@ -287,11 +281,6 @@ export default function AdminBellPanel({
       {actionNote && (
         <div role="status" className="admin-bell-status">
           <span>{actionNote}</span>
-          {undoOffer && canUndo && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={undoSend}>
-              Undo
-            </button>
-          )}
         </div>
       )}
       <div className="admin-bell-scroll">

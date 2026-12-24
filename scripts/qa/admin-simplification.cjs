@@ -218,7 +218,7 @@ async function main() {
       await settings.waitFor();
       assert.equal(await mobile.getByRole('link', { name: 'Integrations', exact: true }).count(), 0);
       assert.equal(await mobile.getByRole('link', { name: 'Tap to Pay', exact: true }).count(), 0);
-      await mobile.getByRole('button', { name: 'Team', exact: true }).click();
+      await mobile.getByRole('button', { name: 'Company', exact: true }).click();
       await mobile.getByRole('link', { name: 'Staff', exact: true }).waitFor();
       await mobile.getByRole('link', { name: 'Recruiting', exact: true }).waitFor();
       await shot(mobile, 'settings-index-mobile-390');
@@ -247,8 +247,8 @@ async function main() {
     await scenario('technician Settings retain identity and hide owner workflows', async () => {
       await tech.goto(`${server.baseUrl}/admin/more`);
       await tech.getByRole('link', { name: 'Settings', exact: true }).waitFor();
-      await tech.getByRole('button', { name: 'Team', exact: true }).click();
-      await tech.getByRole('button', { name: 'Team', exact: true, expanded: true }).waitFor();
+      await tech.getByRole('button', { name: 'Company', exact: true }).click();
+      await tech.getByRole('button', { name: 'Company', exact: true, expanded: true }).waitFor();
       assert.equal(await tech.getByRole('link', { name: 'Recruiting', exact: true }).count(), 0);
       assert.equal(await tech.getByRole('link', { name: 'Integrations', exact: true }).count(), 0);
       await tech.goto(`${server.baseUrl}/admin/settings?tab=integrations`);

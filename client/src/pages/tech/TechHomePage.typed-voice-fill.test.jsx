@@ -166,7 +166,8 @@ it('a completed typed visit never opens the sheet', async () => {
 const STATION_VISITS = [
   ['a termite bait station check', { serviceType: 'Termite Monitoring', serviceTypeRaw: 'Termite Monitoring', completionProfile: { category: 'termite', serviceKey: 'termite_monitoring', findingsType: 'termite_bait_station' }, findingsSchema: { ...ROACH_SCHEMA, type: 'termite_bait_station' } }],
   ['a rodent bait station visit', { serviceType: 'Rodent Bait Stations', serviceTypeRaw: 'Rodent Bait Stations', completionProfile: { category: 'rodent', serviceKey: 'rodent_bait_quarterly', findingsType: 'rodent_bait_station' }, findingsSchema: { ...ROACH_SCHEMA, type: 'rodent_bait_station' } }],
-  ['a trap check', { serviceType: 'Rodent Trapping Follow-up', serviceTypeRaw: 'Rodent Trapping Follow-up', completionProfile: { category: 'rodent', serviceKey: 'rodent_trapping', findingsType: 'rodent_trapping' }, findingsSchema: { ...ROACH_SCHEMA, type: 'rodent_trapping' } }],
+  // A plain trapping visit has its own short form (TechHomePage.termite-fast-complete.test.jsx); one with sealing keeps this sheet.
+  ['a trap check with sealing', { serviceType: 'Rodent Trapping + Exclusion', serviceTypeRaw: 'Rodent Trapping + Exclusion', completionProfile: { category: 'rodent', serviceKey: 'rodent_trapping_exclusion', findingsType: 'rodent_trapping' }, findingsSchema: { ...ROACH_SCHEMA, type: 'rodent_trapping' } }],
 ];
 
 it.each(STATION_VISITS)('%s opens the sheet, reading its own form, while the tech\'s station map is off', async (_label, overrides) => {
@@ -251,7 +252,7 @@ it.each([
   ['on', { enabled: true, ready: true, known: true }],
   ['not yet loaded', { enabled: false, ready: false, known: false }],
   ['unread (the flag load failed)', { enabled: false, ready: true, known: false }],
-])('with the station map %s, a rodent trapping visit still opens the Fast Complete sheet with stationsFlow off (owner 2026-12-04)', async (_label, stationMap) => {
+])('with the station map %s, a rodent trapping visit with sealing still opens the Fast Complete sheet with stationsFlow off (owner 2026-12-04)', async (_label, stationMap) => {
   mocks.stationMap = stationMap;
   rows = [row('svc-trap', { ...STATION_VISITS[2][1], stationFastCompleteEnabled: false })];
   mount();

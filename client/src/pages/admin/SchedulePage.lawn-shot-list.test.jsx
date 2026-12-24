@@ -111,12 +111,6 @@ const addFiles = async (names) => {
   fireEvent.change(input, { target: { files: names.map(file) } });
 };
 
-const fillScores = (value = '80') => {
-  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  }
-};
-
 describe('gate on', () => {
   beforeEach(() => { shotListEnabled = true; });
 
@@ -132,17 +126,16 @@ describe('gate on', () => {
     expect(screen.getByText('0/3')).toBeTruthy();
   });
 
-  it('shows no minimum-photos guide and enables Confirm once 1+ photo and all 4 scores are set', async () => {
+  it('shows no minimum-photos guide and enables Confirm once 1+ photo is in', async () => {
     mount();
     await screen.findByTestId('lawn-shot-list');
     expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
     expect(screen.queryByTestId('lawn-photo-nudge')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Analyze lawn' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Confirm photos' }).disabled).toBe(true);
     await addFiles(['a']);
     await screen.findByLabelText('Slot for photo 1');
-    fillScores();
-    expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Confirm photos' }).disabled).toBe(false);
   });
 
   it('marks Front as (added) when tagged front and Close-up as (added) when tagged close_up', async () => {
@@ -211,8 +204,7 @@ describe('gate on', () => {
     await screen.findByLabelText('Slot for photo 3');
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'front' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'hot_edge' } });
-    fillScores();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'front' },
@@ -386,8 +378,7 @@ describe('gate off', () => {
     mount();
     await addFiles(['a', 'b']);
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'trouble' } });
-    fillScores();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'trouble' },
@@ -405,8 +396,7 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'shade' } });
     expect(screen.queryByLabelText(/Shown to the customer as/)).toBeNull();
     expect(screen.queryByText('Customer sees')).toBeNull();
-    fillScores();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'shade' },
@@ -435,8 +425,7 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'shade' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'front' } });
     fireEvent.change(await screen.findByLabelText('Shown to the customer as, photo 1'), { target: { value: 'close_up' } });
-    fillScores();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'shade', labelKey: 'close_up' },
@@ -456,8 +445,7 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(chooser, { target: { value: 'close_up' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'hot_edge' } });
     expect((await screen.findByLabelText('Shown to the customer as, photo 1')).value).toBe('hot_edge');
-    fillScores();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([{ data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'hot_edge' }]);
   });
@@ -470,10 +458,9 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     const chooser = await screen.findByLabelText('Shown to the customer as, photo 1');
     expect(chooser.disabled).toBe(false);
     fireEvent.change(chooser, { target: { value: 'close_up' } });
-    fillScores();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
-    await screen.findByText('Assessment confirmed');
+    await screen.findByText('Photos confirmed');
     expect(screen.queryByLabelText(/Shown to the customer as/)).toBeNull();
     // The disabled guard also holds while a result exists (hasResult, confirmed or confirming).
     expect(readFileSync(resolve(process.cwd(), 'src/components/lawn/LawnAssessmentCompletionBlock.jsx'), 'utf8'))

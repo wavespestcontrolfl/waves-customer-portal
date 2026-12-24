@@ -12,6 +12,9 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 vi.mock('../../lib/completion-photo', () => ({
   prepareCompletionPhoto: vi.fn(async (file) => ({
@@ -80,7 +83,7 @@ async function openSheet(request, props = {}) {
   await screen.findByAltText('Palm or feature plant photo');
 }
 const complete = async (request) => {
-  fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
   return JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
 };
@@ -134,7 +137,7 @@ describe('wrapUp key in the context', () => {
     await openSheet(request);
     await screen.findByRole('heading', { name: 'Wrap-up' });
     await waitFor(() => expect(opened(request).some((path) => path.startsWith('/admin/reviews/send-time-preview'))).toBe(true));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect((await screen.findByRole('alert', {}, { timeout: 4000 })).textContent).toMatch(/Submit again to confirm/);
     expect(opened(request).some((path) => path.endsWith('/complete'))).toBe(false);
     const body = await complete(request);
@@ -147,7 +150,7 @@ describe('while the review send time is being re-checked', () => {
     const request = makeRequest({ holdRereads: true });
     await openSheet(request, props);
     await waitFor(() => expect(opened(request).some((path) => path.startsWith('/admin/reviews/send-time-preview'))).toBe(true));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true));
     return request;
   }
@@ -177,7 +180,7 @@ describe('while the review send time is being re-checked', () => {
     const request = makeRequest({ holdRereads: true });
     await openSheet(request);
     await waitFor(() => expect(opened(request).some((path) => path.startsWith('/admin/reviews/send-time-preview'))).toBe(true));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true));
     cleanup();
     await act(async () => { request.release(); });

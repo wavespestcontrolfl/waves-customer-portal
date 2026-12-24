@@ -50,12 +50,12 @@ it("Mark spam tags the sender and never touches the block list", async () => {
   const calls = stubServer({ messages: [pitch()] });
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
-  fireEvent.click(await screen.findByRole("button", { name: /Mark spam/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Spam$/ }));
   // Cancel changes nothing.
   await answer(markQuestion, "Cancel");
   await settle();
   expect(calls.some((c) => c.path.endsWith("/spam-senders"))).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: /Mark spam/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Spam$/ }));
   await answer(markQuestion, "Mark as spam");
   await vi.waitFor(() => expect(calls.some((c) => c.path.endsWith("/spam-senders") && c.method === "POST")).toBe(true));
   expect(calls.some((c) => c.path.endsWith("/blocked-numbers") && c.method === "POST")).toBe(false);
@@ -67,7 +67,7 @@ it("a silenced thread shows the Spam tag and Not spam, which undoes it", async (
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
   expect(await screen.findByText(/Spam · no alert sent/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /Mark spam/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Spam$/ })).not.toBeInTheDocument();
   const undoQuestion = `Bring ${spammer}'s texts back as needing a reply?`;
   fireEvent.click(screen.getByRole("button", { name: /Not spam/ }));
   await answer(undoQuestion, "Cancel");
@@ -83,7 +83,7 @@ it("an unlinked thread without a verdict shows no Spam tag", async () => {
   stubServer({ messages: [pitch()] });
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
-  await screen.findByRole("button", { name: /Mark spam/ });
+  await screen.findByRole("button", { name: /^Spam$/ });
   expect(screen.queryByText(/Spam · no alert sent/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Not spam/ })).not.toBeInTheDocument();
 });
@@ -99,12 +99,12 @@ it("a history step while a spam question is open dismisses it and tags nothing",
   const calls = stubServer({ messages: [pitch()] });
   render(<MemoryRouter><SmsTab active /><History /></MemoryRouter>);
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
-  fireEvent.click(await screen.findByRole("button", { name: /Mark spam/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Spam$/ }));
   expect(await screen.findByRole("dialog", { name: "Confirmation" })).toBeInTheDocument();
   // Browser Back or Forward changes the route key, and that closes the chat.
   act(() => { navigate("/admin/communications"); });
   await settle();
-  expect(screen.queryByRole("button", { name: /Mark spam/, hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Spam$/, hidden: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
   expect(calls.some((c) => c.path.endsWith("/spam-senders"))).toBe(false);
 });
@@ -114,7 +114,7 @@ it("leaving the SMS tab dismisses an open spam question, and coming back does no
   const calls = stubServer({ messages: [pitch()] });
   const { rerender } = render(<MemoryRouter><SmsTab active /></MemoryRouter>);
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
-  fireEvent.click(await screen.findByRole("button", { name: /Mark spam/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Spam$/ }));
   expect(await screen.findByRole("dialog", { name: "Confirmation" })).toBeInTheDocument();
   // Communications keeps the SMS tab mounted, hidden, while another tab shows.
   rerender(<MemoryRouter><SmsTab active={false} /></MemoryRouter>);
@@ -142,7 +142,7 @@ it("a failed tag or a failed read after the tag says so in the page dialog", asy
   }));
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Unsolicited pitch"));
-  fireEvent.click(await screen.findByRole("button", { name: /Mark spam/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Spam$/ }));
   await answer(markQuestion, "Mark as spam");
   const failed = await screen.findByRole("dialog", { name: "Confirmation" });
   expect(within(failed).getByText(/^Could not mark spam: /)).toBeInTheDocument();
@@ -150,7 +150,7 @@ it("a failed tag or a failed read after the tag says so in the page dialog", asy
   await answer(null, "OK");
 
   reply = { status: 200, body: { success: true, readFailed: true } };
-  fireEvent.click(screen.getByRole("button", { name: /Mark spam/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Spam$/ }));
   await answer(markQuestion, "Mark as spam");
   await answer(`${spammer} is tagged as spam, but marking its texts read failed. They may still show as unread.`, "OK");
   const postAt = calls.findLastIndex((c) => c.method === "POST" && c.path.endsWith("/spam-senders"));
@@ -192,7 +192,7 @@ it("a photo-only thread can be tagged and then undone", async () => {
   }));
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click((await screen.findAllByText("Look at this"))[0]);
-  fireEvent.click(await screen.findByRole("button", { name: /Mark spam/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Spam$/ }));
   await answer(null, "Mark as spam");
   await vi.waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/spam-senders"))).toBe(true));
   // The inbox reloads after the tag; that reload carries the sender's tag.
@@ -217,7 +217,7 @@ it("a customer-linked thread with silenced texts still offers Not spam", async (
   });
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click((await screen.findAllByText("Unsolicited pitch"))[0]);
-  expect(screen.queryByRole("button", { name: /Mark spam/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Spam$/ })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: /Not spam/ }));
   await answer(null, "Not spam");
   await vi.waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path.includes("/spam-senders/"))).toBe(true));

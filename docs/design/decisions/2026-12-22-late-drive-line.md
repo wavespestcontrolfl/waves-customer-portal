@@ -1,0 +1,6 @@
+# 2026-12-22 — Schedule: the late drive line and its Message
+
+**Decision** On the phone day list, a drive that lands past the customer's 2-hour window is a small gauge between the two cards: "4h 8m past 5:00 PM", eight segments (the window in ocean blue, the time past it in Waves yellow) ending in a navy car, "16 min drive, about 9:08 PM", and a Message button on the right. It replaces the filled red box. The car's ring pulses and stops under Reduce Motion. Drives that are on time keep the plain gray line.
+**Why** The owner picked it from drawn options (owner 2026-12-22). The red sentence wrapped to two lines and read as an emergency; a late stop is something to tell the customer about. This reverses "red when late" (owner 2026-10-05, 2026-11-01).
+**Message** It opens the message sheet with a late text filled in: first name, minutes late at the tap (to the nearest 5) and the missed window. A person presses Send. Past 2 hours the sheet asks for a check first, because a finished stop not marked done inflates the figure. The late customer's own card drops its Message button. The line offers none on another day, or when one stop's late visits belong to different customers.
+**Retained** When a drive counts as late. The sheet has no canned-text chips (2026-12-22-no-canned-text-chips): this text belongs to the late line's own button.

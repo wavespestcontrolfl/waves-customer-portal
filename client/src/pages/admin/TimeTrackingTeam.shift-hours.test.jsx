@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../components/AddressAutocomplete', () => ({ default: () => null }));
 
 import { TeamTab } from './staff/TeamTab';
+import { openPerson, personButton } from './staff/rosterTestKit';
 
 // GATE_TECH_SHIFT_HOURS (owner 2026-11-19, page item D4): the Team tab "Shift
 // hours" row (a start and an end time), shown only when the server says the
@@ -60,9 +61,9 @@ describe('TeamTab shift hours', () => {
 
   it('gate off: no row, no summary, and nothing about shift hours is sent', async () => {
     const { writes } = setup({ ...BASE_TECH, shift_start: '08:00', shift_end: '18:00' }, { enabled: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     expect(screen.queryByLabelText('Shift start')).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Shift \d/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Shift')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body).not.toHaveProperty('shiftHours');
@@ -70,7 +71,8 @@ describe('TeamTab shift hours', () => {
 
   it('shows the saved hours on the row and loads them into the editor', async () => {
     setup({ ...BASE_TECH, shift_start: '07:00', shift_end: '17:30' });
-    expect(await screen.findByText('Shift 7:00 AM–5:30 PM')).toBeInTheDocument();
+    await openPerson();
+    expect(screen.getByText('7:00 AM to 5:30 PM')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(start()).toHaveValue('07:00');
     expect(end()).toHaveValue('17:30');
@@ -78,20 +80,21 @@ describe('TeamTab shift hours', () => {
 
   it('reads midnight and noon as 12 AM and 12 PM', async () => {
     setup({ ...BASE_TECH, shift_start: '00:30', shift_end: '12:00' });
-    expect(await screen.findByText('Shift 12:30 AM–12:00 PM')).toBeInTheDocument();
+    await openPerson();
+    expect(screen.getByText('12:30 AM to 12:00 PM')).toBeInTheDocument();
   });
 
   it('a row with no set hours says nothing and loads both times empty', async () => {
     setup({ ...BASE_TECH, shift_start: null, shift_end: null });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    expect(screen.queryByText(/^Shift \d/)).not.toBeInTheDocument();
+    fireEvent.click(await personButton('Edit'));
+    expect(screen.queryByText('Shift')).not.toBeInTheDocument();
     expect(start()).toHaveValue('');
     expect(end()).toHaveValue('');
   });
 
   it('sends the edited hours as { start, end }', async () => {
     const { writes } = setup({ ...BASE_TECH, shift_start: null, shift_end: null });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.change(start(), { target: { value: '08:00' } });
     fireEvent.change(end(), { target: { value: '18:00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -102,7 +105,7 @@ describe('TeamTab shift hours', () => {
   // The server lists the coming visits the new hours do not hold; they stay where they are.
   const saveHours = async (reply) => {
     const { writes, showToast } = setup({ ...BASE_TECH, shift_start: null, shift_end: null }, { reply });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.change(start(), { target: { value: '08:00' } });
     fireEvent.change(end(), { target: { value: '12:00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -135,7 +138,7 @@ describe('TeamTab shift hours', () => {
 
   it('an edit that leaves the hours as loaded sends no shiftHours (the saved hours stand)', async () => {
     const { writes } = setup({ ...BASE_TECH, shift_start: '08:00', shift_end: '18:00' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'River Tech Jr' } });
     // Changed and changed back is unchanged too.
     fireEvent.change(end(), { target: { value: '17:00' } });
@@ -148,7 +151,7 @@ describe('TeamTab shift hours', () => {
 
   it('Clear empties both times and sends null (no set hours)', async () => {
     const { writes } = setup({ ...BASE_TECH, shift_start: '08:00', shift_end: '18:00' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(start()).toHaveValue('');
     expect(end()).toHaveValue('');
@@ -163,7 +166,7 @@ describe('TeamTab shift hours', () => {
     ['an end equal to the start', '08:00', '08:00', 'The shift must end after it starts'],
   ])('%s shows why and blocks the save', async (_label, from, to, message) => {
     const { writes } = setup({ ...BASE_TECH, shift_start: null, shift_end: null });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.change(start(), { target: { value: from } });
     fireEvent.change(end(), { target: { value: to } });
     expect(screen.getByRole('alert')).toHaveTextContent(message);

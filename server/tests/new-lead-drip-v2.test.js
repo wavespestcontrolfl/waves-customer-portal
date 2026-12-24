@@ -582,7 +582,7 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
     expect(stats.claimed).toBe(1);
     expect(raiseAdminAlert).toHaveBeenCalledWith(
       'lead',
-      expect.objectContaining({ area: 'Leads', link: `/admin/pipeline?tab=leads&leadsTab=followup&lead=${LEAD_UUID}` }),
+      expect.objectContaining({ area: 'Leads', link: `/admin/pipeline?tab=leads&lead=${LEAD_UUID}` }),
       expect.objectContaining({ bell: true, dedupeKey: `new-lead-drip-hot-click:${CLAIM_UUID}` }),
     );
     expect(enrollUpdate.update).toHaveBeenCalledTimes(1);

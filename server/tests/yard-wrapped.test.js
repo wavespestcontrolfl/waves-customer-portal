@@ -156,15 +156,8 @@ describe('buildYardWrapped', () => {
     expect(out.businessName).toBe('Waves Pest Control, LLC');
   });
 
-  test('lawn score is the first and last confirmed score of the year, by the app score formula', async () => {
+  test('the lawn is not scored on the card, however many checks the year had (owner 2026-12-22)', async () => {
     const out = await buildYardWrapped({ customerId: 'c1', year: 2026, database: fakeDb({ tables: baseTables() }) });
-    expect(out.lawnScore).toEqual({ first: 61, last: 78 });
-  });
-
-  test('lawn score needs two or more confirmed assessments in the year', async () => {
-    const tables = baseTables();
-    tables.lawn_assessments = tables.lawn_assessments.slice(0, 1);
-    const out = await buildYardWrapped({ customerId: 'c1', year: 2026, database: fakeDb({ tables }) });
     expect(out.enabled).toBe(true);
     expect(out).not.toHaveProperty('lawnScore');
   });
@@ -239,7 +232,7 @@ describe('buildYardWrapped', () => {
     expect(out.technicianFirstName).toBe('Lee');
   });
 
-  test('a selected saved house with the lawn history gate off: no lawn score or photo, and no customer-wide lawn read', async () => {
+  test('a selected saved house with the lawn history gate off: no lawn photo, and no customer-wide lawn read', async () => {
     const before = process.env.GATE_LAWN_PROPERTY_HISTORY;
     delete process.env.GATE_LAWN_PROPERTY_HISTORY;
     try {

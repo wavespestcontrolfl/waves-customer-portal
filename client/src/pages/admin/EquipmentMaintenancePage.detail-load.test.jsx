@@ -89,7 +89,7 @@ it('shows the error and Retry, not a blank card, when the reload after a save fa
   await expandCard();
   fireEvent.click(await screen.findByRole('button', { name: 'Record Maintenance' }));
   fireEvent.change(screen.getByText('Task Name *').parentElement.querySelector('input'), { target: { value: 'Oil change' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save Record' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText(/Failed to load equipment details: Synthetic reload outage/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();

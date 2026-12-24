@@ -234,22 +234,25 @@ onto the lead/customer with only an advisory flag. Two additions:
 
 ### 1c. Contact-field dictation decoder — transcript is evidence, not truth
 
-**Fact that shapes this design:** the primary transcription model
-(`gpt-4o-transcribe-diarize`) does **not** support the `prompt` parameter (or
-logprobs/timestamp granularities) — only non-diarize models like
-`gpt-4o-transcribe` do. So transcription prompting cannot fix dictation on the
-primary path, and the transcript itself should never be forced to double as
+**Fact that shapes this design:** one engine repeats its own mishearing, so a
+second listen by the same model adds nothing (30-call replay 2026-12-22:
+`gpt-transcribe` again corrected 0 details, `gemini-transcribe-1` corrected 4).
+The transcript itself should never be forced to double as
 the operational value ("six three" must stay "six three" in the literal
 transcript, and become `63` only in a normalized field).
 
 Pipeline (all fail-open, kill switch `CONTACT_DICTATION_ENABLED=false`):
 
-1. **Diarized primary transcript** — unchanged, the literal record.
+1. **Primary transcript** — unchanged, the literal record.
 2. **Dictation signal detector** — regex gate for email/address dictation.
-3. **Second full-call pass** on `gpt-4o-transcribe` (promptable;
-   `OPENAI_CONTACT_PASS_MODEL` to override) with a dictation-focused literal
-   prompt: keep every spoken token separate, never merge spelled sequences,
-   never invent "www"/"http". Stored in
+3. **Second full-call pass** (`server/services/call-contact-pass.js`) on
+   Google `gemini-transcribe-1` with our word list, falling back to
+   `gpt-transcribe` with a dictation-focused literal prompt when Google fails,
+   stops early or answers with too many words (`OPENAI_CONTACT_PASS_MODEL=gpt-transcribe`
+   moves it off Google with no deploy). Card numbers are scrubbed there and still
+   quarantine the recording. `contact_pass_model` records the engine whose words
+   were kept, `contact_pass_failure` what failed first; both failing files one
+   `contact-pass-down` row a day in the Activity feed. Stored in
    `call_log.transcript_structured.contact_pass_transcript` for audit.
 4. **Structured decoder** (`server/services/contact-dictation.js`, Gemini):
    both transcripts in → normalized email/address CANDIDATES out, each with

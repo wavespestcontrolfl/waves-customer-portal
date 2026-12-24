@@ -111,3 +111,12 @@ describe('lawn-health-shared extraction', () => {
     expect(lawnOverall({ overall_score: 87, stress_damage: 70 })).toBe(87);
   });
 });
+
+describe('buildPropertyScore', () => {
+  it('scores no lawn or tree & shrub (owner 2026-12-22)', async () => {
+    const { buildPropertyScore } = require('../services/property-score');
+    const knex = () => { throw new Error('no database'); };
+    const { components } = await buildPropertyScore('c1', knex);
+    expect(components.map((c) => c.key)).toEqual(['pest', 'termite', 'mosquito', 'irrigation']);
+  });
+});

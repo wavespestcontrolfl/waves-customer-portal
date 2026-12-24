@@ -345,6 +345,8 @@ async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead
   let dedupeKey = `sms-reply:${MessageSid}`;
   let existingBell = null;
   const payload = { fromName: null, fromPhone: From, message, threadId: null, twilioSid: MessageSid, leadPreference };
+  // One piece of a longer number (a card sent in parts) is marked here: the alert sees only this one text.
+  payload.billing = await require('./tech-visit-texts').isPieceOfNumber(db, { from: From, body: message, messageSid: MessageSid });
   if (isReaction) {
     payload.message = formatLoudReactionPreview(message);
     payload.isReaction = true;

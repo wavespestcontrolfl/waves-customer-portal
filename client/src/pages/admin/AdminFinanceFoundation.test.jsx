@@ -454,7 +454,7 @@ describe("Finance workflow preservation", () => {
       screen.getByRole("button", { name: "Instant payout", exact: true }),
     ).toBeDisabled();
     overrides.delete("GET /api/admin/banking/balance");
-    fireEvent.click(screen.getByRole("button", { name: "Try again", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
     await waitFor(() =>
       expect(
         screen
@@ -524,7 +524,7 @@ describe("Finance workflow preservation", () => {
     await screen.findByText(/Couldn't load cash flow \(the cash-flow read failed\)/);
     expect(screen.queryByText("Revenue in")).toBeNull();
     overrides.delete(key);
-    fireEvent.click(screen.getByRole("button", { name: "Try again", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
     const label = await screen.findByText("Revenue in");
     expect(label.parentElement).toHaveTextContent("$0.00");
   });
@@ -599,7 +599,7 @@ describe("Finance workflow preservation", () => {
     ).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/tax/expenses");
     fireEvent.click(
-      screen.getByRole("button", { name: "Try again", exact: true }),
+      screen.getByRole("button", { name: "Retry", exact: true }),
     );
     await screen.findByText("Total expenses", { exact: true });
   });
@@ -634,7 +634,7 @@ describe("Finance workflow preservation", () => {
       expect(matched.getByText("—", { exact: true })).toBeInTheDocument();
       overrides.set(key, () => response({ enabled: true, counts }));
       fireEvent.click(
-        within(error).getByRole("button", { name: "Try again", exact: true }),
+        within(error).getByRole("button", { name: "Retry", exact: true }),
       );
       await waitFor(() =>
         expect(

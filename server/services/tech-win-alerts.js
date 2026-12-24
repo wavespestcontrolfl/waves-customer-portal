@@ -41,7 +41,7 @@ async function ready(conn, id, now, delivering = null, sub) {
       if (delivering.payload.pushOnly) return;
       const open = () => conn('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at');
       const kept = ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking', 'tech_open_visit_nudge',
-        'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'lawn_watering_tech_note'];
+        'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'lawn_watering_tech_note', 'truck_left_stop'];
       // Every other category ranks above wins. Today also hides wins for an inline visit or two kept cards.
       const higher = scopeRouteNotices(open(), conn, etDateString(now)).whereNotIn('type', [...WIN_TYPES]);
       q.whereExists(open().where({ id: delivering.id, read: false }))
@@ -126,11 +126,11 @@ async function notify(conn, id, push, clock) {
     if (allowed) started = true;
     return allowed;
   };
-  const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent };
+  const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent, alertRef: require('./shown-alerts').alertRef('card', row.id) };
   const details = { ...common, title: COPY[row.payload.kind][0],
     body: row.payload.pushOnly ? '' : 'Open Waves for details.',
-    url: techRewardsScoreboardLive() ? '/admin/dispatch?tab=scoreboard' : '/admin/today' };
-  const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
+    url: techRewardsScoreboardLive() ? '/admin/dispatch?tab=scoreboard' : require('./field-links').NOTICES_URL };
+  const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: require('./field-links').NOTICES_URL };
   const content = forDevice(details, () => verified, generic);
   const permittedDevices = deviceMap(await staffPhones(id, conn));
   await push.sendToAdminUser(id, content, { beforeHandoff, staffMilestone: true, permittedDevices, pushOnly: row.payload.pushOnly });

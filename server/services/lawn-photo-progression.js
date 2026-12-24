@@ -1,10 +1,9 @@
 'use strict';
 /**
- * Lawn photo progression, smart same-light baseline selection, 2400px display
+ * Lawn photo progression (the slider's photos), same-light baseline selection, 2400px display
  * key preference, gated Method A light-matched URL resolution, and Visit-1
  * front reference lookup for field capture (owner 2026-12-03).
  */
-const { pairBeforeAfterPhotos } = require('./lawn-visit-input');
 const { lightsCompatible } = require('./lawn-lighting');
 const shotList = require('./lawn-photo-shots');
 const { formatETTime } = require('../utils/datetime-et');
@@ -45,6 +44,7 @@ function pickBaselineFrontPhoto(photos = []) {
   return front || list.find((p) => !shotList.isDetailShot(p?.zone) && preferredPhotoS3Key(p)) || null;
 }
 
+/** Which earlier photo opens on the left: the earliest one taken in light like this visit's, else the earliest. */
 function chooseDefaultBeforeIndex(frames) {
   if (!Array.isArray(frames) || frames.length < 3) return 0;
   const latest = frames[frames.length - 1];
@@ -58,53 +58,19 @@ function toYmd(val) {
   return (val instanceof Date ? val.toISOString() : String(val)).slice(0, 10) || null;
 }
 
-const isFrontZone = (p) => String(p?.zone || '').trim().toLowerCase() === 'front';
+// "Oct 28", with the year when it is not the newest photo's year.
+const frameLabel = (date, latestDate) => new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
+  month: 'short', day: 'numeric', ...(date.slice(0, 4) === latestDate.slice(0, 4) ? {} : { year: 'numeric' }), timeZone: 'UTC',
+});
 
-function selectAnchorPairGroup({ historyRows, photosByAssessment, latestCandidates, currentId, latestDate, dateOf }) {
-  const groups = new Map();
-  const latestFronts = latestCandidates.filter(isFrontZone);
-  let earliestPriorDate = null;
-  const recordPair = (row, rowDate, { before, after }) => {
-    if (!before || !after) return;
-    const key = String(after.id || after.s3_key);
-    if (!groups.has(key)) groups.set(key, { after, priors: [] });
-    const priors = groups.get(key).priors;
-    const idx = priors.findIndex((p) => p.date === rowDate);
-    if (idx >= 0) priors[idx] = { row, photo: before, date: rowDate };
-    else priors.push({ row, photo: before, date: rowDate });
-  };
-  for (const row of historyRows) {
-    if (!row?.id || String(row.id) === currentId) continue;
-    const rowDate = toYmd(dateOf(row));
-    if (!rowDate || rowDate >= latestDate) continue;
-    if (!earliestPriorDate || rowDate < earliestPriorDate) earliestPriorDate = rowDate;
-    const rowPhotos = photosByAssessment.get(String(row.id)) || [];
-    const rowFronts = latestFronts.length ? rowPhotos.filter(isFrontZone) : [];
-    if (rowFronts.length) recordPair(row, rowDate, pairBeforeAfterPhotos(rowFronts, latestFronts));
-    recordPair(row, rowDate, pairBeforeAfterPhotos(rowPhotos, latestCandidates));
-  }
-  for (const g of groups.values()) {
-    g.priors.sort((a, b) => a.date.localeCompare(b.date));
-  }
-  const ranked = [...groups.values()].sort((a, b) => {
-    const aInit = earliestPriorDate && a.priors[0]?.date === earliestPriorDate ? 1 : 0;
-    const bInit = earliestPriorDate && b.priors[0]?.date === earliestPriorDate ? 1 : 0;
-    const aFront = String(a.after?.zone || '').toLowerCase() === 'front' ? 1 : 0;
-    const bFront = String(b.after?.zone || '').toLowerCase() === 'front' ? 1 : 0;
-    return (bInit - aInit) || (bFront - aFront) || (b.priors.length - a.priors.length);
-  });
-  return ranked[0] || null;
-}
-
-async function signFramePhoto({ row, photo, date, light, score, signUrl, lightMatchLive }) {
-  const primaryKey = preferredPhotoS3Key(photo);
-  if (!primaryKey) return null;
-  const originalUrl = await signUrl(primaryKey);
+async function signFrame({ photo, date, light }, { signUrl, lightMatchLive, latestDate }) {
+  const key = preferredPhotoS3Key(photo);
+  const originalUrl = key ? await signUrl(key) : null;
   if (!originalUrl) return null;
   const lmKey = lightMatchedPhotoS3Key(photo, lightMatchLive);
   const lightMatchedUrl = lmKey ? await signUrl(lmKey) : null;
   return {
-    assessmentId: String(row.id),
+    label: frameLabel(date, latestDate),
     date,
     timeEt: formatPhotoTimeEt(photo.taken_at),
     light: light || 'unknown',
@@ -112,37 +78,29 @@ async function signFramePhoto({ row, photo, date, light, score, signUrl, lightMa
     url: originalUrl,
     originalUrl,
     ...(lightMatchedUrl ? { lightMatchedUrl } : {}),
-    score,
   };
 }
 
-async function buildProgressionFrames({
-  historyRows = [], photosByAssessment = new Map(), lightsByAssessment = new Map(),
-  currentAssessment, scoreOf, dateOf, signUrl, lightMatchLive = false,
-}) {
-  if (!currentAssessment?.id || !Array.isArray(historyRows) || historyRows.length < 2) return null;
-  const currentId = String(currentAssessment.id);
-  const latestCandidates = photosByAssessment.get(currentId) || [];
-  const latestDate = toYmd(dateOf(currentAssessment));
-  if (!latestCandidates.length || !latestDate) return null;
-
-  const anchor = selectAnchorPairGroup({ historyRows, photosByAssessment, latestCandidates, currentId, latestDate, dateOf });
-  if (!anchor?.priors?.length) return null;
-
-  const signEntry = (row, photo, date) => signFramePhoto({
-    row, photo, date, light: lightsByAssessment.get(String(row.id)) || 'unknown', score: scoreOf(row), signUrl, lightMatchLive,
-  });
-  const signedPriors = (await Promise.all(anchor.priors.map(({ row, photo, date }) => signEntry(row, photo, date)))).filter(Boolean);
-  const signedAfter = await signEntry(currentAssessment, anchor.after, latestDate);
-  if (!signedPriors.length || !signedAfter) return null;
-
-  const frames = [...signedPriors, signedAfter];
-  const defaultBeforeIndex = chooseDefaultBeforeIndex(frames);
-  return {
-    frames: frames.map((f, idx) => ({ ...f, isDefaultBaseline: idx === defaultBeforeIndex })),
-    defaultBeforeIndex,
-    smartBaselineMatched: defaultBeforeIndex > 0,
-  };
+/**
+ * The slider's photos, oldest first, this visit's last. `visits` = [{ date, photo, light }] with one same-spot photo
+ * per visit (lawn: Front, tree and shrub: Front beds) and this visit last. No score is read: a visit counts because
+ * its photo was confirmed. This visit without a photo = no slider; no earlier visit = one photo (the starting point).
+ */
+async function buildProgressionFrames({ visits = [], signUrl, lightMatchLive = false }) {
+  const current = visits[visits.length - 1];
+  const latestDate = toYmd(current?.date);
+  if (!current?.photo || !latestDate) return [];
+  const byDate = new Map();
+  for (const visit of visits.slice(0, -1)) {
+    const date = toYmd(visit.date);
+    if (visit.photo && date && date < latestDate) byDate.set(date, { ...visit, date });
+  }
+  const priors = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const signed = await Promise.all([...priors, { ...current, date: latestDate }].map((visit) => signFrame(visit, { signUrl, lightMatchLive, latestDate })));
+  if (!signed[signed.length - 1]) return [];
+  const frames = signed.filter(Boolean);
+  const defaultIndex = chooseDefaultBeforeIndex(frames);
+  return frames.map((frame, idx) => ({ ...frame, isDefaultBaseline: frames.length > 1 && idx === defaultIndex }));
 }
 
 async function findBaselineRowForVisit(scheduledService, currentAssessmentId, { knex, propertyHistoryEnabled, customerId, visitDate }) {
@@ -349,34 +307,9 @@ async function loadBaselineFrontPhotoField(scheduledService, currentAssessmentId
   }
 }
 
-function formatReportV2Progression(source, beforeAfter, { monthLabel, num, baselineDate = null }) {
-  const rawProgression = Array.isArray(source) ? source : source?.progression;
-  const expectedFirst = toYmd(baselineDate ?? source?.beforeAfter?.before?.date);
-  const startsAtBaseline = !expectedFirst || toYmd(rawProgression?.[0]?.date) === expectedFirst;
-  if (Array.isArray(rawProgression) && rawProgression.length >= 2 && startsAtBaseline) {
-    return rawProgression.map((f) => ({
-      label: monthLabel(f.date),
-      date: f.date || null,
-      url: f.url,
-      originalUrl: f.originalUrl || f.url,
-      ...(f.lightMatchedUrl ? { lightMatchedUrl: f.lightMatchedUrl } : {}),
-      ...(f.timeEt ? { timeEt: f.timeEt } : {}),
-      ...(f.lightLabel ? { lightLabel: f.lightLabel } : {}),
-      ...(f.isDefaultBaseline ? { isDefaultBaseline: true } : {}),
-      score: num(f.score),
-    }));
-  }
-  return beforeAfter
-    ? [
-      { label: beforeAfter.before.label, url: beforeAfter.before.url, score: beforeAfter.before.score },
-      { label: beforeAfter.after.label, url: beforeAfter.after.url, score: beforeAfter.after.score },
-    ]
-    : null;
-}
-
 module.exports = {
   LIGHT_LABELS, lightLabelOf, formatPhotoTimeEt, preferredPhotoS3Key, lightMatchedPhotoS3Key,
   pickBaselineFrontPhoto, chooseDefaultBeforeIndex, buildProgressionFrames,
   loadBaselineFrontPhotoForVisit, loadBaselineFrontPhotoField, loadLastVisitPhotosForVisit, loadLastVisitPhotosField,
-  pickComparisonPriorPhotos, loadLastVisitComparisonImagesForVisit, formatReportV2Progression,
+  pickComparisonPriorPhotos, loadLastVisitComparisonImagesForVisit,
 };

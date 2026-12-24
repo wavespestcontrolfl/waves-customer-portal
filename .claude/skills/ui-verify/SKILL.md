@@ -35,14 +35,14 @@ on exercising real customer records or payment flows with live credentials.
    the dedicated dev database without migrating; follow `docs/development.md`.
    Codex sessions must never connect to production. Reserve full `npm run dev` for
    server-rendered or backend-dependent pages, against a dev/preview DB.
-2. Screenshot at TWO widths minimum: desktop (~1440) and mobile (390 —
+3. Screenshot at TWO widths minimum: desktop (~1440) and mobile (390 —
    Virginia and the techs live on phones). With Chrome DevTools, use
    `resize_page` then `take_screenshot` with a distinct `filePath` per width (e.g.
    `<scratchpad>/desktop-1440.png`, `<scratchpad>/mobile-390.png`) —
    without `filePath` the image is attached to the tool response only and
-   there is no file to hand to step 5. With another browser tool or script,
+   there is no file to hand to step 6. With another browser tool or script,
    save equivalent artifacts at both widths.
-3. Read the screenshots with vision and check, explicitly:
+4. Read the screenshots with vision and check, explicitly:
    - Does the rendered result match what the task asked for?
    - Admin pages: check the [current admin contract](../../../docs/design/admin-ui-consistency-contract.md) at 390 × 844 first, then desktop, in light and dark. Use synthetic data.
      - Check one visible title, no introductory copy and a full-width create action above the phone tabs. Switch sections and confirm the correct action appears once.
@@ -50,17 +50,17 @@ on exercising real customer records or payment flows with live credentials.
      - Check one full-width action, two equal actions and three or more in one swipe row. Inspect yellow/navy hover and pressed contrast, quiet exits, confirmations and the fully visible safety, payment and answer grids.
      - Check empty search shows only the Waves face and an accessible name at rest, and a gray "Search" once tapped. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
      - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
-
-   - Customer surfaces: warm tone per
-     `docs/design/waves-customer-facing-design-brief.md` — do NOT apply the
-     admin spec.
+     - Check rows and blocks against rules 14 to 20, then take the five-second test (rule 21). Check [visual polish](../../../docs/design/admin-ui-consistency-contract.md#visual-polish): one thing stands out, spacing groups things, edges line up, and nothing moves while loading.
+   - Customer surfaces: glass per `docs/design/customer-doc-style-guide.md`,
+     tone per `docs/design/waves-customer-facing-design-brief.md` — do NOT
+     apply the admin spec.
    - Nothing else on the page regressed (check the whole viewport, not just
      the changed element).
-4. Interact with what you changed (click the button, open the modal, submit
+5. Interact with what you changed (click the button, open the modal, submit
    the form) — a screenshot of initial render misses broken states.
-5. For a PR task, put screenshots/findings in the PR description. For a
+6. For a PR task, put screenshots/findings in the PR description. For a
    local-only task, report local artifact paths and findings. When publishing
-   evidence, attach the step-2 files natively: `gh pr create
+   evidence, attach the step-3 files natively: `gh pr create
    --attach <file>` on a new PR, `gh pr edit --attach <file>` to update an
    existing PR's description (`gh` ≥ 2.99.0; alt text via
    `--attach './mobile-390.png#Mobile 390'`). Never a local path, a
@@ -90,9 +90,11 @@ on exercising real customer records or payment flows with live credentials.
 
 ## Estimate UIs specifically
 
-The canonical spec for estimate-facing UI is the **server-rendered**
-`server/routes/estimate-public.js`. React estimate views mirror it — when
-specs are ambiguous, match the existing estimate UI rather than asking.
+Customers see the React page, `client/src/pages/EstimateViewPage.jsx`, by
+default (`use_v2_view`, on since 2026-06-26). Verify that one. The
+server-rendered page in `server/routes/estimate-public.js` is the fallback for
+rows with `use_v2_view=false` and any experiment control group. When specs are
+ambiguous, match the existing React estimate rather than asking.
 
 ## When this is mandatory
 

@@ -9,6 +9,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteSheet from './FastCompleteSheet';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -67,7 +70,7 @@ const tapRequired = () => {
   fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
   fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
 };
-const completeButton = () => screen.getByRole('button', { name: 'Complete re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 async function complete(request) {
   fireEvent.click(completeButton());
   await waitFor(() => expect(request.completes().length).toBeGreaterThan(0));

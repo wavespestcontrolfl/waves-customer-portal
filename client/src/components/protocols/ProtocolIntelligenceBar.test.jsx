@@ -285,7 +285,7 @@ it("recovers from a failed load by retry and by reconnecting", async () => {
   expect(within(dialog).queryByRole("button", { name: "Download PDF" })).toBeNull();
   online.mockReturnValue(true);
   adminFetch.mockRejectedValueOnce(new Error("server"));
-  fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
   expect(await within(dialog).findByText("Could not load this SOP.")).toBeVisible();
   adminFetch.mockImplementation(async url => (url.includes("services=1") ? catalogOf(services)() : json(sop)()));
   act(() => { window.dispatchEvent(new Event("online")); });

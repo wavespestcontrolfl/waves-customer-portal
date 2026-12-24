@@ -115,10 +115,11 @@ describe('Southwest Florida tree and shrub protocol config', () => {
     expect(freeze).not.toMatch(/drench the bud once|repeat once|badge|southern ag|banner/i);
     expect(notes).toMatch(/Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find\./);
     expect(protocols.mosquito.notes.join('\n')).toMatch(/Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia\./);
-    // The quarterly 4x tier is retired: sold tiers are 6 and 9 visits.
-    expect(Object.keys(protocols.tree_shrub.tiers)).toEqual(['six_x', 'nine_x']);
+    // Sold tiers are 6 and 9 visits; the office alone also quotes 4 (owner 2026-12-22).
+    expect(Object.keys(protocols.tree_shrub.tiers)).toEqual(['six_x', 'nine_x', 'four_x']);
     expect(protocols.tree_shrub.tiers.six_x).toMatch(/^6 visits a year, about every 60 days\./);
     expect(protocols.tree_shrub.tiers.nine_x).toMatch(/^9 visits a year, about every 40 days\./);
+    expect(protocols.tree_shrub.tiers.four_x).toMatch(/^4 visits a year, about every 90 days\./);
   });
 
   test('omits plan-only labels and scheduling filler from the reference', () => {

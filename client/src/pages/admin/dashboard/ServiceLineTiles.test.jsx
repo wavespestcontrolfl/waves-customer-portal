@@ -59,7 +59,7 @@ describe("ServiceLineTiles", () => {
     const retry = vi.fn();
     render(<ServiceLineTiles data={null} pending={false} onRetry={retry} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load service line numbers.");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
   });
 

@@ -601,18 +601,18 @@ describe('legacy SSR estimate page — same palm-care sentence on the T&S servic
 
   test('shows the palm bullet on the T&S service card for a priced (service-line) palm count', () => {
     const html = renderPage('ts-ssr-priced', treeShrubSsrEstimate(), treeShrubSsrEstimateData({ palmCount: 4, evidence: 'service_line' }));
-    expect(html).toContain('Includes care for your 4 palms — seasonal palm nutrition and root-zone treatment when needed');
+    expect(html).toContain('Includes care for your 4 palms — slow-release palm fertilizer, plus insect treatment when needed');
   });
 
   test('singularizes "palm" for a palm count of exactly 1', () => {
     const html = renderPage('ts-ssr-singular', treeShrubSsrEstimate(), treeShrubSsrEstimateData({ palmCount: 1, evidence: 'service_line' }));
-    expect(html).toContain('Includes care for your 1 palm — seasonal palm nutrition and root-zone treatment when needed');
+    expect(html).toContain('Includes care for your 1 palm — slow-release palm fertilizer, plus insect treatment when needed');
     expect(html).not.toContain('1 palms');
   });
 
   test('property-sourced + ARMED also shows the bullet', () => {
     const html = renderPage('ts-ssr-armed', treeShrubSsrEstimate(), treeShrubSsrEstimateData({ palmCount: 6, evidence: 'property_armed' }));
-    expect(html).toContain('Includes care for your 6 palms — seasonal palm nutrition and root-zone treatment when needed');
+    expect(html).toContain('Includes care for your 6 palms — slow-release palm fertilizer, plus insect treatment when needed');
   });
 
   test('omits the bullet entirely when the property count is unpriced (reserve unarmed)', () => {

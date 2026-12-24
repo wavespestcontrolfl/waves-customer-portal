@@ -182,6 +182,27 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     });
   });
 
+  test('adds up the weed-spot ounces on one lawn over 365 days against its size in PostgreSQL', async () => {
+    await db.raw('CREATE TABLE IF NOT EXISTS customer_properties (id uuid PRIMARY KEY, customer_id uuid, is_primary boolean)');
+    await db.raw('CREATE TABLE IF NOT EXISTS customer_turf_profiles (customer_id uuid, active boolean, lawn_sqft integer)');
+    const cust = randomUUID();
+    const [prop, other] = [randomUUID(), randomUUID()];
+    await db('customers').insert({ id: cust, city: 'Sarasota', zip: '34231' });
+    await db('customer_properties').insert([{ id: prop, customer_id: cust, is_primary: true }, { id: other, customer_id: cust, is_primary: false }]);
+    await db('customer_turf_profiles').insert({ customer_id: cust, active: true, lawn_sqft: 10000 });
+    const [{ id: celsiusId }] = await db('products_catalog').insert({ name: 'Celsius WG', category: 'herbicide', epa_reg_number: null }).returning('id');
+    const spot = (date, oz, extra = {}) => recordApp({ cust, prop, productId: celsiusId, date, spProductName: 'Celsius WG', spTotalAmount: oz, spAmountUnit: 'oz', method: 'spot_treatment', ...extra });
+    await spot('2025-08-14', 4); // day 366: out
+    await spot('2025-08-16', 0.9);
+    await spot('2026-06-01', 4, { prop: other }); // another lawn
+    await spot('2026-08-01', 0.9);
+
+    // The closeout's own call: inside a transaction, on the treated property.
+    const sums = async (trx) => (await applicationLimits.checkLimits(cust, celsiusId, new Date('2026-08-15T16:00:00Z'), trx, { propertyId: prop }))
+      .warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    expect(await db.transaction(sums)).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'celsius_lawn_amount', current: 105.9 })]);
+  });
+
   test('works cleanly on minimal schemas that omit service_products (e.g. lawn-v13-final-pass-limits)', async () => {
     const minSchema = `yearly_chem_min_${randomUUID().replace(/-/g, '')}`;
     const minDb = knexLib({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [minSchema], pool: { min: 0, max: 2 } });

@@ -125,13 +125,13 @@ describe('ScheduleClientSearch', () => {
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'Orlan' } });
     await screen.findByText('Showing 50 of 60', {}, { timeout: 2000 });
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more. Try again.');
     expect(screen.getByText('Orlan Page1')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
     await screen.findByText('Orlan Page2');
     expect(screen.getAllByRole('button', { name: /Pest Control/ })).toHaveLength(60);
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
     expect(vi.mocked(adminFetch).mock.calls.map(([url]) => new URL(url, 'http://x').searchParams.get('page'))).toEqual(['1', '2', '2']);
   });
 });

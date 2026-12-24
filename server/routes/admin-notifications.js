@@ -4,6 +4,8 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const NotificationService = require('../services/notification-service');
+const { readsAllMessages, bellRole } = require('../services/tech-messages');
+const { openBookingScope } = require('../services/portal-inbox');
 const PushService = require('../services/push-notifications');
 const { computeDashboardAlerts } = require('../services/dashboard-alerts');
 const { isBellPolicyEnabled } = require('../services/notification-bell-policy');
@@ -14,16 +16,10 @@ const { liveAlertNotifications, isLiveDuplicate, getUnreadCountForAdmin } = requ
 const { withAlertButtons, runAlertButton } = require('../services/admin-alert-buttons');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { customersForAlerts } = require('../services/admin-alert-customer');
-const {
-  sendAdminAlertToClaude, unsendAdminAlertFromClaude, withSendToClaudeFields, cleanNote,
-} = require('../services/admin-alert-send-to-claude');
-const {
-  withSendCopyToClaudeFields, sendAlertCopyToClaude, cancelAlertCopy,
-} = require('../services/admin-alert-copy-to-claude');
 
 router.use(adminAuthenticate);
 
-// An owner-only row (metadata.ownerOnly: an idea sent to Claude, Codex security review round 4) answers any login that is not
+// An owner-only row (metadata.ownerOnly, Codex security review round 4) answers any login that is not
 // the owner exactly as an unknown row does, so Done and Reopen reveal nothing. Only a UUID can name such a row.
 async function hiddenFromLogin(req, id) {
   if (ibFullAccess(req) || !UUID_RE.test(id)) return false;
@@ -143,17 +139,13 @@ router.get('/', async (req, res, next) => {
     const served = await withAlertButtons(dedupedPersisted.map(withoutCursorFields), { role: req.techRole });
     const { withTextNoteSources } = require('../services/sms-operational-actions');
     const withCustomers = await withCustomerLines(served, { role: req.techRole });
-    const sendable = await withSendToClaudeFields(withCustomers,
-      { role: req.techRole, fullAccess });
-    // `sendCopyToClaude` marks a row step 1 refuses (customer contact, words our code did not write), owner login only.
-    const marked = withSendCopyToClaudeFields(sendable, { role: req.techRole, fullAccess });
-    const withSources = await withTextNoteSources(marked, { role: req.techRole });
+    const withSources = await withTextNoteSources(withCustomers, { role: req.techRole });
     // Ranked: one Area chip per row, from the stored label. The row's own metadata is read, never the customer's words.
     const rows = withAreaChips(withSources);
     res.json({
       // A row's own buttons ride as `actions`, for the admin role only (docs/admin-notifications.md section 2, part 9).
       // The customer it names rides as `customer` for the admin role (a database read, no AI call). The done list (/done)
-      // carries neither. `sendToClaude` marks a row the "Send to Claude" button may move, for the owner login.
+      // carries neither.
       notifications: [...(page === 1 && !before ? liveCtx.live : []), ...rows],
       page, limit, hasMore: persisted.length > limit,
       next: persisted.length > limit && lastServed ? formatRankedCursor(lastServed) : null,
@@ -571,9 +563,21 @@ router.put('/:id/read', async (req, res, next) => {
 // lands on the text the admin actually saw; a changed row answers 409 and the
 // bell reloads it.
 const NOTIFICATION_VERSION_RE = /^[0-9a-f]{32}$/i;
-router.put('/:id/done', requireAdmin, async (req, res, next) => {
+// A technician who may use office messages marks one kind of bell done: a booking a visitor left unfinished, which the
+// Portal tab lists (services/portal-inbox.js).
+async function doneAccess(req, res, next) {
+  if (!readsAllMessages(req)) return requireAdmin(req, res, next);
   try {
     const id = String(req.params.id);
+    const open = UUID_RE.test(id) && await openBookingScope(db('notifications as n')).where('n.id', id).first('n.id');
+    return open ? next() : res.status(404).json({ error: 'not_found' });
+  } catch (err) { return next(err); }
+}
+
+router.put('/:id/done', doneAccess, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const role = bellRole(req);
     if (id.startsWith('live:')) return res.status(400).json({ error: 'Live alerts clear when their count does' });
     const version = req.body?.version;
     if (typeof version !== 'string' || !NOTIFICATION_VERSION_RE.test(version)) {
@@ -581,9 +585,9 @@ router.put('/:id/done', requireAdmin, async (req, res, next) => {
     }
     if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
     const resolution = typeof req.body?.resolution === 'string' ? req.body.resolution : null;
-    const updated = await NotificationService.markAdminDone([id], { by: String(req.technicianId), resolution, role: req.techRole, technicianId: req.technicianId, expectedVersion: version.toLowerCase() });
+    const updated = await NotificationService.markAdminDone([id], { by: String(req.technicianId), resolution, role, technicianId: req.technicianId, expectedVersion: version.toLowerCase() });
     if (!updated) {
-      const state = await NotificationService.getAdminNotificationState(id, { role: req.techRole, technicianId: req.technicianId });
+      const state = await NotificationService.getAdminNotificationState(id, { role, technicianId: req.technicianId });
       if (state && !state.done && state.version !== version.toLowerCase()) return res.status(409).json({ error: 'changed' });
     }
     // Done on a text follow-up bell also settles
@@ -665,86 +669,6 @@ async function withCustomerLines(rows, { role } = {}) {
     return customer ? { ...row, customer } : row;
   });
 }
-
-// POST /api/admin/notifications/:id/send-to-claude — the bell's "Send to Claude" button (owner
-// login only; no explainer gate, owner 2026-11-03). `version` (required): the content version the bell served for the row.
-// `note` (optional text, 500 characters): the admin's own words for the Claude tab. Moves the row out of the bell into
-// Claude's queue, where the Mac launcher opens a Claude tab for it (services/admin-alert-send-to-claude.js). The answer
-// carries `at`, the send's time, for the undo. 422 for customer contact, a row our code did not write, a done row or a
-// row already off the bell; 409 when the row changed since the bell read it. Sends nothing to anyone.
-router.post('/:id/send-to-claude', requireAdmin, async (req, res, next) => {
-  try {
-    // Owner login only (Codex security review on #7548): a send and its note go into a Claude terminal tab.
-    if (!ibFullAccess(req)) return res.status(403).json({ error: 'This action is limited to the owner account.' });
-    const id = String(req.params.id);
-    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
-    const version = req.body?.version;
-    if (typeof version !== 'string' || !NOTIFICATION_VERSION_RE.test(version)) {
-      return res.status(400).json({ error: 'version is required' });
-    }
-    const { note, error } = cleanNote(req.body?.note);
-    if (error) return res.status(400).json({ error });
-    const { status, body } = await sendAdminAlertToClaude(id, {
-      version: version.toLowerCase(), by: req.technicianId, role: req.techRole, technicianId: req.technicianId, note,
-    });
-    res.status(status).json(body);
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/notifications/:id/unsend-from-claude — the 10-second Undo after a send (owner login only). `at` (required): the time the send answered with. Puts the row back in the bell while it is open, still
-// carries that send and no Mac tab has started on it; 409 `started`, `changed` or `done` otherwise. Sends nothing to
-// anyone.
-router.post('/:id/unsend-from-claude', requireAdmin, async (req, res, next) => {
-  try {
-    // Owner login only (Codex security review on #7548): a send and its note go into a Claude terminal tab.
-    if (!ibFullAccess(req)) return res.status(403).json({ error: 'This action is limited to the owner account.' });
-    const id = String(req.params.id);
-    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
-    const at = req.body?.at;
-    if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(at)) return res.status(400).json({ error: 'at is required' });
-    const { status, body } = await unsendAdminAlertFromClaude(id, {
-      at, by: req.technicianId, role: req.techRole, technicianId: req.technicianId,
-    });
-    res.status(status).json(body);
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/notifications/:id/send-copy-to-claude — the bell's "Send a copy to Claude (read-only)" button for a row
-// "Send to Claude" refuses (owner login only, step 3). `version` (required): the content
-// version the bell served for the row. `note` (optional text, 500 characters). Writes ONE new owner-only row into Claude's
-// queue that names the alert by id and holds no customer words; the alert itself stays in the bell
-// (services/admin-alert-copy-to-claude.js). The answer carries the copy's `id` and `at`, for the undo. 409 when the row
-// changed since the bell read it or cannot be copied. Sends nothing to anyone.
-router.post('/:id/send-copy-to-claude', requireAdmin, async (req, res, next) => {
-  try {
-    if (!ibFullAccess(req)) return res.status(403).json({ error: 'This action is limited to the owner account.' });
-    const id = String(req.params.id);
-    if (!UUID_RE.test(id)) return res.status(404).json({ error: 'Not found' });
-    const version = req.body?.version;
-    if (typeof version !== 'string' || !NOTIFICATION_VERSION_RE.test(version)) {
-      return res.status(400).json({ error: 'version is required' });
-    }
-    const { status, body } = await sendAlertCopyToClaude(id, {
-      version: version.toLowerCase(), note: req.body?.note, by: req.technicianId, role: req.techRole, technicianId: req.technicianId,
-    });
-    res.status(status).json(body);
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/notifications/:id/cancel-copy — the 10-second Undo after a copy, on the COPY's id
-// (owner login only). `at` (required): the time the send answered with. Closes the copy while it is open, still that send and
-// no Mac tab has started on it; 409 `started`, `changed` or `done` otherwise.
-router.post('/:id/cancel-copy', requireAdmin, async (req, res, next) => {
-  try {
-    if (!ibFullAccess(req)) return res.status(403).json({ error: 'This action is limited to the owner account.' });
-    const id = String(req.params.id);
-    if (!UUID_RE.test(id)) return res.status(404).json({ error: 'Not found' });
-    const at = req.body?.at;
-    if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(at)) return res.status(400).json({ error: 'at is required' });
-    const { status, body } = await cancelAlertCopy(id, { at, by: req.technicianId, role: req.techRole, technicianId: req.technicianId });
-    res.status(status).json(body);
-  } catch (err) { next(err); }
-});
 
 // PUT /api/admin/notifications/:id/reopen — put a done row back in the bell.
 // `doneAt` (required): the done_at_token the Recently-done list served for the

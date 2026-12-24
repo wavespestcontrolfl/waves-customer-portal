@@ -336,6 +336,13 @@ function notePastedText(taint) {
   taint.untrustedV2 = true;
 }
 
+// DICTATED WORDS. Speech to text can hear the wrong name, day or number, so a message the
+// microphone filled in never runs a card-free edit (owner 2026-12-24). Same taint as pasted
+// text, thread marker included: a later "yes" or a tapped choice acts on the dictated values.
+function noteWordSource(taint, body) {
+  if (body?.pasted_text === true || body?.dictation_used === true) notePastedText(taint);
+}
+
 // Pure: does a saved message history hold a tainting read that returned data?
 // A read with no saved result (the runner stopped between the call and its
 // result) counts as returned, so a resume fails closed.
@@ -731,4 +738,4 @@ You are talking to the owner. Do what they ask.
 - Never send the owner to another screen, never explain limitations, never apologize. If something truly cannot be done from here, say so in one sentence and offer the closest thing you can do.
 - Replies: 1–3 short lines. No preamble, no recap of the request, no "anything else?". Lists and numbers only when the owner asked for data.`;
 
-module.exports = { TRUSTED_READS, looksLikeChoiceReply, isChoiceLabelShape, noteSameNameContext, markSameNameChoices, sameNameMarkerNeeded, ownerDirectPrompt, dynamicCapReached, targetGrounding, bulkLimitResult, OWNER_DIRECT_TARGET_RULES_PROMPT, DIRECT_EDITS_V2, loadRequestTaint, newRequestTaint, noteUntrustedRead, notePastedText, untrustedReadInHistory, OWNER_DIRECT_TOOL_NAMES, DIRECT_CUSTOMER_FIELDS, DIRECT_CAP, BULK_LIMIT_RESULT, ownerDirectLive, executesWithoutCard, mayExecuteWithoutCard, seedDirectCounts, messageDirectPlan, cappedTools, recordDirectCommit, directModelResult, runDirectCommit, OWNER_DIRECT_PROMPT, OWNER_DIRECT_CARDED_PROMPT };
+module.exports = { noteWordSource, TRUSTED_READS, looksLikeChoiceReply, isChoiceLabelShape, noteSameNameContext, markSameNameChoices, sameNameMarkerNeeded, ownerDirectPrompt, dynamicCapReached, targetGrounding, bulkLimitResult, OWNER_DIRECT_TARGET_RULES_PROMPT, DIRECT_EDITS_V2, loadRequestTaint, newRequestTaint, noteUntrustedRead, notePastedText, untrustedReadInHistory, OWNER_DIRECT_TOOL_NAMES, DIRECT_CUSTOMER_FIELDS, DIRECT_CAP, BULK_LIMIT_RESULT, ownerDirectLive, executesWithoutCard, mayExecuteWithoutCard, seedDirectCounts, messageDirectPlan, cappedTools, recordDirectCommit, directModelResult, runDirectCommit, OWNER_DIRECT_PROMPT, OWNER_DIRECT_CARDED_PROMPT };

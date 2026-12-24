@@ -44,6 +44,15 @@
  * (moved, cancelled, rescheduled), when the customer has a live visit on the target day, when a
  * visit carries the call, or when the office closed the call's cards.
  *
+ * A fourth kind, needs_time (owner 2026-12-23): staff promised on the call to send a visit time and
+ * the call names no day, so no day view would ever list it (only the bell did). An open schedule_visit
+ * promise is the evidence. It shows on TODAY only, until the promise closes, the call's customer has a
+ * new visit booked after the call (not a later visit of a series, nor an included follow-up), or a quote to book from, or Dismiss.
+ *
+ * Carried over (owner 2026-12-23): a confirmed or day_only row whose day passed with nothing booked
+ * stays on TODAY's list, marked overdue, for OVERDUE_DAYS. A day_only one then also clears on any new
+ * visit booked after the call.
+ *
  * A held row clears when the office has acted:
  *   - a visit carries the call: source_call_log_id, or a call marker in its notes or internal
  *     notes ("Call ID: <call_log id>", which "Book it" prefills, or the pipeline's "Call SID:"),
@@ -51,9 +60,16 @@
  *   - the call's customer has a live visit on the promised day (for a confirmed slot, inside
  *     the watchdog's window tolerance of the agreed time);
  *   - a namesake account booked the confirmed slot after the call (the watchdog rule);
+ *   - for a confirmed row, the booking-miss bell's own verdict says the visit is on another day or time, is done,
+ *     or the agreed day is long past (classifyOpenBookingMiss), so the list and the bell agree;
  *   - the office closed the call's triage cards;
  *   - the office pressed Dismiss on the row (owner 2026-11-01): dismissHeldVisit stamps
  *     call_log.metadata.held_visit_dismissed, and the call never shows again on any day.
+ *   - for a day_only or needs_time row only (owner 2026-12-23): the call's linked customer has the quote to book from,
+ *     for the service the call asked about when both are known (a lawn quote never hides a pest call).
+ *     That is a quote that really reached them and is still open, sent before or after the call, or one
+ *     they accepted after the call or that still waits for its visit (Quotes chases those). A confirmed
+ *     row never clears on a quote: the caller expects that visit.
  * "Live" is on the calendar or done, or a legacy row with no status; a skipped, cancelled or
  * rescheduled visit never counts. Nothing is inferred from a phone number or an address: a
  * shared number or a same-street address is not proof. Known limit: an UNLINKED call that staff
@@ -64,11 +80,11 @@
  */
 
 const db = require('../models/db');
+const logger = require('./logger');
 const {
   extractConfirmedSlot,
   rowCarriesCall,
-  rowClearsSlot,
-  namesakeRowClearsSlot,
+  classifyOpenBookingMiss,
   loadNamesakeAccounts,
   officeClosedCall,
   NAMESAKE_LIVE_STATUSES: LIVE_STATUSES,
@@ -78,6 +94,8 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { callEndedWithNothingToDo } = require('./call-triage-flags');
 
 const LOOKBACK_DAYS = 30;
+// How long an unbooked day stays on today's list as overdue.
+const OVERDUE_DAYS = 7;
 const NOTES_MAX_CHARS = 200;
 const DAY_ONLY_STATUSES = new Set(['requested', 'offered', 'ambiguous']);
 // Not a visit request at all: never a day-only row. A 'no_action_needed' call is judged by the
@@ -194,6 +212,16 @@ function moveDayOnlyFrom(call, extraction, dateET, todayET) {
   return ok ? from : null;
 }
 
+// Did staff promise this caller a visit time on a call that names no single day? A named day has its own row on that
+// day. A move or a cancellation is about a visit already on the calendar: never one to book.
+function needsATime(call, extraction, promisedCallIds) {
+  const sched = extraction.scheduling || {};
+  const start = sched.requested_date_range_start;
+  return promisedCallIds.has(call.id) && !['reschedule_requested', 'canceled'].includes(sched.status)
+    && !String(sched.confirmed_start_at || sched.proposed_start_at || '').trim()
+    && !(start && (sched.requested_date_range_end || start) === start);
+}
+
 // A call row this module may read at all: recent, terminal, with a valid V2 extraction.
 function readableCall(call, since) {
   const createdAt = call.created_at ? new Date(call.created_at) : null;
@@ -203,10 +231,23 @@ function readableCall(call, since) {
   return createdAt;
 }
 
+// What this call holds on one day, or null. confirmed beats day_only; a move_day_only candidate is a
+// reschedule with no timed slot at all (movedFrom = the old day).
+function candidateOn(dateET, { call, extraction, createdAt, moveSlot, slot, now, promisedCallIds }) {
+  const held = { call, extraction, dateET, minutes: null, slot: null };
+  if (slot && slot.dateET === dateET) return { ...held, kind: 'confirmed', minutes: slot.minutes, slot, moved: !!moveSlot };
+  if (isDayOnlyAsk(call, extraction, dateET, etDateString(createdAt))) return { ...held, kind: 'day_only' };
+  if (slot) return null;
+  const movedFrom = moveDayOnlyFrom(call, extraction, dateET, etDateString(now));
+  if (movedFrom) return { ...held, kind: 'move_day_only', movedFrom };
+  return needsATime(call, extraction, promisedCallIds) ? { ...held, kind: 'needs_time' } : null;
+}
+
 // Calls that could be held on dateET, before any booking evidence is read.
-// Returns [{ call, extraction, kind, minutes, slot, movedFrom }]. confirmed beats day_only; a
-// move_day_only candidate is a reschedule with no timed slot at all (movedFrom = the old day).
-function heldCandidates(calls, dateET, now = new Date()) {
+// Returns [{ call, extraction, dateET, overdue, kind, minutes, slot, movedFrom }]: one per call, on dateET or else on the
+// first of `overdueDates` it holds.
+function heldCandidates(calls, dateET, now = new Date(), { promisedCallIds = new Set(), overdueDates = [] } = {}) {
+  if (!ISO_DATE.test(dateET)) return [];
   const since = now.getTime() - LOOKBACK_DAYS * 86400 * 1000;
   const out = [];
   for (const call of calls) {
@@ -215,30 +256,27 @@ function heldCandidates(calls, dateET, now = new Date()) {
     if (!extraction || !isRealConversation(call, extraction)) continue;
     const moveSlot = agreedMoveSlot(call, extraction);
     const slot = extractConfirmedSlot(extraction) || moveSlot;
-    if (slot && slot.dateET === dateET) out.push({ call, extraction, kind: 'confirmed', minutes: slot.minutes, slot, moved: !!moveSlot });
-    else if (ISO_DATE.test(dateET) && isDayOnlyAsk(call, extraction, dateET, etDateString(createdAt))) out.push({ call, extraction, kind: 'day_only', minutes: null, slot: null });
-    else if (ISO_DATE.test(dateET) && !slot) {
-      const movedFrom = moveDayOnlyFrom(call, extraction, dateET, etDateString(now));
-      if (movedFrom) out.push({ call, extraction, kind: 'move_day_only', minutes: null, slot: null, movedFrom });
-    }
+    const facts = { call, extraction, createdAt, moveSlot, slot, now, promisedCallIds };
+    const held = [dateET, ...overdueDates].map((date) => candidateOn(date, facts)).find(Boolean);
+    if (held) out.push({ ...held, overdue: held.dateET !== dateET });
   }
   return out;
 }
 
 // Has the office acted on this candidate? One booked row is enough (see the header for each rule).
-function clearedByBooking({ call, kind, slot, moved, movedFrom }, bookedRows, { dateET, namesakes }) {
+function clearedByBooking({ call, kind, slot, moved, movedFrom, dateET, overdue }, bookedRows, { now, namesakes }) {
   if (moved && movesAVisitOnFile({ call }, bookedRows)) return true;
   // A day-only move needs a live visit of the customer on the old day: once it is moved,
   // cancelled or rescheduled there is nothing left to move.
   if (kind === 'move_day_only' && !visitsToMove(call, movedFrom, bookedRows).length) return true;
-  const sameName = namesakes.get(call.id);
-  // The call's own customer has a live visit that day. A confirmed promise has a time, so the
-  // visit must sit inside the watchdog's window tolerance (rowClearsSlot): a morning lawn visit
-  // never hides an unbooked afternoon slot. A day-only ask has no time.
-  const ownOnDay = (row) => !!call.customer_id && row.customer_id === call.customer_id && isLive(row.status) && row.sched_date === dateET
-    && (kind !== 'confirmed' || rowClearsSlot(row, call, slot));
-  const namesake = (row) => kind === 'confirmed' && !!sameName && sameName.has(row.customer_id) && namesakeRowClearsSlot(row, call, slot);
-  return bookedRows.some((row) => rowCarriesCall(row, call) || ownOnDay(row) || namesake(row));
+  if (kind === 'confirmed' && classifyOpenBookingMiss(call, slot, bookedRows.filter((row) => isLive(row.status)), [], { now, namesakes }).verdict !== 'still_missed') return true;
+  // The call's own customer has a live visit that day. Only a day-only ask clears on that: a confirmed promise has a
+  // time, and the verdict above holds the visit to it, so a morning lawn visit never hides an unbooked afternoon slot.
+  const ownOnDay = (row) => !!call.customer_id && row.customer_id === call.customer_id && isLive(row.status) && row.sched_date === dateET;
+  // A promise with no day, or a day now past, is answered by any new booking for the customer after the call.
+  const ownSinceCall = (row) => (kind === 'needs_time' || overdue) && !!call.customer_id && row.customer_id === call.customer_id
+    && isLive(row.status) && !(row.recurring_parent_id || row.parent_service_id || row.followup_source_service_id) && new Date(row.created_at) > new Date(call.created_at);
+  return bookedRows.some((row) => rowCarriesCall(row, call) || (kind !== 'confirmed' && (ownSinceCall(row) || (kind !== 'needs_time' && ownOnDay(row)))));
 }
 
 // A visit that can still be moved: on the calendar and not started or done. A completed (or
@@ -276,7 +314,7 @@ function billingChoiceField(extraction) {
 }
 
 // The display row for one held candidate.
-function heldRow({ call, extraction, kind, minutes, movedFrom }, { dateET, customerNames, bookedRows = [] }) {
+function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, bookedRows }) {
   const svc = extraction.property?.service_address || {};
   const request = extraction.service_request || {};
   const sched = extraction.scheduling || {};
@@ -285,6 +323,7 @@ function heldRow({ call, extraction, kind, minutes, movedFrom }, { dateET, custo
     call_log_id: call.id,
     kind,
     date_et: dateET,
+    overdue,
     minutes,
     time_label: timeLabel(minutes),
     caller_name: callerName(call, extraction.caller, customerNames),
@@ -293,6 +332,8 @@ function heldRow({ call, extraction, kind, minutes, movedFrom }, { dateET, custo
     service: orNull(request.specific_service_name || request.primary_service_category),
     call_at: new Date(call.created_at).toISOString(),
     customer_id: orNull(call.customer_id),
+    // The customer's stored map location { lat, lng }. Without one there is no best time: looking it up costs money.
+    customer_pin: orNull(customerPins.get(call.customer_id)),
     // The part of the day the caller asked for, when there is no agreed time.
     daypart: DAYPARTS.has(sched.preferred_time_of_day) ? sched.preferred_time_of_day : null,
     notes: orNull(notes),
@@ -321,14 +362,65 @@ function byTimeThenCall(a, b) {
 // the watchdog's call id -> Set(customer id) map; `customerNames` maps a
 // customer id to "First Last".
 function computeHeldVisits(calls, bookedRows, triageRows, {
-  dateET, namesakes = new Map(), customerNames = new Map(), now = new Date(),
+  dateET, namesakes = new Map(), customerNames = new Map(), customerPins = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
 } = {}) {
-  return heldCandidates(calls, dateET, now)
+  return heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates })
     .filter(({ call }) => !call.held_visit_dismissed_at)
-    .filter((candidate) => !clearedByBooking(candidate, bookedRows, { dateET, namesakes }))
+    .filter(({ call }) => !quotedCallIds.has(call.id))
+    .filter((candidate) => !clearedByBooking(candidate, bookedRows, { now, namesakes }))
     .filter(({ call }) => !officeClosedCall(triageRows.filter((r) => r.call_log_id === call.id)))
-    .map((candidate) => heldRow(candidate, { dateET, customerNames, bookedRows }))
+    .map((candidate) => heldRow(candidate, { customerNames, customerPins, bookedRows }))
     .sort(byTimeThenCall);
+}
+
+// The calls with no agreed time whose linked customer has the quote to book from (the rule is in the header).
+// A failed read hides nothing.
+async function callsWithAQuote(candidates, now) {
+  const calls = candidates.filter((c) => ['day_only', 'needs_time'].includes(c.kind) && c.call.customer_id).map((c) => c.call);
+  if (!calls.length) return new Set();
+  try {
+    const { LATEST_HANDOFF_SQL, ESTIMATE_OWNER_SQL, whereEstimateOwnedByAny } = require('./call-commitments');
+    const { askedServiceLinesRequired, estimatesCoverAskedLines } = require('./call-estimate-service-match');
+    const quotes = await whereEstimateOwnedByAny(db('estimates'), calls.map((call) => call.customer_id))
+      .whereIn('status', ['sent', 'viewed', 'accepted'])
+      .whereNull('archived_at')
+      .select('estimates.*', db.raw(`${LATEST_HANDOFF_SQL} AS handed_off_at`), db.raw(`${ESTIMATE_OWNER_SQL} AS owner_customer_id`));
+    const waiting = await require('./accepted-unscheduled-estimates').findAcceptedUnscheduledIds(db, quotes);
+    const answers = (quote, call) => {
+      if (quote.status === 'accepted') return new Date(quote.accepted_at) > new Date(call.created_at) || waiting.has(String(quote.id));
+      return !!quote.handed_off_at && (!quote.expires_at || new Date(quote.expires_at) > now);
+    };
+    return new Set(calls
+      .filter((call) => estimatesCoverAskedLines(
+        askedServiceLinesRequired(call.ai_extraction_enriched),
+        quotes.filter((quote) => quote.owner_customer_id === call.customer_id && answers(quote, call)),
+      ))
+      .map((call) => call.id));
+  } catch (err) {
+    // Never err.message: a Knex error carries the SQL with its bindings.
+    logger.warn(`[call-held-visits] quote read failed (${err?.code || 'no code'})`);
+    return new Set();
+  }
+}
+
+// The recent calls with an open promise to send a visit time (needs_time). The promise ledger closes one when the visit
+// is booked, staff mark it done or dismiss it; a row a reprocess withdrew does not count. A failed read adds no row.
+async function callsPromisedATime(since) {
+  try {
+    const { staleAiRowSql } = require('./call-commitments');
+    const rows = await db('call_commitments as cc')
+      .join('call_log as cl', 'cl.id', 'cc.call_log_id')
+      .where({ 'cc.kind': 'schedule_visit', 'cc.party': 'waves', 'cc.status': 'open' })
+      .where('cl.created_at', '>=', since)
+      .whereRaw("cc.human_state IS DISTINCT FROM 'dismissed'")
+      .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+      .distinct('cc.call_log_id');
+    return new Set(rows.map((row) => row.call_log_id));
+  } catch (err) {
+    // Never err.message: a Knex error carries the SQL with its bindings.
+    logger.warn(`[call-held-visits] promise read failed (${err?.code || 'no code'})`);
+    return new Set();
+  }
 }
 
 async function listHeldVisits(dateET, { now = new Date() } = {}) {
@@ -337,10 +429,13 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
 
   // The date text appears verbatim in both storage eras of the extraction
   // (jsonb::text and stringified JSON). A foreign-instant confirmed stamp can
-  // land on the neighbouring ET day, so scan three dates; JS decides exactly.
+  // land on the neighbouring ET day, so scan a day either side; JS decides exactly.
   const neighbour = (offset) => new Date(Date.parse(`${dateET}T12:00:00Z`) + offset * 86400 * 1000).toISOString().slice(0, 10);
-  const dateTexts = [dateET, neighbour(-1), neighbour(1)].map((d) => `%${d}%`);
+  const isToday = dateET === etDateString(now);
+  const overdueDates = isToday ? Array.from({ length: OVERDUE_DAYS }, (_, i) => neighbour(-1 - i)) : [];
+  const dateTexts = [dateET, neighbour(1), neighbour(-1 - overdueDates.length), ...overdueDates].map((d) => `%${d}%`);
   const since = new Date(now.getTime() - LOOKBACK_DAYS * 86400 * 1000);
+  const promisedCallIds = isToday ? await callsPromisedATime(since) : new Set();
   const calls = await db('call_log')
     .where('created_at', '>=', since)
     .where({ v2_extraction_status: 'valid' })
@@ -348,11 +443,14 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
     .whereNotNull('ai_extraction_enriched')
     // Voice-agent sandbox test calls are ordinary inbound rows; they are never a promised visit.
     .modify((qb) => whereNotSandboxCall(qb))
-    .whereRaw('ai_extraction_enriched::text LIKE ANY(?)', [dateTexts])
+    .where(function namesTheDayOrPromised() {
+      this.whereRaw('ai_extraction_enriched::text LIKE ANY(?)', [dateTexts]);
+      if (promisedCallIds.size) this.orWhereIn('id', [...promisedCallIds]);
+    })
     .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'answered_by',
       'processing_status', 'v2_extraction_status', 'ai_extraction_enriched',
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
-  const candidates = heldCandidates(calls, dateET, now);
+  const candidates = heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates });
   if (!candidates.length) return [];
 
   const confirmed = candidates.filter((c) => c.kind === 'confirmed');
@@ -379,8 +477,8 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       this.whereIn('source_call_log_id', callIds)
         .orWhereRaw('(notes LIKE ANY(?) OR internal_notes LIKE ANY(?))', [markerPatterns, markerPatterns]);
       if (customerIds.length) {
-        this.orWhere(function ownOrNamesakeOnDay() {
-          this.whereIn('customer_id', customerIds).whereRaw("to_char(scheduled_date, 'YYYY-MM-DD') = ?", [dateET]);
+        this.orWhere(function ownOrNamesakeOnDayOrSince() {
+          this.whereIn('customer_id', customerIds).whereRaw("(to_char(scheduled_date, 'YYYY-MM-DD') = ANY(?) OR created_at >= ?)", [[dateET, ...overdueDates], since]);
         });
       }
       if (dayMoves.length) {
@@ -396,17 +494,21 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       }
     })
     .select(
-      'id', 'customer_id', 'status', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes',
+      'id', 'customer_id', 'status', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes', 'recurring_parent_id', 'parent_service_id', 'followup_source_service_id', 'service_type',
       db.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
     );
   const triageRows = await db('triage_items').whereIn('call_log_id', callIds).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');
   const linkedIds = [...new Set(candidates.map((c) => c.call.customer_id).filter(Boolean))];
-  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name') : [];
+  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'latitude', 'longitude') : [];
   const customerNames = new Map(people
     .map((p) => [p.id, [p.first_name, p.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ')])
     .filter(([, name]) => name));
+  const customerPins = new Map(people
+    .filter((p) => p.latitude && p.longitude)
+    .map((p) => [p.id, { lat: Number(p.latitude), lng: Number(p.longitude) }]));
 
-  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, now });
+  const quotedCallIds = await callsWithAQuote(candidates, now);
+  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, quotedCallIds, promisedCallIds, overdueDates, now });
 }
 
 // Dismiss on the Dispatch strip (owner 2026-11-01): the office will not book this row. Stamps

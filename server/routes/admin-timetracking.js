@@ -149,6 +149,8 @@ const ADMIN_TECH_RESPONSE_FIELDS = [
   'can_raise_estimate_prices',
   // Team tab "Can handle billing" switch (GATE_TECH_BILLING).
   'can_manage_billing',
+  // Team tab "Can use office messages" switch (services/tech-messages.js).
+  'can_use_office_messages',
   // Hired button state (Google press only); derived flags, no credential column ships.
   'hire_action', 'hire_login', 'hire_google_only',
   // Team tab "Work days" (GATE_TECH_WORK_DAYS); dropped from the response while the gate is off.
@@ -1219,7 +1221,7 @@ async function outsideNewShiftReply(conn, before, tech) {
 }
 
 // A staff row with any operational or pay history, or a decision to let them work alone, is a person, not a slot. So is one
-// with Message office messages: a new person in the row would open the old one's thread.
+// with Message office messages or item asks: a new person in the row would see the old one's.
 async function technicianHasHistory(conn, technicianId) {
   const tables = [
     'scheduled_services',
@@ -1232,6 +1234,7 @@ async function technicianHasHistory(conn, technicianId) {
     'payroll_w4_elections',
     'technician_solo_clearances',
     'staff_chat_messages',
+    'item_asks',
   ];
   for (const table of tables) {
     if (await conn(table).where({ technician_id: technicianId }).first('id')) return true;
@@ -1319,6 +1322,10 @@ function canCreateEstimatesInput(body) {
   if (body.canManageBilling !== undefined) {
     if (typeof body.canManageBilling !== 'boolean') return { error: 'canManageBilling must be a boolean' };
     patch.can_manage_billing = body.canManageBilling;
+  }
+  if (body.canUseOfficeMessages !== undefined) {
+    if (typeof body.canUseOfficeMessages !== 'boolean') return { error: 'canUseOfficeMessages must be a boolean' };
+    patch.can_use_office_messages = body.canUseOfficeMessages;
   }
   return { patch };
 }

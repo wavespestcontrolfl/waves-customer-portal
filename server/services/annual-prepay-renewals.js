@@ -8982,6 +8982,9 @@ async function getOpenRenewalAlerts({ daysAhead = DEFAULT_ALERT_DAYS, today = et
   const candidates = await db('annual_prepay_terms as t')
     .leftJoin('customers as c', 't.customer_id', 'c.id')
     .whereIn('t.status', ACTIVE_STATUSES)
+    // Termite plans only (owner 2026-12-23): any other prepaid year is asked about on its last visit
+    // (prepaid-year-ask.js), and the office's year-end bell backs that up.
+    .whereNotNull('t.annual_plan_version')
     .whereNull('t.renewal_decision')
     .whereNull('c.deleted_at')
     .where(function () {

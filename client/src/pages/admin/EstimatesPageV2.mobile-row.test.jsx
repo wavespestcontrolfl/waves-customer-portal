@@ -2,9 +2,9 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AcceptanceRecordDialog, MobileEstimateRow } from "./EstimatesPageV2";
+import { MobileEstimateRow } from "./EstimatesPageV2";
 
 const { openMessages } = vi.hoisted(() => ({ openMessages: vi.fn() }));
 vi.mock("../../components/admin/customer360/CustomerSmsPanel", async (importOriginal) => ({
@@ -169,28 +169,39 @@ describe("MobileEstimateRow per-application price and view actions", () => {
     expect(screen.queryByText("Preview customer view")).toBeNull();
   });
 
-  it("opens the accepted document from the staff PDF route (works for archived rows too)", async () => {
-    const win = { document: { write: vi.fn() }, close: vi.fn(), location: "" };
-    const open = vi.spyOn(window, "open").mockImplementation(() => win);
-    URL.createObjectURL = vi.fn(() => "blob:accepted");
-    URL.revokeObjectURL = vi.fn();
-    fetch.mockResolvedValue({ ok: true, blob: async () => new Blob(["%PDF"]) });
-    const onViewAcceptance = vi.fn();
-    const estimate = { ...ESTIMATE, status: "accepted", archivedAt: "2026-10-01T00:00:00Z", hasAcceptanceRecord: true };
-    renderRow({ estimate, onViewAcceptance });
+  it("leads an accepted quote's menu with the accepted estimate, archived too, and opens it in the app", () => {
+    const open = vi.spyOn(window, "open");
+    const onViewAccepted = vi.fn();
+    const estimate = { ...ESTIMATE, status: "accepted", archivedAt: "2026-10-01T00:00:00Z" };
+    renderRow({ estimate, onViewAccepted });
     openActions();
+    const items = within(screen.getByRole("dialog")).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("View accepted estimate");
     expect(screen.queryByRole("button", { name: /^View estimate/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /View accepted estimate/ }));
-    // the tab opens synchronously on the click, before the fetch resolves
-    expect(open).toHaveBeenCalledWith("", "_blank");
-    await waitFor(() => expect(win.location).toBe("blob:accepted"));
-    expect(fetch).toHaveBeenCalledWith(
-      "/api/admin/estimates/estimate-1/proposal.pdf",
-      expect.objectContaining({ headers: expect.objectContaining({ Authorization: expect.stringMatching(/^Bearer /) }) }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "View accepted estimate" }));
+    expect(onViewAccepted).toHaveBeenCalledWith(estimate);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("drops the actions a closed sale cannot use", () => {
+    const booked = { status: "accepted", confirmedAppointment: { id: "v1", scheduledDate: "2026-12-29", linked: true } };
+    renderRow({ estimate: { ...ESTIMATE, ...booked } });
     openActions();
-    fireEvent.click(screen.getByRole("button", { name: /View acceptance record/ }));
-    expect(onViewAcceptance).toHaveBeenCalledWith(estimate);
+    for (const name of ["Schedule", "Flag as urgent", "Commercial proposal", "Audit pricing"])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByRole("button", { name: "New estimate for customer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Schedule when nothing is booked", { needsScheduling: true }, "Schedule"],
+    ["Schedule when the visit on the row is not this quote's", { confirmedAppointment: { id: "v2", scheduledDate: "2026-12-29", linked: false } }, "Schedule"],
+    ["Remove urgent flag on a flagged sale", { isPriority: true }, "Remove urgent flag"],
+    ["Commercial proposal on an accepted proposal", { isCommercialProposal: true }, "Commercial proposal"],
+  ])("keeps %s", (_name, over, label) => {
+    renderRow({ estimate: { ...ESTIMATE, status: "accepted", ...over } });
+    openActions();
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
   });
 
   it.each([
@@ -216,38 +227,6 @@ describe("MobileEstimateRow per-application price and view actions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not open the estimate PDF (500)");
     expect(win.close).toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
-  });
-
-  it("hides the acceptance record action when none is recorded (Mark won)", () => {
-    renderRow({ estimate: { ...ESTIMATE, status: "accepted", hasAcceptanceRecord: false }, onViewAcceptance: vi.fn() });
-    openActions();
-    expect(screen.getByRole("button", { name: /View accepted estimate/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /View acceptance record/ })).toBeNull();
-  });
-});
-
-describe("AcceptanceRecordDialog", () => {
-  it("shows the recorded time, terms version, terms text and device", async () => {
-    fetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        acceptance: {
-          recordId: "ACC-ABCDEF12", termsVersion: "v1", termsText: "Sample terms text.",
-          acceptedAt: "2026-10-02T15:00:00.000Z", ipMasked: "203.0.x.x", device: "iPhone · Safari",
-        },
-      }),
-    });
-    render(<AcceptanceRecordDialog estimate={{ id: "estimate-1" }} onClose={() => {}} />);
-    expect(await screen.findByText("Sample terms text.")).toBeInTheDocument();
-    expect(screen.getByText("v1")).toBeInTheDocument();
-    expect(screen.getByText("iPhone · Safari")).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledWith("/api/admin/estimates/estimate-1/acceptance", expect.any(Object));
-  });
-
-  it("says so when the record cannot be loaded", async () => {
-    fetch.mockResolvedValue({ ok: false, status: 404, clone: () => ({ json: async () => ({ error: "No acceptance record for this estimate" }) }), json: async () => ({}) });
-    render(<AcceptanceRecordDialog estimate={{ id: "estimate-1" }} onClose={() => {}} />);
-    expect(await screen.findByText("No acceptance record for this estimate")).toBeInTheDocument();
   });
 });
 
@@ -277,12 +256,12 @@ describe("MobileEstimateRow send and booking-link actions", () => {
     for (const source of ["plan_start", "plan_restart"]) {
       renderRow({ estimate: { ...ESTIMATE, source } });
       openActions();
-      expect(screen.queryByRole("button", { name: "Edit estimate" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
       cleanup();
     }
     renderRow();
     openActions();
-    expect(screen.getByRole("button", { name: "Edit estimate" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
   });
 
   it("offers Send booking link only on a row the server marks eligible", () => {

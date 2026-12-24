@@ -1,0 +1,3 @@
+[
+  {"id":"e7d2035271368cf434e602df","module":"StopLookFor.jsx","ui":{"file":"client/src/components/admin/StopLookFor.jsx","line":29,"handler":"ProblemSheet"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"gs9dS4oyvZ5_Rao9lBhsaj7uuAi9fTRPFR6QW8MHk6Y","exception":{"review":"2026-12-23 A stop shows what to look for: StopLookFor.test.jsx and tech-knowledge-reference.test.js.","reason":"Stop screen: read-only load of one approved Pest ID entry when a problem is tapped. No write or Intelligence Bar action."}}
+]

@@ -68,7 +68,8 @@ import {
   manualDiscountTypeForCatalogRow,
 } from "../../lib/discountCatalog";
 import { humanizeQuoteReason, quoteRequiredReasonNote } from "../../lib/quoteDisplay";
-import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
+import { largePalmHelpText, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
+import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, pricedPalmFields, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
 import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercialSuiteSize";
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
 import AreaAddOnsGroup, { PerApplicationPrice } from "../../components/admin/AreaAddOnsGroup";
@@ -184,7 +185,7 @@ const productToken = (value) => String(value).trim().toLowerCase().replace(/[\s/
 // Each termiticide product field and the label check made for the product it selects.
 const LABEL_CHECKS = [
   { productField: "preslabProductKey", checkField: "preslabLabelConfirmed", serviceField: "svcPreslab", name: "pre-slab", resolve: normalizePreSlabProductKey, keepAsSaved: PRE_SLAB_INGREDIENT_NAMES },
-  // The trenching box confirms the label rate and trench depth too ("Label rate and trench depth confirmed").
+  // The trenching box confirms the label rate and treatment depth too ("Label rate and treatment depth confirmed").
   { productField: "trenchingProductKey", checkField: "trenchingLabelConfirmed", serviceField: "svcTrenching", name: "trenching", resolve: normalizeTrenchingProductKey, alsoConfirms: ["trenchingApplicationRate", "trenchingDepthFt"] },
 ];
 const LABEL_CHECK_FOR_FIELD = Object.fromEntries(LABEL_CHECKS.flatMap(({ productField, checkField, alsoConfirms = [] }) =>
@@ -990,7 +991,7 @@ class EstimateErrorBoundary extends Component {
             {this.state.error.stack}
           </pre>{" "}
           <Button onClick={() => this.setState({ error: null })}>
-            Try Again
+            Retry
           </Button>{" "}
         </Card>
       );
@@ -2040,11 +2041,16 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
-// The two tree & shrub programs sold today. Anything else a reopened
-// estimate carries (light — 4x retired 2026-09-24) is shown as 6x in the
-// Program picker and submitted as 6x, never as a tier the builder rejects.
+// The tree & shrub programs a staff quote can price: 6x, 9x, and the
+// office-only 4x (four_x, owner 2026-12-22). Anything else a reopened estimate
+// carries (light, retired 2026-09-24) is shown as 6x in the Program picker and
+// submitted as 6x, never as a tier the builder rejects.
+export const treeShrubProgramOptions = ({ walkup }) => Object.entries(TREE_SHRUB_PROGRAM_LABELS)
+  .map(([value, label]) => ({ value, label }))
+  .filter((option) => !(walkup && option.value === "four_x"));
+
 export function sellableTreeShrubTier(tier) {
-  return tier === "enhanced" ? "enhanced" : "standard";
+  return ["enhanced", "four_x"].includes(tier) ? tier : "standard";
 }
 
 export function hasAnyRecurringServiceSelected(form = {}) {
@@ -2155,6 +2161,15 @@ function hydratedTermitePlanFields(d) {
   if (!d?.inputs || d.inputs.termitePlan !== undefined) return {};
   if (!d.inputs.svcTermiteBait && !d.result?.results?.tmBait) return {};
   return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
+}
+
+// A quote saved without a treatment depth reopens at the depth its trench line priced, not a new quote's 1 ft. A line with no depth
+// multiplier predates the depth price: 6 in, as the server replays it (trenchingRenewalSignalForReplay).
+function hydratedTrenchDepth({ inputs, result }) {
+  if (!inputs?.svcTrenching || inputs.trenchingDepthFt) return {};
+  const { items, specItems } = result?.oneTime || {};
+  const line = [items, specItems].flat().find((item) => item?.service === "trenching");
+  return { trenchingDepthFt: line?.trenchDepthPriceMultiplier ? String(Number(line.trenchDepthFt)) : "0.5" };
 }
 
 function savedRecurringAddonCount(opts, mqAddOns, inputs, field, flatMetaKey, nestedMetaKey) {
@@ -2728,7 +2743,7 @@ function EstimateToolViewV2({
     trenchingEstimateFromFootprint: false,
     trenchingProductKey: "taurus_sc",
     trenchingApplicationRate: "standard",
-    trenchingDepthFt: "0.5",
+    trenchingDepthFt: "1",
     trenchingWarrantyTier: "one_year_retreat",
     trenchingLabelConfirmed: false,
     // The bottle the two label checks above are made for when the key is bifenthrin (clearPriorBottleLabelChecks).
@@ -3110,7 +3125,7 @@ function EstimateToolViewV2({
           ...hydratedDraftServicePrefillFields(d),
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
-          ...hydratedTermitePlanFields(d),
+          ...hydratedTermitePlanFields(d), ...hydratedTrenchDepth(d),
           // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
           ...hydratedRecurringMosquitoAddonFields(d),
           palmLabTestMode: hydratedPalmLabTestMode(d),
@@ -3169,7 +3184,8 @@ function EstimateToolViewV2({
   function reopenEditSource(d) {
     const restored = formFromEditSource(d);
     const { form: scrubbed, cleared } = scrubReopenedEstimateForm(restored, d.engineProfile);
-    const { form: seeded, cleared: labelChecks } = clearPriorBottleLabelChecks(d.inputs, canonicalTermiticideFields(scrubbed));
+    const { form: checked, cleared: labelChecks } = clearPriorBottleLabelChecks(d.inputs, canonicalTermiticideFields(scrubbed));
+    const seeded = withProfilePalmCount(checked, scopeUnitParcelProfile(d.engineProfile));
     const guessedHomeSize = linesPricedOnGuessedHomeSize(d.result).length > 0;
     const notice = [
       cleared.length > 0
@@ -4434,6 +4450,7 @@ function EstimateToolViewV2({
   // GATE_PALM_PRICING_V2 (owner 2026-12-02): hides retired trunk nutrition on fresh quotes
   // while preserving pre-V2 legacy nutrition estimates when reopened for editing.
   const [palmPricingV2Available, setPalmPricingV2Available] = useState(false);
+  const [treeShrubRates, setTreeShrubRates] = useState(null);
   const [loadedSavedPalmV2, setLoadedSavedPalmV2] = useState(null);
   const [loadedLegacyPalmNutrition, setLoadedLegacyPalmNutrition] = useState(false);
   const effectivePalmPricingV2 = typeof loadedSavedPalmV2 === "boolean" ? loadedSavedPalmV2 : palmPricingV2Available;
@@ -4586,6 +4603,7 @@ function EstimateToolViewV2({
         fetchRow("rodent_waveguard"),
       ]);
       if (!active) return;
+      if (!isWalkupScope) fetchRow("ts_material_rates").then((row) => active && setTreeShrubRates(row.data));
       // The palm minimum is independent of the rodent rows: a failed load keeps the $75 default.
       fetchRow("palm_pricing").then((palmRow) => applyConfigRowIfActive(active, palmRow, applyServerPalmPricingConfig));
       fetchRow("onetime_boracare").then((bcRow) => applyBoraCareRowIfActive(active, bcRow));
@@ -5499,7 +5517,7 @@ function EstimateToolViewV2({
         trenchingEstimateFromFootprint: !!form.trenchingEstimateFromFootprint && !isUnitScopedForm(form),
         trenchingProductKey: form.trenchingProductKey || "taurus_sc",
         trenchingApplicationRate: form.trenchingApplicationRate || "standard",
-        trenchingDepthFt: form.trenchingDepthFt || "0.5",
+        trenchingDepthFt: form.trenchingDepthFt || "1",
         trenchingWarrantyTier: form.trenchingWarrantyTier || "one_year_retreat",
         trenchingLabelConfirmed: !!form.trenchingLabelConfirmed,
         boracareSqft: boracareSqftRaw,
@@ -5590,11 +5608,11 @@ function EstimateToolViewV2({
         treeShrubDensity: formIsCommercial ? form.treeShrubDensity || "" : "",
         // Tree & shrub program + access ride the service line (server
         // translator builds services.treeShrub from these — audit INP-004).
-        // Only the two sold programs are sent. A reopened estimate still
+        // Only programs staff can sell are sent. A reopened estimate still
         // holding a retired tsTier (light, 4x — retired 2026-09-24) shows
         // 6x in the Program picker, so it submits 6x too instead of a tier
         // the builder now rejects.
-        treeShrubTier: form.svcTs ? sellableTreeShrubTier(form.tsTier) : undefined,
+        treeShrubTier: form.svcTs ? sellableTreeShrubTier({ ...form, ...overrides }.tsTier) : undefined,
         treeShrubAccess: form.svcTs ? form.tsAccess || "easy" : undefined,
         mosquitoPressure: formIsCommercial ? form.mosquitoPressure || "" : "",
         fleaOfferKey: "flea_elimination_two_visit",
@@ -5659,24 +5677,7 @@ function EstimateToolViewV2({
         delete profile.estimatedPalmCount;
         if (profile.palmInventory) delete profile.palmInventory.palmCount;
       } else {
-        Object.assign(profile, (() => {
-          const fallback = parsePositiveInteger(baseProfile.palmCount)
-            ?? parsePositiveInteger(baseProfile.palmInventory?.palmCount)
-            // The raw vision estimate only backstops when the server-stamped
-            // verdict trusts it — a distrusted count must not slip into T&S
-            // pricing through this request-profile fallback.
-            ?? (palmPrefillAllowed(baseProfile)
-              ? parsePositiveInteger(baseProfile.estimatedPalmCount)
-              : undefined);
-          const value = propertyPalmCount ?? fallback;
-          return value
-            ? {
-                palmCount: value,
-                estimatedPalmCount: value,
-                palmInventory: { ...(baseProfile.palmInventory || {}), palmCount: value },
-              }
-            : {};
-        })());
+        Object.assign(profile, pricedPalmFields(baseProfile, propertyPalmCount));
         // The profile spread above still carries the RAW baseProfile fields —
         // when the verdict rejected the AI count and nothing explicit
         // replaced it, strip the estimate so the server translator (which
@@ -6454,7 +6455,7 @@ function EstimateToolViewV2({
                   <> <AdminLink className="underline" href={`/admin/estimates?editEstimateId=${encodeURIComponent(moveSeed.estimateId)}`}>Open new-home estimate</AdminLink></>
                 )}
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <Button type="button" variant="primary" size="sm" onClick={() => setMoveSeedAttempt((n) => n + 1)}>Try again</Button>
+                  <Button type="button" variant="primary" size="sm" onClick={() => setMoveSeedAttempt((n) => n + 1)}>Retry</Button>
                   <Button type="button" variant="primary" size="sm" onClick={() => onStartNew({ form, unsaved: dirty, customerMatch: existingCustomerMatch })}>Start a normal estimate instead</Button>
                 </div>
               </div>
@@ -6957,7 +6958,7 @@ function EstimateToolViewV2({
                   </span>
                   {canChangeLeadLink && (
                     <button data-ui-text-action type="button" onClick={unlinkLead} className="text-14 underline cursor-pointer">
-                      Remove link
+                      Remove
                     </button>
                   )}
                 </div>
@@ -7469,12 +7470,12 @@ function EstimateToolViewV2({
                         />
                       </Field>
                     )}{" "}
-                    <Field label="Palms on property" id="estimate-palmCount" className="mb-4">
-                      <InputV2 k="palmCount" type="number" placeholder="Manual override" />
+                    <Field label="Palms on property" id="estimate-palmCount" help="Count a clump or multi-trunk palm as one." className="mb-4">
+                      <InputV2 k="palmCount" type="number" placeholder="None" />
                     </Field>{" "}
                   </div>{" "}
                   {form.svcTs && !commercialDetected && (
-                    <Field label="Large palms (canopy over ~15 ft)" id="estimate-largePalmCount" className="mb-4">
+                    <Field label="How many of those are large?" id="estimate-largePalmCount" help={largePalmHelpText(treeShrubRates)} className="mb-4">
                       <InputV2 k="largePalmCount" type="number" placeholder="None" />
                     </Field>
                   )}{" "}
@@ -7499,17 +7500,16 @@ function EstimateToolViewV2({
                           light/standard/enhanced (light retained server-side
                           for the one grandfathered quarterly customer), but
                           4x — Light/Quarterly is dropped from this picker
-                          (owner directive 2026-09-24: stop offering
-                          quarterly tree & shrub care). A reopened estimate
+                          (owner directive 2026-09-24). A reopened estimate
                           that still carries tsTier=light displays 6x here
-                          and the payload builder submits 6x to match. */}
+                          and the payload builder submits 6x to match. The
+                          office-only 4x (four_x, owner 2026-12-22) is a
+                          different, full-product program: listed last, and
+                          only for the office. */}
                       <Field label="Program" id="estimate-tsTier" className="mb-4">
                         <SelectV2
                           k="tsTier"
-                          options={[
-                            { value: "standard", label: "6x applications/yr" },
-                            { value: "enhanced", label: "9x applications/yr" },
-                          ]}
+                          options={treeShrubProgramOptions({ walkup: isWalkupScope })}
                         />
                       </Field>
                       <Field label="Access" id="estimate-tsAccess" className="mb-4">
@@ -8458,13 +8458,13 @@ function EstimateToolViewV2({
                             ]}
                           />
                         </Field>
-                        <Field label="Trench Depth" id="estimate-trenchingDepthFt" className="mb-4">
+                        <Field label="Treatment depth" id="estimate-trenchingDepthFt" className="mb-4">
                           <SelectV2
                             k="trenchingDepthFt"
                             options={[
-                              { value: "0.5", label: "0.5 ft / 6 in (standard)" },
-                              { value: "1", label: "1.0 ft / 12 in (+15%)" },
-                              { value: "1.5", label: "1.5 ft / 18 in (+30%)" },
+                              { value: "0.5", label: "6 in (13% less)" },
+                              { value: "1", label: "1 ft (standard)" },
+                              { value: "1.5", label: "1.5 ft (13% more)" },
                             ]}
                           />
                         </Field>
@@ -8522,12 +8522,12 @@ function EstimateToolViewV2({
                           label="Estimate trenching perimeter from footprint"
                         />
                       )}
-                      {/* The box confirms the label rate and trench depth, never a volume: the server alone knows whether its
+                      {/* The box confirms the label rate and treatment depth, never a volume: the server alone knows whether its
                           configured dilution reduces the volume, so its line names the label's conditions and stays in review
                           (pre-push audit at the second push). */}
                       <CheckboxV2
                         k="trenchingLabelConfirmed"
-                        label="Label rate and trench depth confirmed"
+                        label="Label rate and treatment depth confirmed"
                       />
                       <div className="text-14 text-zinc-600 leading-snug mb-1">
                         {(TRENCHING_PRODUCT_META[form.trenchingProductKey] || TRENCHING_PRODUCT_META.taurus_sc).warning}
@@ -9577,7 +9577,7 @@ function EstimateToolViewV2({
                   onClick={() => doSave()}
                   title={scopeQuestion || "Update the existing estimate — the customer's link shows the new quote without a resend"}
                 >
-                  {editMode?.status === "sent" || editMode?.status === "viewed" ? "Save changes" : "Save draft"}
+                  Save
                 </Button>
               )}
               <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>{estimate && (
@@ -10076,21 +10076,26 @@ function EstimateToolViewV2({
                             <SectionTitle>
                               Tree &amp; Shrub
                               <Tag>
-                                {R.tsMeta?.eb} sf beds | {R.tsMeta?.et} trees
+                                {treeShrubFactsText(R.tsMeta, form.largePalmCount)}
                               </Tag>
                               {R.tsMeta?.bedAreaIsEstimated && (
                                 <FieldVerifyTag>FIELD VERIFY</FieldVerifyTag>
                               )}
                             </SectionTitle>{" "}
+                            {treeShrubPalmAddText(R.tsMeta) && (
+                              <div className="text-14 text-ink-secondary mb-2">{treeShrubPalmAddText(R.tsMeta)}</div>
+                            )}
                             <TierGridV2>
                               {R.ts.map((t, i) => (
                                 <TierRowV2
                                   key={i}
-                                  name={t.name}
+                                  name={TREE_SHRUB_PROGRAM_LABELS[t.tier] || t.name}
                                   detail={`${fmt(t.pa)}/app x ${t.v}`}
                                   price={`${fmt(t.mo)}/mo`}
                                   recommended={t.recommended}
                                   dimmed={t.dimmed}
+                                  selected={t.tier === sellableTreeShrubTier(form.tsTier)}
+                                  onSelect={TREE_SHRUB_PROGRAM_LABELS[t.tier] && (() => { set("tsTier", t.tier); doGenerate({ tsTier: t.tier }); })}
                                 />
                               ))}
                             </TierGridV2>{" "}

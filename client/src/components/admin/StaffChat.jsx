@@ -1,9 +1,9 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pilcrow, Plus } from "lucide-react";
 import { ActionFeedback, Button, Textarea } from "../ui";
 import { useTechNavigationLock } from "../tech/TechNavigationLock";
-import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "./SmsDictationAssist";
+import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
+import SmsDictationAssist, { MESSAGE_BOX_MAX_HEIGHT, SmsTalkComposer, useSmsComposerDictation } from "./SmsDictationAssist";
 import { checkServerDictation } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
@@ -63,7 +63,7 @@ export function StaffChatPhotos({ photos }) {
   );
 }
 
-function PhotoTray({ photos, disabled, onRemove }) {
+export function PhotoTray({ photos, disabled, onRemove }) {
   if (!photos.length) return null;
   return (
     <div className="mt-2">
@@ -82,33 +82,7 @@ function PhotoTray({ photos, disabled, onRemove }) {
   );
 }
 
-// The + button of the text composer: Take photo or Photo library.
-function AddPhotoMenu({ disabled, onFiles }) {
-  const [open, setOpen] = useState(false);
-  const cameraRef = useRef(null);
-  const libraryRef = useRef(null);
-  const pick = (ref) => { setOpen(false); ref.current?.click(); };
-  const picked = (event) => { onFiles([...event.target.files]); event.target.value = ""; };
-  const item = "block w-full min-h-11 px-3 py-2.5 border-0 bg-transparent text-left text-16 text-ink-primary hover:bg-[var(--surface-hover)] u-focus-ring";
-  // Escape closes this menu first, never the sheet around it with the words in it (useModalFocus leaves an owned Escape alone).
-  return (
-    <div className="relative" data-modal-escape-owned={open ? "true" : undefined} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
-      <Button variant="primary" className="ui-icon-action" aria-label="Add attachment" aria-haspopup="menu" disabled={disabled} onClick={() => setOpen((v) => !v)}>
-        <Plus size={18} strokeWidth={2.25} aria-hidden />
-      </Button>
-      {open && !disabled && (
-        <div className="absolute bottom-full left-0 z-10 mb-2 w-[180px] overflow-hidden rounded-md border border-[color:var(--border-default)] bg-[var(--surface-primary)] shadow-lg">
-          <button type="button" className={item} onClick={() => pick(cameraRef)}>Take photo</button>
-          <button type="button" className={item} onClick={() => pick(libraryRef)}>Photo library</button>
-        </div>
-      )}
-      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={picked} data-testid="staff-chat-camera" />
-      <input ref={libraryRef} type="file" accept="image/*" multiple className="hidden" onChange={picked} data-testid="staff-chat-library" />
-    </div>
-  );
-}
-
-function useDraftPhotos(setError) {
+export function useDraftPhotos(setError) {
   const [photos, setPhotos] = useState([]);
   const [preparing, setPreparing] = useState(false);
   const latest = useRef(photos);
@@ -169,9 +143,10 @@ export function useMicOffWhenHidden(active, { listening, starting, toggle, cance
  * goes as a new message: the server answers a clientId it already has with its first copy, and the edit would be lost.
  * onSending(true|false): whoever can close the composer keeps it open meanwhile, or a failed send would lose all that.
  * Leaving the page is held the same way.
+ * sendLabel: the words on Send, where a plain "Send" could mean two things.
  * onDraft(true|false): whether an answer is under way, typed, spoken or with a photo.
  */
-export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, active = true, autoListen, paragraphBreak }) {
+export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, active = true, autoListen, sendLabel = "Send" }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -180,7 +155,8 @@ export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, ac
   const attempt = useRef({});
   const inFlight = useRef(false);
   const { photos, preparing, add, remove, clear } = useDraftPhotos(setError);
-  const dict = useSmsComposerDictation({ selectedCustomerId: null, toNumber: "", msgBody: text, smsComposerRef: inputRef, setMsgBody: setText, disabled: sending });
+  const dict = useSmsComposerDictation({ selectedCustomerId: null, toNumber: "", msgBody: text, smsComposerRef: inputRef, setMsgBody: setText });
+  useAutoGrowTextarea(inputRef, text, MESSAGE_BOX_MAX_HEIGHT);
   useAutoListen(autoListen, dict.dictation);
   useMicOffWhenHidden(active, dict.dictation);
   useDraftNotice(onDraft, [text.trim(), photos.length, dict.dictation.listening, dict.hearing]);
@@ -220,32 +196,28 @@ export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, ac
 
   return (
     <div>
-      <SmsTalkComposer dict={dict} hasDraft={Boolean(text.trim())} dictationSupported={dict.dictation.supported} disabled={sending || dict.busy} onToggle={dict.dictation.toggle}>
-        <Textarea
+      <SmsTalkComposer dict={dict} hasDraft={Boolean(text.trim())} dictationSupported={dict.dictation.supported} disabled={sending || dict.busy} onToggle={dict.dictation.toggle}
+        busy={sending || preparing || photos.length > 0} attaching={sending || preparing || photos.length >= MAX_PHOTOS} addAttachments={(files) => add([...files])}>
+        {(inUse) => <Textarea
           id="sms-composer-message"
           ref={inputRef}
           data-own-mic="true"
-          placeholder="Type your message…"
-          rows={3}
+          aria-label="Message"
+          placeholder={inUse ? "Type your message…" : undefined}
+          rows={1}
           maxLength={BODY_MAX}
           value={text}
           readOnly={sending}
           onChange={(e) => { setText(e.target.value); dict.clearTransient(); }}
-          className="ui-talk-composer__input w-full text-16 text-ink-primary"
-        />
+          className="ask-bar__input"
+        />}
       </SmsTalkComposer>
       <SmsDictationAssist dict={dict} busyFlags={sending} />
       <PhotoTray photos={photos} disabled={sending} onRemove={remove} />
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       <div className="mt-2 flex items-center gap-2">
-        {paragraphBreak && (
-          <Button variant="primary" className="ui-icon-action" aria-label="Insert paragraph break" disabled={dict.breakDisabled || sending} onClick={dict.insertParagraphBreak}>
-            <Pilcrow size={16} strokeWidth={2.2} aria-hidden />
-          </Button>
-        )}
-        <AddPhotoMenu disabled={sending || preparing || photos.length >= MAX_PHOTOS} onFiles={add} />
         <Button variant="primary" className="min-h-11 flex-1" disabled={sending || preparing || dict.hearing || (!text.trim() && !photos.length)} onClick={send}>
-          {sending ? "Sending…" : preparing ? "Adding photos…" : "Send"}
+          {sending ? "Sending…" : preparing ? "Adding photos…" : sendLabel}
         </Button>
       </div>
     </div>

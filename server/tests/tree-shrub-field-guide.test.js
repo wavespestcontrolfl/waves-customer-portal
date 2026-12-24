@@ -85,6 +85,9 @@ test('Snapshot respects property, recent applications, rolling limits and unknow
   expect(due([])).toBeNull();
   expect(due([application('Snapshot 2.5TG', '2028-06-01')])).toMatch(/60 days/);
   expect(due([application('Snapshot 2.5TG', '2028-06-01', { property_id: 'property-b' })])).toBeNull();
+  // Its generic counts as the same treatment.
+  expect(due([application('Quali-Pro T/I 2.5 G', '2028-06-01')])).toMatch(/60 days/);
+  expect(due([application('Quali-Pro Mefenoxam 2 AQ', '2028-06-01')])).toBeNull();
   expect(due([application('Snapshot 2.5TG', '2028-04-01', { property_id: null })])).toMatch(/unconfirmed property/);
   expect(due([application('Snapshot 2.5TG', '2028-04-01', { rate_unit: 'oz' })])).toMatch(/prior Snapshot rates/);
   expect(due(['2027-10-01', '2028-01-01', '2028-04-01'].map(date => application('Snapshot 2.5TG', date, { application_rate: 3.45 })))).toMatch(/annual limit/);

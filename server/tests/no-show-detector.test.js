@@ -5,7 +5,7 @@ jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn().mockReso
 const {
   evaluateNoShow, latestPromises, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert,
   loadPromiseEvents, noticeStillCurrent, stopPromise, byVisit,
-  ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, standingWindowFloor, isFreshTrackingPush, stillOverdue,
+  ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, standingWindowFloor, stage1MinutesFor, stillOverdue,
 } = require('../services/no-show-detector');
 const { resolveAlert } = require('../services/dispatch-alerts');
 const { replay } = require('../../ops/agents/replay-no-show-detector');
@@ -39,6 +39,18 @@ describe('missing tracking stages', () => {
     // 149 min -> still stage 1 (if not departed), 150 min -> stage 2.
     expect(at('11:29')?.stage).toBe(1);
     expect(at('11:30', { en_route_at: '2026-09-10T09:30:00-04:00' })).toMatchObject({ stage: 2, evidence: 'missing_tracking' });
+  });
+  test('the alert is due at the window end less the drive, on the last 5-minute run before it (owner 2026-12-23)', () => {
+    // A 14-minute drive must leave by 1:46: of the runs at 1:40, 1:45 and 1:50, 1:45 is the one that alerts.
+    const due = stage1MinutesFor(true, 14);
+    expect([100, 105, 110].find((run) => run >= due)).toBe(105);
+    // Leave-by exactly on a run: that run, not the one before it.
+    expect([100, 105, 110].find((run) => run >= stage1MinutesFor(true, 15))).toBe(105);
+    // Already at the stop, a drive longer than the window, an unknown drive, and nobody assigned.
+    expect(stage1MinutesFor(true, 0)).toBe(116);
+    expect(stage1MinutesFor(true, 150)).toBe(0);
+    expect(stage1MinutesFor(true)).toBe(ASSIGNED_STAGE1_MINUTES);
+    expect(stage1MinutesFor(false, 14)).toBe(UNASSIGNED_STAGE1_MINUTES);
   });
   test('a later arrival is not used in the past, but an observed arrival clears the card', () => {
     const stamps = { arrived_at: '2026-09-10T11:40:00-04:00' };
@@ -2006,7 +2018,7 @@ describe('loadPromiseEvents: pre-deploy legacy reschedule/confirmation messages 
 describe('noticeStillCurrent: an ineligible technician\'s tracking notice is dismissed (round-3 P2-A)', () => {
   const live = { stage: 2, promised_window: { start_at: '2026-09-10T13:00:00.000Z' } };
   const visit = { technician_id: 'tech-a' };
-  const notice = { technician_id: 'tech-a', payload: { stage: 2, promised_window: { start_at: '2026-09-10T13:00:00.000Z' } } };
+  const notice = { technician_id: 'tech-a', payload: { stage: 1, promised_window: { start_at: '2026-09-10T13:00:00.000Z' } } };
 
   test('same recipient, same stage/window, and the tech is still assignable -> stays current', () => {
     const recipientTech = { id: 'tech-a', employment_status: 'active', field_dispatchable: true };
@@ -2094,13 +2106,15 @@ describe('15-min-left stage-1 tech warning default ON + NOSHOW_TECH_PING_ENABLED
     process.env.NOSHOW_TECH_PING_ENABLED = 'false';
     expect(detector.techPingEnabled()).toBe(false);
     expect(detector.skipsTechPing({ stage: 1, recipient: 'tech-1' })).toBe(true);
-    // Stage 2 and unassigned office alerts stay active even with the stage-1 kill switch off.
-    expect(detector.skipsTechPing({ stage: 2, recipient: 'tech-1' })).toBe(false);
+    // Stage 2 is the office's alert: the tech never gets a second one, whatever the switch says.
+    expect(detector.skipsTechPing({ stage: 2, recipient: 'tech-1' })).toBe(true);
+    process.env.NOSHOW_TECH_PING_ENABLED = 'true';
+    expect(detector.skipsTechPing({ stage: 2, recipient: 'tech-1' })).toBe(true);
     expect(detector.skipsTechPing({ stage: 2, recipient: null })).toBe(false);
     expect(detector.skipsTechPing({ stage: 1, recipient: null })).toBe(false);
   });
 
-  test('noticeStillCurrent auto-dismisses active stage-1 notices when NOSHOW_TECH_PING_ENABLED=false, keeps stage 2', () => {
+  test('noticeStillCurrent keeps the one alert past the window until the tech sets off; clears old stage-2 notices and everything when NOSHOW_TECH_PING_ENABLED=false', () => {
     const tech = { id: 'tech-a', employment_status: 'active', field_dispatchable: true };
     const visit = { technician_id: 'tech-a' };
     const startAt = '2026-09-10T13:00:00.000Z';
@@ -2118,10 +2132,11 @@ describe('15-min-left stage-1 tech warning default ON + NOSHOW_TECH_PING_ENABLED
     };
     delete process.env.NOSHOW_TECH_PING_ENABLED;
     expect(noticeStillCurrent(stage1Args)).toBe(true);
-    expect(noticeStillCurrent(stage2Args)).toBe(true);
+    expect(noticeStillCurrent(stage2Args)).toBe(false);
+    expect(noticeStillCurrent({ ...stage1Args, live: stage2Args.live })).toBe(true);
+    expect(noticeStillCurrent({ ...stage1Args, live: { ...stage2Args.live, departed: true } })).toBe(false);
     process.env.NOSHOW_TECH_PING_ENABLED = 'false';
     expect(noticeStillCurrent(stage1Args)).toBe(false);
-    expect(noticeStillCurrent(stage2Args)).toBe(true);
   });
 
   test('gate off: the sweep does nothing and never touches the database, whatever the setting says', async () => {
@@ -2133,7 +2148,7 @@ describe('15-min-left stage-1 tech warning default ON + NOSHOW_TECH_PING_ENABLED
   });
 });
 
-describe('permanent job_status_history arrival proof + push freshness guard (2026-12-18)', () => {
+describe('permanent job_status_history arrival proof + push recheck (2026-12-18)', () => {
   const basePromise = {
     visit_id: 'visit-1',
     start_at: '2026-12-16T21:00:00.000Z', // 4:00 PM EST
@@ -2218,24 +2233,7 @@ describe('permanent job_status_history arrival proof + push freshness guard (202
     expect(at105.stage2_alerts).toBe(0);
   });
 
-  test('isFreshTrackingPush enforces exact 105/119/120 and 150/209/210 minute boundaries and blocks 4 AM pushes', () => {
-    const promise = { visit_id: 'v', start_at: '2026-09-10T09:00:00-04:00', communicated_at: '2026-09-09T12:00:00-04:00', source: 'message' };
-    const v = { id: 'v', status: 'confirmed', scheduled_date: '2026-09-10' };
-    const evalAt = (hhmm) => evaluateNoShow({ visit: v, promise, now: new Date(`2026-09-10T${hhmm}:00-04:00`) });
-
-    expect(isFreshTrackingPush(evalAt('10:45'), new Date('2026-09-10T10:45:00-04:00'))).toBe(true); // 105m
-    expect(isFreshTrackingPush(evalAt('10:59'), new Date('2026-09-10T10:59:00-04:00'))).toBe(true); // 119m
-    expect(isFreshTrackingPush(evalAt('11:00'), new Date('2026-09-10T11:00:00-04:00'))).toBe(false); // 120m window closed
-    expect(isFreshTrackingPush(evalAt('11:30'), new Date('2026-09-10T11:30:00-04:00'))).toBe(true); // 150m stage 2
-    expect(isFreshTrackingPush(evalAt('12:29'), new Date('2026-09-10T12:29:00-04:00'))).toBe(true); // 209m (59m after due)
-    expect(isFreshTrackingPush(evalAt('12:30'), new Date('2026-09-10T12:30:00-04:00'))).toBe(false); // 210m (60m cap)
-    // 35h-old 4 AM rediscovery: durable card stands, push blocked.
-    const rediscovered = evaluateNoShow({ visit: resetVisit, promise: basePromise, now: new Date('2026-12-18T09:00:00.000Z') });
-    expect(rediscovered?.stage).toBe(2);
-    expect(isFreshTrackingPush(rediscovered, new Date('2026-12-18T09:00:00.000Z'))).toBe(false);
-  });
-
-  test('stillOverdue rejects stage/window drift, stale pushes, and stage-1 kill switch', async () => {
+  test('stillOverdue rejects en route, stage/window drift, and the kill switch', async () => {
     const savedGate = process.env.GATE_NOSHOW_DETECTOR;
     const savedPing = process.env.NOSHOW_TECH_PING_ENABLED;
     process.env.GATE_NOSHOW_DETECTOR = 'true';
@@ -2277,8 +2275,12 @@ describe('permanent job_status_history arrival proof + push freshness guard (202
       expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T15:30:00.000Z'), lock: false })).toBe(false);
       // Promised window changed -> false.
       expect(await stillOverdue(fakeConn, { ...notice, promisedStartAt: '2026-09-10T15:00:00.000Z' }, { now: new Date('2026-09-10T14:45:00.000Z'), lock: false })).toBe(false);
-      // Past window end (11:00 AM EDT = 15:00Z) -> Stage-1 push blocked by freshness guard.
-      expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T15:00:00.000Z'), lock: false })).toBe(false);
+      // A short drive is due on the run at the window's end (11:00 AM EDT = 15:00Z) -> still pushes.
+      expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T15:00:00.000Z'), lock: false })).toBe(true);
+      // En route tapped while the push is under way -> false.
+      row.status = 'en_route';
+      expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T14:45:00.000Z'), lock: false })).toBe(false);
+      row.status = 'confirmed';
       // Stage-1 kill switch off -> false.
       process.env.NOSHOW_TECH_PING_ENABLED = 'false';
       expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T14:45:00.000Z'), lock: false })).toBe(false);

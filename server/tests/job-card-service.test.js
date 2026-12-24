@@ -501,6 +501,13 @@ describe('resolveVisitProducts reuses the appointment plan for lawn visits (Code
     expect(hyd).toMatchObject({ planned: { amount: 6, unit: 'fl oz' }, amountNote: 'Label rate not yet verified' });
   });
 
+  test('a product carries the label pages on file only for the exact label they were read from', async () => {
+    const acelepryn = { id: 'ace', name: 'Acelepryn Insecticide', epa_reg_number: '100-1489', formulation: 'SC', label_url: 'https://www3.epa.gov/pesticides/chem_search/ppls/000100-01489-20240111.pdf' };
+    const card = async (product) => (await jobCard._test.buildProductCards({ facts: { customerId: 'c1', scheduledDate: '2026-09-04' }, lines: [{ product, raw: 'Acelepryn', selected: true }], verdicts: [], packSizes: {} }))[0];
+    expect((await card(acelepryn)).labelSections).toEqual([{ title: 'Lawn grubs', page: 21 }]);
+    expect((await card({ ...acelepryn, label_url: 'https://maker.example/newer.pdf' })).labelSections).toBeUndefined();
+  });
+
   test('only the primary lawn plan\'s "if needed" and bermuda step lines are marked for a Use tick; an add-on\'s conditional line is not', async () => {
     const cat = [
       { id: 'opt', name: 'Optional', rate_unit: 'fl oz', label_verified_at: '2026-08-01' },
@@ -1788,6 +1795,19 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(JSON.stringify(out.facts)).not.toContain('pool');
     });
 
+    test('a text from before the last completed service never shows (owner 2026-12-23)', async () => {
+      const spy = jest.spyOn(require('../services/tech-visit-texts'), 'lastServiceDay').mockResolvedValue('2026-08-31');
+      try {
+        const out = await jobCard.loadJobCardFacts('svc1', withTexts(onSite, [
+          { created_at: '2026-09-02T15:00:00Z', message_body: 'Ants are back by the pool', message_type: 'sms' },
+          { created_at: '2026-08-30T15:00:00Z', message_body: 'Also wasps by the lanai', message_type: 'sms' },
+        ]), deps);
+        expect(out.notes.customerTexts.map((t) => t.date)).toEqual(['2026-09-02']);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     test('a long run of tapbacks never hides the real text before it (Codex r1)', async () => {
       // 300 tapbacks only their body gives away: more than any fixed page cap (Codex r2).
       const tapbacks = Array.from({ length: 300 }, (_, i) => ({ created_at: new Date(Date.parse('2026-09-03T15:00:00Z') - i * 60000).toISOString(), message_body: 'Liked "Your visit is confirmed"', message_type: 'sms' }));
@@ -1938,7 +1958,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       deps: { getRecentCalls: async () => [], getHourly: async () => null, protocols: {} },
       now: new Date('2026-09-04T12:00:00Z'),
     });
-    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [] });
+    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [] });
     expect(update).not.toHaveBeenCalled();
   });
 

@@ -169,7 +169,7 @@ describe("Settings new UI foundation", () => {
     mount("operating-costs");
     const payroll = await screen.findByLabelText("Office payroll");
     fireEvent.change(payroll, { target: { value: "1750.5" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(call).toBeTruthy();
@@ -181,7 +181,7 @@ describe("Settings new UI foundation", () => {
     fireEvent.change(await screen.findByLabelText("Your office hours"), { target: { value: "12.5" } });
     fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "40" } });
     expect(screen.getByText("$500")).toBeInTheDocument(); // the allowance counted, 12.5 x 40
-    fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 12.5, ownerOfficeHourlyRate: 40 });
@@ -205,7 +205,7 @@ describe("Settings new UI foundation", () => {
     // 2.5 x 21.29 = 53.225 in whole cents; a float product reads 53.22499... and shows $53.22.
     expect(screen.getByText("$53.23")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Your field hourly wage"), { target: { value: "25" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 2.5, ownerOfficeHourlyRate: 21.29, ownerFieldHourlyRate: 25 });
@@ -221,7 +221,7 @@ describe("Settings new UI foundation", () => {
     const puts = () => fetch.mock.calls.filter(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     for (const [label, value] of [["Your office hours", "12.345"], ["Your office hours", "10000"], ["Your office hourly rate", "1000000"], ["Your field hourly wage", "25.005"]]) {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
-      fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(await screen.findByText(new RegExp(`"${label}" must be from 0 to`))).toBeInTheDocument();
       expect(puts()).toHaveLength(0);
       fireEvent.change(screen.getByLabelText(label), { target: { value: "" } }); // blank clears the figure, not an error
@@ -298,7 +298,7 @@ describe("Settings new UI foundation", () => {
     mount("service-reports");
     await screen.findByText("Service coverage", { exact: true });
     fireEvent.click(screen.getByRole("switch", { name: "Show map" }));
-    const saveButtons = screen.getAllByRole("button", { name: "Save settings" });
+    const saveButtons = screen.getAllByRole("button", { name: "Save" });
     fireEvent.click(saveButtons[1]);
     await screen.findByText("Service Coverage settings saved.");
     const coverageCall = fetch.mock.calls.find(([url, options]) =>
@@ -379,7 +379,7 @@ describe("Settings audit fixes", () => {
     await settle();
     expect(requestedPaths().some((p) => p.startsWith("/admin/kpi-targets"))).toBe(false);
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     // The owner's deep link opens once the profile loads.
     expect(await screen.findByText("KPI targets", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/Could not load your account/)).not.toBeInTheDocument();
@@ -447,7 +447,7 @@ describe("Settings audit fixes", () => {
     expect(screen.getByText("Could not load the LinkedIn connection status. LinkedIn read failed")).toBeInTheDocument();
     expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
     fail = false;
-    screen.getAllByRole("button", { name: "Try again" }).forEach((button) => fireEvent.click(button));
+    screen.getAllByRole("button", { name: "Retry" }).forEach((button) => fireEvent.click(button));
     await waitFor(() => expect(screen.queryByText(/GBP read failed/)).not.toBeInTheDocument());
     fireEvent.click(screen.getByText("Google Business Profile"));
     expect(await screen.findByText("Bradenton")).toBeInTheDocument();
@@ -463,7 +463,7 @@ describe("Settings audit fixes", () => {
     });
     mount("service-reports");
     await screen.findByText("Service coverage", { exact: true });
-    const [timelineSave, coverageSave] = screen.getAllByRole("button", { name: "Save settings" });
+    const [timelineSave, coverageSave] = screen.getAllByRole("button", { name: "Save" });
     fireEvent.click(coverageSave);
     expect((await screen.findByText("Admin access required")).closest('[role="alert"]')).not.toBeNull();
     fireEvent.click(timelineSave);
@@ -481,7 +481,7 @@ describe("Settings audit fixes", () => {
     // Visit Timeline has its own read: the Service Coverage failure does not hide it.
     fireEvent.change(await screen.findByDisplayValue("Synthetic timeline source note."), { target: { value: "Typed before the retry." } });
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Service coverage", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/Could not load Service Coverage settings/)).not.toBeInTheDocument();
     // The Visit Timeline card stayed mounted: one read, and the typed note is still there.
@@ -499,9 +499,9 @@ describe("Settings audit fixes", () => {
     const failed = await screen.findByText("Could not load Visit Timeline settings. Timeline read failed");
     expect(failed.closest('[role="alert"]')).not.toBeNull();
     expect(screen.queryByText("Loading Visit Timeline settings...")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Could not load Visit Timeline settings. The reply had no settings.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByDisplayValue("Synthetic timeline source note.")).toBeInTheDocument();
     expect(screen.queryByText(/Could not load Visit Timeline settings/)).not.toBeInTheDocument();
     // A restore whose reply has no settings is an error, and the form stays.
@@ -521,7 +521,7 @@ describe("Settings audit fixes", () => {
     });
     mount("service-reports");
     await screen.findByText("Service coverage", { exact: true });
-    fireEvent.click(screen.getAllByRole("button", { name: "Save settings" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
     expect(screen.getByRole("switch", { name: "Show map" })).toBeDisabled();
     put.resolve();
     await screen.findByText("Service Coverage settings saved.");
@@ -537,7 +537,7 @@ describe("Settings audit fixes", () => {
     });
     mount("operating-costs");
     fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1750" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.change(screen.getByLabelText("Rent / storage"), { target: { value: "900" } });
     put.resolve();
     await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates until all 6 are filled/);
@@ -550,7 +550,7 @@ describe("Settings audit fixes", () => {
   it("refuses out-of-range or >2-decimal operating overhead on the client before calling PUT", async () => {
     mount("operating-costs");
     fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "100000000" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/"Office payroll" must be from 0 to 99999999\.99 with at most two decimals/)).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT")).toHaveLength(0);
   });
@@ -563,7 +563,7 @@ describe("Settings audit fixes", () => {
     const [first, second] = Object.values(KPI_METRIC_LABELS);
     mount("kpi-targets");
     fireEvent.change(await screen.findByLabelText(`${first} target`), { target: { value: "50" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save targets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.change(screen.getByLabelText(`${second} target`), { target: { value: "7" } });
     put.resolve();
     await screen.findByText(/Saved 1 target\./);
@@ -580,7 +580,7 @@ describe("Settings audit fixes", () => {
     mount(tab);
     expect((await screen.findByText("Read failed")).closest('[role="alert"]')).not.toBeNull();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(title, { exact: true })).toBeInTheDocument();
     // The failed read leaves no stale error above the loaded form.
     expect(screen.queryByText("Read failed")).not.toBeInTheDocument();
@@ -596,7 +596,7 @@ describe("Settings audit fixes", () => {
     expect(screen.queryByRole("button", { name: /weekly$/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/No blackout days set/)).not.toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Sat open weekly" })).toBeEnabled();
     expect(requestedPaths().includes("/admin/schedule/blackout-dates/weekly")).toBe(false);
   });
@@ -1049,7 +1049,7 @@ describe("Settings audit polish (PR C)", () => {
     });
     mount("day-start");
     expect(await screen.findByText(/Could not load Day start settings\. Day start read failed/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     const select = await screen.findByLabelText("Van leaves at");
     expect(select).toHaveValue("07:30");
 

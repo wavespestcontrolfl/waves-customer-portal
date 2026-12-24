@@ -251,7 +251,7 @@ describe("RateReviewPage", () => {
     await renderLoaded();
     fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
     fireEvent.change(screen.getByLabelText("Cap (%)"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Cap (%) must be a number.")).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
@@ -373,7 +373,7 @@ describe("RateReviewPage", () => {
     expect(calls.filter((c) => c.method === "GET" && c.path.endsWith("/batches/2027-01"))).toHaveLength(1);
     // Retry works for the newly selected batch.
     secondBatchStatus = 200;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("No accounts in this batch.");
   });
 
@@ -394,14 +394,14 @@ describe("RateReviewPage", () => {
     batchGetStatusAfterFirst = 500;
     fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve 3 rate changes" }));
-    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table. The batch could not be reloaded — use Try again.");
+    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table. The batch could not be reloaded — use Retry.");
     expect(screen.getByText("Could not read the rate review batch")).toBeInTheDocument();
     expect(screen.queryByText("Fixture Whitfield")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Nothing to approve" })).toBeDisabled();
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
-    // Try again re-reads the batch, now approved on the server.
+    // Retry re-reads the batch, now approved on the server.
     batchGetStatusAfterFirst = 200;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Fixture Whitfield");
     expect(screen.getByRole("button", { name: "Batch approved" })).toBeDisabled();
   });
@@ -410,7 +410,7 @@ describe("RateReviewPage", () => {
     await renderLoaded();
     batchGetStatusAfterFirst = 500;
     fireEvent.click(screen.getByLabelText("Include Fixture Whitfield"));
-    await screen.findByText("Fixture Whitfield skipped this cycle. The batch could not be reloaded — use Try again.");
+    await screen.findByText("Fixture Whitfield skipped this cycle. The batch could not be reloaded — use Retry.");
     expect(screen.queryByText("Fixture Whitfield")).not.toBeInTheDocument();
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
   });
@@ -470,7 +470,7 @@ describe("RateReviewPage", () => {
       return original(url, options);
     }));
     fireEvent.change(screen.getByLabelText("Cap ($ per application)"), { target: { value: "20" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByLabelText("Cap ($ per application)")).toBeDisabled());
     expect(screen.getByLabelText("Cost block text")).toBeDisabled();
     expect(screen.getByLabelText("Pass-through (%)")).toBeDisabled();
@@ -668,7 +668,7 @@ describe("RateReviewPage", () => {
 
     fireEvent.change(screen.getByLabelText("Cap ($ per application)"), { target: { value: "20" } });
     fireEvent.change(screen.getByLabelText("Cost block text"), { target: { value: "Technician pay is up 6% since last January." } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByText("Settings saved. They apply to the next build; this batch keeps the values it was ranked with. Cost block updated — the current batch's send preview and letters now use it.");
     const put = calls.find((c) => c.method === "PUT" && /\/config$/.test(c.path));
@@ -690,11 +690,11 @@ describe("RateReviewPage", () => {
     await renderLoaded();
     fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
     fireEvent.change(screen.getByLabelText("Cost block text"), { target: { value: "Costs went up 6%." } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Cost block updated — the current batch's send preview and letters now use it.");
     expect(screen.queryByText(/^Settings saved\./)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Cap ($ per application)"), { target: { value: "20" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Settings saved. They apply to the next build; this batch keeps the values it was ranked with.");
     expect(screen.queryByText(/Cost block updated/)).not.toBeInTheDocument();
   });
@@ -718,7 +718,7 @@ describe("RateReviewPage before the first batch", () => {
     await screen.findByText("No batches yet. The monthly job ranks next month's anniversaries on the 1st and emails you the batch.");
     fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
     fireEvent.change(screen.getByLabelText("Pass-through (%)"), { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText(/Settings saved\./);
     expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
   });

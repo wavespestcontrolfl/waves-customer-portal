@@ -893,6 +893,17 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// `expectedText`: the words the sender confirmed. The claim holds only while the draft still says them, and a clarify
+// draft rewritten at dispatch comes back for another look, as an edited one does, instead of going out unread.
+function confirmedTextOf(body) {
+  const confirmed = typeof body?.expectedText === 'string';
+  return { claim: confirmed ? { draft_response: body.expectedText } : {}, dispatch: { isRevision: confirmed } };
+}
+function claimRefusal(existing) {
+  if (!existing) return [404, 'Draft not found'];
+  return [409, existing.status === 'pending' ? 'This text changed. Read it again before sending.' : 'Draft is no longer pending'];
+}
+
 // PUT /api/admin/drafts/:id/approve — approve and send as-is
 router.put('/:id/approve', async (req, res, next) => {
   try {
@@ -901,9 +912,10 @@ router.put('/:id/approve', async (req, res, next) => {
       return res.status(400).json({ error: 'fromNumber must be a Waves Twilio number' });
     }
 
+    const confirmedText = confirmedTextOf(req.body);
     const claimTime = new Date();
     const [draft] = await db('message_drafts')
-      .where({ id: req.params.id, status: 'pending' })
+      .where({ id: req.params.id, status: 'pending', ...confirmedText.claim })
       .update({
         status: 'approved',
         approved_by: req.technicianId,
@@ -911,9 +923,8 @@ router.put('/:id/approve', async (req, res, next) => {
       })
       .returning('*');
     if (!draft) {
-      const existing = await db('message_drafts').where({ id: req.params.id }).first();
-      if (!existing) return res.status(404).json({ error: 'Draft not found' });
-      return res.status(409).json({ error: 'Draft is no longer pending' });
+      const [status, error] = claimRefusal(await db('message_drafts').where({ id: req.params.id }).first());
+      return res.status(status).json({ error });
     }
 
     // An Auto Pay setup link never rides draft approval: only the composer's
@@ -965,7 +976,7 @@ router.put('/:id/approve', async (req, res, next) => {
     // before the decision (honored under the lock: rewrite/retire/abort)
     // or race the already-in-flight SMS, which no server-side ordering can
     // remove.
-    const clarifyGuard = await guardClarifySend(draft, res);
+    const clarifyGuard = await guardClarifySend(draft, res, {}, confirmedText.dispatch);
     if (clarifyGuard.blocked) return;
     const photoTriageGuard = await guardPhotoTriageSend(draft, res, { customerId: recipient.customerId });
     if (photoTriageGuard.blocked) return;
@@ -1241,6 +1252,13 @@ router.get('/stats', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// A technician reads the drafts of customers they may message, and none with card details.
+async function technicianMayRead(req, d) {
+  const words = [d.inbound_message, d.draft_response, d.revised_response, d.final_response, d.flags];
+  if (require('../services/tech-visit-texts').draftHasCardDetails(words)) return false;
+  return require('../services/tech-messages').mayMessageCustomer(req, d.customer_id);
+}
+
 // GET /api/admin/drafts/:id — single draft for compose deep-links
 router.get('/:id', async (req, res, next) => {
   try {
@@ -1264,8 +1282,7 @@ router.get('/:id', async (req, res, next) => {
     const isTechnician = req.techRole !== 'admin';
     if (isTechnician) {
       if (!d.customer_id) return res.status(403).json({ error: 'Admin access required' });
-      const { technicianServicesCustomer } = require('../services/technician-visit-scope');
-      if (!(await technicianServicesCustomer(req, d.customer_id))) return res.status(404).json({ error: 'Draft not found' });
+      if (!(await technicianMayRead(req, d))) return res.status(404).json({ error: 'Draft not found' });
     }
 
     const flags = parseFlags(d.flags);

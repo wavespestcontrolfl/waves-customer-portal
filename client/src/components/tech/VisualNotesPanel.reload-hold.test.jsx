@@ -31,7 +31,7 @@ afterEach(() => {
 it('holds an out-of-date tab reload from Save moment while the location is read, until the upload settles', async () => {
   render(<VisualNotesPanel service={{ id: 'svc-1' }} />);
   fireEvent.click(screen.getByRole('button', { name: 'Weeds' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save moment' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(reloadHoldNames()).toContain('visual-note');
   expect(posts).toEqual([]);
   await act(async () => located({ coords: { latitude: 27.1, longitude: -82.4 } }));

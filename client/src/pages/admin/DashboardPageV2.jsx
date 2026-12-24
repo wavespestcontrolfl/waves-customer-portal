@@ -219,7 +219,7 @@ function DashboardPageV2({ isMobile }) {
           callsBySource={callsBySource}
           leadsBySource={leadsBySource}
           channelMix={channelMix}
-          leadFunnel={leadFunnel}
+          leadFunnel={leadFunnel} leadReports={values}
           attributionLoading={attributionLoading}
           attributionError={attributionError}
           serviceLines={serviceLines}

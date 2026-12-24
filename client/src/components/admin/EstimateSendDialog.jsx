@@ -4,15 +4,18 @@ import { createPortal } from "react-dom";
 import { ActionFeedback, Button, Checkbox, Field, Input, Radio, Select, UiSurface } from "../ui";
 import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
+import { formatPhone } from "../../lib/formatPhone";
+import { isCleanSend } from "../../lib/estimateSendOutcome";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
+import { GmailMark, PhoneMark } from "./brandMarks";
 import ProductDocsPicker from "./ProductDocsPicker";
 import FieldFindingSendSection, { closeDialogFallback, nextSyncedEdit, resolveExpectedEditVersion } from "./FieldFindingSendSection";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SendContext = createContext(null);
 const headers = () => ({ "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` });
-const CHANNEL_LABELS = { sms: "Text message", email: "Email", both: "Text message and email" };
+const CHANNEL_LABELS = { both: "Text message and email", sms: "Text message", email: "Email" };
 const palmsLabel = (count) => `${count} palm${count === 1 ? "" : "s"}`;
 const CC_MAX_COUNT = 5;
 const CC_EMAIL_MAX_LENGTH = 200;
@@ -96,7 +99,7 @@ function parseCcEmails(raw, primaryEmail) {
 
 function channelOutcomeLine(channel, result, preview) {
   const baseRecipient = channel === "sms"
-    ? preview.customerPhone
+    ? formatPhone(preview.customerPhone)
     : `${preview.customerEmail}${result.cc?.length ? ` (CC: ${result.cc.join(", ")})` : ""}`;
   const docNames = Array.isArray(result.attachedProductDocs) && result.attachedProductDocs.length
     ? ` with ${result.attachedProductDocs.map((d) => `${d.name} ${String(d.docType || "").toUpperCase()}`).join(", ")}`
@@ -104,7 +107,7 @@ function channelOutcomeLine(channel, result, preview) {
   const statusText = result.uncertain
     ? "provider outcome uncertain; check delivery records before resending"
     : result.ok && result.real !== false
-      ? `provider accepted${docNames}; delivery not confirmed`
+      ? `sent${docNames}`
       : result.error || "not sent";
   return `${CHANNEL_LABELS[channel]} to ${baseRecipient}: ${statusText}.`;
 }
@@ -121,6 +124,12 @@ function isChannelDisabled(key, preview, allowedChannels) {
   }
   return (key !== "email" && (!preview.customerPhone || !!preview.smsBlockReason))
     || (key !== "sms" && !preview.customerEmail);
+}
+
+// Text and email together, or the one the customer can receive.
+function chosenChannel(picked, preview, allowedChannels) {
+  if (picked || !preview) return picked;
+  return Object.keys(CHANNEL_LABELS).find((key) => !isChannelDisabled(key, preview, allowedChannels)) || "";
 }
 
 function isPreDispatchRejection(status, data) {
@@ -194,9 +203,11 @@ export function useEstimateSend() {
 }
 
 // Every Pipeline entry point opens the same saved-offer confirmation. The
-// promise settles only when the operator closes the outcome, so callers refresh
+// promise settles when a clean send closes the dialog, or when the operator
+// closes an outcome that needs reading, so callers refresh
 // their own existing list/activity loaders without another global cache.
-export function EstimateSendProvider({ children }) {
+// `onSent` runs after a clean send, for a page that should then move on.
+export function EstimateSendProvider({ children, onSent }) {
   const [request, setRequest] = useState(null);
   const requestRef = useRef(null);
   const open = useCallback((id, options = {}) => new Promise((resolve) => {
@@ -209,7 +220,8 @@ export function EstimateSendProvider({ children }) {
     requestRef.current?.resolve(result || null);
     requestRef.current = null;
     setRequest(null);
-  }, []);
+    if (isCleanSend(result)) onSent?.();
+  }, [onSent]);
   useEffect(() => () => requestRef.current?.resolve(null), []);
   return <SendContext.Provider value={open}>
     {children}
@@ -221,11 +233,9 @@ function EstimateSendOutcome({ outcome, preview }) {
   const scheduledCc = outcome.ccEmails?.length ? ` (CC: ${outcome.ccEmails.join(", ")})` : "";
   return (
     <div role="status" className="border-t border-zinc-200 pt-4 space-y-2">
-      {outcome.scheduled && <p>Scheduled for {new Date(outcome.scheduledAt).toLocaleString("en-US", { timeZone: "America/New_York" })} Eastern{scheduledCc}. No provider handoff yet.</p>}
+      {outcome.scheduled && <p>Scheduled for {new Date(outcome.scheduledAt).toLocaleString("en-US", { timeZone: "America/New_York" })} Eastern{scheduledCc}. Not sent yet.</p>}
       {Object.entries(outcome.channels || {}).map(([channel, result]) => <p key={channel}>{channelOutcomeLine(channel, result, preview)}</p>)}
-      {outcome.photoAssessment && (outcome.photoAssessment === "frozen"
-        ? <p>The photo assessment is on the estimate page.</p>
-        : <p className="text-alert-fg">The estimate went out without the photo assessment. Send the assessment report from Assessments.</p>)}
+      {outcome.photoAssessment && outcome.photoAssessment !== "frozen" && <p className="text-alert-fg">The estimate went out without the photo assessment. Send the assessment report from Assessments.</p>}
       {outcome.groupPublicationFailures > 0 && <p className="text-alert-fg">{outcome.groupPublicationFailures} grouped properties were not published. Review the group before another send.</p>}
       {outcome.replayed && <p className="text-14">This is the recorded outcome of the earlier attempt. No new message was sent.</p>}
     </div>
@@ -290,14 +300,13 @@ function ServiceGuideAttachmentSection({ ccOffered, preview, locked, attachServi
     <div className="space-y-2">
       <label className="ui-choice-label flex items-start gap-3 text-14">
         <Checkbox className="mt-1 shrink-0" disabled={locked} checked={!!attachServiceGuideKey} onChange={(e) => onToggle(e.target.checked, guides[0].key)} />
-        <span>{guides.length === 1 ? `Attach ${guides[0].label} Guide PDF (no estimate total)` : "Attach Service Guide PDF (no estimate total)"}</span>
+        <span>{guides.length === 1 ? `Attach ${guides[0].label} Guide PDF (no price)` : "Attach Service Guide PDF (no price)"}</span>
       </label>
       {attachServiceGuideKey && guides.length > 1 && (
         <Select aria-label="Select Service Guide PDF" disabled={locked} value={attachServiceGuideKey} onChange={(e) => onSelect(e.target.value)}>
           {guides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
         </Select>
       )}
-      <p className="text-12 text-ink-secondary">Choose either the Estimate PDF or one Service Guide PDF (product labels/SDS may be attached separately).</p>
     </div>
   );
 }
@@ -325,7 +334,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const [previewLoading, setPreviewLoading] = useState(true);
   const [previewReady, setPreviewReady] = useState(false);
   const [previewRetryKey, setPreviewRetryKey] = useState(0); const [syncedEdit, setSyncedEdit] = useState(null);
-  const [method, setMethod] = useState("");
+  const [pickedMethod, setPickedMethod] = useState(""); const method = chosenChannel(pickedMethod, preview, request.allowedChannels);
   const [attachPdf, setAttachPdf] = useState(false);
   const [attachServiceGuideKey, setAttachServiceGuideKey] = useState("");
   const [selectedProductDocs, setSelectedProductDocs] = useState([]);
@@ -381,7 +390,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   }, [request.id, effectiveAttachPdf, previewRetryKey]);
 
   async function send() {
-    if (inFlight.current || previewLoading || !previewReady || !preview || !method || outcome) return;
+    if (inFlight.current || previewLoading || !previewReady || !method || outcome) return;
     if (isBrowserOffline()) {
       setError(offlineBlockMessage("quote_send"));
       return;
@@ -430,6 +439,7 @@ export default function EstimateSendDialog({ request, onClose }) {
         return;
       }
       setOutcome(verdict.outcome); setError(verdict.error);
+      if (isCleanSend(verdict.outcome)) onClose(verdict.outcome);
     } catch (err) {
       setError(`${err.message} The saved estimate is retained. Retrying checks the same attempt.`);
     } finally {
@@ -447,7 +457,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const stale = resolveExpectedEditVersion(syncedEdit, request) && preview?.editVersion && resolveExpectedEditVersion(syncedEdit, request) !== preview.editVersion;
   const notice = [request.warning, preview?.requiresEngineReview ? preview.blockReason : "", preview?.uncertainAttempt ? "An earlier send has an uncertain outcome. Check the conversation and email delivery records; another send could duplicate it." : ""].filter(Boolean).join(" ");
   const needsAcknowledgment = !!notice;
-  const submitLabel = attempt.current ? "Check / retry attempt" : scheduledAt ? "Confirm scheduled send" : "Confirm send";
+  const submitLabel = attempt.current ? "Retry" : scheduledAt ? "Schedule" : "Send";
   return createPortal(
     <UiSurface density="comfortable" onClick={(event) => event.stopPropagation()} className="ui-dialog fixed inset-0 z-[120] bg-black/40 flex items-center justify-center px-3 sm:px-6 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="estimate-send-title" className="w-full max-w-2xl max-h-full overflow-y-auto bg-white text-ink-primary rounded-sm shadow-xl p-5 sm:p-6 text-16">
@@ -459,30 +469,30 @@ export default function EstimateSendDialog({ request, onClose }) {
         {error && <ActionFeedback error className="my-4">
           {error}
           {preview && !previewReady && !previewLoading && !outcome && (
-            <div className="mt-2"><Button className="w-full sm:w-auto" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry preview</Button></div>
+            <div className="mt-2"><Button className="w-full sm:w-auto" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry</Button></div>
           )}
         </ActionFeedback>}
         {preview && <div className="space-y-5 mt-5">
           <div className="border-b border-zinc-200 pb-4 break-words">
             <p className="font-medium">{preview.customerName || "Unnamed recipient"}</p>
             <p className="text-14 text-ink-secondary">{preview.address || "No service address"}</p>
-            <p className="text-14 text-ink-secondary mt-1">{preview.status} · saved {new Date(preview.updatedAt).toLocaleString("en-US", { timeZone: "America/New_York" })} Eastern</p>
-            <a className="inline-flex items-center min-h-11 text-ink-primary underline u-focus-ring" href={preview.previewPath} target="_blank" rel="noopener noreferrer">Preview saved customer document</a>
-            <p className="text-14">Recipient changes belong in Customer &amp; property, followed by Save draft.</p>
+            <a className="inline-flex items-center min-h-11 text-ink-primary underline u-focus-ring" href={preview.previewPath} target="_blank" rel="noopener noreferrer">Preview</a>
           </div>
           {preview.smsBlockReason && <ActionFeedback error>{preview.smsBlockReason}</ActionFeedback>}
           {(blocked || stale) && <ActionFeedback error>{stale ? "This offer changed since the editor loaded. Reopen it and review the current version." : preview.blockReason}</ActionFeedback>}
           <FieldFindingSendSection estimateId={request.id} preview={preview} expectedEditVersion={resolveExpectedEditVersion(syncedEdit, request, preview)} locked={locked} scheduledAt={scheduledAt} onInitSchedule={(val) => setScheduledAt((prev) => prev || val)} onSendNow={() => setScheduledAt("")} onResetSchedule={(val) => { setScheduledAt(val); setOfferTreatToday(false); }} onMutating={(m) => { inFlight.current = m; sendingLabel.current = "Saving…"; setBusy(m); setPreviewReady(!m); }} onUpdated={(res) => { inFlight.current = false; setBusy(false); setSmsEdited(false); setSyncedEdit((prev) => nextSyncedEdit(prev, request.id, res)); setPreviewRetryKey((k) => k + 1); }} />
           <fieldset disabled={locked} className="border-0 p-0 min-w-0">
-            <legend className="font-medium mb-2">Choose delivery channel</legend>
+            <legend className="font-medium mb-2">Send by</legend>
             {Object.entries(CHANNEL_LABELS).map(([key, label]) => <label key={key} className="ui-choice-label flex items-center gap-3">
-              <Radio name="estimate-send-channel" value={key} checked={method === key} onChange={() => setMethod(key)} disabled={isChannelDisabled(key, preview, request.allowedChannels)} />
+              <Radio name="estimate-send-channel" value={key} checked={method === key} onChange={() => setPickedMethod(key)} disabled={isChannelDisabled(key, preview, request.allowedChannels)} />
               <span>{label}</span>
             </label>)}
-            <p className="text-14 text-ink-secondary mt-2 break-words">Text: {preview.customerPhone || "No phone saved"}<br />Email: {preview.customerEmail || "No email saved"}</p>
+            <div className="mt-2 space-y-2 text-14 text-ink-secondary">
+              <p className="flex items-center gap-2"><PhoneMark size={20} />{formatPhone(preview.customerPhone) || "No phone saved"}</p>
+              <p className="flex items-center gap-2 min-w-0"><GmailMark size={20} /><span className="min-w-0 [overflow-wrap:anywhere]">{preview.customerEmail || "No email saved"}</span></p>
+            </div>
           </fieldset>
           {method && <div className="space-y-3">
-            <h3 className="font-medium">Message preview</h3>
             {method !== "email" && (
               <EstimateSmsField
                 defaultSms={preview.messages?.sms}
@@ -494,12 +504,11 @@ export default function EstimateSendDialog({ request, onClose }) {
               />
             )}
             {method !== "sms" && <div><p className="text-14 font-medium mb-1">{preview.messages?.email?.subject || "Email template unavailable"}</p><p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">{preview.messages?.email?.text || "Sending this channel will fail."}</p></div>}
-            <p className="text-14 text-ink-secondary">Delivery replaces the full estimate URL with a tracked secure link to the same offer.</p>
           </div>}
-          <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => { setScheduledAt(e.target.value); if (e.target.value) setOfferTreatToday(false); }} /></Field>
+          <Field label="Send later"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => { setScheduledAt(e.target.value); if (e.target.value) setOfferTreatToday(false); }} /></Field>
           <OnsiteTreatTodayToggle preview={preview} scheduledAt={scheduledAt} locked={locked} checked={offerTreatToday} onChange={(next) => { setOfferTreatToday(next); setError(""); }} />
           <PhotoAssessmentToggle offer={preview.photoAssessmentOffer} locked={locked} checked={showPhotoAssessment} onChange={(next) => { setShowPhotoAssessment(next); setError(""); }} />
-          {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); if (e.target.checked) setAttachServiceGuideKey(""); setError(""); }} /><span>Attach estimate PDF copy (shows pricing in the email)</span></label>}
+          {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); if (e.target.checked) setAttachServiceGuideKey(""); setError(""); }} /><span>Attach estimate PDF copy (shows price)</span></label>}
           <ServiceGuideAttachmentSection
             ccOffered={ccOffered}
             preview={preview}
@@ -510,13 +519,13 @@ export default function EstimateSendDialog({ request, onClose }) {
           />
           {ccOffered && preview.proposalMode && <p className="text-14 text-ink-secondary">Proposal PDF attaches automatically.</p>}
           {ccOffered && <ProductDocsPicker estimateId={request.id} disabled={locked} selected={selectedProductDocs} onChange={(next) => { setSelectedProductDocs(next); setError(""); }} />}
-          {ccOffered && <Field label="CC (optional)" help="Separate multiple addresses with commas. Each person gets a copy of this estimate email for this send only."><Input aria-label="CC (optional)" type="text" inputMode="email" autoComplete="off" disabled={locked} placeholder="name@example.com, second@example.com" value={ccInput} onChange={(e) => { setCcInput(e.target.value); setError(""); }} /></Field>}
+          {ccOffered && <Field label="CC"><Input aria-label="CC" type="text" inputMode="email" autoComplete="off" disabled={locked} placeholder="name@example.com, second@example.com" value={ccInput} onChange={(e) => { setCcInput(e.target.value); setError(""); }} /></Field>}
           {preview.satellitePalmCount != null && <Field label="Palms you counted on the aerial photo" help="The satellite count can be too high. Count a clump or a multi-trunk palm as one palm." required><Input type="text" inputMode="numeric" autoComplete="off" disabled={locked} value={palmCount} onChange={(e) => { setPalmCount(e.target.value.replace(/\D/g, "").slice(0, 4)); setError(""); }} /></Field>}
           {needsAcknowledgment && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /><span>{notice} I reviewed this warning and authorize this send.</span></label>}
           {outcome && <EstimateSendOutcome outcome={outcome} preview={preview} />}
           <div className="u-scroll-strip flex gap-2 border-t border-zinc-200 pt-4 [&>*]:shrink-0 max-md:portrait:pb-[140px] max-md:grid-flow-col max-md:auto-cols-fr max-md:[&:not(:has(>button:nth-child(3)))]:!grid max-md:[&>button]:!whitespace-normal">
             {!outcome && <Button loading={busy} disabled={!method || busy || previewLoading || !previewReady || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}
-            {preview.customerUrl && <Button onClick={async () => { try { await navigator.clipboard.writeText(preview.customerUrl); setCopied(true); } catch { setError("Copy failed. Open the saved preview to access the link."); } }}>{copied ? "Link copied" : "Copy secure estimate link"}</Button>}
+            {preview.customerUrl && <Button onClick={async () => { try { await navigator.clipboard.writeText(preview.customerUrl); setCopied(true); } catch { setError("Copy failed. Open the saved preview to access the link."); } }}>{copied ? "Copied" : "Copy"}</Button>}
             <Button variant="ghost" disabled={busy} onClick={() => onClose(closeResult())}>{outcome ? "Done" : "Cancel"}</Button>
           </div>
         </div>}

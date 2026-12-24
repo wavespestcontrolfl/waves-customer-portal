@@ -1,0 +1,111 @@
+// The mosquito short form's rules: which visits, the tank from the yard, the note, and the record.
+import { describe, expect, test } from 'vitest';
+import shortForm from '../../../shared/mosquito-short-form.json';
+import protocols from '../../../server/config/protocols.json';
+import { isCounted, isMosquitoShortFormProfile, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons } from './mosquito-short-form';
+
+const CATALOG = shortForm.products.map(({ name }, i) => ({ id: `p${i}`, name }));
+const [POLY, TEKKO, DUNK] = protocolRows(CATALOG);
+
+test('the plans and the one-time spray, never a misting system', () => {
+  for (const [serviceKey, findingsType] of [['mosquito_monthly', null], ['mosquito_seasonal', undefined], ['mosquito_one_time', 'mosquito_event']]) expect(isMosquitoShortFormProfile({ serviceKey, findingsType })).toBe(true);
+  for (const profile of [{ serviceKey: 'mosquito_misting_service' }, { serviceKey: 'mosquito_monthly', findingsType: 'flea' }, { serviceKey: null }, null]) expect(isMosquitoShortFormProfile(profile)).toBe(false);
+});
+
+test('the rates are the mosquito protocol’s own', () => {
+  const rates = protocols.mosquito.visits[0].mixRates;
+  for (const { name, flOzPerGallon } of shortForm.products) {
+    const rate = rates.find((item) => item.product === name);
+    if (flOzPerGallon) expect(rate).toMatchObject({ perGallon: { amount: flOzPerGallon, unit: 'fl oz' }, sprayVolume: expect.stringContaining(`1 gal per ${shortForm.sqftPerGallon.toLocaleString('en-US')} sq ft`) });
+    else expect(rate.dose).toMatch(/^1 dunk/);
+  }
+});
+
+test('amounts from the yard; none without a size', () => {
+  expect([POLY.active, TEKKO.active, DUNK.active]).toEqual([true, true, false]);
+  expect([tankGallons(6500), tankGallons(40), tankGallons(null), tankGallons(0)]).toEqual([4.3, 0.1, null, null]);
+  expect(rowAmount(POLY, { gallons: '4.3' })).toEqual({ totalAmount: 4.7, amountUnit: 'fl_oz' });
+  expect(rowAmount(TEKKO, { gallons: '4.3' })).toEqual({ totalAmount: 4.3, amountUnit: 'fl_oz' });
+  expect(rowAmount(DUNK, { dunks: '2' })).toEqual({ totalAmount: 2, amountUnit: 'each' });
+  for (const gallons of ['', '0', '-2']) expect(rowAmount(POLY, { gallons })).toBeNull();
+  expect(rowAmount(DUNK, { dunks: '' })).toBeNull();
+  expect(protocolRows([{ id: 'x', name: 'Other' }])).toEqual([]);
+  expect([isCounted({ name: 'In2Care Mosquito Station' }), isCounted({ name: 'Altosid 30 Day Briquets' }), isCounted({ name: 'LESCO Crosscheck Plus' })]).toEqual([true, true, false]);
+});
+
+describe('the note', () => {
+  test.each([
+    ['Sprayed the shrubs along the fence line and under the deck. Dumped two buckets and a plant saucer by the lanai.', ['Shrubs & ornamentals', 'Fence lines', 'Under decks'], ['Plant saucers', 'Buckets']],
+    ['Treated the plant beds.', ['Shrubs & ornamentals'], []],
+    ['Only sprayed the backyard, front yard was blooming. Drainage box is holding water, put a dunk in.', ['Backyard'], ['Drainage boxes']],
+    ['Treated the front yard, back yard and lanai.', ['Front yard', 'Backyard', 'Lanai exterior'], []],
+    ['Sprayed around the toys and buckets.', [], []],
+    ['Didn’t spray the lanai. No standing water in the bird bath. Dumped nothing.', [], []],
+    ['Will spray the shrubs next time. Recommend emptying the bird bath.', [], []],
+    ['Dumped plant saucers. No standing water in buckets and bird baths.', [], ['Plant saucers']],
+    ['No water in the buckets, toys, and bird baths.', [], []],
+    ['No water in the buckets and dumped the bird bath.', [], ['Bird baths']],
+    ['Dumped plant saucers. Will check for standing water in buckets and bird baths.', [], ['Plant saucers']],
+    ['Will check for water in the buckets, toys, and bird baths.', [], []],
+    ['Recommend keeping the buckets emptied and bird baths drained.', [], []],
+    ['Buckets of water and bird baths should be dumped weekly.', [], []],
+    ['Looked for water in the buckets and bird baths.', [], []],
+    ['Found water in the buckets, toys and bird bath, couldn’t dump the drainage box.', [], ['Buckets', 'Toys', 'Bird baths']],
+    ['Dumped the buckets and will check the bird baths next visit.', [], ['Buckets']],
+    ['Sprayed around the toys, water in the wheelbarrow.', [], ['Wheelbarrow']],
+    ['', [], []],
+  ])('%s', (note, zones, sources) => {
+    expect(readMosquitoNote(note)).toMatchObject({ zones, sources });
+  });
+
+  test('what the tech recommends is kept word for word; a word the report refuses is named', () => {
+    expect(readMosquitoNote('Dumped a bucket. Recommend cleaning the back gutters.').advice).toEqual(['Recommend cleaning the back gutters.']);
+    expect(readMosquitoNote('Recommend fogging until they are eliminated.')).toMatchObject({ advice: [], refused: 'eliminated' });
+    expect(readMosquitoNote('Customer said we should use gate code 4417.').advice).toEqual([]);
+  });
+});
+
+describe('the record', () => {
+  const heard = readMosquitoNote('Sprayed the shrubs and the entryway. Dumped a bucket.');
+  const base = { water: 'dumped', rows: [POLY, TEKKO], gallons: '4.3', dunks: '1', yardSqft: 6500, heard };
+
+  test('a plan visit records the lane’s own findings, work and places', () => {
+    const record = mosquitoRecord({ ...base, typed: false });
+    expect(record).toMatchObject({
+      structuredObservations: ['Removable standing water found'],
+      protocolActionsCompleted: ['Directed barrier treatment', 'Standing water removed where practical'],
+      areasServiced: ['Shrubs / landscape beds'],
+    });
+    expect(record).not.toHaveProperty('structuredFindings');
+    expect(record.products[0]).toEqual({
+      productId: POLY.productId, applicationMethod: 'foliar_spray', totalAmount: 4.7, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal',
+      applicationArea: 'Shrubs / landscape beds', targets: ['Mosquitoes'], areaValue: 6500, areaUnit: 'sqft',
+    });
+  });
+
+  test('typed gallons record no yard size; a dunk is a larvicide in the water', () => {
+    const { products, protocolActionsCompleted } = mosquitoRecord({ ...base, typed: false, water: 'left', rows: [POLY, DUNK], gallons: '2', gallonsTyped: true, yardSqft: null });
+    expect(products[0]).not.toHaveProperty('areaValue');
+    expect(products[0].sprayedGallons).toBe(2);
+    expect(products[1]).not.toHaveProperty('sprayedGallons');
+    // Typed, and the same as the yard's own number: still a measurement.
+    expect(mosquitoRecord({ ...base, typed: false, gallonsTyped: true }).products[0].sprayedGallons).toBe(4.3);
+    // Worked out from the yard: a plan, not a measurement.
+    expect(mosquitoRecord({ ...base, typed: false }).products[0]).not.toHaveProperty('sprayedGallons');
+    expect(products[1]).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 1, amountUnit: 'each', applicationArea: 'Standing-water source' });
+    expect(protocolActionsCompleted).toEqual(['Directed barrier treatment', 'Larvicide applied to labeled water source']);
+  });
+
+  test('nothing sprayed or dumped is an inspection on either form', () => {
+    const none = { ...base, water: 'none', rows: [] };
+    expect(mosquitoRecord({ ...none, typed: false })).toMatchObject({ products: [], areasServiced: [], protocolActionsCompleted: ['Inspection and source assessment only'], structuredObservations: ['No standing-water source found'] });
+    expect(mosquitoRecord({ ...none, typed: true }).structuredFindings.values).toMatchObject({ standing_water: 'No', treatment_completed: 'Inspection only' });
+  });
+
+  test('the one-time spray is a typed record; water sources only when there was water', () => {
+    expect(mosquitoRecord({ ...base, typed: true }).structuredFindings).toEqual({ type: 'mosquito_event', quoted: ['recommendations'], values: {
+      standing_water: 'Yes', treatment_completed: 'Barrier treatment, Source reduction', treatment_zones: 'Shrubs & ornamentals, Entryways', breeding_sources: 'Buckets', source_reduction: 'Emptied standing water',
+    } });
+    expect(mosquitoRecord({ ...base, typed: true, water: 'none' }).structuredFindings.values).not.toHaveProperty('breeding_sources');
+  });
+});

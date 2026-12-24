@@ -227,18 +227,17 @@ describe('the fact sheet and prompt carry required lines', () => {
     expect(JSON.stringify(buildReportAskFacts({ data, requiredLines: ['Trim the shrubs back.'] }))).toContain('Trim the shrubs');
   });
 
-  test('lawn assessment: summary, findings, watch items and scores out of 100, no percent sign', () => {
+  test('lawn assessment: summary, findings and watch items, no score and no percent sign', () => {
     const facts = buildReportAskFacts({ data: lawnData() });
     expect(facts.lawn_assessment).toEqual({
       summary: 'Your lawn is thickening and the color is coming back.',
       customer_summary: 'The lawn is filling in well.',
       findings: ['A few thin spots near the fence.'],
       watching: ['Dry spots near the fence.'],
-      overall_out_of_100: 82,
-      density_out_of_100: 80,
-      weed_control_out_of_100: 90,
-      color_out_of_100: 78,
     });
+    // The saved scores are in the data and never on the sheet (owner 2026-12-22).
+    expect(lawnData().lawnAssessment.scores.overallScore).toBe(82);
+    expect(JSON.stringify(facts)).not.toMatch(/score|out_of_100/);
     expect(JSON.stringify(facts)).not.toMatch(/%/);
     // The expected-improvement window is a result promise: not carried.
     expect(JSON.stringify(facts)).not.toMatch(/14 days|10-14/);
@@ -283,17 +282,16 @@ describe('the fact sheet and prompt carry required lines', () => {
       },
     });
 
-    test('score, watch items, customer action and insight cards are carried; treatment is not', () => {
+    test('watch items, customer action and insight cards are carried; treatment is not', () => {
       const facts = buildReportAskFacts({ data: treeData() });
       expect(facts.tree_shrub_report).toMatchObject({
-        plant_health_score_out_of_100: 72,
         status_headline: 'Mostly healthy with one area to watch',
         watching: ['Light pest-pressure signals to monitor', 'Some thin foliage'],
         customer_action: 'Ease back on irrigation in that area.',
         waves_next: 'Recheck the affected foliage next visit.',
       });
       const text = JSON.stringify(facts.tree_shrub_report);
-      expect(text).not.toMatch(/Test Insecticide|%/);
+      expect(text).not.toMatch(/Test Insecticide|%|score|out_of_100|diagnosis/);
       // The hero shows the peace-of-mind box, so the sheet carries it (Codex P1 #5964 r72).
       expect(facts.tree_shrub_report.peace_of_mind).toBe('We found 2 items to address.');
       expect(facts.tree_shrub_report.insights).toHaveLength(2);
@@ -303,38 +301,6 @@ describe('the fact sheet and prompt carry required lines', () => {
       const text = JSON.stringify(buildReportAskFacts({ data: treeData() }).tree_shrub_report);
       expect(text).not.toMatch(/941-555-0100|4421/);
       expect(text).toContain('[number] Elm Street');
-    });
-
-    test('the five category rows the card draws are carried, a score of 100 and 0 intact', () => {
-      const rows = [
-        { key: 'pest_activity', label: 'Pests', score: 100, status: 'excellent', customerExplanation: 'No pest signals today.' },
-        { key: 'disease', label: 'Disease', score: 0, status: 'needs_attention', explanation: 'Leaf spot on the lower foliage.' },
-        { key: 'canopy', label: 'Canopy', score: 71.6, status: 'good', explanation: 'Call 941-555-0100 about 4421 Elm Street.' },
-        { key: 'unscored', label: 'Moisture' },
-        { key: 'nameless', score: 90 },
-      ];
-      const { diagnosis } = buildReportAskFacts({ data: treeData({ diagnosis: rows }) }).tree_shrub_report;
-      expect(diagnosis.slice(0, 2)).toEqual([
-        { area: 'Pests', score_out_of_100: 100, status: 'excellent', explanation: 'No pest signals today.' },
-        { area: 'Disease', score_out_of_100: 0, status: 'needs attention', explanation: 'Leaf spot on the lower foliage.' },
-      ]);
-      expect(diagnosis[2]).toMatchObject({ area: 'Canopy', score_out_of_100: 72 });
-      expect(JSON.stringify(diagnosis)).not.toMatch(/941-555-0100|4421/);
-      expect(diagnosis[3]).toEqual({ area: 'Moisture' });
-      expect(diagnosis).toHaveLength(4);
-    });
-
-    test('at most six category rows, and a row the watering keeper blocks loses its text', () => {
-      const many = Array.from({ length: 9 }, (_, i) => ({ key: `k${i}`, label: `Row ${i}`, score: 50 }));
-      expect(buildReportAskFacts({ data: treeData({ diagnosis: many }) }).tree_shrub_report.diagnosis).toHaveLength(6);
-      const held = treeData({ aftercare: { ...HOLD_AFTERCARE }, diagnosis: [{ label: 'Water', score: 60, explanation: 'Increase irrigation to twice this week.' }] });
-      expect(buildReportAskFacts({ data: held }).tree_shrub_report.diagnosis).toEqual([{ area: 'Water', score_out_of_100: 60 }]);
-    });
-
-    test('a category answer passes the screen and the row text is not a leaked target list', () => {
-      const data = treeData({ diagnosis: [{ label: 'Disease', score: 100, status: 'excellent', explanation: 'No leaf spot seen.' }] });
-      const facts = buildReportAskFacts({ data });
-      expect(screenAskAnswer('Disease scored 100 out of 100, with no leaf spot seen.', { question: 'How is disease?', data, facts })).toBeNull();
     });
 
     test('another service line, or a tree & shrub report without a read, carries nothing', () => {
@@ -400,7 +366,7 @@ describe('the fact sheet and prompt carry required lines', () => {
       mowing: {
         measuredHeightInches: 3, idealMinInches: 3.5, idealMaxInches: 4, status: 'too_short', recommendation: 'Raise the mower one setting.',
       },
-      trends: { overall: [{ label: 'Aug', value: 70 }, { label: 'Oct', value: 100 }], mowing: [{ label: 'Aug', value: 3.5 }] },
+      trends: { waterGap: [{ label: 'Aug', value: -0.4 }, { label: 'Oct', value: 0.1 }], mowing: [{ label: 'Aug', value: 3.5 }] },
       ...overrides,
     });
 
@@ -410,7 +376,6 @@ describe('the fact sheet and prompt carry required lines', () => {
         headline: 'Your lawn is filling in',
         your_part: ['Mow at the high setting this week.'],
         from_your_technician: 'The fence line is the slowest area to fill in.',
-        diagnosis: [{ area: 'Turf density', status: 'needs attention', explanation: 'A few thin areas.' }],
         water_this_week: {
           rain_last_7_days_inches: 1.23, irrigation_inches_per_week: 0.5, total_inches_7_days: 1.73, target_inches_per_week: 1.25, status: 'balanced',
         },
@@ -418,9 +383,9 @@ describe('the fact sheet and prompt carry required lines', () => {
         mowing: {
           measured_height_inches: 3, ideal_min_inches: 3.5, ideal_max_inches: 4, status: 'too short', recommendation: 'Raise the mower one setting.',
         },
-        // Numbers, not a string: a 100 survives the 3-digit scrub.
-        trends: { overall_out_of_100: { from: { month: 'Aug', value: 70 }, to: { month: 'Oct', value: 100 } } },
+        trends: { water_gap_inches: { from: { month: 'Aug', value: -0.4 }, to: { month: 'Oct', value: 0.1 } } },
       });
+      expect(facts.lawn_report).not.toHaveProperty('diagnosis');
       // A one-point series is not a trend.
       expect(facts.lawn_report.trends.mowing_height_inches).toBeUndefined();
       expect(buildReportAskPrompt({ data: lawnData({ reportV2: v2() }) }).user).toContain('rain_by_day_last_7_days');
@@ -456,11 +421,11 @@ describe('the fact sheet and prompt carry required lines', () => {
       expect(screenAskAnswer(answer, { question: 'How much rain did we get?', data, facts })).toBeNull();
     });
 
-    test('a lawn answer with trend months, a score of 100 and a watering day passes the screen', () => {
+    test('a lawn answer that states a score or a watering day is rejected', () => {
       const data = lawnData({ reportV2: v2({ water: { status: 'balanced', weekPlan: { title: 'Water', detail: 'Not before Tuesday morning.' } } }) });
       const facts = buildReportAskFacts({ data });
       const ask = (answer) => screenAskAnswer(answer, { question: 'How is my lawn doing?', data, facts });
-      expect(ask('Your lawn score went from 70 in Aug to 100 in Oct.')).toBeNull();
+      expect(ask('Your lawn score went from 70 in Aug to 100 in Oct.')).toBe('unstated_number');
       // A weekday is the rule answer's to state (required lines), not the model's.
       expect(ask('Hold off watering until Tuesday morning.')).toBe('states_a_date');
     });
@@ -689,7 +654,7 @@ describe('which questions reach the model', () => {
     expect(lawn.out.answer).toBe('We took care of it on this visit.');
     const tree = await ask(pestData({ serviceLine: 'tree_shrub', reportV2: { snapshot: { overallScore: 72, statusHeadline: 'Mostly healthy' } } }), 'What did you do on this visit?', []);
     expect(tree.callModel).toHaveBeenCalledTimes(1);
-    expect(tree.callModel.mock.calls[0][0].text).toContain('plant_health_score_out_of_100');
+    expect(tree.callModel.mock.calls[0][0].text).toContain('Mostly healthy');
   });
 });
 
@@ -761,7 +726,7 @@ describe('answer screen, Codex round 7', () => {
     const data = lawnData({ reportV2: { aftercare: {}, water: { rainInches: 1.23, status: 'balanced' } } });
     const facts = buildReportAskFacts({ data });
     const ask = (answer) => screenAskAnswer(answer, { question: 'How is my lawn?', data, facts });
-    expect(ask('Your lawn health score is 82 out of 100.')).toBeNull();
+    expect(ask('Your lawn health score is 82 out of 100.')).toBe('unstated_number');
     expect(ask('Your lawn health score is 95 out of 100.')).toBe('unstated_number');
     expect(ask('The report shows 1.23 inches of rain this week.')).toBeNull();
     expect(ask('The report shows 4 inches of rain this week.')).toBe('unstated_number');
@@ -795,7 +760,6 @@ describe('answer screen, Codex round 8', () => {
       reportV2: {
         aftercare: {},
         water: { rainInches: 1.23, irrigationInches: 0.8, totalInches: 2.03, status: 'balanced', scheduleOnFile: true },
-        diagnosis: [{ label: 'Water', score: 64, status: 'watch' }],
       },
     });
     return { data, facts: buildReportAskFacts({ data }) };
@@ -806,12 +770,8 @@ describe('answer screen, Codex round 8', () => {
     const ask = (answer) => screenAskAnswer(answer, { question: 'How is my lawn?', data, facts });
     expect(ask('The report shows 82 inches of rain.')).toBe('unstated_number');
     expect(ask('Your score is 1.23 out of 100.')).toBe('unstated_number');
-    expect(ask('Your lawn health score is 82 out of 100.')).toBeNull();
+    expect(ask('Your lawn health score is 82 out of 100.')).toBe('unstated_number');
     expect(ask('The lawn got 1.23 inches of rain this week.')).toBeNull();
-  });
-
-  test('lawn diagnosis rows carry their score out of 100', () => {
-    expect(lawnFacts().facts.lawn_report.diagnosis[0]).toMatchObject({ area: 'Water', score_out_of_100: 64 });
   });
 
   test('irrigation figures the water card hides are not carried', () => {
@@ -861,6 +821,7 @@ describe('answer screen, Codex round 9', () => {
     'The report shows 3.5 inches of rain this week.',
     'Your mowing height was 1.23 inches.',
     'Your lawn health score is ninety-five out of 100.',
+    'Your overall score is eighty-two out of 100.',
     'The report shows four inches of rain this week.',
   ])('rejects a value bound to the wrong measurement or spelled out: %s', (answer) => {
     expect(ask(answer)).toBe('unstated_number');
@@ -869,7 +830,6 @@ describe('answer screen, Codex round 9', () => {
   test.each([
     'Your mowing height was 3.5 inches.',
     'The lawn got 1.23 inches of rain this week.',
-    'Your overall score is eighty-two out of 100.',
   ])('passes a value that matches its measurement: %s', (answer) => {
     expect(ask(answer)).toBeNull();
   });
@@ -883,20 +843,18 @@ describe('answer screen, Codex round 9', () => {
     },
   );
 
-  test('tree & shrub facts carry the plant groups, the water card and the trends', () => {
+  test('tree & shrub facts carry the plant groups and the water card', () => {
     const tsData = pestData({
       serviceLine: 'tree_shrub',
       reportV2: {
         snapshot: { overallScore: 71 },
         plantGroups: [{ label: 'Hedges', status: 'needs_attention', finding: 'Thin foliage on the north side.', wavesAction: 'Recheck next visit.' }],
         water: { rainInches: 0.4, irrigationInches: 0.6, irrigationType: 'Drip', status: 'balanced', explanation: 'Beds look evenly watered.' },
-        trends: { overall: [{ label: 'Aug', value: 60 }, { label: 'Oct', value: 71 }] },
       },
     });
     expect(buildReportAskFacts({ data: tsData }).tree_shrub_report).toMatchObject({
       plant_groups: [{ group: 'Hedges', status: 'needs attention', finding: 'Thin foliage on the north side.', waves_action: 'Recheck next visit.' }],
       water: { rain_this_week_inches: 0.4, irrigation_inches: 0.6, watering_type: 'Drip', status: 'balanced' },
-      trends: { overall_out_of_100: { from: { month: 'Aug', value: 60 }, to: { month: 'Oct', value: 71 } } },
     });
   });
 });
@@ -963,9 +921,8 @@ describe('answer screen, Codex round 12', () => {
     const data = lawnData({ reportV2: null });
     const facts = buildReportAskFacts({ data });
     const ask = (answer) => screenAskAnswer(answer, { question: 'How long?', data, facts });
-    expect(facts.lawn_assessment.overall_out_of_100).toBe(82);
     expect(ask('It may take 82 days to improve.')).toBe('unstated_number');
-    expect(ask('Your lawn health score is 82 out of 100.')).toBeNull();
+    expect(ask('Your lawn health score is 82 out of 100.')).toBe('unstated_number');
   });
 });
 
@@ -1011,12 +968,12 @@ describe('answer screen, Codex round 13', () => {
 });
 
 describe('answer screen, Codex round 14', () => {
-  test('a named score category is checked against that category only', () => {
+  test('a named score category is never grounded', () => {
     const data = lawnData({ reportV2: null });
     const facts = buildReportAskFacts({ data });
     const ask = (answer) => screenAskAnswer(answer, { question: 'q', data, facts });
     expect(ask('The density score is 82 out of 100.')).toBe('unstated_number');
-    expect(ask('The density score is 80 out of 100.')).toBeNull();
+    expect(ask('The density score is 80 out of 100.')).toBe('unstated_number');
   });
 
   test.each(['It may take ninety days to improve.', 'It may take four weeks to improve.', 'We found twelve affected palms.'])(
@@ -1752,10 +1709,10 @@ describe('answer screen, Codex round 44', () => {
     expect(screenAskAnswer("It wasn't sunny, but it was raining during the visit.", { question: 'What was the weather?', data, facts })).toBe('weather_claim');
   });
 
-  test('a plant health claim takes the Tree & Shrub score', () => {
+  test('a health claim about a named plant group takes its own status', () => {
     const data = { serviceLine: 'tree_shrub', applications: [] };
-    const facts = { tree_shrub_report: { plant_health_score_out_of_100: 20, plant_groups: [{ name: 'Hedge', status: 'healthy' }] } };
-    expect(screenAskAnswer('Your plants are healthy.', { question: 'How are my plants?', data, facts })).toBe('health_claim');
+    const facts = { tree_shrub_report: { plant_groups: [{ group: 'Hedges', status: 'needs attention' }] } };
+    expect(screenAskAnswer('Your hedges are healthy.', { question: 'How are my hedges?', data, facts })).toBe('health_claim');
   });
 });
 
@@ -1781,12 +1738,12 @@ describe('answer screen, Codex round 46', () => {
   });
 
   test('a trend claim must run the recorded way', () => {
-    const data = lawnData({ reportV2: { aftercare: {}, trends: { overall: [{ label: 'Aug', value: 80 }, { label: 'Oct', value: 50 }] } } });
+    const data = lawnData({ reportV2: { aftercare: {}, trends: { mowing: [{ label: 'Aug', value: 5 }, { label: 'Oct', value: 4 }] } } });
     const facts = buildReportAskFacts({ data });
-    const ask = (answer) => screenAskAnswer(answer, { question: 'Is my lawn improving?', data, facts });
-    expect(ask('Your overall score improved from 50 out of 100 to 80 out of 100.')).toBe('trend_claim');
-    expect(ask('Your lawn is improving.')).toBe('trend_claim');
-    expect(ask('Your overall score dropped from 80 out of 100 to 50 out of 100.')).toBeNull();
+    const ask = (answer) => screenAskAnswer(answer, { question: 'Is my mowing better?', data, facts });
+    expect(ask('The mowing height rose from 4 inches to 5 inches.')).toBe('trend_claim');
+    expect(ask('The mowing height is up.')).toBe('trend_claim');
+    expect(ask('The mowing height dropped from 5 inches to 4 inches.')).toBeNull();
   });
 });
 
@@ -1886,20 +1843,14 @@ describe('answer screen, Codex round 51', () => {
     applications: [],
     reportV2: {
       snapshot: { overallScore: 60 },
-      diagnosis: [{ key: 'ganoderma', label: 'Ganoderma conk', status: 'No', explanation: 'No conk observed' }],
-      trends: { overall: [{ label: 'Aug', value: 80 }, { label: 'Oct', value: 50 }] },
     },
   };
   const treeFacts = buildReportAskFacts({ data: tree });
   const askTree = (answer) => screenAskAnswer(answer, { question: 'How are my plants?', data: tree, facts: treeFacts });
 
-  test('a diagnosis row recorded as clear may not be affirmed', () => {
-    expect(askTree('We detected a Ganoderma conk.')).toBe('diagnosis_claim');
-    expect(askTree('No Ganoderma conk was observed.')).toBeNull();
-  });
-
-  test('a Tree & Shrub trend claim must run the recorded way', () => {
-    expect(askTree('Your plant health improved from 50 out of 100 to 80 out of 100.')).toBe('trend_claim');
+  test('a condition the report never states may not be affirmed, and no score is grounded', () => {
+    expect(askTree('We detected a Ganoderma conk.')).toBe('target_list');
+    expect(askTree('Your plant health improved from 50 out of 100 to 80 out of 100.')).toBe('unstated_number');
   });
 
   test.each(['We found ants in the attic.', 'Ants were found in the garage.'])('a finding keeps its recorded place: %s', (answer) => {
@@ -1936,14 +1887,6 @@ describe('answer screen, pre-push audit on round 52', () => {
   test.each(["We're on our way.", "We're coming soon.", 'We are coming soon.'])('a contracted arrival promise is rejected: %s', (answer) => {
     const data = pestData({ applications: [] });
     expect(screenAskAnswer(answer, { question: 'When are you coming?', data, facts: buildReportAskFacts({ data }) })).toBe('states_a_date');
-  });
-
-  test('a diagnosis score is grounded only by its own row', () => {
-    const data = { serviceLine: 'tree_shrub', applications: [], reportV2: { snapshot: { overallScore: 80 }, diagnosis: [{ key: 'pest_activity', label: 'Pests', score: 55 }, { key: 'disease', label: 'Disease', score: 100 }] } };
-    const facts = buildReportAskFacts({ data });
-    const ask = (answer) => screenAskAnswer(answer, { question: 'How are the categories?', data, facts });
-    expect(ask('Disease scored 55 out of 100.')).toBe('unstated_number');
-    expect(ask('Pests scored 55 out of 100.')).toBeNull();
   });
 });
 
@@ -1988,7 +1931,6 @@ test('a time or count noun does not borrow a score value (pre-push audit)', () =
   const data = lawnData({ lawnAssessment: { scores: { overallScore: 82 } }, reportV2: { aftercare: {} } });
   const facts = buildReportAskFacts({ data });
   expect(screenAskAnswer('Lawn health can take 82 days to improve.', { question: 'How long?', data, facts })).toBe('unstated_number');
-  expect(screenAskAnswer('Your lawn health score is 82 out of 100.', { question: 'How is it?', data, facts })).toBeNull();
 });
 
 test('the spoken-email mask stays fast on hostile input (pre-push audit P0)', () => {
@@ -2012,18 +1954,10 @@ test('a prose number keeps its measurement (pre-push audit)', () => {
 });
 
 describe('answer screen, Codex round 54', () => {
-  test('a scored diagnosis card keeps its polarity', () => {
-    const data = { serviceLine: 'tree_shrub', applications: [], reportV2: { snapshot: { overallScore: 80 }, diagnosis: [{ key: 'disease', label: 'Disease / Leaf Spot Signals', score: 95, status: 'strong', explanation: 'No leaf spot signals were visible.' }] } };
-    const facts = buildReportAskFacts({ data });
-    const ask = (answer) => screenAskAnswer(answer, { question: 'Any disease?', data, facts });
-    expect(ask('Disease and leaf-spot signals were present.')).toBe('diagnosis_claim');
-    expect(ask('Leaf spot signals scored 95 out of 100.')).toBeNull();
-  });
-
   const lawn = lawnData({
     reportV2: {
       aftercare: {},
-      trends: { overall: [{ label: 'Aug', value: 50 }, { label: 'Oct', value: 80 }] },
+      trends: { mowing: [{ label: 'Aug', value: 4 }, { label: 'Oct', value: 5 }] },
       water: { status: 'deficit', totalInches: 0.5, targetInches: 1, explanation: 'Short on water.' },
       mowing: { measuredHeightInches: 5, idealMinInches: 3.5, idealMaxInches: 4, status: 'too_tall' },
     },
@@ -2031,7 +1965,7 @@ describe('answer screen, Codex round 54', () => {
   const lawnFacts = buildReportAskFacts({ data: lawn });
   const askLawn = (answer) => screenAskAnswer(answer, { question: 'How is my lawn?', data: lawn, facts: lawnFacts });
 
-  test.each(['Your lawn has not improved.', 'Your lawn did not get better.'])('a negated trend claim is judged the other way: %s', (answer) => {
+  test.each(['The mowing height has not increased.', 'The mowing height did not go up.'])('a negated trend claim is judged the other way: %s', (answer) => {
     expect(askLawn(answer)).toBe('trend_claim');
   });
 
@@ -2055,14 +1989,6 @@ describe('answer screen, Codex round 55', () => {
     const data = pestData({ applications: [{ product: { name: 'Alpine WSG' }, applicationArea: 'Outside' }] });
     const question = 'What product was used?';
     expect(screenAskAnswer(answer, { question, data, facts: buildReportAskFacts({ question, data }) })).toBe('unrecorded_product');
-  });
-
-  test('a Lawn diagnosis row keeps its status', () => {
-    const data = lawnData({ reportV2: { aftercare: {}, diagnosis: [{ key: 'turf_density', label: 'Turf density', score: 90, status: 'strong', explanation: 'Thick turf.' }] } });
-    const facts = buildReportAskFacts({ data });
-    const ask = (answer) => screenAskAnswer(answer, { question: 'Does my turf density need attention?', data, facts });
-    expect(ask('Yes, your turf density needs attention.')).toBe('diagnosis_claim');
-    expect(ask('Your turf density is strong.')).toBeNull();
   });
 
   test.each(['The gate opens with 12-34', 'Door code 4-5-6-7'])('a split access code is masked: %s', (concern) => {
@@ -2204,7 +2130,6 @@ test('"one hundred" is read as 100, not "one" (pre-push audit)', () => {
   const data = lawnData({ lawnAssessment: { scores: { overallScore: 82 } }, reportV2: { aftercare: {} } });
   const facts = buildReportAskFacts({ data });
   expect(screenAskAnswer('Your overall score is one hundred out of 100.', { question: 'q', data, facts })).toBe('unstated_number');
-  expect(screenAskAnswer('Your overall score is eighty-two out of 100.', { question: 'q', data, facts })).toBeNull();
 });
 
 describe('answer screen, Codex round 60', () => {
@@ -2316,10 +2241,10 @@ describe('answer screen, Codex round 63', () => {
 });
 
 test('a trend starting point grounds only a past claim (pre-push audit)', () => {
-  const data = lawnData({ lawnAssessment: { scores: { overallScore: 82 } }, reportV2: { aftercare: {}, trends: { overall: [{ label: 'Aug', value: 50 }, { label: 'Oct', value: 82 }] } } });
+  const data = lawnData({ lawnAssessment: { scores: { overallScore: 82 } }, reportV2: { aftercare: {}, trends: { mowing: [{ label: 'Aug', value: 5 }, { label: 'Oct', value: 4 }] } } });
   const facts = buildReportAskFacts({ data });
-  expect(screenAskAnswer('Your current overall score is 50 out of 100.', { question: 'q', data, facts })).toBe('unstated_number');
-  expect(screenAskAnswer('Your overall score went from 50 out of 100 to 82 out of 100.', { question: 'q', data, facts })).toBeNull();
+  expect(screenAskAnswer('Your current mowing height is 5 inches.', { question: 'q', data, facts })).toBe('unstated_number');
+  expect(screenAskAnswer('The mowing height went from 5 inches to 4 inches.', { question: 'q', data, facts })).toBeNull();
 });
 
 describe('answer screen, Codex round 64', () => {
@@ -2362,7 +2287,7 @@ test('an ideal value grounds only an ideal claim (pre-push audit)', () => {
 });
 
 describe('answer screen, Codex round 65', () => {
-  const lawn = lawnData({ reportV2: { aftercare: {}, banner: { mowHold: { line: 'Wait 3 days before mowing so the product can work.' } }, trends: { overall: [{ label: 'Jun', value: 60 }, { label: 'Aug', value: 65 }, { label: 'Oct', value: 80 }] } } });
+  const lawn = lawnData({ reportV2: { aftercare: {}, banner: { mowHold: { line: 'Wait 3 days before mowing so the product can work.' } }, trends: { mowing: [{ label: 'Jun', value: 3 }, { label: 'Aug', value: 3.5 }, { label: 'Oct', value: 4 }] } } });
   const facts = buildReportAskFacts({ data: lawn });
   const ask = (answer) => screenAskAnswer(answer, { question: 'q', data: lawn, facts });
 
@@ -2373,9 +2298,9 @@ describe('answer screen, Codex round 65', () => {
   });
 
   test('every trend reading is on the sheet as a past reading', () => {
-    expect(facts.lawn_report.trends.overall_out_of_100.readings).toEqual([{ month: 'Aug', value: 65 }]);
-    expect(ask('The middle overall reading was 65 out of 100.')).toBeNull();
-    expect(ask('Your overall score is 65 out of 100.')).toBe('unstated_number');
+    expect(facts.lawn_report.trends.mowing_height_inches.readings).toEqual([{ month: 'Aug', value: 3.5 }]);
+    expect(ask('The mowing height was 3.5 inches in the middle reading.')).toBeNull();
+    expect(ask('The mowing height is 3.5 inches.')).toBe('unstated_number');
   });
 });
 
@@ -2937,5 +2862,51 @@ describe('answer screen, Codex rounds 86 and 87', () => {
   test('the approved effect passes', () => {
     expect(ask('Alpine WSG controls ants and roaches.')).toBeNull();
     expect(ask('Alpine WSG was applied outside.')).toBeNull();
+  });
+});
+
+describe('no rating or grade of a lawn or plants, with or without a number (owner 2026-12-22)', () => {
+  const lawn = lawnData({ reportV2: null });
+  const screen = (answer, data = lawn) => screenAskAnswer(answer, { question: 'How is my lawn?', data, facts: buildReportAskFacts({ data }) });
+
+  test.each([
+    'Your lawn gets an A.', 'Your lawn earned a solid B+ this visit.', 'We would give the grass a B minus.', 'That is a passing grade.',
+    'Your lawn is a four out of five.', 'Your turf gets five stars.', 'The lawn gets top marks.', 'The lawn is rated highly.',
+    'Your lawn has a strong health score.',
+  ])('rejects: %s', (answer) => {
+    expect(screen(answer)).not.toBeNull();
+  });
+
+  test('a plant name with "star" in it is not a rating', () => {
+    const data = { ...lawn, serviceLine: 'tree_shrub', reportV2: { techParagraph: 'We inspected the star jasmine by the driveway.' } };
+    expect(screen('We inspected the star jasmine by the driveway.', data)).toBeNull();
+    expect(screen('The star jasmine gets five stars.', data)).not.toBeNull();
+  });
+
+  test('a count of plants is not a rating', () => {
+    const data = { ...lawn, serviceLine: 'tree_shrub', reportV2: { techParagraph: 'We inspected 4 out of 5 plants by the driveway.' } };
+    expect(screen('We inspected 4 out of 5 plants by the driveway.', data)).toBeNull();
+    expect(screen('Your shrubs are four out of five overall.', data)).not.toBeNull();
+  });
+
+  test('a negated health line on the report does not ground the opposite claim', () => {
+    const withSummary = (summary) => ({ ...lawn, lawnAssessment: { ...lawn.lawnAssessment, snapshot: { summary }, customerSummary: null } });
+    expect(screen('Your lawn is healthy.', withSummary('Your lawn is not healthy.'))).toBe('health_claim');
+    expect(screen('Your lawn is healthy.', withSummary("Your lawn isn't very healthy."))).toBe('health_claim');
+    for (const summary of ['Your lawn is healthy.', 'Your lawn is healthy and no pests were found.', 'No pests were found and your lawn is healthy.']) {
+      expect(screen('Your lawn is healthy.', withSummary(summary))).toBeNull();
+    }
+  });
+
+  test('tree & shrub reports too; a pest report keeps its own words', () => {
+    const answer = 'It gets an A.';
+    expect(screen(answer, { ...lawn, serviceLine: 'tree_shrub' })).toBe('states_a_rating');
+    expect(screen(answer, { ...lawn, serviceLine: 'pest' })).not.toBe('states_a_rating');
+  });
+
+  test.each([
+    'A few thin spots near the fence are the area to watch.', 'We will keep a close eye on the thin spots near the fence.',
+  ])('passes plain findings: %s', (answer) => {
+    expect(screen(answer)).toBeNull();
   });
 });

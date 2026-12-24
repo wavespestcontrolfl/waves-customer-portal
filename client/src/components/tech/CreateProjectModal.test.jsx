@@ -598,11 +598,11 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps invoice completion admin-only while allowing a technician to save the signed draft', async () => {
+  it('offers a technician Send report with no invoice, and saving the signed draft for later', async () => {
     await saveIntoSignStep({ allowInvoiceCompletion: false });
     fireEvent.click(screen.getByText('mock-sign-saved'));
-    await screen.findByText('Signed — saved for office review and invoice delivery.');
-    expect(screen.queryByRole('button', { name: 'Send invoice & report' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Send report' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /invoice|finish/i })).toBeNull();
     expect(screen.getByRole('button', { name: 'Save for later' })).toBeTruthy();
   });
 
@@ -1085,6 +1085,8 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
       const input = (key) => document.getElementById(`${prefix}-${key}`);
       fireEvent.change(input('linear_feet'), { target: { value: '200' } });
       fireEvent.change(input('trench_depth_ft'), { target: { value: '1' } });
+      expect(input('gallons_applied').value).toBe('');
+      fireEvent.change(input('foundation_type'), { target: { value: 'Slab-on-grade' } });
       await waitFor(() => expect(input('gallons_applied').value).toBe('80'));
       expect(input('concentration_pct').value).toBe('0.060');
 

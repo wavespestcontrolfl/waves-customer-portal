@@ -911,7 +911,7 @@ export default function TechTreatmentZoneModal({
                 disabled={saveState === 'saving'}
                 onClick={() => setStep('trace')}
               >
-                Back to trace
+                Back
               </button>
               {/* Lawn replays too now that the outline animates (2026-07-30). */}
               <button

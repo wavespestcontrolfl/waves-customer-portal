@@ -46,7 +46,7 @@ describe('registrableSenderDomain', () => {
 
 describe('isVendorWeUse', () => {
   test.each([
-    'news@anthropic.com', 'hi@mail.anthropic.com', 'a@email.claude.com', 'noreply@tm.openai.com', 'x@grow.siteone.com',
+    'news@anthropic.com', 'hi@mail.anthropic.com', 'a@email.claude.com', 'noreply@tm.openai.com', 'x@grow.siteone.com', 'deals@mail.turfsigns.com',
   ])('fixed-list vendor %s is a vendor with no query', async (from) => {
     expect(await isVendorWeUse({ id: 1, from_address: from })).toBe(true);
     expect(db).not.toHaveBeenCalled();
@@ -54,7 +54,7 @@ describe('isVendorWeUse', () => {
 
   test('look-alikes of the fixed list are not vendors', async () => {
     mockTables();
-    for (const from of ['x@anthropic.com.evil.example', 'x@notopenai.com', 'x@siteone.co']) {
+    for (const from of ['x@anthropic.com.evil.example', 'x@notopenai.com', 'x@siteone.co', 'x@bestturfsigns.com']) {
       expect(await isVendorWeUse({ id: 1, from_address: from })).toBe(false);
     }
   });

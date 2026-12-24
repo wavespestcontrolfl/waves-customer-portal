@@ -31,7 +31,7 @@ describe("the tree & shrub mix sheet", () => {
     expect(screen.queryByRole("heading")).toBeNull();
   });
 
-  it("orders scoops of what is due and keeps the full cards one tap away", () => {
+  it("orders scoops of what is due, in place of the full cards", () => {
     show({});
     const put = within(section("Put down"));
     expect(put.getByText("4 scoops")).toBeInTheDocument();
@@ -40,8 +40,6 @@ describe("the tree & shrub mix sheet", () => {
     expect(put.getByText("2 medium").nextSibling).toHaveTextContent("1 scoop each");
     expect(put.queryByText("LESCO 13-0-13")).toBeNull();
     expect(screen.queryByText("Full cards")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Limits, labels/ }));
-    expect(screen.getByText("Full cards")).toBeInTheDocument();
   });
 
   it("reads pounds, not a pile of scoops, for a big bed", () => {

@@ -42,11 +42,13 @@ function channelStates() {
     },
     linkedin: {
       enabled: SOCIAL_FLAGS.linkedinEnabled,
-      credentials_present: !!process.env.LINKEDIN_ACCESS_TOKEN,
+      // LinkedIn signs in through its stored OAuth connection, not a setting: see token health
+      credentials_present: null,
     },
     twitter: {
       enabled: SOCIAL_FLAGS.twitterEnabled,
-      credentials_present: !!(process.env.TWITTER_API_KEY && process.env.TWITTER_ACCESS_TOKEN),
+      // The old X write keys are retired and removed; nothing here can tell whether X is connected
+      credentials_present: null,
     },
     gbp: {
       enabled: SOCIAL_FLAGS.gbpEnabled,

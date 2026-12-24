@@ -73,8 +73,8 @@ export default function LawnTroubleAnchorStrip({ anchor }) {
                 {formatTroubleSpotLabel(spot)}
               </Button>
             ))}
-            <Button type="button" size="sm" variant={anchor.activeId === null ? 'primary' : 'secondary'} onClick={() => anchor.setActiveId(null)}>
-              New spot
+            <Button aria-label="New spot" type="button" size="sm" variant={anchor.activeId === null ? 'primary' : 'secondary'} onClick={() => anchor.setActiveId(null)}>
+              New
             </Button>
           </div>
         </>

@@ -5,7 +5,7 @@
 // sent to the FULL completion endpoint, and the done view.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -62,11 +62,11 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    expect(await screen.findByRole('button', { name: /Taurus SC — 1.6 fl oz/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
     // A liquid's bare "oz" is a fluid ounce, and a dose under 1 fl oz reads in
-    // measuring spoons (0.25 fl oz = 1½ tsp) — never in mL.
-    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 2.5 fl oz/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — 1½ tsp/ })).toBeTruthy();
+    // measuring spoons (0.125 fl oz = ¾ tsp) — never in mL.
+    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 1.25 fl oz/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — ¾ tsp/ })).toBeTruthy();
   });
 
   test('tapping a prefilled tile strikes it through (off) instead of removing it; tapping again restores it', async () => {
@@ -90,7 +90,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
-    const submit = screen.getByRole('button', { name: 'Complete re-service' });
+    const submit = screen.getByRole('button', { name: 'Send and finish' });
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('Select at least one pest.')).toBeTruthy();
 
@@ -120,7 +120,7 @@ describe('FastCompleteSheet', () => {
     await screen.findByRole('button', { name: /Taurus SC/ });
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Pests targeted' }).closest('section')).getByRole('button', { name: 'Other' }));
     expect(screen.getByText('Name the other pest.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Which pest?'), { target: { value: 'Palmetto bugs' } });
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -130,7 +130,7 @@ describe('FastCompleteSheet', () => {
     expect(screen.queryByText('Enter the linear feet you sprayed.')).toBeNull();
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '140' } });
     fireEvent.click(screen.getByRole('button', { name: 'Heavy' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     await waitFor(() => {
       expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true);
@@ -139,9 +139,9 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 140, areaUnit: 'linear_ft', applicationArea: 'Outside' });
     // At perimeter spray the shared resolver gives the house mix's own rate
-    // for Taurus (1.6 oz, the mix's total) — what the full form seeds. The amount keeps the fl oz the tile
+    // for Taurus (0.292 oz, the mix's total) — what the full form seeds. The amount keeps the fl oz the tile
     // showed: a liquid is never recorded in a bare oz.
-    expect(taurus).toMatchObject({ rate: 1.6, rateUnit: 'oz', amountUnit: 'fl_oz' });
+    expect(taurus).toMatchObject({ rate: 0.292, rateUnit: 'oz', amountUnit: 'fl_oz' });
     expect(taurus.targets).toEqual(['Ants', 'Palmetto bugs']);
     expect(body.products.map((p) => p.productId).sort()).toEqual(['surfactant', 'talstar', 'taurus']);
   }, 15000);
@@ -155,7 +155,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByRole('button', { name: 'Next stop' })).toBeTruthy();
     expect(screen.getAllByText(advisory)).toHaveLength(1);
   }, 15000);
@@ -170,7 +170,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     await waitFor(() => {
       expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true);
@@ -198,7 +198,7 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     // The unit follows the method, as the full form's resolver seeds it: at
     // spot treatment Taurus's per-basis label (fl oz/gal) records fl oz.
-    expect(taurus).toMatchObject({ totalAmount: 1.6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
+    expect(taurus).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // The rate is resolved at the method actually sent, in the label's own
     // unit; the house Taurus row is the house mix's concentration (1.6 fl oz
     // in 4 gal = 0.4 fl oz/gal), not the label band's low end.
@@ -211,20 +211,15 @@ describe('FastCompleteSheet', () => {
     // Where rides each product row for the application record.
     expect(taurus.applicationArea).toBe('Inside');
     const surfactant = body.products.find((p) => p.productId === 'surfactant');
-    expect(surfactant.totalAmount).toBe(0.25);
+    expect(surfactant.totalAmount).toBe(0.125);
 
     // Done view.
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
-    // The done card names the visit (the header also shows its live address).
-    expect(screen.getByText('123 Main St · 2:00 PM')).toBeTruthy();
-    // The saved sheet can simply be dismissed, not only moved on from, and
-    // dismissing it refreshes the schedule the same way Next stop does.
-    expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    // The header names the visit, so no card repeats its address and time.
+    expect(screen.queryByText('123 Main St · 2:00 PM')).toBeNull();
+    // Nothing left to do: it goes on by itself, once.
     expect(onCompleted).toHaveBeenCalledTimes(1);
-    onCompleted.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
-    expect(onCompleted).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();
   });
 
   function failFirstComplete(request, status) {
@@ -252,11 +247,11 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Completion failed.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(completeBodies(request)).toHaveLength(2));
     const [first, second] = completeBodies(request);
     expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
@@ -272,7 +267,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText(/couldn't confirm it saved/)).toBeTruthy();
 
     // Edits and switching forms are locked until the attempt resolves.
@@ -305,7 +300,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -329,7 +324,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     expect(await screen.findByText(/This visit was already saved/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
@@ -355,7 +350,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText(/already saved. The office will finish anything still pending/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
@@ -376,7 +371,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Refused words: "safe".')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Send as is' })).toBeNull();
   });
@@ -399,11 +394,11 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     expect(await screen.findByText(/Close and reopen it from the schedule to see where it stands/)).toBeTruthy();
     expect(screen.queryByText('Re-service complete')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete re-service' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -425,10 +420,10 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     expect(await screen.findByText('This visit is scheduled for a future date.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete re-service' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
@@ -441,7 +436,7 @@ describe('FastCompleteSheet', () => {
     expect(screen.queryByText('Activity seen')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => {
       expect(off.calls.some((c) => c.path.endsWith('/complete'))).toBe(true);
     });
@@ -463,10 +458,10 @@ describe('FastCompleteSheet', () => {
     await screen.findByRole('button', { name: /Taurus SC/ });
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
-    // The house default is the mix's 1.6 oz in the tank, not Taurus's 0.2-0.8
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    // The house default is the mix's 0.292 oz in the tank, not Taurus's 0.2-0.8
     // fl oz per gallon label, so there is no label maximum to be over.
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('1.6');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.292');
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 
@@ -475,7 +470,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     // Spot treatment resolves Taurus's label band 0.2-0.8 fl oz/gal; the house
     // row opens at the house mix's 0.4 fl oz/gal.
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
@@ -507,7 +502,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={{ ...SERVICE, routedCustomerId: 'cust-other' }} request={request} onClose={onClose} />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     // Reopening must route from the live schedule, not the same stale row.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledWith({ refresh: true });
@@ -522,7 +517,7 @@ describe('FastCompleteSheet', () => {
     />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('a visit moved to another unit at the same street is not completed here', async () => {
@@ -535,7 +530,7 @@ describe('FastCompleteSheet', () => {
     />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     // The header names the live unit, so the tech sees where the visit went.
     expect(screen.getByText('100 Bay Dr Apt 5, Bradenton')).toBeTruthy();
   });
@@ -549,7 +544,7 @@ describe('FastCompleteSheet', () => {
     />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('a row with no property is stale once the live visit has one', async () => {
@@ -573,7 +568,7 @@ describe('FastCompleteSheet', () => {
       onClose={() => {}}
     />);
 
-    expect(await screen.findByRole('button', { name: 'Complete re-service' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send and finish' })).toBeTruthy();
     expect(screen.queryByText(/changed since your schedule loaded/)).toBeNull();
   });
 
@@ -586,7 +581,7 @@ describe('FastCompleteSheet', () => {
       onClose={() => {}}
     />);
 
-    expect(await screen.findByRole('button', { name: 'Complete re-service' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send and finish' })).toBeTruthy();
     expect(screen.queryByText(/changed since your schedule loaded/)).toBeNull();
   });
 
@@ -600,7 +595,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     return JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
   };
@@ -621,28 +616,12 @@ describe('FastCompleteSheet', () => {
     expect(body.products.find((p) => p.productId === 'taurus').applicationMethod).toBe('spot_treatment');
   });
 
-  test('recap gate on: shows the exact text the server sent after Complete', async () => {
-    const sent = 'Your re-service at 123 Main St is done. We treated inside for ants. Keep kids and pets off treated areas until dry. Details: https://example.test/r/abc';
-    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, body: sent, reason: null } } });
+  test('recap gate on: a text that went out needs no line on the done view (owner 2026-12-23)', async () => {
+    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, body: 'Your re-service is done.', reason: null } } });
     await completeRe({ ...SERVICE, recapEnabled: true }, request);
-
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
-    expect(screen.getByText('Text sent to the customer:')).toBeTruthy();
-    expect(screen.getByTestId('fast-complete-text-body').textContent).toBe(sent);
+    expect(screen.queryByTestId('fast-complete-text-result')).toBeNull();
   });
-
-  test('recap gate on: the recorded channel decides the wording (app vs text)', async () => {
-    const body = 'Your re-service is done. Details: x.test/r/1';
-    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, channel: 'push', body, reason: null } } });
-    await completeRe({ ...SERVICE, recapEnabled: true }, request);
-    expect(await screen.findByText("Sent to the customer's app:")).toBeTruthy();
-    expect(screen.queryByText('Text sent to the customer:')).toBeNull();
-    expect(screen.getByTestId('fast-complete-text-body').textContent).toBe(body);
-    cleanup();
-    const sms = makeRequest({ completeResponse: { success: true, customerText: { sent: true, channel: 'sms', body, reason: null } } });
-    await completeRe({ ...SERVICE, recapEnabled: true }, sms);
-    expect(await screen.findByText('Text sent to the customer:')).toBeTruthy();
-  }, 20000);
 
   test('recap gate on: says why no text went (no phone, opted out, gate off)', async () => {
     for (const reason of ['no phone number on file', "the customer can't be texted (opted out or blocked)", 'the customer text is turned off for this visit']) {
@@ -691,7 +670,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={{ ...SERVICE, routedCustomerId: 'cust-1' }} request={request} onClose={() => {}} />);
 
     expect(await screen.findByText('This visit needs the full form.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('the header shows the live visit\'s customer and address once loaded', async () => {
@@ -722,7 +701,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   });
@@ -744,7 +723,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     expect(await screen.findByText('This visit is no longer a pest re-service. Use the full form.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Full form' }).disabled).toBe(false);
   });
 
@@ -763,7 +742,7 @@ describe('the re-service form and the swept eaves and webs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
     expect(body.protocolActionsCompleted).toEqual(['Swept eaves, window frames, door frames, and lanai']);
@@ -779,7 +758,7 @@ describe('the re-service form and the swept eaves and webs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
     expect(body).not.toHaveProperty('protocolActionsCompleted');

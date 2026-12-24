@@ -1,0 +1,26 @@
+[
+  {
+    "id": "592441f89d461eae668cdd97",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/native/wavesAdminPush.js",
+      "line": 113,
+      "handler": "clearHandledInAppAlerts"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/push/handled-alerts",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "fDU9sqop8nNdnoENPgVTMctronag5Ua6T_EqWeZz3AM",
+    "evidence": [
+      "client/src/native/wavesAdminPush.test.js",
+      "server/tests/shown-alerts-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Handled alerts leave the iPhone screen: source review plus wavesAdminPush.test.js (asks the app what it shows, clears only the keys the server calls handled) and shown-alerts-postgres.test.js (another person's keys and unknown keys are left out).",
+      "reason": "App-internal read: the Waves Admin iOS app lists the alerts still on this iPhone and the server answers which of the signed-in person's own are handled. It changes no record and sends nothing to a customer. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  }
+]

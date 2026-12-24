@@ -15,9 +15,9 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { captureDialogSession, showAdminDialog } from "../showAdminDialog";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { X } from "lucide-react";
-import { Button, Textarea } from "../../ui";
+import { Button } from "../../ui";
 import { cn } from "../../ui/cn";
 import useModalFocus from "../../../hooks/useModalFocus";
 import useIsMobile from "../../../hooks/useIsMobile";
@@ -28,7 +28,12 @@ import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
 import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
+import { refreshLateDraft } from "../../../lib/lateText";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
+import TextBox, { useTextBox } from "../TextBox";
+import { EXPIRED_PHOTO_TEXT, hasExpiredPhoto, photosToSend } from "../TextPhotos";
+import { linkSendFields } from "../TextBoxTools";
+import { MessageMediaV2 } from "../MessageMediaV2";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
 import { etDateString, formatETDate, formatETTime } from "../../../lib/timezone";
@@ -42,14 +47,15 @@ function normalizeThreadRows(data, onSiteVisitId) {
     .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 }
 
-function resolveSmsIdentity(customer, useAdminComms, onSiteVisitId) {
+// A number with no customer opens for an admin, and for a technician who may use office messages.
+function resolveSmsIdentity(customer, useAdminComms, onSiteVisitId, textsUnknownNumbers) {
   const customerId = !onSiteVisitId && customer?.id ? String(customer.id).trim() : "";
   const phone = customer?.phone || "";
   const phoneDigits = phone.replace(/\D/g, "");
   const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
   const identity = onSiteVisitId
     ? (useAdminComms && phone ? `onsite:${onSiteVisitId}:${phoneIdentity}` : null)
-    : (customerId || (useAdminComms && phone ? `phone:${phoneIdentity}` : null));
+    : (customerId || ((useAdminComms || textsUnknownNumbers) && phone ? `phone:${phoneIdentity}` : null));
   return { customerId, phone, identity };
 }
 
@@ -92,6 +98,8 @@ function readDraft(customerId) {
     return "";
   }
 }
+// What the box opens with: this person's unsent draft, else the caller's text.
+const seedDraft = (identity, initialDraft) => refreshLateDraft(readDraft(identity), initialDraft) || initialDraft;
 function writeDraft(customerId, value) {
   try {
     const key = draftKey(customerId);
@@ -162,6 +170,45 @@ function reviewSendFields(entry, body) {
   return live ? { reviewRequestId: live.requestId } : {};
 }
 
+// The photos and the made customer links of a draft, kept beside it so closing and reopening the panel loses neither:
+// a link goes out with the id the server settles it by.
+const NO_PARTS = { photos: [], links: {} };
+const draftPartsKey = (identity) => {
+  const staffId = getAdminUser()?.id;
+  return staffId ? `c360:sms-draft-parts:${staffId}:${identity}` : null;
+};
+function readDraftParts(identity) {
+  try {
+    return { ...NO_PARTS, ...JSON.parse(sessionStorage.getItem(draftPartsKey(identity) || "") || "{}") };
+  } catch {
+    return NO_PARTS;
+  }
+}
+function writeDraftParts(identity, { photos, links }) {
+  try {
+    const key = draftPartsKey(identity);
+    if (!key) return;
+    if (photos.length || Object.keys(links).length) sessionStorage.setItem(key, JSON.stringify({ photos: photosToSend(photos) || [], links }));
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* storage unavailable — they live in state for this mount */
+  }
+}
+function useDraftParts(identity) {
+  const latest = useRef({ identity, parts: null });
+  if (!latest.current.parts || latest.current.identity !== identity) latest.current = { identity, parts: readDraftParts(identity) };
+  const [, redraw] = useState(0);
+  // An upload can finish after the panel moved to someone else: it joins the draft it was picked for.
+  const change = (name, update) => {
+    const here = latest.current.identity === identity;
+    const base = here ? latest.current.parts : readDraftParts(identity);
+    const next = { ...base, [name]: typeof update === "function" ? update(base[name]) : update };
+    writeDraftParts(identity, next);
+    if (here) { latest.current.parts = next; redraw((n) => n + 1); }
+  };
+  return { ...latest.current.parts, setPhotos: (update) => change("photos", update), setLinks: (update) => change("links", update) };
+}
+
 function stampLabel(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -171,6 +218,14 @@ function stampLabel(iso) {
   const time = formatETTime(d);
   if (day === today) return time;
   return `${formatETDate(d, { month: "short", day: "numeric" })}, ${time}`;
+}
+
+// A photo with no words says so when its picture has no link to show.
+function bubbleWords(m) {
+  const words = typeof m.body === "string" ? m.body.trim() : "";
+  const media = Array.isArray(m.media) ? m.media : [];
+  if (words || !media.length || media.some((item) => item?.url)) return words;
+  return `${media.length} photo${media.length === 1 ? "" : "s"}`;
 }
 
 function MessageBubble({ m }) {
@@ -185,9 +240,8 @@ function MessageBubble({ m }) {
             inbound ? "bg-surface-sunken text-ink-primary border-zinc-200 rounded-bl-xs" : "bg-[color:var(--waves-ice)] text-ink-primary border-[color:var(--waves-ice-border)] rounded-br-xs",
           )}
         >
-          <div className="whitespace-pre-wrap break-words">
-            {(typeof m.body === "string" && m.body.trim() ? m.body : "") || (Array.isArray(m.media) && m.media.length ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}` : "")}
-          </div>
+          <div className="whitespace-pre-wrap break-words">{bubbleWords(m)}</div>
+          <MessageMediaV2 media={m.media} />
           <div className="flex items-center gap-2 mt-1 text-14 text-ink-secondary">
             <span className="u-nums">{stampLabel(m.createdAt)}</span>
             {receipt ? <span className={cn(receipt.tone === "alert" && "text-alert-fg")}>{receipt.label}</span> : null}
@@ -270,26 +324,35 @@ function buildHeaderSubtitle(subtitle, fromNumber) {
   return `Sending from ${NUMBER_LABEL_MAP[fromNumber] || fromNumber}`;
 }
 
-function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk, onSiteVisitId }) {
-  if (leadId) return { message: body, to };
+function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk, onSiteVisitId, photos, links }) {
+  const mediaAttachments = photosToSend(photos);
+  if (leadId) return { message: body, to, mediaAttachments };
   if (onSiteVisitId) {
     return {
       to,
       body,
       onSiteVisitId,
+      mediaAttachments,
       ...(fromNumber ? { fromNumber } : {}),
       messageType: "manual",
     };
   }
+  const made = linkSendFields(links, body);
   return {
     to,
     body,
+    mediaAttachments,
+    ...made,
     ...(customerId ? { customerId } : {}),
     ...(fromNumber ? { fromNumber } : {}),
     messageType: "manual",
     ...reviewSendFields(reviewAsk, body),
   };
 }
+
+const textAudience = (onSiteVisitId, leadId) => (onSiteVisitId ? "onsite" : leadId ? "lead" : "customer");
+// Quick Links opens over this panel (z-[1050]).
+const SHEET_LAYER = 1060;
 
 const COMPOSER_BLUR_DELAY_MS = 150;
 const VIEWPORT_RESYNC_DELAY_MS = 120;
@@ -439,59 +502,103 @@ function useKeepListAtBottom(open, identity) {
   return { listRef, isNearBottom, scrollToBottom, onListScroll };
 }
 
-function CustomerSmsComposer({
-  customerId,
-  name,
-  phone,
-  draft,
-  sending,
-  sendError,
-  sentNote,
-  nameCheck,
-  onDraftChange,
-  onComposerFocus,
-  onComposerBlur,
-  onSend,
-  sendOnEnter,
-}) {
+// The message box's own parts: photos, made links, Rewrite, Quick Links and the mic.
+function useSmsTextBox({ identity, onClose, leadId, onSiteVisitId, reviewAsk, draftRef, onDraftChange, setSendError, setSentNote, ...rest }) {
+  const { photos, links, setPhotos, setLinks } = useDraftParts(identity);
+  const navigate = useNavigate();
+  const box = useTextBox({
+    onAnalyzed: (type, id) => { onClose?.(); navigate(`/admin/lawn-assessments?open=${type}:${id}`); },
+    ...rest, photos, setPhotos, setLinks, leadId, onSiteVisitId, layer: SHEET_LAYER,
+    audience: textAudience(onSiteVisitId, leadId),
+    getBody: () => draftRef.current, setBody: onDraftChange,
+    // The stop menu's review request counts as this draft's, so a new one takes its place.
+    links: reviewAsk ? { review_request: reviewAsk, ...links } : links,
+    report: (result) => {
+      setSendError(result && !result.ok ? result.text : "");
+      setSentNote(result?.ok ? result.text : "");
+    },
+  });
+  return { ...box, links };
+}
+
+// Returns what joins a consultation invite onto the draft.
+function useAppendedDraft({ identity, appendDraft, draftRef, setDraft }) {
+  // No setState updater here (Codex #4709 P1): the next draft is
+  // computed once from draftRef, then set and persisted synchronously,
+  // so StrictMode's double-invoked updaters and re-run mount effects
+  // can neither strip the wrong line nor lose an unpersisted append.
+  const joinConsultation = useCallback((addition) => {
+    const remembered = identity ? readConsultationLine(identity) : "";
+    const next = combineAppendedDraft(draftRef.current, addition, remembered);
+    draftRef.current = next;
+    setDraft(next);
+    if (identity) {
+      writeDraft(identity, next);
+      writeConsultationLine(identity, consultationLineOf(addition));
+    }
+  }, [identity, draftRef, setDraft]);
+
+  // appendDraft joins onto the draft the panel already holds — including
+  // whatever the operator may have typed already, or an appendDraft-aware
+  // mount the reset effect above (which does not know about appendDraft)
+  // would otherwise clobber back to the plain seeded value in the SAME
+  // post-mount effect flush. Started at a sentinel that never equals a
+  // real appendDraft value, so this DOES fire on mount too — after the
+  // reset effect's setDraft — and is guarded only against re-applying the
+  // SAME value again on a later re-render that does not change it.
+  const appliedAppendDraftRef = useRef(undefined);
+  useEffect(() => {
+    if (appendDraft && appendDraft !== appliedAppendDraftRef.current) {
+      joinConsultation(appendDraft);
+    }
+    appliedAppendDraftRef.current = appendDraft;
+  }, [appendDraft, joinConsultation]);
+  return joinConsultation;
+}
+
+function SendRow({ box, sendError, sentNote, onSend }) {
+  const label = box.photoTools.uploading ? "Adding photos…" : "Send";
+  return (
+    <div className="flex flex-col gap-2 mt-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0 text-14" aria-live="polite">
+        {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
+        {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
+      </div>
+      <Button onMouseDown={(e) => e.preventDefault()} onClick={onSend} disabled={box.working || box.empty} className="w-full shrink-0 sm:w-auto">
+        {box.sending ? "Sending…" : label}
+      </Button>
+    </div>
+  );
+}
+
+function MessageBox({ name, sendError, sentNote, nameCheck, draftNote, box, onComposerFocus, onComposerBlur, onSend, sendOnEnter }) {
+  return (
+    <TextBox
+      box={box}
+      id="c360-sms-draft"
+      label={`Message to ${name}`}
+      inputClassName="customer-sms-textarea"
+      onFocus={onComposerFocus}
+      onBlur={onComposerBlur}
+      onKeyDown={(e) => {
+        // A phone keyboard has no Shift+Enter: Return adds a line there, and only the button sends.
+        if (sendOnEnter && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          if (!box.working) onSend();
+        }
+      }}
+    >
+      {draftNote ? <div className="mt-2 text-14 font-medium text-[color:var(--waves-tint-warn-ink)]">{draftNote}</div> : null}
+      <GreetingNameNote check={nameCheck} disabled={box.sending} />
+      <SendRow box={box} sendError={sendError} sentNote={sentNote} onSend={onSend} />
+    </TextBox>
+  );
+}
+
+function CustomerSmsComposer({ phone, ...props }) {
   return (
     <div className="customer-sms-composer shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3">
-      {phone ? (
-        <>
-          <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
-          <Textarea
-            id="c360-sms-draft"
-            data-dictation-channel="sms"
-            data-dictation-customer-id={customerId || undefined}
-            data-dictation-phone={phone || undefined}
-            rows={draft.length > 70 || draft.includes("\n") ? 4 : 2}
-            value={draft}
-            onChange={(e) => onDraftChange(e.target.value)}
-            onFocus={onComposerFocus}
-            onBlur={onComposerBlur}
-            onKeyDown={(e) => {
-              // A phone keyboard has no Shift+Enter: Return adds a line there, and only the button sends.
-              if (sendOnEnter && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                onSend();
-              }
-            }}
-            placeholder={sendOnEnter ? "Type a message… (Enter to send, Shift+Enter for a new line)" : "Type a message…"}
-            className="text-16 customer-sms-textarea"
-            disabled={sending}
-          />
-          <GreetingNameNote check={nameCheck} disabled={sending} />
-          <div className="flex flex-col gap-2 mt-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0 text-14" aria-live="polite">
-              {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
-              {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
-            </div>
-            <Button onMouseDown={(e) => e.preventDefault()} onClick={onSend} disabled={sending || !draft.trim()} className="w-full shrink-0 sm:w-auto">
-              {sending ? "Sending…" : "Send text"}
-            </Button>
-          </div>
-        </>
-      ) : (
+      {phone ? <MessageBox {...props} /> : (
         <div className="text-14 text-ink-secondary">This customer has no mobile number on file, so a text cannot be sent.</div>
       )}
     </div>
@@ -509,16 +616,16 @@ export default function CustomerSmsPanel({
   appendDraft = "",
   layout = "default",
   markReadOnOpen = true,
-  isAdmin = true,
+  isAdmin = true, textsUnknownNumbers,
   subtitle = "",
   fromNumber,
-  onSiteVisitId, link,
+  onSiteVisitId, link, draftNote,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
   const notifySending = onSendingChange || NOOP;
   const layoutConfig = panelLayoutConfig(isMobile, layout);
-  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms, onSiteVisitId);
+  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms, onSiteVisitId, textsUnknownNumbers);
   useLockBodyScroll(open && Boolean(identity) && layoutConfig.isMobileSheet);
   const name = `${customer?.firstName || ""} ${customer?.lastName || ""}`.trim() || "Customer";
 
@@ -526,7 +633,7 @@ export default function CustomerSmsPanel({
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [draft, setDraft] = useState(() => (identity ? combineAppendedDraft(readDraft(identity) || initialDraft, appendDraft, readConsultationLine(identity)) : ""));
+  const [draft, setDraft] = useState(() => (identity ? combineAppendedDraft(seedDraft(identity, initialDraft), appendDraft, readConsultationLine(identity)) : ""));
   // The latest draft, for the appendDraft effect to build on without a
   // setState updater (see that effect).
   const draftRef = useRef(draft);
@@ -568,37 +675,12 @@ export default function CustomerSmsPanel({
     setLiveNote("");
     setReviewAsk(identity ? readReviewAsk(identity) : null);
     knownIdsRef.current = new Set();
-    const base = identity ? readDraft(identity) || initialDraft : "";
+    const base = identity ? seedDraft(identity, initialDraft) : "";
     draftRef.current = base;
     setDraft(base);
   }, [identity, initialDraft]);
 
-  // appendDraft joins onto the draft the panel already holds — including
-  // whatever the operator may have typed already, or an appendDraft-aware
-  // mount the reset effect above (which does not know about appendDraft)
-  // would otherwise clobber back to the plain seeded value in the SAME
-  // post-mount effect flush. Started at a sentinel that never equals a
-  // real appendDraft value, so this DOES fire on mount too — after the
-  // reset effect's setDraft — and is guarded only against re-applying the
-  // SAME value again on a later re-render that does not change it.
-  const appliedAppendDraftRef = useRef(undefined);
-  useEffect(() => {
-    if (appendDraft && appendDraft !== appliedAppendDraftRef.current) {
-      // No setState updater here (Codex #4709 P1): the next draft is
-      // computed once from draftRef, then set and persisted synchronously,
-      // so StrictMode's double-invoked updaters and re-run mount effects
-      // can neither strip the wrong line nor lose an unpersisted append.
-      const remembered = identity ? readConsultationLine(identity) : "";
-      const next = combineAppendedDraft(draftRef.current, appendDraft, remembered);
-      draftRef.current = next;
-      setDraft(next);
-      if (identity) {
-        writeDraft(identity, next);
-        writeConsultationLine(identity, consultationLineOf(appendDraft));
-      }
-    }
-    appliedAppendDraftRef.current = appendDraft;
-  }, [appendDraft, identity]);
+  const joinConsultation = useAppendedDraft({ identity, appendDraft, draftRef, setDraft });
 
   // A schedule stop-menu Quick link joins the draft once (same no-updater pattern as appendDraft). A newer link of a
   // kind the menu put in earlier takes the old one's place and keeps words the person added: the whole line while it
@@ -712,9 +794,18 @@ export default function CustomerSmsPanel({
     if (sentNote) setSentNote("");
   };
 
+  const box = useSmsTextBox({
+    identity, customerName: name, onClose, open, phone, customerId, leadId, onSiteVisitId, messages, reviewAsk, sending, joinConsultation, onDraftChange,
+    isAdmin: useAdminComms, draft, draftRef, setSendError, setSentNote,
+  });
+
   const send = async () => {
     const body = draft.trim();
-    if (sendingRef.current || !body || !phone || !identity) return;
+    if (sendingRef.current || (!body && !box.photos.length)) return;
+    if (hasExpiredPhoto(box.photos)) {
+      setSendError(EXPIRED_PHOTO_TEXT);
+      return;
+    }
     const forCustomerId = identity;
     const to = phone;
     let sent = false;
@@ -726,7 +817,7 @@ export default function CustomerSmsPanel({
     try {
       const result = await adminFetch(leadId ? `/admin/leads/${leadId}/send-sms` : "/admin/communications/sms", {
         method: "POST",
-        body: JSON.stringify(buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk, onSiteVisitId })),
+        body: JSON.stringify(buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk, onSiteVisitId, photos: box.photos, links: box.links })),
       });
       if (!isAcceptedSms(result)) {
         throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");
@@ -739,6 +830,7 @@ export default function CustomerSmsPanel({
       }
       writeDraft(forCustomerId, "");
       writeReviewAsk(forCustomerId, null);
+      box.markSent(body, result);
       notifyUnreadChanged();
       onSent?.();
       if (customerRef.current === forCustomerId) await load({ silent: true });
@@ -815,14 +907,12 @@ export default function CustomerSmsPanel({
       <div role="status" aria-live="polite" className="sr-only">{liveNote}</div>
 
       <CustomerSmsComposer
-        customerId={customerId} name={name}
+        name={name}
         phone={phone}
-        draft={draft}
-        sending={sending}
         sendError={sendError}
         sentNote={sentNote}
-        nameCheck={nameCheck}
-        onDraftChange={onDraftChange}
+        nameCheck={nameCheck} draftNote={draftNote}
+        box={box}
         onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
         onSend={send} sendOnEnter={!isMobile}
       />
@@ -847,7 +937,7 @@ export function useCustomerSms() { return useContext(ConversationContext); }
 // transitions (deferring while a send is in flight so a text cannot double-send).
 export function CustomerSmsProvider({
   children,
-  isAdmin = false,
+  isAdmin = false, textsUnknownNumbers = false,
   markReadOnOpen,
   userId = null,
   routePathname = null,
@@ -863,7 +953,7 @@ export function CustomerSmsProvider({
   const prevRouteRef = useRef({ pathname: routePathname, key: routeKey });
 
   const open = useCallback((customer, options = {}) => {
-    if (!canMessageCustomer(customer, effectiveIsAdmin)) return;
+    if (!canMessageCustomer(customer, effectiveIsAdmin || textsUnknownNumbers)) return;
     const phone = String(customer.phone).trim();
     const id = customer.id ? String(customer.id).trim() : null;
     pendingRouteCloseRef.current = false;
@@ -872,7 +962,7 @@ export function CustomerSmsProvider({
       customer: { ...customer, id, phone },
       openedByUserId: currentUserId,
     });
-  }, [effectiveIsAdmin, currentUserId]);
+  }, [effectiveIsAdmin, textsUnknownNumbers, currentUserId]);
 
   useEffect(() => {
     if (!conversation) return;
@@ -923,7 +1013,7 @@ export function CustomerSmsProvider({
       <CustomerSmsPanel
         key={active.customer.id || active.customer.phone}
         {...panelProps}
-        isAdmin={effectiveIsAdmin}
+        isAdmin={effectiveIsAdmin} textsUnknownNumbers={textsUnknownNumbers}
         markReadOnOpen={effectiveMarkRead}
         open
         onSendingChange={handleSendingChange}

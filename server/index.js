@@ -1154,6 +1154,7 @@ app.use('/api/admin/schedule/new-caller', require('./routes/admin-schedule-new-c
 app.use('/api/admin/schedule/reminders', require('./routes/admin-calendar-reminders'));
 app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'));
 app.use('/api/admin/schedule/:visitId/visit-notes', require('./routes/admin-visit-notes'));
+app.use('/api/admin/schedule/:visitId/prepaid-year', require('./routes/admin-prepaid-year'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
@@ -1240,7 +1241,6 @@ app.use('/api/integrations/vendor-price-worker', require('./routes/integrations-
 app.use('/api/admin/kb', require('./routes/admin-kb'));
 app.use('/api/admin/company-facts', require('./routes/admin-company-facts'));
 app.use('/api/admin/notifications', require('./routes/admin-notifications'));
-app.use('/api/admin/claude-ideas', require('./routes/admin-claude-ideas'));
 app.use('/api/admin/needs-me', require('./routes/admin-needs-me'));
 app.use('/api/customer-notifications', require('./routes/customer-notifications'));
 // GATE_PORTAL_MESSAGES: the customer's Messages page (their portal thread with the office); 404 while dark.
@@ -1311,6 +1311,7 @@ app.use('/api/tech/mix-plan', require('./routes/tech-mix-plan'));
 app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
+app.use('/api/tech/truck-day', require('./routes/tech-truck-day'));
 app.use('/api/tech/sos', require('./routes/tech-sos'));
 app.use('/api/tech/office-chat', require('./routes/tech-office-chat'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));

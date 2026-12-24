@@ -134,11 +134,11 @@ describe('EmergencyContactsView', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/office has not received this alert yet/i);
 
     refuse = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/Queued alert recorded in office bell/i)).toBeInTheDocument();
     expect(posts).toHaveLength(2);
     expect(posts[1]).toBe(posts[0]);
-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('builds a valid vCard for iPhone Contacts with public emergency numbers and optional field lead', () => {

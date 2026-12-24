@@ -133,7 +133,7 @@ describe("resets", () => {
     expect(screen.getByTestId("roof-read-save")).toBeDisabled();
     expect(screen.getByTestId("roof-read-save-first")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save draft", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save", exact: true }));
     const next = await screen.findByRole("button", { name: /Next estimate \(keep services\)/ });
     // The pre-draft read is gone, so a tech count cannot land on a row another draft can reuse.
     await waitFor(() => expect(screen.queryByTestId("roof-read-result")).toBeNull());
@@ -154,7 +154,7 @@ describe("resets", () => {
     tickExclusion();
     await lookUp();
     fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save draft", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save", exact: true }));
     await screen.findByRole("button", { name: /Next estimate \(keep services\)/ });
     fireEvent.click(await screen.findByTestId("roof-read-button"));
     await screen.findByTestId("roof-read-result");

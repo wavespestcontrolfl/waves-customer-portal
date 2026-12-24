@@ -31,20 +31,12 @@ beforeEach(() => {
 afterEach(() => { delete process.env.GATE_LAWN_TREATMENT_GUIDE; delete process.env.GATE_LAWN_SPOT_RULES; delete process.env.GATE_LAWN_V13; });
 
 describe('signalsFromAssessment: where the finding levels come from', () => {
-  test('a run-backed assessment reads the run\'s severities; weeds from the confirmed score', () => {
+  test('a run-backed assessment reads the run\'s severities, never the weed score', () => {
     const signals = signalsFromAssessment(
       { weed_suppression: 82, composite_scores: JSON.stringify({ drought_stress: 'minor' }) },
       { severities: { fungal_activity: { level: 'moderate' }, insect_damage: { level: 'minor' }, drought_stress: { level: 'severe' } }, scores_raw: { weed_coverage: 40 } },
     );
-    expect(signals).toEqual({ weedCoverage: 18, fungus: 'moderate', insect: 'minor', drought: 'minor' });
-  });
-
-  test('weed coverage falls back to the composite, then the run\'s raw score; the confirmed column wins', () => {
-    expect(signalsFromAssessment({ weed_suppression: 75 }, { scores_raw: { weed_coverage: 5 } }).weedCoverage).toBe(25);
-    expect(signalsFromAssessment({ composite_scores: { weed_suppression: 70 } }).weedCoverage).toBe(30);
-    expect(signalsFromAssessment({}, { scores_raw: JSON.stringify({ weed_coverage: 12 }) }).weedCoverage).toBe(12);
-    expect(signalsFromAssessment({ weed_suppression: 0 }).weedCoverage).toBe(100);
-    expect(signalsFromAssessment({}).weedCoverage).toBeNull();
+    expect(signals).toEqual({ fungus: 'moderate', insect: 'minor', drought: 'minor' });
   });
 
   test('a legacy assessment takes the WORST level across the per-photo reads, as the photo merge does', () => {
@@ -59,12 +51,12 @@ describe('signalsFromAssessment: where the finding levels come from', () => {
 
   test('a level the model could not determine is no signal', () => {
     const signals = signalsFromAssessment({}, { severities: { fungal_activity: { level: 'unknown' }, insect_damage: { level: 'unknown' }, drought_stress: { level: 'unknown' } } });
-    expect(signals).toEqual({ weedCoverage: null, fungus: null, insect: null, drought: null });
+    expect(signals).toEqual({ fungus: null, insect: null, drought: null });
   });
 
   test('stored JSON that does not parse reads as nothing', () => {
     expect(signalsFromAssessment({ composite_scores: '{nope', gemini_raw: '[' }, { severities: 'x', scores_raw: 'y' }))
-      .toEqual({ weedCoverage: null, fungus: null, insect: null, drought: null });
+      .toEqual({ fungus: null, insect: null, drought: null });
   });
 });
 
@@ -77,8 +69,8 @@ describe('buildCards: the rule table', () => {
     chinch: { item: item(P_ARENA, 'Arena 50 WDG'), note: null },
   };
   const WEEDS = { productIds: [P_CEL, P_CERT], names: ['Celsius WG', 'Certainty'], items: [item(P_CEL, 'Celsius WG'), item(P_CERT, 'Certainty')], note: null };
-  const run = (signals, { month = 7, offers = OFFERS, weeds = WEEDS } = {}) => buildCards({
-    signals: { weedCoverage: 0, fungus: 'none', insect: 'none', drought: 'none', ...signals }, month, offers, weeds,
+  const run = (signals, { month = 7, offers = OFFERS, weeds = WEEDS, namedWeeds = [] } = {}) => buildCards({
+    signals: { fungus: 'none', insect: 'none', drought: 'none', ...signals }, month, offers, weeds, namedWeeds,
   });
   const kinds = (cards) => cards.map((card) => card.kind);
 
@@ -86,22 +78,19 @@ describe('buildCards: the rule table', () => {
     expect(run({})).toEqual([]);
   });
 
-  test.each([
-    [9, false], [10, true], [11, true], [100, true],
-  ])('weeds: %i%% coverage shows the card: %s', (weedCoverage, shown) => {
-    const cards = run({ weedCoverage });
-    expect(kinds(cards)).toEqual(shown ? ['weeds'] : []);
-    if (shown) {
-      expect(cards[0]).toMatchObject({
-        title: 'Weed spots', finding: `Photos show weeds on about ${weedCoverage}% of the lawn.`, check: null,
-        detail: 'Celsius WG, Certainty', productIds: [P_CEL, P_CERT], items: WEEDS.items, actionLabel: 'Add weed spots', dismissLabel: null,
-      });
-    }
+  test('weeds: the card follows the weeds the note names', () => {
+    expect(run({}, { namedWeeds: [] })).toEqual([]);
+    const [card] = run({}, { namedWeeds: ['dollarweed', 'sedge'] });
+    expect(card).toMatchObject({
+      kind: 'weeds', title: 'Weed spots', finding: 'Your note names dollarweed and sedge.', check: null,
+      detail: 'Celsius WG, Certainty', productIds: [P_CEL, P_CERT], items: WEEDS.items, actionLabel: 'Add weed spots', dismissLabel: null,
+    });
+    expect(run({}, { namedWeeds: ['weeds'] })[0].finding).toBe('Your note names weeds.');
   });
 
-  test('weeds: no offerable weed mix, no card; coverage rounds to a whole percent', () => {
-    expect(run({ weedCoverage: 30 }, { weeds: null })).toEqual([]);
-    expect(run({ weedCoverage: 17.6 })[0].finding).toBe('Photos show weeds on about 18% of the lawn.');
+  test('weeds: no offerable weed mix, no card; an unknown key names nothing', () => {
+    expect(run({}, { namedWeeds: ['dollarweed'], weeds: null })).toEqual([]);
+    expect(run({}, { namedWeeds: ['<script>'] })).toEqual([]);
   });
 
   test.each([['none', false], ['minor', true], ['moderate', true], ['severe', true]])('fungus: %s shows the card: %s', (fungus, shown) => {
@@ -127,12 +116,12 @@ describe('buildCards: the rule table', () => {
       });
     });
     test('the seam: with a trouble area on file the product shows as for any fungus card', () => {
-      const [card] = buildCards({ signals: { weedCoverage: 0, fungus: 'moderate', insect: 'none', drought: 'none' }, month: 4, offers: { ...OFFERS, ...TAKE_ALL }, troubleAreas: [{ id: 'area-1' }] });
+      const [card] = buildCards({ signals: { fungus: 'moderate', insect: 'none', drought: 'none' }, month: 4, offers: { ...OFFERS, ...TAKE_ALL }, troubleAreas: [{ id: 'area-1' }] });
       expect(card).toMatchObject({ productIds: [P_ART], actionLabel: 'I checked. Add it', dismissLabel: 'Nothing found' });
     });
     test('a trouble area on file but the product at a limit: still the check only', () => {
       const offers = { ...OFFERS, fungus: { ...TAKE_ALL.fungus, blocked: true } };
-      const [card] = buildCards({ signals: { weedCoverage: 0, fungus: 'moderate', insect: 'none', drought: 'none' }, month: 4, offers, troubleAreas: [{ id: 'area-1' }] });
+      const [card] = buildCards({ signals: { fungus: 'moderate', insect: 'none', drought: 'none' }, month: 4, offers, troubleAreas: [{ id: 'area-1' }] });
       expect(card).toMatchObject({ productIds: [], actionLabel: null });
     });
     test('an offered fungus card holds nothing back', () => {
@@ -191,16 +180,16 @@ describe('buildCards: the rule table', () => {
 
   test('dry spots: no wetting agent in the month, no card (there is no overwatering card at all)', () => {
     expect(run({ drought: 'severe' }, { offers: { ...OFFERS, dry_spots: null } })).toEqual([]);
-    expect(kinds(buildCards({ signals: { weedCoverage: 0, fungus: 'none', insect: 'none', drought: 'none', overwatering: true }, month: 5, offers: OFFERS, weeds: null }))).toEqual([]);
+    expect(kinds(buildCards({ signals: { fungus: 'none', insect: 'none', drought: 'none', overwatering: true }, month: 5, offers: OFFERS, weeds: null }))).toEqual([]);
   });
 
   test('every finding at once: the cards come in screen order', () => {
-    expect(kinds(run({ weedCoverage: 40, fungus: 'severe', insect: 'severe', drought: 'severe' }, { month: 7 })))
+    expect(kinds(run({ fungus: 'severe', insect: 'severe', drought: 'severe' }, { month: 7, namedWeeds: ['clover'] })))
       .toEqual(['weeds', 'fungus', 'chinch', 'caterpillars', 'dry_spots']);
   });
 
   test('unknown signals show nothing', () => {
-    expect(buildCards({ signals: { weedCoverage: null, fungus: null, insect: null, drought: null }, month: 7, offers: OFFERS, weeds: WEEDS })).toEqual([]);
+    expect(buildCards({ signals: { fungus: null, insect: null, drought: null }, month: 7, offers: OFFERS, weeds: WEEDS })).toEqual([]);
     expect(buildCards({ signals: null, month: 7, offers: OFFERS, weeds: WEEDS })).toEqual([]);
   });
 });
@@ -699,13 +688,13 @@ describe('per-place offers: a product is held back only when NO place permits it
     const chinchItem = { productId: P_ARENA, name: 'Arena' };
     const talak = { productId: P_TALAK, name: 'Talak' };
     const offers = { chinch: { item: talak, note: 'n', byPlace: { front: { item: talak, note: 'n' }, back: { item: chinchItem, note: null }, left_side: { item: null, note: 'none' } } } };
-    const cards = buildCards({ signals: { weedCoverage: 40, insect: 'severe' }, month: 7, offers, weeds });
+    const cards = buildCards({ signals: { insect: 'severe' }, month: 7, offers, weeds, namedWeeds: ['clover'] });
     expect(cards.find((c) => c.kind === 'weeds').byPlace).toEqual(weeds.byPlace);
     expect(cards.find((c) => c.kind === 'chinch').byPlace).toEqual({
       front: { productIds: [P_TALAK], names: ['Talak'], items: [talak], note: 'n' },
       back: { productIds: [P_ARENA], names: ['Arena'], items: [chinchItem], note: null },
     });
-    const plain = buildCards({ signals: { weedCoverage: 40, insect: 'severe' }, month: 7, offers: { chinch: { item: talak, note: null } }, weeds: { ...weeds, byPlace: undefined } });
+    const plain = buildCards({ signals: { insect: 'severe' }, month: 7, namedWeeds: ['clover'], offers: { chinch: { item: talak, note: null } }, weeds: { ...weeds, byPlace: undefined } });
     for (const card of plain) expect(card).not.toHaveProperty('byPlace');
   });
 });

@@ -41,7 +41,7 @@ const mount = async (data) => {
   await screen.findByDisplayValue('Synthetic proposal');
 };
 const saveProposal = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   return puts[0].proposal;
 };

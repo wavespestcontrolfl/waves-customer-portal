@@ -4,7 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Card, SearchInput, Select, UiSurface } from "../ui";
 import { PestPhotoStrip, PestPhotoThumb } from "../tech/PestPhotos";
 
-function EntryBody({ entry }) {
+export function EntryBody({ entry }) {
   return (
     <div className="grid gap-2 px-3 pb-4 text-ui-body text-zinc-900">
       {entry.safetyLine && <div className="tf-alert px-2.5 py-2">{entry.safetyLine}</div>}

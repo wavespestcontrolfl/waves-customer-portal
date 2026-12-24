@@ -16,7 +16,6 @@ import {
   Select,
   Textarea,
   UiSurface,
-  buttonStyles,
   cn,
   useConfirmDialog,
 } from "../../components/ui";
@@ -83,14 +82,16 @@ import ChemicalReviewHoldBanner, {
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
+import { TierMark } from "../../components/admin/TierShield";
 import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
 import {
   ServicePickerSubtitle,
   TermiteInspectionHint,
 } from "../../components/schedule/ServiceSearchResults";
+import InvoiceRowActions from "../../components/admin/InvoiceRowActions";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
   Banknote,
@@ -1652,6 +1653,47 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
   );
 }
 
+// What an open invoice is for, and what already sits on it.
+function InvoiceRowFacts({ inv, lineItems, cardOnFile }) {
+  const depositApplied = invoiceDepositCreditTotal(lineItems);
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
+      <span>
+        {inv.title ||
+          lineItems[0]?.description ||
+          "Service"}
+      </span>
+      <TierMark tier={inv.waveguard_tier} />
+      {annualPrepayInvoiceLabel(inv) && (
+        <Badge className="max-w-full whitespace-normal">
+          {annualPrepayInvoiceLabel(inv)}
+          {inv.annual_prepay_term_end
+            ? ` · through ${formatInvoiceDate(inv.annual_prepay_term_end)}`
+            : ""}
+        </Badge>
+      )}
+      {depositApplied > 0 && (
+        <Badge className="max-w-full whitespace-normal">
+          {fmtMoney(depositApplied)} deposit applied
+        </Badge>
+      )}
+      {cardOnFile && (
+        <span>
+          Card {cardOnFile.brand || "Card"} •
+          {cardOnFile.last_four} on file
+        </span>
+      )}
+      {inv.active_payment_plan && (
+        <Badge className="max-w-full whitespace-normal">
+          Plan{" "}
+          {fmtMoney(inv.active_payment_plan.payment_amount || 0)}{" "}
+          {inv.active_payment_plan.payment_frequency}
+        </Badge>
+      )}
+    </div>
+  );
+}
+
 function InvoiceList({
   section,
   showToast,
@@ -2062,7 +2104,6 @@ function InvoiceList({
       setRowActionBusy(null);
     }
   };
-  const invoiceEditableStatuses = new Set(["draft", "scheduled", "sent", "viewed", "overdue"]);
   const invoiceNonCollectibleStatuses = new Set([
     "paid",
     "prepaid",
@@ -2203,6 +2244,26 @@ function InvoiceList({
       ? [deepLinkedInvoice, ...invoices]
       : invoices;
 
+  const rowActionHandlers = {
+    send: handleSend,
+    receipt: setReceiptModalInvoice,
+    edit: (inv) => onEdit?.(inv),
+    copyLink: handleCopyPayLink,
+    chargeCard: setCardOnFileInvoice,
+    tapToPay: handleTapToPay,
+    addPayment: setPaymentModalInvoice,
+    applyCredit: setApplyCreditInvoice,
+    paymentPlan: setPaymentPlanModalInvoice,
+    annualPrepay: setAnnualPrepayModalInvoice,
+    editAddress: setAddressModalInvoice,
+    cancelPlan: handleCancelPaymentPlan,
+    undoPayment: setUndoPaymentInvoice,
+    reversePrepaid: handleReversePrepaid,
+    void: handleVoid,
+    unvoid: handleUnvoid,
+    archive: handleArchive,
+    unarchive: handleUnarchive,
+  };
   // Group by day — date header matches "Saturday, April 18, 2026"
   const groups = [];
   const groupMap = new Map();
@@ -2284,7 +2345,7 @@ function InvoiceList({
                 onClick={reload}
                 style={{ marginTop: 12 }}
               >
-                Try again
+                Retry
               </TapButton>
             </>
           ) : listLoading ? (
@@ -2294,7 +2355,7 @@ function InvoiceList({
               <div>{query ? "No invoices match" : "No invoices here"}</div>
               {query && (
                 <Button className="mt-3" onClick={() => setQuery("")}>
-                  Clear search
+                  Clear
                 </Button>
               )}
             </>
@@ -2327,7 +2388,6 @@ function InvoiceList({
                 const canCollect = !invoiceNonCollectibleStatuses.has(
                   inv.status,
                 );
-                const depositApplied = invoiceDepositCreditTotal(lineItems);
                 const payerActions = invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile);
                 return (
                   <div
@@ -2380,184 +2440,22 @@ function InvoiceList({
                         id={`invoice-detail-${inv.id}`}
                         className="border-0 border-t border-solid border-zinc-200 bg-zinc-50 pb-4"
                       >
-                        <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
-                          <span>
-                            {inv.title ||
-                              lineItems[0]?.description ||
-                              "Service"}
-                          </span>
-                          {inv.waveguard_tier && (
-                            <Badge className="max-w-full whitespace-normal">
-                              {inv.waveguard_tier}
-                            </Badge>
-                          )}
-                          {annualPrepayInvoiceLabel(inv) && (
-                            <Badge className="max-w-full whitespace-normal">
-                              {annualPrepayInvoiceLabel(inv)}
-                              {inv.annual_prepay_term_end
-                                ? ` · through ${formatInvoiceDate(inv.annual_prepay_term_end)}`
-                                : ""}
-                            </Badge>
-                          )}
-                          {depositApplied > 0 && (
-                            <Badge className="max-w-full whitespace-normal">
-                              {fmtMoney(depositApplied)} deposit applied
-                            </Badge>
-                          )}
-                          {cardOnFile && canCollect && (
-                            <span>
-                              Card {cardOnFile.brand || "Card"} •
-                              {cardOnFile.last_four} on file
-                            </span>
-                          )}
-                          {inv.active_payment_plan && (
-                            <Badge className="max-w-full whitespace-normal">
-                              Plan{" "}
-                              {fmtMoney(inv.active_payment_plan.payment_amount || 0)}{" "}
-                              {inv.active_payment_plan.payment_frequency}
-                            </Badge>
-                          )}
-                        </div>
-                        <div
-                          role="group"
-                          aria-label="Invoice actions"
-                          className="u-mobile-slider u-action-row mb-3 flex gap-2 px-4 md:flex-wrap"
-                        >
-                          {payerActions.canSendInitial && (
-                            <TapButton onClick={() => handleSend(inv)}>Send</TapButton>
-                          )}
-                          {payerActions.canResend && (
-                            <TapButton onClick={() => handleSend(inv)}>Resend</TapButton>
-                          )}
-                          {sendReceiptEnabled && inv.status === "paid" && (
-                            <TapButton onClick={() => setReceiptModalInvoice(inv)}>
-                              {inv.receipt_sent_at ? "Resend receipt" : "Send receipt"}
-                            </TapButton>
-                          )}
-                          {invoiceEditableStatuses.has(inv.status) &&
-                            !inv.stripe_payment_intent_id &&
-                            !inv.active_payment_plan &&
-                            !inv.annual_prepay_term_id && (
-                              <TapButton onClick={() => onEdit?.(inv)}>Edit</TapButton>
-                            )}
-                          {payerActions.copyPayLink && (
-                            <TapButton onClick={() => handleCopyPayLink(inv)}>Copy link</TapButton>
-                          )}
-                          {/* Payer-billed invoices collect from the payer's AP
-                              inbox — the saved card belongs to the homeowner,
-                              so the charge endpoint rejects them. */}
-                          {payerActions.chargeSavedCard && (
-                            <TapButton onClick={() => setCardOnFileInvoice(inv)}>
-                              Charge card on file
-                            </TapButton>
-                          )}
-                          {payerActions.tapToPay && (
-                            <TapButton
-                              onClick={() => handleTapToPay(inv)}
-                              disabled={tapToPayInvoiceId !== null}
-                              loading={tapToPayInvoiceId === inv.id}
-                            >
-                              Charge in person
-                            </TapButton>
-                          )}
-                          {payerActions.statementLink && (
-                            <Link
-                              to={`/admin/payers?payer=${encodeURIComponent(inv.payer_id)}`}
-                              className={buttonStyles({ density: "comfortable" })}
-                            >
-                              Record payment on the payer statement
-                            </Link>
-                          )}
-                          {payerActions.addPayment && (
-                            <TapButton onClick={() => setPaymentModalInvoice(inv)}>Add payment</TapButton>
-                          )}
-                          {payerActions.applyCredit && (
-                            <TapButton onClick={() => setApplyCreditInvoice(inv)}>Apply credit</TapButton>
-                          )}
-                          {payerActions.paymentPlan && !inv.active_payment_plan && (
-                            <TapButton onClick={() => setPaymentPlanModalInvoice(inv)}>Payment plan</TapButton>
-                          )}
-                          {inv.status !== "void" && (
-                            <TapButton onClick={() => setAnnualPrepayModalInvoice(inv)}>
-                              {inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay"}
-                            </TapButton>
-                          )}
-                          {inv.status !== "void" && inv.token && (
-                            <a
-                              href={
-                                inv.status === "paid"
-                                  ? `${API_BASE}/receipt/${inv.token}/pdf`
-                                  : `${API_BASE}/pay/${inv.token}/invoice.pdf`
-                              }
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={buttonStyles({ density: "comfortable" })}
-                            >
-                              Download PDF
-                            </a>
-                          )}
-                          {isAdminUser && inv.status !== "void" && (
-                            <TapButton onClick={() => setAddressModalInvoice(inv)}>Edit address</TapButton>
-                          )}
-                          {isAdminUser && inv.status === "void" && (
-                            <TapButton
-                              onClick={() => handleUnvoid(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                            >
-                              Unvoid
-                            </TapButton>
-                          )}
-                          {inv.archived_at && (
-                            <TapButton
-                              onClick={() => handleUnarchive(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                            >
-                              Unarchive
-                            </TapButton>
-                          )}
-                          {/* What takes something back comes last, and asks first. */}
-                          {isAdminUser && inv.active_payment_plan && (
-                            <TapButton
-                              onClick={() => handleCancelPaymentPlan(inv.id, inv.active_payment_plan.id)}
-                              disabled={cancellingPlanInvoiceId === inv.id}
-                              variant="ghost"
-                            >
-                              {cancellingPlanInvoiceId === inv.id ? "Cancelling…" : "Cancel plan"}
-                            </TapButton>
-                          )}
-                          {isAdminUser && undoPaymentEnabled && offersUndoPayment(inv) && (
-                            <TapButton onClick={() => setUndoPaymentInvoice(inv)} variant="ghost">
-                              Undo payment
-                            </TapButton>
-                          )}
-                          {inv.status === "prepaid" && (
-                            <TapButton
-                              onClick={() => handleReversePrepaid(inv.id)}
-                              disabled={reversingId !== null}
-                              variant="ghost"
-                            >
-                              Reverse prepaid
-                            </TapButton>
-                          )}
-                          {canCollect && (
-                            <TapButton
-                              onClick={() => handleVoid(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                              variant="ghost"
-                            >
-                              Void
-                            </TapButton>
-                          )}
-                          {inv.status === "void" && !inv.archived_at && (
-                            <TapButton
-                              onClick={() => handleArchive(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                              variant="ghost"
-                            >
-                              Archive
-                            </TapButton>
-                          )}
-                        </div>
+                        <InvoiceRowFacts inv={inv} lineItems={lineItems} cardOnFile={canCollect ? cardOnFile : null} />
+                        <InvoiceRowActions
+                          inv={inv}
+                          can={payerActions}
+                          canCollect={canCollect}
+                          canSendReceipt={sendReceiptEnabled && inv.status === "paid"}
+                          canUndoPayment={isAdminUser && undoPaymentEnabled && offersUndoPayment(inv)}
+                          isAdmin={isAdminUser}
+                          busy={{
+                            row: rowActionBusy === inv.id,
+                            tapToPay: tapToPayInvoiceId !== null,
+                            reverse: reversingId !== null,
+                            cancelPlan: cancellingPlanInvoiceId === inv.id,
+                          }}
+                          on={rowActionHandlers}
+                        />
                         <div className="px-4">
                         <OpenRecordForAsk invoice_id={inv.id} />
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
@@ -6776,7 +6674,7 @@ function CreateInvoice({
     onCreated();
   };
   const primaryActionLabel = editMode
-    ? "Save changes"
+    ? "Save"
     : sendTiming === "now"
       ? "Send invoice"
       : sendTiming === "draft"
@@ -6911,11 +6809,7 @@ function CreateInvoice({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-ui-field font-medium text-zinc-900">
                   {selectedCustomer.first_name} {selectedCustomer.last_name}
-                  {selectedCustomer.waveguard_tier && (
-                    <Badge className="max-w-full whitespace-normal">
-                      {selectedCustomer.waveguard_tier}
-                    </Badge>
-                  )}
+                  <TierMark tier={selectedCustomer.waveguard_tier} />
                 </div>
                 <div className="text-ui-body text-ink-secondary">{formatPhone(selectedCustomer.phone)}</div>
               </div>
@@ -6991,16 +6885,7 @@ function CreateInvoice({
                       >
                         {formatPhone(c.phone)}
                       </span>
-                      {c.waveguard_tier && (
-                        <Badge
-                          style={{
-                            marginLeft: 8,
-                          }}
-                          className="max-w-full whitespace-normal"
-                        >
-                          {c.waveguard_tier}
-                        </Badge>
-                      )}
+                      <span className="ml-2 inline-flex"><TierMark tier={c.waveguard_tier} /></span>
                     </Button>
                   ))}
                 </div>

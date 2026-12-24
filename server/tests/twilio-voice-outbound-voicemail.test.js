@@ -387,6 +387,15 @@ describe('POST /outbound-amd', () => {
     }));
   });
 
+  test('a call back to a number linked only as a second phone reads as before: no name, no customer', async () => {
+    installDb({
+      call_log: { id: CALL_LOG_ID, customer_id: 'cust-9', source: 'admin-callback', metadata: { relatedCallId: 'in-1', second_phone_link: { customer_id: 'cust-9' } } },
+      customers: { id: 'cust-9', first_name: 'Maria' },
+    });
+    await handlerFor('/outbound-amd')({ query: { callLogId: CALL_LOG_ID, customerNumber: CUSTOMER, callerIdNumber: MAIN_LINE }, body: { CallSid: 'CA_child', AnsweredBy: 'machine_start' } }, mockRes());
+    expect(sendOutboundVoicemailText).toHaveBeenCalledWith(expect.objectContaining({ phone: CUSTOMER, customerId: null, firstName: '' }));
+  });
+
   test('standalone on-site call_log row skips voicemail text and leaves customer leg up', async () => {
     installDb({ call_log: { id: CALL_LOG_ID, customer_id: null, source: 'admin-onsite', metadata: { onsiteContact: true }, to_phone: CUSTOMER } });
     const res = mockRes();

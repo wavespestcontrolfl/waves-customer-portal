@@ -154,7 +154,7 @@ it("retries the failed detail read without reloading the list", async () => {
 
   render(<DocumentTemplatesPage />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Detail unavailable");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(detailCalls).toBe(2));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(listCalls).toBe(1);
@@ -186,5 +186,5 @@ it("does not let a successful background list refresh erase an operation error",
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(listCalls).toBe(2));
   expect(screen.getByRole("alert")).toHaveTextContent("Save rejected");
-  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 });

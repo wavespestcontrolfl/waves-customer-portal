@@ -254,26 +254,18 @@ describe('fix 2: the seasonal color line rule', () => {
     expect(seasonalColorLineAllowed({ month: 10, currentScore: 60, priorScore: null })).toBe(false);
     expect(seasonalColorLineAllowed({ month: 10, currentScore: null, priorScore: 60 })).toBe(false);
     expect(seasonalColorLineAllowed({ month: null, currentScore: 60, priorScore: 62 })).toBe(false);
-    // against a base visit too
-    expect(seasonalColorLineAllowed({ month: 10, currentScore: 60, priorScore: 62, baseScore: 58 })).toBe(false);
-    expect(seasonalColorLineAllowed({ month: 10, currentScore: 60, priorScore: 62, baseScore: 70 })).toBe(true);
-    expect(seasonalColorLineAllowed({ month: 10, currentScore: 60, priorScore: 62, baseScore: null })).toBe(false);
   });
 
   // The failing report: October, score up 24 against the first visit (and up against the prior one).
   test('gate off: October, score up 24 -> the line prints (the defect)', () => {
     gateOff();
     const v2 = buildLawnReportV2({ lawnAssessment: baseAssessment() });
-    expect(v2.progressionNote).toMatch(/colors off in the cooler months/);
-    expect(v2.trends.seasonalNote).toMatch(/cooler months/);
     expect(v2.snapshot.seasonalNote).toMatch(/transitional stretch/);
   });
 
   test('gate on: October, score up -> nothing prints in its place', () => {
     gateOn();
     const v2 = buildLawnReportV2({ lawnAssessment: baseAssessment() });
-    expect(v2.progressionNote).toBeNull();
-    expect(v2.trends.seasonalNote).toBeUndefined();
     expect(v2.snapshot.seasonalNote).toBeNull();
   });
 
@@ -292,8 +284,6 @@ describe('fix 2: the seasonal color line rule', () => {
       },
     });
     const v2 = buildLawnReportV2({ lawnAssessment });
-    expect(v2.progressionNote).toMatch(/colors off in the cooler months/);
-    expect(v2.trends.seasonalNote).toMatch(/cooler months/);
     expect(v2.snapshot.seasonalNote).toMatch(/transitional stretch/);
   });
 
@@ -313,8 +303,6 @@ describe('fix 2: the seasonal color line rule', () => {
       },
     });
     const v2 = buildLawnReportV2({ lawnAssessment });
-    expect(v2.progressionNote).toBeNull();
-    expect(v2.trends.seasonalNote).toBeUndefined();
     // the peak-season hero note is not a cool-season line and is unchanged
     expect(v2.snapshot.seasonalNote).toMatch(/peak heat-and-pest season/);
   });
@@ -359,13 +347,10 @@ describe('fix 5: stale Water Gap and Mowing Height charts', () => {
     expect(trends.mowing).toHaveLength(2);
   });
 
-  test('gate on: newest point 57 days before the visit -> neither chart, the band key goes too, other charts stay', () => {
+  test('gate on: newest point 57 days before the visit -> no chart, and no trends block', () => {
     gateOn();
     const { trends } = buildLawnReportV2({ lawnAssessment: baseAssessment(), waterGapHistory: gapJulAug, mowingTrendFallback: mowJulAug });
-    expect(trends.waterGap).toBeUndefined();
-    expect(trends.mowing).toBeUndefined();
-    expect(trends.mowingBand).toBeUndefined();
-    expect(trends.overall).toBeDefined();
+    expect(trends).toBeNull();
   });
 
   test('gate on: a newest point exactly 45 days before the visit still charts; 46 does not', () => {
@@ -373,7 +358,7 @@ describe('fix 5: stale Water Gap and Mowing Height charts', () => {
     const keep = buildLawnReportV2({ lawnAssessment: baseAssessment(), waterGapHistory: [{ serviceDate: '2026-08-01', waterGapInches: 0.1 }, { serviceDate: '2026-08-24', waterGapInches: 0.2 }] });
     expect(keep.trends.waterGap).toHaveLength(2); // 2026-08-24 -> 2026-10-08 = 45 days
     const drop = buildLawnReportV2({ lawnAssessment: baseAssessment(), waterGapHistory: [{ serviceDate: '2026-08-01', waterGapInches: 0.1 }, { serviceDate: '2026-08-23', waterGapInches: 0.2 }] });
-    expect(drop.trends.waterGap).toBeUndefined(); // 46 days
+    expect(drop.trends).toBeNull(); // 46 days
   });
 
   test('gate on: a chart with a current point is never stale', () => {

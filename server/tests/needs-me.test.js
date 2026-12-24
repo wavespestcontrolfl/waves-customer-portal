@@ -3,7 +3,7 @@
 // way docs/admin-notifications.md section 5 reads, and one failing source never loses
 // the other.
 jest.mock('../services/logger', () => ({ warn: jest.fn(), error: jest.fn(), info: jest.fn() }));
-jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: jest.fn(), requireTechOrAdmin: jest.fn() }));
+jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: jest.fn(), requireAdmin: jest.fn(), requireTechOrAdmin: jest.fn() }));
 jest.mock('../services/dashboard-alerts', () => ({ computeDashboardAlerts: jest.fn() }));
 jest.mock('../services/notification-service', () => ({
   scopeAdminFeedToRole: jest.fn((q) => q),
@@ -241,12 +241,19 @@ test('the open-rows query excludes done rows and the cron\'s dashboard_alert ech
   expect(computeDashboardAlerts).not.toHaveBeenCalled();
 });
 
-test('a technician reads that a billing text came, not its words; the office reads them', async () => {
-  mockRows = [row({ category: 'inbound_sms', title: 'SMS from Pat Example', body: 'I mailed a check yesterday', metadata: { triggerKey: 'sms_reply', payload: {} } })];
+const customerText = (body) => row({ category: 'inbound_sms', title: 'SMS from Pat Example', body, metadata: { triggerKey: 'sms_reply', payload: {} } });
+
+test('a technician reads a text about a payment', async () => {
+  mockRows = [customerText('I mailed a check yesterday')];
+  expect(JSON.stringify(await listNeedsMe({ role: 'technician', technicianId: 'tech-7' }))).toContain('mailed a check');
+});
+
+test('a technician reads that a text with account details came, not its words; the office reads them', async () => {
+  mockRows = [customerText('My account number is changing')];
   const tech = await listNeedsMe({ role: 'technician', technicianId: 'tech-7' });
   expect(tech.items).toHaveLength(1);
-  expect(JSON.stringify(tech)).not.toContain('mailed a check');
-  expect(JSON.stringify(await listNeedsMe({ role: 'admin' }))).toContain('mailed a check');
+  expect(JSON.stringify(tech)).not.toContain('account number');
+  expect(JSON.stringify(await listNeedsMe({ role: 'admin' }))).toContain('account number');
 });
 
 test('the mark and the words come from one read: a row rewritten in between is still a billing text', async () => {

@@ -158,6 +158,6 @@ export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POL
     {notice && <div role="status"><Text>{notice}</Text></div>}
     {callbacks.filter((r) => !snoozed.includes(r)).map(renderCallback)}
     {snoozed.length > 0 && <details><summary className="cursor-pointer py-2">{snoozed.length} snoozed callback{snoozed.length === 1 ? '' : 's'}</summary><div className="space-y-3">{snoozed.map(renderCallback)}</div></details>}
-    {data?.has_more && <Button secondary disabled={!!busy} onClick={() => load({ page: pages.current })}>Load more</Button>}
+    {data?.has_more && <Button secondary disabled={!!busy} onClick={() => load({ page: pages.current })}>Load</Button>}
   </section>;
 }

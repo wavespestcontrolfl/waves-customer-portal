@@ -26,6 +26,7 @@
  */
 
 const psl = require('psl');
+const { whereCustomerAddress } = require('./email-customer-link');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { withRunBudget } = require('../spend-write-guard');
@@ -73,7 +74,7 @@ async function isKnownSender(fromAddress) {
   const normalized = normalizeAddress(fromAddress);
   if (!normalized) return { known: false };
   if (isOperationalDomain(domainFromAddress(normalized))) return { known: true, kind: 'operational' };
-  const customer = await db('customers').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at').first();
+  const customer = await whereCustomerAddress(db('customers'), normalized).whereNull('deleted_at').first();
   if (customer) return { known: true, kind: 'customer', customer };
   // OPEN leads only — a lost/disqualified/duplicate lead's address must not
   // keep a spam exemption (or a spam-folder rescue) after the lead closes.
@@ -990,7 +991,14 @@ async function collectApprovedCleanupSummary(now = new Date(), limit = 5) {
   return { total, items: Array.isArray(items) ? items : [] };
 }
 
-function formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest }) {
+// Mail of the last day that went straight to Trash because its sender is blocked: nothing else reports it.
+async function collectBlockedMailSummary(now = new Date()) {
+  const rows = await db('emails').where({ auto_action: 'blocked_sender_trashed', classification: 'spam' }).where('received_at', '>=', addETDaysAtWallClock(now, -1))
+    .orderBy('received_at', 'desc').select('from_name', 'from_address');
+  return { total: rows.length, senders: [...new Set(rows.map((row) => row.from_name || row.from_address))].slice(0, 5) };
+}
+
+function formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest, blockedMail }) {
   const segments = [];
   if (nudges.length) {
     segments.push(`Awaiting your reply: ${nudges.slice(0, 5).map(shortEmailLine).join('; ')}.`);
@@ -1003,6 +1011,7 @@ function formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCl
     const more = quarantine.total > quarantine.items.length ? ` (+${quarantine.total - quarantine.items.length} more)` : '';
     segments.push(`Spam Hold (trashes 8 PM): ${preview}${more}.`);
   }
+  if (blockedMail.total > 0) segments.push(`Blocked senders (Trash, 30d undo): ${blockedMail.total} trashed (${blockedMail.senders.join(', ')}).`);
   if (approvedCleanup.total > 0) {
     const senders = [...new Set(approvedCleanup.items.map((r) => r.from_name || r.from_address).filter(Boolean))].slice(0, 4);
     const senderText = senders.length ? ` (${senders.join(', ')})` : '';
@@ -1025,7 +1034,9 @@ async function collectMorningDigestActionSections(now = new Date()) {
   const weeklyGovDigest = await safeDigestCollect(() => collectWeeklyGovDigestSummary(now), { total: 0, items: [] }, 'weekly gov digest collection');
   const approvedCleanup = await safeDigestCollect(() => collectApprovedCleanupSummary(now), { total: 0, items: [] }, 'approved cleanup summary');
 
-  const segments = formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest });
+  const blockedMail = await safeDigestCollect(() => collectBlockedMailSummary(now), { total: 0, senders: [] }, 'blocked mail summary');
+
+  const segments = formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest, blockedMail });
   return {
     nudges,
     urgentOps,
@@ -1217,6 +1228,7 @@ module.exports = {
   NUDGE_AFTER_HOURS,
   URGENT_OPS_SUBJECT_RE,
   isKnownSender,
+  collectBlockedMailSummary,
   hasAlignedAuth,
   hasStrictDmarcPass,
   quarantineMessage,

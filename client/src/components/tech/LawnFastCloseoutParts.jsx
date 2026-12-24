@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import { mixKeyOf } from '../../lib/lawn-weed-gallons';
-import { CollapsibleWrapUp } from './FastCompleteSpeedParts';
 
 const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
@@ -90,12 +89,9 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
         onEdit={onOpen}
       />
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
-        {savedHere ? 'Edit saved lawn outline (optional)' : 'Outline the treated lawn (optional)'}
+        {savedHere ? 'Edit (optional)' : 'Outline (optional)'}
       </Button>
     </section>
   );
 }
 
-export function LawnWrapUpFooter({ phase1, wrapUp }) {
-  return <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />;
-}

@@ -1,5 +1,6 @@
-import { AlertTriangle, CheckCircle2, RotateCcw, XCircle, RefreshCw, Search, FileText } from "lucide-react";
-import { Button, Textarea, cn, CardBody } from "../../../components/ui";
+// admin-ui-standard: v1
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Button, Field, Select, cn, CardBody } from "../../../components/ui";
 import { useMemo } from "react";
 import {
   codeWords,
@@ -10,7 +11,9 @@ import {
   Tag,
   ACTIVITY_STATUSES,
   isNamedCompetitor,
-  Field,
+  Facts,
+  ReviewNote,
+  reasonText,
   ExternalAnchor,
   RowCard,
   ListHeader,
@@ -30,21 +33,21 @@ function PipelineStatus({ selected }) {
         ok={!selected.run?.poll_pending_reason && remediation?.status !== "parked"}
         title="Pipeline status"
       >
-        <div className="grid gap-1 text-14 text-zinc-600">
+        <div className="grid gap-1 text-14 text-ink-secondary">
           {selected.run?.poll_pending_reason && (
             <div>
               Auto-merge waiting on{" "}
-              <span className="font-medium text-zinc-900">{selected.run.poll_pending_reason}</span>
+              <span className="font-medium text-ink-primary">{selected.run.poll_pending_reason}</span>
               {selected.run.poll_pending_since ? ` since ${formatDate(selected.run.poll_pending_since)}` : ""}
             </div>
           )}
           {remediation && (
             <div>
-              Codex remediation: <span className="font-medium text-zinc-900">{remediation.status}</span>
+              Codex remediation: <span className="font-medium text-ink-primary">{remediation.status}</span>
               {Number.isFinite(remediation.rounds) ? ` · ${remediation.rounds} round(s)` : ""}
             </div>
           )}
-          {remediation?.park_reason && <div className="text-[var(--waves-ring-alert)]">Parked: {remediation.park_reason}</div>}
+          {remediation?.park_reason && <div className="text-alert-fg">Parked: {remediation.park_reason}</div>}
         </div>
       </Section>
     )
@@ -66,19 +69,14 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
   if (blogHoldDismissable(selected)) {
     return (
       <div className="flex flex-col gap-3 border-t border-zinc-200 pt-4">
-        <p className="m-0 text-sm text-zinc-700">
+        <p className="m-0 text-14 text-ink-secondary">
           {reviewActions.never_published
             ? "This draft never published: its run stopped before any Astro PR or live post. Dismiss closes it."
             : "This publish was interrupted and may already be on GitHub. Check for an open Astro PR or a live post, close or keep it, then dismiss."}
         </p>
-        <Textarea
-          value={reviewNote}
-          onChange={(e) => setReviewNote(e.target.value)}
-          placeholder="Reviewer note (optional)"
-          rows={3}
-        />
+        <ReviewNote value={reviewNote} onChange={setReviewNote} />
         <DecisionButtons
-          actions={[{ decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "ghost" }]}
+          actions={[{ decision: "dismiss", label: "Dismiss", quiet: true }]}
           allowed={reviewActions}
           pending={actionPending}
           disabled={loading}
@@ -92,20 +90,15 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
     selected.action_type !== "new_supporting_blog" &&
     selected.status === "pending_review" && (
       <div className="flex flex-col gap-3 border-t border-zinc-200 pt-4">
-        <Textarea
-          value={reviewNote}
-          onChange={(e) => setReviewNote(e.target.value)}
-          placeholder="Reviewer note (optional)"
-          rows={3}
-        />
+        <ReviewNote value={reviewNote} onChange={setReviewNote} />
         <DecisionButtons
           actions={[
-            { decision: "requeue", label: "Requeue", icon: RotateCcw },
+            { decision: "requeue", label: "Requeue" },
             ...[
-              { decision: "approve_trust_build", label: "Approve", icon: CheckCircle2 },
-              { decision: "approve_named_competitor", label: "Approve & publish", icon: CheckCircle2 },
+              { decision: "approve_trust_build", label: "Approve" },
+              { decision: "approve_named_competitor", label: "Approve & publish" },
             ].filter(({ decision }) => reviewActions[`can_${decision}`]),
-            { decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "ghost" },
+            { decision: "dismiss", label: "Dismiss", quiet: true },
           ]}
           allowed={reviewActions}
           pending={actionPending}
@@ -117,60 +110,48 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
   );
 }
 
+const listed = (codes) => (codes?.length ? codes.join(", ") : "none");
+
+function uniquenessResult(gate) {
+  if (!gate.uniqueness_failures?.length && gate.uniqueness_ok === false) return "failed";
+  return listed(gate.uniqueness_failures);
+}
+
+function scoreResult({ quality_score: score, quality_min_score: minimum }) {
+  if (score == null) return "not scored";
+  return minimum == null ? score : `${score} / ${minimum}`;
+}
+
+function Finding({ finding }) {
+  return (
+    <div className="text-alert-fg">
+      <span className="font-medium">{[finding.severity, finding.code].filter(Boolean).join(" ")}</span>: {finding.message}
+    </div>
+  );
+}
+
 function GateSummary({ selected }) {
   const run = selected.run || {};
-  const gateSummary = run.gate_summary || {};
-  const selectedGate = gateTag(gateSummary, run.quality_gate_result);
-  const hardFailures = gateSummary.hard_failures || [];
-  const softFailures = gateSummary.soft_failures || [];
-  const uniquenessFailures = gateSummary.uniqueness_failures || [];
-  const comparisonFindings = gateSummary.comparison_findings || [];
-  const seoCompletion = run.seo_completion;
+  const gate = run.gate_summary || {};
+  const { tone } = gateTag(gate, run.quality_gate_result);
+  const seo = run.seo_completion;
+  const comparisonFindings = gate.comparison_ok === false ? (gate.comparison_findings || []).slice(0, 4) : [];
   return (
     <Section
-      icon={{ alert: AlertTriangle, green: CheckCircle2, neutral: RefreshCw }[selectedGate.tone]}
-      ok={{ alert: false, green: true }[selectedGate.tone]}
+      icon={{ alert: AlertTriangle, green: CheckCircle2 }[tone]}
+      ok={{ alert: false, green: true }[tone]}
       title="Gate summary"
     >
-      <div className="grid gap-1 text-14 text-zinc-600">
-        <div>
-          Score:{" "}
-          <span className="tabular-nums text-zinc-900">
-            {gateSummary.quality_score ?? "—"} / {gateSummary.quality_min_score ?? "—"}
-          </span>
-        </div>
-        <div>Hard: {hardFailures.length ? hardFailures.join(", ") : "none"}</div>
-        <div>Soft: {softFailures.length ? softFailures.join(", ") : "none"}</div>
-        <div>
-          Uniqueness:{" "}
-          {uniquenessFailures.length
-            ? uniquenessFailures.join(", ")
-            : gateSummary.uniqueness_ok === false
-              ? "failed"
-              : "none"}
-        </div>
-        <div>
-          SEO completion:{" "}
-          {seoCompletion?.available
-            ? `P0 ${seoCompletion.p0} / P1 ${seoCompletion.p1} / P2 ${seoCompletion.p2}`
-            : "not run"}
-        </div>
-        <div>Topic targeting: {gateResult(gateSummary.topic_ok)}</div>
-        {(gateSummary.topic_findings || []).map((finding, i) => (
-          <div key={`topic-${i}`} className="text-alert-fg">
-            {finding.code}: {finding.message}
-          </div>
-        ))}
-        <div>Comparison: {gateResult(gateSummary.comparison_ok)}</div>
-        {gateSummary.comparison_ok === false &&
-          comparisonFindings.slice(0, 4).map((finding, i) => (
-            <div key={`${finding.code}-${i}`} className="text-[var(--waves-ring-alert)]">
-              <span className="font-medium">
-                {finding.severity} {finding.code}
-              </span>
-              : {finding.message}
-            </div>
-          ))}
+      <div className="grid gap-1 text-14 text-ink-secondary">
+        <div>Score: <span className="tabular-nums text-ink-primary">{scoreResult(gate)}</span></div>
+        <div>Hard: {listed(gate.hard_failures)}</div>
+        <div>Soft: {listed(gate.soft_failures)}</div>
+        <div>Uniqueness: {uniquenessResult(gate)}</div>
+        <div>SEO completion: {seo?.available ? `P0 ${seo.p0} / P1 ${seo.p1} / P2 ${seo.p2}` : "not run"}</div>
+        <div>Topic targeting: {gateResult(gate.topic_ok)}</div>
+        {(gate.topic_findings || []).map((finding, i) => <Finding key={`topic-${i}`} finding={finding} />)}
+        <div>Comparison: {gateResult(gate.comparison_ok)}</div>
+        {comparisonFindings.map((finding, i) => <Finding key={`${finding.code}-${i}`} finding={finding} />)}
       </div>
     </Section>
   );
@@ -198,7 +179,7 @@ function SeoCompletion({ seoCompletion }) {
             {seoFindings.slice(0, 6).map((finding) => (
               <div
                 key={`${finding.severity}-${finding.code}`}
-                className={cn("text-14 leading-snug", finding.severity === "P0" ? "text-[var(--waves-ring-alert)]" : "text-zinc-600")}
+                className={cn("text-14 leading-snug", finding.severity === "P0" ? "text-alert-fg" : "text-ink-secondary")}
               >
                 <span className="font-medium">
                   {finding.severity} {finding.code}
@@ -210,12 +191,12 @@ function SeoCompletion({ seoCompletion }) {
         )}
         {recommendedLinks.length > 0 && (
           <div className="grid gap-1.5">
-            <div className="text-14 uppercase tracking-label text-zinc-400">Recommended links</div>
+            <div className="text-14 text-ink-secondary">Recommended links</div>
             {recommendedLinks.slice(0, 6).map((link) => (
-              <div key={`${link.reason}-${link.url}`} className="text-14 leading-snug text-zinc-600">
-                <span className="font-medium text-zinc-900">{link.url}</span>
+              <div key={`${link.reason}-${link.url}`} className="text-14 leading-snug text-ink-secondary">
+                <span className="font-medium text-ink-primary">{link.url}</span>
                 <br />
-                Anchor: {link.anchorText || "—"} · Reason: {link.reason || "—"}
+                {[link.anchorText && `Anchor: ${link.anchorText}`, link.reason && `Reason: ${link.reason}`].filter(Boolean).join(" · ")}
               </div>
             ))}
           </div>
@@ -240,7 +221,7 @@ function ContentDetail({
   return (
     <CardBody className={cn("flex flex-col gap-4", detailLoading && "opacity-60")}>
       <div>
-        <div className="text-16 font-medium leading-snug text-zinc-900">
+        <div className="text-16 font-medium leading-snug text-ink-primary">
           {draft.title || selected.target_keyword || "Untitled run"}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -251,19 +232,14 @@ function ContentDetail({
         </div>
       </div>
 
-      <div className="grid gap-2">
-        <Field label="Target" value={selected.target_url || "—"} />
-        <Field label="Keyword" value={selected.target_keyword || "—"} />
-        <Field label="Reason" value={selected.skip_reason || "—"} />
-        <Field
-          label="Run"
-          value={
-            view === "content" && run.outcome === "completed_pending_review"
-              ? "Automatic processing"
-              : run.outcome || "—"
-          }
-        />
-      </div>
+      <Facts
+        rows={[
+          ["Target", selected.target_url],
+          ["Keyword", selected.target_keyword],
+          ["Reason", reasonText(selected.skip_reason)],
+          ["Run", view === "content" && run.outcome === "completed_pending_review" ? "Automatic processing" : codeWords(run.outcome)],
+        ]}
+      />
 
       {run.astro_pr_url && <ExternalAnchor href={run.astro_pr_url} label="Open Astro PR" />}
 
@@ -283,7 +259,7 @@ function ContentDetail({
 
       {run.reviewer_notes && (
         <Section title="Run notes">
-          <div className="max-h-48 overflow-y-auto whitespace-pre-wrap text-14 leading-relaxed text-zinc-600">
+          <div className="max-h-48 overflow-y-auto whitespace-pre-wrap text-14 leading-relaxed text-ink-secondary">
             {run.reviewer_notes}
           </div>
         </Section>
@@ -293,13 +269,13 @@ function ContentDetail({
 
       {draft.meta_description && (
         <Section title="Meta">
-          <div className="text-14 leading-snug text-zinc-600">{draft.meta_description}</div>
+          <div className="text-14 leading-snug text-ink-secondary">{draft.meta_description}</div>
         </Section>
       )}
 
       {draft.body_preview && (
         <Section title="Draft preview">
-          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-zinc-800">
+          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-ink-primary">
             {draft.body || draft.body_preview}
           </div>
         </Section>
@@ -311,16 +287,17 @@ function ContentDetail({
 function ActivityRow({ item, selectedId, openContent }) {
   const gt = gateTag(item.run?.gate_summary, item.run?.quality_gate_result);
   const named = isNamedCompetitor(item);
+  const score = item.final_score ?? item.score;
   const meta = [item.city, item.service, item.bucket].filter(Boolean).join(" · ");
 
   return (
     <RowCard key={item.id} active={item.id === selectedId} onClick={() => openContent(item.id)}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-14 font-medium text-zinc-900">
+          <div className="truncate text-14 font-medium text-ink-primary">
             {item.target_keyword || item.query || item.target_url || "Untitled"}
           </div>
-          {meta && <div className="mt-0.5 truncate text-14 text-zinc-500">{meta}</div>}
+          {meta && <div className="mt-0.5 truncate text-14 text-ink-secondary">{meta}</div>}
         </div>
         {named && (
           <Tag tone="forest" className="shrink-0">
@@ -331,11 +308,22 @@ function ActivityRow({ item, selectedId, openContent }) {
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <Tag>{ACTIVITY_STATUSES[item.status] || item.status}</Tag>
         <Tag>{codeWords(item.action_type)}</Tag>
-        <Tag tone={gt.tone}>{gt.label}</Tag>
-        <span className="text-14 tabular-nums text-zinc-500">Score {item.final_score ?? item.score ?? "—"}</span>
-        <span className="ml-auto text-14 text-zinc-400">{formatDate(item.updated_at || item.completed_at)}</span>
+        {gt.label && <Tag tone={gt.tone}>{gt.label}</Tag>}
+        {score != null && <span className="text-14 tabular-nums text-ink-secondary">Score {score}</span>}
+        <span className="ml-auto text-14 text-ink-secondary">{formatDate(item.updated_at || item.completed_at)}</span>
       </div>
     </RowCard>
+  );
+}
+
+function ActivityPager({ loading, offset, shown, total, setOffset }) {
+  const paged = offset > 0 || total > shown;
+  return (
+    <div className="mt-3 flex items-center justify-between gap-2 text-14 text-ink-secondary">
+      {paged && <Button disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</Button>}
+      <span className="u-nums">{shown ? offset + 1 : 0}–{shown ? offset + shown : 0} of {total}</span>
+      {paged && <Button disabled={loading || offset + shown >= total} onClick={() => setOffset(offset + 50)}>Next</Button>}
+    </div>
   );
 }
 
@@ -354,11 +342,9 @@ function ActivityList({
   return (
     <div className={cn(mobileDetailOpen ? "hidden" : "block", "lg:block")}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <label className="text-14 text-zinc-700">
-          Status{" "}
-          <select
+        <Field label="Status" className="w-full sm:w-64">
+          <Select
             aria-label="Activity status"
-            className="ml-2 min-h-11 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-primary)] p-2 text-base"
             value={status}
             onChange={(event) => {
               setStatus(event.target.value);
@@ -367,21 +353,19 @@ function ActivityList({
           >
             <option value="all">All activity</option>
             {Object.entries(ACTIVITY_STATUSES).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
+              <option key={value} value={value}>{label}</option>
             ))}
-          </select>
-        </label>
-        <span className="text-14 text-zinc-500">Updates every 30 seconds</span>
+          </Select>
+        </Field>
+        <span className="text-14 text-ink-secondary">Updates every 2 minutes</span>
       </div>
-      <ListHeader icon={Search} title="Activity" count={data?.total || 0} />
+      <ListHeader title="Activity" count={data?.total || 0} />
       {loading ? (
         <Empty>Loading…</Empty>
       ) : items.length === 0 ? (
         <Empty>
           {data?.unavailable
-            ? "Review queue unavailable — the review tables are missing or the query failed. Check server logs."
+            ? "Review queue unavailable. The review tables are missing or the query failed. Check server logs."
             : "No runs match this filter."}
         </Empty>
       ) : (
@@ -391,23 +375,7 @@ function ActivityList({
           ))}
         </div>
       )}
-      <div className="mt-3 flex items-center justify-between gap-2 text-14 text-zinc-600">
-        <Button
-          disabled={loading || offset === 0}
-          onClick={() => setOffset(Math.max(0, offset - 50))}
-        >
-          Previous
-        </Button>
-        <span>
-          {items.length ? offset + 1 : 0}–{items.length ? offset + items.length : 0} of {data?.total || 0}
-        </span>
-        <Button
-          disabled={loading || offset + items.length >= (data?.total || 0)}
-          onClick={() => setOffset(offset + 50)}
-        >
-          Next
-        </Button>
-      </div>
+      <ActivityPager loading={loading} offset={offset} shown={items.length} total={data?.total || 0} setOffset={setOffset} />
     </div>
   );
 }
@@ -438,7 +406,7 @@ export default function ContentTab({
   return (
     <div className="pt-4">
       <KpiRow>
-        <Kpi label="In progress" value={pendingCount} emphasize={pendingCount > 0} />
+        <Kpi label="In progress" value={pendingCount} />
         <Kpi label="Shadow rows" value={shadowCount} />
         <Kpi label="Done" value={counts.done || 0} />
         <Kpi label="Skipped" value={counts.skipped || 0} />
@@ -462,7 +430,7 @@ export default function ContentTab({
         {/* Detail */}
         <div className={cn(mobileDetailOpen ? "block" : "hidden", "lg:block lg:sticky lg:top-4")}>
           <Panel>
-            <PanelHeader icon={FileText} title="Run detail" onBack={() => setMobileDetailOpen(false)} />
+            <PanelHeader title="Run detail" onBack={() => setMobileDetailOpen(false)} />
             {!selected ? (
               <Empty>Select a run to see its status.</Empty>
             ) : (

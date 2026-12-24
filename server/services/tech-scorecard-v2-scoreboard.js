@@ -11,6 +11,7 @@
  *     2 paid days off, paid last Friday of September).
  *   - Flat anniversary stay bonus schedule ($1,500 Year 1 / $3,000 Year 3 / $5,000 Year 5).
  *   - YTD commission summary.
+ *   - Current month only: weekly challenge, points, level and perks (tech-scoreboard-game.js). Never pay.
  *
  * Also supplies the admin-only "Waiting on you" feed: flagged truck photo checks (reused photos or tech
  * "I disagree" appeals), qualified busy-season top prize Cash vs 2 Paid Days Off choices, and missing hire dates.
@@ -40,9 +41,9 @@ const {
   readCommissionRecordedThrough,
 } = require('./tech-rewards-scoreboard');
 const { readLeanV3ForScoreboard } = require('./tech-scoreboard-v3-daily');
+const { readReviewPayouts, readGame } = require('./tech-scoreboard-game');
 const { readSignedPlanEligibility } = require('./tech-rewards-plan');
 const { etDateString } = require('../utils/datetime-et');
-const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -249,33 +250,6 @@ async function readTechnician(conn, technicianId) {
   };
 }
 
-async function readMonthlyReviewPayouts(conn, technicianId, yearMonth, policy) {
-  const { from, to } = v2Calc.monthWindow(yearMonth);
-  const minRating = Math.max(1, Number.parseInt(policy?.minRating, 10) || 1);
-  return conn('review_incentive_payouts as p')
-    .leftJoin('google_reviews as gr', 'p.google_review_id', 'gr.id')
-    .where({ 'p.technician_id': technicianId })
-    .whereIn('p.source', reviewIncentives.PAYOUT_ELIGIBLE_SOURCES)
-    .whereIn('p.status', ['earned', 'paid'])
-    .where('p.amount_cents', '>', 0)
-    .whereRaw(
-      "(p.status = 'paid' OR p.google_review_id IS NULL OR (gr.id IS NOT NULL AND gr.missing_since IS NULL AND COALESCE(gr.star_rating, 0) >= ?))",
-      [minRating],
-    )
-    .whereRaw(`(COALESCE(p.earned_at, p.created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date >= ?::date`, [from])
-    .whereRaw(`(COALESCE(p.earned_at, p.created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date <= ?::date`, [to])
-    .orderBy('p.earned_at', 'asc')
-    .orderBy('p.id', 'asc')
-    .select(
-      'p.id',
-      'p.source',
-      'p.status',
-      'p.amount_cents',
-      'p.earned_at',
-      conn.raw(`to_char((COALESCE(p.earned_at, p.created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date, 'YYYY-MM-DD') AS earned_date`),
-    );
-}
-
 function monthEligibleForTech(ym, hireDate) {
   if (!hireDate) return true;
   return hireDate <= v2Calc.monthWindow(ym).to;
@@ -480,7 +454,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
     ? await monthlyBonusPaidCents(conn, technicianId, targetMonth)
     : null;
   const reviewPolicy = await reviewIncentives.getPolicy(conn);
-  const payoutRows = await readMonthlyReviewPayouts(conn, technicianId, targetMonth, reviewPolicy);
+  const payoutRows = await readReviewPayouts(conn, technicianId, v2Calc.monthWindow(targetMonth), reviewPolicy);
   const paidLines = await readMonthlyPaidReviewLines(conn, technicianId, payoutRows);
   const reviews = summarizeMonthlyReviews(payoutRows, reviewPolicy, paidLines);
   const moneyThisMonth = buildMoneyThisMonth({ targetMonth, monthlyRaw, streak, paidMonthlyCents, reviews, planEligibility });
@@ -496,6 +470,10 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
   const commission = await readCommission(conn, technicianId, today);
   const commissionRecordedThrough = await readCommissionRecordedThrough(conn, technicianId);
   const leanV3 = await readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth, hireDate: technician.hireDate, now, includeAdminNotes });
+  const parts = monthlyRaw.effectiveParts ? formatParts(monthlyRaw) : [];
+  const game = targetMonth === currentMonth
+    ? await readGame(conn, technicianId, { today, parts, forOwner: includeAdminNotes })
+    : null;
 
   return {
     version: 2,
@@ -513,7 +491,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
       tier: monthlyRaw.complete ? monthlyRaw.tier : 'none',
       safetyCapped: Boolean(monthlyRaw.safetyCapped),
       safetyCap: formatSafetyCapForAudience(monthlyRaw.safetyCap, includeAdminNotes),
-      parts: monthlyRaw.effectiveParts ? formatParts(monthlyRaw) : [],
+      parts,
     },
     streak: streakOut,
     reviews,
@@ -528,6 +506,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
       recordedThrough: commissionRecordedThrough || null,
     },
     leanV3,
+    game,
   };
 }
 

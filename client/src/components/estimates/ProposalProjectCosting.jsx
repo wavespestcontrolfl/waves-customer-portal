@@ -30,7 +30,7 @@ export default function ProposalProjectCosting({ value, onChange, totals, revenu
         </div>
         <div className="flex justify-between items-center gap-2">
           <span className="tabular-nums">Extended cost: {dollars(proposalLineAmount({ quantity: row.quantity, unitPrice: row.unitCost }, costRowOccurrences(row)))}</span>
-          {!disabled && <Button variant="ghost" size="sm" onClick={() => onChange({ ...costing, rows: costing.rows.filter((_, i) => i !== index) })}><Trash2 size={14} /> Remove cost</Button>}
+          {!disabled && <Button variant="ghost" size="sm" onClick={() => onChange({ ...costing, rows: costing.rows.filter((_, i) => i !== index) })}><Trash2 size={14} /> Remove</Button>}
         </div>
       </div>)}
       {!disabled && <Button size="sm" disabled={costing.rows.length >= 100} onClick={() => onChange({ ...costing, rows: [...costing.rows, { category: 'other', phase: '', description: '', quantity: '', unit: 'each', unitCost: '', occurrences: 1 }] })}><Plus size={14} /> Add project cost</Button>}

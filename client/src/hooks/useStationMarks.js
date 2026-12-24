@@ -2,12 +2,13 @@
 // the typed counts they give (lib/station-checks.js), for one visit.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  EMPTY_STATION_MARKS, flagStationMark, mergeHeardStationExceptions, stationAutoCounts, tapStationMark,
+  EMPTY_STATION_MARKS, checkedStatuses, checkEveryStation, flagStationMark, mergeHeardStationExceptions, stationAutoCounts, tapInspectedStation, tapStationMark,
 } from '../lib/station-checks';
 
 const pinnedIds = (registry) => registry.stations.filter((station) => station.pinned).map((station) => station.id);
 
-export default function useStationMarks({ program, registry, registryRef }) {
+export default function useStationMarks({ program, registry, registryRef, visitOutcome = 'completed' }) {
+  const inspectionOnly = visitOutcome === 'inspection_only';
   const [marks, setMarks] = useState(EMPTY_STATION_MARKS);
   const marksRef = useRef(marks);
   marksRef.current = marks;
@@ -21,7 +22,7 @@ export default function useStationMarks({ program, registry, registryRef }) {
   useEffect(() => {
     if (registry.state !== 'ready') return;
     const live = new Set(idsKey.split(','));
-    const gone = Object.keys(marksRef.current.statuses).filter((id) => !live.has(id));
+    const gone = Object.keys(checkedStatuses(marksRef.current, true)).filter((id) => !live.has(id));
     if (!gone.length) return;
     const drop = (map) => Object.fromEntries(Object.entries(map).filter(([id]) => live.has(id)));
     const current = marksRef.current;
@@ -30,14 +31,19 @@ export default function useStationMarks({ program, registry, registryRef }) {
 
   // The marks a note's read would leave, without landing them.
   const heardMarks = useCallback(
-    (exceptions) => mergeHeardStationExceptions(marksRef.current, exceptions, pinnedIds(registryRef.current)),
-    [registryRef],
+    (exceptions) => mergeHeardStationExceptions(marksRef.current, exceptions, pinnedIds(registryRef.current), inspectionOnly),
+    [registryRef, inspectionOnly],
   );
-  const countsFor = useCallback((next) => (
-    registryRef.current.state === 'ready'
-      ? stationAutoCounts({ program, activeKeys: pinnedIds(registryRef.current), statuses: next.statuses })
-      : null
-  ), [program, registryRef]);
+  const countsFor = useCallback((next) => {
+    const ready = registryRef.current.state === 'ready';
+    // A declined visit checked nothing, whether or not the stations loaded.
+    if (!ready && visitOutcome !== 'customer_declined') return null;
+    const statuses = checkedStatuses(next, inspectionOnly);
+    const { total_stations: total, ...visitCounts } = stationAutoCounts({
+      program, activeKeys: pinnedIds(registryRef.current), statuses, visitOutcome, isExplicit: (id) => Object.hasOwn(statuses, id),
+    });
+    return ready && total !== undefined ? { total_stations: total, ...visitCounts } : visitCounts;
+  }, [program, registryRef, inspectionOnly, visitOutcome]);
 
   return {
     marks,
@@ -49,7 +55,8 @@ export default function useStationMarks({ program, registry, registryRef }) {
       if (next !== marksRef.current) commit(next);
       return next;
     },
-    tap: (id) => commit(tapStationMark(marksRef.current, id)),
+    tap: (id) => commit((inspectionOnly ? tapInspectedStation : tapStationMark)(marksRef.current, id)),
+    checkAll: () => commit(checkEveryStation(marksRef.current, pinnedIds(registryRef.current))),
     flag: (id) => commit(flagStationMark(marksRef.current, id)),
   };
 }

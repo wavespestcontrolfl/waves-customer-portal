@@ -168,6 +168,16 @@ async function widths(page,state,surface) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+// The Payment and More buttons hold these; the rest are on the row.
+const IN_LIST = { 'Add payment':'Payment','Apply credit':'Payment','Payment plan':'Payment','Charge card on file':'Payment','Annual prepay':'More actions' };
+// Presses an open invoice's action and returns the button that gets focus back.
+async function pressAction(page,name) {
+  const opener = page.getByRole('button',{name:IN_LIST[name] || name,exact:true});
+  await opener.click();
+  if (IN_LIST[name]) await page.getByRole('dialog').getByRole('button',{name,exact:true}).click();
+  return opener;
+}
+
 async function answer(page,label) {
   const question=page.getByRole('dialog',{name:'Confirmation',exact:true});
   await question.getByRole('button',{name:label,exact:true}).click();
@@ -228,7 +238,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await page.goForward();await page.getByRole('button',{name:'Send receipt',exact:true}).waitFor();
 
   await invoiceRoute(page,server);
-  await page.getByRole('button',{name:'Add payment',exact:true}).click();
+  await pressAction(page,'Add payment');
   let dialog=page.getByRole('dialog',{name:'Add payment',exact:true});
   await dialog.getByText(/billing@example.invalid/).waitFor();
   await dialog.getByRole('button',{name:'Zelle',exact:true}).click();
@@ -261,7 +271,7 @@ async function failureWorkflows(page,server,state,report,name) {
   assert.deepEqual(writes.map(request=>request.body),Array(2).fill({resend:true,invoiceRecipientEmail:'alternate@example.invalid',invoiceRecipientName:'Example Accounts',saveBillingRecipient:false}));
 
   key=`GET /api/admin/invoices/${invoice.id}/credit-context`;state.failures.add(key);
-  await page.getByRole('button',{name:'Apply credit',exact:true}).click();
+  await pressAction(page,'Apply credit');
   dialog=page.getByRole('dialog',{name:'Apply account credit',exact:true});
   await dialog.getByText(/Couldn't load account credit/).waitFor();
   assert.equal(await dialog.getByText('$0.00',{exact:true}).count(),0,'Credit read failure is not zero');
@@ -274,7 +284,7 @@ async function failureWorkflows(page,server,state,report,name) {
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);
   assert.deepEqual(writes.map(request=>request.body),Array(2).fill({waiveSetupFee:true,note:'Retain account credit note.'}));
 
-  await page.getByRole('button',{name:'Payment plan',exact:true}).click();
+  await pressAction(page,'Payment plan');
   dialog=page.getByRole('dialog',{name:'Create payment plan',exact:true});
   await dialog.getByLabel('Payment amount',{exact:true}).fill('40');
   await dialog.getByLabel('Start date',{exact:true}).fill('2099-01-01');
@@ -285,7 +295,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await submit.click();await dialog.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);assert.deepEqual(writes[0].body,writes[1].body);
 
-  await page.getByRole('button',{name:'Annual prepay',exact:true}).click();
+  await pressAction(page,'Annual prepay');
   dialog=page.getByRole('dialog',{name:'Mark as annual prepay',exact:true});
   await dialog.getByLabel('Plan label').fill('Synthetic annual coverage');
   submit=dialog.getByRole('button',{name:'Mark prepaid',exact:true});key=`POST /api/admin/invoices/${invoice.id}/annual-prepay`;
@@ -348,14 +358,18 @@ async function initialWorkflow(page, server, state, report, name) {
   await geometry(page, state, 'Invoice directory');
   await widths(page,state,'Invoice directory');
   await page.getByRole('button', { name: /Avery Example.*WPC-QA-001/ }).click();
-  await page.getByRole('button', { name: 'Add payment', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Payment', exact: true }).waitFor();
   await page.getByText(attachment.file_name, { exact: true }).waitFor();
   await page.getByText('Automated follow-ups', { exact: true }).waitFor();
   await screenshot(page, report, `${name}-expanded`);
   await geometry(page, state, 'Expanded invoice');
   await widths(page,state,'Expanded invoice');
-  await page.getByRole('button', {name:'Add payment',exact:true}).scrollIntoViewIfNeeded();
-  await screenshot(page,report,`${name}-invoice-actions`);
+  for (const list of ['Payment','More actions']) {
+    await page.getByRole('button',{name:list,exact:true}).click();
+    await screenshot(page,report,`${name}-list-${list.split(' ')[0].toLowerCase()}`);
+    await geometry(page,state,`${list} list`);
+    await page.keyboard.press('Escape');
+  }
   for (const [buttonName, dialogName, slug] of [
     ['Resend','Resend invoice','send'],
     ['Add payment','Add payment','payment'],
@@ -364,8 +378,7 @@ async function initialWorkflow(page, server, state, report, name) {
     ['Annual prepay','Mark as annual prepay','annual-prepay'],
     ['Charge card on file','Charge card on file','saved-card'],
   ]) {
-    const opener = page.getByRole('button', { name: buttonName, exact: true });
-    await opener.click();
+    const opener = await pressAction(page, buttonName);
     const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
     await dialog.waitFor();
     await page.waitForFunction(() => !/Loading (recipients|account credit|annual prepay|cards)/.test(document.querySelector('[role="dialog"]').textContent));

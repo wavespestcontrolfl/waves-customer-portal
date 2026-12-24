@@ -9,8 +9,9 @@ const constants = require('../services/pricing-engine/constants');
 
 const SLABS = [3000, 3500, 4500, 6832, 10000, 13500];
 const preslab = (sqft, productKey) => pricePreSlabTermiticide({ slabSqFt: sqft }, { productKey }).price;
+// At 6 in deep, the depth these prices were shown at.
 const trench = (productKey, applicationRate, lf) => priceTrenching({}, {
-  productKey, applicationRate, labelConfirmed: true, measurements: { perimeterLF: lf, concreteLF: 0 },
+  productKey, applicationRate, labelConfirmed: true, trenchDepthFt: 0.5, measurements: { perimeterLF: lf, concreteLF: 0 },
 });
 
 describe('LESCO Crosscheck Plus bifenthrin cost', () => {

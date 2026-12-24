@@ -34,6 +34,7 @@ describe('needs-me AI default ownership and deadlines', () => {
       ['leads_awaiting_contact', 1],
       ['estimate_drafts_unsent', 4],
       ['estimates_expiring', 4],
+      ['quiet_callers', 24],
       ['ai_escalations_pending', 4],
       ['service_requests_new', 4],
       ['payments_failed_today', 4],

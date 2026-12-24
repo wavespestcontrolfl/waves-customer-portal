@@ -439,5 +439,7 @@ describe('findSourceCall options (other-spelling resend reads the extraction onl
   test('onlyCustomerId keeps ONLY that customer\'s calls (the other-spelling resend needs a positive link)', async () => {
     const { calls } = await run({ requireRecording: false, requireSettled: true, onlyCustomerId: 'c1' });
     expect(calls).toContainEqual(['where', 'customer_id', 'c1']);
+    // A call known only by a saved second phone is not a positive link.
+    expect(calls).toContainEqual(['whereRaw', require('../services/call-second-phone').notHeldBySecondPhoneSql()]);
   });
 });

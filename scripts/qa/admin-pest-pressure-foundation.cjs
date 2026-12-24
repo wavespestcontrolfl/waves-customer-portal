@@ -154,7 +154,7 @@ async function main() {
 
     await scenario('configuration save and preview retain request payloads', async () => {
       await desktop.getByRole('switch', { name: 'Show component breakdown to customers' }).click();
-      await desktop.getByRole('button', { name: 'Save changes' }).click();
+      await desktop.getByRole('button', { name: 'Save', exact: true }).click();
       await desktop.getByText('Saved. 1 field updated.', { exact: true }).waitFor();
       await desktop.getByRole('spinbutton', { name: 'Client rating', exact: true }).fill('4');
       await desktop.getByRole('button', { name: 'Run preview' }).click();
@@ -172,7 +172,7 @@ async function main() {
       await dialog.waitFor();
       await dialog.getByLabel('New displayed score (0–5)').fill('3.7');
       await dialog.getByLabel(/Reason \(required, audited\)/).fill('Corrected from technician notes');
-      await dialog.getByRole('button', { name: 'Save override' }).click();
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click();
       await dialog.waitFor({ state: 'detached' });
       const recalc = report.requests.find((request) => request.path === '/admin/pest-pressure/scores/service-1/recalculate');
       const override = report.requests.find((request) => request.path === '/admin/pest-pressure/scores/service-1/override' && request.method === 'PUT');
@@ -187,7 +187,7 @@ async function main() {
       await mobile.getByRole('button', { name: 'Override', exact: true }).click();
       const dialog = mobile.getByRole('dialog', { name: 'Override Pest Pressure score' });
       await dialog.waitFor();
-      assert.equal(await dialog.getByRole('button', { name: 'Save override' }).count(), 1);
+      assert.equal(await dialog.getByRole('button', { name: 'Save', exact: true }).count(), 1);
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await shot(mobile, 'pest-pressure-mobile-override-390');
       await dialog.getByRole('button', { name: 'Cancel' }).click();

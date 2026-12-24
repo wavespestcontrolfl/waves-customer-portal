@@ -106,7 +106,7 @@ it('offers recovery retry after an initial history outage', async () => {
     : ok({ actions: [] })));
   render(<IntelligenceBarShell context="dispatch" />);
   fireEvent.click(await screen.findByText('Saved requests'));
-  const retry = await screen.findByRole('button', { name: 'Retry saved requests' });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   unavailable = false;
   fireEvent.click(retry);
   expect(await screen.findByRole('button', { name: /Synthetic Selected · completed/ })).toBeInTheDocument();

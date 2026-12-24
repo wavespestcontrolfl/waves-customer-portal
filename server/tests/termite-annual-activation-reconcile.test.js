@@ -582,11 +582,11 @@ describe('reconcileTermiteAnnualActivations sweep', () => {
         customer_id: 'cust-1',
         annual_plan_activation_status: 'awaiting_signature',
         annual_plan_deferred_invoice: baseAcceptContext(),
-        // Already attempted a few minutes ago (still today) — a
+        // Attempted just now, so still today at any hour — a
         // permanently-failing row (a structurally broken accept-context)
         // would otherwise retain this NULL-free stamp forever and re-win
         // the LIMIT every tick.
-        annual_plan_activation_attempted_at: new Date(Date.now() - 5 * 60 * 1000),
+        annual_plan_activation_attempted_at: new Date(),
       }],
     ]);
     const contracts = new Map([
@@ -867,10 +867,10 @@ describe('reconcileTermiteAnnualActivations sweep', () => {
       ['term-1', { id: 'term-1', source_estimate_id: 'est-1', prepay_invoice_id: 'invoice-1' }],
     ]);
     const invoices = new Map([
-      // Already attempted a few minutes ago (still today) — a permanently
+      // Attempted just now, so still today at any hour — a permanently
       // failing row (no deliverable channel) would otherwise retain all
       // three NULL delivery stamps forever and re-win the LIMIT every tick.
-      ['invoice-1', { id: 'invoice-1', total: 300, sent_at: null, annual_delivery_attempted_at: new Date(Date.now() - 5 * 60 * 1000) }],
+      ['invoice-1', { id: 'invoice-1', total: 300, sent_at: null, annual_delivery_attempted_at: new Date() }],
     ]);
     const { reconcileTermiteAnnualActivations, conn, sendViaSMSAndEmail } = setup({
       estimates, contracts: new Map(), terms, invoices,

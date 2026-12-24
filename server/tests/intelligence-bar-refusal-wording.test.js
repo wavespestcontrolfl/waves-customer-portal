@@ -191,7 +191,7 @@ describe('refusal wording: rewritten refusals carry a stable snake_case code', (
     ['reprice-visits-tools.js', "code: 'free_visit_unsupported'", 1],
     ['customer-link-tools.js', "code: 'by_owner_rule'", 2],
     ['customer-lifecycle-tools.js', "code: 'by_owner_rule'", 1],
-    ['ops-tools.js', "code: 'by_owner_rule'", 1],
+    ['ops-tools.js', "code: 'by_owner_rule'", 2],
     ['outcomes.js', "code: 'package_visit_two_linked'", 1],
 ])('%s has %s x%i', (file, needle, count) => {
     expect(sources[file].split(needle).length - 1).toBe(count);

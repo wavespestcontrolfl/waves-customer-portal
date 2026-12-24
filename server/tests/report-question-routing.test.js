@@ -661,24 +661,24 @@ describe('service report — every shipped chip answers its own category (AW-06)
       .toBe('This week: check the rain before you water Leave the turf irrigation off for now.');
   });
 
-  test('chip "How do I keep the weeds from spreading?" answers with the lawn trend/score breakdown', () => {
+  test('chip "How do I keep the weeds from spreading?" answers with the findings of this visit, no score', () => {
     expect(answerServiceReportQuestion({ question: 'How do I keep the weeds from spreading?', data: lawnData }))
-      .toMatch(/weed control/i);
+      .toMatch(/^Lawn snapshot summary\.\nThin patch by the mailbox\./);
   });
 
-  test('chip "What are the stress areas you flagged?" answers with the lawn trend/score breakdown', () => {
+  test('chip "What are the stress areas you flagged?" answers with the findings of this visit, no score', () => {
     expect(answerServiceReportQuestion({ question: 'What are the stress areas you flagged?', data: lawnData }))
-      .toMatch(/stress\/damage/i);
+      .toMatch(/^Lawn snapshot summary\.\nThin patch by the mailbox\./);
   });
 
-  test('chip "How can I thicken up the thin areas?" answers with the lawn trend/score breakdown', () => {
+  test('chip "How can I thicken up the thin areas?" answers with the findings of this visit, no score', () => {
     expect(answerServiceReportQuestion({ question: 'How can I thicken up the thin areas?', data: lawnData }))
-      .toMatch(/Lawn snapshot summary|overall/i);
+      .toMatch(/^Lawn snapshot summary\.\nThin patch by the mailbox\./);
   });
 
-  test('chip "How do I get more even color?" answers with the lawn trend/score breakdown', () => {
+  test('chip "How do I get more even color?" answers with the findings of this visit, no score', () => {
     expect(answerServiceReportQuestion({ question: 'How do I get more even color?', data: lawnData }))
-      .toMatch(/color\/nutrients/i);
+      .toMatch(/^Lawn snapshot summary\.\nThin patch by the mailbox\./);
   });
 
   // Known pre-existing architecture gap, not introduced by this fix and out
@@ -696,9 +696,16 @@ describe('service report — every shipped chip answers its own category (AW-06)
       .toMatch(/Recommended next step: Keep mowing at 3\.5 inches/);
   });
 
-  test('chip "How is my lawn trending?" answers the lawn trend/score breakdown', () => {
+  test('"What is my lawn score?" is answered with the findings, never the saved score', () => {
+    const data = { ...lawnData, lawnAssessment: { ...lawnData.lawnAssessment, scores: { overallScore: 82, turfDensity: 80, weedSuppression: 90, colorHealth: 78, stressDamage: 61 } } };
+    const answer = answerServiceReportQuestion({ question: 'What is my lawn score?', data });
+    expect(answer).toMatch(/^Lawn snapshot summary\./);
+    expect(answer).not.toMatch(/82|80|90|78|61|%|overall/);
+  });
+
+  test('chip "How is my lawn trending?" answers with the findings of this visit, no score', () => {
     expect(answerServiceReportQuestion({ question: 'How is my lawn trending?', data: lawnData }))
-      .toMatch(/Lawn snapshot summary/);
+      .toMatch(/^Lawn snapshot summary\.\nThin patch by the mailbox\./);
   });
 
   // AW-06 r1: a question that names both a treatment cue and a lawn-trend

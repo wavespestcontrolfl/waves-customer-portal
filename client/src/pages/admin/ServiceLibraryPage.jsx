@@ -95,7 +95,7 @@ const LATEST_FAILED = "The latest values did not load. Try again.";
 
 function serviceSaveLabel(saving, isNew) {
   if (saving) return "Saving...";
-  return isNew ? "Create Service" : "Save Changes";
+  return isNew ? "Create Service" : "Save";
 }
 
 function parseProducts(service) {

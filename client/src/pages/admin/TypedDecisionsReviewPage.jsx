@@ -418,7 +418,7 @@ export default function TypedDecisionsReviewPage({ embedded = false } = {}) {
         </div>
       )}
       {hasMore && reviews.length > 0 && (
-        <Button variant="secondary" loading={loadingMore ? true : undefined} onClick={loadOlder}>Load older</Button>
+        <Button variant="secondary" loading={loadingMore ? true : undefined} onClick={loadOlder}>Load</Button>
       )}
     </UiSurface>
   );

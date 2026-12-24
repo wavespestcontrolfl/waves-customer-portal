@@ -10,6 +10,7 @@ const BASIS_WORDS = {
   gal: 'per gal',
   '100gal': 'per 100 gal',
   '50ft': 'per 50 ft',
+  '15ft': 'per 15 ft',
   '20ft': 'per 20 ft',
   spot: 'per spot',
   palm: 'per palm',

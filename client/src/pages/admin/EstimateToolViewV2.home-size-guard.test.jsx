@@ -71,7 +71,7 @@ describe('home-size guard on a generated estimate', () => {
     calculated = resultWith(pestLine({ footprintWasDefaulted: true }));
     await lookUpAndGenerate();
     expect(await screen.findByRole('dialog', { name: 'Confirmation' })).toHaveTextContent(/^Enter home sq ft\. Pest Control is priced by the home's size/);
-    expect(screen.queryByRole('button', { name: 'Save draft', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save', exact: true })).not.toBeInTheDocument();
   });
 
   it('guards bed bug and flea too — their lines land in the specialty list', async () => {
@@ -89,7 +89,7 @@ describe('home-size guard on a generated estimate', () => {
   it('honors an operator fee override — the typed amount prices, not the defaulted bracket', async () => {
     calculated = resultWith(pestLine({ footprintWasDefaulted: true, priceOverridden: true }));
     await lookUpAndGenerate();
-    expect(await screen.findByRole('button', { name: 'Save draft', exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Save', exact: true })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
   });
 
@@ -112,13 +112,13 @@ describe('home-size guard on a generated estimate', () => {
   it('lets a quote-required line through — it is not a price', async () => {
     calculated = resultWith(pestLine({ footprintWasDefaulted: true, quoteRequired: true }));
     await lookUpAndGenerate();
-    expect(await screen.findByRole('button', { name: 'Save draft', exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Save', exact: true })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
   });
 
   it('shows a price sized from a real home size', async () => {
     calculated = resultWith(pestLine({ footprintWasDefaulted: false }));
     await lookUpAndGenerate();
-    expect(await screen.findByRole('button', { name: 'Save draft', exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Save', exact: true })).toBeInTheDocument();
   });
 });

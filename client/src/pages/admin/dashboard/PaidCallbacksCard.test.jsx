@@ -27,7 +27,7 @@ it("keeps overdue work in front until refresh clears it, with ET deadlines and l
 it("offers retry on a failed source or feed and hides stale counts", () => {
   const retry = vi.fn();
   const { rerender } = render(<PaidCallbacksCard items={null} onRetry={retry} />);
-  fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+  fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
   expect(retry).toHaveBeenCalledOnce();
   rerender(<PaidCallbacksCard items={[item]} error onRetry={retry} />);
   expect(screen.getByText(/Couldn’t check paid callbacks/)).toBeVisible();

@@ -34,7 +34,7 @@ describe("Admin billing failure and draft boundaries", () => {
     expect(screen.queryByText("0 visits · 0 customers · $0.00")).not.toBeInTheDocument();
     expect(screen.queryByText(/No uninvoiced visits/)).not.toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("No uninvoiced visits in the last 90 days.");
     expect(screen.getByText("0 visits · 0 customers · $0.00")).toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
@@ -51,7 +51,7 @@ describe("Admin billing failure and draft boundaries", () => {
     fireEvent.change(dialog.getByLabelText(/Payer name/), { target: { value: "Example payer" } });
     fireEvent.change(dialog.getByLabelText("Payment terms"), { target: { value: "net30" } });
     fireEvent.change(dialog.getByLabelText("Notes"), { target: { value: "Keep this draft" } });
-    const save = dialog.getByRole("button", { name: "Save payer" });
+    const save = dialog.getByRole("button", { name: "Save" });
     act(() => { fireEvent.click(save); fireEvent.click(save); });
     expect(save).toBeDisabled();
     expect(dialog.getByLabelText("Notes")).toBeDisabled();
@@ -193,7 +193,7 @@ describe("Admin billing failure and draft boundaries", () => {
     render(<MemoryRouter><PayersPage /></MemoryRouter>);
     await screen.findByText("Directory unavailable");
     expect(screen.queryByText(/No payers yet/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByRole("button", { name: `Edit ${payer.display_name}` });
     expect(fetch.mock.calls.every(([url, options]) => url === "/api/admin/payers?includeInactive=true" && !options?.method)).toBe(true);
   });
@@ -347,7 +347,7 @@ describe("Admin billing failure and draft boundaries", () => {
     render(<UiSurface><PayerArAgingDialog onClose={vi.fn()} /></UiSurface>);
     await screen.findByText("AR unavailable");
     expect(screen.queryByText(/No unpaid statements/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText(/No unpaid statements/);
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   });

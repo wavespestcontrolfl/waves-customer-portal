@@ -38,7 +38,7 @@ function pestService(overrides = {}) {
 // completion-product-defaults.test.jsx) — the server resolver always
 // answers source 'none' here, so the fetch stub just needs to be well
 // formed; it plays no role in this file's coverage.
-function stubFetch() {
+function stubFetch(extra = {}) {
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     if (String(url).includes('/default-products')) {
       return {
@@ -49,6 +49,7 @@ function stubFetch() {
           source: 'none', products: [], unresolved: [],
           // Room under the yearly Taurus label limit, so the house mix keeps Taurus.
           taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+          ...extra,
         }),
       };
     }
@@ -209,4 +210,18 @@ it('applies the same mix and the same outcome gating to a one-time pest visit sc
   const outcomeSelect = screen.getByDisplayValue('Completed');
   fireEvent.change(outcomeSelect, { target: { value: 'inspection_only' } });
   await waitFor(() => expect(screen.queryByText('Taurus SC')).toBeNull());
+});
+
+it("works Crosscheck out from a tested sprayer's weaker mix, also when the gallons are typed", async () => {
+  stubFetch({ pestBand: { status: 'tested', galPer1000: 2, crosscheckPerGal: 0.5, lowered: true, note: 'Crosscheck is mixed weaker.' } });
+  const products = pestCatalog.map((row) => (row.id === 'p2' ? { ...row, default_rate: '0.33-1', default_unit: 'fl_oz/gal', application_method: 'spot_treatment' } : row));
+  await act(async () => { render(<CompletionPanel service={pestService()} products={products} onClose={() => {}} onSubmit={vi.fn()} />); });
+  await screen.findByText('LESCO Crosscheck Plus');
+  // A typical home, 240 ft x 6 ft at 2 gal per 1,000 sq ft: 2.75 gal at 0.5 fl oz.
+  expect(screen.getByDisplayValue('1.35')).toBeTruthy();
+  expect(screen.getByDisplayValue('0.5')).toBeTruthy();
+  const [gallons] = screen.getAllByPlaceholderText('Gal');
+  fireEvent.change(gallons, { target: { value: '4' } });
+  await waitFor(() => expect(screen.getByDisplayValue('2')).toBeTruthy());
+  expect(screen.getByText('Crosscheck is mixed weaker.')).toBeTruthy();
 });

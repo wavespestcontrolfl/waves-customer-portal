@@ -160,7 +160,7 @@ describe('zone vocabulary on stored rows', () => {
   test('the model-facing schema and prompt digest do not move with the shot list', () => {
     // The shot list is a request-contract and UI change only: P19 owns the prompt.
     expect(visit.PHOTO_ZONES).toEqual(['front', 'close_up', 'trouble']);
-    expect(visit.PROMPT_VERSION).toBe('lawn-visit-v1');
+    expect(visit.PROMPT_VERSION).toBe('lawn-visit-v2');
   });
 });
 

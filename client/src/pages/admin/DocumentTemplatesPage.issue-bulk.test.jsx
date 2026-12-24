@@ -251,7 +251,7 @@ it("a failed customer search says so instead of 'no matching customers', and Try
   expect(screen.queryByText("No matching customers found.")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Customer")).toHaveValue("Jordan");
 
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("button", { name: /Jordan Example/ })).toBeInTheDocument();
   expect(screen.queryByText("Customer search failed.")).not.toBeInTheDocument();
   expect(searches).toBe(2);

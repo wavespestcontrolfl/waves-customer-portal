@@ -263,7 +263,7 @@ export const PRODUCT_READ_FAILED = "I couldn't read the products from your note.
 // The products the note names, read when the report is written and applied as
 // unconfirmed rows: `read(note)` asks, `settle(fill, sprayMethod)` turns the answer
 // into taps and answers the rows as they then stand (the report is written from
-// those; `note` is the note that was read). Confirms and Checks hold Complete & send until the tech answers each.
+// those; `note` is the note that was read). Confirms and Checks hold Send and finish until the tech answers each.
 // `products` is the sheet's useProductRows; `ops` its row rules.
 // `sprayFromNote` (a plain pest visit): a spray's way is the note's own read, so a
 // product's spoken spray way is not a tap. A specialty visit has no such read: its
@@ -509,7 +509,7 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
   if (!voice.fillEnabled) return null;
   return (
     <section className="tech-visit-choice-section">
-      <Button
+      <Button aria-label="Fill products from my note"
         type="button"
         variant="primary"
         className="tech-visit-action tech-visit-wide"
@@ -517,7 +517,7 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
         disabled={locked || busy || voice.filling || !note.trim()}
         onClick={() => voice.fill(note)}
       >
-        Fill products from my note
+        Fill
       </Button>
       {voice.error && <p className="tech-visit-muted tech-visit-status--warn" role="status">{voice.error}</p>}
     </section>
@@ -565,7 +565,7 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
           finishRef={finishRef}
         />
       ) : supported ? (
-        <Button
+        <Button aria-label="Talk: tell me what you did"
           type="button"
           variant="primary"
           className="tech-visit-action tech-visit-wide tech-voice-mic"
@@ -574,7 +574,7 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
           aria-pressed={false}
         >
           <MicGlyph size={24} />
-          Tell me what you did
+          Talk
         </Button>
       ) : null}
       {error && <p className="tech-visit-muted tech-visit-status--warn" role="status">{error}</p>}
@@ -597,7 +597,7 @@ function ChecksSection({ checks, locked, onDismiss }) {
           <li key={check.id} className="tech-visit-check">
             <span className="tech-visit-check-text">{check.text}</span>
             <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => onDismiss(check.id)}>
-              {'✓ Got it'}
+              {'✓ Done'}
             </Button>
           </li>
         ))}

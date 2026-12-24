@@ -80,8 +80,8 @@ describe.each([
     expect(screen.queryByText(/add note/i)).toBeNull();
   });
 
-  it.each([['admin', 1], ['technician', 0]])('offers Edit customer to the office only (%s)', async (role, count) => {
+  it.each([['admin', 1], ['technician', 0]])('offers Edit to the office only (%s)', async (role, count) => {
     await mount(role, props);
-    expect(screen.queryAllByRole('button', { name: 'Edit customer' })).toHaveLength(count);
+    expect(screen.queryAllByRole('button', { name: 'Edit' })).toHaveLength(count);
   });
 });

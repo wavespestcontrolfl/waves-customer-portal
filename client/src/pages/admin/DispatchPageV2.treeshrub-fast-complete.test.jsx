@@ -23,7 +23,7 @@ vi.mock('./SchedulePage', () => ({
 vi.mock('../../components/tech/FastCompleteTreeShrubSheet', () => ({
   default: ({ service, onClose, onCompleted, onFullForm }) => (
     <div>
-      Tree and shrub sheet for {service.id} <span data-testid="sheet-access">{(service.propertyAlerts || []).map((a) => a.text).join('|')}</span>
+      Tree and shrub sheet for {service.id} <span data-testid="sheet-phone">{service.customerPhone}</span> <span data-testid="sheet-access">{(service.propertyAlerts || []).map((a) => a.text).join('|')}</span>
       <button type="button" onClick={() => onClose()}>Sheet close</button>
       <button type="button" onClick={() => onCompleted()}>Sheet completed</button>
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoicePaymentActionRequired: true })}>Sheet completed unpaid</button>
@@ -172,6 +172,12 @@ describe('shouldOpenTreeShrubFastComplete', () => {
 // Schedule access codes (owner ruling 2026-10-26): the sheet's copy of the row
 // keeps the codes, so the Complete service header can show them (Codex P2 on #6784).
 const ACCESS = { propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood)' }, { type: 'pet', text: '1 dog' }] };
+
+it('gives the sheet the customer\'s phone, for Call and Text', async () => {
+  mount([visit('svc-ts-phone', { customerPhone: '+19415550100' })]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-ts-phone' }));
+  expect(await screen.findByTestId('sheet-phone')).toHaveTextContent('+19415550100');
+});
 
 describe('the Fast Complete sheet gets the row\'s gate codes', () => {
   it('passes them through', async () => {

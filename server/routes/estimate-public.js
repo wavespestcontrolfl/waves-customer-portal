@@ -12,7 +12,6 @@ const { greetingFirstToken, estimateGreetingFirstToken, estimateGreetingFirstNam
 // rule (dependency-free module: partial test mocks can't blank a guard).
 const { DELIVERY_CLAIM_NOT_LIVE_SQL, REPRICE_PENDING_ABSENT_SQL, ADDRESS_UNVERIFIED_ABSENT_SQL, callSideBlockForEstimateData, estimateOffCustomerSurface } = require('../utils/estimate-claim-sql');
 const { lockCustomerComms, tryLockCustomerComms } = require('../utils/customer-comms-lock');
-const TwilioService = require('../services/twilio');
 const { applyContactNormalization } = require('../utils/intake-normalize');
 const { verifyStaffBearer } = require('../middleware/admin-auth');
 const smsTemplatesRouter = require('./admin-sms-templates');
@@ -80,8 +79,6 @@ const {
   reconcilePricedTrenchingWarrantyEvidence,
 } = require('../../shared/estimate-purchased-warranty.cjs');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
-const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
-const { lockSmsPhone, withSmsConsentLock } = require('../utils/customer-comms-lock');
 const AppointmentReminders = require('../services/appointment-reminders');
 const { WAVEGUARD: PRICING_WAVEGUARD } = require('../services/pricing-engine/constants');
 const { pricedTreeShrubPalmCount } = require('../services/pricing-engine/tree-shrub-palm-priced');
@@ -101,7 +98,7 @@ const { generateEstimate } = require('../services/pricing-engine');
 const { PEST, ONE_TIME, ANNUAL_PREPAY_DISCOUNT_PCT, LAWN_PRICING_V2, LAWN_TIERS, areaAddOnConfig } = require('../services/pricing-engine/constants');
 const { storedOneTimeAnchorPerApp, oneTimePestNoHomeAgeReplaySignal, quarterlyPerAppWithoutHomeAge } = require('../services/pricing-engine/one-time-pest-home-age');
 const { newRuleChoiceAmount } = require('../services/pricing-engine/one-time-pest-price');
-const { isRetiredTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
+const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
 const addonDefaults = require('../config/addon-defaults-by-frequency');
 const BillingCadence = require('../services/billing-cadence');
 const {
@@ -178,6 +175,7 @@ const { fieldFindingPhotoDocBlock } = require('../services/field-finding-publica
 const { photoAssessmentDocBlock } = require('../services/estimate-photo-assessment');
 const { noVisitLinePageBlock } = require('../services/estimate-no-visit-line');
 const { isMistingSystemIdentity, isMistingSelection, mistingCustomerFacts } = require('../utils/mosquito-misting-system');
+const { estimatePageServiceKey: recurringServiceKey } = require('../services/estimates/recurring-service-key');
 
 function lawnCalendarBlock(services) {
   if (!featureGates.isEnabled('estimateLawnCalendar')) return {};
@@ -4250,54 +4248,6 @@ function sameDayVisitTotalForPricingFrequency(frequency = {}, opts = {}) {
   return null;
 }
 
-function recurringServiceKey(svc = {}) {
-  const raw = String(svc.service || svc.key || svc.name || svc.label || svc.displayName || '').toLowerCase();
-  const words = raw.replace(/[_-]+/g, ' ');
-  if (
-    raw.includes('palm_injection')
-    || raw.includes('palm_treatment')
-    || /\bpalm injection\b|\bpalm tree\b|\bpalms?\b/.test(words)
-  ) return 'palm_injection';
-  // NOT commercial — commercial_rodent_bait must reach the commercial block below
-  // and keep its distinct (non-WaveGuard-discountable) key.
-  if (
-    !raw.includes('commercial') && (
-      raw.includes('rodent_bait')
-      || raw.includes('rodent_monitoring')
-      || (raw.includes('rodent') && /bait|station|monitor/.test(raw))
-    )
-  ) return 'rodent_bait';
-  if (!raw.includes('commercial') && /\brodent\b|\brat\b|\bmouse\b|\bmice\b/.test(words)) return 'rodent';
-  // The mosquito MISTING system plan (GATE_MOSQUITO_MISTING) is its own service, never the barrier mosquito program: the
-  // converter's key function (estimate-converter.js) resolves it the same way and with the same shared predicate, so what the
-  // customer sees here is what acceptance creates. It runs before the commercial and residential mosquito checks.
-  if (isMistingSystemIdentity(raw)) return 'mosquito_misting';
-  // Commercial auto-priced lines must keep a DISTINCT key — otherwise the
-  // residential lawn/tree special-cases below normalize them to lawn_care /
-  // tree_shrub, which are WaveGuard-qualifying, and an existing commercial
-  // customer's flat commercial price gets discounted on accept (money bug).
-  if (raw.includes('commercial')) {
-    if (raw.includes('lawn') || raw.includes('turf')) return 'commercial_lawn';
-    if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'commercial_tree_shrub';
-    if (raw.includes('mosquito')) return 'commercial_mosquito';
-    // Only the recurring BAIT/monitoring/station programs get the bait key —
-    // commercial termite trenching/WDO or rodent trapping/exclusion are one-time
-    // specialty work, not the recurring line, and must not inherit its
-    // discount/tax/scheduling behavior (mirrors the residential rodent_bait gate).
-    if (raw.includes('termite') && /bait|station|monitor/.test(raw)) return 'commercial_termite_bait';
-    if (raw.includes('rodent') && /bait|station|monitor/.test(raw)) return 'commercial_rodent_bait';
-    if (raw.includes('pest')) return 'commercial_pest';
-  }
-  if (raw.includes('pest')) return 'pest_control';
-  if (raw.includes('lawn')) return 'lawn_care';
-  if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'tree_shrub';
-  if (raw.includes('mosquito')) return 'mosquito';
-  if (raw.includes('termite') && raw.includes('bait')) return 'termite_bait';
-  if (raw.includes('pre_slab') || raw.includes('pre-slab') || raw.includes('preslab') || raw.includes('slab_pretreat') || /\bpre\s+slab\b|\bslab\s+pre\s?treat\b/.test(words)) return 'pre_slab_termiticide';
-  if (raw.includes('termite') && /(trench|trenching|liquid|barrier|termidor|treatment)/.test(raw)) return 'termite_trenching';
-  return raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-}
-
 // Service-level policy comes from the canonical discount-engine predicates;
 // only the ROUTE-specific pieces stay inline (the lawn_care legacy early
 // branch, the LAWN_V2 floor-price policy marker, and the 'rodent' alias
@@ -5046,6 +4996,23 @@ function treeShrubBedAreaMetricValue({ treeShrubInputs = {}, inputs = {}, proper
   );
 }
 
+// "4 palms": only palms the price includes, the same count the palm line shows.
+function pricedPalmsText(pricingBundle, estData) {
+  const count = anchoredTreeShrubPalmCount(pricingBundle, estData);
+  if (!count) return null;
+  return count === 1 ? '1 palm' : `${count} palms`;
+}
+
+// Trees guessed from density give way to priced palms (they may be the same
+// plants; service-pricing.js), so neither the guessed count nor its density word
+// is shown beside a palm count. The same goes when the price counted no trees.
+// A draft-built quote has no mapped tsMeta, only the raw engine line.
+function palmsReplaceGuessedTrees(tsMeta, rawLine, palmSignal) {
+  const priced = tsMeta || rawLine;
+  if (!palmSignal || !priced) return false;
+  return priced.treeCountSource === 'density_estimate' || Number(priced.et ?? priced.treeCount) === 0;
+}
+
 function treeShrubProfileMetricValue({
   treeShrubInputs = {},
   inputs = {},
@@ -5053,6 +5020,8 @@ function treeShrubProfileMetricValue({
   property = {},
   propertyFeatures = {},
   resultStats = {},
+  palmSignal,
+  rawLine,
 } = {}) {
   const treeCount = firstPositiveNumber(
     treeShrubInputs.treeCount,
@@ -5085,7 +5054,8 @@ function treeShrubProfileMetricValue({
     resultStats.tsMeta?.shrubDensity,
   );
   const shrubSignal = shrubDensity ? `${shrubDensity} shrubs` : null;
-  const parts = [treeSignal, shrubSignal].filter(Boolean);
+  const shownTrees = palmsReplaceGuessedTrees(resultStats.tsMeta, rawLine, palmSignal) ? null : treeSignal;
+  const parts = [shownTrees, palmSignal, shrubSignal].filter(Boolean);
   return parts.length ? parts.join(', ') : null;
 }
 
@@ -5288,7 +5258,7 @@ function buildWaveGuardIntelligencePayload(estimate = {}, estData = {}, opts = {
     ? treeShrubBedAreaMetricValue({ treeShrubInputs, inputs, property, resultStats })
     : null;
   const treeShrubProfile = hasTreeShrub
-    ? treeShrubProfileMetricValue({ treeShrubInputs, inputs, inputFeatures, property, propertyFeatures, resultStats })
+    ? treeShrubProfileMetricValue({ treeShrubInputs, inputs, inputFeatures, property, propertyFeatures, resultStats, palmSignal: pricedPalmsText(opts.pricingBundle, parsedData), rawLine: findTreeShrubLineItem(estResult) })
     : null;
   // Landscape Complexity is suppressed on ANY mix including lawn (owner ask
   // 2026-07-10) — lawn estimates price off treatable turf, so it reads as
@@ -6855,7 +6825,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
       // Same sentence, same singular/plural rule, as the React PriceCard's
       // row-level bullet (client/src/lib/estimate-glass-copy.js#treeShrubPalmBulletText).
       const palmCareHtml = row.kind === 'tree_shrub' && treeShrubPalmCount
-        ? `<div class="service-price-detail">${escapeHtml(`Includes care for your ${treeShrubPalmCount} palm${treeShrubPalmCount === 1 ? '' : 's'} \u2014 seasonal palm nutrition and root-zone treatment when needed`)}</div>`
+        ? `<div class="service-price-detail">${escapeHtml(`Includes care for your ${treeShrubPalmCount} palm${treeShrubPalmCount === 1 ? '' : 's'} \u2014 slow-release palm fertilizer, plus insect treatment when needed`)}</div>`
         : '';
       return `
         <section class="service-price-card">
@@ -22381,6 +22351,19 @@ function retiredLawnRequoteNeeded(estData = null) {
   return recurringKeys.includes('lawn_care');
 }
 
+// Every saved shrub row, repeats included, says 4x on every key.
+function soldOfficeFourVisits(estData) {
+  const shrubs = (acceptanceServiceLists(estData, { preserveDuplicates: true }).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
+  return shrubs.length > 0 && shrubs.every(isOfficeFourVisitTreeShrubRow);
+}
+
+// An office 4x quote is current only while 4x is its one program. A 4x choice beside
+// 6x or 9x, or one also named as another tier, was never sold: requote.
+function officeFourVisitQuoteInconsistent(estData, [row, ...others]) {
+  const tiers = [row.key, row.tier].filter(Boolean);
+  return others.length > 0 || Number(row.v) !== 4 || tiers.some((tier) => tier !== 'four_x') || !soldOfficeFourVisits(estData);
+}
+
 // Tree & Shrub twin of retiredLawnRequoteNeeded (codex P1 r4): the retired
 // 4x Light / 12x Premium T&S condition must be part of the SHARED quote
 // requirement, not only the accept-time 409 — /data (canAccept),
@@ -22398,7 +22381,8 @@ function retiredTreeShrubRequoteNeeded(estData = null) {
   const rows = Array.isArray(resultStats?.ts) ? resultStats.ts : [];
   const tierKeys = rows
     .map((row) => treeShrubTierKey(row))
-    .filter((key) => ['light', 'standard', 'enhanced', 'premium'].includes(key));
+    .filter((key) => ['light', 'standard', 'enhanced', 'premium', 'four_x'].includes(key));
+  if (rows.some((row) => [row.key, row.tier].includes('four_x'))) return officeFourVisitQuoteInconsistent(estData, rows);
   if (tierKeys.length) {
     // enhanced (9x) is a live tier again as of 2026-07-23 (owner upsell
     // directive); a ladder with a current standard/enhanced tier keeps
@@ -22517,6 +22501,21 @@ const TREE_SHRUB_TIER_FIELD_KEYS = Object.freeze([
   'selectedTier', 'selected_tier',
 ]);
 
+// An office 4x sale (four_x, owner 2026-12-22): a tree & shrub row whose every tier
+// key says so, whose every visit count is 4, and whose cadence and catalog fields say
+// nothing but quarterly. A 4-visit row without the key is the retired plan, not this one.
+function isOfficeFourVisitTreeShrubRow(svc = {}) {
+  const present = (keys) => keys.map((key) => svc?.[key]).filter((value) => value != null && value !== '');
+  const tiers = present(TREE_SHRUB_TIER_FIELD_KEYS);
+  const visits = present(TREE_SHRUB_VISIT_COUNT_ALIAS_KEYS);
+  if (!tiers.length || !visits.length || recurringServiceKey(svc) !== 'tree_shrub') return false;
+  const numericCadences = present(TREE_SHRUB_CADENCE_FIELD_KEYS).map(Number).filter(Number.isFinite);
+  return tiers.every(isOfficeOnlyTreeShrubTier)
+    && [...visits, ...numericCadences].every((value) => Number(value) === 4)
+    && present(['serviceKey', 'service_key']).every((key) => key === 'tree_shrub_quarterly')
+    && require('../services/estimate-converter').explicitServiceCadence(svc) === 'quarterly';
+}
+
 // Retired T&S tiers = the 12x Premium AND, as of 2026-09-24 (owner
 // directive: stop offering quarterly tree & shrub care), the 4x Light. The
 // 9x Enhanced (every 6 weeks, tree_shrub_6week) was un-retired 2026-07-23
@@ -22528,6 +22527,7 @@ const TREE_SHRUB_TIER_FIELD_KEYS = Object.freeze([
 // cadence, never scheduled_services rows.
 function recurringTreeShrubRowAtRetiredCadence(estDataLike = null) {
   if (!estDataLike || typeof estDataLike !== 'object') return false;
+  if (soldOfficeFourVisits(estDataLike)) return false;
   const { recurringSvcList } = acceptanceServiceLists(estDataLike);
   const converter = require('../services/estimate-converter');
   return (recurringSvcList || []).some((svc) => {
@@ -25732,9 +25732,27 @@ function treeShrubPalmCountForEstData(estData = {}, freshEngineResult = null) {
   return tsLine ? pricedTreeShrubPalmCount(tsLine) : null;
 }
 
+const TREE_SHRUB_CADENCE_LABELS = Object.freeze({ four_x: 'Quarterly', standard: 'Bi-monthly', enhanced: 'Every 6 weeks' });
+
+// An office 4x row carries its year after the member discount. An existing customer
+// adding shrubs alone is shown, and accepts, that price: the one the office saved.
+function officeFourVisitDiscountedRow(row) {
+  const annual = Number(row?.annualAfterDiscount);
+  if (!isOfficeOnlyTreeShrubTier(row?.tier) || !(annual > 0) || !(row.v > 0)) return row;
+  return { ...row, ann: annual, mo: roundMonthly(annual / 12), pa: roundMonthly(annual / row.v) };
+}
+
+// One visit after the staff discount. An office 4x visit is its share of the final
+// year, rounded once, which is how it is billed.
+function treeShrubVisitPrice({ tierKey, visits, annual, perTreatmentBase, manualDiscountAmount }) {
+  if (perTreatmentBase == null) return null;
+  if (isOfficeOnlyTreeShrubTier(tierKey) && annual > 0) return roundMonthly(annual / visits);
+  return Math.max(0, roundMonthly(perTreatmentBase - (visits ? manualDiscountAmount / visits : 0)));
+}
+
 function treeShrubFrequenciesFromResultStats(estData = {}) {
   const resultStats = recurringResultStats(estData);
-  const rows = Array.isArray(resultStats.ts) ? resultStats.ts : [];
+  const rows = (Array.isArray(resultStats.ts) ? resultStats.ts : []).map(officeFourVisitDiscountedRow);
   const seen = new Set();
   const rawManualDiscount = normalizeManualDiscountSummary(estData);
   return rows
@@ -25747,7 +25765,8 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
       // or old stored ones. A stored row that still carries it fails closed
       // to the retired-cadence requote gate (retiredTreeShrubRequoteNeeded)
       // instead of rendering a selectable card.
-      if (!['standard', 'enhanced'].includes(tierKey) || seen.has(tierKey)) return null;
+      // four_x reaches a row only on an office 4x quote, as its single program.
+      if (!['standard', 'enhanced', 'four_x'].includes(tierKey) || seen.has(tierKey)) return null;
       seen.add(tierKey);
       const visits = finiteNumberOrNull(row.v ?? row.visitsPerYear ?? row.frequency);
       const monthlyBase = finiteNumberOrNull(row.mo ?? row.monthly);
@@ -25765,16 +25784,12 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
       const annual = annualBase != null
         ? Math.max(0, roundMonthly(annualBase - manualDiscountAmount))
         : (monthly != null ? roundMonthly(monthly * 12) : null);
-      const perTreatment = perTreatmentBase != null
-        ? Math.max(0, roundMonthly(perTreatmentBase - (visits ? manualDiscountAmount / visits : 0)))
-        : null;
+      const perTreatment = treeShrubVisitPrice({ tierKey, visits, annual, perTreatmentBase, manualDiscountAmount });
       // House convention: T&S tiers display as cadences (4=Quarterly,
       // 6=Bi-monthly, 9=Every 6 weeks), with the visit count in parens on
       // the pill (owner 2026-07-23). labelBase stays clean for the
       // "<cadence> tree & shrub program" included line.
-      const labelBase = tierKey === 'light' ? 'Quarterly'
-        : tierKey === 'enhanced' ? 'Every 6 weeks'
-        : 'Bi-monthly';
+      const labelBase = TREE_SHRUB_CADENCE_LABELS[tierKey];
       return {
         key: tierKey,
         label: visits ? `${labelBase} (${Math.round(visits)} visits)` : labelBase,
@@ -26863,8 +26878,9 @@ function finiteNumberOrNull(value) {
 function treeShrubTierRuntimeMeta(tierKey) {
   switch (String(tierKey || '').trim().toLowerCase()) {
     case 'light':
+    case 'four_x':
       return {
-        tierKey: 'light',
+        tierKey: String(tierKey).trim().toLowerCase(),
         serviceKey: 'tree_shrub_quarterly',
         name: 'Quarterly Tree & Shrub Care Service',
         frequencyKey: 'quarterly',
@@ -27064,7 +27080,7 @@ function markSelectedTreeShrubTierRows(rows = [], selectedTierKey = '') {
   const normalizedSelected = String(selectedTierKey || '').trim().toLowerCase();
   return rows.map((row) => {
     const tierKey = treeShrubTierKey(row);
-    if (!['light', 'standard', 'enhanced'].includes(tierKey)) return row;
+    if (!['light', 'standard', 'enhanced', 'four_x'].includes(tierKey)) return row;
     return {
       ...row,
       selected: tierKey === normalizedSelected,
@@ -27764,6 +27780,17 @@ function sectionFrequenciesForRecurringService(key, recurringService = {}, baseF
 
   const fallback = frequencyFromRecurringService(recurringService, key, recurringDiscount);
   return fallback ? [fallback] : [];
+}
+
+// The office 4x shrub program inside a bundle: one fixed entry under its own name.
+// The mirrored rows carry the billed amounts but the pest cadence's label.
+// Every other section passes through.
+function ownScheduleSectionFrequencies(estData, row, frequencies) {
+  if (!isOfficeFourVisitTreeShrubRow(row)) return frequencies;
+  const [program] = treeShrubFrequenciesFromResultStats(estData);
+  const [billed] = frequencies;
+  if (!program || !billed) return frequencies;
+  return [{ ...billed, key: program.key, label: program.label, included: program.included }];
 }
 
 function buildServiceSection({ key, category, label, isRecurring, isPest, frequencies, setupFee, oneTimeBreakdown, quoteRequired, memberKeys, excludeFromPctDiscount }) {
@@ -28580,7 +28607,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
               || recurringService.displayName || recurringServiceDisplayName(key) || serviceLabelForCategory(category)),
           isRecurring: true,
           isPest: key === 'pest_control',
-          frequencies: sectionFrequencies,
+          frequencies: ownScheduleSectionFrequencies(estData, recurringService, sectionFrequencies),
           setupFee: key === 'pest_control' ? waveGuardSetupFee : null,
           oneTimeBreakdown,
           quoteRequired: payload.quoteRequired === true,
@@ -32122,12 +32149,8 @@ router.get('/:token/pdf', estimatePdfLimiter, async (req, res, next) => {
 });
 
 // ── Per-service "full details" packet (live; kill switch GATE_SERVICE_DETAILS_PDF=false) ──────
-// GET streams the packet PDF; POST sends it to the contact info ALREADY ON
-// the estimate (email attachment or SMS link) — the destination is never
-// caller-supplied, so the token can't be used to spray documents at
-// arbitrary addresses. Both 404 unless the estimate is customer-viewable
-// (drafts stay dark even for staff: a send from a draft would be a
-// premature customer communication).
+// GET streams the packet PDF. It 404s unless the estimate is
+// customer-viewable (drafts stay dark even for staff).
 const serviceDetailsGateOn = () => process.env.GATE_SERVICE_DETAILS_PDF !== 'false';
 
 // Estimate token format gate (same pattern as estimate-slots-public.js):
@@ -32136,18 +32159,9 @@ const serviceDetailsGateOn = () => process.env.GATE_SERVICE_DETAILS_PDF !== 'fal
 // matching the route's entry in docs/public-route-contracts.md.
 const SERVICE_DETAILS_TOKEN_RE = /^[a-f0-9]{64}$|^[a-z0-9-]{3,80}$/i;
 
-const serviceDetailsSendLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 6,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: (req) => !!darkEstimateRouteFor(req),
-  message: { error: 'Too many requests. Please try again later.' },
-});
-
 // One-time lawn specialty lines (engine keys — estimate-one-time-copy.json)
 // carry the lawn prep & service guide too, so an estimate whose only lawn work
-// is one of these rows can fetch/send the 'lawn_care' packet — in its
+// is one of these rows can fetch the 'lawn_care' packet — in its
 // one-time variant (no visit count, re-service, or program promises). Keep in
 // step with the client's ONE_TIME_LAWN_GUIDE_SERVICES (EstimateViewPage.jsx).
 const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing']);
@@ -32261,549 +32275,6 @@ router.get('/:token/service-details/:serviceKey/pdf', dataLimiter, async (req, r
     res.set('Content-Type', 'application/pdf');
     res.set('Content-Disposition', `inline; filename="Waves_${serviceKey}_details.pdf"`);
     res.send(buffer);
-  } catch (err) { next(err); }
-});
-
-// In-process SMS send claims for /:token/service-details/send —
-// estimate:service:phone → epoch ms. See the dedup comment at the SMS branch.
-const serviceDetailsSmsClaims = new Map();
-const SERVICE_DETAILS_SMS_DEDUP_MS = 10 * 60 * 1000;
-// Pre-push audit P1 (b49be57b12 round 4): the concurrent-loser poll loop
-// below (3 attempts * 1.5s = 4.5s) is the whole window a genuinely
-// concurrent request needs to observe a withheld winner's durable stamp.
-// A claim row past this age is provably not concurrent with the request
-// that stamped it — comfortable margin over 4.5s — so a withheld claim
-// becomes reclaimable here, distinct from (and far shorter than) the
-// crash-recovery staleness window below. Without this, a withheld claim
-// row was only ever reclaimable after the FULL 10-minute crash-recovery
-// window, so a legitimate retap minutes later — after a fresh delivery
-// makes the offer eligible again — found the claim still held and could
-// never send.
-const WITHHELD_SMS_CLAIM_RECLAIM_SECONDS = 6;
-const POLICY_BLOCKED_CLAIM_OUTCOME = 'policy_blocked';
-// Recipient-level refusal from the policy chain on the packet text. The page
-// shows body.error as-is, so this doubles as the customer-facing copy: it
-// points at the PDF button and does not say why the text was refused.
-const SERVICE_DETAILS_SMS_UNAVAILABLE = Object.freeze({
-  ok: false,
-  error: 'Text is unavailable for this number — use the PDF button to view the details instead.',
-});
-
-router.post('/:token/service-details/send', serviceDetailsSendLimiter, async (req, res, next) => {
-  try {
-    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.set('Referrer-Policy', 'no-referrer');
-    if (!serviceDetailsGateOn()) return res.status(404).json({ error: 'Estimate not found' });
-    if (!SERVICE_DETAILS_TOKEN_RE.test(String(req.params.token || ''))) {
-      return res.status(404).json({ error: 'Estimate not found' });
-    }
-    const estimate = await db('estimates').where({ token: req.params.token }).first();
-    // Every bearer-token surface fails closed on the DURABLE call-side
-    // verdict, not just /data and the HTML page (codex P0, PR #3304 GH
-    // r9b): when estimate-side invalidation could not be written, the
-    // block lives on the call, and these routes would keep serving the
-    // wrong lead's content until the scheduler drained the queue.
-    if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: estimate?.status })) {
-      return res.status(404).json({ error: 'Estimate not found' });
-    }
-    if (!estimate || !isEstimateCustomerViewable(estimate)) {
-      return res.status(404).json({ error: 'Estimate not found' });
-    }
-    // Engine-authoritative pricing gate (#3750, GH codex P1 r25): this send
-    // re-delivers the estimate link (and a PDF that links back to it), so a
-    // row — or group link — the shared verdict refuses answers the family's
-    // generic 404, before either provider path.
-    {
-      const { estimateDeliverableUnderGate } = require('../services/pricing-authority-gate');
-      if (!(await estimateDeliverableUnderGate(db, estimate))) {
-        return res.status(404).json({ error: 'Estimate not found' });
-      }
-    }
-
-    // Structural fix (round 9, P0 "server/routes/estimate-public.js:25207"
-    // — the 5th finding on this route across 8 local-audit rounds; every
-    // prior round closed one MORE success/dedup site that skipped the
-    // recheck, and the claim-poll timeout site — a loser whose winner is
-    // still in flight has no recorded outcome and no sms_log row yet, so
-    // its poll times out and answers 502 while a fresh request for the
-    // SAME withheld estimate answers 404 — was the one no per-site patch
-    // could close, because it depends on ANOTHER request's timing. Moved
-    // here instead: this is now the VERY NEXT gate after the existing
-    // customer-viewable/call-side-hold/pricing-authority checks above,
-    // BEFORE channel/service validation, BEFORE contact resolution, and
-    // BEFORE any claim acquisition, dedup, or polling on either channel.
-    // A loser no longer depends on the winner's recorded outcome (or on
-    // ever reaching the claim machinery at all) to answer 404 for a
-    // withheld estimate — its OWN fresh read already decides that here,
-    // before either branch below even starts. The success-site withheldOr
-    // calls further down stay: the offer can still change DURING the
-    // send/dedup window between this read and the actual response, and
-    // the durable claim-outcome column stays useful for a genuinely
-    // in-flight concurrent winner that later resolves. This early gate is
-    // what closes the oracle for every remaining branch, including "the
-    // winner has no outcome yet".
-    const withheldOr = async (onEligible, onBlocked = () => res.status(404).json({ error: 'Estimate not found' })) => {
-      const { annualHandoffGuard } = require('../services/estimate-annual-guard');
-      const verdict = await annualHandoffGuard({ db, estimateIds: [estimate.id] })();
-      return verdict.blocked ? onBlocked() : onEligible();
-    };
-    return await withheldOr(async () => {
-    const serviceKey = String(req.body?.service || '');
-    const channel = String(req.body?.channel || '');
-    if (!['email', 'sms'].includes(channel)) {
-      return res.status(400).json({ error: 'channel must be email or sms' });
-    }
-    const { serviceDetailsAvailable, buildServiceDetailsContent, SERVICE_DETAILS_COPY } = require('../services/estimate-service-details');
-    // Generic 404, matching the GET route and the public-route contract — a
-    // distinct error here would make the send endpoint a service-membership
-    // oracle for bearer-token links.
-    const detailsScope = serviceDetailsAvailable(serviceKey)
-      ? await estimateServiceDetailsScope(estimate, { preferOneTime: req.body?.scope === 'one_time' })
-      : null;
-    if (!detailsScope || !detailsScope.keys.has(serviceKey)) {
-      return res.status(404).json({ error: 'Not found' });
-    }
-
-    // The estimate page's buttons render off /data's RESOLVED contact fields
-    // (linked customer/lead fallbacks) — gate the send on the same resolution
-    // so an estimate whose email/phone lives on the linked record doesn't
-    // show buttons that 400.
-    const contact = await resolveEstimateContactFields(estimate);
-    const firstName = (await resolveEstimateGreetingFirstName(estimate, contact)) || 'there';
-    const serviceTitle = SERVICE_DETAILS_COPY[serviceKey].title.replace(/ — Service Details$/, '');
-    // The pre-read verdict above is re-asserted IMMEDIATELY before each
-    // provider handoff (codex r14 P0 on #3804): a clarify re-price hold —
-    // or a linkage invalidation — stamped between the pre-read and the
-    // SendGrid/Twilio call would otherwise deliver a stale packet and an
-    // estimate link the renderer now refuses. Same generic 404 as the
-    // pre-read, the family's door; a fresh row, never the stale object.
-    const stillOnCustomerSurface = async () => {
-      const fresh = await db('estimates').where({ id: estimate.id }).first();
-      if (!fresh || !isEstimateCustomerViewable(fresh)) return false;
-      return !(await callSideBlockForEstimateData(db, parseEstimateDataSafe(fresh), { estimateStatus: fresh?.status }));
-    };
-    // Same canonical host every other estimate link uses
-    // (admin-estimate-persistence.estimateViewUrl).
-    // A one-time guide keeps its variant through the texted link.
-    // Only the lawn guide has a one-time variant; every other guide keeps one
-    // URL and one idempotency key regardless of the estimate's lawn scope.
-    const oneTimeLawnGuide = serviceKey === 'lawn_care' && detailsScope.lawnScope === 'one_time';
-    const pdfUrl = `https://portal.wavespestcontrol.com/api/estimates/${estimate.token}/service-details/${serviceKey}/pdf${oneTimeLawnGuide ? '?scope=one_time' : ''}`;
-
-    if (channel === 'email') {
-      if (!contact.customerEmail) return res.status(400).json({ error: 'No email on this estimate' });
-      const { serviceDetailsBuildOpts } = require('../services/estimate-service-details-specialty');
-      const content = await buildServiceDetailsContent(serviceKey, estimate, serviceDetailsBuildOpts(serviceKey, detailsScope));
-      const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
-      const buffer = await renderServiceDetailsPdf(content);
-      if (!(await stillOnCustomerSurface())) return res.status(404).json({ error: 'Estimate not found' });
-      const EmailTemplateLibrary = require('../services/email-template-library');
-      let result;
-      try {
-        result = await EmailTemplateLibrary.sendTemplate({
-          templateKey: 'estimate.service_details',
-          to: contact.customerEmail,
-          payload: {
-            first_name: firstName,
-            service_name: serviceTitle,
-            estimate_url: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`,
-          },
-          recipientType: estimate.customer_id ? 'customer' : 'lead',
-          recipientId: estimate.customer_id || null,
-          triggerEventId: `estimate_service_details:${estimate.id}:${serviceKey}`,
-          // One send per estimate+service+day — the button is customer-initiated
-          // but a retap shouldn't stack identical emails.
-          idempotencyKey: `estimate_service_details:${estimate.id}:${serviceKey}${oneTimeLawnGuide ? ':one_time' : ''}:${etDateString()}`,
-          categories: ['estimate_service_details'],
-          // Codex round 1 on #4608 (P1): content derivation would catch the
-          // estimate_url in the payload anyway, but the explicit id is
-          // cheaper (no regex/DB round trip through the rendered body).
-          estimateId: estimate.id,
-          attachments: [{
-            filename: `Waves_${serviceTitle.replace(/[^A-Za-z0-9]+/g, '_')}_Details.pdf`,
-            content: buffer.toString('base64'),
-            type: 'application/pdf',
-          }],
-          // SendGrid 4xx bodies can echo the recipient address — keep provider
-          // errors out of the logs and log a redacted reason below.
-          suppressProviderErrorLog: true,
-        });
-      } catch (err) {
-        const reason = err.status
-          ? `SendGrid ${err.status}`
-          : require('../services/email-template-library').redactEmailAddresses(err.message);
-        logger.error(`[estimate-public] service-details email failed for estimate ${estimate.id}: ${reason}`);
-        return res.status(502).json({ ok: false, error: 'Email could not be sent right now.' });
-      }
-      if (result.blocked) {
-        // Codex round 1 audit (P0, AGENTS.md public-route rule): a
-        // suppression block is address-level (recipient unsubscribed/
-        // bounced) and safe to surface as 409 — it says nothing about the
-        // estimate's own state. An annual-offer withhold is row-level, like
-        // the customer-viewable/call-side-hold check above, and must be
-        // indistinguishable from an unknown token — the same generic 404.
-        if (result.reason === 'annual_offer_withheld') return res.status(404).json({ error: 'Estimate not found' });
-        return res.status(409).json({ ok: false, error: 'Email is unavailable for this address — text yourself the link instead.' });
-      }
-      if (!result.sent) return res.status(502).json({ ok: false, error: 'Email could not be sent right now.' });
-      // Structural fix (round 6): EVERY success path here — a fresh
-      // dispatch and sendTemplate's own same-day idempotency dedup alike —
-      // answers through withheldOr, so a same-day repeat for a NOW-withheld
-      // estimate can never answer 200 from a shortcut a fresh request would
-      // answer 404 for.
-      return await withheldOr(() => res.json({ ok: true, channel: 'email' }));
-    }
-
-    if (!contact.customerPhone) return res.status(400).json({ error: 'No phone on this estimate' });
-    // Retry/retap dedup, scoped to THIS estimate+service+recipient: the email
-    // branch is idempotency-keyed per day, but TwilioService has no
-    // idempotency support, so a double-tap or client retry would stack
-    // duplicate packet texts. The in-process claim is set SYNCHRONOUSLY
-    // before any await, so concurrent requests on this replica (the deploy
-    // runs one) can never both pass it — no DB lock is held across the
-    // external Twilio call. A failed send releases the claim so a retry
-    // works. The sms_log check (strpos on the deterministic pdfUrl — unique
-    // per estimate+service, underscore-safe; never a different packet)
-    // covers restarts, best-effort: its failure never blocks the send.
-    const tenDigits = String(contact.customerPhone).replace(/\D/g, '').slice(-10);
-    // The lawn guide's one-time variant is a different packet (its own link):
-    // it gets its own claim so neither variant dedups the other.
-    const dedupKey = `${estimate.id}:${serviceKey}${oneTimeLawnGuide ? ':one_time' : ''}:${tenDigits}`;
-    const claimKey = dedupKey;
-    // Codex round 3 on #4608 (P0): stamps the claim row's outcome durably so
-    // a concurrent loser's poll can read the SAME refusal — best-effort,
-    // never blocks the actual response to THIS request. Defined here, ahead
-    // of every site that can now call it (round 6: both the cross-restart
-    // dedup AND the cross-process loser-poll dedup route their own withheld
-    // verdict through this same stamp).
-    const markClaimWithheld = async () => {
-      try {
-        await db('sms_send_claims').where({ claim_key: claimKey }).update({ outcome: 'withheld' });
-      } catch (e) { logger.warn(`[estimate-public] service-details SMS claim outcome write failed: ${e.message}`); }
-    };
-    // Same durable stamp for a policy-chain refusal (suppression / consent /
-    // DNC): a cross-process loser polling the claim row reads it and answers
-    // the SAME generic 409 the winner does, instead of timing out into a 502.
-    // Bounded exactly like 'withheld': the claim-acquire takeover below lets a
-    // retap reclaim the row after WITHHELD_SMS_CLAIM_RECLAIM_SECONDS, so a
-    // stale marker can never keep answering 409 once the number is cleared.
-    // outcome is a free-form varchar(32) — no migration.
-    const markClaimPolicyBlocked = async () => {
-      try {
-        await db('sms_send_claims').where({ claim_key: claimKey }).update({ outcome: POLICY_BLOCKED_CLAIM_OUTCOME });
-      } catch (e) { logger.warn(`[estimate-public] service-details SMS claim outcome write failed: ${e.message}`); }
-    };
-    const priorClaim = serviceDetailsSmsClaims.get(dedupKey);
-    if (priorClaim?.promise) {
-      // A send for this exact packet is in flight — share ITS outcome rather
-      // than declaring success for a text that may still fail. Codex round 2
-      // on #4608 (P0): this shares the SAME resolved value the winner below
-      // maps to a generic 404 for a withheld row — mirror that mapping here
-      // too (AGENTS.md public-route rule), or the loser of the race would
-      // answer a distinguishable 502 for what the winner calls 404,
-      // revealing a live-but-ineligible row through request timing alone.
-      const shared = await priorClaim.promise.catch(() => null);
-      // Structural fix (round 6): `shared` is the WINNER's own sendPromise
-      // resolution, which (below) already routes through withheldOr itself
-      // — but recheck here too rather than relying on that alone, so this
-      // response site is unconditionally covered on its own, the same as
-      // every other one on this route.
-      if (shared?.success) return await withheldOr(() => res.json({ ok: true, channel: 'sms', deduped: true }));
-      if (shared?.withheld || shared?.code === 'ANNUAL_OFFER_WITHHELD') return res.status(404).json({ error: 'Estimate not found' });
-      if (shared?.policyBlocked) return res.status(409).json(SERVICE_DETAILS_SMS_UNAVAILABLE);
-      return res.status(502).json({ ok: false, error: 'Text could not be sent right now.' });
-    }
-    if (priorClaim?.sentAt && Date.now() - priorClaim.sentAt < SERVICE_DETAILS_SMS_DEDUP_MS) {
-      // Pre-push audit P0 (round 5 / structural fix round 6): this dedup hit
-      // answers success from a send that may have happened before a later
-      // withhold — recheck the annual verdict fresh before reporting it.
-      return await withheldOr(() => res.json({ ok: true, channel: 'sms', deduped: true }));
-    }
-    // Cross-process gate: a SLIDING unique claim (atomic stale-takeover
-    // upsert — no bucket edges) covers rolling-deploy overlap and any future
-    // multi-replica config, where the Map only covers one process.
-    // sendCustomerMessage strips the leading https:// from every SMS link
-    // (owner directive; sms-link-policy), so the logged body carries the bare
-    // form. The bare URL is a substring of the scheme-ful one, so matching on
-    // it also still finds rows logged before this send moved onto the chokepoint.
-    const pdfUrlBare = stripSmsUrlScheme(pdfUrl);
-    const recentPacketSend = async () => {
-      let q = db('sms_log')
-        .where({ direction: 'outbound', message_type: 'estimate_service_details' })
-        .whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [tenDigits])
-        // GATE_SMS_LINK_WRAP: the logged body carries the packet as a /l/<code>
-        // short link whose short_codes.target_url is pdfUrl, not pdfUrl itself —
-        // so a row matches on the raw URL OR on a code minted for that exact URL.
-        .where(function packetLinkInBody() {
-          this.whereRaw('strpos(COALESCE(message_body, \'\'), ?) > 0', [pdfUrlBare])
-            .orWhereRaw("EXISTS (SELECT 1 FROM short_codes sc WHERE sc.target_url = ? AND strpos(COALESCE(sms_log.message_body, ''), '/l/' || sc.code) > 0)", [pdfUrl]);
-        })
-        .whereRaw("created_at >= NOW() - interval '10 minutes'");
-      // The recurring lawn URL is a prefix of the one-time one, so a one-time
-      // text must not dedup a recurring request. (A wrapped body carries only
-      // /l/<code>, never the raw URL, so this never excludes a short-link row.)
-      if (serviceKey === 'lawn_care' && !oneTimeLawnGuide) {
-        q = q.whereRaw('strpos(COALESCE(message_body, \'\'), ?) = 0', [`${pdfUrlBare}?scope=one_time`]);
-      }
-      return q.first();
-    };
-    const sendPromise = (async () => {
-      // Claim acquired = fresh insert OR takeover of a claim older than the
-      // window (a crashed winner never blocks forever). Claim-infra failure
-      // fails OPEN to sending — dedup is protection, not a send gate.
-      //
-      // Pre-push audit P1 (b49be57b12 round 4): a SECOND, much shorter
-      // takeover path for a claim the winner stamped 'withheld' — that
-      // outcome is durable on purpose (so a concurrent loser can read it,
-      // above/below) but must not hold the claim_key for the full crash-
-      // recovery window, or a legitimate retap after a real delivery makes
-      // the offer eligible again could never send. `outcome = NULL` on
-      // takeover so a subsequent read (this send's own, or a later crash-
-      // recovery cycle) never sees the stale marker.
-      let claimAcquired = true;
-      try {
-        const claim = await db.raw(
-          `INSERT INTO sms_send_claims (claim_key) VALUES (?)
-           ON CONFLICT (claim_key) DO UPDATE SET created_at = NOW(), outcome = NULL
-           WHERE sms_send_claims.created_at < NOW() - interval '10 minutes'
-              OR (sms_send_claims.outcome IN ('withheld', '${POLICY_BLOCKED_CLAIM_OUTCOME}')
-                  AND sms_send_claims.created_at < NOW() - interval '${WITHHELD_SMS_CLAIM_RECLAIM_SECONDS} seconds')
-           RETURNING id`,
-          [claimKey],
-        );
-        claimAcquired = (claim.rows || []).length > 0;
-      } catch (e) { logger.warn(`[estimate-public] service-details SMS claim skipped: ${e.message}`); }
-      if (!claimAcquired) {
-        // Another process holds a live claim. Only DURABLE proof (the
-        // winner's sms_log row) earns a deduped success — a still-in-flight
-        // or failed winner must NOT be reported as sent, so poll briefly and
-        // otherwise return a retryable failure.
-        //
-        // Codex round 3 on #4608 (P0 PRRT_kwDOR3YQi86j8Ydq): a withheld
-        // winner never reaches Twilio, so it never writes an sms_log row —
-        // recentPacketSend() alone can never distinguish "withheld" from
-        // "still working on it", and this loser fell all the way through to
-        // the generic claimHeldElsewhere 502 while the winner itself answers
-        // a generic 404 for the SAME row — an existence-oracle leak (a
-        // concurrent pair of requests could tell a withheld estimate apart
-        // from an unknown one purely by which status code came back). Also
-        // poll the claim row's own `outcome` column, which the winner stamps
-        // durably (below) BEFORE it releases — a loser that sees it answers
-        // the identical 404 the winner would.
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          await new Promise((resolve) => { setTimeout(resolve, 1500); });
-          try {
-            if (tenDigits.length === 10 && await recentPacketSend()) {
-              // Structural fix (round 6, P0 "estimate-public.js:25174"):
-              // this loser found DURABLE proof of a real send — but that
-              // send may have happened before a later withhold, exactly
-              // like the winner's own cross-restart dedup site. Recheck
-              // through the SAME helper (onEligible/onBlocked return plain
-              // values here — this closure is not allowed to write `res`
-              // itself, the outer code does that once, below).
-              return await withheldOr(
-                () => ({ success: true, deduped: true }),
-                async () => { await markClaimWithheld(); return { success: false, withheld: true }; },
-              );
-            }
-          } catch (e) { logger.warn(`[estimate-public] service-details SMS dedup poll skipped: ${e.message}`); }
-          try {
-            const claimRow = await db('sms_send_claims').where({ claim_key: claimKey }).first('outcome');
-            if (claimRow?.outcome === 'withheld') return { success: false, withheld: true };
-            if (claimRow?.outcome === POLICY_BLOCKED_CLAIM_OUTCOME) return { success: false, policyBlocked: true };
-          } catch (e) { logger.warn(`[estimate-public] service-details SMS claim outcome poll skipped: ${e.message}`); }
-        }
-        return { success: false, claimHeldElsewhere: true };
-      }
-      // Cross-restart cover (a pre-restart send has a log row but no Map
-      // entry; its claim row was taken over above), best-effort — a dedup
-      // query failure never blocks the send.
-      try {
-        if (tenDigits.length === 10 && await recentPacketSend()) {
-          // Pre-push audit P0 (round 5 / structural fix round 6): this
-          // dedup hit answers success from a PRIOR send — recheck through
-          // the same helper as every other dedup site on this route.
-          return await withheldOr(
-            () => ({ success: true, deduped: true }),
-            async () => { await markClaimWithheld(); return { success: false, withheld: true }; },
-          );
-        }
-      } catch (e) { logger.warn(`[estimate-public] service-details SMS dedup check skipped: ${e.message}`); }
-      // Last read before the handoff — inside the claim, so a withheld send
-      // releases it below and a later legitimate retap can send.
-      if (!(await stillOnCustomerSurface())) {
-        await markClaimWithheld();
-        return { success: false, withheld: true };
-      }
-      // Routed through sendCustomerMessage (the policy chain) like every other
-      // customer/lead SMS: suppression (STOP / wrong_number / manual_dnc /
-      // non_mobile), sms_enabled consent, the send window, the annual-offer
-      // guard, the SMS link wrap and the audit row all run there. This used
-      // to call TwilioService.sendSMS directly with only a hand-composed
-      // window + annual preSendCheck, which never read messaging_suppression
-      // or notification_prefs. The claim/dedupe machinery above and below is
-      // unchanged; only the provider handoff moved. sms_log.message_type is
-      // still 'estimate_service_details' (metadata.original_message_type),
-      // which recentPacketSend() above keys on.
-      //
-      // The send window is exempt through the estimate_service_details_send
-      // customer-action entry point (validators/send-window): the customer
-      // tapped "text me the packet" seconds ago, the same self-service class
-      // as the estimate-accept texts.
-      const cmResult = await sendCustomerMessage({
-        to: contact.customerPhone,
-        body: `Waves: here's the full ${serviceTitle} details packet you requested — how visits work, products, labels & safety sheets: ${pdfUrl}`,
-        channel: 'sms',
-        audience: estimate.customer_id ? 'customer' : 'lead',
-        purpose: 'estimate_followup',
-        customerId: estimate.customer_id || undefined,
-        estimateId: estimate.id,
-        identityTrustLevel: estimate.customer_id ? 'phone_matches_customer' : 'estimate_token_verified',
-        consentBasis: estimate.customer_id ? undefined : {
-          status: 'transactional_allowed',
-          source: 'estimate_token_service_details',
-          capturedAt: new Date().toISOString(),
-        },
-        entryPoint: 'estimate_service_details_send',
-        // Suppression writers (STOP / wrong-number / DNC) serialize through
-        // lockSmsPhone. Taking the same lock here makes sendCustomerMessage
-        // re-read consent + suppression on the locked connection immediately
-        // before the Twilio call, and it FAILS CLOSED there (retryable
-        // SUPPRESSION_LOOKUP_FAILED / CONSENT_LOOKUP_FAILED) when suppression
-        // state cannot be positively loaded — so an opt-out committed after
-        // the initial read, or a read error the initial chain fails open on,
-        // can never send. Same shape as admin-leads / lead-auto-reply.
-        //
-        // A customer-backed estimate also takes the customer-comms lock BEFORE
-        // the phone lock (withSmsConsentLock's order): the global sms_enabled
-        // opt-out writer (routes/notifications.js) serializes on customer-comms,
-        // not the phone, so the notification_prefs re-read under this handoff
-        // sees it committed or the writer waits until Twilio has the request.
-        // Leads have no customer row, so they stay phone-lock only.
-        withSmsHandoff: estimate.customer_id
-          ? (dispatch) => withSmsConsentLock(db, { phone: contact.customerPhone, customerId: estimate.customer_id }, (trx) => dispatch(trx))
-          : (dispatch) => db.transaction(async (trx) => {
-            await lockSmsPhone(trx, contact.customerPhone);
-            return dispatch(trx);
-          }),
-        metadata: {
-          original_message_type: 'estimate_service_details',
-          estimate_id: estimate.id,
-          service: serviceKey,
-        },
-      });
-      // Map the chokepoint result onto the { success, deduped, code, withheld }
-      // contract the claim/response code below already speaks. `policyBlocked`
-      // = a definitive, non-retryable refusal by the policy chain (suppression,
-      // consent, DNC, identity ...): answered with one generic 409 that names
-      // no reason, and never retried.
-      const withheldByOffer = cmResult?.code === 'ANNUAL_OFFER_WITHHELD';
-      // A lookup/infra failure inside the chain (CONSENT_LOOKUP_FAILED carries
-      // no retryable flag) is transient, never a verdict on the number: it
-      // keeps the retryable 502, not the permanent 409.
-      const transientRefusal = /_(LOOKUP_)?FAILED$|_UNAVAILABLE$/.test(String(cmResult?.code || ''));
-      const smsSendResult = {
-        success: cmResult?.sent === true,
-        deduped: cmResult?.deduped === true ? true : undefined,
-        code: cmResult?.code,
-        withheld: withheldByOffer || undefined,
-        policyBlocked: cmResult?.sent !== true && cmResult?.blocked === true
-          && !withheldByOffer && !transientRefusal && cmResult?.retryable !== true,
-      };
-      // Codex round 3 on #4608 (P0): the durable stamp for the annual-offer
-      // withhold, resolved as a coded refusal rather than a throw.
-      if (withheldByOffer) await markClaimWithheld();
-      if (smsSendResult.policyBlocked) await markClaimPolicyBlocked();
-      return smsSendResult;
-    })();
-    serviceDetailsSmsClaims.set(dedupKey, { promise: sendPromise });
-    const releaseClaims = () => {
-      serviceDetailsSmsClaims.delete(dedupKey);
-      // Fire-and-forget: a failed send must not stay claimed for the rest of
-      // the bucket, or the customer's real retry silently no-ops.
-      db('sms_send_claims').where({ claim_key: claimKey }).del()
-        .catch((e) => logger.warn(`[estimate-public] service-details SMS claim release failed: ${e.message}`));
-    };
-    let smsResult;
-    try {
-      smsResult = await sendPromise;
-    } catch (err) {
-      // Provider throw: release the claims so a real retry can send, then
-      // keep the route's pre-dedup error contract (500 via the outer handler).
-      releaseClaims();
-      throw err;
-    }
-    if (!smsResult?.success) {
-      const withheld = smsResult?.withheld || smsResult?.code === 'ANNUAL_OFFER_WITHHELD';
-      // Never release a claim we never held — deleting the WINNER's live
-      // claim would reopen the duplicate window it is guarding.
-      if (smsResult?.claimHeldElsewhere) {
-        serviceDetailsSmsClaims.delete(dedupKey);
-      } else if (withheld || smsResult?.policyBlocked) {
-        // A policy-chain refusal keeps its DB claim row for the same reason
-        // (its outcome is stamped 'policy_blocked' inside sendPromise): a
-        // cross-process loser mid-poll must still be able to read it. Only
-        // the in-process Map entry clears; the row is reclaimable after
-        // WITHHELD_SMS_CLAIM_RECLAIM_SECONDS, so a retap re-evaluates.
-        // Codex round 3 on #4608 (P0 PRRT_kwDOR3YQi86j8Ydq): keep the DB
-        // claim row (its outcome is already stamped 'withheld' inside
-        // sendPromise, above) so a concurrent loser's poll can still read
-        // it — deleting it immediately, the way an ordinary failure does,
-        // could erase the marker before a loser polling on a 1.5s cadence
-        // ever sees it, reopening the exact leak this closes. Only the
-        // in-process Map entry clears; the DB row becomes reclaimable on its
-        // own (round 4 P1) once WITHHELD_SMS_CLAIM_RECLAIM_SECONDS has
-        // passed — a retap moments later still re-checks eligibility fresh
-        // rather than being stuck behind the crash-recovery window.
-        serviceDetailsSmsClaims.delete(dedupKey);
-      } else {
-        releaseClaims();
-      }
-      if (withheld) return res.status(404).json({ error: 'Estimate not found' });
-      // Policy-chain refusal (suppression / consent / DNC ...): one generic
-      // 409 whatever the reason, mirroring the email branch's address-level
-      // block — never says WHICH rule fired.
-      if (smsResult?.policyBlocked) return res.status(409).json(SERVICE_DETAILS_SMS_UNAVAILABLE);
-      return res.status(502).json({ ok: false, error: 'Text could not be sent right now.' });
-    }
-    // Structural fix (round 6): the LAST response site on this route —
-    // covers a fresh dispatch AND both sendPromise-internal dedup sites
-    // uniformly (they already rechecked once, at their own site; this is
-    // the same defense-in-depth every other response on this route now
-    // gets). A blocked verdict here skips the success bookkeeping below
-    // entirely — never marks the in-process dedup window, never answers
-    // 200 for a response this same call is about to call withheld.
-    return await withheldOr(() => {
-      // Confirmed success only: start the dedup window and prune stale
-      // entries (Map here; expired claim rows fire-and-forget — one row per
-      // send, so a daily horizon keeps the table trivial).
-      const sentAt = Date.now();
-      serviceDetailsSmsClaims.set(dedupKey, { sentAt });
-      if (serviceDetailsSmsClaims.size > 500) {
-        for (const [key, claim] of serviceDetailsSmsClaims) {
-          if (claim.sentAt && sentAt - claim.sentAt >= SERVICE_DETAILS_SMS_DEDUP_MS) {
-            serviceDetailsSmsClaims.delete(key);
-          }
-        }
-      }
-      // Weekly claims (the BI briefing's) survive the daily prune: sms-send-claims.js.
-      void require('../services/sms-send-claims').pruneSmsSendClaims().catch(() => {});
-      return res.json({ ok: true, channel: 'sms', ...(smsResult.deduped ? { deduped: true } : {}) });
-    }, async () => {
-      // Pre-push audit P1 (round 7): the offer changed between the send
-      // (or dedup hit) and THIS final response — declining to report the
-      // success this call was about to report must not leave the claim
-      // pending. Same cleanup every other withheld branch on this route
-      // uses: stamp the durable outcome (a concurrent poller reads the
-      // SAME refusal) and clear the in-process Map entry — never
-      // releaseClaims()'s DB delete here, for the same reason the other
-      // withheld branches keep the row: a concurrent loser mid-poll must
-      // still be able to read it before it expires on its own.
-      await markClaimWithheld();
-      serviceDetailsSmsClaims.delete(dedupKey);
-      return res.status(404).json({ error: 'Estimate not found' });
-    });
-    });
   } catch (err) { next(err); }
 });
 
@@ -34950,7 +34421,7 @@ async function handleEstimateAsk(req, res, next) {
 }
 
 // Dark estimate routes whose gate is read inside the handler, which runs after the global /api/ limiter (and the shared
-// dataLimiter / serviceDetailsSendLimiter): a probe that already used its quota would read a 429 from a route that is
+// dataLimiter): a probe that already used its quota would read a 429 from a route that is
 // meant to be an indistinguishable 404. darkEstimateRouteFor() finds the dark route for a request; the PreGuard below is
 // mounted in server/index.js on /api/estimates BEFORE the global /api/ limiter (like commercialAgreementPreGuard) and
 // answers what a LIVE well-formed unknown token gets on the same route (status, body, headers), and router.param's 404 for a
@@ -34969,9 +34440,6 @@ const DARK_ESTIMATE_ROUTES = [
   // The body parser has not run here, so the kind is unknown: dark only while BOTH gates the route can read are off.
   { methods: ['POST'], re: /^\/([^/]+)\/change-request\/?$/i, dark: () => !featureGates.isEnabled('estimateSoftExit') && !featureGates.isEnabled('websiteQuoteBooking') },
   { methods: ['POST'], re: /^\/([^/]+)\/promo-code\/?$/i, dark: () => !estimateCodeEntryOn(), headers: DARK_ESTIMATE_PRIVACY_HEADERS },
-  {
-    methods: ['POST'], re: /^\/([^/]+)\/service-details\/send\/?$/i, dark: () => !serviceDetailsGateOn(), headers: DARK_ESTIMATE_PDF_HEADERS,
-  },
   {
     methods: ['GET', 'HEAD'], re: /^\/([^/]+)\/service-details\/[^/]+\/pdf\/?$/i, dark: () => !serviceDetailsGateOn(), headers: DARK_ESTIMATE_PDF_HEADERS,
   },
@@ -35125,6 +34593,7 @@ module.exports.whatYouPayPendingDeposit = whatYouPayPendingDeposit;
 module.exports.whatYouPayFirstBillIsPlain = whatYouPayFirstBillIsPlain;
 module.exports.whatYouPayServices = whatYouPayServices;
 module.exports.whatYouPayTierBillsPerApplication = whatYouPayTierBillsPerApplication;
+module.exports.treatmentVisitsForPricingRow = treatmentVisitsForPricingRow;
 module.exports.sameDayVisitRowAmounts = sameDayVisitRowAmounts;
 module.exports.normalizePrefs = normalizePrefs;
 module.exports.estimateAcceptanceHolds = estimateAcceptanceHolds;
@@ -35206,6 +34675,8 @@ module.exports.applySelectedLawnTierToEstimateData = applySelectedLawnTierToEsti
 module.exports.acceptedEstimateDataForSelection = acceptedEstimateDataForSelection;
 module.exports.recurringLawnRowAtRetiredCadence = recurringLawnRowAtRetiredCadence;
 module.exports.recurringTreeShrubRowAtRetiredCadence = recurringTreeShrubRowAtRetiredCadence;
+module.exports.soldOfficeFourVisits = soldOfficeFourVisits;
+module.exports.isOfficeFourVisitTreeShrubRow = isOfficeFourVisitTreeShrubRow;
 module.exports.retiredTreeShrubRequoteNeeded = retiredTreeShrubRequoteNeeded;
 module.exports.treeShrubTierCatalogStamp = treeShrubTierCatalogStamp;
 module.exports.rewriteTreeShrubRecurringServices = rewriteTreeShrubRecurringServices;

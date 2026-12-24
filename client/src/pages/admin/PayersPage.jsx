@@ -477,7 +477,7 @@ export default function PayersPage() {
               Cancel
             </Button>
             <Button onClick={save} loading={saving}>
-              Save payer
+              Save
             </Button>
           </DialogFooter>
         </Dialog>

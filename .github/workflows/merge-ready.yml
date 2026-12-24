@@ -1,0 +1,46 @@
+# Stamps "ready to merge" on a PR's final commit: Codex passed it and the full `tests` run is green.
+# GitHub's rule on main asks for that stamp (owner 2026-12-23). How it works and how to undo it: docs/merge-lock.md.
+#
+# Both triggers run this file and its script from main, never from the PR, so a PR cannot change its own check.
+# It never starts tests. One short job when Codex comments, when a `tests` run starts or ends, or on a "/ready" comment.
+name: merge-ready
+
+on:
+  issue_comment:
+    types: [created, edited]
+  workflow_run:
+    workflows: [tests]
+    types: [requested, in_progress, completed] # the first two: an old green must not outlive a new run or a re-run
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  stamp:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
+        && github.event.workflow_run.conclusion != 'skipped')
+      || (github.event.issue.pull_request && github.event.issue.state == 'open'
+        && (startsWith(github.event.comment.user.login, 'chatgpt-codex-connector') || startsWith(github.event.comment.body, '/ready')))
+    # One check at a time per PR; the newest waiting one runs last, so the last word is never an older answer. Set on
+    # the job, after `if`: on the workflow, any comment on the PR would push a waiting check out of the line.
+    concurrency:
+      group: merge-ready-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full history without file contents: the check compares commits and reads only the files it needs.
+      # The login stays for those later reads; only code from main runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
+      - run: node scripts/merge-ready --post
+        env:
+          GH_TOKEN: ${{ github.token }}

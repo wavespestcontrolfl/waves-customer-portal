@@ -213,7 +213,7 @@ describe("AdsRouteFillTab", () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText(/Route Fill status did not load: db offline/)).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
   });
 

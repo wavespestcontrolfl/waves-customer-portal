@@ -83,7 +83,7 @@ describe('OneBreathCloseoutAssist (Phase 2 Regular Pest)', () => {
     expect(screen.getByTestId('hold-reason')).toHaveTextContent('Confirm or dismiss the staged estimate request.');
 
     // Confirming opens/pre-fills SendEstimateBar via wrapUp.view.set('spotFlag')
-    fireEvent.click(screen.getByRole('button', { name: '✓ Open bar' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Open' }));
     expect(setSpotFlag).toHaveBeenCalledWith({ serviceKey: 'mosquito', observationKey: 'shaded_harborage', note: '' });
     expect(screen.queryByTestId('one-breath-estimate-prompt')).toBeNull();
     expect(screen.getByTestId('hold-reason')).toHaveTextContent('');

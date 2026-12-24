@@ -56,10 +56,7 @@ function TodayQuickBar({ today, todayError }) {
           <span>Visits left today</span>
           <ChevronRight size={16} aria-hidden />
         </RowLink>
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-          <RowLink href="/admin/communications#tab=queue" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Work queue</RowLink>
-          <RowLink href="/admin/dispatch?tab=board" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Open map</RowLink>
-        </div>
+        <RowLink href="/admin/dispatch?tab=board" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Open map</RowLink>
       </CardBody>
     </Card>
   );

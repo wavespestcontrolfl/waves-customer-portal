@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { reloadAdmin } from "../../lib/fieldViewRole";
 import { useId, useState, useSyncExternalStore } from "react";
-import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
+import { clearStaffDeviceData, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
 import { fieldViewReadiness, subscribeFieldViewReadiness } from "../../lib/fieldView";
 import { Link, Navigate, useNavigate, useOutletContext } from "react-router-dom";
 import {
@@ -17,7 +17,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useIsMobile from "../../hooks/useIsMobile";
 import { markUsageSource } from "../../lib/adminUsage";
 import { getAdminMobileMenu } from "../../config/adminNavigation";
-import { clearEmailDrafts } from "../../lib/emailDrafts";
+import { clearEmailDrafts, settleHeldEmail } from "../../lib/emailDrafts";
 import { clearLastAdminRoutes } from "../../lib/lastAdminRoute";
 import { clearScheduleSaveNotices } from "../../components/schedule/ScheduleSaveNotice";
 import { Switch, UiSurface } from "../../components/ui";
@@ -48,7 +48,7 @@ function FieldViewRow({ navigation }) {
             <div id="field-view-label" className="text-14 text-zinc-900">Field view</div>
             <div id="field-view-hint" className="text-14 text-zinc-500">See Waves as a technician does: their screens and menu, with your own stops.</div>
             {notSaved && <div role="alert" className="text-14 text-alert-fg">Not saved on this phone: its storage is full or blocked. Field view stays {fieldView ? "on" : "off"}.</div>}
-            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Open Time clock and truck check once with signal.</div>}
+            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Keep Waves open with signal.</div>}
           </div>
           <Switch checked={fieldView} onChange={change} aria-labelledby="field-view-label" aria-describedby="field-view-hint" />
         </li>
@@ -131,16 +131,16 @@ export default function MorePage() {
 
   if (!isMobile) return <Navigate to="/admin" replace />;
 
-  const handleLogout = () => {
-    const token = getAdminAuthToken();
-    void notifyServerLogout(token);
-    void releaseWebPushOnSignOut(token);
+  const handleLogout = async () => {
+    const emailSent = settleHeldEmail();
+    if (emailSent && !(await emailSent)) { navigate("/admin/email"); return; }
+    void notifyServerLogout();
+    void releaseWebPushOnSignOut();
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
     clearScheduleSaveNotices();
-    localStorage.removeItem("waves_admin_token");
-    localStorage.removeItem("waves_admin_user");
+    ["waves_admin_token", "waves_admin_user"].forEach((key) => localStorage.removeItem(key));
     Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };

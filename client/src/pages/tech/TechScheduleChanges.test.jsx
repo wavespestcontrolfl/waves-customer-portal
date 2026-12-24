@@ -116,7 +116,7 @@ describe('TechScheduleChanges', () => {
   it('Review lists each move with its old and new time, direction, and swap partner; filters by direction', async () => {
     stubApi([FAR_A, FAR_B]);
     await renderChanges();
-    fireEvent.click(await screen.findByRole('button', { name: 'Review moves' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
 
     const review = screen.getByTestId('schedule-changes-review');
     const rows = within(review).getAllByRole('listitem');
@@ -143,9 +143,9 @@ describe('TechScheduleChanges', () => {
     expect(summary).toHaveTextContent('Newest 2 shown');
     expect(summary).not.toHaveTextContent('All ');
     expect(summary).not.toHaveTextContent('earlier');
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(screen.getByText('410 more not shown. Clear all covers them too.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Got it, clear all 412' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear all 412' })).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Filter moves' })).not.toBeInTheDocument();
   });
 
@@ -167,7 +167,7 @@ describe('TechScheduleChanges', () => {
   it('Got it on a today/tomorrow card dismisses just that card', async () => {
     const calls = stubApi([SOON]);
     await renderChanges();
-    fireEvent.click(await screen.findByRole('button', { name: 'Got it' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(calls.find((c) => c.method === 'POST').url).toMatch(new RegExp(`/api/tech/notifications/${SOON.id}/dismiss$`));
     expect(screen.queryByTestId('schedule-change-soon')).not.toBeInTheDocument();
@@ -176,14 +176,14 @@ describe('TechScheduleChanges', () => {
   it('shows the Dispatch link to admins only', async () => {
     stubApi([FAR_A]);
     await renderChanges({ canOpenDispatch: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'Review moves' }));
-    expect(screen.getByRole('link', { name: 'Open in Dispatch' })).toHaveAttribute('href', '/admin/dispatch?tab=schedule');
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(screen.getByRole('link', { name: 'Dispatch' })).toHaveAttribute('href', '/admin/dispatch?tab=schedule');
     cleanup();
 
     stubApi([FAR_A]);
     await renderChanges();
-    fireEvent.click(await screen.findByRole('button', { name: 'Review moves' }));
-    expect(screen.queryByRole('link', { name: 'Open in Dispatch' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(screen.queryByRole('link', { name: 'Dispatch' })).not.toBeInTheDocument();
   });
 
   it('one visit moved A→B and back B→A is not a swap', async () => {
@@ -195,7 +195,7 @@ describe('TechScheduleChanges', () => {
     }) };
     stubApi([there, back]);
     await renderChanges();
-    fireEvent.click(await screen.findByRole('button', { name: 'Review moves' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
     expect(screen.getByTestId('schedule-changes-review')).not.toHaveTextContent('Swapped with');
   });
 
@@ -207,7 +207,7 @@ describe('TechScheduleChanges', () => {
         payload: { headline: 'Moved off your route', customer_name: 'Ng', service_type: SVC, when: 'Fri Dec 11, 1–2 PM', date: '2026-12-11', now_with: 'Tech Two', actor: 'by Virginia' } },
     ]);
     await renderChanges();
-    fireEvent.click(await screen.findByRole('button', { name: 'Review changes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
     const [assigned, removed] = within(screen.getByTestId('schedule-changes-review')).getAllByRole('listitem');
     expect(assigned).toHaveTextContent('12 Palm Ave, Bradenton');
     expect(assigned).toHaveTextContent('Assigned by Virginia');
@@ -324,7 +324,7 @@ describe('TechScheduleChanges', () => {
     await screen.findByTestId('schedule-change-soon');
     // a poll starts (window focus) and hangs, then the tech clears the card
     await act(async () => { window.dispatchEvent(new Event('focus')); await Promise.resolve(); });
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(screen.queryByTestId('schedule-change-soon')).not.toBeInTheDocument();
     await act(async () => { release(); await Promise.resolve(); await Promise.resolve(); });
@@ -343,7 +343,7 @@ describe('TechScheduleChanges', () => {
       return new Promise((r) => { releaseGet = () => r({ ok: true, json: async () => body }); });
     }));
     await renderChanges();
-    fireEvent.click(await screen.findByRole('button', { name: 'Got it' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
     // the poll starts AFTER the click, while the dismiss is still pending
     await act(async () => { window.dispatchEvent(new Event('focus')); await Promise.resolve(); });
     await act(async () => { releasePost(); await Promise.resolve(); await Promise.resolve(); });

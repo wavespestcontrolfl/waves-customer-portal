@@ -3,24 +3,24 @@
 **Summary:** Core routing logic for daily dispatch optimization in Southwest Florida. Covers cluster grouping, re-optimization triggers, drive time targets, and job ordering principles.
 
 **Category:** protocols
-**Tags:** routing, dispatch, optimization, drive-time, service-line-split
+**Tags:** routing, dispatch, optimization, drive-time, all-services
 
 ---
 
-## Who Covers What (owner rulings 2026-11-21 / 11-22, FINAL)
+## Who Covers What (owner 2026-12-04, 2026-12-22)
 
 Waves has **one technician today: Adam (the owner)**. Adam covers every service line in every served ZIP.
 
-When the second technician is hired, the split is **by service line, not by ZIP or territory**:
-- **Second tech:** pest control and termite work, in every served ZIP. Exceptions that stay with Adam: Aggressive Colony Surcharge stinging-insect jobs, and the exclusion line (the first rodent visit, the rodent inspection, sealing and exclusion work).
-- **Adam:** lawn care, tree & shrub, and exclusion, in every served ZIP (normal schedule Wed–Sun, open Mon–Sun for overfill when needed; owner 2026-11-28); open for all pest lanes in his route ZIPs on days he has appointments (owner 2026-11-29), and takes broader pest overflow after the second tech's weekly target is filled and within Adam's remaining weekly capacity.
+The second technician starts January 4, 2027, rides along with Adam for two weeks, and runs his own route from January 18. From then **he takes all visits, for every service, in every served ZIP, and Adam takes the overflow**. This replaces the November split by service line.
+- **Overflow:** visits past the second tech's 12-stop day, and visits on his days off.
+- **License or training first:** WDO inspections need the license category, and Arborjet injection needs its training.
+- **Days:** the second tech works Mon–Thu. Adam's planned normal schedule is Wed–Sun, and he is available Mon–Sun for overfill (owner 2026-11-28).
 
 Do not split work between techs by ZIP cluster. Group a day's stops by geography for drive time only.
-Home and cover techs per service line live in `service_line_techs`, edited on the Time Tracking roster's Service Lines card (the territory card is a read-only ZIP view). This page only summarizes the rulings.
 
 ## Route Building Order
 
-1. Group all jobs for the day by the tech who does that service line, then by geography
+1. Group each tech's jobs for the day by geography
 2. Score each job using the job scoring formula
 3. Anchor first stop: highest-score job nearest to tech's home zip
 4. Subsequent stops: maximize cluster density × job score — minimize backtracking

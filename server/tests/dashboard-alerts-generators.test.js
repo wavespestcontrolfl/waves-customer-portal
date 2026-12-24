@@ -46,7 +46,7 @@ const {
 // be a function of the builder's own recorded calls — that's how the two
 // different db('leads') generators (waiting vs unattributed) get distinct rows.
 const CHAIN_METHODS = [
-  'where', 'whereNull', 'whereNotNull', 'whereRaw', 'whereIn', 'whereNotIn',
+  'where', 'whereNull', 'whereNotNull', 'whereRaw', 'whereIn', 'whereNotIn', 'whereNotExists', 'from',
   'orWhereRaw', 'orWhereNull', 'orWhere', 'orWhereNot', 'orWhereIn', 'orWhereNotIn', 'leftJoin', 'join', 'select', 'count',
   'countDistinct', 'orderBy', 'modify', 'limit',
 ];
@@ -68,7 +68,7 @@ function primeDb(results) {
       };
     }
     const resolve = async () => {
-      const r = results[t];
+      const r = results[t] ?? (t === 'leads as l' ? [] : undefined);
       return typeof r === 'function' ? r(calls) : r;
     };
     b.first = (...args) => {
@@ -302,6 +302,36 @@ describe('Action Inbox generators', () => {
     expect(has('orderBy', 'd.expires_at', 'asc')).toBe(true);
     // Same internal-test exclusions as estimates_expiring: estimate name + joined customer name.
     expect(drafts.filter((c) => c.method === 'whereNotIn' && c.args[1] === INTERNAL_TEST_CUSTOMERS)).toHaveLength(2);
+  });
+
+  // 'leads as l' serves both follow-up lists; only the drafts one joins estimates.
+  const followUps = ({ drafts = [], callers = [] }) => (calls) => (calls.some((c) => c.method === 'join') ? drafts : callers);
+
+  test('estimate_drafts_unsent: adds drafts an open lead has waited on, each draft once, without test customers', async () => {
+    primeDb({
+      'estimates as d': [{ id: 'draft-a' }],
+      'leads as l': followUps({ drafts: [
+        { lead_id: 'lead-1', estimate_id: 'draft-a', first_name: 'Synthetic', last_name: 'One' },
+        { lead_id: 'lead-2', estimate_id: 'draft-c', first_name: 'Synthetic', last_name: 'Two' },
+        { lead_id: 'lead-3', estimate_id: 'draft-t', first_name: 'Adam', last_name: 'Martinez' },
+      ] }),
+    });
+    const { alerts } = await computeDashboardAlertsUncached();
+    expect(alerts.find((a) => a.id === 'estimate_drafts_unsent')).toMatchObject({ count: 2, members: ['draft-a', 'draft-c'] });
+  });
+
+  test('quiet_callers: a count that opens the Leads list, or the lead when there is one; absent at zero', async () => {
+    const caller = (id) => ({ lead_id: id, first_name: 'Synthetic', last_name: id, phone: '+19415550100', service_interest: 'Pest Control' });
+    const find = async () => (await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'quiet_callers');
+    primeDb({ 'leads as l': followUps({ callers: [caller('lead-b'), caller('lead-a')] }) });
+    expect(await find()).toEqual({
+      id: 'quiet_callers', kind: 'action', tier: 'urgent', severity: 'warn', count: 2, members: ['lead-a', 'lead-b'],
+      label: '2 quiet callers with no quote yet', href: '/admin/pipeline?tab=leads',
+    });
+    primeDb({ 'leads as l': followUps({ callers: [caller('lead-a')] }) });
+    expect(await find()).toMatchObject({ label: '1 quiet caller with no quote yet', href: '/admin/pipeline?tab=leads&lead=lead-a' });
+    primeDb({});
+    expect(await find()).toBeUndefined();
   });
 
   test('estimate_drafts_unsent: singular label for one draft; absent when none can be sent', async () => {

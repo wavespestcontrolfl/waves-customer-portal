@@ -13,10 +13,10 @@
  *
  * What a run measures, per case and in aggregate:
  *   - unavailable rate (both providers missed) and which provider answered
- *   - per-metric error of the derived legacy scores vs the CONFIRMED scores
- *     (post-seasonal, technician-corrected) and vs the legacy AI composite
- *     (pre-seasonal, model-only) — NULL ("not determinable") is reported as
- *     a rate, never scored as 0
+ *   - per-metric error of the stressor levels (fungus, thatch, stress) vs the
+ *     scores confirmed before 2026-12-23 and vs the legacy AI composite. The
+ *     read gives no density, weed or color number since prompt v2, so those
+ *     three always report as not determinable, never as 0
  *   - naming discipline: findings whose raw NAME carries a cause below
  *     moderate confidence (the server label hides it; this is the model's own
  *     discipline, the thing the prompt is meant to instil)
@@ -26,8 +26,8 @@
  */
 
 const { DEFAULTS } = require('../../config/models');
-const { applySeasonalAdjustment, getSeason } = require('../lawn-assessment');
-const { deriveLegacyScores, adjustAvailableScores } = require('../lawn-visit-scores');
+const { getSeason } = require('../lawn-assessment');
+const { deriveLegacyScores } = require('../lawn-visit-scores');
 const { contextHash, normalizePhotoZone, promptFor, variantOfVersion, PROMPT_VERSION } = require('../lawn-visit-input');
 const { PHOTO_VOCABULARY, capturedUnderShotList, maxPerShot } = require('../lawn-photo-shots');
 const { SUMMARY_CAUSE_RE } = require('../lawn-diagnostic-report');
@@ -247,12 +247,8 @@ function causeNamedBelowModerate(findings = []) {
   }).map((finding) => ({ finding_id: finding.finding_id, name: finding.name, confidence: finding.confidence, label: finding.label }));
 }
 
-/**
- * Score one replay. `adjust` defaults to the calendar-month seasonal factor
- * (the weather-driven variant needs the temperatures of that day, which the
- * replay cannot reproduce — so confirmed-score deltas carry that caveat).
- */
-function scoreResult(testCase, analysis, { adjust = (scores, month) => applySeasonalAdjustment(scores, month) } = {}) {
+/** Score one replay. */
+function scoreResult(testCase, analysis) {
   const legs = billedLegs(analysis);
   const base = {
     assessmentId: testCase.assessmentId,
@@ -277,25 +273,21 @@ function scoreResult(testCase, analysis, { adjust = (scores, month) => applySeas
     ...(analysis.promptVersion ? { promptVersion: analysis.promptVersion } : {}),
   };
   if (analysis.status !== 'complete') {
-    return { ...base, derived: null, adjusted: null, deltas: null, undeterminable: SCORE_KEYS.slice(), causeNamedBelowModerate: [], findings: [], severities: null, observations: analysis.observations || null };
+    return { ...base, derived: null, deltas: null, undeterminable: SCORE_KEYS.slice(), causeNamedBelowModerate: [], findings: [], severities: null, observations: analysis.observations || null };
   }
   const derived = deriveLegacyScores(analysis);
-  // A score-scale-2 read is stored as read, with no season multiplier
-  // (lawn-visit-scores.js scoreVisit, GATE_LAWN_SCORE_SCALE_V2).
-  const adjusted = analysis.scoreScale === 2 ? { ...derived } : adjustAvailableScores(derived, (scores) => adjust(scores, testCase.month));
   const deltas = { vsConfirmed: {}, vsLegacyAi: {} };
   const undeterminable = [];
   for (const key of SCORE_KEYS) {
     if (derived[key] == null) { undeterminable.push(key); continue; }
     const confirmed = testCase.confirmed?.[key];
     const legacy = testCase.legacyAi?.[key];
-    deltas.vsConfirmed[key] = confirmed == null ? null : adjusted[key] - confirmed;
+    deltas.vsConfirmed[key] = confirmed == null ? null : derived[key] - confirmed;
     deltas.vsLegacyAi[key] = legacy == null ? null : derived[key] - legacy;
   }
   return {
     ...base,
     derived,
-    adjusted,
     deltas,
     undeterminable,
     // Traceability/quality gates can downgrade the normalized confidence;
@@ -432,7 +424,7 @@ function renderMarkdown(summary, results = [], { title = 'Lawn visit assessment 
   const variantCell = (r) => (showVariant ? ` ${r.promptVersion || PROMPT_VERSION} |` : '');
   lines.push('', `| assessment | date | photos | status | answered by | ms | turf | weeds | color | fungus | thatch | stress | findings (label @ confidence) |${variantHead}`, `|---|---|---|---|---|---|---|---|---|---|---|---|---|${variantRule}`);
   for (const r of results) {
-    const cell = (key) => (r.status !== 'complete' ? '—' : r.derived[key] == null ? 'n/d' : `${r.adjusted[key]}${fmtDelta(r.deltas.vsConfirmed[key])}`);
+    const cell = (key) => (r.status !== 'complete' ? '—' : r.derived[key] == null ? 'n/d' : `${r.derived[key]}${fmtDelta(r.deltas.vsConfirmed[key])}`);
     const findings = r.status === 'complete' ? r.findings.map((f) => `${f.label} @ ${f.confidence}${f.can_determine ? '' : ' (n/d)'}`).join('; ') : (r.unavailableReason || 'unavailable');
     lines.push(`| ${String(r.assessmentId).slice(0, 8)} | ${r.visitDate} | ${r.photoCount} | ${r.status} | ${r.status === 'complete' ? `${r.provider}${r.fallbackUsed ? ' (fallback)' : ''}` : '—'} | ${r.latencyMs ?? ''} | ${cell('turf_density')} | ${cell('weed_suppression')} | ${cell('color_health')} | ${cell('fungus_control')} | ${cell('thatch_level')} | ${cell('stress_damage')} | ${findings} |${variantCell(r)}`);
   }
@@ -440,7 +432,7 @@ function renderMarkdown(summary, results = [], { title = 'Lawn visit assessment 
   for (const r of results) {
     lines.push(`| ${r.assessmentId} | ${r.repeatIndex == null ? 'n/a' : r.repeatIndex + 1} | ${r.inputHash || 'unknown'} | ${r.contextHash || 'unknown'} |${variantCell(r)}`);
   }
-  lines.push('', 'Score cells: seasonally adjusted derived score, then its delta vs the confirmed score in parentheses; n/d = the model could not determine it. Confirmed scores carry technician corrections and, for same-day visits, a weather-driven seasonal factor the replay cannot reproduce.');
+  lines.push('', 'Score cells: derived level, then its delta vs the confirmed score in parentheses; n/d = not determined (density, weeds and color always, since prompt v2).');
   return lines.join('\n');
 }
 
@@ -530,7 +522,7 @@ async function runEval(cases, deps, { repeat = 1, concurrency = 2, thinkingLevel
           log(`skip ${testCase.assessmentId} run ${i + 1}/${repeat}: ${err.message}`);
           break;
         }
-        results.push({ ...scoreResult(testCase, analysis), repeatIndex: i, inputHash: contextHash({ photos, photoZones, visionContext, shotList: shotListMode, lighting: variantOfVersion(analysis.promptVersion).lighting, scale2: variantOfVersion(analysis.promptVersion).scale2 }), contextOmitted: Array.isArray(testCase.context?.omitted) ? testCase.context.omitted : [] });
+        results.push({ ...scoreResult(testCase, analysis), repeatIndex: i, inputHash: contextHash({ photos, photoZones, visionContext, shotList: shotListMode, lighting: variantOfVersion(analysis.promptVersion).lighting }), contextOmitted: Array.isArray(testCase.context?.omitted) ? testCase.context.omitted : [] });
         log(`${testCase.assessmentId} run ${i + 1}/${repeat}: ${analysis.status}${analysis.status === 'complete' ? ` via ${analysis.provider}${analysis.fallbackUsed ? ' (fallback)' : ''}` : ` (${analysis.reason})`} ${analysis.latencyMs} ms`);
       }
     }

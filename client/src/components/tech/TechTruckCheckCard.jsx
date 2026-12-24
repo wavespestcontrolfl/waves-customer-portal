@@ -14,7 +14,7 @@ export default function TechTruckCheckCard({ kit, base, visitSearch = '' }) {
         <h2>{kit.truck.name}</h2>
         <p className="tf-muted">{lastCheckedLabel(kit.lastCheck?.checked_at)} · {count} {count === 1 ? 'item' : 'items'} on the list</p>
         <div className="tf-actions">
-          <Link className="tf-button tf-primary" to={`${base}/truck-check${visitSearch}`}>Check truck</Link>
+          <Link className="tf-button tf-primary" to={`${base}/truck-check${visitSearch}`}>Check</Link>
         </div>
       </div>
     </section>

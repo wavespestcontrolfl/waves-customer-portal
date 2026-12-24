@@ -13,7 +13,7 @@ const ROW = {
 
 jest.mock('../models/db', () => {
   const chain = {};
-  ['select', 'orderByRaw', 'orderBy', 'limit', 'where', 'whereIn', 'orWhereRaw'].forEach((m) => { chain[m] = jest.fn(() => chain); });
+  ['select', 'orderByRaw', 'orderBy', 'limit', 'where', 'whereIn', 'whereRaw', 'orWhereRaw'].forEach((m) => { chain[m] = jest.fn(() => chain); });
   chain.leftJoin = jest.fn(() => chain);
   chain.modify = jest.fn((fn) => { fn(chain); return chain; });
   chain.then = (resolve, reject) => Promise.resolve([global.__restockRow]).then(resolve, reject);
@@ -34,7 +34,7 @@ describe('restock list office detail', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       productName: 'Test Concentrate', status: 'open', requestedQuantity: 2,
-      vendor: null, vendorSku: null, vendorProductUrl: null, customerName: null, address: null, city: null,
+      vendor: null, vendorSku: null, vendorProductUrl: null, vendorSearchUrl: null, customerName: null, address: null, city: null,
     });
     expect(requests[0].order).toMatchObject({ status: 'placed', adapter: null, externalOrderNumber: null, amountCents: null });
   });

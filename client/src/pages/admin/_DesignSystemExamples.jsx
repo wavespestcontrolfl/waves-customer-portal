@@ -44,7 +44,7 @@ export function SaveExample() {
     </Field>
     <Checkbox label="Simulate a save failure" checked={fail} onChange={(event) => setFail(event.target.checked)} />
     <div className="ui-record-actions">
-      <Button type="submit" loading={pending}>Save note</Button>
+      <Button type="submit" loading={pending}>Save</Button>
       <span className="text-ui-caption text-ink-secondary">Save attempts: {attempts}</span>
     </div>
     {result && <ActionFeedback error={result.error}>{result.text}</ActionFeedback>}

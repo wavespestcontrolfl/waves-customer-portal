@@ -125,7 +125,7 @@ describe("message window of the Customer 360 popup", () => {
         />,
       );
 
-      fireEvent.click(await screen.findByRole("button", { name: "Message" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Text" }));
       const input = await screen.findByRole("textbox", { name: "Text message" });
       const sender = screen.getByRole("combobox", { name: "Send from" });
       fireEvent.change(sender, { target: { value: [...sender.options].find((option) => option.value).value } });

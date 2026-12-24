@@ -36,9 +36,10 @@ const plan = {
 describe('LawnPlanTab', () => {
   it('shows the lawn facts, nitrogen budget, blocks, warnings, protocol lines and closeout', () => {
     render(<LawnPlanTab plan={plan} loading={false} error="" onRefresh={() => {}} />);
-    for (const text of ['Fixture track', 'Jul / 7', '8,000 sq ft', 'Fixture County', 'Summer ban', '2 gal/1K', '82/100', '1.5 used / 4 limit', '2 (ok)', '3 entries', 'Before, After', 'Required', 'Fixture recap']) {
+    for (const text of ['Fixture track', 'Jul / 7', '8,000 sq ft', 'Fixture County', 'Summer ban', '2 gal/1K', '1.5 used / 4 limit', '2 (ok)', '3 entries', 'Before, After', 'Required', 'Fixture recap']) {
       expect(screen.getByText(text)).toBeTruthy();
     }
+    expect(document.body.textContent).not.toContain('82/100');
     expect(screen.getByText('Blocks')).toBeTruthy();
     expect(screen.getByText('Fixture blackout.')).toBeTruthy();
     expect(screen.getByText('Fixture repeat.')).toBeTruthy();

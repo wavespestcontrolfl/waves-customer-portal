@@ -28,6 +28,7 @@
 @media (max-width: 767px) {
   .c360-workspace-header { padding: 12px 16px; }
   .c360-workspace-contact { display: grid; gap: 0; }
+  .c360-workspace-contact > * { text-decoration: none; }
 }
 .c360-embedded { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .c360-embedded > .c360-panel { container: customer360 / inline-size; position: relative; width: 100%; max-width: none; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scroll-padding-top: 65px; }
@@ -40,7 +41,6 @@
 .c360-embedded .c360-overview-content { display: flex; flex-direction: column; }
 .c360-embedded .c360-overview-billing { padding: 20px; border: 1px solid var(--border-default); border-radius: 6px; }
 .c360-embedded .c360-property-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.c360-embedded .c360-billing-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .c360-embedded .c360-section-heading { margin-top: 16px; margin-bottom: 12px; font-size: 18px; color: var(--text-primary); }
 .c360-activity { min-width: 0; }
 .c360-activity-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border-default); }
@@ -81,8 +81,6 @@
 .c360-search-field > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); pointer-events: none; }
 .c360-activity-search { flex: 1 1 180px; }
 .c360-invoices-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.c360-invoice-reference { display: inline-block; padding: 7px 0; color: var(--text-primary); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
-.c360-embedded .c360-payment-method-default { flex-shrink: 0; min-height: 26px; height: auto; padding: 2px 8px; font-size: 14px; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap; background: var(--surface-primary); color: var(--text-secondary); border: 1px solid var(--border-strong); border-radius: 4px; }
 .c360-estimate-card { padding: 20px; }
 .c360-estimate-reference { display: inline-flex; gap: 6px; align-items: center; font-size: 16px; font-weight: 500; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
 .c360-estimate-reference:hover { text-decoration: underline; }
@@ -148,17 +146,14 @@
 .c360-operational-summary { order: -1; display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 0 32px; margin-bottom: 24px; }
 .c360-operational-summary > section { min-width: 0; padding: 22px 0; border-bottom: 1px solid var(--border-default); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .c360-operational-summary h2 { font-size: 14px; font-weight: 500; color: var(--text-secondary); margin-bottom: 10px; }
-.c360-operational-summary h3 { font-size: 22px; font-weight: 500; line-height: 1.35; margin-bottom: 10px; letter-spacing: -.4px; }
-.c360-operational-summary p { margin: 8px 0; }
-.c360-operational-summary ul { list-style: disc; padding-left: 18px; }
-.c360-operational-summary details { margin-top: 14px; font-size: 14px; color: var(--text-secondary); }
-.c360-operational-summary summary { cursor: pointer; color: var(--text-primary); }
-.c360-next-service { grid-column: 1; grid-row: 2; }
-.c360-latest-message { grid-column: 1; grid-row: 3; }
-.c360-latest-service { grid-column: 1; grid-row: 4; }
-.c360-attention-summary { grid-column: 2; grid-row: 2; }
-.c360-access-summary { grid-column: 2; grid-row: 3; }
-.c360-account-summary { grid-column: 2; grid-row: 4; }
+.c360-operational-summary h3 { font-size: 22px; font-weight: 500; line-height: 1.35; margin-bottom: 4px; letter-spacing: -.4px; }
+.c360-operational-summary p { margin: 4px 0; }
+.c360-summary-needs { grid-column: 1 / -1; }
+.c360-summary-access { grid-column: 2; grid-row: 2 / span 2; }
+.c360-summary-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.c360-summary-item + .c360-summary-item { margin-top: 12px; }
+.c360-summary-item > button { flex-shrink: 0; }
+.c360-summary-buttons { display: flex; gap: 8px; margin-top: 12px; }
 .c360-summary-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 16px; }
 .c360-summary-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .c360-message-sheet .c360-conversation { font-size: 14px; }
@@ -172,7 +167,6 @@
 @container customer360 (max-width: 800px) {
   .c360-operational-summary { grid-template-columns: minmax(0, 1fr); }
   .c360-operational-summary > section { grid-column: auto; grid-row: auto; }
-  .c360-embedded .c360-billing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 767px) {
   .c360-operational-summary > section { padding: 18px 0; }
@@ -189,33 +183,16 @@
 
 .c360-embedded > .c360-panel { overflow-anchor: none; }
 
-/* Staff V2 Waves tokens & compact at-a-glance summary (embedded .c360-workspace only). */
+/* Staff V2 Waves tokens (embedded .c360-workspace only). */
 .c360-workspace .ui-record-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; color: var(--waves-navy); }
 .c360-workspace .c360-section-navigation { background: var(--surface-primary); border-color: var(--border-default); color: var(--waves-navy); }
 .c360-workspace .c360-unread-count { background: var(--waves-gold-ink); color: var(--waves-gold); font-weight: 600; }
 .c360-workspace .c360-operational-summary > section { border-bottom-color: var(--border-subtle); color: var(--text-primary); }
 .c360-workspace .c360-operational-summary h2 { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .c360-workspace .c360-operational-summary h2 > svg { color: var(--waves-ocean); flex-shrink: 0; }
-.c360-workspace .c360-operational-summary h3 { color: var(--waves-navy); }
-.c360-workspace .c360-operational-summary a,
-.c360-workspace .c360-operational-summary summary { color: var(--waves-ocean); }
-.c360-workspace .c360-operational-summary details { color: var(--text-secondary); }
-.c360-workspace .c360-operational-summary > .c360-glance { grid-column: 1 / -1; grid-row: 1; padding: 14px; margin-bottom: 6px; border: 1px solid var(--border-default); border-radius: 14px; background: var(--surface-page); }
-.c360-workspace .c360-glance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
-.c360-workspace .c360-glance-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface-primary); text-align: left; }
-.c360-workspace .c360-glance-action { width: 100%; min-height: 44px; cursor: pointer; text-decoration: none; transition: background-color 120ms ease, border-color 120ms ease; }
-.c360-workspace .c360-glance-action:hover { background: var(--surface-hover); border-color: var(--waves-ice-border); }
-.c360-workspace .c360-glance-label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--text-secondary); }
-.c360-workspace .c360-glance-label > svg { color: var(--waves-ocean); flex-shrink: 0; }
-.c360-workspace .c360-glance-value { font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--waves-navy); overflow-wrap: anywhere; }
-.c360-workspace .c360-glance-sub { font-size: 14px; line-height: 1.35; color: var(--text-secondary); overflow-wrap: anywhere; }
+.c360-workspace .c360-operational-summary h3:not(.text-alert-fg) { color: var(--waves-navy); }
+.c360-workspace .c360-operational-summary a { color: var(--waves-ocean); }
 @media (max-width: 767px) {
-  .c360-workspace .c360-operational-summary > .c360-glance { padding: 12px; }
-  .c360-workspace .c360-glance-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .c360-workspace .c360-glance-item { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 6px; min-height: 44px; padding: 6px 0; border: 0; border-radius: 0; background: transparent; }
-  .c360-workspace .c360-glance-item + .c360-glance-item { border-top: 1px solid var(--border-default); }
-  .c360-workspace .c360-glance-value { text-align: right; }
-  .c360-workspace .c360-glance-sub { display: none; }
   .c360-billing-actions,
   .c360-summary-actions {
     flex-wrap: nowrap;

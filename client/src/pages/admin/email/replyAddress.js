@@ -16,6 +16,9 @@ export function replyAddress(email) {
   return isSent(email) && sentToOthers(email) ? email.to_address : email.reply_to || email.from_address;
 }
 
+// What an email's reply waits on: words of ours still unsent, or the draft the email agent made for it.
+export const draftNote = (email, replies) => (replies[email.id] ? "Draft" : email.draft_ready && "Draft ready");
+
 // The Cc line of Reply all: everyone else on the email, never us or the person the reply already goes to.
 export function everyoneElse(email, ourAddress) {
   const covered = new Set([...addressesIn(replyAddress(email)), ourAddress?.toLowerCase(), isSent(email) && email.from_address?.toLowerCase()]);

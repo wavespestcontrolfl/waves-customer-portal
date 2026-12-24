@@ -32,6 +32,7 @@ import { etDateString } from "../../lib/timezone";
 import {
   ActionFeedback, Badge, Button, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
+import AgingBars from "../../components/admin/AgingBars";
 import { AGING_LABELS } from "../../lib/aging-buckets";
 import { adminFetch } from "../../utils/admin-fetch";
 import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
@@ -351,21 +352,25 @@ function balanceTags(balance) {
   ].filter(Boolean);
 }
 
+const totalText = (amount) => (amount == null ? "—" : formatMoney(amount));
+
 function UnpaidTab({ read, balances, query }) {
   const totals = read.current ? { ...read.data.aging, overdue: read.data.total_overdue } : {};
   return (
     <MoneySectionCard title="Unpaid invoices" right={read.current && `${countLabel(balances.length, "invoice")} · ${formatMoney(sumOf(balances, "amount"))}`}>
       <SectionRead read={read} name="Unpaid invoices">
         {/* Totals of every unpaid invoice, so a search (which narrows the rows) hides them. */}
-        {!query && [
-          ...AGING_LABELS.map(([key, label]) => [label, totals[key], key === "over_90" && totals.over_90 > 0]),
-          ["Overdue total", totals.overdue, totals.overdue > 0],
-        ].map(([label, amount, alert]) => (
-          <div key={label} className="money-row">
-            <span className="money-subline">{label}</span>
-            <strong className={cn("money-row-value", alert && "text-alert-fg")}>{amount == null ? "—" : formatMoney(amount)}</strong>
-          </div>
-        ))}
+        {!query && (
+          <>
+            <div className="money-card-section-pad">
+              <AgingBars amounts={totals} texts={Object.fromEntries(AGING_LABELS.map(([key]) => [key, totalText(totals[key])]))} />
+            </div>
+            <div className="money-row">
+              <span className="money-subline">Overdue total</span>
+              <strong className={cn("money-row-value", totals.overdue > 0 && "text-alert-fg")}>{totalText(totals.overdue)}</strong>
+            </div>
+          </>
+        )}
         {balances.map((balance) => (
           <RowLink
             key={balance.invoice_id}

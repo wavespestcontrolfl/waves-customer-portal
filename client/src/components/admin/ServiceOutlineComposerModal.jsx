@@ -543,11 +543,11 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
 
         <div className="u-mobile-slider u-action-row flex shrink-0 gap-2 max-md:portrait:pb-[140px] border-t border-zinc-200 bg-white px-5 py-3 md:flex-wrap md:items-center md:justify-end">
           <Button type="button" onClick={() => saveDraft()} disabled={saving || loading}>
-            {saving ? "Saving..." : "Save Draft"}
+            {saving ? "Saving..." : "Save"}
           </Button>
           <Button type="button" onClick={copyLink} disabled={saving || loading || blocked || (existingMode && !publicUrl)}>
             <Copy size={14} strokeWidth={1.75} className="mr-2" />
-            {existingMode && !publicUrl ? "Current Link Hidden" : existingMode ? "Copy Current Link" : "Copy Link"}
+            {existingMode && !publicUrl ? "Current Link Hidden" : existingMode ? "Copy Current Link" : "Copy"}
           </Button>
           <Button type="button" onClick={openPublicLink} disabled={!publicUrl}>
             Open Link

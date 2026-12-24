@@ -10,7 +10,6 @@ jest.mock('../services/waveguard-plan-engine', () => ({ v13VisitLimits: jest.fn(
 jest.mock('../services/complete-scheduled-service', () => {
   const normalize = (value) => String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   return {
-    normalizeServiceReportApplicationMethod: normalize,
     inferServiceReportApplicationMethod: (product = {}, input = {}) => normalize(input.applicationMethod || input.method || product.application_method)
       || (String(product.category || '').includes('herb') ? 'spot_treatment' : 'broadcast_spray'),
   };

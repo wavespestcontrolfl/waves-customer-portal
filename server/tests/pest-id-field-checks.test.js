@@ -37,11 +37,14 @@ describe('staff field checks', () => {
     expect(fieldChecksForSpecies('chinch-bug')).toEqual([expect.stringMatching(/look for live bugs.*Then do the can count before treating\.$/)]);
   });
 
-  test('only the staff list, the staff assistant and the staff picture cards read them, and the catalog entries never carry them', () => {
+  test('only the staff entry, the staff assistant and the staff picture cards read them, and the catalog entries never carry them', () => {
     const readers = sourceFiles(SERVER).filter((f) => /species-field-checks|pest-id-field-checks/.test(fs.readFileSync(f, 'utf8')));
     expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual([
-      'routes/tech-knowledge.js', 'services/pest-id-photos.js', 'services/species-field-checks.js', 'services/species-staff-search.js',
+      'services/pest-id-photos.js', 'services/species-field-checks.js', 'services/species-staff-entry.js', 'services/species-staff-search.js',
     ]);
+    // The staff entry carries them too: the Pest ID list, and a stop's screen.
+    const entries = sourceFiles(SERVER).filter((f) => /species-staff-entry'/.test(fs.readFileSync(f, 'utf8')));
+    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/stop-reference.js']);
     // The picture cards carry them, so only signed-in staff routes may use the cards.
     const cards = sourceFiles(SERVER).filter((f) => /services\/pest-id-photos'|'\.\/pest-id-photos'/.test(fs.readFileSync(f, 'utf8')));
     expect(cards.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-knowledge.js', 'services/lawn-guides.js']);

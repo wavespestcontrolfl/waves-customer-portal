@@ -78,6 +78,15 @@ function stableStringify(value) {
   return JSON.stringify(value);
 }
 
+// `value` with its object keys in the order jsonb gives them back (shorter key first, then by letter), so a tool
+// that walks its input's keys builds the same card from the model's input as from the stored params.
+function storedKeyOrder(value) {
+  if (Array.isArray(value)) return value.map(storedKeyOrder);
+  if (!value || typeof value !== 'object') return value;
+  const keys = Object.keys(value).sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+  return Object.fromEntries(keys.map(k => [k, storedKeyOrder(value[k])]));
+}
+
 function paramsHash(toolName, params) {
   return crypto.createHash('sha256')
     .update(`${toolName}\n${stableStringify(params || {})}`)
@@ -690,6 +699,7 @@ module.exports = {
   paramsHash,
   stepKey,
   stableStringify,
+  storedKeyOrder,
   createPendingAction,
   intentKey,
   intentLock,

@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayoutV2 from "./AdminLayoutV2";
 import { adminFetch } from "../utils/admin-fetch";
-import { loadEmailDrafts, updateEmailDrafts } from "../lib/emailDrafts";
+import { clearEmailDrafts, holdEmail, loadEmailDrafts, updateEmailDrafts } from "../lib/emailDrafts";
 import { registerLeaveGuard } from "../lib/navigation-guard";
 import TechNavigationLock, { useTechNavigationLock } from "./tech/TechNavigationLock";
 import { forgetFieldView, reloadAdmin } from "../lib/fieldViewRole";
@@ -205,7 +205,7 @@ describe("AdminLayoutV2", () => {
     expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
     expect(JSON.parse(localStorage.getItem("waves_admin_user")).role).toBe("admin");
     const strip = screen.getByRole("region", { name: "Field view" });
-    fireEvent.click(within(strip).getByRole("button", { name: "Back to admin" }));
+    fireEvent.click(within(strip).getByRole("button", { name: "Back" }));
     expect(reloadAdmin).toHaveBeenCalledTimes(1);
     expect(readLastAdminRoute("1", "admin")).toBeNull();
     expect(JSON.parse(localStorage.getItem("waves_admin_navigation:1")).fieldView).toBe(false);
@@ -226,10 +226,10 @@ describe("AdminLayoutV2", () => {
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Customers", "Field", "Company"]) {
+    for (const name of ["Schedule", "Messages", "Customers", "Field", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
-    for (const name of ["Dashboard", "Quotes", "Money", "Growth"]) {
+    for (const name of ["Today", "Time clock", "Dashboard", "Quotes", "Money", "Growth"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(false);
     }
   });
@@ -252,9 +252,10 @@ describe("AdminLayoutV2", () => {
     expect(screen.queryByRole("navigation", { name: "Admin sections" })).not.toBeInTheDocument();
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Company"]) {
+    for (const name of ["Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
+    for (const name of ["Today", "Time clock"]) expect(hasMenuRow(sidebar, name), name).toBe(false);
   });
 
   it.each([
@@ -528,6 +529,32 @@ describe("AdminLayoutV2", () => {
     fireEvent.click(within(tabBar).getByRole("link", { name: /Schedule/ }));
     expect(screen.getByTestId("where")).toHaveTextContent("/admin/today");
     expect(screen.queryByText("Schedule page")).not.toBeInTheDocument();
+  });
+
+  it("sign-out waits for a held email, and opens Email instead when it was not sent", async () => {
+    localStorage.setItem("waves_admin_token", "desktop-jwt");
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    let settle;
+    try {
+      render(
+        <MemoryRouter initialEntries={["/admin/dashboard"]}>
+          <Routes>
+            <Route element={<AdminLayoutV2 />}>
+              <Route path="/admin/dashboard" element={<div>Admin child</div>} />
+              <Route path="/admin/email" element={<div>Email page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByText("Admin child");
+      holdEmail(loadEmailDrafts("fixture-owner"), "reply:a", () => new Promise((resolve) => { settle = resolve; }));
+      fireEvent.click(screen.getByRole("button", { name: /Sign out/i }));
+      settle(false);
+      expect(await screen.findByText("Email page")).toBeInTheDocument();
+      expect(localStorage.getItem("waves_admin_token")).toBe("desktop-jwt");
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/logout"))).toEqual([]);
+    } finally { clearEmailDrafts(); vi.unstubAllGlobals(); }
   });
 
   it("sign-out notifies /admin/auth/logout and unsubscribes Web Push with the bearer token before deleting waves_admin_token", async () => {

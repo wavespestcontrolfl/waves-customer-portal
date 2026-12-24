@@ -279,7 +279,7 @@ describe('GET /api/admin/settings/gates', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = await res.json();
     expect(body.gates.length).toBe(listGates().length);
-    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'summary', 'value']);
+    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'summary', 'takesMode', 'value']);
     expect(body.flipAvailable).toBe(false);
   });
 });
@@ -350,7 +350,7 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
     const name = FLIPPABLE();
     ops.executeOpsTool.mockResolvedValueOnce(previewResult(name, 'true'));
     const preview = await (await post(`/gates/${name}/preview`, { value: 'true' })).json();
-    expect(ops.executeOpsTool).toHaveBeenLastCalledWith('set_railway_gate', { gate_name: name, value: 'true' }, { allowBlackoutPreview: true });
+    expect(ops.executeOpsTool).toHaveBeenLastCalledWith('set_railway_gate', { gate_name: name, value: 'true' }, { fromSettings: true, allowBlackoutPreview: true });
     expect(preview).toMatchObject({ gate: name, newValue: 'true', requireTypedName: true });
 
     const noName = await post(`/gates/${name}/commit`, { pendingActionId: preview.pendingActionId, confirmName: 'GATE_WRONG' });
@@ -366,7 +366,7 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
       _verified_railway_service_id: 'svc',
       _verified_railway_environment_id: 'env',
       _verified_railway_gate_prior_kind: 'unset',
-    }), { blackoutOverrideReason: null });
+    }), { fromSettings: true, blackoutOverrideReason: null });
     expect(ops.recordGateFlipAudit).toHaveBeenCalledWith(expect.objectContaining({ via: 'settings_page', gate: name, value: 'true', actorId: 'tech-1' }));
   });
 

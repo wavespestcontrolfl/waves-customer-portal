@@ -32,7 +32,7 @@ describe('CustomerMessages', () => {
   test('three messages show; the rest are one tap away, never dropped', () => {
     render(<CustomerMessages found={{ reported: [], messages: [1, 2, 3, 4, 5].map(message) }} />);
     expect(screen.queryByText('Message 4')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }));
+    fireEvent.click(screen.getByRole('button', { name: '2 more' }));
     expect(screen.getByText('Message 5')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull();
   });

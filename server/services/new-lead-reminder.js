@@ -48,7 +48,7 @@
  *   scan across sweeps, so old reached bells cannot hide a due one.
  * - Sends nothing to a lead or a customer. Never throws into the sweep.
  *
- * Runs inside the alert-relevance sweep (every 10 minutes), after its closes. Read-only apart from its stamp.
+ * Runs inside the alert-relevance sweep (every 2 minutes), after its closes. Read-only apart from its stamp.
  */
 
 const db = require('../models/db');

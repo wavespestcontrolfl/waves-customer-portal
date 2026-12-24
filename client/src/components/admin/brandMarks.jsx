@@ -16,6 +16,8 @@ function brandMark(src, tile) {
 
 export const WavesMark = brandMark("/waves-logo-ui.png");
 export const GmailMark = brandMark("/integrations/gmail.svg");
+export const MapsMark = brandMark("/integrations/google-maps.svg");
+export const PhoneMark = brandMark("/integrations/phone.svg"); // our own green phone tile, not vendor art
 const GoogleMark = brandMark("/integrations/google.svg");
 const GoogleAdsMark = brandMark(googleAds);
 const GoogleBusinessMark = brandMark(googleBusiness);

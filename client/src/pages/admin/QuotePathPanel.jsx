@@ -1,9 +1,7 @@
-// Web form vs website price tool, by person, for Leads -> Analytics
-// (server/services/lead-quote-paths.js). Own fetch, so a failure here never
-// breaks the rest of the tab, like ConsultationStatsPanel.
-import React, { useCallback, useEffect, useState } from "react";
-import { adminFetch as sharedAdminFetch } from "../../utils/admin-fetch";
-import { ActionFeedback, Card, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
+// Web form vs website price tool, by person, for Dashboard -> Growth
+// (server/services/lead-quote-paths.js).
+import React from "react";
+import { Table, THead, TBody, TR, TH, TD } from "../../components/ui";
 
 function share(count, of, small) {
   if (!of) return "--";
@@ -19,7 +17,7 @@ function QuotePathTable({ report }) {
     ["assessment", "Free assessment"],
   ];
   return (
-    <Table className="lead-stack-table w-full md:min-w-[760px]">
+    <Table className="quote-path-table w-full md:min-w-[760px]">
       <THead>
         <TR>
           <TH>Path</TH>
@@ -50,39 +48,27 @@ function QuotePathTable({ report }) {
   );
 }
 
-export default function QuotePathPanel({ adminFetch = sharedAdminFetch }) {
-  const [report, setReport] = useState(null);
-  const [error, setError] = useState(null);
-  const load = useCallback(() => {
-    setError(null);
-    adminFetch("/admin/leads/analytics/quote-paths").then((answer) => {
-      if (!Array.isArray(answer?.rows)) throw new Error("no rows in the answer");
-      setReport(answer);
-    }).catch(setError);
-  }, [adminFetch]);
-  useEffect(() => { load(); }, [load]);
-
+export default function QuotePathPanel({ report }) {
   return (
-    <Card className="mb-[24px] overflow-auto p-[0px]">
-      <div className="border-b border-solid border-zinc-200 px-5 py-4">
-        <h2 className="m-0 text-ui-body font-medium text-zinc-900">Quote request vs quote wizard · last 90 days</h2>
-        {report && (
-          <div className="text-ui-body text-ink-secondary">
-            New customers only, each person once.
-            {report.existingCustomers > 0 && ` ${report.existingCustomers} existing left out.`}
-            {" "}Saw a price: on the website, or in an estimate they opened later. Booked leaves out free assessments;
-            one person can have both. People who asked in the last {report.bookedDays} days are not counted yet, and Paid
-            counts only people who asked {report.paidDays} or more days ago.
-          </div>
-        )}
-      </div>
-      {error && (
-        <div className="p-5">
-          <ActionFeedback error onRetry={load}>Couldn&apos;t load quote paths</ActionFeedback>
-        </div>
-      )}
-      {!error && !report && <div className="p-5 text-ui-body text-ink-secondary">Loading quote paths…</div>}
-      {!error && report && <QuotePathTable report={report} />}
-    </Card>
+    <>
+      <style>{`
+      @media (max-width: 767px) {
+        .quote-path-table > thead { display: none; }
+        .quote-path-table, .quote-path-table > tbody, .quote-path-table > tbody > tr > td { display: block; }
+        .quote-path-table > tbody > tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--border-default); }
+        .quote-path-table > tbody > tr > td { padding: 0 !important; border: 0 !important; }
+        .quote-path-table > tbody > tr > td:first-child { grid-column: 1 / -1; }
+        .quote-path-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; color: var(--text-secondary); }
+      }
+      `}</style>
+      <p className="m-0 mb-3 text-ui-body text-ink-secondary">
+        New customers only, each person once.
+        {report.existingCustomers > 0 && ` ${report.existingCustomers} existing left out.`}
+        {" "}Saw a price: on the website, or in an estimate they opened later. Booked leaves out free assessments;
+        one person can have both. People who asked in the last {report.bookedDays} days are not counted yet, and Paid
+        counts only people who asked {report.paidDays} or more days ago.
+      </p>
+      <QuotePathTable report={report} />
+    </>
   );
 }

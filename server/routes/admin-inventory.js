@@ -3,9 +3,13 @@ const { parse: parseCsvSync } = require('csv-parse/sync');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { categoryGroup } = require('../services/product-category-groups');
+const productPhotos = require('../services/product-photos');
+const readPhoto = require('../middleware/one-photo');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
+const itemAsks = require('../services/item-asks');
 const logger = require('../services/logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../services/llm/anthropic-wire');
@@ -22,6 +26,7 @@ const {
   costLineWithBlockWeight,
   countUnitsCompatible,
   normalizeQuantityToOz,
+  packPriceChange,
   parsePackCount,
   parsePackSize,
   unitPriceBreakdown,
@@ -55,7 +60,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog';
+      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/photos' || p === '/tech-cart';
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -66,7 +71,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
   // NOTE: POST /restock-requests/:id/action is admin-only (enforced here AND
   // on the route handler itself so technicians cannot act on requests even
   // when GATE_STAFF_DEFAULT_DENY is off).
-  if (req.method === 'POST' && p === '/restock-requests') return true;
+  if (req.method === 'POST' && (['/restock-requests', '/item-asks', '/tech-cart/lines', '/tech-cart/order'].includes(p) || /^\/tech-cart\/[^/]+\/count$/.test(p))) return true;
   return /^\/[^/]+\/adjust$/.test(p)
     || /^\/waveguard-forecast\/[^/]+\/restock-request$/.test(p)
     || /^\/unit-review\/[^/]+\/fix$/.test(p);
@@ -702,9 +707,10 @@ function mapProduct(product, vendorPricing = []) {
     || null;
   return {
     id: product.id,
-    name: product.name,
+    // displayName is what staff read; name is the identity that protocols and records match on.
+    name: product.name, displayName: product.display_name,
     active: product.active !== false,
-    category: product.category,
+    category: product.category, categoryGroup: categoryGroup(product),
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
     moaGroup: product.moa_group,
@@ -981,7 +987,7 @@ function hidePlaceholderPrices() {
 
 // One search word matches any of these. SKU and vendor are the owner's
 // (stripOwnerPricing hides both), so they never decide what a technician finds.
-const PRODUCT_SEARCH_COLUMNS = ['name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+const PRODUCT_SEARCH_COLUMNS = ['name', 'display_name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
 function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
@@ -996,6 +1002,12 @@ function productMatchesWord(word, isAdminRequest) {
     });
   };
 }
+
+// The stock tabs: each list (GET /) and its count (GET /stats) read one rule.
+const STOCK_RULES = new Map([
+  ['in', 'inventory_on_hand > 0'],
+  ['low', 'inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
+]);
 
 function buildInventoryListQuery(params, isAdminRequest) {
   const { search, category, stock, sort = 'name' } = params;
@@ -1018,12 +1030,7 @@ function buildInventoryListQuery(params, isAdminRequest) {
   // flagged for a price review lists under Needs Price, even while an older
   // best_price remains (metrics audit 2026-11-01).
   if (needsPricing === 'false') query = query.where('needs_pricing', false);
-  if (stock === 'low') {
-    query = query
-      .whereNotNull('inventory_on_hand')
-      .whereNotNull('low_stock_threshold')
-      .whereRaw('inventory_on_hand <= low_stock_threshold');
-  }
+  if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
   return query;
 }
 
@@ -1073,10 +1080,12 @@ router.get('/', async (req, res, next) => {
   });
 
     res.json({
-      products: products.map(p => {
-        const mapped = mapProduct(p, pricingMap[p.id] || []);
+      products: await Promise.all(products.map(async (p) => {
+        // Only the Products tab shows pictures; every picker reads this list too.
+        const photo = req.query.photos === '1' ? { photoUrl: await productPhotos.photoFor(p) } : {};
+        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
-      }),
+      })),
       total: parseInt(totalCount),
     });
   } catch (err) { next(err); }
@@ -1237,6 +1246,17 @@ router.patch('/lawn-outline-facts/:id', async (req, res, next) => {
     });
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
+    next(err);
+  }
+});
+
+// POST /:id/photo — the office's photo of a product, one image in the `photo` field (admin-only). Staff see it, never customers.
+router.post('/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid product id' });
+    res.json({ success: true, ...(await productPhotos.setProductPhoto(req.params.id, req.file)) });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });
@@ -2148,11 +2168,18 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
       .join('products_catalog as pc', 'pc.id', 'pae.product_id')
       .join('vendors as v', 'v.id', 'pae.vendor_id')
       .leftJoin('price_snapshots as ps', 'ps.id', 'pae.snapshot_id')
+      .leftJoin('vendor_pricing as saved', { 'saved.product_id': 'pae.product_id', 'saved.vendor_id': 'pae.vendor_id' })
       .where('pae.approval_status', req.query.status || 'pending')
       .select(
         'pae.*',
         'pc.name as product_name',
+        'pc.category',
+        'pc.subcategory',
+        'pc.formulation',
         'v.name as vendor_name',
+        SAVED_PRICE_COLUMNS,
+        'ps.quantity',
+        'ps.source_url',
         'ps.source_type',
         'ps.price_confidence',
         'ps.captured_at',
@@ -2173,6 +2200,11 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
         changePercent: row.change_percent != null ? Number(row.change_percent) : null,
         approvalStatus: row.approval_status,
         approvalReason: row.approval_reason,
+        category: row.category,
+        // Approving applies the snapshot's pack too, so the person deciding sees it.
+        pack: row.quantity,
+        ...comparedWithSaved(row, { price: row.new_price_amount, quantity: row.quantity }, { ...row, name: row.product_name }),
+        sourceUrl: row.source_url,
         sourceType: row.source_type,
         confidence: row.price_confidence != null ? Number(row.price_confidence) : null,
         capturedAt: row.captured_at,
@@ -2465,6 +2497,26 @@ router.put('/:productId/pricing', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The price saved now for the same product and vendor, which an approval replaces, and how the
+// new one compares with it per unit. The query joins vendor_pricing as `saved`.
+const SAVED_PRICE_COLUMNS = {
+  saved_price: 'saved.price', saved_quantity: 'saved.quantity',
+  saved_unit_price: 'saved.normalized_unit_price', saved_unit: 'saved.unit_normalized',
+};
+function comparedWithSaved(row, offered, product) {
+  const price = numberOrNull(row.saved_price);
+  if (!(price > 0)) return { savedPrice: null, savedPack: null, unitChange: null };
+  return {
+    savedPrice: price,
+    savedPack: row.saved_quantity,
+    unitChange: packPriceChange(
+      { price, quantity: row.saved_quantity, referencePerOz: storedUnitCostPerOz(row.saved_unit_price, row.saved_unit) },
+      offered,
+      { isLiquid: looksLiquidProduct(product) },
+    ),
+  };
+}
+
 // =========================================================================
 // GET /approvals — pending price approvals queue
 // =========================================================================
@@ -2476,8 +2528,9 @@ router.get('/approvals', async (req, res, next) => {
     let query = db('price_approvals')
       .join('products_catalog', 'price_approvals.product_id', 'products_catalog.id')
       .join('vendors', 'price_approvals.vendor_id', 'vendors.id')
-      .select('price_approvals.*', 'products_catalog.name as product_name',
-        'products_catalog.category', 'vendors.name as vendor_name')
+      .leftJoin('vendor_pricing as saved', { 'saved.product_id': 'price_approvals.product_id', 'saved.vendor_id': 'price_approvals.vendor_id' })
+      .select('price_approvals.*', 'products_catalog.name as product_name', 'products_catalog.category',
+        'products_catalog.subcategory', 'products_catalog.formulation', 'vendors.name as vendor_name', SAVED_PRICE_COLUMNS)
       .orderBy('price_approvals.created_at', 'desc');
 
     if (status !== 'all') query = query.where('price_approvals.status', status);
@@ -2486,7 +2539,14 @@ router.get('/approvals', async (req, res, next) => {
     const [{ count: total }] = await db('price_approvals')
       .where(status !== 'all' ? { status } : {}).count('* as count');
 
-    res.json({ approvals, total: parseInt(total), page: parseInt(page) });
+    res.json({
+      approvals: approvals.map((row) => ({
+        ...row,
+        ...comparedWithSaved(row, { price: row.new_price, quantity: row.new_quantity }, { ...row, name: row.product_name }),
+      })),
+      total: parseInt(total),
+      page: parseInt(page),
+    });
   } catch (err) { next(err); }
 });
 
@@ -2934,7 +2994,8 @@ router.get('/stats', async (req, res, next) => {
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
-      db.raw('COUNT(*) FILTER (WHERE inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold) as low_stock'),
+      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('in')}) as in_stock`),
+      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('low')}) as low_stock`),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
     );
 
@@ -2953,13 +3014,21 @@ router.get('/stats', async (req, res, next) => {
       db.raw("COUNT(*) FILTER (WHERE status = 'approved') as approved"),
       db.raw("COUNT(*) FILTER (WHERE status = 'rejected') as rejected"),
     ))[0]);
+    // Vendor price updates wait on the same screen, from their own table. If either read
+    // fails the total is unknown, never the smaller number.
+    const vendorUpdates = await countOrNull('vendor price updates', async () => (
+      (await db('price_approval_events').where({ approval_status: 'pending' }).count('* as count'))[0].count
+    ));
     // The badge counts what the Order tab's active queue lists: admins see the
     // whole active queue; technicians see only their own active asks.
-    const restockOpen = await countOrNull('restock', () => (
-      req.techRole === 'admin'
-        ? countActiveRestockRequests()
-        : countActiveRestockRequests({ createdBy: req.technicianId || null })
-    ));
+    const restockOpen = await countOrNull('restock', async () => {
+      const isAdmin = req.techRole === 'admin';
+      const [requests, asks] = await Promise.all([
+        countActiveRestockRequests(isAdmin ? {} : { createdBy: req.technicianId || null }),
+        itemAsks.countOpenAsks(isAdmin ? {} : { technicianId: req.technicianId }),
+      ]);
+      return requests + asks;
+    });
 
     // Technician projection (codex P2): only what their UI renders —
     // product totals, low stock, and open restock counts. Pricing averages
@@ -2971,6 +3040,7 @@ router.get('/stats', async (req, res, next) => {
           // The pricing flag is owner-only (A17): no priced / needs-price split.
           priced: null,
           needsPrice: null,
+          inStock: parseInt(productStats.in_stock || 0),
           lowStock: parseInt(productStats.low_stock || 0),
           avgPrice: null,
         },
@@ -2983,10 +3053,11 @@ router.get('/stats', async (req, res, next) => {
         total: parseInt(productStats.total_products),
         priced: parseInt(productStats.priced),
         needsPrice: parseInt(productStats.needs_price),
+        inStock: parseInt(productStats.in_stock || 0),
         lowStock: parseInt(productStats.low_stock || 0),
         avgPrice: productStats.avg_price,
       },
-      approvals: approvalStats ? { pending: parseInt(approvalStats.pending || 0), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
+      approvals: approvalStats && vendorUpdates != null ? { pending: parseInt(approvalStats.pending || 0) + parseInt(vendorUpdates), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
       restockRequests: { open: restockOpen },
     });
   } catch (err) { next(err); }
@@ -3084,6 +3155,13 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
     if (err.code === '23514') return res.status(400).json({ error: 'Invalid priority or request status' });
     next(err);
   }
+});
+
+// GET /missed-stock — finished visits' product lines that did not come off stock. Owner-only: it names customers.
+router.get('/missed-stock', async (req, res, next) => {
+  try {
+    res.json(await require('../services/missed-stock').listMissedStock());
+  } catch (err) { next(err); }
 });
 
 // GET /unit-review — products and forecast rows with inventory unit issues.
@@ -3194,6 +3272,60 @@ router.get('/order-catalog', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /photos — product pictures by id, and nothing else about a product (both roles).
+router.get('/photos', async (_req, res, next) => {
+  try {
+    res.json({ photos: await productPhotos.allProductPhotos() });
+  } catch (err) { next(err); }
+});
+
+// GET /order-cart — the open order list by store, with prices; /low adds what else is low (admin-only, read-only).
+router.get('/order-cart', requireAdmin, async (req, res, next) => {
+  try {
+    const { techCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
+    const cart = await require('../services/procurement/order-cart').buildOrderCart();
+    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }) });
+  } catch (err) { next(err); }
+});
+router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await require('../services/procurement/order-cart').currentCartSuggestions());
+  } catch (err) { next(err); }
+});
+
+// The technician's own cart (services/procurement/tech-cart.js), behind GATE_TECH_CART_ORDERS. Each route acts on the
+// signed-in technician's lines only; Approve and Decline are the office's.
+const techCartRoute = (work, live = 'techCartOrdersLive') => async (req, res, next) => {
+  try {
+    const techCart = require('../services/procurement/tech-cart');
+    if (!techCart[live]()) return res.status(404).json({ enabled: false });
+    const requestIds = Array.isArray(req.body?.requestIds) ? req.body.requestIds : [];
+    if (requestIds.length > 50 || !requestIds.every((id) => UUID_RE.test(id))) return res.status(400).json({ error: 'Invalid cart' });
+    return res.json(await work(techCart, req, requestIds));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    return next(err);
+  }
+};
+// The office's own Order, behind GATE_OFFICE_CART_ORDERS: asks the store for its total on one store's lines. Buys nothing.
+router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, branchId: req.body.branchId }), 'officeCartOrdersLive'));
+// Buy, the second tap, for the office's lines and a technician's: the store's own total, exactly as shown (buyQuote checks each cart's switch).
+router.post('/order-cart/buy', requireAdmin, techCartRoute((techCart, req) => {
+  if (!UUID_RE.test(req.body?.quoteId)) throw Object.assign(new Error('Invalid cart'), { statusCode: 400 });
+  return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, adminId: req.technicianId });
+}, 'anyCartOrdersLive'));
+router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
+// A line in the technician's own cart is not an ask yet, so the office hears nothing.
+router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({
+  db, inventoryOperations, withoutOrderDetails, body: req.body, isAdmin: false,
+  actorId: req.technicianId, actorName: req.technician?.name, techSource: techCart.SOURCE_TECH_CART,
+})));
+router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, branchId: req.body.branchId, techId: req.technicianId, techName: req.technician?.name })));
+router.post('/tech-cart/decide', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.decideCart({ requestIds, approve: req.body.approve === true, adminId: req.technicianId })));
+router.post('/tech-cart/:id/count', techCartRoute((techCart, req) => techCart.changeTechLine({
+  requestId: req.params.id, techId: req.technicianId, count: req.body?.count, sizeKey: req.body?.sizeKey, expectedQuantity: req.body?.expectedQuantity,
+})));
+
 router.get('/restock-requests', async (req, res, next) => {
   try {
     const isAdmin = req.techRole === 'admin';
@@ -3203,7 +3335,10 @@ router.get('/restock-requests', async (req, res, next) => {
       showSpend: isAdmin, officeDetail: isAdmin, requestId: req.query.requestId,
       ...(isAdmin ? {} : { createdBy: req.technicianId || null }),
     });
-    if (req.query.includeUsual === '1') data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
+    if (req.query.includeUsual === '1') {
+      data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
+      if (!req.query.requestId) data.itemAsks = await itemAsks.listAsks({ isAdmin, technicianId: req.technicianId, status: req.query.status, askId: req.query.ask });
+    }
     res.json(data);
   } catch (err) { next(err); }
 });
@@ -3224,6 +3359,23 @@ router.post('/restock-requests', async (req, res, next) => {
     next(err);
   }
 });
+
+// POST /item-asks — a technician asks for something that is not in Inventory or Equipment (multipart, up to 4 `photos`).
+// Pinned to the signed-in technician. The office adds items itself, so an admin login is refused.
+const itemAskRoute = (work) => async (req, res, next) => {
+  try {
+    res.json(await work(req));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    return next(err);
+  }
+};
+const technicianOnly = (req, res, next) => (req.techRole === 'technician' ? next() : res.status(403).json({ error: 'Only a technician asks here.' }));
+router.post('/item-asks', technicianOnly, require('../middleware/staff-chat-upload'),
+  itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, body: req.body, files: req.files })));
+// POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
+router.post('/item-asks/:id/action', requireAdmin,
+  itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));
 
 // POST /restock-requests/:id/action — update request status and optionally receive stock (admin-only).
 router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next) => {
@@ -3960,10 +4112,10 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
-    const product = await inventoryOperations.createCatalogProduct({
+    const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
       defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold,
-    }, { actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null });
+    }, { trx, actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null }));
     if (!product) return res.status(409).json({ error: 'An active product with this name already exists' });
 
     res.status(201).json(product);
@@ -4100,7 +4252,7 @@ router.put('/:id', async (req, res, next) => {
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     const allowed = {
-      name: 'name', category: 'category', subcategory: 'subcategory',
+      name: 'name', displayName: 'display_name', category: 'category', subcategory: 'subcategory',
       activeIngredient: 'active_ingredient', moaGroup: 'moa_group',
       containerSize: 'container_size', formulation: 'formulation',
       defaultUnit: 'default_unit', defaultRate: 'default_rate', sku: 'sku',

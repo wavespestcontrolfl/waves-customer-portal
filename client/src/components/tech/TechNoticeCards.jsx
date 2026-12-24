@@ -5,10 +5,11 @@ import {
 } from 'lucide-react';
 import { useVisitPrepPhotoState } from '../../hooks/useVisitPrepPhotoUrls';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
-import { LineTextCompose } from '../../pages/tech/VisitBriefPanel';
 import ActionSlider from '../admin/ActionSlider';
+import arrivalAlertTitle from '../schedule/arrivalAlertTitle';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { punchClock, timeClockRequest } from './TechTimeTrackingCard';
+import LineTextBox from './LineTextBox';
 import { useVisitDirections } from './useNoticeActions';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -107,7 +108,7 @@ const VIEWS = {
   visit_unassigned: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), dot(visitNowLine(p), acted)]),
   visit_cancelled: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), acted], 'warn'),
   follow_through_tracking: (n) => ({
-    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : 'Window ending soon',
+    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : arrivalAlertTitle(n.payload),
     title: n.payload.customer_full_name || n.payload.customer_name || 'Customer', lines: [dot(n.payload.service_type, n.payload.when), lateLine(n)], testId: 'tracking-notice',
   }),
   tech_line_sms: ({ payload: p }) => ({
@@ -124,6 +125,8 @@ const VIEWS = {
   tech_clock_out_reminder: plain(Clock, 'Clock out when you are done', 'warn'),
   tech_clock_notice: (n) => plain(Clock, 'Time clock', n.payload.kind === 'not_clocked_in' ? 'warn' : undefined)(n),
   tech_auto_clock_out: plain(Clock, 'Your shift was closed automatically', 'warn'),
+  truck_left_stop: (n) => ({ icon: ClipboardList, tone: 'warn', kind: 'Still on site', title: n.message, lines: [`On site ${n.payload.minutes} min`], testId: 'truck-left-stop' }),
+  onsite_assessment_visit1: (n) => ({ icon: CalendarPlus, kind: 'Treat today approved', title: visitName(n) || n.payload.customer_name, lines: [n.payload.service_type], testId: 'treat-today-notice' }),
   schedule_block_reminder: plain(CalendarDays, 'Block time'),
   series_handover: plain(CalendarDays, 'Visits moved to your schedule'),
 };
@@ -142,6 +145,7 @@ const BUTTONS = {
   // Heat and wind never offer a move (owner 2026-11-26).
   weather_safety_advisory: ({ a, visit }) => [a.open(visit)],
   lawn_watering_tech_note: ({ a, visit }) => [a.open(visit)],
+  truck_left_stop: ({ a, visit, p, dismiss }) => [a.closeOut(visit, p.minutes), { key: 'back', label: "I'm coming back", run: dismiss }],
   schedule_block_reminder: ({ a, p }) => [a.day(p.date)],
   series_handover: ({ a }) => [a.day()],
   tech_win: ({ a, p }) => [p.scoreboard && a.scoreboard()],
@@ -154,7 +158,7 @@ const WITH_MAP = new Set(['visit_assigned', 'visit_rescheduled']);
 function PlainNotice({ n, view, tools, busy, onDismiss, onDone }) {
   const visit = n.visits?.[0] || null;
   const href = useVisitDirections(WITH_MAP.has(n.type) ? visit : null, tools.request);
-  const actions = BUTTONS[n.type]?.({ a: tools.actions, visit, href, p: n.payload, done: onDone }) || [];
+  const actions = BUTTONS[n.type]?.({ a: tools.actions, visit, href, p: n.payload, done: onDone, dismiss: onDismiss }) || [];
   return <NoticeCard {...view} onDismiss={onDismiss}><NoticeButtons label={view.title || view.kind} actions={actions} busy={busy} /></NoticeCard>;
 }
 
@@ -185,10 +189,10 @@ function TextNotice({ n, view, tools, busy, onDismiss }) {
   return (
     <NoticeCard {...view} onDismiss={onDismiss} dismissDisabled={sending}>
       {open && (
-        <LineTextCompose
-          line={techLine.line}
-          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : undefined}
-          onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, body, replyToNoticeId: n.id }) })}
+        <LineTextBox
+          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : `Text from your line ${techLine.line.formatted}`}
+          to={onsite ? { onSiteVisitId: n.payload.reply_visit_id } : { customerId: visit?.customerId, phone: visit?.customerPhone }}
+          onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, ...text, replyToNoticeId: n.id }) })}
           onClose={() => setReplyOpen(false)}
           onBusyChange={setSending}
         />
@@ -209,7 +213,7 @@ function CustomerPhotos({ visitId, request }) {
       </div>
     );
   }
-  if (failed) return <p role="alert">The photos did not load. <button type="button" className="tf-button tf-primary" onClick={retry}>Try again</button></p>;
+  if (failed) return <p role="alert">The photos did not load. <button type="button" className="tf-button tf-primary" onClick={retry}>Retry</button></p>;
   return <p role="status">{loaded ? 'These photos are no longer on file.' : 'Loading photos…'}</p>;
 }
 
@@ -221,7 +225,7 @@ function PhotoNotice({ n, view, tools, busy, onDismiss }) {
     <NoticeCard {...view} onDismiss={onDismiss}>
       {open && visit && <CustomerPhotos visitId={visit.id} request={request} />}
       <NoticeButtons label={view.title || view.kind} busy={busy} actions={visit
-        ? [{ key: 'photos', label: open ? 'Hide photos' : 'See photos', run: () => setOpen(!open) }, a.message(visit), a.open(visit)] : []} />
+        ? [{ key: 'photos', label: open ? 'Hide' : 'Photos', run: () => setOpen(!open) }, a.message(visit), a.open(visit)] : []} />
     </NoticeCard>
   );
 }
@@ -283,11 +287,12 @@ function ClockNotice({ n, view, tools, busy, onDismiss }) {
 // Work after the last stop (fuel, supplies): POST /api/tech/timetracking/report-missed-time logs it and tells the office.
 const makeMissedSubmissionId = () => `mt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-function MissedTimeForm({ workDate, onSent, onCancel }) {
+function MissedTimeForm({ workDate, onSending, onSent, onCancel }) {
   const [form, setForm] = useState({ minutes: '', note: '' });
   const [sending, setSending] = useState(false);
   const [errMsg, setErrMsg] = useState('');
   const submissionId = useRef(makeMissedSubmissionId());
+  useEffect(() => { onSending(sending); return () => onSending(false); }, [sending, onSending]);
   const edit = (field) => (e) => { setForm({ ...form, [field]: e.target.value }); submissionId.current = makeMissedSubmissionId(); };
   const submit = async (e) => {
     e.preventDefault();
@@ -310,22 +315,28 @@ function MissedTimeForm({ workDate, onSent, onCancel }) {
       <textarea className="tf-input" rows={2} maxLength={300} placeholder="What did you work on after your last stop? (e.g., fueled truck, supply run)" value={form.note} onChange={edit('note')} />
       {errMsg && <p role="alert" className="tf-alert tf-error">{errMsg}</p>}
       <div className="tf-notice-buttons">
-        <button type="submit" className="tf-button tf-primary" disabled={sending}>{sending ? 'Sending…' : 'Send to office'}</button>
+        <button type="submit" className="tf-button tf-primary" disabled={sending}>{sending ? 'Sending…' : 'Send'}</button>
         <button type="button" className="tf-button tf-ghost" disabled={sending} onClick={onCancel}>Cancel</button>
       </div>
     </form>
   );
 }
 
-function ShiftClosedNotice({ n, view, busy, onDismiss }) {
+// Like an open Reply, an open report keeps its card on screen: folded away it would lose the words. A sent one stays too
+// (`kept`, which locks no other card), or a second report would reach payroll as a new one.
+function ShiftClosedNotice({ n, view, tools, busy, onDismiss }) {
+  const { onReplyState } = tools;
   const [step, setStep] = useState('');
+  const [sending, setSending] = useState(false);
+  useEffect(() => { onReplyState(n.id, { open: step === 'open', sending, kept: step === 'sent' }); }, [n.id, step, sending, onReplyState]);
+  useEffect(() => () => onReplyState(n.id, { open: false, sending: false }), [n.id, onReplyState]);
   const workDate = n.payload.work_date;
   return (
-    <NoticeCard {...view} lines={step ? [] : view.lines} onDismiss={onDismiss}>
-      {step === 'open' && <MissedTimeForm workDate={workDate} onSent={() => setStep('sent')} onCancel={() => setStep('')} />}
+    <NoticeCard {...view} lines={step ? [] : view.lines} onDismiss={onDismiss} dismissDisabled={sending}>
+      {step === 'open' && <MissedTimeForm workDate={workDate} onSending={setSending} onSent={() => setStep('sent')} onCancel={() => setStep('')} />}
       {step === 'sent' && <p role="status" data-testid="missed-time-sent">Missed time sent to the office for payroll review.</p>}
       {/* An undated card from before work_date was stored would report the wrong day. */}
-      <NoticeButtons label={view.kind} busy={busy} actions={[workDate && !step && { key: 'missed', label: 'Report missed time', run: () => setStep('open') }]} />
+      <NoticeButtons label={view.kind} busy={busy} actions={[workDate && !step && { key: 'missed', label: 'Report', run: () => setStep('open') }]} />
     </NoticeCard>
   );
 }

@@ -118,7 +118,7 @@ function formatOrderRequestResponse(result, { isAdmin, actorId, productName }) {
   };
 }
 
-async function createOrderScreenRequest({ db, inventoryOperations, withoutOrderDetails, body, isAdmin, actorId, actorName }) {
+async function createOrderScreenRequest({ db, inventoryOperations, withoutOrderDetails, body, isAdmin, actorId, actorName, techSource = 'tech_order_ask' }) {
   if (!(await db.schema.hasTable('product_restock_requests'))) {
     throw orderValidationError('Restock requests are not available', 404, 'unavailable');
   }
@@ -143,15 +143,16 @@ async function createOrderScreenRequest({ db, inventoryOperations, withoutOrderD
     priority: 'normal',
     allowDuplicate: false,
   }, {
-    actorId: actorId || null,
-    actorName: actorName || null,
-    source: isAdmin ? 'admin_order_screen' : 'tech_order_ask',
-    notifyAdminOnTechAsk: !isAdmin,
+    actorId,
+    actorName,
+    source: isAdmin ? 'admin_order_screen' : techSource,
+    notifyAdminOnTechAsk: !isAdmin && techSource === 'tech_order_ask',
   }).catch((err) => (isAdmin ? Promise.reject(err) : withoutOrderDetails(err)));
-  return formatOrderRequestResponse(result, { isAdmin, actorId: actorId || null, productName: product.name });
+  return formatOrderRequestResponse(result, { isAdmin, actorId, productName: product.name });
 }
 
 module.exports = {
+  unitLabel,
   TECH_RESTOCK_MAX_PACKS,
   loadVerifiedPackSizes,
   parsePackIntoUnit,

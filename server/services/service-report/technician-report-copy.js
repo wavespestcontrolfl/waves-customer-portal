@@ -888,6 +888,15 @@ function heldAccessCode(text) {
       || NOTE_DOOR_CAPITALS_RE.test(sentence));
 }
 
+// The free text a short form quoted from the technician's note into typed findings
+// (`quoted` names the fields). Copied by the app, so it takes the full customer-copy
+// screen, where a field the technician filled in keeps the typed form's own.
+// 'recommendations' names the completion's own recommendations list.
+function quotedFindingsViolations(findings, recommendations) {
+  const fields = Array.isArray(findings?.quoted) ? findings.quoted : [];
+  return fields.flatMap((key) => [key === 'recommendations' ? recommendations : findings.values?.[key]].flat().flatMap((text) => customerCopyViolations(text)));
+}
+
 function noteRecordCopyViolations(text) {
   const value = String(text || '');
   const violations = customerCopyViolations(value);
@@ -902,6 +911,7 @@ function noteRecordCopyViolations(text) {
 module.exports = {
   completionSummarySentence,
   technicianReportCustomerCopy,
+  quotedFindingsViolations,
   reportNoteCustomerCopy,
   visitReportCustomerCopy,
   carriesReportNote,

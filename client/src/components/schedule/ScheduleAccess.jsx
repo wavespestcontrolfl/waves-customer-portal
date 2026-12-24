@@ -21,7 +21,7 @@ import { ReportGateSheet } from '../tech/GateNavigationPanel';
 
 const WARN = { background: '#FEF3C7', border: '#FCD34D', text: '#854D0E' };
 
-function lineTag(line) {
+export function lineTag(line) {
   if (!line.neighborhood) return null;
   return line.unconfirmed ? 'confirm on site' : 'neighborhood';
 }
@@ -290,7 +290,7 @@ function LoadFailed({ onRetry }) {
   return (
     <div role="alert" className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
       Could not load this stop's accepted codes.{' '}
-      <button type="button" className="underline bg-transparent border-0 p-0 text-zinc-900" onClick={onRetry}>Try again</button>
+      <button type="button" className="underline bg-transparent border-0 p-0 text-zinc-900" onClick={onRetry}>Retry</button>
     </div>
   );
 }

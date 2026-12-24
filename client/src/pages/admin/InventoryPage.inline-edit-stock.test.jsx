@@ -49,7 +49,7 @@ describe('ProductsTab inline edit and the stock count', () => {
   it('a name-only edit sends just the name, never the count the row opened with', async () => {
     await openEditor();
     fireEvent.change(screen.getByDisplayValue('Synthetic product'), { target: { value: 'Renamed product' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save product' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(putBodies()).toHaveLength(1));
     expect(putBodies()[0]).toEqual({ name: 'Renamed product' });
   });
@@ -57,7 +57,7 @@ describe('ProductsTab inline edit and the stock count', () => {
   it('a changed count names the count it started from', async () => {
     await openEditor();
     fireEvent.change(screen.getByLabelText('On hand'), { target: { value: '12' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save product' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(putBodies()).toHaveLength(1));
     expect(putBodies()[0]).toEqual({ inventoryOnHand: '12', inventoryOnHandBefore: 10 });
   });
@@ -66,18 +66,18 @@ describe('ProductsTab inline edit and the stock count', () => {
     putStatus = 409;
     const showToast = await openEditor();
     fireEvent.change(screen.getByLabelText('On hand'), { target: { value: '12' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save product' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(
       'Stock changed after you opened this product. Edit it again to see the current count.',
     ));
     await waitFor(() => expect(productsCalls).toBe(2));
-    expect(screen.queryByRole('button', { name: 'Save product' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 
   it('Save with nothing changed sends no request and closes the row', async () => {
     await openEditor();
-    fireEvent.click(screen.getByRole('button', { name: 'Save product' }));
-    expect(screen.queryByRole('button', { name: 'Save product' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(putBodies()).toHaveLength(0);
   });
 });

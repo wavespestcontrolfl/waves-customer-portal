@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
 
 afterEach(cleanup);
@@ -43,12 +43,8 @@ const emptyStats = {
   median_days_to_close: null,
 };
 
-it("renders counts and derived rates from a stubbed response", async () => {
-  const adminFetch = vi.fn().mockResolvedValue(fullStats);
-  render(<ConsultationStatsPanel adminFetch={adminFetch} />);
-  expect(await screen.findByText("Consultations · visits in the last 90 days")).toBeInTheDocument();
-  expect(adminFetch).toHaveBeenCalledWith("/admin/consultations/stats");
-
+it("renders counts and derived rates from the stats", async () => {
+  render(<ConsultationStatsPanel stats={fullStats} />);
   // Booked / showed / won counts.
   expect(screen.getByText("20")).toBeInTheDocument();
   expect(screen.getByText("16")).toBeInTheDocument();
@@ -81,8 +77,7 @@ it("renders counts and derived rates from a stubbed response", async () => {
 });
 
 it("shows a sparse-data empty state instead of zero-filled cards when nothing is booked", async () => {
-  const adminFetch = vi.fn().mockResolvedValue(emptyStats);
-  render(<ConsultationStatsPanel adminFetch={adminFetch} />);
+  render(<ConsultationStatsPanel stats={emptyStats} />);
   expect(
     await screen.findByText(/No Waves Assessment visits in the last 90 days/),
   ).toBeInTheDocument();
@@ -94,21 +89,7 @@ it("guards divide-by-zero when booked visits exist but none have shown yet", asy
   // booked > 0 but showed = 0: show rate is a real 0.0% (denominator 3 is
   // real), while close rate (won/showed) divides by zero and must read "—".
   const sparse = { ...emptyStats, booked: 3, by_technician: [], by_source: [] };
-  render(<ConsultationStatsPanel adminFetch={vi.fn().mockResolvedValue(sparse)} />);
+  render(<ConsultationStatsPanel stats={sparse} />);
   expect(await screen.findByText("Show rate 0.0%")).toBeInTheDocument();
   expect(screen.getByText("Close rate —")).toBeInTheDocument();
-});
-
-it("renders a retryable error state on fetch failure without crashing the tab", async () => {
-  const adminFetch = vi
-    .fn()
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce(fullStats);
-  render(<ConsultationStatsPanel adminFetch={adminFetch} />);
-  expect(
-    await screen.findByText("Couldn't load consultation stats: offline"),
-  ).toBeInTheDocument();
-  screen.getByRole("button", { name: "Try again" }).click();
-  await waitFor(() => expect(screen.getByText("20")).toBeInTheDocument());
-  expect(adminFetch).toHaveBeenCalledTimes(2);
 });
