@@ -216,7 +216,8 @@ describe('group-link viewability is separate from the offer deadline (owner ruli
   test('the narrowing helper is gone and every public deadline reads expires_at directly', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '../routes/estimate-public.js'), 'utf8');
     expect(src).not.toMatch(/publicExpiresAt/);
-    expect(src.match(/expiresAt: estimate\.expires_at,/g)).toHaveLength(1);
+    // The estimate payload, and the answer to a tap on an estimate another tap already reopened.
+    expect(src.match(/expiresAt: estimate\.expires_at,/g)).toHaveLength(2);
     expect(src.match(/expiresAt: docRenderPin\?\.validThrough \|\| estimate\.expires_at,/g)).toHaveLength(1);
     expect(src).toMatch(/const shownExpiry = estimate\.expires_at;/);
     expect(src).toMatch(/isEstimateAskAnswerable\(estimate\)/);

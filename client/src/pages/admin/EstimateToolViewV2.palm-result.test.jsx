@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Palms on the Tree & Shrub result (owner 2026-12-22): the count, what it adds,
-// rows named by visit count, and a tap on a row picks that program.
+// and rows named by visit count.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -62,13 +62,8 @@ it("shows the palms, what they add, and the chosen program by its visit count", 
   const row = (v) => screen.getByText(new RegExp(`/app x ${v}$`)).parentElement;
   expect(row(6)).toHaveTextContent("6x applications/yr");
   expect(row(6).className).toContain("ring-2");
-  expect(row(9).className).not.toContain("ring-2");
-
-  fireEvent.click(row(9));
-  await waitFor(() => expect(calculated()).toHaveLength(1));
-  expect(calculated()[0].options.treeShrubTier).toBe("enhanced");
-  await waitFor(() => expect(row(9).className).toContain("ring-2"));
-  expect(screen.getByLabelText("Program")).toHaveValue("enhanced");
+  // The saved quote's unselected 9x row is not offered again (owner 2026-12-24).
+  expect(screen.queryByText(/\/app x 9$/)).not.toBeInTheDocument();
 });
 
 it("fills the palm box with the palms that will be priced, without marking the quote as edited", async () => {
@@ -83,7 +78,7 @@ it("keeps a palm box the operator cleared blank, and prices no palms", async () 
   open();
   await screen.findByText("4 palms add $15.83 a visit, before discounts");
   expect(screen.getByLabelText("Palms on property")).toHaveValue(null);
-  fireEvent.click(screen.getByText(/\/app x 9$/).parentElement);
+  fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
   await waitFor(() => expect(calculated()).toHaveLength(1));
   expect(calculated()[0].profile.palmCount).toBeUndefined();
 });
@@ -95,4 +90,21 @@ it("does not let staff pick a retired program's row on an old quote", async () =
   fireEvent.click(row.parentElement);
   expect(calculated()).toHaveLength(0);
   expect(screen.getByLabelText("Program")).toHaveValue("standard");
+});
+
+it("hides an old 9x price row that carries no program key, unless it was the plan quoted", async () => {
+  const [six, nine] = [{ pa: 95.83, v: 6, ann: 575, mo: 47.92, name: "Standard", recommended: true }, { pa: 86.11, v: 9, ann: 775, mo: 64.58, name: "Enhanced", dimmed: true }];
+  source.result.results.ts = [six, nine];
+  open();
+  expect(await screen.findByText(/\/app x 6$/)).toBeInTheDocument();
+  expect(screen.queryByText(/\/app x 9$/)).not.toBeInTheDocument();
+  cleanup();
+  // The plan it was sold at stays marked, and 6x is not shown as the pick, until staff regenerate.
+  for (const flag of ["selected", "isSelected"]) {
+    source.result.results.ts = [{ ...six, tier: "standard" }, { ...nine, tier: "enhanced", [flag]: true }];
+    open();
+    expect((await screen.findByText(/\/app x 9$/)).parentElement.className).toContain("ring-2");
+    expect(screen.getByText(/\/app x 6$/).parentElement.className).not.toContain("ring-2");
+    cleanup();
+  }
 });

@@ -58,18 +58,18 @@ describe('admin tree & shrub service-line inputs (audit INP-001/002/004)', () =>
 
   test('program and access selections ride the service line (INP-004)', () => {
     const input = translateV2CallToV1Input(baseProfile(), ['TREE_SHRUB'], {
-      treeShrubTier: 'enhanced',
+      treeShrubTier: 'four_x',
       treeShrubAccess: 'difficult',
     });
-    expect(input.services.treeShrub).toMatchObject({ tier: 'enhanced', access: 'difficult' });
+    expect(input.services.treeShrub).toMatchObject({ tier: 'four_x', access: 'difficult' });
     const line = treeShrubLine(input);
-    expect(line.tier).toBe('enhanced');
-    expect(line.frequency).toBe(9);
+    expect(line.tier).toBe('four_x');
+    expect(line.frequency).toBe(4);
     expect(line.access).toBe('difficult');
     // Case-insensitive, whitespace-tolerant for a LIVE tier — the select
     // posts lowercase but a replayed engineRequest is data, not a contract.
-    expect(translateV2CallToV1Input(baseProfile(), ['TREE_SHRUB'], { treeShrubTier: ' Enhanced ', treeShrubAccess: 'MODERATE' })
-      .services.treeShrub).toMatchObject({ tier: 'enhanced', access: 'moderate' });
+    expect(translateV2CallToV1Input(baseProfile(), ['TREE_SHRUB'], { treeShrubTier: ' Four_X ', treeShrubAccess: 'MODERATE' })
+      .services.treeShrub).toMatchObject({ tier: 'four_x', access: 'moderate' });
   });
 
   test('a malformed program or access is refused at the boundary, never defaulted', () => {
@@ -81,7 +81,7 @@ describe('admin tree & shrub service-line inputs (audit INP-001/002/004)', () =>
     // silently mapped.
     for (const options of [
       { treeShrubTier: 'premium' }, { treeShrubTier: 'gold' }, { treeShrubAccess: 'impossible' },
-      { treeShrubTier: 'light' }, { treeShrubTier: ' Light ' },
+      { treeShrubTier: 'light' }, { treeShrubTier: ' Light ' }, { treeShrubTier: 'enhanced' }, { treeShrubTier: ' Enhanced ' },
       { treeShrubTier: false }, { treeShrubTier: 0 }, { treeShrubAccess: false }, { treeShrubAccess: 0 }, { treeShrubTier: ['standard'] },
     ]) {
       let caught;

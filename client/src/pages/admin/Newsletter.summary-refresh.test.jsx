@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import NewsletterPage from './NewsletterPage';
@@ -65,7 +65,7 @@ it('History shows the refreshed delivery status while the tab stays open', async
       sendsReads += 1;
       const send = sendsReads === 1
         ? historySend()
-        : historySend({ status: 'sent', delivered_count: 10, sent_at: '2026-10-27T10:05:00.000Z' });
+        : historySend({ status: 'sent', delivered_count: 10, opened_count: 4, sent_at: '2026-10-27T10:05:00.000Z', rates: { openRate: 0.4 } });
       return response({ sends: [send], counts: { [send.status]: 1 } });
     }
     if (path.endsWith('/subscribers')) return response({ subscribers: [], counts: { active: 10 } });
@@ -74,9 +74,9 @@ it('History shows the refreshed delivery status while the tab stays open', async
   render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage /></MemoryRouter>);
   expect(await screen.findByText('Sending…')).toBeInTheDocument();
   fireEvent(window, new Event('focus'));
-  expect(await screen.findByText('Sent')).toBeInTheDocument();
+  expect(await screen.findByText('Oct 27, 2026')).toBeInTheDocument();
   expect(screen.queryByText('Sending…')).not.toBeInTheDocument();
-  expect(screen.getByText('10 (100%)')).toBeInTheDocument();
+  expect(screen.getByText('4 of 10 opened')).toBeInTheDocument();
 });
 
 it('History shows a failed read with retry instead of an empty list', async () => {
@@ -120,7 +120,7 @@ it('History keeps the last rows through a failed refresh and marks them out of d
   expect(screen.getByText('Synthetic weekly issue')).toBeInTheDocument();
 });
 
-it('a failed A/B breakdown read shows an error with retry instead of loading forever', async () => {
+it('a failed read of a campaign record shows an error with retry instead of loading forever', async () => {
   localStorage.setItem('waves_admin_token', 'fixture');
   let detailReads = 0;
   const abSend = historySend({ status: 'sent', subject_b: 'Synthetic subject B', delivered_count: 10 });
@@ -136,13 +136,14 @@ it('a failed A/B breakdown read shows an error with retry instead of loading for
     return response({});
   }));
   render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Show A/B breakdown' }));
-  expect(await screen.findByText("Couldn't load the A/B breakdown.")).toBeInTheDocument();
-  expect(screen.queryByText('Loading variant breakdown…')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Synthetic weekly issue/ }));
+  const record = await screen.findByRole('dialog', { name: 'Synthetic weekly issue' });
+  expect(await within(record).findByText('The rest of this campaign could not be loaded.')).toBeInTheDocument();
+  expect(within(record).queryByText('Loading…')).not.toBeInTheDocument();
+  fireEvent.click(within(record).getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(detailReads).toBe(2));
-  expect(await screen.findByText('Synthetic subject B')).toBeInTheDocument();
-  expect(screen.queryByText("Couldn't load the A/B breakdown.")).not.toBeInTheDocument();
+  expect(await within(record).findByText('Synthetic subject B')).toBeInTheDocument();
+  expect(within(record).queryByText('The rest of this campaign could not be loaded.')).not.toBeInTheDocument();
 });
 
 it('History re-reads campaigns when it opens, so a draft saved since the last read is listed', async () => {
@@ -179,7 +180,7 @@ it.each(['/admin/newsletter', '/admin/newsletter?tab=dashboard'])('%s opens Hist
     return response({});
   }));
   render(<MemoryRouter initialEntries={[link]}><NewsletterPage /></MemoryRouter>);
-  expect(await screen.findByText('Past sends')).toBeInTheDocument();
+  await screen.findAllByText('Synthetic weekly issue');
   expect(screen.getAllByText('Synthetic weekly issue')).toHaveLength(2);
   for (const gone of ['Last open rate', 'most recent send', 'queued sends', 'active list']) {
     expect(screen.queryByText(gone)).not.toBeInTheDocument();

@@ -82,19 +82,20 @@ const effectiveOneTimePrice = (li = {}) => {
 // the retired-cadence requote gate (estimate-public.js) is what actually
 // protects accept, not this preview ladder. priceTreeShrub itself still
 // prices 'light' correctly when called explicitly (grandfathered plans).
-const TREE_SHRUB_LEGACY_TIERS = ['standard', 'enhanced'];
+// The 9x tier left it the same way (owner 2026-12-24): new quotes carry one 6x row.
+const TREE_SHRUB_LEGACY_TIERS = ['standard'];
 
 // What a saved office 4x row says about itself: its key (the retired-plan gate
 // tells it from an old quarterly row by it), its schedule and its catalog row. It
 // has no picker to stamp these at accept, so without them a bundle booked it on
-// the pest cadence. 6x and 9x rows get nothing here.
+// the pest cadence. A 6x row gets nothing here: the page always sends its choice back.
 function officeOnlyTreeShrubRowFields(tsLI) {
   if (!isOfficeOnlyTreeShrubTier(tsLI?.tier)) return {};
   return { tier: tsLI.tier, frequency: 'quarterly', serviceKey: 'tree_shrub_quarterly' };
 }
 
 // An office-only 4x quote (owner 2026-12-22) shows its own program and nothing
-// else; a 6x or 9x quote never carries a 4x row, so no customer can pick it.
+// else; a 6x quote never carries a 4x row, so no customer can pick it.
 function officeOnlyTreeShrubRows(tsLI) {
   const label = treeShrubTierLabel(tsLI.tier);
   return [{

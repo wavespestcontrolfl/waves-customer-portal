@@ -315,7 +315,7 @@ describe('Tree & Shrub Pricing v4.4', () => {
     const quote = priceTreeShrub({ bedArea: 1000 }, { tier: 'light' });
     expect(quote.tier).toBe('light');
     expect(quote.frequency).toBe(4);
-    expect(quote.availableTiers).toEqual(['standard', 'enhanced']);
+    expect(quote.availableTiers).toEqual(['standard']);
     const withHidden = priceTreeShrub({ bedArea: 1000 }, { tier: 'light', includeHiddenTiers: true });
     expect(withHidden.availableTiers).toEqual(['light', 'standard', 'enhanced', 'four_x']);
   });
@@ -1866,7 +1866,7 @@ describe('Tree & Shrub lookup-sourced palms keep the density-estimated trees', (
     expect(explicitTrees.materialTreeCount).toBe(4);
   });
 
-  test('the alternate-tier rows keep the same netting (mapper passes the flag)', () => {
+  test('the program row keeps the same netting (mapper passes the flag)', () => {
     const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
     constants.TREE_SHRUB.routinePalmCareReserve = { ...armed };
     const input = { homeSqFt: 2000, bedArea: 2000, treeDensity: 'heavy', services: { treeShrub: { tier: 'standard', palmCount: 1, palmCountFromLookup: true } } };
@@ -1874,13 +1874,12 @@ describe('Tree & Shrub lookup-sourced palms keep the density-estimated trees', (
     const ts = est.lineItems.find((li) => li.service === 'tree_shrub');
     expect(ts.palmCountFromLookup).toBe(true);
     const rows = mapV1ToLegacyShape(est).results.ts;
-    const enhanced = rows.find((r) => r.tier === 'enhanced');
-    // The enhanced row is recomputed by the mapper from the stored line; it
-    // must equal a direct enhanced quote that nets the density trees.
-    const direct = priceTreeShrub({ bedArea: 2000, treeDensity: 'heavy' }, { tier: 'enhanced', palmCount: 1, palmCountFromLookup: true });
-    expect(enhanced.ann).toBe(Math.round(direct.annual));
-    const noFlag = priceTreeShrub({ bedArea: 2000, treeDensity: 'heavy' }, { tier: 'enhanced', palmCount: 1 });
-    expect(enhanced.ann).toBeGreaterThan(Math.round(noFlag.annual));
+    const standard = rows.find((r) => r.tier === 'standard');
+    // It must equal a direct quote that nets the density trees.
+    const direct = priceTreeShrub({ bedArea: 2000, treeDensity: 'heavy' }, { tier: 'standard', palmCount: 1, palmCountFromLookup: true });
+    expect(standard.ann).toBe(Math.round(direct.annual));
+    const noFlag = priceTreeShrub({ bedArea: 2000, treeDensity: 'heavy' }, { tier: 'standard', palmCount: 1 });
+    expect(standard.ann).toBeGreaterThan(Math.round(noFlag.annual));
   });
 });
 

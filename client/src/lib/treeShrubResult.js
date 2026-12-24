@@ -2,10 +2,9 @@
 // Display only: the saved row names stay as they are, because older quotes
 // match their rows by name.
 
-// Program names are visit counts (owner 2026-08-04), keyed by the row's tier.
+// The programs staff can quote. Names are visit counts (owner 2026-08-04), keyed by the row's tier.
 export const TREE_SHRUB_PROGRAM_LABELS = {
   standard: "6x applications/yr",
-  enhanced: "9x applications/yr",
   four_x: "4x applications/yr",
 };
 
@@ -53,4 +52,13 @@ export function largePalmHelpText(materialRates) {
   return palmRateOn && factor > 1 && factor <= 5
     ? `Canopy wider than about 15 ft. Each counts as ${factor} palms in the price.`
     : "Canopy wider than about 15 ft.";
+}
+
+// The price rows to show. 9x is no longer sold: a saved quote's 9x row shows only if that was the
+// plan quoted, and then it stays the marked one until staff regenerate the quote at 6x or 4x.
+export function shownTreeShrubRows(rows, programTier) {
+  const soldNine = rows.find((row) => Number(row.v) === 9 && (row.selected || row.isSelected));
+  return rows
+    .filter((row) => Number(row.v) !== 9 || row === soldNine)
+    .map((row) => ({ ...row, chosen: soldNine ? row === soldNine : row.tier === programTier }));
 }

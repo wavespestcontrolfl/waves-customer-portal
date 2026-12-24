@@ -683,13 +683,11 @@ function buildRows() {
     // (owner approved 2026-10-30; the 2026-10-20 ruling keeps "$X a month"
     // to an averaged note, never the price). One sweep feeds both: perApp is
     // the row, monthly only the averaged note.
-    // 'light' (4x/quarterly) is hidden:true — retired for new sales (owner
-    // directive 2026-09-24: stop offering quarterly tree & shrub care) — so
-    // it is never swept here.
+    // Only the 6x program is published: 'light' (owner 2026-09-24) and
+    // 'enhanced'/9x (owner 2026-12-24) are retired for new sales.
     const results = TYPICAL_LOTS.flatMap((lot) =>
-      ['standard', 'enhanced'].flatMap((tier) =>
-        TREE_SHRUB_PROFILES.map((p) =>
-          sp.priceTreeShrub({ ...p.property, lotSqFt: lot }, { ...p.options, tier }))));
+      TREE_SHRUB_PROFILES.map((p) =>
+        sp.priceTreeShrub({ ...p.property, lotSqFt: lot }, { ...p.options, tier: 'standard' })));
     const pick = (field) => results.map((r) => r[field]).filter((v) => Number.isFinite(v) && v > 0);
     const average = rangeRow({ key: 'tree_shrub_care', name: 'Tree & Shrub Care Program', unit: 'per month', values: pick('monthly') });
     return rangeRow({
@@ -697,7 +695,7 @@ function buildRows() {
       name: 'Tree & Shrub Care Program',
       unit: 'per application',
       values: pick('perApp'),
-      notes: `Billed after each application; 6 or 9 applications per year depending on the schedule you choose ($${average.low}-$${average.high} a month, averaged over the year); priced by planting beds and tree count — larger counts price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
+      notes: `Billed after each application; 6 applications per year ($${average.low}-$${average.high} a month, averaged over the year); priced by planting beds and tree count — larger counts price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
     });
   });
 

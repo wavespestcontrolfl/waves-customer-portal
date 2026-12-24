@@ -99,7 +99,10 @@ async function switchOwnRow(knex, from, to, isActive) {
 }
 
 exports.up = async function up(knex) {
-  for (const [table, row] of Object.entries(exports.ROWS)) await insertMissing(knex, table, row);
+  // Table names written out: lead-writer-registry.test.js reads them.
+  await insertMissing(knex, 'services', SERVICE);
+  await insertMissing(knex, 'service_completion_profiles', PROFILE);
+  await insertMissing(knex, 'service_taxability', TAXABILITY);
   await switchOwnRow(knex, ROLLED_BACK, ADDED, true);
 };
 

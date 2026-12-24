@@ -100,11 +100,63 @@ test('Snapshot respects property, recent applications, rolling limits and unknow
 
 test('both palm fertilizers and the old palm product share one three-month/four-feeding history', () => {
   const history = [application('8-2-12 palm fertilizer', '2028-04-30')];
-  expect(treeShrubDueReason('f0016', history, '2028-07-29', 'property-a')).toMatch(/three months/);
-  expect(treeShrubDueReason('f0016', history, '2028-07-30', 'property-a')).toBeNull();
+  // Three months is 2028-07-30; up to 7 days before it is allowed (owner 2026-12-24).
+  expect(treeShrubDueReason('f0016', history, '2028-07-22', 'property-a')).toMatch(/three months/);
+  expect(treeShrubDueReason('f0016', history, '2028-07-23', 'property-a')).toBeNull();
   const four = ['2027-10-01', '2028-01-01', '2028-04-01', '2028-07-01'].map(date => application('LESCO 0-0-16', date));
-  expect(treeShrubDueReason('f8012', four, '2028-09-30', 'property-a')).toMatch(/Four applications/);
+  expect(treeShrubDueReason('f8012', four, '2028-09-23', 'property-a')).toMatch(/Four applications/);
+  expect(treeShrubDueReason('f8012', four, '2028-09-24', 'property-a')).toBeNull();
   expect(treeShrubDueReason('f8012', [], '2028-10-01', null)).toMatch(/Confirm the service property/);
+});
+
+describe('palm food up to 7 days before the three-month mark (owner 2026-12-24)', () => {
+  const plusDays = (day, count) => new Date(Date.parse(`${day}T12:00:00Z`) + count * 86400000).toISOString().slice(0, 10);
+  // Feeds at every visit the rule allows and returns the visits that were fed.
+  const fedAt = (visits) => visits.reduce((fed, day) => (
+    treeShrubDueReason('f8012', fed.map((date) => application('LESCO 8-0-12', date)), day, 'property-a') ? fed : [...fed, day]), []);
+
+  test('a 4-visit plan is fed at all four visits, and again the next January', () => {
+    const visits = ['2027-01-11', '2027-04-12', '2027-07-12', '2027-10-11', '2028-01-10'];
+    expect(fedAt(visits)).toEqual(visits);
+  });
+
+  test('every weekday start in 2027 gets 4 of 4, and keeps them for two years', () => {
+    const starts = Array.from({ length: 365 }, (_, i) => plusDays('2027-01-01', i))
+      .filter((day) => ![0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay()));
+    expect(starts).toHaveLength(261);
+    const missed = (count) => starts.flatMap((start) => {
+      const visits = Array.from({ length: count }, (_, i) => plusDays(start, 91 * i));
+      const fed = fedAt(visits);
+      return visits.filter((day) => !fed.includes(day)).map((day) => fed.filter((other) => other.slice(0, 4) === day.slice(0, 4)).length);
+    });
+    expect(missed(4)).toEqual([]);
+    // The only visits skipped later would each be a fifth feeding in one calendar year.
+    expect(new Set(missed(8))).toEqual(new Set([4]));
+    expect(missed(8).length).toBeLessThan(5);
+  });
+
+  test('never five feedings in one calendar year', () => {
+    const fed = ['2027-01-04', '2027-04-05', '2027-07-05', '2027-10-04'];
+    const history = fed.map((date) => application('LESCO 8-0-12', date));
+    expect(fedAt(fed)).toEqual(fed);
+    expect(treeShrubDueReason('f8012', history, '2027-12-29', 'property-a')).toMatch(/Four applications/);
+    expect(treeShrubDueReason('f8012', history, '2028-01-03', 'property-a')).toBeNull();
+  });
+
+  test('8 days early is still held, and four feedings a year stays the most', () => {
+    const feeding = [application('LESCO 8-0-12', '2027-01-11')];
+    expect(treeShrubDueReason('f8012', feeding, '2027-04-03', 'property-a')).toMatch(/three months/);
+    expect(treeShrubDueReason('f8012', feeding, '2027-04-04', 'property-a')).toBeNull();
+    // Every feeding as early as the rule allows still cannot fit a fifth inside the year.
+    const early = ['2027-01-11', '2027-04-04', '2027-06-27', '2027-09-20'];
+    expect(fedAt(early)).toEqual(early);
+    expect(treeShrubDueReason('f8012', early.map((date) => application('LESCO 8-0-12', date)), '2027-12-13', 'property-a')).toMatch(/Four applications/);
+  });
+
+  test('the weed barrier keeps its own full 12-month window', () => {
+    const four = ['2027-01-11', '2027-04-12', '2027-07-12', '2027-10-11'].map((date) => application('Snapshot 2.5TG', date, { application_rate: 2.3 }));
+    expect(treeShrubDueReason('snapshot', four, '2028-01-10', 'property-a')).toMatch(/Four applications/);
+  });
 });
 
 describe('13-0-13 bed fertilizer due rule (label read 2026-10-22)', () => {
@@ -183,17 +235,18 @@ test('Fast Complete Snapshot rows (total, no rate) count toward the annual limit
   expect(due([fast('2028-04-01', { amount_unit: 'fl oz' })])).toMatch(/prior Snapshot rates/);
 });
 
-test('palm spacing is one three-calendar-month rule shared with Fast Complete', () => {
+test('palm spacing is one rule, three calendar months less 7 days, shared with Fast Complete', () => {
   const { palmFeedingTooSoon } = require('../services/tree-shrub-completion-defaults');
   const { buildTreeShrubWarnings } = require('../services/tree-shrub-fast-context');
-  // 2028-04-30 → three months later is 2028-07-30; day 80 is still too soon.
+  // 2028-04-30 → three months later is 2028-07-30, so 2028-07-23 is the first day allowed.
   expect(palmFeedingTooSoon('2028-04-30', '2028-07-19')).toBe(true);
-  expect(palmFeedingTooSoon('2028-04-30', '2028-07-30')).toBe(false);
+  expect(palmFeedingTooSoon('2028-04-30', '2028-07-22')).toBe(true);
+  expect(palmFeedingTooSoon('2028-04-30', '2028-07-23')).toBe(false);
   const palm = { id: 'palm', name: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)', category: 'fertilizer' };
   const applications = [{ application_date: '2028-04-30', product_id: 'palm', product_name: palm.name, category: 'fertilizer' }];
   const warn = date => buildTreeShrubWarnings({ catalogRows: [palm], applications, visitDate: date }).filter(w => w.type === 'palm_fertilizer_spacing');
-  expect(warn('2028-07-19')).toHaveLength(1);
-  expect(warn('2028-07-30')).toHaveLength(0);
+  expect(warn('2028-07-22')).toHaveLength(1);
+  expect(warn('2028-07-23')).toHaveLength(0);
 });
 
 test('history older than 12 months never holds a suggestion; undated rows still do', () => {

@@ -245,6 +245,7 @@ describe('catalog tools', () => {
     expect(b.whereNotIn).toHaveBeenCalledWith('service_key', expect.arrayContaining(['tree_shrub_quarterly', 'german_roach_initial']));
     expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual([
       'tree_shrub_quarterly',
+      'tree_shrub_6week',
       'lawn_care_quarterly',
       'german_roach_initial',
       'lawn_care_recurring',

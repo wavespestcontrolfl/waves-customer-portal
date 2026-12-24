@@ -1,21 +1,22 @@
 // Client mirror of server/services/pricing-engine/retired-sale-catalog.js's
-// free-text label matcher (the three regexes are pinned byte-for-byte by
+// free-text label matcher (the regexes are pinned byte-for-byte by
 // server/tests/retired-sale-catalog.test.js). It answers one question for a
 // selector built from a customer's OWN history: does this label name a plan
-// retired for new sales (quarterly / Light Tree & Shrub)? The server's write
+// retired for new sales (quarterly / Light or 9-visit Tree & Shrub)? The server's write
 // gates stay authoritative; this only keeps a selector from offering a choice
 // the save refuses for a customer who is not on that plan (codex r30 on
 // #4786).
 const TREE_SHRUB_LABEL_RE = /\btrees?\s*(?:&|and|\+|\/)?\s*shrubs?\b|\bt\s*&\s*s\b|\bornamentals?\b/i;
 const QUARTERLY_CADENCE_RE = /\bquarterly\b|\b(?:4|four)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:3|three)\s+months?\b|\bevery\s+(?:8[4-9]|9[0-7])\s+days?\b/i;
 const LIGHT_TIER_RE = /\blight\b/i;
+const NINE_VISIT_CADENCE_RE = /\b(?:9|nine)[\s-]*(?:x|visits?|apps?|applications?)\b|\b(?:6|six)[\s-]*weeks?\b|\bevery\s+(?:3[89]|4[0-8])\s+days?\b|\benhanced\b/i;
 const LAWN_CARE_LABEL_RE = /\blawn(?:\s*(?:care|treatment|program|service|spray))?\b|\bturf\b/i;
 const BIMONTHLY_CADENCE_RE = /\bbi[-\s]?monthly\b|\b(?:6|six)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:2|two)\s+months?\b|\bevery\s+(?:5[5-9]|6[0-5])\s+days?\b/i;
 const GERMAN_ROACH_INITIAL_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+initial(?:\s+service)?\b/i;
 
 // The catalog keys retired for new sales (server RETIRED_SALE_SERVICE_KEYS,
 // pinned by the same test).
-export const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'german_roach_initial', 'lawn_care_recurring']);
+export const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'lawn_care_recurring']);
 
 let lawnStandardRetired = true;
 
@@ -24,7 +25,7 @@ export function setLawnStandardRetired(retired) {
 }
 
 export function retiredSaleServiceKeys() {
-  const keys = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'german_roach_initial']);
+  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial']);
   if (lawnStandardRetired) keys.add('lawn_care_recurring');
   return keys;
 }
@@ -34,6 +35,7 @@ export function retiredSaleKeyForLabel(text) {
   if (TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text))) {
     return 'tree_shrub_quarterly';
   }
+  if (TREE_SHRUB_LABEL_RE.test(text) && NINE_VISIT_CADENCE_RE.test(text)) return 'tree_shrub_6week';
   if (GERMAN_ROACH_INITIAL_LABEL_RE.test(text)) {
     return 'german_roach_initial';
   }
@@ -48,4 +50,4 @@ export function labelNamesRetiredSale(text) {
   return retiredSaleKeyForLabel(text) !== null;
 }
 
-export const RETIRED_SALE_LABEL_PATTERNS = { TREE_SHRUB_LABEL_RE, QUARTERLY_CADENCE_RE, LIGHT_TIER_RE, LAWN_CARE_LABEL_RE, BIMONTHLY_CADENCE_RE, GERMAN_ROACH_INITIAL_LABEL_RE };
+export const RETIRED_SALE_LABEL_PATTERNS = { TREE_SHRUB_LABEL_RE, QUARTERLY_CADENCE_RE, LIGHT_TIER_RE, NINE_VISIT_CADENCE_RE, LAWN_CARE_LABEL_RE, BIMONTHLY_CADENCE_RE, GERMAN_ROACH_INITIAL_LABEL_RE };

@@ -143,6 +143,10 @@ function sameNameConfirm(customer, winner, evidence, { keepAddress }) {
   return `Merge ${displayName(customer)} into ${displayName(winner)}? ${base} All history moves to the kept customer. ${addressLine} ${carrySentence(evidence?.phone_carry?.status, customer, { past: false, shared: state === "shared_phone" })}`.replace(/\s+/g, " ").trim();
 }
 
+// Nearly every merge folds two rows of message settings into one, and the server refuses to undo that.
+const NO_ONE_TAP_UNDO = " This cannot be undone with one tap.";
+const MERGE_LABELS = ["Merge into kept", "Merge + keep address"];
+
 function fmtAddress(addr) {
   return [addr?.address_line1, addr?.address_line2, addr?.city, addr?.zip].filter(Boolean).join(", ");
 }
@@ -248,7 +252,7 @@ export default function DuplicateCustomersPage() {
   useVisiblePageRefresh(() => load({ background: true }), { intervalMs: 60000, enabled: !loading && !actionKey });
 
   const runAction = async ({ key, endpoint, body, confirmText, confirmLabel, successText, onResult }) => {
-    if (!(await confirm(confirmText, { title: confirmLabel, confirmLabel }))) return;
+    if (!(await confirm(confirmText + (MERGE_LABELS.includes(confirmLabel) ? NO_ONE_TAP_UNDO : ""), { title: confirmLabel, confirmLabel }))) return;
     loadSeq.current += 1;
     setActionKey(key);
     setActionError("");

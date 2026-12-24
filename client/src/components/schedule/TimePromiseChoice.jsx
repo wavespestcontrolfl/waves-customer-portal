@@ -3,7 +3,6 @@ import { adminFetch } from "../../utils/admin-fetch";
 import { dayScriptApplies, ASKED_TIME_LABEL } from "./dayOnlyPromise";
 import { AskedTimeBoxLegacy } from "./DayOnlyPromiseLegacy";
 import { isCollectivePreview } from "./seriesMove";
-import { getAdminAuthToken, loadStaffOfflinePass } from "../../lib/adminAuth";
 import { Checkbox, Field, Select } from "../ui";
 
 const MOVE_CHOICES = [
@@ -12,17 +11,8 @@ const MOVE_CHOICES = [
   { value: "day_only", label: "Text the day only (flexible window)", hint: "Tells the customer we\u2019ll text their arrival window the day before." },
 ];
 
-const CREATE_CHOICES = [
-  { value: "agreed_time", label: "Agreed time \u2014 include it & lock it", hint: "Confirmation text names this arrival window and locks this visit from auto-dispatch." },
-  { value: "day_only", label: "Day only \u2014 flexible window", hint: "Confirmation text names the day only; arrival window goes out the day before." },
-];
-
 const DAY_OVERRIDE_HINT = "Visit is today, tomorrow, or on the same day, so the text will include the arrival window.";
 const PICK_PROMPT = "Select one option above before saving.";
-
-export function isCreateGuardEnabled() {
-  return loadStaffOfflinePass(getAdminAuthToken())?.saveTimePromiseGuardEnabled === true;
-}
 
 export function moveTimePromiseBlocked({ service, moveNotifyOffered, picked }) {
   return service?.saveTimePromiseGuard === true && Boolean(moveNotifyOffered) && !picked;
@@ -43,10 +33,6 @@ export function buildRescheduleTimePromiseProps({ service, sending, picked, setP
 
 export function submitRescheduleBlocked(alreadySending, service, picked) {
   return Boolean(alreadySending) || rescheduleTimePromiseBlocked({ service, picked });
-}
-
-export function createTimePromiseBlocked({ sendSms, timeChosen, newCallerBookMode, picked }) {
-  return isCreateGuardEnabled() && !newCallerBookMode && Boolean(timeChosen) && Boolean(sendSms) && !picked;
 }
 
 function firstWord(name) {
@@ -169,14 +155,10 @@ function choiceNote(opt, dayApplies) {
 }
 
 function resolveChoiceFlags(props) {
-  const isCreate = props.mode === "create";
   const choice = props.choice;
   return {
-    isCreate,
-    options: isCreate ? CREATE_CHOICES : MOVE_CHOICES,
-    legend: isCreate ? "Time promise in confirmation text" : "Did we agree on a time? (outgoing text)",
     showPreview: !props.hidePreview && (choice === "agreed_time" || choice === "day_only"),
-    showSkipLock: !isCreate && choice === "none" && Boolean(props.onLockChange),
+    showSkipLock: choice === "none" && Boolean(props.onLockChange),
     showRequired: Boolean(props.requireSelection) && !choice,
     dayApplies: props.slot ? dayScriptApplies(props.slot) : true,
   };
@@ -185,7 +167,7 @@ function resolveChoiceFlags(props) {
 export default function TimePromiseChoice(props) {
   const idPrefix = props.idPrefix || "time-promise";
   const mode = props.mode || "move";
-  const { options, legend, showPreview, showSkipLock, showRequired, dayApplies } = resolveChoiceFlags(props);
+  const { showPreview, showSkipLock, showRequired, dayApplies } = resolveChoiceFlags(props);
   const preview = useSmsPreview(showPreview, buildPreviewPayload(mode, props.choice, props.slot, props.previewContext));
 
   return (
@@ -193,9 +175,9 @@ export default function TimePromiseChoice(props) {
       data-testid={`${idPrefix}-group`}
       className="min-w-0 mb-3.5 rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-page)] p-3"
     >
-      <legend className="px-1 text-14 font-semibold text-[color:var(--text-primary)]">{legend}</legend>
+      <legend className="px-1 text-14 font-semibold text-[color:var(--text-primary)]">Did we agree on a time? (outgoing text)</legend>
       <div style={{ display: "grid", gap: 8, marginTop: 6 }}>
-        {options.map((opt) => (
+        {MOVE_CHOICES.map((opt) => (
           <ChoiceRow
             key={opt.value}
             idPrefix={idPrefix}
@@ -346,63 +328,25 @@ export function RescheduleNotificationSection({
   );
 }
 
-function formatCreateServiceLabel(services) {
-  const names = [...new Set((Array.isArray(services) ? services : []).map((s) => String(s?.name || "").trim()).filter(Boolean))];
-  if (names.length <= 1) return names[0] || "";
-  if (names.length === 2) return `${names[0]} & ${names[1]}`;
-  return `${names.slice(0, -1).join(", ")} & ${names[names.length - 1]}`;
-}
-
-function createPreviewContext(customer, services) {
-  const c = customer || {};
-  return {
-    customerId: c.id || null,
-    firstName: c.first_name || firstWord(c.name),
-    serviceType: formatCreateServiceLabel(services),
-  };
-}
-
-export function CreateTimePromiseSection({
-  checked, onChange, disabled, slot, customer, services, sendSms = true, picked = true, onPicked = null,
-}) {
-  if (!isCreateGuardEnabled()) {
-    return <AskedTimeBoxLegacy id="new-appt-asked-time" checked={checked} onChange={onChange} disabled={disabled} slot={slot} />;
-  }
-  if (!sendSms) {
-    return (
-      <div data-testid="new-appt-time-promise-sms-off" style={{ marginBottom: 14 }}>
-        <SkipTextLockRow idPrefix="new-appt-time-promise" checked={checked} onChange={onChange} disabled={disabled} />
-        <div className="mt-1 text-14 text-ink-secondary">
-          Confirmation SMS is off — this only controls whether auto-dispatch can move this time.
-        </div>
-      </div>
-    );
-  }
-  const resolvedChoice = checked ? "agreed_time" : "day_only";
+// New Appointment (owner 2026-12-24): one switch. On, the visit stays at this
+// time and the confirmation text names it; off, auto-dispatch may move it.
+export function CreateTimeLockSwitch({ checked, onChange, disabled }) {
+  const on = checked === true;
   return (
-    <TimePromiseChoice
-      idPrefix="new-appt-time-promise"
-      mode="create"
-      choice={picked ? resolvedChoice : ""}
-      onChoice={(next) => { onPicked?.(); onChange(next === "agreed_time"); }}
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label="Lock from auto-dispatch"
       disabled={disabled}
-      slot={slot}
-      requireSelection
-      previewContext={createPreviewContext(customer, services)}
-    />
+      onClick={() => onChange(!on)}
+      className={`mb-3.5 flex w-full min-h-12 items-center justify-between gap-3 rounded-[14px] border border-solid px-3 py-2 text-16 font-semibold text-[color:var(--text-primary)] disabled:opacity-50
+        ${on ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]" : "border-[var(--border-default)] bg-[var(--surface-primary)]"}`}
+    >
+      <span>Lock from auto-dispatch</span>
+      <span>{on ? "On" : "Off"}</span>
+    </button>
   );
-}
-
-export function createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked }) {
-  return Boolean(tierCatalogBlocksSave) || createTimePromiseBlocked({ sendSms, timeChosen, newCallerBookMode, picked: timePromisePicked });
-}
-
-export function canSubmitWithTimePromise({
-  baseOk, discountSaveBlockedReason, previewConfirming, previewGroupError,
-  tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked,
-}) {
-  return Boolean(baseOk) && !discountSaveBlockedReason && !previewConfirming && !previewGroupError
-    && !createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked });
 }
 
 export function editMoneyPreviewBlocked({

@@ -5855,7 +5855,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     const enumInput = (value, fallback) => (isBlankInput(value) ? fallback
       : (typeof value === 'string' ? value.trim().toLowerCase() : value));
     const tsTier = enumInput(o.treeShrubTier, 'standard');
-    if (!isStaffTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be 6x, 9x or 4x.');
+    if (!isStaffTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be 6x or 4x.');
     const tsAccess = enumInput(o.treeShrubAccess, 'easy');
     if (!TREE_SHRUB_ACCESS.has(tsAccess)) throw treeShrubInputError('Tree & Shrub access must be easy, moderate, or difficult.');
     // Palms: the same resolution the property block uses below — the

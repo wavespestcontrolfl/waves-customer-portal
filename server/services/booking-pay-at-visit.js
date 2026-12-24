@@ -381,8 +381,8 @@ function wizardDraftSelfServeBookable(row) {
   // The standing refusal's quote CTA re-runs the wizard on the current
   // tiers — the same accept-time gate manual acceptance reads.
   if (recurringAnnual > 0) {
-    const { recurringTreeShrubRowAtRetiredCadence } = require('../routes/estimate-public');
-    if (recurringTreeShrubRowAtRetiredCadence(data)) return false;
+    const { retiredTreeShrubPlanSold } = require('../routes/estimate-public');
+    if (retiredTreeShrubPlanSold(data)) return false;
   }
   return true;
 }

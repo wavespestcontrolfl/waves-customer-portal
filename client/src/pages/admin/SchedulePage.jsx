@@ -1897,7 +1897,6 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "tree_shrub",
     items: [
-      { name: "Every 6 Weeks Tree & Shrub Care Service", serviceKey: "tree_shrub_6week" },
       { name: "Bi-Monthly Tree & Shrub Care Service", serviceKey: "tree_shrub_program" },
     ],
   },

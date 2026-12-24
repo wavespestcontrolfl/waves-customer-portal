@@ -105,11 +105,6 @@
           "mo": 44.42,
           "recommended": true,
           "name": "Standard"
-        },
-        {
-          "mo": 58.83,
-          "recommended": false,
-          "name": "Enhanced"
         }
       ],
       "mq": [
@@ -523,11 +518,6 @@
           "mo": 41.83,
           "recommended": true,
           "name": "Standard"
-        },
-        {
-          "mo": 55.25,
-          "recommended": false,
-          "name": "Enhanced"
         }
       ],
       "mq": [],
