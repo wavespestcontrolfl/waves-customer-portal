@@ -108,6 +108,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/ReviewVelocityEngine.jsx',
   'pages/admin/ReviewsPage.jsx',
   'pages/admin/AgentActivityTab.jsx',
+  'pages/admin/AutonomousContentReviewPage.jsx',
+  'pages/admin/autonomous-content/shared.jsx',
   'pages/admin/BlogPage.jsx',
   'pages/admin/blog/PostAudit.jsx',
   'pages/admin/blog/PostByline.jsx',
