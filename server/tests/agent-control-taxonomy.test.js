@@ -149,9 +149,7 @@ describe('agent-control lane policies', () => {
   const MANAGED_AGENT_LANES = ['agent_lead', 'agent_content', 'agent_meta', 'agent_backlink'];
   // Lanes that must never substitute a provider: the answer IS the
   // measurement (mention probes), the exam leg is frozen (sealed eval), or a
-  // judge whose scores are only comparable on one model (shadow judge). Call
-  // research is NOT one: its miner deliberately dispatches with a
-  // cross-provider fallback (call-research-miner.js), so it is `offline`.
+  // judge whose scores are only comparable on one model (shadow judge).
   // The SMS route canaries measure whether a route answers — same rule. The
   // shadow judge is NOT one: it judges through createDeepMessage, which falls
   // back to the OpenAI leg by design and records who judged.

@@ -71,11 +71,11 @@ beforeEach(() => {
   mockPinnedRows = [row('species', 'large-patch'), row('species_tech', 'large-patch')];
 });
 
-test('no allowlist searches every active source and excludes retired wiki chunks', async () => {
-  mockChunkRows = [row('ops_rule', 'r1'), row('species', 'ghost-ant'), row('wiki', 'product/retired-page')];
+test('no allowlist searches every active source and excludes retired chunks', async () => {
+  mockChunkRows = [row('ops_rule', 'r1'), row('species', 'ghost-ant'), row('wiki', 'product/retired-page'), row('call_research', 'quote-1')];
   const { results } = await hybridKnowledgeSearch('ghost ants in kitchen');
   expect(results.map((r) => r.source).sort()).toEqual(['kb', 'ops_rule', 'species']);
-  expect(mockCalls).toContainEqual(['whereNotIn', 'source', ['wiki']]);
+  expect(mockCalls).toContainEqual(['whereNotIn', 'source', ['wiki', 'call_research']]);
 });
 
 test('requesting only a retired source returns empty', async () => {
