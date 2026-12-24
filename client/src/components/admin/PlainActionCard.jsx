@@ -53,6 +53,23 @@ function PlainQuestion({ plain, titleId, position }) {
   );
 }
 
+/** How long the card can still be used. A card with no deadline says nothing. */
+export function Countdown({ remaining }) {
+  if (remaining === null) return null;
+  const s = Math.max(0, Math.floor(remaining / 1000));
+  return <div className="text-[14px] text-zinc-600">Expires in {`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</div>;
+}
+
+/** The saved record a finished action points at. */
+export function SavedRecord({ receipt }) {
+  return (
+    <>
+      {receipt?.summary && <div className={BODY}>{receipt.summary}</div>}
+      {receipt?.href?.startsWith("/admin/") && <a href={receipt.href} className="inline-flex items-center min-h-11 text-[14px] underline text-zinc-900">Open saved record</a>}
+    </>
+  );
+}
+
 // What happened, then why, then what to do. A missing reason is said to be missing, never filled in.
 const NO_REASON = "The bar was not told why.";
 export const NO_ANSWER = "The action could not be completed";
@@ -77,16 +94,11 @@ function PlainResult({ plain, status, detail, receipt, onCheck }) {
   return (
     <div role="status" className="flex flex-col gap-1.5">
       <div className={`${TITLE} ${words.alert ? "text-alert-fg" : "text-zinc-900"}`}>{words.title}</div>
-      {[...words.lines, receipt?.summary].filter(Boolean).map((line, i) => <div key={i} className={BODY}>{line}</div>)}
-      {receipt?.href?.startsWith("/admin/") && <a href={receipt.href} className="inline-flex items-center min-h-11 text-[14px] underline text-zinc-900">Open saved record</a>}
+      {words.lines.filter(Boolean).map((line, i) => <div key={i} className={BODY}>{line}</div>)}
+      <SavedRecord receipt={receipt} />
       {status === "unknown" && <div><Button variant="primary" density="comfortable" type="button" onClick={onCheck}>Check now</Button></div>}
     </div>
   );
-}
-
-export function countdownLabel(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** Does this card, in this state, use the plain words? A picker, a look-only card and a card with no plain words keep the older layout. */
@@ -115,7 +127,7 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
               {status === "cancelling" ? "Canceling…" : goBack}
             </Button>
           </div>
-          {remaining !== null && <div className="mt-2 text-[14px] text-zinc-600">{countdownLabel(remaining)}</div>}
+          <div className="mt-2"><Countdown remaining={remaining} /></div>
         </>
       ) : <PlainResult plain={plain} status={status} detail={detail} receipt={receipt} onCheck={onCheck} />}
       <details className="mt-1 -mb-2 text-[14px]">

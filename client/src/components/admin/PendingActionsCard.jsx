@@ -18,7 +18,7 @@
  * All approval hosts use the same controls and follow the active staff theme.
  */
 import { Button } from "../ui/Button";
-import { NO_ANSWER, PlainCard, countdownLabel, showsPlain } from "./PlainActionCard";
+import { Countdown, NO_ANSWER, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
 import { useEffect, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -223,11 +223,7 @@ function ProductChoiceRow({ actionId, choice, picked, busy, onPick }) {
 function ProductPickerControls({ actionId, choices, picked, busy, status, remaining, onPick, onChoose, onCancel }) {
   return (
     <div className="flex flex-col gap-2">
-      {remaining !== null && (
-        <div className="text-[14px] text-zinc-500">
-          {countdownLabel(remaining)}
-        </div>
-      )}
+      <Countdown remaining={remaining} />
       <fieldset className="border-0 m-0 p-0 flex flex-col gap-1">
         <legend className="text-[14px] text-zinc-900 mb-1">
           Which product?
@@ -556,13 +552,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
               </div>
             )}
 
-            {savedReceipt?.summary && <div className={'text-[14px] text-zinc-700 mb-2'}>
-              {savedReceipt.summary}
-            </div>}
-            {savedReceipt?.href?.startsWith('/admin/') && <a href={savedReceipt.href}
-              className={'inline-flex items-center min-h-11 text-[14px] underline text-zinc-900'}>
-              Open saved record
-            </a>}
+            <SavedRecord receipt={savedReceipt} />
 
             {status === "unknown" && (
               <Button variant="primary" density="comfortable" type="button" onClick={() => checkStatus(action)}>
@@ -579,11 +569,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
                 onChoose={() => chooseProduct(action)} onCancel={() => decide(action, "cancel")} />
             ) : !settled ? (
               <div className="flex flex-col gap-2">
-                {remaining !== null && (
-                  <div className="text-[14px] text-zinc-500">
-                    {countdownLabel(remaining)}
-                  </div>
-                )}
+                <Countdown remaining={remaining} />
                 {previewOnly && (
                   <div className="text-[14px] text-zinc-700">
                     This card was made as a preview only and can&apos;t be applied. Ask again for a fresh card.
