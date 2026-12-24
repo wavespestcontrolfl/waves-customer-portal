@@ -790,7 +790,13 @@ describe('the audits derive the commercial context the way the processor does (c
       build({ ...inbound, direction: 'Outbound' }),
     ]) {
       expect(options).toEqual(expect.objectContaining(base));
-      expect(Object.keys(options).sort()).toEqual(Object.keys(base).sort());
+      // The renter rule's facts (call-renter-booking.js) ride together, only when staff was on the call.
+      const { staffOnCall, transcript, callStartedAt, callDirection, transcriptLabelsTrusted, ...rest } = options;
+      expect(staffOnCall === true).toBe(transcript !== undefined);
+      expect(staffOnCall === true).toBe(callStartedAt !== undefined);
+      expect(staffOnCall === true).toBe(callDirection !== undefined);
+      expect(staffOnCall === true).toBe(transcriptLabelsTrusted !== undefined);
+      expect(Object.keys(rest).sort()).toEqual(Object.keys(base).sort());
     }
   });
 
@@ -1060,7 +1066,7 @@ describe('slot dates resolve from the actual call start across midnight (codex #
   test('both processor lanes use the same helper, and every audit selects the columns it reads', () => {
     const read = (rel) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
     const proc = read('../services/call-recording-processor.js');
-    expect(proc.match(/callStartedAt: callStartedAt\(call\) \|\| call\.created_at,/g)).toHaveLength(5); // builder + 2 routing lanes + the 2 extraction sites that already used it
+    expect(proc.match(/callStartedAt: callStartedAt\(call\) \|\| call\.created_at,/g)).toHaveLength(6); // 2 audit builders + 2 routing lanes + the 2 extraction sites that already used it
     expect(proc).not.toMatch(/callStartedAt: call\.created_at,/);
     expect(read('../scripts/v2-promotion-readiness.js')).toMatch(/'duration_seconds', 'recording_duration_seconds'\)/);
     expect(read('../scripts/verify-v2-shadow-path.js')).toMatch(/'duration_seconds', 'recording_duration_seconds',/);
