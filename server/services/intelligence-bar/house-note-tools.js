@@ -32,13 +32,17 @@ const CODE_WORD = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|
 const SECRET_SAID = /\b(?:codes?|pin|passwords?|passcode|combo|combination)(?: is\b|:)/i;
 // "A1234", "12B4": letters and digits in one. Not "10am", "2nd", "50ft".
 const MIXED = /\b(?!\d+(?:st|nd|rd|th|am|pm|ft|in|min|hrs?|lbs?|k)\b)(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{3,}\b/i;
-// "12#34", "one two pound three four": the keys between the digits are part of the code.
-const withoutKeys = (words) => fold(words).replace(/(?<=\d)\s*(?:[#*.-]|\b(?:pound|star|hash|asterisk)\b)\s*(?=\d)/gi, ' ');
-const LAST_KEY = /\d\s?(?:[#*]|(?:pound|star|hash)\b)/i; // "12#"
+// "four eight two one pound", "star 4821", "12#34": the keys are part of the code. "A 100 pound dog" is not one.
+const KEY_SAID = /(?<=\d)\s*\b(?:pound|star|hash|asterisk)\b(?=\s*(?:\d|[,.;]|$))|\b(?:pound|star|hash|asterisk)\s*(?=\d)/gi;
 const ONLY_DIGITS = /^(?:[\s,.#*-]*\d){3,}[\s,.#*-]*$/; // "4 8 2 1" and nothing else
-const holdsCode = (words) => SECRET_SAID.test(words) || ONLY_DIGITS.test(fold(words))
-  || (CODE_WORD.test(words) && (MIXED.test(words) || LAST_KEY.test(fold(words)) || digitRuns(withoutKeys(words)).some((run) => run.length >= 3)))
-  || require('../technician-visit-scope').redactFreeTextAccessCodes(words) !== words; // what a visit screen masks is a code here too
+function holdsCode(words) {
+  const said = fold(words).replace(KEY_SAID, '#');
+  if (SECRET_SAID.test(said) || ONLY_DIGITS.test(said)) return true;
+  const runs = digitRuns(said.replace(/(?<=\d)\s*[#*.-]\s*(?=\d)/g, ' '));
+  if (CODE_WORD.test(said) && (MIXED.test(said) || /\d\s?[#*]/.test(said) || runs.some((run) => run.length >= 3))) return true;
+  const { redactFreeTextAccessCodes } = require('../technician-visit-scope'); // what a visit screen masks is a code here too
+  return [words, said].some((text) => redactFreeTextAccessCodes(text) !== text);
+}
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
 const REFUSED = {
