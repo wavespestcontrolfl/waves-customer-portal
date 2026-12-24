@@ -72,6 +72,7 @@ function openBell(query) {
   const { excludeActivityOnlyFromBell } = require('./notification-service')._private;
   return excludeActivityOnlyFromBell(query.where({ recipient_type: 'admin' }))
     .whereNull('done_at')
+    .whereRaw(`NOT ${require('./bell-inbox').LATER_SQL}`) // put off: a reminder would bring it back early
     .whereRaw("metadata->'retired' IS NULL");
 }
 

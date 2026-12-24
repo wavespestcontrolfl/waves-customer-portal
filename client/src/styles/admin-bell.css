@@ -156,6 +156,45 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   gap: 10px;
 }
 
+.admin-bell-cleared {
+  padding-block: 0;
+}
+
+.admin-bell-cleared > span {
+  min-width: 0;
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
+
+.admin-bell-filters.admin-bell-filters {
+  gap: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--bell-border);
+  background: var(--bell-bg);
+}
+
+.admin-bell-filter.admin-bell-filter {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--bell-muted);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.admin-bell-filter[aria-selected="true"][aria-selected="true"] {
+  border-color: var(--bell-accent);
+  color: var(--bell-text);
+  font-weight: 700;
+}
+
 .admin-bell-push-strip {
   padding: 14px 16px;
   background: var(--bell-surface-soft);
@@ -365,6 +404,12 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 .admin-bell-actions > .admin-bell-btn {
   flex: 0 0 auto;
   min-width: 96px;
+}
+
+/* Four short ones (Call, Text, Later, Done) fit a phone without the swipe. */
+.admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(n + 4),
+.admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(n + 4) ~ .admin-bell-btn {
+  min-width: 70px;
 }
 
 .admin-bell-btn {
