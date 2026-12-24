@@ -86,50 +86,6 @@ export function ebitdaVerdict(bridge) {
   };
 }
 
-// Sales Capture — /admin/dashboard/sales-capture payload.
-export function captureVerdict(sc) {
-  if (!sc || sc.captureRate == null) return null;
-  const n = (sc.wonCount || 0) + (sc.lostCount || 0);
-  const { tier } = confidenceTier(n);
-  const happened = `Won ${usd(sc.captured)} of ${usd((sc.captured || 0) + (sc.missed || 0))} estimated (${sc.captureRate}%) — ${sc.wonCount || 0} won, ${sc.lostCount || 0} lost.`;
-  if (tier !== "ok") {
-    return { happened, action: "Too few decided estimates this period to judge the close rate — keep following up the open ones.", tone: "neutral", sampleN: n };
-  }
-  if (sc.captureRate < 50) {
-    return { happened, action: `${usd(sc.missed)} walked away — review lost estimates for price vs. follow-up speed.`, tone: "warn", sampleN: n };
-  }
-  return { happened, action: "Capture rate is strong — keep the follow-up cadence running.", tone: "good", sampleN: n };
-}
-
-const validPct = (v) => (v != null && v <= 100 ? v : null);
-const cohortOrStage = (cohortVal, stageVal) => cohortVal ?? stageVal ?? 0;
-
-// Estimate Funnel — /admin/dashboard/funnel payload ({ funnel, rates }).
-export function funnelVerdict(data) {
-  const f = data?.funnel;
-  if (!f || !f.sent) return null;
-  const { tier } = confidenceTier(f.sent);
-  const viewRate = validPct(data.rates?.view_rate);
-  const closeRate = validPct(data.rates?.close_rate);
-  const viewed = cohortOrStage(data.cohort?.viewed, f.viewed);
-  const accepted = cohortOrStage(data.cohort?.accepted, f.accepted);
-  const happened = `${f.sent} sent → ${viewed} viewed → ${accepted} accepted${closeRate != null ? ` (${closeRate}% close)` : ""}.`;
-  if (tier !== "ok") {
-    return { happened, action: "Small batch — send more estimates before tuning the funnel.", tone: "neutral", sampleN: f.sent };
-  }
-  if (viewRate != null && viewRate < 50) {
-    return { happened, action: "Most estimates aren't being opened — resend or text the link instead of email.", tone: "warn", sampleN: f.sent };
-  }
-  if (closeRate != null && closeRate < 30) {
-    return { happened, action: "They're viewed but not accepted — the sticking point is the offer, not delivery. Review pricing on recent declines.", tone: "warn", sampleN: f.sent };
-  }
-  // Pending estimates are the live follow-up work — name them in the action.
-  if (f.pending > 0) {
-    return { happened, action: `Funnel is converting — ${f.pending} estimate${f.pending === 1 ? "" : "s"} still open; follow up before they expire.`, tone: "good", sampleN: f.sent };
-  }
-  return { happened, action: "Funnel is converting — keep estimates going out same-day.", tone: "good", sampleN: f.sent };
-}
-
 // MRR momentum — core-kpis `momentum.mrr` ({ net, new, churned }).
 export function mrrVerdict(mrr) {
   if (!mrr || mrr.net == null) return null;
