@@ -371,6 +371,18 @@ describe('findGroupSiblingBlockingSend — grouped schedules preflight every sib
     expect(await findGroupSiblingBlockingSend(anchor, { database })).toMatchObject({ statusCode: 409, code: 'BARREL_EAVE_FOOTAGE_REQUIRED' });
   });
 
+  test('a never-sent sibling with an unchecked termite station count blocks the schedule now; a scheduled or sent one does not', async () => {
+    const baitLength = { source: 'county_walls', feet: 300, reviewReasons: ['termite_bait_county_photo_disagree'] };
+    const data = { engineResult: { lineItems: [{ service: 'termite_bait', stations: 20, pricingKnobs: { baitLength } }] } };
+    const sibling = (extra) => ({ id: 'est-sib', status: 'draft', price_locked_at: null, pricing_authority: 'SERVER', sent_at: null, estimate_data: JSON.stringify(data), ...extra });
+    const blocked = await findGroupSiblingBlockingSend(anchor, { database: fakeDatabase([sibling()]).database });
+    expect(blocked).toMatchObject({ statusCode: 409, code: 'BAIT_COUNT_UNCHECKED' });
+    expect(adminEstimatesRouter._internals.blockingSiblingMessage(blocked, 'scheduling')).toMatch(/Perimeter LF Override/);
+    for (const extra of [{ status: 'scheduled' }, { sent_at: '2026-12-01T12:00:00Z' }]) {
+      expect(await findGroupSiblingBlockingSend(anchor, { database: fakeDatabase([sibling(extra)]).database })).toBeNull();
+    }
+  });
+
   test('an ungrouped estimate never touches the database', async () => {
     const { database } = fakeDatabase([]);
     expect(await findGroupSiblingBlockingSend({ ...anchor, estimate_group_id: null }, { database })).toBeNull();

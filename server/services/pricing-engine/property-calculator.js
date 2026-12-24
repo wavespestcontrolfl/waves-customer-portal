@@ -745,7 +745,8 @@ function calculatePropertyProfile(input) {
     palmCount: input.palmCount,
     palmInventory: input.palmInventory,
     perimeter,
-    perimeterSource,
+    // termiteBaitWalls: county wall lengths for the termite bait count (pricing-engine/termite-bait-length.js); no other pricer reads them.
+    perimeterSource, termiteBaitWalls: input.termiteBaitWalls,
     lotCategory,
     mosquitoTreatableSqFt, mosquitoLotCategory,
     complexityScore: calculateComplexityScore(features),
