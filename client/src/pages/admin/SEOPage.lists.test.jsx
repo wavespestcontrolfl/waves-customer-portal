@@ -368,7 +368,7 @@ describe("Links, switch names", () => {
     });
     renderPage("?view=backlinks&linksTab=prospects");
     fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
-    expect(await screen.findByText("Outreach lane: OFF — sends disabled")).toBeInTheDocument();
+    expect(await screen.findByText("Outreach is off: nothing sends")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/GATE_/);
   });
 });

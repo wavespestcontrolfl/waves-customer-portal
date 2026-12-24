@@ -433,7 +433,7 @@ describe("Links outreach board", () => {
     renderPage("?view=backlinks&linksTab=prospects");
     fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
     expect(await screen.findByText("Approvals unavailable: Synthetic outage")).toBeInTheDocument();
-    expect(screen.queryByText(/Outreach lane: OFF/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Outreach is off/)).not.toBeInTheDocument();
   });
 });
 

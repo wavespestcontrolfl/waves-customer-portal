@@ -2746,8 +2746,8 @@ function OutreachApprovals({ canRun, onChange }) {
           className="text-ui-body [padding:4px_10px] rounded-sm"
         >
           {data.gateOn
-            ? "Outreach lane: ON"
-            : "Outreach lane: OFF — sends disabled"}
+            ? "Outreach is on"
+            : "Outreach is off: nothing sends"}
         </span>
         {cap != null && (
           <span className="text-ui-body text-ink-secondary">
