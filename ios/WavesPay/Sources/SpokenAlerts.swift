@@ -135,8 +135,8 @@ final class SpokenAlerts {
     // iOS gives a push about 30 seconds.
     var speakWithin: TimeInterval = 20
     var motionWithin: TimeInterval = 3
-    // An alert he has just heard passed the parked check, so pressing twice right after it needs no new one.
-    static let pressTrust: TimeInterval = 60
+    // An alert he has just heard passed the parked check, so pressing twice within this time of it needs no new one.
+    var pressTrust: TimeInterval = 60
     private static let receiptsMax = 50
 
     private let bridge: GlassesBridge
@@ -307,9 +307,9 @@ final class SpokenAlerts {
 
     private func sayLast() async {
         guard isSignedIn, !isBusy else { return }
-        // The same trust, counted from the last words he heard.
+        // Counted from the alert, which passed the parked check. Reading it out proves nothing new, so it adds no time.
         let heardAt = last.map(\.at), asked = signOuts
-        let trusted = { ParkedCheck.isFresh(heardAt, maxAge: Self.pressTrust, now: Date()) }
+        let trusted = { [pressTrust] in ParkedCheck.isFresh(heardAt, maxAge: pressTrust, now: Date()) }
         motion.start()
         defer { motion.stop() }
         guard await mayReadLast(trusted: trusted()), asked == signOuts else { return }
@@ -318,7 +318,6 @@ final class SpokenAlerts {
         _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
             asked == signOuts && stopReason(sensorLags: lags()) == nil
         }
-        if asked == signOuts { last?.at = Date() }
     }
 
     private func mayReadLast(trusted: Bool) async -> Bool {
