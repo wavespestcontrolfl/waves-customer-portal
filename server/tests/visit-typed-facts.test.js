@@ -84,12 +84,12 @@ beforeEach(() => {
 });
 
 describe('the forms, the schema and the prompt', () => {
-  test('every form read is a typed form the completion defines; step 4 adds the trap and station checks, step 5 termite treatment and inspection; WDO, tree and lawn forms are never read here', () => {
+  test('every form read is a typed form the completion defines; step 4 adds the trap and station checks, step 5 termite treatment and inspection; palm injections are read; WDO, tree and lawn forms never are', () => {
     for (const type of Object.keys(VOICE_TYPES)) expect(PROJECT_TYPES[type]?.findingsFields?.length).toBeGreaterThan(0);
-    for (const type of ['rodent_trapping', 'rodent_bait_station', 'termite_bait_station', 'termite_treatment', 'termite_inspection']) {
+    for (const type of ['rodent_trapping', 'rodent_bait_station', 'termite_bait_station', 'termite_treatment', 'termite_inspection', 'palm_injection']) {
       expect(VOICE_TYPES).toHaveProperty(type);
     }
-    for (const type of ['wdo_inspection', 'tree_shrub', 'one_time_lawn_treatment', 'palm_injection']) {
+    for (const type of ['wdo_inspection', 'tree_shrub', 'one_time_lawn_treatment']) {
       expect(VOICE_TYPES).not.toHaveProperty(type);
     }
   });
@@ -152,6 +152,13 @@ describe('the forms, the schema and the prompt', () => {
     expect(props.activity_locations.items.properties.value.enum).toEqual(locations.options);
   });
 
+  test('a palm visit reads its picks and palm count, never the species in free text, and no score', () => {
+    const fields = voiceFieldsFor('palm_injection').map((field) => field.key);
+    expect(fields).toEqual(expect.arrayContaining(['palms_serviced', 'areas_treated', 'palm_condition']));
+    expect(fields).not.toContain('palm_species');
+    expect(scoreOf('palm_injection')).toBeNull();
+  });
+
   test('the prompt names every field and option, and reads the note as data only', () => {
     const fields = voiceFieldsFor('flea');
     const prompt = typedSystemPrompt('flea', fields);
@@ -168,6 +175,9 @@ describe('the forms, the schema and the prompt', () => {
     expect(voiceTypeFor({ findingsType: 'tree_shrub' })).toBeNull();
     expect(voiceTypeFor({ serviceKey: 'fire_ant' })).toBeNull();
     expect(voiceTypeFor(null)).toBeNull();
+    for (const serviceKey of ['palm_injection', 'palm_injection_semiannual']) {
+      expect(sheetTypeFor({ serviceKey, findingsType: 'palm_injection' })).toBe('palm_injection');
+    }
   });
 });
 

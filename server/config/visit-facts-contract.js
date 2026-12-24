@@ -197,7 +197,7 @@ const FAST_COMPLETE_SHEET = 'client/src/components/tech/FastCompleteSheet.jsx';
 // out in structuredFindings, and a score the tech sets in activityScore.
 const FAST_COMPLETE_TYPED_FORMS = Object.freeze([
   'cockroach', 'german_roach_knockdown', 'palmetto_roach_knockdown', 'flea', 'pest_inspection',
-  'mosquito_event', 'wildlife_trapping', 'rodent_exclusion', 'rodent_sanitation', 'rodent_inspection',
+  'mosquito_event', 'palm_injection', 'wildlife_trapping', 'rodent_exclusion', 'rodent_sanitation', 'rodent_inspection',
   'rodent_trapping', 'rodent_bait_station', 'termite_bait_station',
 ]);
 // Why a typed field marked tapOnly in project-types.js (the state's notice
