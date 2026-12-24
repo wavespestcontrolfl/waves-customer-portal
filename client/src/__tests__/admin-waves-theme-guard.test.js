@@ -103,7 +103,6 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/AdminAlertsPage.jsx',
   'pages/admin/alerts/AlertsFeedTab.jsx',
   'pages/admin/AdsPage.jsx',
-  'pages/admin/GBPManagement.jsx',
   'pages/admin/ReviewDraftsPanel.jsx',
   'pages/admin/ReviewVelocityEngine.jsx',
   'pages/admin/ReviewsPage.jsx',

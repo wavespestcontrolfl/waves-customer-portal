@@ -34,11 +34,10 @@ import {
 } from "../../components/ui";
 import ReviewVelocityEngine from "./ReviewVelocityEngine";
 import ReviewDraftsPanel from "./ReviewDraftsPanel";
-import GBPManagementPanel from "./GBPManagement";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-// The five sections and each one's second-row views. ?tab= names the open view (a section's first
+// The four sections and each one's second-row views. ?tab= names the open view (a section's first
 // view answers to its key). The reply queues keep the names a review bell sends as ?responded=.
 const REVIEWS_SECTIONS = [
   {
@@ -63,19 +62,6 @@ const REVIEWS_SECTIONS = [
   },
   { key: "incentives", label: "Incentives", views: [] },
   { key: "texts", label: "Texts", views: [] },
-  {
-    key: "gbp",
-    label: "GBP",
-    views: [
-      { key: "gbp", label: "Overview", view: "overview" },
-      { key: "info", label: "Info", view: "info" },
-      { key: "hours", label: "Hours", view: "hours" },
-      { key: "services", label: "Services", view: "services" },
-      { key: "photos", label: "Photos", view: "photos" },
-      { key: "queue", label: "Queue", view: "updates" },
-      { key: "history", label: "History", view: "history" },
-    ],
-  },
 ];
 const REVIEWS_NAV = new Map(
   REVIEWS_SECTIONS.flatMap((section) =>
@@ -2453,7 +2439,6 @@ export default function ReviewsPage() {
         </div>
       )}
       {/* ====================== TAB: REVIEW OUTREACH ====================== */}
-      {activeTab === "gbp" && <GBPManagementPanel view={nav.view} />}
       {activeTab === "requests" && (
         <ReviewVelocityEngine view={nav.view} onOpenPipeline={() => openTab("pipeline")} onOwnerList={setOwnerList} />
       )}

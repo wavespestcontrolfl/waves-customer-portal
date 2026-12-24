@@ -24,7 +24,6 @@ vi.mock("./ReviewVelocityEngine", () => ({
     return <div>Requests workspace: {view}</div>;
   },
 }));
-vi.mock("./GBPManagement", () => ({ default: ({ view }) => <div>GBP workspace: {view}</div> }));
 vi.mock("../../hooks/useVisiblePageRefresh", () => ({
   default: (callback) => {
     refresh.callback = callback;
@@ -134,7 +133,7 @@ describe("Reviews workspace foundation", () => {
 
     render(<ReviewsPage />);
     await screen.findByText("0 reviews");
-    expect(labels("Reviews section")).toEqual(["Reviews", "Requests", "Incentives", "Texts", "GBP"]);
+    expect(labels("Reviews section")).toEqual(["Reviews", "Requests", "Incentives", "Texts"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Requests" }));
     expect(screen.getByText("Requests workspace: dashboard")).toBeInTheDocument();
@@ -144,13 +143,6 @@ describe("Reviews workspace foundation", () => {
     expect(screen.getByText("Requests workspace: pipeline")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pipeline", current: "page" })).toBeInTheDocument();
     expect(window.location.search).toBe("?tab=pipeline");
-
-    fireEvent.click(screen.getByRole("button", { name: "GBP" }));
-    expect(screen.getByText("GBP workspace: overview")).toBeInTheDocument();
-    expect(labels("GBP views")).toEqual(["Overview", "Info", "Hours", "Services", "Photos", "Queue", "History"]);
-    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
-    expect(screen.getByText("GBP workspace: updates")).toBeInTheDocument();
-    expect(window.location.search).toBe("?tab=queue");
 
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     await waitFor(() =>
@@ -187,17 +179,22 @@ describe("Reviews workspace foundation", () => {
 
   it("reopens the tab named in the address, and Reviews for a name it does not know", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ reviews: [], locations: [], stats: {} })));
-    window.history.pushState({}, "", "/admin/reviews?tab=hours");
+    window.history.pushState({}, "", "/admin/reviews?tab=activity");
     const first = render(<ReviewsPage />);
-    expect(screen.getByText("GBP workspace: hours")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "GBP", current: "page" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Hours", current: "page" })).toBeInTheDocument();
+    expect(screen.getByText("Requests workspace: log")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Requests", current: "page" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Activity", current: "page" })).toBeInTheDocument();
     first.unmount();
 
-    window.history.pushState({}, "", "/admin/reviews?tab=outreach");
-    render(<ReviewsPage />);
-    expect(await screen.findByText("0 reviews")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reviews", current: "page" })).toBeInTheDocument();
+    // "gbp", "hours" and "queue" named views of the GBP tab until it was removed: an old link opens Reviews.
+    for (const name of ["outreach", "gbp", "hours", "queue"]) {
+      window.history.pushState({}, "", `/admin/reviews?tab=${name}`);
+      const page = render(<ReviewsPage />);
+      expect(await screen.findByText("0 reviews")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Reviews", current: "page" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "GBP" })).toBeNull();
+      page.unmount();
+    }
   });
 
   it("offers the Unasked list to the owner's login only", async () => {
