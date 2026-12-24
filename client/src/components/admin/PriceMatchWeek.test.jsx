@@ -28,6 +28,13 @@ const show = async (value) => {
 beforeEach(() => { adminFetch.mockReset(); });
 afterEach(cleanup);
 
+it("shows two sizes of one product apart, and that SiteOne asks more now", async () => {
+  await show(week({ week: [finding({ priceNow: 109 }), finding({ name: "ZORVEX SC 16 fl oz.", title: "ZORVEX SC 16 fl oz.", size: "null|16" })] }));
+  expect(screen.getByText("Zorvex SC, 32 fl oz")).toBeInTheDocument();
+  expect(screen.getByText("ZORVEX SC 16 fl oz.")).toBeInTheDocument();
+  expect(screen.getAllByText(/SiteOne asks/)).toHaveLength(1);
+});
+
 it("never offers to buy a generic we may only ask Mark to match", async () => {
   await show(week({ week: [finding()] }));
   expect(screen.getByText(/Approved generic: Quillmark SC, \$88\.00 at SiteOne/)).toBeInTheDocument();

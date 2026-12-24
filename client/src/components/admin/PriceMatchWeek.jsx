@@ -10,7 +10,7 @@ const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { m
 
 // "Taurus SC 78 fl oz. Bottle" -> "78 fl oz". The size as the invoice prints it, when it prints one.
 const sizeOf = (title) => /\b\d[\d./]*\s*(?:fl\.?\s*oz|oz|lbs?|gal(?:lon)?s?|quarts?|pints?|qt|pt)\b/i.exec(title || "")?.[0].toLowerCase();
-const nameWithSize = ({ name, title }) => (sizeOf(title) ? `${name}, ${sizeOf(title)}` : name);
+const nameWithSize = ({ name, title }) => (sizeOf(title) && name !== title ? `${name}, ${sizeOf(title)}` : name);
 
 const Quiet = ({ children }) => <p className="text-ui-body text-ink-secondary u-nums">{children}</p>;
 
@@ -70,6 +70,7 @@ function Finding({ finding, decide, busy }) {
     <Line name={nameWithSize(finding)} actions={busy ? null : findingActions(finding, decide)}>
       {yearlySaving > 0 && <Quiet>Could save about {dollars(yearlySaving)} a year</Quiet>}
       <Quiet>Paid {money(latest.price)} on {day(latest.on)}</Quiet>
+      {finding.priceNow > latest.price && <p className="text-ui-body text-alert-fg u-nums">SiteOne asks {money(finding.priceNow)} now</p>}
       {risePerUnit > 0 && <p className="text-ui-body text-alert-fg u-nums">Up from {money(lowest.price)} on {day(lowest.on)}</p>}
       {best && overpaidPerUnit > 0 && (
         <p className="text-ui-body font-medium u-nums">
@@ -134,7 +135,7 @@ function Smaller({ items }) {
       <summary className="cursor-pointer text-ui-body">Smaller ones ({items.length})</summary>
       <ul className="mt-2 grid gap-1">
         {items.map((item) => (
-          <li key={item.key} className="break-words text-ui-body text-ink-secondary u-nums">
+          <li key={`${item.key} ${item.size}`} className="break-words text-ui-body text-ink-secondary u-nums">
             {item.name}: paid {money(item.latest.price)}{item.best && item.overpaidPerUnit > 0 ? `, ${betterPrice(item.best)}` : ""}
           </li>
         ))}
@@ -167,7 +168,7 @@ function WeekSections({ week, act }) {
     <>
       <Totals week={week} />
       <Section title="This week" empty={week.week.length ? null : "Nothing worth $50 a year or more this week."}>
-        {week.week.map((finding) => <Finding key={finding.key} finding={finding} {...act} />)}
+        {week.week.map((finding) => <Finding key={`${finding.key} ${finding.size}`} finding={finding} {...act} />)}
       </Section>
       <Smaller items={week.rest} />
       {wentUp.length > 0 && <Rises lines={wentUp} act={act} />}
