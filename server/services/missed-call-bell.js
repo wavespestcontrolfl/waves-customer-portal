@@ -1465,6 +1465,7 @@ module.exports = {
   isRepeatSilentCaller,
   quietRobodialerPush,
   quietVerdict,
+  unknownCallerAllowed,
   classifySpamWave,
   sweepMissedCalls,
   outcomeUnanswered,
