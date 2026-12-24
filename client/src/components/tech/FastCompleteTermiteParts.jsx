@@ -134,7 +134,7 @@ export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 't
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, mapOpen].some(Boolean) }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
       <SheetHeader titleId={titleId} title={done ? `${work[0].toUpperCase()}${work.slice(1)} complete` : `Complete ${work}`} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={[submitting, wrapChecking, mapOpen].some(Boolean)} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       {done ? (
-        <SavedView service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
+        <SavedView collects={collectOnSheet} service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
           <GuidedQueueClearer serviceId={service?.id} response={done.response} />
           {collectOnSheet && <CollectPayment result={done.response} service={service} onPaymentOpen={setPaymentOpen} />}
         </SavedView>
