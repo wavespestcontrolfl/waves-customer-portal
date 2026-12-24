@@ -42,8 +42,11 @@ postgres('apply_account_credit on real Postgres', () => {
     const f = await seed();
     const card = await tool('apply_account_credit', { invoice_id: f.invoiceId }, OWNER);
     expect(await read(f)).toMatchObject({ balance: 150, ledger: [] });
+    const closeout = jest.spyOn(require('../services/invoice-issued-closeout'), 'closeOutVisitForIssuedInvoice');
     const approved = { invoice_id: f.invoiceId, confirmed: true, _verified_apply_credit_version: card._version };
     expect(await tool('apply_account_credit', approved, OWNER)).toMatchObject({ success: true, credit_left: '$50.00' });
+    // The card named no visit, so the closeout may not close one that got linked since.
+    expect(closeout).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: f.invoiceId, trigger: 'paid', approvedTarget: 'none' }));
     const after = await read(f);
     expect(after).toMatchObject({ balance: 50, ledger: [-100], invoice: { status: 'prepaid' } });
     expect(Number(after.invoice.credit_applied)).toBe(100);
