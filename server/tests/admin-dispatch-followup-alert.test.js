@@ -161,14 +161,16 @@ describe('typedFollowupVerdict — the shared override chain', () => {
       expect(verdict('rodent_trapping_followup', LEFT_IN).required).toBe(false);
     });
 
-    test('trapping + exclusion needs no extra tick: traps set and materials used are enough', () => {
+    test('trapping + exclusion needs no extra tick: traps set and sealing recorded are enough', () => {
       const setup = {
         species: 'Roof rat', trap_visit_type: 'Initial setup', traps_checked: '4',
         entry_points_addressed: 'Roof return gap', exclusion_materials: 'Hardware cloth',
       };
       const on = (values) => verdict('rodent_trapping_exclusion', values, { type: 'rodent_trapping' }).required;
       expect(on(setup)).toBe(true);
-      expect(on({ ...setup, exclusion_materials: '' })).toBe(false);
+      expect(on({ ...setup, exclusion_materials: '' })).toBe(true);
+      expect(on({ ...setup, exclusion_materials: '', entry_points_addressed: '' })).toBe(false);
+      expect(on({ ...setup, trap_visit_type: 'Follow-up check', traps_removed: '4' })).toBe(false);
       expect(on({ ...setup, trap_visit_type: 'Follow-up check', trap_actions: 'All traps removed (final check)' })).toBe(false);
     });
   });
