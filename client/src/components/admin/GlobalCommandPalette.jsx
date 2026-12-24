@@ -388,9 +388,10 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   tasksAvailableRef.current = tasksAvailable;
   const sessionIdRef = useRef(null);
   if (!sessionIdRef.current) sessionIdRef.current = ibSessionId();
-  // A spoken command's task was saved in a session of its own: { taskId: sessionId }.
-  const taskSessionsRef = useRef({});
-  const sessionOf = (taskId) => taskSessionsRef.current[taskId] || sessionIdRef.current;
+  const sessionOf = useGlassesAnswer(sessionIdRef, (taskId, words) => {
+    setPanelOpen(true);
+    if (taskId) void refreshTask(taskId); else setResponse(words);
+  });
   const identityRef = useRef(null);
   if (!identityRef.current) identityRef.current = createRequestIdentity(sessionIdRef.current);
   const submittingRef = useRef(false);
@@ -861,13 +862,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       if (!silent && threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
     }
   };
-
-  useGlassesAnswer((last, running) => {
-    setPanelOpen(true);
-    if (!last) { setResponse(running ? "Waves is still working on it." : "That answer is gone. Ask again here."); return; }
-    taskSessionsRef.current[last.taskId] = last.sessionId;
-    void refreshTask(last.taskId);
-  });
 
   // Silent post-resolution task sync: keeps PendingActionsCard mounted (no
   // loading=true) and leaves threadEpochRef intact so sibling cards in flight
