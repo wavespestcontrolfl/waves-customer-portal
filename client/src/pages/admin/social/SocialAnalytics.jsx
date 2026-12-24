@@ -11,7 +11,6 @@ import { adminFetch } from "../../../utils/admin-fetch";
 import { platformLabel } from "./labels";
 
 const LIST = "m-0 grid list-none grid-cols-1 gap-4 p-0";
-const WEEKS_SHOWN = 12;
 const counted = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const weekLabel = (week) => formatETDateOnly(week, { month: "short", day: "numeric" });
 
@@ -43,48 +42,70 @@ function PlatformResults({ byPlatform, summary }) {
   );
 }
 
-// The server sends only weeks that had a post. A quiet week is put back as
-// zero, so the chart cannot hide a gap.
-function everyWeek(trend) {
-  const totals = new Map(trend.map(({ week, total }) => [week, total]));
-  const weeks = [];
-  const day = new Date(`${trend.at(-1).week}T12:00:00Z`);
-  while (weeks.length < WEEKS_SHOWN) {
-    const week = day.toISOString().slice(0, 10);
-    if (week < trend[0].week) break;
-    weeks.unshift({ week, total: totals.get(week) || 0 });
-    day.setUTCDate(day.getUTCDate() - 7);
-  }
-  return weeks;
+// Every place we post has a row, so a platform with no posts shows as empty, not missing.
+const CHANNELS = ["gbp", "facebook", "instagram", "linkedin", "twitter", "youtube", "tiktok"];
+
+function WeeklyLine({ weeks }) {
+  const most = Math.max(1, ...weeks.map(({ posts }) => posts));
+  // The top fifth of the plot is left for the highest point's number.
+  const height = (posts) => (posts / most) * 80;
+  const line = weeks.map(({ posts }, i) => `${((i + 0.5) / weeks.length) * 100},${100 - height(posts)}`).join(" ");
+  return (
+    <div className="relative h-36 border-0 border-b border-solid border-[var(--border-default)]">
+      <svg className="waves-chart-mark absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <polyline points={line} fill="none" stroke={CHART_PRIMARY} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <ul className="absolute inset-0 m-0 flex list-none p-0">
+        {weeks.map(({ week, posts }) => (
+          <li key={week} className="relative flex-1" aria-label={`Week of ${weekLabel(week)}: ${counted(posts, "post")}`}>
+            <span aria-hidden="true" className="u-nums absolute inset-x-0 flex flex-col items-center gap-1 text-14 text-ink-primary" style={{ bottom: `calc(${height(posts)}% - 4px)` }}>
+              {posts > 0 && <span className="bg-[var(--surface-primary)] px-0.5 leading-none">{posts}</span>}
+              <span className="h-2 w-2 rounded-full bg-[var(--waves-ocean)]" />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
-function WeeklyPosts({ trend, perWeek }) {
-  const weeks = everyWeek(trend);
-  const most = Math.max(1, ...weeks.map(({ total }) => total));
-  // The top fifth of the plot is left for the highest point's number.
-  const height = (total) => (total / most) * 80;
-  const line = weeks.map(({ total }, i) => `${((i + 0.5) / weeks.length) * 100},${100 - height(total)}`).join(" ");
+// One tile a week, under the same week on the line above.
+function ChannelWeeks({ channel, weeks }) {
+  const counts = weeks.map(({ week, platforms }) => ({ week, count: platforms[channel] || 0 }));
+  const total = counts.reduce((sum, { count }) => sum + count, 0);
+  const active = counts.filter(({ count }) => count > 0).map(({ week, count }) => `${weekLabel(week)}: ${count}`);
+  // The portal cannot post to TikTok yet. Its row fills in once it can.
+  const waiting = channel === "tiktok" && total === 0;
   return (
-    <ChartCard animate title="Posts each week" sub={perWeek ? `${perWeek} a week over the last 12 weeks` : undefined}>
-      <div className="relative h-36 border-0 border-b border-solid border-[var(--border-default)]">
-        <svg className="waves-chart-mark absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <polyline points={line} fill="none" stroke={CHART_PRIMARY} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-        </svg>
-        <ul className="absolute inset-0 m-0 flex list-none p-0">
-          {weeks.map(({ week, total }) => (
-            <li key={week} className="relative flex-1" aria-label={`Week of ${weekLabel(week)}: ${counted(total, "post")}`}>
-              <span aria-hidden="true" className="u-nums absolute inset-x-0 flex flex-col items-center gap-1 text-14 text-ink-primary" style={{ bottom: `calc(${height(total)}% - 4px)` }}>
-                {total > 0 && total}
-                <span className="h-2 w-2 rounded-full bg-[var(--waves-ocean)]" />
-              </span>
-            </li>
-          ))}
-        </ul>
+    <li>
+      <div className="mb-1 flex justify-between gap-3 text-14">
+        <SourceLabel kind={channel}>{platformLabel(channel)}</SourceLabel>
+        <span className="u-nums text-ink-secondary">{waiting ? "Not connected yet" : total}</span>
       </div>
-      <div className="mt-2 flex justify-between text-14 text-ink-secondary">
+      <div className="waves-chart-mark flex" role="img" aria-label={`${platformLabel(channel)} by week: ${active.join(", ") || "no posts"}`}>
+        {counts.map(({ week, count }) => (
+          <span key={week} className="min-w-0 flex-1 px-0.5">
+            <span className={`u-nums flex h-6 items-center justify-center rounded-xs text-14 ${count ? "bg-[var(--waves-ocean)] text-[color:var(--surface-primary)]" : "bg-[var(--border-subtle)]"}`}>
+              {count > 0 && count}
+            </span>
+          </span>
+        ))}
+      </div>
+    </li>
+  );
+}
+
+function WeeklyPosts({ weeks }) {
+  return (
+    <ChartCard animate title="Posts each week" sub="Sent from the portal in the last 12 weeks">
+      <WeeklyLine weeks={weeks} />
+      <div className="mb-4 mt-2 flex justify-between text-14 text-ink-secondary">
         <span>{weekLabel(weeks[0].week)}</span>
-        {weeks.length > 1 && <span>{weekLabel(weeks.at(-1).week)}</span>}
+        <span>{weekLabel(weeks.at(-1).week)}</span>
       </div>
+      <ul className={LIST}>
+        {CHANNELS.map((channel) => <ChannelWeeks key={channel} channel={channel} weeks={weeks} />)}
+      </ul>
     </ChartCard>
   );
 }
@@ -125,11 +146,11 @@ function PostRanking({ posts, ranked }) {
 }
 
 function Charts({ data }) {
-  const { byPlatform = {}, weeklyTrend = [], summary = {}, topPosts = [] } = data;
+  const { byPlatform = {}, weeklyPosts = [], summary = {}, topPosts = [] } = data;
   return (
     <>
       {Object.keys(byPlatform).length > 0 && <PlatformResults byPlatform={byPlatform} summary={summary} />}
-      {weeklyTrend.length > 0 && <WeeklyPosts trend={weeklyTrend} perWeek={summary.postsPerWeek} />}
+      {weeklyPosts.length > 0 && <WeeklyPosts weeks={weeklyPosts} />}
       {topPosts.length > 0 && <PostRanking posts={topPosts} ranked={summary.engagementRanked} />}
       <YouTubeShortsCard />
     </>

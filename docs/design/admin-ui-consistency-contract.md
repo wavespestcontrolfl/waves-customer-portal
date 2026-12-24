@@ -135,7 +135,7 @@ These add to the phone-first standard. If one seems to conflict with it, the sta
 5. **Check contrast in both themes.** Text needs 4.5:1. Large text and icons that carry meaning need 3:1. Use `--text-secondary` for supporting text on the page background, because `--text-tertiary` reaches only 4.4:1 there in light mode. Never use bright blue `#009CDE` for text on white (3.1:1); use `--waves-ocean`.
 6. **Keep the page still.** Give a loading placeholder the size of what replaces it. Nothing that arrives late may move a button someone is about to tap.
 7. **Answer every tap.** Show the press at once and progress while waiting. Then show the result beside the action. An error says what went wrong and what to do next.
-8. **Move only to explain a change.** Use 120 to 200ms on color, opacity or transform. A chart drawing itself once may take 700ms, with its numbers readable from the start. Loop only for progress or a live status, and stop for reduced motion.
+8. **Move only to explain a change.** Use 120 to 200ms on color, opacity or transform. A chart drawing itself once may take 700ms, with its totals readable from the start. Loop only for progress or a live status, and stop for reduced motion.
 9. **Wrap, never cut.** Let names and addresses wrap. Never cut off an amount, date or status. Shorten only a preview that opens in full.
 
 ## Shared component contract

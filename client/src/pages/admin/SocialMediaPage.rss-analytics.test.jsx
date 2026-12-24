@@ -167,16 +167,27 @@ describe("Analytics tab", () => {
     expect((await screen.findByText("Skipped")).closest("li")).toHaveTextContent("Skipped 1");
   });
 
-  it("keeps a quiet week on the chart as zero", async () => {
-    const week = (day, total) => ({ week: day, total, published: total, failed: 0 });
+  it("shows every place we post week by week, including the ones with nothing yet", async () => {
     routeFetch({
-      "GET /admin/social-media/analytics": async () => response({ weeklyTrend: [week("2026-11-01", 3), week("2026-11-22", 1)], summary: {} }),
+      "GET /admin/social-media/analytics": async () => response({
+        weeklyPosts: [
+          { week: "2026-11-01", posts: 3, platforms: { gbp: 2, twitter: 1 } },
+          { week: "2026-11-08", posts: 0, platforms: {} },
+          { week: "2026-11-15", posts: 1, platforms: { gbp: 1 } },
+        ],
+        summary: {},
+      }),
     });
     renderTab("analytics");
     await screen.findByText("Posts each week");
-    expect(screen.getAllByLabelText(/^Week of/).map((bar) => bar.getAttribute("aria-label"))).toEqual([
-      "Week of Nov 1: 3 posts", "Week of Nov 8: 0 posts", "Week of Nov 15: 0 posts", "Week of Nov 22: 1 post",
+    expect(screen.getAllByLabelText(/^Week of/).map((point) => point.getAttribute("aria-label"))).toEqual([
+      "Week of Nov 1: 3 posts", "Week of Nov 8: 0 posts", "Week of Nov 15: 1 post",
     ]);
+    expect(screen.getAllByRole("img", { name: / by week: / }).map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Google Business by week: Nov 1: 2, Nov 15: 1", "Facebook by week: no posts", "Instagram by week: no posts",
+      "LinkedIn by week: no posts", "X (Twitter) by week: Nov 1: 1", "YouTube by week: no posts", "TikTok by week: no posts",
+    ]);
+    expect(screen.getByText("Not connected yet")).toBeInTheDocument();
   });
 
   it("names every result for a platform and only the reactions a post has", async () => {
