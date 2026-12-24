@@ -509,7 +509,7 @@ customer's message by this rule.
 | `visit-billed-twice:` | one visit has two live bills | one bill is left |
 | `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |
-| `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it last worked; the alert never shows the code | it works again, or the office confirms, changes or retires it |
+| `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
 | `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
 | `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
 | `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |

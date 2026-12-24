@@ -194,7 +194,7 @@ function useGateCodeActions(gate) {
 }
 
 function GateAlertControl({ alert, actions }) {
-  if (alert.reportedWrong) return <span style={{ color: DARK.muted, flexShrink: 0 }}>Reported wrong</span>;
+  if (alert.failedHere) return <span style={{ color: DARK.muted, flexShrink: 0 }}>Reported wrong</span>;
   return (
     <button type="button" disabled={actions.busy} onClick={() => actions.markWrong(alert)} style={{ ...gateBtnStyle, flexShrink: 0, opacity: actions.busy ? 0.6 : 1 }}>
       Wrong code

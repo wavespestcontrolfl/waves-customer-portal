@@ -289,8 +289,13 @@ describe('VisitBriefPanel', () => {
       expect(onGateChanged).toHaveBeenCalledTimes(1);
     });
 
-    it('a code already reported shows that instead of the button', () => {
+    it('a code reported from another stop can still be reported from this one', () => {
       panel(gateStop({ reportedWrong: true }), { request: vi.fn() });
+      expect(screen.getByRole('button', { name: 'Wrong code' })).toBeInTheDocument();
+    });
+
+    it('a code already reported from this stop shows that instead of the button', () => {
+      panel(gateStop({ reportedWrong: true, failedHere: true }), { request: vi.fn() });
       expect(screen.getByText('Reported wrong')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Wrong code' })).not.toBeInTheDocument();
     });

@@ -204,7 +204,10 @@ postgres('neighborhood gate codes from a visit', () => {
     const worked = (visitId, entryId, code) => call('POST', `/visits/${visitId}/entries/${entryId}/worked`, { code });
     const shown = async (v) => (await neighborhoodGateEntriesForVisits(trx, [v])).get(v.id).map((e) => e.code);
     // One transaction has one clock: put the answers so far a day back.
-    const nextDay = () => trx('gate_code_results').update({ tried_at: trx.raw("tried_at - interval '1 day'") });
+    const nextDay = async () => {
+      await trx('gate_code_results').update({ tried_at: trx.raw("tried_at - interval '1 day'") });
+      await trx('neighborhood_access').update({ last_confirmed_at: trx.raw("last_confirmed_at - interval '1 day'") });
+    };
 
     test('confirms that code, shows it first, and leaves the other one as it was', async () => {
       const n = await neighborhood('Maple Court');
@@ -307,6 +310,21 @@ postgres('neighborhood gate codes from a visit', () => {
       mockStaff = admin;
       expect((await call('PATCH', `/entries/${id}`, change)).status).toBe(200);
       expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+    });
+
+    test('one failure after the office confirmed a code does not ring again', async () => {
+      const n = await neighborhood('Hazel Glen');
+      const id = await entry(n, { code: '6464' });
+      await wrong((await visit(n)).id, id);
+      await wrong((await visit(n)).id, id);
+      await nextDay();
+      mockStaff = admin;
+      await call('PATCH', `/entries/${id}`, { action: 'confirm' });
+      mockStaff = tech;
+      await wrong((await visit(n)).id, id);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+      await wrong((await visit(n)).id, id);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).toContain(id);
     });
   });
 
