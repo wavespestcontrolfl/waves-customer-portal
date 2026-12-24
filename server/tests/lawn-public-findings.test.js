@@ -114,13 +114,20 @@ describe('findings that read the same are listed once', () => {
     expect(describeEdits('lawn', row).findings.map((f) => f.label)).toEqual(['general lawn stress']);
   });
 
-  test.each(['constructor', 'medium', ' High ', '__proto__', 0.9, {}])('confidence %p names no pest, before or after the main finding is hidden', (confidence) => {
+  test.each(['constructor', 'medium', ' High ', '__proto__', 0.9, {}, ['high']])('confidence %p names no pest, before or after the main finding is hidden', (confidence) => {
     const contract = contractOf([{ name: 'Broadleaf weeds', confidence: 'high', severity: 'severe' }]);
     contract.diagnosis.findings.push({ name: 'Chinch bugs', confidence, severity: 'mild' });
     const row = rowOf(contract);
     const hidden = { ...row, staff_edits: { released: { hidden_findings: ['Broadleaf weeds'] } } };
     expect(describeEdits('lawn', row).findings.map((f) => f.label)).toEqual(['weed pressure', 'general lawn stress']);
     for (const each of [row, hidden]) expect(JSON.stringify(buildPublicLawnReport(each))).not.toMatch(/chinch|constructor/i);
+  });
+
+  test('a severity in another case still ranks, on the page and in the edit box', () => {
+    const contract = contractOf(FOUR);
+    contract.diagnosis.findings = [{ name: 'Turf color stress', confidence: 'low', severity: 'mild' }, { name: 'Yellowing turf', confidence: 'low', severity: 'Severe' }];
+    expect(buildPublicLawnReport(rowOf(contract)).findings).toMatchObject([{ name: 'color and nutrient stress', severity: 'severe' }]);
+    expect(describeEdits('lawn', rowOf(contract)).findings[0].label).toBe('color and nutrient stress');
   });
 
   test('nor do the summary and main finding, when the main finding has no usable confidence', () => {

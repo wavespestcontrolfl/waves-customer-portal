@@ -61,13 +61,6 @@ function parseJson(value, fallback = {}) {
   }
 }
 
-const SEVERITY_VALUES = new Set(['mild', 'moderate', 'severe']);
-
-function clampEnum(value, allowed) {
-  const key = String(value || '').toLowerCase();
-  return allowed.has(key) ? key : null;
-}
-
 // Generate the customer-facing finding note SERVER-SIDE from safe fields. The raw
 // finding customer_wording is client/LLM free-text and is never published — only a
 // confidence-matched template over the scrubbed condition name reaches a prospect.
@@ -116,11 +109,9 @@ function serverSeasonalNote(createdAt) {
 // no raw AI text, brand/active-ingredient name, or confirmed-pest claim escapes.
 // Findings that read the same to the customer are listed once (groupByReading).
 function publicFindings(diagnosis, evidenceLive) {
-  // Allowlisted, confidence-gated label — never the raw stored name, and never a
+  // Allowlisted, confidence-gated labels — never the raw stored name, and never a
   // named cause for a low/unknown finding.
-  const labeled = labeledFindings(diagnosis)
-    .map((finding) => ({ ...finding, severity: clampEnum(finding.severity, SEVERITY_VALUES) }));
-  return groupByReading(labeled).slice(0, 12).map(({ lead: { label: name, confidence, severity } }) => {
+  return groupByReading(labeledFindings(diagnosis)).slice(0, 12).map(({ lead: { label: name, confidence, severity } }) => {
     // Fixed copy selected by the label and confidence — never the stored
     // observed_evidence / inferred_context / confirmation_step free text.
     const evidence = evidenceLive ? publicFindingEvidence(name, confidence) : null;

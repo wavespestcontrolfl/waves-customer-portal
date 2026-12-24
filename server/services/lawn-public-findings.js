@@ -28,21 +28,24 @@ const rank = (ranks, value) => ranks[value] || 0;
 // The one reading of a stored confidence for the customer's report and the edit
 // box: one of ours, or null. Null never names a cause.
 const CONFIDENCES = new Set(['low', 'moderate', 'high', 'unknown']);
-function publicConfidence(value) {
-  const given = String(value || '').toLowerCase();
-  return CONFIDENCES.has(given) ? given : null;
-}
+const SEVERITIES = new Set(['mild', 'moderate', 'severe']);
+const oneOf = (allowed, value) => {
+  const given = typeof value === 'string' ? value.toLowerCase() : null;
+  return allowed.has(given) ? given : null;
+};
+const publicConfidence = (value) => oneOf(CONFIDENCES, value);
 
 /**
  * Each stored finding with the customer label it may carry. A confidence that
- * is missing or not one of ours is null, and its label never names a cause.
+ * is missing or not one of ours is null, and its label never names a cause. A
+ * severity is read the same way, so the ranking sees what the page prints.
  */
 function labeledFindings(diagnosis) {
   const stored = (diagnosis || {}).findings;
   return (Array.isArray(stored) ? stored.filter(Boolean) : []).map((finding) => {
     const confidence = publicConfidence(finding.confidence);
     // Read at call time: lawn-diagnostic-report requires this module.
-    return { ...finding, confidence, label: require('./lawn-diagnostic-report').safeConditionLabel(finding.name, confidence || 'unknown') };
+    return { ...finding, confidence, severity: oneOf(SEVERITIES, finding.severity), label: require('./lawn-diagnostic-report').safeConditionLabel(finding.name, confidence || 'unknown') };
   }).filter((finding) => finding.label);
 }
 
