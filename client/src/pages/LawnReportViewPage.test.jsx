@@ -54,6 +54,18 @@ describe('LawnReportViewPage', () => {
     expect(screen.getByRole('button', { name: /get my free lawn plan/i })).toBeInTheDocument();
   });
 
+  it('prints the new-sod line only when the payload carries it', async () => {
+    const line = 'New sod can brown in spots while it roots.';
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true, report: { ...REPORT, new_sod: line } }) })));
+    renderAt();
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    cleanup();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true, report: REPORT }) })));
+    renderAt();
+    await screen.findByText(REPORT.summary);
+    expect(screen.queryByText(/sod/i)).toBeNull();
+  });
+
   it('prints no evidence block or basis line when the payload carries none (evidence gate off)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true, report: REPORT }) })));
     renderAt();

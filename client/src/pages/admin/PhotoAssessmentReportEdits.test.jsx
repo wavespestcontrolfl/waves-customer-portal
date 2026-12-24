@@ -21,8 +21,8 @@ const lawnEdits = (over = {}) => ({
   summary: "",
   summary_max: 1000,
   findings: [
-    { name: "Southern chinch bug activity", label: "Chinch bug damage" },
-    { name: "Drought stress", label: "Dry turf" },
+    { name: "Southern chinch bug activity", label: "Chinch bug damage", names: ["Southern chinch bug activity"] },
+    { name: "Drought stress", label: "Dry turf", names: ["Drought stress"] },
   ],
   unreleased: false,
   edited_at: null,
@@ -69,6 +69,22 @@ describe("lawn report", () => {
     expect(posts("lawn", "edits")).toEqual([{ method: "POST", body: { hidden_findings: ["Southern chinch bug activity"], summary: "" } }]);
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("one box stands for every finding that reads the same: hiding it hides them all, showing it shows them all", async () => {
+    const findings = [{ name: "Turf color stress", label: "color stress", names: ["Turf color stress", "Yellowing turf"] }];
+    show({ edits: lawnEdits({ findings, hidden_findings: ["Yellowing turf"] }) });
+    const dialog = openForm();
+    // Only one of the two is hidden, so the line is still on the report.
+    const box = dialog.getByRole("checkbox", { name: "color stress" });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    await save(dialog);
+    expect(posts("lawn", "edits")[0].body.hidden_findings).toEqual(["Turf color stress", "Yellowing turf"]);
   });
 
   it("a reworded summary posts the new wording", async () => {

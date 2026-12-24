@@ -72,13 +72,13 @@ describe('CollapsibleWrapUp', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp()} />);
     expect(screen.queryByRole('button', { name: 'Edit wrap-up' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Wrap-up summary' })).toBeNull();
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' })).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
   });
 
   test('renders payerBanner directly inside always-open wrap-up', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp({ payerBanner: 'Billing goes to owner' })} />);
     expect(screen.getByText('Billing goes to owner')).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' })).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
   });
 });
 

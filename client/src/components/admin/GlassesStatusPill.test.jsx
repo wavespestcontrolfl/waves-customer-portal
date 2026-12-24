@@ -37,6 +37,17 @@ describe('GlassesStatusPill', () => {
     expect(screen.queryByText(/Voice:/)).toBeNull();
   });
 
+  test('Reconnect with paired glasses says so and is no error', async () => {
+    const postMessage = (msg) => window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+      detail: { requestId: msg.requestId, status: 'ok', action: msg.type, message: 'The glasses are paired and connected.' },
+    }));
+    window.webkit = { messageHandlers: { wavesAdmin: { postMessage } } };
+    render(<GlassesStatusPill forceVisible initialStatus={{ connected: true }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+    expect(await screen.findByText('The glasses are paired and connected.')).toBeTruthy();
+  });
+
   test('flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {
     const posted = [];
     const onCaptureReady = vi.fn().mockResolvedValue(undefined);

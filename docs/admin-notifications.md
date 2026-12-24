@@ -236,6 +236,13 @@ customer's message by this rule.
    text rewrites it (latest text as the body, "3 texts from Name" in the title, unread,
    moved to the top) and still pushes; the count restarts once the row was read or done.
    The link keeps its `?thread=<customerId>` prefix, which the thread-read matchers use.
+   One text keeps its own row instead (owner 2026-12-24): "sorry wrong number" from a customer on file
+   (`raiseWrongNumberCheck`, `server/services/messaging/unclear-wrong-number.js`, `dedupeKey`
+   `sms-wrong-number:<MessageSid>`, doneWhen `wrong_number_checked`). It quotes the text and says texts are still on, so
+   that text writes no thread row and only pushes. An answer by text does not close it. A person does, or the sweep class
+   `sms_wrong_number` once that number is suppressed (the 30-day ceiling below still applies). The opt-out alert
+   (`sms-opt-out:<MessageSid>`, `opt_out_reviewed`) closes by class `sms_opt_out` once the customer's own START clears
+   that number (both in `server/services/admin-alert-sms-consent-relevance.js`); a plain STOP alert stays open.
    A number with no customer record texting a website or van-wrap line is one subject too
    (owner screenshot 2026-11-04: two texts from one number rang two rows): its texts share
    one `new_lead` row (`dedupeKey` `sms-tracking-thread:<hash of the number>`, the same
@@ -305,38 +312,6 @@ customer's message by this rule.
    closes once a person called back, answered the customer's call, texted or emailed that
    customer after the bell (never the email-change bell).
    Details in `docs/gates-and-env.md`.
-   The alert clear-up agent (`server/services/alert-clear-agent.js`, owner 2026-11-26, `GATE_ALERT_CLEAR_AGENT=shadow`, PR 1 of 2)
-   watches the same four customer-contact bells (`inbound_sms`, `inbound_email`, `voicemail_callback`, `missed_call`) and, every 10
-   minutes, records in `alert_clear_verdicts` whether each open one is `answered`, `nothing_to_answer` or `still_owed`. SHADOW ONLY: it
-   closes, edits and rings no bell and sends no text, email or call; the verdicts are scored against what staff did for a week before
-   any live mode is built. It reads what came before the bell and every record created after it (texts, calls, visits, estimates,
-   email-thread messages). Plain rules go first: an unknown missed call with no voicemail, 24 hours of silence and no call from
-   Waves to the number (a bridged form callback counts by its `metadata.leadPhone`) is `nothing_to_answer` when the text-back for that call reached the caller (its claim says sent, or the
-   provider's receipt says delivered; a bounced or cancelled one did not), or the caller failed the
-   press-1 screen (a robocall; the bell's robodialer pattern markers alone do not count); a repeat call that the one-per-number
-   text-back skipped stays open; a delivered staff text, a sent staff email or a call a person answered, each by the repo's own witness
-   definitions above (never `message_type` manual or seconds alone), after the bell is `answered`, proof = that record. A bell that says we owe a quote, a callback or a promise
-   (title "we still owe", or `doneWhen: 'promise_fulfilled'`) is closed only by that rule or a sent estimate, never by the model.
-   Everything else is ONE Claude call (lane `alert_clear_agent`, tier `ALERT_CLEAR`, Sonnet class, paid API, 150 a day at most). The
-   model names the record that answers the bell; code checks it is in this bell's after-timeline, later than the bell, and a person's or
-   a real record (never an automated text, an expired link or an unsent Gmail draft). No plain rule closes a bare "ok" or "yes":
-   the model is shown the message it answers (whole, with when it was sent; for a text, the last one sent from the Waves line
-   the yes came to, to the number it came from (both numbers by the canonical address rule: the text's own text-log row
-   first), never an app push notice; a bell with no message id takes the newest text in from either message store, shows it to the model
-   with the time it came, and looks for the offer by that text's own numbers; for an email, the last Waves email sent to the address the reply came from, read from its HTML when it stored no
-   text, never a forward to staff) and says whether the yes accepts an offered day or time (`yes_to_offer`; a reply without it
-   counts as yes). An email reply is cut at quoted history and signatures first, so "Yes" over "Sent from my iPhone" is a bare yes.
-   A yes whose message was not shown whole (cut short, no words, or none found; a send whose Cc or Bcc was never captured stops
-   the look) stays owed by rule, with no model call: no reading and no booking can be checked against it. When the yes accepts an offer, the bell closes only when the
-   model names the booking or held staff move that puts the visit at the offered day and time (the match is the model's: offers
-   are free text, and each visit line gives the day with its weekday and the arrival window the customer is told; a visit waiting
-   for the customer to pick a time is no booking, and a visit the customer is told only the day of states its day alone, so it
-   proves no offered time; a failed read of what the customer was told skips the alert until the next sweep; a visit that has
-   since run is not read, and keeps the slot it ran in). An owed bell with a bare yes stays owed. A finished visit never answers a question about its result. A visit move (a new day or a new start)
-   answers only when a person at Waves made it and the visit still holds that day and start; a move by an automatic job or by the
-   customer, a hand-off for the customer to pick a time (no time is booked), or a move on a visit that now waits for the
-   customer's pick, is never an answer.
-   Any doubt, error or refusal is `still_owed`. A bell is judged again only when a new record appears after it or the rules change.
    A complaint-call bell (`Comms — call <name> about a complaint`, `doneWhen: 'complaint_answered'`, dedupe key
    `call-complaint:<call id>`) rings once per call, right after the call gets the final label `complaint_escalated`,
    for a known customer (never a test customer or a sandbox call) and only for a call that ended in the last 24 hours.
@@ -543,7 +518,7 @@ customers, at most 3 notes about the house, and an earlier report still open. `s
 
 - It is its own push, sent after the text's own alert and never part of it: `interruption-level` passive with
   `content-available`, no sound, one collapse id (`waves-spoken`). The screen shows counts only ("1 text, 2 house notes").
-- Only to an iPhone that signed up with `speaks: true`, only while that person's switch is on (Today > More > Alert settings,
+- Only to an iPhone that signed up with `speaks: true`, only while that person's switch is on (the bell's gear,
   `notification_preferences` key `spoken_alert`, off without a row, read at every send).
 - `speak`: `{ v: 1, id, sentAt (ms), exp (s), atStop, offAt? (s), items: [{ ids, say, more? }] }`. `id` is the `spoken_alerts` row,
   `exp` is 90 s after the trip-end's own time (or after the text came in), `atStop` is true only when the truck was seen within 250 m of the house he has just reached.
@@ -585,7 +560,8 @@ kind off the phone. An event that reaches both roles plays the same sound for bo
 
 ### What each person picks (owner 2026-12-24)
 
-Today → More shows the alert settings, with no tap to open them: an Office lane and a Tech lane. Each alert is **Ring** (sound and banner), **List** (waits in the
+The gear in the bell opens the alert settings in the same panel, for the office and technicians alike (`?bell=settings` opens it from a link;
+Today → More still shows them until that screen is removed): an Office lane and a Tech lane. Each alert is **Ring** (sound and banner), **List** (waits in the
 bell as read, no count) or **Off** (not shown to that person, important or not). Kinds that never ring sit under "Bell only" as groups:
 **All**, **Main** (the default: only what the bell policy allows) or **Off**. A tap saves at once. One switch at the top turns every phone
 and browser alert off for that person, on every device; the bell still fills and the picks come back with it. A technician login gets the Tech lane
@@ -991,7 +967,7 @@ row's own signals.
 `server/services/procurement/weekly-buy-alert.js`, job `weekly-buy-list`, Monday to Saturday 7:00 AM ET, no gate: it writes admin
 notifications only and orders, texts and charges nothing). ONE alert for everything to buy (owner 2026-12-22, "one combined alert"): a part for
 each technician (and for visits with no technician) with something to buy, a fertilizer-blackout hold or a warning for the Monday-to-Saturday
-week, then "Also low" (`low-stock-list.js`: products low by the schedule's own rule that no list names, with whole packs back to the low level),
+week, then "Also low" (`low-stock-list.js`: products low by the schedule's own rule that no list names, except one marked "Don't restock" in Inventory that no booked visit needs, with whole packs back to the low level),
 then up to 12 products missing a count, unit or container size, which never raise the alert by themselves. Raised under category `system` with
 `bell: true`, headline "Inventory — buy supplies, week of Dec 7" ("check" instead of "buy" when nothing is to be bought: only holds or
 warnings), why "<n> products to buy, preferred store <supply store>, about $<total>, <n> unpriced; <n> held for the fertilizer blackout; <n> warnings to

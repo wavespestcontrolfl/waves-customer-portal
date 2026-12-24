@@ -15,7 +15,7 @@ vi.mock("../../../utils/imageCompression", async (original) => {
 });
 
 import { EMPTY_COMPOSE, clearEmailDrafts, loadEmailDrafts } from "../../../lib/emailDrafts";
-import { AttachButton, FileList } from "./EmailFiles";
+import MessageEditor from "./MessageEditor";
 import useEmailEditor from "./useEmailEditor";
 
 // Leaving the page sends a held email at once, as at the end of the undo wait.
@@ -27,11 +27,11 @@ const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise
 let editor, uploads;
 function Screen({ replyId }) {
   editor = useEmailEditor("u1");
-  return <><AttachButton editor={editor} replyId={replyId} /><FileList editor={editor} replyId={replyId} /></>;
+  return <MessageEditor active text="" setText={() => {}} onInsertLink={() => {}} editor={editor} replyId={replyId} aria-label="Reply" />;
 }
 const edit = (change) => act(async () => { await change(); });
 const file = (name = "plan.pdf", size = 2048) => Object.defineProperty(new File(["x"], name), "size", { value: size });
-const pick = (...files) => edit(() => fireEvent.change(screen.getByLabelText("Files to attach"), { target: { files } }));
+const pick = (...files) => edit(() => fireEvent.change(document.querySelector("input[type=file]"), { target: { files } }));
 const finish = (index, answer) => edit(() => uploads[index].resolve(answer));
 const sent = (path) => JSON.parse(adminFetch.mock.calls.find(([url]) => url.endsWith(`/email/${path}`))[1].body);
 
@@ -281,4 +281,9 @@ it("a scheduled email carries its files and brings them back", async () => {
   expect(editor.composeForm).toMatchObject({ files: [stored] });
   await edit(() => editor.handleComposeSchedule("2027-01-05T09:00"));
   expect(sent("schedule")).toMatchObject({ fileIds: ["f1"], draftText: "Here" });
+});
+
+it("offers every kind of file, not only photos", () => {
+  render(<Screen replyId="e1" />);
+  expect(document.querySelector("input[type=file]").accept).toBe("");
 });

@@ -8,6 +8,7 @@ import {
   loadQuoteDraft,
   quoteDraftStaffScope,
   saveQuoteDraft,
+  pickQuoteDraftFields,
 } from './quoteDraftAutosave';
 import { clearStaffDeviceData } from './adminAuth';
 
@@ -75,6 +76,11 @@ describe('quoteDraftAutosave', () => {
     expect(restored.form).not.toHaveProperty('bermudaSuppression');
     expect(restored.form).not.toHaveProperty('waiveWaveGuardSetupFee');
     expect(loadQuoteDraft('staff-2', 2000)).toBeNull();
+  });
+
+  it('keeps a customer note marked for the customer, and leaves an old unmarked note unmarked', () => {
+    expect(pickQuoteDraftFields({ notes: 'See you soon', clientNoteShown: true })).toEqual({ notes: 'See you soon', clientNoteShown: true });
+    expect(pickQuoteDraftFields({ notes: 'Office only' })).toEqual({ notes: 'Office only' });
   });
 
   it('expires drafts older than 24 hours and ignores blank forms', () => {

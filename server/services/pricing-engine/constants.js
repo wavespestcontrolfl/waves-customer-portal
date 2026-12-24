@@ -1271,6 +1271,10 @@ const TERMITE = {
   // DB-tunable via pricing_config.termite_annual_plan (db-bridge).
   annualPlan: {
     setupPerStation: r(30),
+    // Sliding setup (owner 2026-12-24): stations past the first `setupFirstStations` cost `setupPerStationAfter`.
+    // null = the same rate for every station; the $27 lives in Settings.
+    setupFirstStations: 8,
+    setupPerStationAfter: null,
     annualBase: r(249),
     annualStep: r(50),
     bracketStations: 5,
@@ -1287,6 +1291,8 @@ const TERMITE = {
   // dollars for the money knobs, whole stations for the bracket knobs.
   annualPlanBounds: Object.freeze({
     setupPerStation: Object.freeze({ min: 1, max: 200, integer: true, label: 'a positive whole-dollar $/station setup no greater than 200' }),
+    setupFirstStations: Object.freeze({ min: 1, max: 100, integer: true, label: 'a whole number of stations between 1 and 100' }),
+    setupPerStationAfter: Object.freeze({ min: 1, max: 200, integer: true, label: 'a positive whole-dollar $/station setup no greater than 200' }),
     annualBase: Object.freeze({ min: 1, max: 2000, integer: true, label: 'a positive whole-dollar annual fee no greater than 2000' }),
     annualStep: Object.freeze({ min: 0, max: 500, integer: true, label: 'a non-negative whole-dollar bracket step no greater than 500' }),
     bracketStations: Object.freeze({ min: 1, max: 50, integer: true, label: 'a whole number of stations between 1 and 50' }),

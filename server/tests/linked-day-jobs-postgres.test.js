@@ -1,0 +1,298 @@
+/**
+ * Which of a customer's same-day jobs share one invoice (services/linked-day-jobs.js), through the real routers, real
+ * staff tokens and migrated PostgreSQL. Synthetic records only; deleted in afterAll.
+ */
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.setTimeout(60000);
+
+const SKIP = !process.env.DATABASE_URL;
+const describeOrSkip = SKIP ? describe.skip : describe;
+const http = require('http');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const { randomUUID } = require('node:crypto');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+const { linkedSet } = require('../services/linked-day-jobs');
+
+const job = (id, start, end, over = {}) => ({ id, start, end, technician_id: 't1', route_order: null, ownInvoice: null, choice: null, ...over });
+const linked = (jobs, others = []) => [...linkedSet(jobs, others)].sort();
+
+describe('which jobs link', () => {
+  test('back to back links; more than an hour apart does not', () => {
+    expect(linked([job('a', '08:00', '09:00'), job('b', '09:00', '10:00'), job('c', '14:00', '15:00')])).toEqual(['a', 'b']);
+    expect(linked([job('a', '08:00', '09:00'), job('b', '10:00', '11:00')])).toEqual(['a', 'b']);
+    expect(linked([job('a', '08:00', '09:00'), job('b', '10:01', '11:00')])).toEqual([]);
+  });
+
+  test("another customer's job in between keeps them apart, on that technician's route only", () => {
+    const pair = [job('a', '08:00', '09:00'), job('b', '10:00', '11:00')];
+    expect(linked(pair, [job('x', '09:00', '10:00')])).toEqual([]);
+    expect(linked(pair, [job('x', '09:00', '10:00', { technician_id: 't2' })])).toEqual(['a', 'b']);
+    expect(linked(pair, [job('x', '07:00', '08:00'), job('y', '12:00', '13:00')])).toEqual(['a', 'b']);
+  });
+
+  test('a shared start time is settled by the route order; unknown order stays apart', () => {
+    const pair = [job('a', '08:00', '09:00', { route_order: 1 }), job('b', '09:00', '10:00', { route_order: 2 })];
+    expect(linked(pair, [job('x', '09:00', '10:00', { route_order: 3 })])).toEqual(['a', 'b']);
+    expect(linked(pair, [job('x', '09:00', '10:00')])).toEqual([]);
+  });
+
+  test("a second technician's job does not hide another customer in between", () => {
+    const day = [job('a', '08:00', '09:00'), job('b', '09:00', '10:00', { technician_id: 't2' }), job('c', '10:00', '11:00')];
+    expect(linked(day)).toEqual(['a', 'b', 'c']);
+    expect(linked(day, [job('x', '09:00', '10:00')])).toEqual(['a', 'b']);
+  });
+
+  test('jobs booked after a hand-made set join it only when they run back to back with it', () => {
+    const pair = [job('a', '08:00', '09:00', { choice: true }), job('b', '09:00', '10:00', { choice: true })];
+    expect(linked([...pair, job('c', '14:00', '15:00'), job('d', '15:00', '16:00'), job('e', '16:00', '17:00')])).toEqual(['a', 'b']);
+    expect(linked([...pair, job('c', '10:00', '11:00')])).toEqual(['a', 'b', 'c']);
+    const later = [job('d', '14:00', '15:00'), job('e', '15:00', '16:00'), job('f', '16:00', '17:00'), job('g', '17:00', '18:00')];
+    expect(linked([...pair, job('c', '10:00', '11:00'), ...later])).toEqual(['a', 'b', 'c']);
+  });
+
+  test('jobs the office left out do not keep a later pair from linking', () => {
+    const left = [job('a', '08:00', '09:00', { choice: false }), job('b', '09:00', '10:00', { choice: false })];
+    expect(linked([...left, job('c', '14:00', '15:00'), job('d', '15:00', '16:00')])).toEqual(['c', 'd']);
+  });
+
+  test('two technicians at once link; the longest run wins; a job with no time never links by itself', () => {
+    expect(linked([job('a', '09:00', '10:00'), job('b', '09:00', '10:00', { technician_id: 't2' })])).toEqual(['a', 'b']);
+    const day = [job('a', '08:00', '09:00'), job('b', '09:00', '10:00'), job('c', '13:00', '14:00'), job('d', '14:00', '15:00'), job('e', '15:00', '16:00')];
+    expect(linked(day)).toEqual(['c', 'd', 'e']);
+    expect(linked([job('a', '08:00', '09:00'), job('b', null, null)])).toEqual([]);
+  });
+
+  test("the office's answer beats the automatic one, never for a job on its own invoice", () => {
+    const day = (over) => [job('a', '08:00', '09:00', { choice: true }), job('b', '09:00', '10:00', over), job('c', '14:00', '15:00', { choice: true })];
+    expect(linked(day({ choice: false }))).toEqual(['a', 'c']);
+    expect(linked(day())).toEqual(['a', 'b', 'c']);
+    expect(linked(day({ choice: true, ownInvoice: 'Annual prepay' }))).toEqual(['a', 'c']);
+  });
+});
+
+describeOrSkip('the Same-day jobs box', () => {
+  const priorGate = process.env.GATE_LINKED_JOBS_ONE_INVOICE;
+  const day = (offset) => etDateString(addETDays(new Date(), offset));
+  const today = day(0);
+  const staff = {};
+  const ids = { customer: randomUUID(), other: randomUUID(), home1: randomUUID(), home2: randomUUID(), a: randomUUID(), b: randomUUID(), c: randomUUID(), x: randomUUID() };
+  let db; let server; let baseUrl;
+
+  async function call(who, path, body) {
+    const token = jwt.sign({ technicianId: staff[who].id, type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET);
+    const res = await fetch(`${baseUrl}/api/admin/schedule${path}`, {
+      method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: await res.json() };
+  }
+  const box = async (who = 'office', id = ids.a) => (await call(who, `/${id}/same-day-jobs`)).body.box;
+  const seenBy = async (who, from) => ((await box(who, from))?.jobs || []).filter((j) => j.linked).map((j) => j.id);
+  const link = async (who, jobId, on, from = ids.a) => call(who, `/${from}/same-day-jobs`, { jobId, linked: on, seen: await seenBy(who, from) });
+  const names = { [ids.a]: 'a', [ids.b]: 'b', [ids.c]: 'c' };
+  const onInvoice = (found) => found.jobs.filter((j) => j.linked).map((j) => names[j.id]).join('');
+
+  beforeAll(async () => {
+    db = require('../models/db');
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin/schedule/:visitId/same-day-jobs', require('../routes/admin-same-day-jobs'));
+    app.use('/api/admin/schedule', require('../routes/admin-schedule'));
+    app.use((err, req, res, next) => res.status(500).json({ error: String(err && err.message) }));
+    server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+    for (const [name, role] of [['office', 'admin'], ['tech', 'technician'], ['otherTech', 'technician']]) {
+      [staff[name]] = await db('technicians').insert({ name: `Linked Jobs ${name}`, role, employment_status: 'active', auth_token_version: 1 }).returning('*');
+    }
+    for (const id of [ids.customer, ids.other]) {
+      await db('customers').insert({ id, first_name: 'Synthetic', last_name: 'Linked', phone: `+1555${id.slice(0, 7)}`, active: true, billing_mode: 'per_visit' });
+    }
+    for (const [id, line1] of [[ids.home1, '12 Test Palm Ave'], [ids.home2, '48 Test Shell St']]) {
+      await db('customer_properties').insert({ id, customer_id: ids.customer, address_line1: line1, city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: id === ids.home1 });
+    }
+  });
+
+  beforeEach(async () => {
+    process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
+    const visit = { customer_id: ids.customer, technician_id: staff.tech.id, scheduled_date: today, service_type: 'Quarterly Pest Control', status: 'confirmed', estimated_price: 100 };
+    await db('scheduled_services').insert([
+      { ...visit, id: ids.a, property_id: ids.home1, window_start: '08:00', window_end: '09:00', route_order: 1 },
+      { ...visit, id: ids.b, property_id: ids.home2, window_start: '09:00', window_end: '10:00', route_order: 2, estimated_price: 50.5 },
+      { ...visit, id: ids.c, property_id: ids.home1, window_start: '14:00', window_end: '15:00', route_order: 4, estimated_price: 40 },
+      { ...visit, id: ids.x, customer_id: ids.other, window_start: '11:00', window_end: '12:00', route_order: 3 },
+    ]);
+  });
+  afterEach(async () => {
+    const jobs = [ids.a, ids.b, ids.c];
+    await db('visit_billing_dispositions').whereIn('scheduled_service_id', jobs).del();
+    await db('invoices').where({ customer_id: ids.customer }).del();
+    await db('service_records').whereIn('scheduled_service_id', jobs).del();
+    await db('scheduled_services').whereIn('customer_id', [ids.customer, ids.other]).del();
+    await db('customers').where({ id: ids.customer }).update({ billing_mode: 'per_visit' });
+    if (priorGate === undefined) delete process.env.GATE_LINKED_JOBS_ONE_INVOICE; else process.env.GATE_LINKED_JOBS_ONE_INVOICE = priorGate;
+  });
+  afterAll(async () => {
+    if (server) await new Promise((r) => server.close(r));
+    if (!db) return;
+    await db('customer_properties').where({ customer_id: ids.customer }).del();
+    await db('customers').whereIn('id', [ids.customer, ids.other]).del();
+    await db('technicians').whereIn('id', Object.values(staff).map((s) => s.id)).del();
+    await db.destroy();
+  });
+
+  test('the box, its total and the day list tag; gate off shows neither', async () => {
+    const found = await box();
+    expect(onInvoice(found)).toBe('ab');
+    expect(found).toMatchObject({ count: 2, total: 150.5 });
+    expect(found.jobs[0]).toMatchObject({ start: '08:00', title: '12 Test Palm Ave', sub: 'Quarterly Pest Control', price: 100, canChange: true });
+    const tagged = async () => (await call('office', `?date=${today}`)).body.services.filter((s) => s.linkedJobs).map((s) => names[s.id]).sort().join('');
+    expect(await tagged()).toBe('ab');
+    process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'false';
+    expect(await box()).toBeNull();
+    expect(await tagged()).toBe('');
+  });
+
+  test('the office links and unlinks; the choice survives a move within the day and ends on another day', async () => {
+    expect(onInvoice((await link('office', ids.c, true)).body.box)).toBe('abc');
+    expect(onInvoice((await link('office', ids.b, false)).body.box)).toBe('ac');
+    await db('scheduled_services').where({ id: ids.c }).update({ window_start: '16:00', window_end: '17:00' });
+    expect(onInvoice(await box())).toBe('ac');
+    await db('scheduled_services').where({ id: ids.c }).update({ scheduled_date: day(1), window_start: '09:00', window_end: '10:00' });
+    expect((await box()).count).toBe(0);
+    await db('scheduled_services').where({ id: ids.a }).update({ scheduled_date: day(1), window_start: '15:00', window_end: '16:00' });
+    expect((await box('office', ids.a)).count).toBe(0);
+  });
+
+  test('with nothing linked, Link joins the job to the opened one', async () => {
+    await link('office', ids.b, false);
+    const apart = await box();
+    expect(apart.jobs.map((j) => j.canChange)).toEqual([false, true, true]);
+    expect(onInvoice((await link('office', ids.c, true)).body.box)).toBe('ac');
+  });
+
+  test('a technician reads the box and cannot change it; another technician sees no visit', async () => {
+    const seen = await box('tech');
+    expect(onInvoice(seen)).toBe('ab');
+    expect(seen.jobs.some((j) => j.canChange)).toBe(false);
+    expect((await link('tech', ids.c, true)).status).toBe(403);
+    expect(onInvoice(await box())).toBe('ab');
+    expect((await call('otherTech', `/${ids.a}/same-day-jobs`)).status).toBe(404);
+  });
+
+  test("another technician's job is counted but never shown, and hides the total", async () => {
+    await link('office', ids.c, true);
+    await db('scheduled_services').where({ id: ids.b }).update({ technician_id: staff.otherTech.id });
+    const seen = await box('tech');
+    expect(seen.jobs.map((j) => names[j.id])).toEqual(['a', 'c']);
+    expect(seen).toMatchObject({ count: 3, total: null });
+    expect(JSON.stringify(seen)).not.toContain('48 Test Shell St');
+    expect(await box('otherTech', ids.b)).toBeNull();
+    expect((await box()).total).toBe(190.5);
+  });
+
+  test('a Link left over from a set that ended does not rejoin the next one', async () => {
+    await link('office', ids.b, false);
+    await link('office', ids.c, true);
+    expect((await link('office', ids.a, false)).body.box.count).toBe(0);
+    expect(onInvoice((await link('office', ids.b, true, ids.a)).body.box)).toBe('ab');
+  });
+
+  test('Link from a job the office had left out joins only those two', async () => {
+    await link('office', ids.b, false);
+    expect(onInvoice((await link('office', ids.c, true, ids.b)).body.box)).toBe('bc');
+  });
+
+  test('a hand-made set survives a move later that day', async () => {
+    expect(onInvoice((await link('office', ids.c, true)).body.box)).toBe('abc');
+    await db('scheduled_services').where({ id: ids.b }).update({ window_start: '17:00', window_end: '18:00' });
+    expect(onInvoice(await box())).toBe('acb');
+  });
+
+  test('a job closed with nothing done, or marked free, adds nothing; one with no price hides the total', async () => {
+    await db('service_records').insert({ customer_id: ids.customer, scheduled_service_id: ids.a, technician_id: staff.tech.id, service_date: today, service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'incomplete' }) });
+    await db('scheduled_services').where({ id: ids.a }).update({ status: 'completed' });
+    expect(await box()).toMatchObject({ total: 50.5 });
+    await db('visit_billing_dispositions').insert({ scheduled_service_id: ids.b, disposition: 'intentionally_free' });
+    expect(await box()).toMatchObject({ total: 0 });
+    await db('visit_billing_dispositions').where({ scheduled_service_id: ids.b }).del();
+    await db('scheduled_services').where({ id: ids.b }).update({ estimated_price: null });
+    const found = await box();
+    expect(found.total).toBeNull();
+    expect(found.jobs[1]).toMatchObject({ price: null, ownInvoice: null });
+  });
+
+  test("a new caller's stop in between keeps two jobs apart, and a business address bills on its own", async () => {
+    await db('scheduled_services').where({ id: ids.b }).update({ window_start: '10:00', window_end: '11:00' });
+    expect(onInvoice(await box())).toBe('ab');
+    await db('scheduled_services').where({ id: ids.x }).update({ customer_id: null, window_start: '09:00', window_end: '10:00' });
+    expect(onInvoice(await box())).toBe('');
+    await db('scheduled_services').where({ id: ids.x }).update({ customer_id: ids.other });
+    await db('customer_properties').where({ id: ids.home2 }).update({ property_type: 'Commercial' });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
+    await db('customer_properties').where({ id: ids.home2 }).update({ property_type: null });
+  });
+
+  test('a Link from a list that has changed since is refused; an online slot hold is not a stop; an estimate names the home', async () => {
+    const seen = await seenBy('office', ids.a);
+    await link('office', ids.b, false);
+    expect((await call('office', `/${ids.a}/same-day-jobs`, { jobId: ids.c, linked: true, seen })).status).toBe(409);
+    expect((await call('office', `/${ids.a}/same-day-jobs`, { jobId: ids.c, linked: true })).status).toBe(400);
+    expect((await box()).count).toBe(0);
+    await db('linked_day_choices').whereIn('scheduled_service_id', [ids.a, ids.b, ids.c]).del();
+    await db('scheduled_services').where({ id: ids.x }).update({ customer_id: null, window_start: '09:00', window_end: '10:00', route_order: 2, reservation_expires_at: new Date(Date.now() + 600000) });
+    expect(onInvoice(await box())).toBe('ab');
+    const [estimate] = await db('estimates').insert({ customer_id: ids.customer, address: '77 Estimate Way, Bradenton, FL 34208' }).returning('id');
+    await db('scheduled_services').where({ id: ids.b }).update({ property_id: null, source_estimate_id: estimate.id });
+    expect((await box()).jobs[1].title).toBe('77 Estimate Way');
+    await db('scheduled_services').where({ id: ids.b }).del();
+    await db('scheduled_services').where({ id: ids.x }).del();
+    await db('estimates').where({ id: estimate.id }).del();
+  });
+
+  test('a part prepayment counts once, a free callback counts nothing, and the visit address wins', async () => {
+    await db('scheduled_services').where({ id: ids.a }).update({ prepaid_amount: 20, prepaid_method: 'cash', service_address_line1: '9 Stamped Ct', service_address_line2: 'Unit 4' });
+    await db('scheduled_services').where({ id: ids.b }).update({ prepaid_amount: 50.5, prepaid_method: 'cash' });
+    const found = await box();
+    expect(found.jobs.map((j) => j.price)).toEqual([80, 0, 40]);
+    expect(found.jobs[0].title).toBe('9 Stamped Ct Unit 4');
+    await db('scheduled_services').where({ id: ids.c }).update({ is_callback: true, estimated_price: null });
+    expect((await box()).jobs[2].price).toBe(0);
+  });
+
+  test('an invoice linked only through the service record, or that covers the job, keeps it on its own', async () => {
+    const invoice = { customer_id: ids.customer, invoice_number: `R-${ids.b.slice(0, 8)}`, token: ids.c, status: 'sent', subtotal: 50.5, total: 50.5, line_items: '[]' };
+    const [record] = await db('service_records').insert({ customer_id: ids.customer, scheduled_service_id: ids.b, technician_id: staff.tech.id, service_date: today, service_type: 'Quarterly Pest Control', status: 'completed' }).returning('id');
+    const [bill] = await db('invoices').insert({ ...invoice, service_record_id: record.id }).returning('id');
+    await db('visit_billing_dispositions').insert({ scheduled_service_id: ids.c, disposition: 'billed_elsewhere', invoice_id: bill.id });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Invoiced', 'Invoiced']);
+    await db('invoices').where({ id: bill.id }).update({ status: 'refunded' });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Invoiced', 'Invoiced']);
+    await db('invoices').where({ id: bill.id }).update({ status: 'void' });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, null, null]);
+  });
+
+  test('annual prepay, blank billing, another payer and an invoiced job stay on their own', async () => {
+    for (const [mode, says] of [['annual_prepay', 'Annual prepay'], [null, 'Own invoice']]) {
+      await db('customers').where({ id: ids.customer }).update({ billing_mode: mode });
+      const found = await box();
+      expect(found.count).toBe(0);
+      expect(found.jobs.every((j) => j.ownInvoice === says && !j.canChange && j.price === null)).toBe(true);
+      expect((await link('office', ids.c, true)).status).toBe(409);
+    }
+    await db('customers').where({ id: ids.customer }).update({ billing_mode: 'per_visit' });
+    await db('invoices').insert({ customer_id: ids.customer, scheduled_service_id: ids.b, invoice_number: `T-${ids.b.slice(0, 8)}`, token: ids.b, status: 'draft', subtotal: 50.5, total: 50.5, line_items: '[]' });
+    const found = await box();
+    expect(found.jobs[1]).toMatchObject({ ownInvoice: 'Invoiced', linked: false, canChange: false });
+    expect(found.count).toBe(0);
+    await db('invoices').where({ scheduled_service_id: ids.b }).del();
+  });
+
+  test('a cancelled job and another customer are never in the box; one job left shows none', async () => {
+    await db('scheduled_services').where({ id: ids.b }).update({ status: 'cancelled' });
+    expect((await box()).jobs.map((j) => names[j.id])).toEqual(['a', 'c']);
+    await db('scheduled_services').where({ id: ids.c }).update({ status: 'cancelled' });
+    expect(await box()).toBeNull();
+  });
+});

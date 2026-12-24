@@ -21,9 +21,9 @@ import { Input } from '../ui';
 
 const WORK = 'termite inspection';
 const PHOTO_SLOTS = [
-  { key: 'inspection_outside', label: 'Outside', required: true, caption: 'The slab edge or an outside wall', photoType: 'progress', reportCaption: 'Outside' },
-  { key: 'inspection_inside', label: 'Inside', required: true, caption: 'Garage wall, plumbing or attic', photoType: 'progress', reportCaption: 'Inside' },
-  { key: 'inspection_found', label: 'What you found', required: false, caption: 'Tubes, damage or termites', photoType: 'progress', reportCaption: 'What we found' },
+  { key: 'inspection_outside', label: 'Outside', caption: 'The slab edge or an outside wall', photoType: 'progress', reportCaption: 'Outside' },
+  { key: 'inspection_inside', label: 'Inside', caption: 'Garage wall, plumbing or attic', photoType: 'progress', reportCaption: 'Inside' },
+  { key: 'inspection_found', label: 'What you found', caption: 'Tubes, damage or termites', photoType: 'progress', reportCaption: 'What we found' },
 ];
 const YES_NO = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }];
 const NO_ANSWERS = { result: '', termite: '', checkedAll: '', notChecked: '', notice: '' };

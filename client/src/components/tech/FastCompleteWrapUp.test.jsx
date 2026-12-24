@@ -5,6 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { setDictationPending } from '../../hooks/dictationPending';
 import FastCompleteWrapUp, { Visit1TrappingExclusionPrompt, useWrapUp } from './FastCompleteWrapUp';
 
 const FOUR_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
@@ -52,7 +53,7 @@ describe('defaults', () => {
   test('text and review on, automatic timing, and untouched it yields exactly the four flags', async () => {
     await show();
     expect(screen.getByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
     expect(screen.getByLabelText('Review request timing').value).toBe('auto');
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
@@ -115,6 +116,16 @@ describe('adjust time on site', () => {
   });
 });
 
+test('words still on their way from a mic stop the submit until they land', async () => {
+  await show();
+  const check = async () => { let ok; await act(async () => { ok = await wrapUp.check(); }); return ok; };
+  setDictationPending('bar', true);
+  expect(await check()).toBe(false);
+  expect(screen.getByRole('alert').textContent).toBe('Finish dictating before you complete.');
+  setDictationPending('bar', false);
+  expect(await check()).toBe(true);
+});
+
 describe('re-entry countdown', () => {
   test('shows only the sides the server seeds, and posts a side only once it moves off its seed', async () => {
     await show({ request: makeRequest({ seeds: { exteriorMinutes: 30, interiorMinutes: 0 } }) });
@@ -144,19 +155,16 @@ describe('re-entry countdown', () => {
 });
 
 describe('completion text and payment link', () => {
-  test('the payment link row needs a visit that invoices and the text on', async () => {
+  test('the payment link row needs a visit that invoices', async () => {
     await show();
     expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     cleanup();
     await show({ service: INVOICING });
-    const link = screen.getByRole('checkbox', { name: /Include payment link in the text/ });
+    const link = screen.getByRole('checkbox', { name: 'Include payment link' });
     expect(link.checked).toBe(true);
     fireEvent.click(link);
     expect(wrapUp.fields().includePayLink).toBe(false);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Send completion text' }));
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
-    // A stale false never posts when the text is off.
-    expect(wrapUp.fields()).toMatchObject({ sendCompletionSms: false, includePayLink: true });
+    expect(wrapUp.fields().sendCompletionSms).toBe(true);
   });
 
   test('a third-party payer shows its banner and no payment link row', async () => {
@@ -212,9 +220,9 @@ describe('review request', () => {
     expect(wrapUp.fields().reviewScheduledFor).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
   });
 
-  test('the hint follows the server preview', async () => {
+  test('automatic timing says nothing while it works, and says so when review texts are paused', async () => {
     await show();
-    await screen.findByText(/Review text goes out separately/);
+    expect(screen.queryByText(/Review text goes out separately/)).toBeNull();
     cleanup();
     await show({ request: makeRequest({ previews: [{ ...PREVIEW, schedulerEnabled: false }] }) });
     await screen.findByText(/Automated review texts are paused/);

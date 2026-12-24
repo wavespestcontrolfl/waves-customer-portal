@@ -288,4 +288,20 @@ describe("termite station rental — client fallback engine", () => {
     expect(reset.results.tmBait.setupFee).toBe(360);
     expect(reset.results.tmBait.annualFee).toBe(299);
   });
+
+  it("slides the setup past the first stations when the setting carries a second rate", async () => {
+    const { applyServerTermiteAnnualPlanPricingConfig } = await import("./estimateEngine");
+    const quote = (sf) => calculateEstimate(termiteInput({
+      homeSqFt: sf, termiteBaitComplexity: "standard", termiteBaitSystem: "trelona", termitePlan: "annual_monitoring",
+    })).results.tmBait;
+    try {
+      applyServerTermiteAnnualPlanPricingConfig({ setup_per_station: 30, setup_first_stations: 8, setup_per_station_after: 27 });
+      expect(quote(2000)).toMatchObject({ sta: 12, setupFee: 348, pricingKnobs: { setupFirstStations: 8, setupPerStationAfter: 27 } });
+      applyServerTermiteAnnualPlanPricingConfig({ setup_per_station: 35 });
+      expect(quote(2000)).toMatchObject({ sta: 12, setupFee: 420, pricingKnobs: { setupPerStationAfter: 35 } });
+    } finally {
+      applyServerTermiteAnnualPlanPricingConfig(null);
+    }
+    expect(quote(2000).setupFee).toBe(360);
+  });
 });

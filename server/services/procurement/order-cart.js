@@ -15,6 +15,7 @@ const { buildLowStock } = require('./low-stock-list');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
 const { LOOKAHEAD_DAYS, stockChangeMark } = require('./stock-outlook');
 const { heldSnapshot } = require('./held-snapshot');
+const { servicesForProducts } = require('../product-services');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 
 const MAX_COUNT = 500; // the Order screen's own limit for the office
@@ -34,6 +35,19 @@ async function readStores(products) {
   const ids = [...new Set([...products.values()].map(storeIdOf).filter(Boolean))];
   const rows = ids.length ? await db('vendors').whereIn('id', ids).select('id', 'name', 'website') : [];
   return new Map(rows.map((row) => [String(row.id), { id: String(row.id), name: row.name, website: siteLink(row.website) }]));
+}
+
+// Stores a technician can walk into on the way. The rest ship, so a product from them is never a stop.
+const COUNTER_STORE = /^(siteone|home depot|the home depot|lowe'?s|ace hardware|harbor freight|walmart|tractor supply)\b/i;
+const isCounterStore = (name) => COUNTER_STORE.test(name || '');
+
+/** Product id -> the counter store it is bought at ({ name, website }), only where it has one. No price. */
+async function counterStoresFor(ids, { now = new Date() } = {}) {
+  if (!ids.length) return new Map();
+  const products = await readPlanProducts({ ids, now });
+  const stores = await readStores(products);
+  const pairs = ids.map((id) => [id, stores.get(String(storeIdOf(products.get(String(id)))))]).filter(([, store]) => isCounterStore(store?.name));
+  return new Map(pairs.map(([id, { name, website }]) => [id, { name, website }]));
 }
 
 function cartLine(row, { product, order, store }) {
@@ -78,17 +92,23 @@ async function buildOrderCart({ now = new Date() } = {}) {
 }
 
 const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`;
+// What booked visits still lack once each list has had its share of the stock and what is on its way. The low-stock list's own
+// shortage is its reorder mark, not a visit.
+const visitGap = (item) => (item.reasons?.includes('low_stock') ? Math.max(0, item.needQty - item.onHand - (item.onOrder || 0)) : item.shortQty);
+// Booked visits take more than there is and what is on its way. Anything else is only running low.
+const forVisits = (item) => item.visitShort > 0;
 const noteOf = (item) => {
-  if (!(item.onHand > 0)) return 'Out of stock';
-  return item.why || !(item.shortQty > 0) ? `${amount(item.onHand, item.unit)} left` : `${amount(item.onHand, item.unit)} left, this week needs ${amount(item.needQty, item.unit)}`;
+  const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left` : 'Out of stock';
+  // The visits have taken all there is and is coming, so what they need is that and the gap: a list with enough is not in `needQty`.
+  return forVisits(item) ? `${left}, booked visits need ${amount(item.onHand + (item.onOrder || 0) + item.visitShort, item.unit)}` : left;
 };
 
 // The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
 function suggestedItems(groups) {
   const merged = new Map();
-  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0)) {
+  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0).map((i) => ({ ...i, visitShort: visitGap(i) }))) {
     const had = merged.get(String(item.productId));
-    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty } : item);
+    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty, visitShort: had.visitShort + item.visitShort } : item);
   }
   return [...merged.values()];
 }
@@ -96,20 +116,25 @@ function suggestedItems(groups) {
 async function readSuggestedItems(now) {
   const list = await buildWeeklyBuyList({ now });
   const { lowStock } = await buildLowStock({ now, list });
-  return suggestedItems([...list.technicians, list.unassigned, lowStock]);
+  const items = suggestedItems([...list.technicians, list.unassigned, lowStock]);
+  const services = await servicesForProducts(items.map((item) => item.productId));
+  return items.map((item) => ({ ...item, services: services.get(String(item.productId)) || null }));
 }
 
-// Changes with the day, stock and orders, a product's own settings, and any booking in the days the two lists plan.
+// Changes with the day, stock and orders, a product's own settings, and any booking or add-on in the days the two lists plan.
 async function suggestionsMark(now) {
   const days = [etDateString(now), etDateString(addETDays(now, LOOKAHEAD_DAYS - 1))];
-  const [stock, catalog, visits] = await Promise.all([
+  const [stock, catalog, visits, addons] = await Promise.all([
     stockChangeMark(),
     db('products_catalog').first(db.raw('count(*) as n'), db.raw('max(updated_at)::text as at')),
     db('scheduled_services').whereBetween('scheduled_date', days).first(db.raw(
-      "md5(string_agg(concat_ws('|', id, scheduled_date, window_start, status, technician_id, customer_id, property_id, service_id, service_type), ',' order by id)) as mark",
+      "md5(string_agg(concat_ws('|', id, scheduled_date, window_start, status, technician_id, customer_id, property_id, service_id, service_type, service_key_snapshot), ',' order by id)) as mark",
+    )),
+    db('scheduled_service_addons as a').join('scheduled_services as ss', 'ss.id', 'a.scheduled_service_id').whereBetween('ss.scheduled_date', days).first(db.raw(
+      "md5(string_agg(concat_ws('|', a.id, a.service_id, a.service_name), ',' order by a.id)) as mark",
     )),
   ]);
-  return [days[0], stock, `${catalog.n}@${catalog.at}`, visits.mark].join('|');
+  return [days[0], stock, `${catalog.n}@${catalog.at}`, visits.mark, addons.mark].join('|');
 }
 
 const readHeldItems = heldSnapshot('cart-suggestions');
@@ -130,9 +155,9 @@ async function currentCartSuggestions({ now = new Date() } = {}) {
   const low = items.filter((item) => orders.get(String(item.productId))?.orderSize).map((item) => {
     const order = orders.get(String(item.productId));
     const count = Math.max(1, Math.ceil(item.buyQty / order.orderSize.amountPerUnit - 1e-6));
-    return { productId: String(item.productId), name: item.name, note: noteOf(item), out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
+    return { productId: String(item.productId), name: item.name, note: noteOf(item), forVisits: forVisits(item), services: item.services, out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
   });
   return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems };
+module.exports = { counterStoresFor, isCounterStore, readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, forVisits, noteOf };

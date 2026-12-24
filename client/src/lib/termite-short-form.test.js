@@ -11,19 +11,19 @@ const TERMIDOR = { id: 'sc', name: 'Termidor SC', epa_reg_number: '7969-210', ac
 const FOAM = { id: 'foam', name: 'Termidor Foam', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%' };
 const BORA = { id: 'bora', name: 'Bora-Care', epa_reg_number: '64405-1' };
 const row = (product, extra = {}) => ({ product, productId: product.id, name: product.name, info: termiteProductKind(product), totalAmount: '', amountUnit: 'fl_oz', gallons: '', strength: '', epa: '', ...extra });
-const NOTHING = { termite: '', evidence: [], areas: [] };
+const NOTHING = { termite: '', evidence: [], areas: [], work: '' };
 const optionsOf = (key) => PROJECT_TYPES.termite_treatment.findingsFields.find((field) => field.key === key).options;
 
 describe('the record', () => {
   test('a trench job: ounces, strength, EPA number and feet are worked out', () => {
-    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', depth: '1', notice: 'Yes', heard: NOTHING };
     expect(termiteProducts(visit)).toEqual([{
       productId: 'sc', applicationMethod: 'soil_drench', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal',
       applicationArea: '', targets: [], areaValue: 160, areaUnit: 'linear_ft',
     }]);
     expect(termiteFindings(visit)).toEqual({
       products_used: 'Termidor SC', epa_registration: '7969-210', gallons_or_amount: '64 gal', linear_feet_or_stations: '160 ft',
-      treatment_method: 'Trenching', foundation_type: 'Slab-on-grade', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep', percent_solution: '0.06%', posted_notice: 'Yes',
+      treatment_method: 'Trenching', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep', percent_solution: '0.06%', posted_notice: 'Yes',
     });
   });
 
@@ -31,7 +31,7 @@ describe('the record', () => {
     const NAVIGATOR = { id: 'nav', name: 'Navigator SC', epa_reg_number: '93182-23' };
     const at = (product, work, soilStrength) => {
       const rows = [withSoilMix(row(product, { gallons: '10', soilStrength }), work)];
-      const visit = { work, rows, feet: '25', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+      const visit = { work, rows, feet: '25', depth: '1', notice: 'Yes', heard: NOTHING };
       return [termiteProducts(visit)[0].rate, termiteProducts(visit)[0].totalAmount, termiteFindings(visit).percent_solution];
     };
     expect(at(NAVIGATOR, 'trench', undefined)).toEqual([0.8, 8, '0.06%']);
@@ -42,11 +42,11 @@ describe('the record', () => {
     expect(at({ id: 'p', name: 'Talstar P' }, 'trench', '0.125%')).toEqual([1, 10, '0.06%']);
   });
 
-  test('gallons are 4 per 10 ft for each foot of depth, and wait for the foundation and the depth', () => {
-    const visit = { work: 'trench', feet: '160', foundation: 'Slab-on-grade', depth: '1' };
+  test('gallons are 4 per 10 ft for each foot of depth, and wait for the feet and the depth', () => {
+    const visit = { work: 'trench', feet: '160', depth: '1' };
     expect(labelGallons(visit)).toBe(64);
     expect(labelGallons({ ...visit, depth: '2', trenchDepth: '6' })).toBe(128);
-    for (const gap of [{ depth: '' }, { foundation: '' }, { feet: '' }, { work: 'drill' }]) expect(labelGallons({ ...visit, ...gap })).toBeNull();
+    for (const gap of [{ depth: '' }, { feet: '' }, { work: 'drill' }]) expect(labelGallons({ ...visit, ...gap })).toBeNull();
   });
 
   test('two products each keep their own numbers, and foam in a trench job is recorded as foam', () => {
@@ -84,7 +84,7 @@ describe('the note', () => {
 
   test('reads the type, evidence and treated areas a tech plainly states', () => {
     expect(read('Trenched around the whole house for subterranean termites, foamed the wall void. Active mud tubes by the garage, wood damage in the attic.')).toEqual({
-      termite: 'Subterranean termites', evidence: ['Active shelter tubes', 'Wood damage observed'], areas: ['Foundation perimeter', 'Wall void'],
+      termite: 'Subterranean termites', evidence: ['Active shelter tubes', 'Wood damage observed'], areas: ['Foundation perimeter', 'Wall void'], work: '',
     });
     expect(read('Formosan subterranean. Rodded the foundation')).toMatchObject({ termite: 'Formosan subterranean termites', areas: ['Foundation perimeter'] });
   });
@@ -101,6 +101,25 @@ describe('the note', () => {
     ['No activity, preventive treatment.', 'Unknown / preventive'],
     ['Preventive treatment, no activity.', 'Unknown / preventive'],
   ])('termite type from %j', (note, termite) => { expect(read(note).termite).toBe(termite); });
+
+  test.each([
+    ['Rodded the foundation.', 'rod'],
+    ['Foamed the wall void.', 'foam'],
+    ['Trenched the house and foamed the wall void.', ''],
+    ['Didn’t trench the back wall.', ''],
+    ['Recommend trenching around the foundation.', ''],
+    ['Treated the garage.', ''],
+    ['Spot treated the garage for drywood termites.', 'spot'],
+    ['Did a spot treatment at the slab edge.', 'spot'],
+    ['Applied a wood treatment to the attic framing.', 'wood'],
+    ['Treated the exposed framing in the attic.', 'wood'],
+    ['Injected foam in the wall void.', 'foam'],
+    ['Recommend a spot treatment next visit.', ''],
+    ['Previous wood treatment in the attic.', ''],
+    ['Trenched the front and spot treated the garage.', ''],
+  ])('how it went in is what the note plainly says, one way only: %s', (note, work) => {
+    expect(read(note).work).toBe(work);
+  });
 
   test('denied, unclear and only-seen mentions stay blank', () => {
     expect(read('No live termites. Mud tubes by the garage. No wood damage.')).toMatchObject({ evidence: [], areas: [] });

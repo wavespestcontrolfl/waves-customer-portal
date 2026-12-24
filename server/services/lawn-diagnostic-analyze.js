@@ -18,6 +18,7 @@ const {
   runNarrative,
   symptomFindingsFromObservations,
 } = require('./lawn-diagnostic-prompt');
+const { withoutBackground } = require('./lawn-assessment-background');
 const { etParts } = require('../utils/datetime-et');
 
 function scoreSeverity(score) {
@@ -170,6 +171,21 @@ async function analyzePhotos(photos = []) {
   };
 }
 
+// Perception/observations unusable: deterministic composite, then minimal-safe.
+async function findingsFromScores(photos, perception, degradedReason) {
+  const photoAnalysis = await analyzePhotos(photos);
+  const { composite, adjustedScores, divergenceFlags } = photoAnalysis;
+  if (!composite) {
+    return { findings: [], findingsSource: 'minimal_fallback', fallbackReason: degradedReason || perception.reason || 'vision_unavailable', photoAnalysis };
+  }
+  return {
+    findings: buildFindingsFromVision({ composite, adjustedScores, divergenceFlags }),
+    findingsSource: 'deterministic_fallback',
+    fallbackReason: degradedReason || (perception.ok ? 'observations_unusable' : perception.reason),
+    photoAnalysis,
+  };
+}
+
 /**
  * Findings ladder — NEVER BLOCKS, but never publishes an UN-CHALLENGED diagnosis.
  *   multimodel (L1) ...... Gemini perceive (OpenAI backup on a miss) + Opus challenge → diagnosis-level.
@@ -183,18 +199,19 @@ async function analyzePhotos(photos = []) {
  *
  * Returns { findings, findingsSource, fallbackReason, photoAnalysis, provenance }.
  * The caller supplies (and may pre-populate) nothing — provenance is built here.
+ * `background` (staff-created assessments only, lawn-assessment-background.js) is what
+ * staff know about the lawn; without it every prompt is exactly what it was.
  */
-async function runFindingsLadder({ photos = [], season, products = [], compliance = {} } = {}) {
+async function runFindingsLadder({ photos = [], season, products = [], compliance = {}, background } = {}) {
   let findings = null;
   let findingsSource = null;
   let fallbackReason = null;
-  let photoAnalysis = null;
   const provenance = { challenge: null, perceptionModel: null, challengeModel: null, writerModel: null };
 
-  const perception = await runPerception({ photos, season, products, compliance });
+  const perception = await runPerception({ photos, season, products, compliance, background });
   if (perception.ok) provenance.perceptionModel = perception.model;
   const challenge = perception.ok
-    ? await runChallenge(perception, { products, compliance, season })
+    ? await runChallenge(perception, { products, compliance, season, background })
     : { ok: false, reason: `no_perception:${perception.reason || 'unknown'}`, findings: [], challenge: null };
   provenance.challenge = challenge.challenge || null;
 
@@ -213,25 +230,9 @@ async function runFindingsLadder({ photos = [], season, products = [], complianc
     }
   }
 
-  if (!findings) {
-    // Perception/observations unusable: deterministic composite, then minimal-safe.
-    photoAnalysis = await analyzePhotos(photos);
-    if (photoAnalysis.composite) {
-      findings = buildFindingsFromVision({
-        composite: photoAnalysis.composite,
-        adjustedScores: photoAnalysis.adjustedScores,
-        divergenceFlags: photoAnalysis.divergenceFlags,
-      });
-      findingsSource = 'deterministic_fallback';
-      fallbackReason = fallbackReason || (perception.ok ? 'observations_unusable' : perception.reason);
-    } else {
-      findings = [];
-      findingsSource = 'minimal_fallback';
-      fallbackReason = fallbackReason || perception.reason || 'vision_unavailable';
-    }
-  }
+  if (!findings) return { ...(await findingsFromScores(photos, perception, fallbackReason)), provenance };
 
-  return { findings, findingsSource, fallbackReason, photoAnalysis, provenance };
+  return { findings, findingsSource, fallbackReason, photoAnalysis: null, provenance };
 }
 
 /**
@@ -241,21 +242,21 @@ async function runFindingsLadder({ photos = [], season, products = [], complianc
  * confident customer voice. Mutates reportContract.customer_summary and
  * provenance.writerModel on success.
  */
-async function applyWriterSummary(reportContract, { season, findingsSource, releaseMode, provenance }) {
+async function applyWriterSummary(reportContract, { season, findingsSource, releaseMode, provenance, background = null }) {
   if (findingsSource !== 'multimodel' || releaseMode === 'minimal') return;
-  const writer = await runWriter(reportContract, { season });
-  if (writer.ok) {
-    reportContract.customer_summary = writer.customer_summary;
-    provenance.writerModel = writer.model;
+  let written = await runWriter(reportContract, { season, background });
+  if (!written.ok) written = await runNarrative(reportContract, { season, background });
+  if (!written.ok) {
+    logger.warn('[lawn-diagnostic-analyze] writer and narrative both unavailable — deterministic summary stands');
     return;
   }
-  const narrative = await runNarrative(reportContract, { season });
-  if (narrative.ok) {
-    reportContract.customer_summary = narrative.customer_summary;
-    provenance.writerModel = narrative.model || 'anthropic-fallback';
-  } else {
-    logger.warn('[lawn-diagnostic-analyze] writer and narrative both unavailable — deterministic summary stands');
+  const summary = background ? withoutBackground(written.customer_summary, background) : written.customer_summary;
+  if (!summary) {
+    logger.warn('[lawn-diagnostic-analyze] the summary only repeated the staff background — deterministic summary stands');
+    return;
   }
+  reportContract.customer_summary = summary;
+  provenance.writerModel = written.model || 'anthropic-fallback';
 }
 
 // The public report turns overall_score into Healthy / Keep an eye on it / Needs

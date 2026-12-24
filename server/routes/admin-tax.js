@@ -3587,4 +3587,18 @@ router.put('/worksheets/1099/payee', async (req, res, next) => {
   } catch (err) { sharedBillsError(err, res, next); }
 });
 
+// The Intelligence Bar's enter_expense: the Expenses tab's own Save handler, as registered above.
+function createExpenseFromBar({ body, technicianId }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === '/expenses' && layer.route.methods.post);
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json }); return this; },
+    };
+    Promise.resolve(route.stack.at(-1).handle({ body, technicianId }, res, reject)).catch(reject);
+  });
+}
+
 module.exports = router;
+module.exports.createExpenseFromBar = createExpenseFromBar;

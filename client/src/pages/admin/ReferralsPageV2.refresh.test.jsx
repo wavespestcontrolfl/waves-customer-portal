@@ -125,11 +125,11 @@ describe("Referrals page: a problem stays until the next try", () => {
   it("a refused settings save is shown as a problem above the Save button, with the edit kept", async () => {
     settingsAnswer = () => response({ error: "base_url must be text" }, 400);
     renderPage("/admin/referrals?tab=settings");
-    fireEvent.click(await screen.findByRole("button", { name: "Edit settings" }, { timeout: 15000 }));
-    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://example.test/new" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }, { timeout: 15000 }));
+    fireEvent.change(screen.getByLabelText("Referral link starts with"), { target: { value: "https://example.test/new" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect((await screen.findByText("base_url must be text")).parentElement).toHaveAttribute("role", "alert");
-    expect(screen.getByLabelText("Base URL")).toHaveValue("https://example.test/new");
+    expect(screen.getByLabelText("Referral link starts with")).toHaveValue("https://example.test/new");
     fireEvent.click(screen.getByRole("button", { name: /^Queue \(/ }));
     expect(screen.queryByText("base_url must be text")).toBeNull();
   }, 30000);

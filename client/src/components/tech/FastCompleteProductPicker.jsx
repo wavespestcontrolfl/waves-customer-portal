@@ -14,7 +14,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import useModalFocus from '../../hooks/useModalFocus';
 import { Button, SearchInput, cn } from '../ui';
 import {
-  byName, categoryLabel, isOutOfStock, lawnProductGroup, productGroup, rankProducts, usualAmountText,
+  byName, categoryLabel, lawnProductGroup, productGroup, rankProducts, usualAmountText,
 } from '../../lib/fast-complete-products';
 import { ProductPhotoById } from '../ProductPhoto';
 
@@ -76,7 +76,6 @@ function ProductOption({ product, common, onSheet, onPick, waitingNote = null })
         {' '}
         <span className="tech-product-option-detail">{onSheet ? 'Already on the sheet' : waiting ? waitingNote : optionDetail(product, common)}</span>
       </span>
-      {!onSheet && !waiting && isOutOfStock(product) && <span className="tech-product-pill"><WarningIcon />0 in stock</span>}
       {onSheet && <CheckIcon />}
     </Button>
   );
@@ -134,8 +133,9 @@ function BrowseLists({ lists, showOther, groupProps, titles }) {
 // A search lists the matching ones after the others, held with `waitingNote`, so the tech sees the product
 // is there and waits for the guide instead of taking a near match (owner 2026-10-24: Arena 50 WDG was out
 // of the search, and the Arena granules went on three visits).
+// `title` and `tools` (ProductsHead): what the bar says at rest, and the section's buttons inside its right end.
 const NO_PRODUCTS = [];
-function InlineProductSearch({ line, products, waiting = NO_PRODUCTS, waitingNote = null, commonProducts, onSheetIds, locked, onPick }) {
+function InlineProductSearch({ line, products, waiting = NO_PRODUCTS, waitingNote = null, commonProducts, onSheetIds, locked, onPick, title = null, tools = null }) {
   const [query, setQuery] = useState('');
   const lawn = line === 'lawn';
   const lists = useMemo(() => pickerLists(products, commonProducts, lawn ? lawnProductGroup : productGroup), [products, commonProducts, lawn]);
@@ -153,13 +153,18 @@ function InlineProductSearch({ line, products, waiting = NO_PRODUCTS, waitingNot
   }, [q, hasResults]);
   return (
     <div className="tech-product-search tech-product-search--inline">
-      <SearchInput
-        density="touch"
-        aria-label="Search products"
-        disabled={locked}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
+      <div className="tech-product-bar">
+        <SearchInput
+          density="touch"
+          className="tech-product-bar-search"
+          aria-label="Search products"
+          restHint={title}
+          disabled={locked}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        {tools}
+      </div>
       {hasResults && (
         <div ref={resultsRef} role="group" aria-label="Matching products" className="tech-product-list tech-product-inline-results">
           {results.map((product) => (

@@ -70,13 +70,14 @@ function monthLabel(iso) {
   });
 }
 
-function seedRange(iso) {
-  return { start: shiftISO(iso, -DAYS_BACK), end: shiftISO(iso, DAYS_FORWARD) };
+const notBefore = (iso, min) => (min && iso < min ? min : iso);
+function seedRange(iso, min) {
+  return { start: notBefore(shiftISO(iso, -DAYS_BACK), min), end: shiftISO(iso, DAYS_FORWARD) };
 }
 
-// `tools` are the buttons that sit beside the month, above the days.
-export default function MobileDayStrip({ date, onSelect, tools }) {
-  const [range, setRange] = useState(() => seedRange(date));
+// `tools` are the buttons that sit beside the month, above the days. `min`: the first day offered.
+export default function MobileDayStrip({ date, onSelect, tools, min }) {
+  const [range, setRange] = useState(() => seedRange(date, min));
   const [visibleMonth, setVisibleMonth] = useState(() => monthLabel(date));
   const listRef = useRef(null);
   // scrollWidth captured before a prepend so the viewport stays put.
@@ -119,11 +120,11 @@ export default function MobileDayStrip({ date, onSelect, tools }) {
   // the window and bring it to the middle of the strip.
   useEffect(() => {
     const outside =
-      date < shiftISO(range.start, EDGE_GUARD) ||
+      (range.start !== min && date < shiftISO(range.start, EDGE_GUARD)) ||
       date > shiftISO(range.end, -EDGE_GUARD);
     setVisibleMonth(monthLabel(date));
     if (outside) {
-      setRange(seedRange(date));
+      setRange(seedRange(date, min));
       return;
     }
     centerOn(date, mountedRef.current);
@@ -176,13 +177,13 @@ export default function MobileDayStrip({ date, onSelect, tools }) {
 
     const list = listRef.current;
     if (!list || extendingRef.current) return;
-    const nearStart = list.scrollLeft < EXTEND_THRESHOLD_PX;
+    const nearStart = range.start !== min && list.scrollLeft < EXTEND_THRESHOLD_PX;
     const nearEnd =
       list.scrollWidth - list.clientWidth - list.scrollLeft < EXTEND_THRESHOLD_PX;
     if (nearStart) {
       extendingRef.current = true;
       prependWidthRef.current = list.scrollWidth;
-      setRange((r) => ({ ...r, start: shiftISO(r.start, -EXTEND_BY) }));
+      setRange((r) => ({ ...r, start: notBefore(shiftISO(r.start, -EXTEND_BY), min) }));
     } else if (nearEnd) {
       extendingRef.current = true;
       setRange((r) => ({ ...r, end: shiftISO(r.end, EXTEND_BY) }));

@@ -16,7 +16,7 @@ const scenarios = [
   { name: 'secure-pest', url: '/preview-secure.html?v=pest', ready: 'Quarterly Pest Control' },
   { name: 'secure-lawn', url: '/preview-secure.html?v=lawn', ready: 'Lawn Care' },
   { name: 'service-report', url: '/preview-service-report.html', ready: 'Quarterly Pest Control' },
-  { name: 'lawn-story', url: '/preview-service-report.html?scenario=lawn-story', ready: 'What Waves did today', verify: verifyLawnStoryPrint },
+  { name: 'lawn-story', url: '/preview-service-report.html?scenario=lawn-story', ready: 'Your treatment, explained', verify: verifyLawnStoryPrint },
   { name: 'completion', url: '/preview-completion-presets.html', ready: 'Completion' },
   { name: 'track', url: '/preview-track.html', ready: 'Alex arrives in', verify: verifyTracker },
   { name: 'track-scheduled', url: '/preview-track.html?state=scheduled', ready: 'stops before yours' },
@@ -48,7 +48,7 @@ async function verifyLawnStoryPrint(page, key) {
   await page.emulateMedia({ media: 'print' });
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   await assertNoScore('on the printed report');
-  assert.equal(await page.getByText('Priority findings').first().isVisible(), true, 'The findings must survive printing');
+  assert.equal(await page.getByText('What we found and what we did').first().isVisible(), true, 'The findings must survive printing');
   await page.screenshot({ path: path.join(artifactDir, `${key}-print.png`), fullPage: true });
   await page.emulateMedia({ media: 'screen' });
 }

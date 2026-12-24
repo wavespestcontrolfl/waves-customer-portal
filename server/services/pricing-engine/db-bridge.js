@@ -1426,9 +1426,7 @@ function warnCatalogRefusalOnce(key, message) {
 const TERMITE_ANNUAL_PLAN_DEFAULTS = Object.freeze({ ...(constants.TERMITE.annualPlan || {}) });
 function resetTermiteAnnualPlanDefaults() {
   if (!constants.TERMITE.annualPlan) return;
-  for (const key of ['setupPerStation', 'annualBase', 'annualStep', 'bracketStations', 'bracketFloor']) {
-    if (TERMITE_ANNUAL_PLAN_DEFAULTS[key] != null) constants.TERMITE.annualPlan[key] = TERMITE_ANNUAL_PLAN_DEFAULTS[key];
-  }
+  Object.assign(constants.TERMITE.annualPlan, TERMITE_ANNUAL_PLAN_DEFAULTS);
 }
 
 // In-code termite cost-basis defaults, captured ONCE at load (before any
@@ -2034,24 +2032,23 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       if (tb5) constants.TERMITE.bond['5yr'].quarterly = tb5;
       if (tb10) constants.TERMITE.bond['10yr'].quarterly = tb10;
     }
-    // Annual protection plan (ruling A-1 = P1). Reset to the in-code
-    // defaults every sync, then apply the row — a removed key falls back to
-    // the default, never a stale prior value (pre-slab pattern).
+    // Annual protection plan (ruling A-1 = P1). Reset to the in-code defaults every
+    // sync, then apply the row: a removed key never keeps a stale prior value.
     resetTermiteAnnualPlanDefaults();
     if (config.termite_annual_plan) {
       const ap = config.termite_annual_plan;
       const plan = constants.TERMITE.annualPlan;
       setNumber(plan, 'setupPerStation', ap.setup_per_station ?? ap.setupPerStation, money);
+      setNumber(plan, 'setupFirstStations', ap.setup_first_stations);
+      setNumber(plan, 'setupPerStationAfter', ap.setup_per_station_after, money);
       setNumber(plan, 'annualBase', ap.annual_base ?? ap.annualBase, money);
-      // A ZERO step is a valid shape (flat annual fee regardless of station
-      // count — the admin validator allows it); only a negative or
-      // non-finite step is refused and falls back to the default.
+      // A ZERO step is valid (one annual fee at any station count); only a
+      // negative or non-finite step falls back to the default.
       const step = readFiniteNumber(ap.annual_step ?? ap.annualStep);
       if (step !== undefined && step >= 0) plan.annualStep = money(step);
-      const bracket = Number(ap.bracket_stations ?? ap.bracketStations);
-      if (Number.isInteger(bracket) && bracket > 0) plan.bracketStations = bracket;
-      const floor = Number(ap.bracket_floor ?? ap.bracketFloor);
-      if (Number.isInteger(floor) && floor >= 0) plan.bracketFloor = floor;
+      setNumber(plan, 'bracketStations', ap.bracket_stations ?? ap.bracketStations);
+      // Out-of-band values fall back to the default where the plan is priced (annualPlanBounds).
+      setNumber(plan, 'bracketFloor', ap.bracket_floor ?? ap.bracketFloor);
     }
     if (config.termite_rental) {
       // Amortization horizon for the station-rental uplift. Same posture as

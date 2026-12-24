@@ -120,12 +120,11 @@ describe('gate on: the phone order (the story order)', () => {
     expect(container).toBeTruthy();
   });
 
-  it('Your part reads a frozen re-entry condition as given (no clock), beside the water-in amount and the setup link', async () => {
+  it('Your part prints a frozen water-in condition in plain words (no clock), beside the water-in amount and the setup link', async () => {
     renderReport(clone(granularOn));
     await waitForReport();
     const card = screen.getByTestId('lawn-your-part');
-    expect(card).toHaveTextContent('Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again');
-    expect(card).toHaveTextContent('Keep people and pets off the lawn until then.');
+    expect(card).toHaveTextContent('Keep people and pets off until the treatment is watered in and the grass is dry again. After that, it is fine to use.');
     expect(card).toHaveTextContent('Water in today’s treatment with about ½ inch by Sat 10 AM.');
     expect(screen.getByTestId('lawn-watering-banner-setup')).toBeInTheDocument();
   });
@@ -155,7 +154,8 @@ describe('gate on: the phone order (the story order)', () => {
     expect(text(container)).toContain('Check that the sprinkler zone by the driveway reaches the edge evenly.');
     expect(screen.getByTestId('lawn-lead-tech')).toHaveTextContent('Our technician saw thin turf in the front yard.');
     expect(screen.getByTestId('lawn-lead-tech')).not.toHaveTextContent('Today we applied');
-    expect(count(container, payload.reportV2.lead.applied)).toBe(1);
+    // the product cards carry what was applied; the lead's applied sentence is not printed beside them
+    expect(count(container, payload.reportV2.lead.applied)).toBe(0);
   });
 
   it('an applied sentence the lead does not fully say stays in the technician paragraph', async () => {
@@ -226,7 +226,7 @@ describe('gate on: the phone order (the story order)', () => {
   it('the mowing line comes from the server table row: printed with no gauge, absent with a gauge or an unlisted grass', async () => {
     renderReport(clone(granularOn));
     await waitForReport();
-    expect(screen.getByTestId('lawn-mowing-line')).toHaveTextContent('Mowing height for your St. Augustine lawn: 3.5 to 4 inches.');
+    expect(screen.getByTestId('lawn-mowing-line')).toHaveTextContent('Mow your St. Augustine at 3.5 to 4 inches, with a sharp blade.');
     cleanup();
     const unlisted = clone(granularOn);
     unlisted.lawnLayout.mowingRange = null;
@@ -240,12 +240,11 @@ describe('gate on: the phone order (the story order)', () => {
     expect(screen.getByText('Ideal range')).toBeInTheDocument();
   });
 
-  it('When to call: the fixed sentences with the office number the report already prints', async () => {
+  it('When to call: one fixed sentence with the office number the report already prints', async () => {
     renderReport(clone(spotOn));
     await waitForReport();
     const block = screen.getByTestId('lawn-when-to-call');
-    expect(block).toHaveTextContent('Call or text us at (941) 297-5749 if the area we treated gets worse.');
-    expect(block).toHaveTextContent('Call or text us if you see new damage in your lawn.');
+    expect(block).toHaveTextContent('Call or text us at (941) 297-5749 if the area we treated gets worse or you see new damage.');
   });
 
   it('the Visit Summary paragraph stays; only an applied sentence the lead says in full is left out of it', async () => {
@@ -426,7 +425,7 @@ describe('gate on: nothing the standard page shows is lost', () => {
     expect(highlights).toHaveTextContent('Front yard');
     expect(highlights).toHaveTextContent('The thin strip before treatment.');
     const at = (needle) => text(container).indexOf(needle);
-    expect(at('Priority findings')).toBeLessThan(at('Service Highlights'));
+    expect(at('What we found and what we did')).toBeLessThan(at('Service Highlights'));
     expect(at('Service Highlights')).toBeLessThan(at('What to expect'));
   });
 
@@ -558,24 +557,20 @@ describe('gate on: the call block, the recorded findings and the review card tel
     .filter(([url]) => String(url).includes('/events'))
     .map(([, init]) => JSON.parse(init.body));
 
-  it('a visit with no application prints only the damage line, with the number alone; a treated visit prints both lines', async () => {
+  it('a visit with no application asks only about new damage; a treated visit names the treated area too', async () => {
     const none = clone(spotOn);
     none.applications = [];
     none.applicationMade = false;
     renderReport(none, '', 'tok-call-none');
     await waitForReport();
     const block = screen.getByTestId('lawn-when-to-call');
-    expect(block).toHaveTextContent('Call or text us if you see new damage in your lawn.');
+    expect(block).toHaveTextContent('Call or text us at (941) 297-5749 if you see new damage in your lawn.');
     expect(block).not.toHaveTextContent('the area we treated');
-    expect(screen.getByTestId('lawn-when-to-call-phone')).toHaveAttribute('href', 'tel:+19412975749');
-    expect(screen.getByTestId('lawn-when-to-call-phone')).toHaveTextContent('(941) 297-5749');
     cleanup();
     renderReport(clone(spotOn), '', 'tok-call-treated');
     await waitForReport();
     const treated = screen.getByTestId('lawn-when-to-call');
-    expect(treated).toHaveTextContent('Call or text us at (941) 297-5749 if the area we treated gets worse.');
-    expect(treated).toHaveTextContent('Call or text us if you see new damage in your lawn.');
-    expect(screen.queryByTestId('lawn-when-to-call-phone')).toBeNull();
+    expect(treated).toHaveTextContent('if the area we treated gets worse or you see new damage.');
   });
 
   it('an unknown application verdict keeps the treatment line', async () => {
@@ -587,16 +582,14 @@ describe('gate on: the call block, the recorded findings and the review card tel
     expect(screen.getByTestId('lawn-when-to-call')).toHaveTextContent('if the area we treated gets worse');
   });
 
-  it('prints the recorded findings list inside the labeled Visit Summary card', async () => {
+  it('prints each recorded finding as a card, once', async () => {
     const payload = clone(spotOn);
-    payload.protocol = { structuredObservations: ['Thin turf along the driveway edge'], structuredObservationsProvenance: 'completion_form_snapshot' };
+    payload.protocol = { structuredObservations: ['Thin turf near the mailbox'], structuredObservationsProvenance: 'completion_form_snapshot' };
     const { container } = renderReport(payload, '', 'tok-recorded');
     await waitForReport();
-    const lists = [...container.querySelectorAll('ul[aria-label="Recorded lawn findings"]')];
-    expect(lists).toHaveLength(1);
-    expect(lists[0]).toHaveTextContent('Thin turf along the driveway edge');
-    expect(lists[0].closest('#visit-summary')).not.toBeNull();
-    expect(lists[0].closest('#visit-summary').querySelector('h2')).toHaveTextContent('Visit Summary');
+    expect(screen.getAllByTestId('lawn-finding')[0]).toHaveTextContent('What we saw: Thin turf near the mailbox');
+    expect(container.querySelector('ul[aria-label="Recorded lawn findings"]')).toBeNull();
+    expect(count(container, 'Thin turf near the mailbox')).toBe(1);
   });
 
   it('the review card reports the layout\'s own placement, not "top"', async () => {
@@ -623,7 +616,7 @@ describe('the story order', () => {
     const { container } = renderReport(payload);
     await waitForReport();
     const markers = [
-      "Today's result", 'How did Alex do today', 'A note from Alex', 'Your part', 'Lawn photos', 'Priority findings', 'Your treatment, explained',
+      'How did Alex do today', 'A note from Alex', 'Your part', 'Lawn photos', 'What we found and what we did', 'Your treatment, explained',
       'What to expect', 'Lawn care this week', 'Water This Week', 'Ideal range', 'Ask Waves', 'Your plan', 'When to call us',
     ];
     const at = positions(container, markers);
@@ -652,7 +645,7 @@ describe('the story order', () => {
     const products = container.querySelector('#products-applied');
     const firstDetail = products.querySelector('details.solution-detail');
     expect(firstDetail.open).toBe(false);
-    expect(firstDetail.querySelector('summary')).toHaveTextContent('Full product & label details');
+    expect(firstDetail.querySelector('summary')).toHaveTextContent('Product & label details');
     expect(firstDetail).toHaveTextContent('Why we used it');
     expect(products.querySelector('.poison-control-note').closest('details')).toBeNull();
     act(() => { window.dispatchEvent(new Event('beforeprint')); });
@@ -672,12 +665,17 @@ describe('the story order', () => {
     expect(document.querySelector('.lawn-your-part-quiet')).not.toBeNull();
   });
 
-  it('drops an empty or duplicate Full visit summary dropdown when it repeats Todays result', async () => {
+  it('drops the Full visit summary when everything in it is already on the page, and keeps any other sentence', async () => {
     const payload = clone(cleanOn);
-    payload.summary = payload.reportV2.todaysResult;
+    payload.summary = 'We completed the Lawn Care Service visit in Front yard, Back yard. We treated Front yard, Back yard.';
     const { container } = renderReport(payload, '', 'tok-dup-summary');
     await waitForReport();
     expect(container.querySelector('#visit-summary')).toBeNull();
+    cleanup();
+    payload.summary = payload.reportV2.todaysResult;
+    renderReport(payload, '', 'tok-own-summary');
+    await waitForReport();
+    expect(document.querySelector('#visit-summary')).toHaveTextContent('checked the thin strip by the driveway');
   });
 
   it('the applied sentence opens the products section; the products and the Poison Control note stay visible; the summary is collapsed', async () => {
@@ -729,7 +727,84 @@ describe('the story order', () => {
     expect(container.querySelector('#lawn-section-score')).toBeNull();
     expect(container.querySelector('svg[aria-label^="Score"]')).toBeNull();
     // The findings and their status words stay.
-    expect(page).toContain('Priority findings');
+    expect(page).toContain('What we found and what we did');
+  });
+});
+
+describe('the plain-words story on the page (owner 2026-12-24)', () => {
+  const DRY = 'Stay off treated areas until the application has dried.';
+  const story = () => {
+    const payload = clone(spotOn);
+    delete payload.reportV2.banner;
+    payload.dynamicContext.reentry.targets.forEach((target) => { target.durationMin = 30; });
+    payload.protocol = { structuredObservationsProvenance: 'completion_form_snapshot', structuredObservations: [
+      'Sedge growth was observed; the species has not been confirmed. Location: Throughout inspected lawn. Extent: Scattered patches.',
+    ] };
+    payload.applications = [{
+      ...payload.applications[0], method: 'spot_treatment', areaUse: 'Spot treatment, about 250 sq ft', targets: ['Yellow nutsedge'],
+      product: { name: 'Test sedge product', category: 'herbicide', reentry_hours: 0, reentry_summary: DRY },
+    }];
+    return payload;
+  };
+
+  it('the top card: what was treated, who came and when, and one walk-on rule (never "Ready now")', async () => {
+    const { container } = renderReport(story(), '', 'tok-story-top');
+    await waitForReport();
+    const hero = container.querySelector('#service-status');
+    expect(hero).toHaveTextContent('Service report \u00B7 Lawn care');
+    expect(hero.querySelector('.smart-status-result')).toHaveTextContent('We treated your lawn for sedge.');
+    expect(hero.querySelector('.sr-meta').textContent).toMatch(/^Alex \u00B7 \w+day, \w+ \d+, \d{4}/);
+    expect(hero.querySelector('.status-badge')).toHaveTextContent('OK to walk on once dry');
+    expect(screen.getByTestId('lawn-your-part')).toHaveTextContent('Keep people and pets off until the lawn is dry.');
+    expect(text(container)).not.toMatch(/Ready now|What Waves did today|completed the visit/);
+  });
+
+  it('a spot product says "Spot treatment" with no area; the standard page and the print page keep theirs', async () => {
+    const { container } = renderReport(story(), '', 'tok-story-spot');
+    await waitForReport();
+    expect(container.querySelector('.treatment-story-area')).toHaveTextContent(/^Spot treatment$/);
+    expect(text(container)).not.toContain('Your whole lawn');
+    cleanup();
+    const second = renderReport(story(), '?mode=static', 'tok-story-static');
+    await waitForReport();
+    expect(text(second.container)).toContain('Spot treatment, about 250 sq ft');
+    expect(text(second.container)).not.toContain('What we found and what we did');
+  });
+
+  it('next visit names the recorded findings; with none, the saved next-visit line stays', async () => {
+    const payload = story();
+    payload.reportV2.followUp = { scheduled: true, reason: 'Recheck the driveway strip.' };
+    payload.reportV2.lead.next = 'Recheck the driveway strip.';
+    const { container } = renderReport(payload, '', 'tok-story-next');
+    await waitForReport();
+    const next = () => container.querySelector('[data-story-section="nextVisit"]');
+    expect(next()).toHaveTextContent('We’ll check the sedge again');
+    expect(text(container)).not.toContain('Recheck the driveway strip.');
+    cleanup();
+    const second = renderReport({ ...clone(payload), protocol: {} }, '', 'tok-story-followup');
+    await waitForReport();
+    expect(second.container.querySelector('[data-story-section="nextVisit"]')).toHaveTextContent('Recheck the driveway strip.');
+  });
+
+  it('a visit with no findings says so plainly', async () => {
+    const payload = clone(cleanOn);
+    renderReport(payload, '', 'tok-story-clean');
+    await waitForReport();
+    expect(document.querySelector('[data-story-section="photos"]')).toHaveTextContent('We did not find any lawn problems on this visit.');
+  });
+
+  it('asks for the watering schedule once: not on the water card when the technician\'s tip already asks', async () => {
+    const payload = clone(cleanOn);
+    payload.reportV2.water = { ...payload.reportV2.water, scheduleOnFile: false, irrigationInches: null, weekPlan: null };
+    const { container } = renderReport(payload, '', 'tok-story-cta');
+    await waitForReport();
+    expect(text(container)).toContain('Add your watering schedule once and every report will count it too.');
+    expect(text(container)).not.toMatch(/Why this reading|Tracking/);
+    cleanup();
+    payload.techNote = { technicianFirstName: 'Alex', tips: [{ id: 'lawn_irrigation_portal', source: 'library', copy: 'Add your irrigation settings.' }] };
+    const second = renderReport(payload, '', 'tok-story-cta-tip');
+    await waitForReport();
+    expect(text(second.container)).not.toContain('Add your watering schedule once');
   });
 });
 

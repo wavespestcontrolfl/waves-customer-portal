@@ -16,6 +16,10 @@ function OverviewCard({ report, hasFindings }) {
       {report.summary ? (
         <p style={{ margin: 0, color: BODY, fontSize: 16, lineHeight: 1.6 }}>{report.summary}</p>
       ) : null}
+      {/* Fixed server line, only when the assessment recorded sod still rooting. */}
+      {report.new_sod ? (
+        <p style={{ margin: report.summary ? '10px 0 0' : 0, color: BODY, fontSize: 16, lineHeight: 1.6 }}>{report.new_sod}</p>
+      ) : null}
       {/* A report sent with photos but no findings still says what the read was based on. */}
       {!hasFindings && report.basis ? (
         <p style={{ margin: '8px 0 0', color: BODY, fontSize: 14, lineHeight: 1.5 }}>{report.basis}</p>

@@ -1,11 +1,7 @@
 /**
- * Outbound call reason resolver (services/outbound-call-reason.js).
- *
- * Pins the owner-scoped ladder: quote-request auto-bridge by source →
- * callback of a specific inbound call (relatedCallId) → the more recent of
- * {inbound call, inbound text} inside the 48h lookback → generic. Spam /
- * robocall / wrong-number / vendor inbound calls never count as "returning
- * your call"; a probe failure falls back to generic rather than blocking.
+ * hasPriorContact (services/outbound-call-reason.js): did this person ever
+ * contact Waves first? An inbound call, an inbound text, a lead record or a
+ * customer link counts; staff-made, spam and unclassified rows do not.
  */
 
 jest.mock('../models/db', () => {
@@ -22,16 +18,8 @@ jest.mock('../services/voice-agent/relay-protocol', () => ({
 const db = require('../models/db');
 const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');
 const {
-  REASONS,
-  LOOKBACK_MS,
-  VISIT_IN_PROGRESS_WINDOW_MS,
-  TEXT_SCAN_LIMIT,
-  NON_SERVICE_NATURES,
   SERVICE_CONTACT_NATURES,
   NON_SERVICE_DISPOSITIONS,
-  resolveOutboundCallReason,
-  visitInProgress,
-  nonServiceCaller,
   isSubstantiveText,
   hasPriorContact,
   nanpStoredPhoneClause,
@@ -41,6 +29,7 @@ const {
 const T0 = new Date('2026-09-08T15:00:00Z');
 const hoursAgo = (h) => new Date(T0.getTime() - h * 3600000);
 const PHONE = '+19415550101';
+const callNature = (row) => String(row?.ai_extraction_enriched?.call_nature || '').trim().toLowerCase();
 
 // A REAL, connection-less knex instance for compile-only SQL checks — the
 // mocked ../models/db above (used by every other test in this file) never
@@ -96,9 +85,8 @@ function installDb(byTable = {}) {
       // whereRaw nature clause — latestInboundCall's JS-side filtering
       // elsewhere in this file never adds one): apply the recorded
       // v2_extraction_status gate plus the nature AND disposition
-      // exclusions for real (codex pre-push r5 P1 + r6 P1 + r7 P1), reusing
-      // _private.callNature so the mock's extraction matches the module's
-      // own.
+      // exclusions for real (codex pre-push r5 P1 + r6 P1 + r7 P1), reading
+      // call_nature the way the SQL does (lower, trimmed).
       if (table === 'call_log') {
         const natureClause = q.raws.find((r) => String(r[0]).includes('call_nature'));
         const dispositionClause = q.raws.find((r) => String(r[0]).includes('disposition'));
@@ -110,14 +98,14 @@ function installDb(byTable = {}) {
             // The nature clause is an ALLOWLIST (IN) since codex r8; a NOT IN
             // clause would be a denylist. Apply whichever the SQL says.
             if (natureClause) {
-              const listed = natureClause[1].includes(_private.callNature(r));
+              const listed = natureClause[1].includes(callNature(r));
               const allowlist = !/NOT IN/i.test(String(natureClause[0]));
               if (allowlist ? !listed : listed) return false;
             }
             // codex r9 P1: a voicemail needs a linked live lead (the EXISTS
             // clause). Tests mark that with linked_lead: true.
             const voicemailLink = q.raws.find((r2) => String(r2[0]).includes('EXISTS (SELECT 1 FROM leads'));
-            if (voicemailLink && _private.callNature(r) === 'voicemail_message' && r.linked_lead !== true) return false;
+            if (voicemailLink && callNature(r) === 'voicemail_message' && r.linked_lead !== true) return false;
             if (dispositionClause && dispositionClause[1].includes(String(r.disposition || ''))) return false;
             return true;
           });
@@ -159,306 +147,17 @@ beforeEach(() => {
   installDb();
 });
 
-const call = (over = {}) => ({ id: 'cl-1', source: 'admin-click', customer_id: 'cust-1', metadata: null, created_at: T0, ...over });
-
-describe('helpers', () => {
-  test('last10 / callNature / parseMetadata', () => {
-    expect(_private.last10('(941) 555-0101')).toBe('9415550101');
-    expect(_private.last10('+19415550101')).toBe('9415550101');
-    expect(_private.last10('12345')).toBeNull();
-    expect(_private.callNature({ ai_extraction_enriched: { call_nature: ' New_Lead ' } })).toBe('new_lead');
-    expect(_private.callNature({ ai_extraction_enriched: JSON.stringify({ call_nature: 'robocall' }) })).toBe('robocall');
-    expect(_private.callNature({ ai_extraction_enriched: 'not json' })).toBe('');
-    expect(_private.parseMetadata('{"relatedCallId":"x"}')).toEqual({ relatedCallId: 'x' });
-    expect(_private.parseMetadata({ a: 1 })).toEqual({ a: 1 });
-    expect(_private.parseMetadata('garbage')).toEqual({});
-  });
-});
-
-describe('resolveOutboundCallReason', () => {
-  test('lead-webhook auto-bridge → quote_request without touching the DB', async () => {
-    const r = await resolveOutboundCallReason({ call: call({ source: 'lead-webhook-auto-bridge' }), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.QUOTE_REQUEST, evidence: { source: 'lead-webhook-auto-bridge' } });
-    expect(db).not.toHaveBeenCalled();
-  });
-
-  test('relatedCallId pointing at a real inbound call → returning_call, no further probes', async () => {
-    installDb({ call_log: [{ id: 'in-9', created_at: hoursAgo(1), ai_extraction_enriched: { call_nature: 'existing_customer_scheduling' } }] });
-    const r = await resolveOutboundCallReason({ call: call({ source: 'admin-callback', metadata: { relatedCallId: 'in-9' } }), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.RETURNING_CALL, evidence: { related_call_id: 'in-9', at: hoursAgo(1) } });
-    expect(state.queries).toHaveLength(1);
-    expect(state.queries[0].wheres[0]).toEqual([{ id: 'in-9', direction: 'inbound' }]);
-  });
-
-  test('relatedCallId to a spam-natured call is ignored and the lookback probes run', async () => {
-    installDb({ call_log: [{ id: 'in-9', created_at: hoursAgo(1), ai_extraction_enriched: { call_nature: 'spam_solicitation' } }] });
-    // The lookback probe returns the same spam row → filtered → no call; no text → generic.
-    const r = await resolveOutboundCallReason({ call: call({ metadata: { relatedCallId: 'in-9' } }), phone: PHONE });
-    expect(r.reason).toBe(REASONS.GENERIC);
-    expect(state.queries.map((q) => q.table)).toEqual(['call_log', 'call_log', 'sms_log', 'leads', 'call_log']);
-  });
-
-  test('the literal "undefined" relatedCallId is not looked up', async () => {
-    await resolveOutboundCallReason({ call: call({ metadata: { relatedCallId: 'undefined' } }), phone: PHONE });
-    expect(state.queries.map((q) => q.table)).toEqual(['call_log', 'sms_log', 'leads', 'call_log']);
-  });
-
-  test('inbound call inside 48h, no text → returning_call', async () => {
-    installDb({ call_log: [{ id: 'in-1', created_at: hoursAgo(5), ai_extraction_enriched: { call_nature: 'new_lead' } }] });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.RETURNING_CALL, evidence: { inbound_call_id: 'in-1', at: hoursAgo(5) } });
-  });
-
-  test('inbound text inside 48h, no call → saw_text', async () => {
-    installDb({ sms_log: [{ id: 'sms-1', created_at: hoursAgo(1), message_body: 'Can you come look at the ants?' }] });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.SAW_TEXT, evidence: { inbound_sms_id: 'sms-1', at: hoursAgo(1) } });
-  });
-
-  test('both inside 48h → the MORE RECENT wins (text newer)', async () => {
-    installDb({
-      call_log: [{ id: 'in-1', created_at: hoursAgo(5), ai_extraction_enriched: { call_nature: 'new_lead' } }],
-      sms_log: [{ id: 'sms-1', created_at: hoursAgo(1), message_body: 'Can you come look at the ants?' }],
-    });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r.reason).toBe(REASONS.SAW_TEXT);
-  });
-
-  test('both inside 48h → the MORE RECENT wins (call newer, tie goes to the call)', async () => {
-    installDb({
-      call_log: [{ id: 'in-1', created_at: hoursAgo(1), ai_extraction_enriched: { call_nature: 'new_lead' } }],
-      sms_log: [{ id: 'sms-1', created_at: hoursAgo(1), message_body: 'Can you come look at the ants?' }],
-    });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r.reason).toBe(REASONS.RETURNING_CALL);
-  });
-
-  test('a spam/robocall/wrong-number/vendor inbound call is skipped in favour of the next real one', async () => {
-    installDb({
-      call_log: [
-        { id: 'in-spam', created_at: hoursAgo(1), ai_extraction_enriched: { call_nature: 'robocall' } },
-        { id: 'in-real', created_at: hoursAgo(3), ai_extraction_enriched: { call_nature: 'billing_question' } },
-      ],
-    });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r.evidence.inbound_call_id).toBe('in-real');
-  });
-
-  test('an unprocessed inbound call (no extraction yet) still counts', async () => {
-    installDb({ call_log: [{ id: 'in-raw', created_at: hoursAgo(2), ai_extraction_enriched: null }] });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r.reason).toBe(REASONS.RETURNING_CALL);
-  });
-
-  test('lookback is 48h ending at the outbound call time; contact predicate uses customer_id OR the dialed last-10', async () => {
-    await resolveOutboundCallReason({ call: call(), phone: '(941) 555-0101' });
-    const [callQ, smsQ] = state.queries;
-    for (const q of [callQ, smsQ]) {
-      expect(q.wheres).toEqual(expect.arrayContaining([
-        ['direction', 'inbound'],
-        ['created_at', '<', T0],
-        ['created_at', '>=', new Date(T0.getTime() - LOOKBACK_MS)],
-        ['customer_id', 'cust-1'],
-      ]));
-      const orRaw = q.wheres.find((w) => w[0] === 'OR');
-      expect(orRaw[1].__raw).toContain('from_phone');
-      expect(orRaw[1].bindings).toEqual(['9415550101']);
-    }
-    expect(LOOKBACK_MS).toBe(48 * 3600000);
-  });
-
-  test('no customer and no usable phone → contact predicate is false, generic', async () => {
-    const r = await resolveOutboundCallReason({ call: call({ customer_id: null }), phone: '' });
-    expect(r.reason).toBe(REASONS.GENERIC);
-    for (const q of state.queries) expect(q.raws).toContainEqual(['false']);
-    expect(state.queries).toHaveLength(4);
-  });
-
-  test('the inbound-text scan excludes recruiting (job_*) sms_log rows — an applicant reply on a shared phone is never the "saw your text" (PR #4623 Codex r31 P2)', async () => {
-    installDb({ sms_log: [{ id: 'sms-1', created_at: hoursAgo(1), message_body: 'Can you come look at the ants?' }] });
-    await resolveOutboundCallReason(call({ customer_id: null, metadata: { to: PHONE } }));
-    const sms = state.queries.find((q) => q.table === 'sms_log');
-    expect(sms.wheres).toEqual(expect.arrayContaining([['NULL', 'message_type'], ['OR', 'message_type', 'not like', 'job\\_%']]));
-  });
-
-  test('phone-only contact (no customer) uses a plain where on the last-10', async () => {
-    installDb({ sms_log: [{ id: 'sms-1', created_at: hoursAgo(1), message_body: 'Can you come look at the ants?' }] });
-    const r = await resolveOutboundCallReason({ call: call({ customer_id: null }), phone: PHONE });
-    expect(r.reason).toBe(REASONS.SAW_TEXT);
-    // no customer arm: the only OR in the query is the recruiting-row exclusion's (message_type)
-    expect(state.queries[1].wheres.some((w) => w[0] === 'OR' && w[1] !== 'message_type')).toBe(false);
-  });
-
-  test('our own quote-form bridge to them inside 48h → quote_request (the follow-up call is about the quote)', async () => {
-    installDb({ quote_bridges: [{ id: 'ab-1', created_at: hoursAgo(45) }] });
-    const r = await resolveOutboundCallReason({ call: call({ source: 'admin-callback' }), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.QUOTE_REQUEST, evidence: { quote_bridge_call_id: 'ab-1', at: hoursAgo(45) } });
-    const q = state.queries.find((x) => x.wheres.some((w) => w[0] === 'direction' && w[1] === 'outbound'));
-    expect(q.wheres).toEqual(expect.arrayContaining([
-      ['IN', 'source', ['lead-webhook-auto-bridge']],
-      ['created_at', '>=', new Date(T0.getTime() - LOOKBACK_MS)],
-    ]));
-    expect(q.wheres.find((w) => w[0] === 'OR')[1].__raw).toContain("metadata->>'leadPhone'");
-  });
-
-  test('a quote bridge loses to a MORE RECENT inbound call or text', async () => {
-    installDb({
-      quote_bridges: [{ id: 'ab-1', created_at: hoursAgo(40) }],
-      call_log: [{ id: 'in-1', created_at: hoursAgo(7), ai_extraction_enriched: { call_nature: 'new_lead' } }],
-    });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r.reason).toBe(REASONS.RETURNING_CALL);
-  });
-
-  test('a web quote-form lead inside 48h → quote_request even when the after-hours bridge never fired', async () => {
-    installDb({ leads: [{ id: 'lead-1', created_at: hoursAgo(19) }] });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.QUOTE_REQUEST, evidence: { quote_lead_id: 'lead-1', at: hoursAgo(19) } });
-    const q = state.queries.find((x) => x.table === 'leads');
-    expect(q.wheres).toEqual(expect.arrayContaining([
-      ['NULL', 'deleted_at'],
-      ['IN', 'first_contact_channel', ['form', 'website_quote']],
-      ['created_at', '>=', new Date(T0.getTime() - LOOKBACK_MS)],
-    ]));
-    expect(q.wheres.find((w) => w[0] === 'OR')[1].__raw).toContain('phone');
-  });
-
-  test('one-word acknowledgements, reactions, empty MMS and reschedule replies do NOT count as "your text"', async () => {
-    installDb({
-      sms_log: [
-        { id: 'ack', created_at: hoursAgo(1), message_body: 'Ok' },
-        { id: 'menu', created_at: hoursAgo(2), message_body: '1', message_type: 'reschedule_reply' },
-        { id: 'thanks', created_at: hoursAgo(3), message_body: 'Great! Thank you' },
-        { id: 'react', created_at: hoursAgo(4), message_body: 'Liked "Adam is on the way"' },
-        { id: 'empty', created_at: hoursAgo(5), message_body: '' },
-        { id: 'real', created_at: hoursAgo(6), message_body: 'I thought you were coming Monday' },
-      ],
-    });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.SAW_TEXT, evidence: { inbound_sms_id: 'real', at: hoursAgo(6) } });
-  });
-
-  test('isSubstantiveText', () => {
-    for (const b of ['Ok', 'okay!', 'k', 'yes', 'Thanks', 'Great! Thank you', 'sounds good', '1', '', '   ', '👍', '5125']) {
-      expect(isSubstantiveText({ message_body: b })).toBe(false);
-    }
-    expect(isSubstantiveText({ message_body: 'Can I call you later?' })).toBe(true);
-    expect(isSubstantiveText({ message_body: 'Can I call you later?', message_type: 'reschedule_reply' })).toBe(false);
-    expect(isSubstantiveText({ message_body: 'looking for a wdo on 12211 Violet Jasper Dr' })).toBe(true);
-  });
-
-  test('every call_log probe excludes voice-relay sandbox calls (dry-run scanner contract)', async () => {
-    installDb({ call_log: [{ id: 'in-9', created_at: hoursAgo(1), ai_extraction_enriched: { call_nature: 'new_lead' } }] });
-    await resolveOutboundCallReason({ call: call({ metadata: { relatedCallId: 'in-9' } }), phone: PHONE });
-    installDb({});
-    await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    await nonServiceCaller({ customerId: 'cust-1', phone: PHONE, relatedCallId: 'in-9', before: T0 });
-    await nonServiceCaller({ customerId: 'cust-1', phone: PHONE, before: T0 });
-    for (const q of state.queries.filter((x) => x.table === 'call_log')) {
-      expect(q.raws).toContainEqual(['SANDBOX_EXCLUDED']);
-    }
-    expect(whereNotSandboxCall).toHaveBeenCalled();
-  });
-
-  test('the text probe scans deep enough that a run of acknowledgements cannot hide the real inquiry', async () => {
-    expect(TEXT_SCAN_LIMIT).toBeGreaterThanOrEqual(25);
-    await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    const smsQ = state.queries.find((x) => x.table === 'sms_log');
-    expect(smsQ.limits).toEqual([TEXT_SCAN_LIMIT]);
-  });
-
-  test('nothing in the lookback → generic', async () => {
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.GENERIC, evidence: {} });
-  });
-
-  test('visitInProgress: TODAY\'s (ET) en_route/on_site visit, or an en_route/arrived stamp inside the last 3h; visit booked after the call never counts', async () => {
-    installDb({ 'scheduled_services as ss': [{ id: 'v1' }] });
-    await expect(visitInProgress({ customerId: 'cust-1', before: T0 })).resolves.toBe(true);
-    const q = state.queries[0];
-    expect(q.table).toBe('scheduled_services as ss');
-    expect(q.wheres).toEqual(expect.arrayContaining([
-      ['ss.customer_id', 'cust-1'],
-      ['ss.created_at', '<', T0],
-      ['IN', 'ss.status', ['en_route', 'on_site']],
-      ['OR BETWEEN', 'ss.en_route_at', [new Date(T0.getTime() - VISIT_IN_PROGRESS_WINDOW_MS), T0]],
-      ['OR BETWEEN', 'ss.arrived_at', [new Date(T0.getTime() - VISIT_IN_PROGRESS_WINDOW_MS), T0]],
-    ]));
-    // The live-status branch is fenced to the call's ET calendar day — never an
-    // adjacent day (codex r1 P1: yesterday's stale on_site row silenced today's text).
-    expect(q.wheres).toContainEqual(['ss.scheduled_date', '2026-09-08']);
-    expect(q.wheres.some((w) => w[0] === 'BETWEEN' && w[1] === 'ss.scheduled_date')).toBe(false);
-    expect(q.wheres.some((w) => w[0] === 'JOIN')).toBe(false);
-    expect(VISIT_IN_PROGRESS_WINDOW_MS).toBe(3 * 3600000);
-    installDb({});
-    await expect(visitInProgress({ customerId: 'cust-1', before: T0 })).resolves.toBe(false);
-    await expect(visitInProgress({ customerId: null, phone: null, before: T0 })).resolves.toBe(false);
-    expect(state.queries).toHaveLength(1);
-  });
-
-  test('visitInProgress: an en-route / arrived text WE sent that number inside 3h counts (no customer link, no visit stamp needed)', async () => {
-    installDb({ sms_log: [{ id: 'sms-arrived' }] });
-    await expect(visitInProgress({ customerId: null, phone: PHONE, before: T0 })).resolves.toBe(true);
-    const q = state.queries.find((x) => x.table === 'sms_log');
-    expect(q.wheres).toEqual(expect.arrayContaining([
-      ['direction', 'outbound'],
-      ['IN', 'message_type', ['tech_en_route', 'tech_arrived']],
-      ['created_at', '>=', new Date(T0.getTime() - VISIT_IN_PROGRESS_WINDOW_MS)],
-      ['created_at', '<', T0],
-    ]));
-    expect(q.raws[0][0]).toContain('to_phone');
-    expect(q.raws[0][1]).toEqual(['9415550101']);
-  });
-
-  test('visitInProgress with no linked customer matches the dialed number to a customer record', async () => {
-    installDb({ 'scheduled_services as ss': [{ id: 'v1' }] });
-    await expect(visitInProgress({ customerId: null, phone: '(941) 555-0101', before: T0 })).resolves.toBe(true);
-    const q = state.queries[0];
-    expect(q.wheres).toEqual(expect.arrayContaining([
-      ['JOIN', 'customers as c', 'c.id', 'ss.customer_id'],
-      ['NULL', 'c.deleted_at'],
-    ]));
-    expect(q.raws[0][0]).toContain('c.phone');
-    expect(q.raws[0][1]).toEqual(['9415550101']);
-  });
-
-  test('nonServiceCaller: the call being returned (relatedCallId) has a non-service nature → true', async () => {
-    expect([...NON_SERVICE_NATURES].sort()).toEqual(['job_applicant', 'other', 'robocall', 'spam_solicitation', 'vendor_or_partner', 'wrong_number']);
-    installDb({ call_log: [{ id: 'in-9', ai_extraction_enriched: { call_nature: 'other' } }] });
-    await expect(nonServiceCaller({ customerId: 'cust-1', phone: PHONE, relatedCallId: 'in-9', before: T0 })).resolves.toBe(true);
-    expect(state.queries).toHaveLength(1);
-    expect(state.queries[0].wheres[0]).toEqual([{ id: 'in-9', direction: 'inbound' }]);
-  });
-
-  test('nonServiceCaller: no relatedCallId → the most recent inbound call inside 48h decides, whatever its nature', async () => {
-    installDb({ call_log: [{ id: 'in-1', created_at: hoursAgo(1), ai_extraction_enriched: { call_nature: 'job_applicant' } }] });
-    await expect(nonServiceCaller({ customerId: null, phone: PHONE, before: T0 })).resolves.toBe(true);
-    installDb({ call_log: [{ id: 'in-1', created_at: hoursAgo(1), ai_extraction_enriched: { call_nature: 'new_lead' } }] });
-    await expect(nonServiceCaller({ customerId: null, phone: PHONE, before: T0 })).resolves.toBe(false);
-    installDb({ call_log: [{ id: 'in-raw', created_at: hoursAgo(1), ai_extraction_enriched: null }] });
-    await expect(nonServiceCaller({ customerId: null, phone: PHONE, before: T0 })).resolves.toBe(false);
-    installDb({});
-    await expect(nonServiceCaller({ customerId: null, phone: PHONE, before: T0 })).resolves.toBe(false);
-    await expect(nonServiceCaller({ customerId: null, phone: null, before: T0 })).resolves.toBe(false);
-  });
-
-  test('a probe failure falls back to generic instead of throwing', async () => {
-    db.mockImplementation(() => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); });
-    const r = await resolveOutboundCallReason({ call: call(), phone: PHONE });
-    expect(r).toEqual({ reason: REASONS.GENERIC, evidence: { error: 'ECONNREFUSED' } });
-  });
-
-  test('missing created_at resolves against now', async () => {
-    const before = Date.now();
-    await resolveOutboundCallReason({ call: call({ created_at: null }), phone: PHONE });
-    const lt = state.queries[0].wheres.find((w) => w[1] === '<')[2];
-    expect(lt.getTime()).toBeGreaterThanOrEqual(before);
-  });
+test('isSubstantiveText', () => {
+  for (const b of ['Ok', 'okay!', 'k', 'yes', 'Thanks', 'Great! Thank you', 'sounds good', '1', '', '   ', '👍', '5125']) {
+    expect(isSubstantiveText({ message_body: b })).toBe(false);
+  }
+  expect(isSubstantiveText({ message_body: 'Can I call you later?' })).toBe(true);
+  expect(isSubstantiveText({ message_body: 'Can I call you later?', message_type: 'reschedule_reply' })).toBe(false);
+  expect(isSubstantiveText({ message_body: 'looking for a wdo on 12211 Violet Jasper Dr' })).toBe(true);
 });
 
 // hasPriorContact backs the outbound return-message eligibility check
-// (owner ruling 2026-09-26): UNBOUNDED,
-// unlike resolveOutboundCallReason's own 48h LOOKBACK_MS above — a lead from
+// (owner ruling 2026-09-26): UNBOUNDED — a lead from
 // months ago still counts as "they contacted us first".
 describe('hasPriorContact', () => {
   test('an existing customer is prior contact without touching the DB', async () => {
@@ -509,6 +208,12 @@ describe('hasPriorContact', () => {
     expect(link[0]).toContain('l.twilio_call_sid = call_log.twilio_call_sid');
     expect(link[0]).toContain("call_log.metadata->>'lead_id'");
     expect(link[0]).not.toContain('?');
+  });
+
+  test('the call probe excludes voice-relay sandbox calls (dry-run scanner contract)', async () => {
+    await hasPriorContact({ customerId: null, phone: PHONE, before: T0 });
+    expect(state.queries.find((q) => q.table === 'call_log').raws).toContainEqual(['SANDBOX_EXCLUDED']);
+    expect(whereNotSandboxCall).toHaveBeenCalled();
   });
 
   test('the call probe is exactly the service allowlist', () => {
@@ -687,7 +392,7 @@ describe('hasPriorContact', () => {
     expect(NON_SERVICE_DISPOSITIONS).not.toContain('booked');
   });
 
-  test('a prior substantive inbound text counts, and the probe never caps rows at TEXT_SCAN_LIMIT (codex pre-push r1 P2)', async () => {
+  test('a prior substantive inbound text counts, and the probe never caps rows (codex pre-push r1 P2)', async () => {
     installDb({ sms_log: [{ id: 'sms-1', created_at: hoursAgo(2), message_body: 'Can you come look at the ants?', message_type: 'inbound' }] });
     await expect(hasPriorContact({ customerId: null, phone: PHONE, before: T0 })).resolves.toBe(true);
     const smsQuery = state.queries.find((q) => q.table === 'sms_log');

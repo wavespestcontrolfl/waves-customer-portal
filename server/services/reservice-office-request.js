@@ -15,7 +15,8 @@
  * another customer's suggestion id) is 'office'.
  */
 
-const { detectSmsOptCommand, detectHelp } = require('./messaging/opt-out-detector');
+const { detectHelp } = require('./messaging/opt-out-detector');
+const { loggedOptCommand } = require('./messaging/unclear-wrong-number');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 // The same exclusions the canonical customer-words readers use
 // (completion-comms-context.js CUSTOMER_WORDS_CHANNELS).
@@ -39,7 +40,7 @@ const OFFICE_REQUEST_SERVICE_KEYS = new Set(['pest_re_service', 'lawn_re_service
 
 const CALL_COLUMNS = ['id', 'call_summary', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status', 'processing_status', 'call_outcome', 'answered_by', 'created_at'];
 const NOT_CUSTOMER_CALL_MARKERS = new Set(['voicemail', 'spam', 'wrong_number']);
-const SMS_COLUMNS = ['id', 'message_body', 'message_type', 'created_at'];
+const SMS_COLUMNS = ['id', 'message_body', 'message_type', 'created_at', 'metadata'];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -70,7 +71,7 @@ function smsSuggestionText(row) {
   // still excludes it.
   const full = String(row?.message_body == null ? '' : row.message_body).replace(/\r\n?/g, '\n').trim();
   if (!full) return null;
-  if (detectSmsOptCommand(full).action) return null;
+  if (loggedOptCommand(row).action) return null;
   if (detectHelp(full).help) return null;
   return cleanRequestText(full);
 }

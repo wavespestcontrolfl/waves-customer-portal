@@ -73,6 +73,7 @@ const LANE_RUNTIME = {
   sms_rich_ai_draft: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M1' },
   sms_rich_lead_draft: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M1' },
   estimate_followup: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M0' },
+  // workflow_id = the cron job (scheduler.js runExclusive name) whose body IS this lane's run — the module names the lane on its calls — so job_health rows read with the lane's long-batch policy, not the 1-min default (Codex r3). Lanes served by two jobs (sms_pathology: classify + propose; sealed_eval: seal + autorun) or one job serving two lanes (sms-draft-canary) stay unmapped until the S5 cron wrap registers the job per run.
   'sms-commitment-fulfillment': { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'compliance_check', maturity: 'M3', workflow_id: 'sms-commitment-fulfillment', ...LONG_BATCH },
   // Thread close runs inside SMS intake and the fulfillment revalidation, so it owns no job of its own (no workflow_id).
   'sms-commitment-thread-close': { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'compliance_check', maturity: 'M3', ...LONG_BATCH },
@@ -128,8 +129,6 @@ const LANE_RUNTIME = {
   // leg under this lane; the Gemini primary is still a raw fetch, unrecorded, so the lane's cost reads low.
   // offline (Codex r16): the background call pipeline queues and retries it.
   call_extraction_v1: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', ...CALL_PIPELINE },
-  // workflow_id = the cron job (scheduler.js runExclusive name) whose body IS this lane's run — the module names the lane on its calls — so job_health rows read with the lane's long-batch policy, not the 1-min default (Codex r3). Lanes served by two jobs (sms_pathology: classify + propose; sealed_eval: seal + autorun) or one job serving two lanes (sms-draft-canary) stay unmapped until the S5 cron wrap registers the job per run.
-  call_research: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', workflow_id: 'call-research-miner', ...LONG_BATCH },
   transcription: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'interactive', eval_family: 'transcription_contact', ...CALL_PIPELINE },
   // direct_sdk (Codex r15): transcript relabeling is a raw Gemini / OpenAI fetch in call-recording-processor.js.
   // offline (Codex r16): one provider with no cross-provider answer, retried by the background call pipeline.
@@ -491,8 +490,6 @@ const LANE_RUNTIME = {
   fast_complete_voice_fill: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', maturity: 'M0' },
   // SiteOne deals bell end date (GATE_SITEONE_DEAL_AI_END_DATE): one Haiku read per deal email on the Monday run; the answer is a
   // line in the admin bell. offline: no second provider; a miss keeps the bell's date-pattern line.
-  // Alert clear-up agent (GATE_ALERT_CLEAR_AGENT=shadow): one model read per open alert about a customer contact via the two-provider alertClear policy; the verdict goes in alert_clear_verdicts and nothing else changes. An error records still_owed.
-  alert_clear_agent: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M0', expected_duration_ms: 15_000, stall_after_ms: 60_000, hard_timeout_ms: 120_000 },
   siteone_deal_end_date: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', expected_duration_ms: 10_000, stall_after_ms: 60_000, hard_timeout_ms: 60_000 },
 };
 

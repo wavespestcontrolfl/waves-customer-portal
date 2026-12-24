@@ -72,6 +72,7 @@ const COVERED = {
   create_invoice: /^(It is not linked|Creates? a draft invoice|Line: |Subtotal |Due: |No card is charged|The Invoices page)/i,
   send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
   schedule_sms: /^(It stays in|Queued for)/,
+  enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
   complete_visit: /^Completes |\. Comes out of stock$/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
@@ -262,6 +263,29 @@ WORDS.place_call = ({ preview, contract }) => preview.preview === true && {
   title: `Call ${preview.contact || preview.name}?`, place: preview.contact ? `A contact for ${preview.name}` : null,
   lines: contract.effects.filter((e) => ['comms', 'operational'].includes(e.kind) && !CONTACTED.test(e.label)).map((e) => e.label),
   button: 'Call', done: 'The call is starting. Answer the phone and press 1.', not_done: 'Nobody was called.', says: ['contact', 'undo'],
+};
+WORDS.send_contract = ({ preview, contract }) => preview.preview === true && {
+  title: preview.action === 'remind' ? `Remind ${preview.name} about this document?` : `Send ${preview.name} this document?`,
+  rows: [{ label: 'Document', value: preview.title }, { label: preview.channel === 'sms' ? 'Text to' : 'Email to', value: preview.recipient }, { label: 'Subject', value: preview.subject || null }],
+  quote: preview.message,
+  lines: contract.effects.filter((e) => e.kind === 'operational').map((e) => e.label),
+  button: preview.action === 'remind' ? 'Send reminder' : 'Send', done: 'It went to the customer.', not_done: 'Nothing was sent.', says: ['contact', 'undo'],
+};
+WORDS.new_contract = ({ preview, contract }) => preview.preview === true && {
+  title: `Send ${preview.name} a new document?`,
+  rows: [{ label: 'Document', value: preview.title }, ...preview.filled_in.map((row) => ({ label: row.label, value: row.value })), { label: preview.channel === 'sms' ? 'Text to' : 'Email to', value: preview.recipient }],
+  quote: preview.document_text,
+  lines: contract.effects.filter((e) => e.kind === 'operational' && !/^(Filled in|The whole document)/.test(e.label)).map((e) => e.label),
+  warnings: contract.effects.filter((e) => /^They already have/.test(e.label)).map((e) => e.label),
+  button: 'Make and send', done: 'The document went to the customer.', not_done: 'Not sent.', says: ['contact', 'undo'],
+};
+WORDS.enter_expense = ({ preview, contract }) => preview.preview === true && {
+  title: `Record a ${preview.amount_text} expense?`,
+  rows: [{ label: 'For', value: preview.description }, { label: 'Paid to', value: preview.vendor || null }, { label: 'Date', value: plainDay(preview.expense_date) },
+    { label: 'Category', value: preview.category }],
+  lines: contract.effects.filter((e) => /^(Paid with|Only |Counts in)/.test(e.label)).map((e) => e.label),
+  warnings: contract.effects.filter((e) => /This adds another$/.test(e.label)).map((e) => plainDates(e.label)),
+  button: 'Record expense', done: 'The expense is in the books.', not_done: 'Nothing was saved.', says: [],
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

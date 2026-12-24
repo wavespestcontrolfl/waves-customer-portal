@@ -1,15 +1,14 @@
 import { useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 
-// URL = state for the Agents hub. The hub owns ?tab=; the Models tab and the
-// hub's area strip read and write ?area= here, the Control center reads and
-// writes ?window= / ?status=, so a deep link reproduces the exact view and a
-// defaulted value never litters the URL. The hub's tab beacon keys on ?tab=
+// URL = state for the Agents hub. The hub owns ?tab=; the Overview reads and
+// writes ?area= and ?model= here and starts from ?window=, so a deep link
+// reproduces the exact view and a defaulted value never litters the URL. The hub's tab beacon keys on ?tab=
 // only, so these params never re-fire it.
 
 export const WINDOWS = ["today", "7d", "30d"];
 export const STATUSES = ["all", "active", "attention", "idle"];
-export const PARAM_DEFAULTS = { area: null, window: "7d", status: "all" };
+export const PARAM_DEFAULTS = { area: null, model: null, window: "7d", status: "all" };
 
 export function useHubParams() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -34,8 +33,8 @@ export function useHubParams() {
   return {
     tab: searchParams.get("tab"),
     area: searchParams.get("area") || PARAM_DEFAULTS.area,
-    // One-shot: a lane card's "Change model" link; the Models tab opens that
-    // lane's picker and drops the param.
+    model: searchParams.get("model") || PARAM_DEFAULTS.model,
+    // One-shot: opens that lane's model picker, then the param is dropped.
     lane: searchParams.get("lane"),
     window: WINDOWS.includes(windowParam) ? windowParam : PARAM_DEFAULTS.window,
     status: STATUSES.includes(statusParam) ? statusParam : PARAM_DEFAULTS.status,

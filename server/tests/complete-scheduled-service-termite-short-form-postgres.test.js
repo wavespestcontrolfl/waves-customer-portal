@@ -208,7 +208,7 @@ postgres('the termite short forms, through the real completion', () => {
       });
       expect(planned.body).not.toHaveProperty('code');
       expect(planned.status).toBe(200);
-      const sprayed = await complete(event, { standing_water: 'No', treatment_completed: 'Barrier treatment' }, [row('Backyard')], 'mosquito_event', ['recommendations'], { recommendations });
+      const sprayed = await complete(event, { treatment_completed: 'Barrier treatment' }, [row('Backyard')], 'mosquito_event', ['recommendations'], { recommendations });
       expect(sprayed.body).not.toHaveProperty('code');
       expect(sprayed.status).toBe(200);
       for (const f of [plan, event]) {

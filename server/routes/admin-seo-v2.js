@@ -40,6 +40,13 @@ router.get('/dashboard', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/seo/weekly-clicks
+router.get('/weekly-clicks', async (req, res, next) => {
+  try {
+    res.json({ weeks: await require('../services/seo/weekly-clicks').weeklyClicks() });
+  } catch (err) { next(err); }
+});
+
 // =========================================================================
 // QUERIES
 // =========================================================================

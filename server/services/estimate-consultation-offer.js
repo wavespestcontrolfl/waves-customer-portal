@@ -116,7 +116,8 @@ async function linkedLeadIdFor(estimateId, estimateData, conn = db, { lock = fal
 //   - accept-active (the caller's verdict) and quote-first: not drafted
 //     from a visit (estimate_data.scheduled_service_id — the assessment
 //     pre-draft already had its look, Codex #4853 r2 P1) and not grouped
-//     (estimate_group_id spans properties);
+//     (estimate_group_id spans properties), and not a one-time-only quote
+//     (quoteIsOneTimeOnly, whatever plan the lead asked about);
 //   - an unambiguous linked lead (linkedLeadIdFor) that is still the
 //     estimate's contact, passes leadLinkRefusal and wants a recurring plan;
 //   - the page's probe finds an open slot (#4853 r1 P2) at the address it
@@ -128,7 +129,7 @@ async function linkedLeadIdFor(estimateId, estimateData, conn = db, { lock = fal
 // Throws on unexpected errors — callers fail soft.
 async function estimateConsultationLead({ estimate, estimateData, acceptActive, context } = {}) {
   if (!leadInspectionLinkLive() || !acceptActive || !estimate) return null;
-  if (estimateData?.scheduled_service_id || estimate.estimate_group_id) return null;
+  if (quoteOffersNoVisit(estimate, estimateData)) return null;
   const leadId = await linkedLeadIdFor(estimate.id, estimateData);
   if (!leadId) return null;
 
@@ -191,6 +192,35 @@ async function estimateConsultationLead({ estimate, estimateData, acceptActive, 
 // own last estimate and opt-out reads.
 const FINAL_CHECK_SNAPSHOT = { isolationLevel: 'repeatable read', readOnly: true };
 
+// Owner 2026-12-24: the free visit is offered only on a quote that includes a recurring plan. Judged by the quote's own
+// content, never its service_interest label (most read just "Pest Control"): the page's and the accept's own one-time
+// verdict (isStructuralOneTimeOnlyEstimate), unless the priced container still holds a recurring line. A mixed quote and
+// a one-time-or-recurring choice both carry recurring content and keep the offer. A quote that shows neither keeps it too
+// and is logged, so a recurring customer never loses it to a shape this cannot read.
+const RECURRING_AMOUNT_KEYS = ['monthly', 'mo', 'monthlyTotal', 'monthlyAfterDiscount', 'annual', 'ann', 'annualTotal', 'annualAfterDiscount'];
+const hasRecurringAmount = (row) => RECURRING_AMOUNT_KEYS.some((key) => Number(row?.[key]) > 0);
+
+function quoteIsOneTimeOnly(estimate, estimateData) {
+  try {
+    const data = estimateData || {};
+    const container = require('./estimate-result-container').storedEstimateContainer(data, { pricingAuthority: estimate.pricing_authority }) || {};
+    const recurringRows = [container.lineItems, container.recurring?.services, container.results?.recurring?.services]
+      .filter(Array.isArray).flat();
+    if (Number(estimate.monthly_total) > 0 || Number(estimate.annual_total) > 0 || recurringRows.some(hasRecurringAmount)) return false;
+    if (require('../routes/estimate-public').isStructuralOneTimeOnlyEstimate(data, estimate)) return true;
+    logger.info(`[estimate-consultation-offer] estimate ${estimate.id}: no recurring plan or one-time price found, free visit kept`);
+  } catch (err) {
+    logger.warn(`[estimate-consultation-offer] estimate ${estimate?.id}: recurring plan check failed, free visit kept (${err.code || err.name || 'error'})`);
+  }
+  return false;
+}
+
+// The quote's own rules, judged before the probe and again after it: drafted from a visit, spanning properties, or
+// one-time only.
+function quoteOffersNoVisit(estimate, estimateData) {
+  return Boolean(estimateData?.scheduled_service_id || estimate.estimate_group_id) || quoteIsOneTimeOnly(estimate, estimateData);
+}
+
 // Owner 2026-12-02: a non-member pays the $75 rodent inspection, so an estimate for rodent work only never offers them
 // the free visit. A mixed estimate keeps it, and an active WaveGuard member always does.
 async function rodentInspectionFeeApplies(conn, estimate, estimateData) {
@@ -241,7 +271,7 @@ async function finalEligibility(estimateId, leadId, probedAddress, probedAddress
   if (typeof freshEstimateData === 'string') {
     try { freshEstimateData = JSON.parse(freshEstimateData); } catch { freshEstimateData = null; }
   }
-  if (freshEstimateData?.scheduled_service_id || freshEstimate.estimate_group_id) return null;
+  if (quoteOffersNoVisit(freshEstimate, freshEstimateData)) return null;
   // The estimate's address can change during the probe too; the slot the
   // probe found must still be at the estimate's own property.
   if (!sameProperty(freshEstimate.address, probedAddress)) return null;
@@ -304,6 +334,7 @@ module.exports = {
   // email division's payload builders).
   linkedLeadIdFor,
   rodentInspectionFeeApplies,
+  quoteIsOneTimeOnly,
   // The one "same property" rule (also the commercial first visit's signed-premises check, commercial-first-visit.js,
   // and the estimate-token assessment page's, estimate-assessment-public.js).
   sameProperty,

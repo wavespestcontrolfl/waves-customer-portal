@@ -26,6 +26,31 @@ function mapsUrl(address) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }
 
+// A gas stop has a map point and Google's place id in place of an address.
+function mapsPlace({ address, lat, lng, googlePlaceId }) {
+  if (address) return mapsUrl(address);
+  return googlePlaceId && lat != null ? `${mapsUrl(`${lat},${lng}`)}&query_place_id=${encodeURIComponent(googlePlaceId)}` : null;
+}
+
+function ReminderPlace({ item }) {
+  const href = mapsPlace(item);
+  if (!href) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-[14px]">
+      {item.address && <span className="text-zinc-700">{item.address}</span>}
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex min-h-[44px] items-center gap-1 font-medium text-sky-700 underline underline-offset-2"
+      >
+        Open Maps
+        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+      </a>
+    </div>
+  );
+}
+
 function partitionReminders(items, currentUserId, isAdmin) {
   const pending = [];
   const active = [];
@@ -113,20 +138,7 @@ function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatus
             {item.title}
           </p>
           <ReminderMetaLine item={item} selectedDate={selectedDate} />
-          {item.address && (
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-[14px]">
-              <span className="text-zinc-700">{item.address}</span>
-              <a
-                href={mapsUrl(item.address)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] items-center gap-1 font-medium text-sky-700 underline underline-offset-2"
-              >
-                Open Maps
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-            </div>
-          )}
+          <ReminderPlace item={item} />
           {item.notes && <p className="mt-1 text-[14px] text-ink-secondary">{item.notes}</p>}
         </div>
         <div className="u-mobile-slider flex flex-wrap items-center gap-1.5">

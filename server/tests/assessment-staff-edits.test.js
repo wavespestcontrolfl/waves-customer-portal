@@ -200,9 +200,9 @@ describe('saving lawn edits', () => {
       summary: 'Wording.',
       summary_max: 1000,
       findings: [
-        { name: CHINCH, label: 'chinch bug activity' },
-        { name: WEEDS, label: 'weed pressure' },
-        { name: DRY, label: 'general lawn stress' },
+        { name: CHINCH, label: 'chinch bug activity', names: [CHINCH] },
+        { name: WEEDS, label: 'weed pressure', names: [WEEDS] },
+        { name: DRY, label: 'general lawn stress', names: [DRY] },
       ],
       unreleased: true,
       edited_at: '2026-12-20T15:00:00.000Z',

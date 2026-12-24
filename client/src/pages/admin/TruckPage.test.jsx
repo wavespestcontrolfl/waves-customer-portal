@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { etDateString } from '../../lib/timezone';
@@ -30,10 +30,9 @@ describe('TruckPage', () => {
     window.innerWidth = 390;
     answers = {
       [`/admin/schedule?date=${etDateString()}`]: { services: [visit('1', 't1', 'Sam'), visit('2', 't2', 'Alex')] },
-      '/tech/truck-day': { trucks: [truck('t1', 'Truck A'), truck('t2', 'Truck B')], gas: { t1: { percent: 22, readAt: new Date().toISOString() } }, missingGateCodes: ['1'] },
+      '/tech/truck-day': { date: etDateString(), trucks: [truck('t1', 'Truck A'), truck('t2', 'Truck B')], gas: { t1: { percent: 22, readAt: new Date().toISOString() } }, missingGateCodes: ['1'], pickups: [{ name: 'SiteOne', website: null }] },
       '/admin/staff-chat/threads': { enabled: true, threads: [{ technicianId: 't1' }] },
       '/admin/inventory/order-cart': { readAt: 'a', lines: [] },
-      '/admin/inventory/order-cart/low': { readAt: 'a', low: [] },
       '/admin/inventory/tech-cart': { readAt: 'a', lines: [] },
     };
     adminFetch.mockImplementation(async (path) => { if (answers[path]) return answers[path]; throw new Error(`Unexpected ${path}`); });
@@ -46,13 +45,16 @@ describe('TruckPage', () => {
 
   it('the office lists every truck and opens one, with Message and Text only opening a conversation', async () => {
     mount('admin');
-    fireEvent.click(await screen.findByRole('button', { name: /Sam, Truck A.*first 8:00 AM.*Short 2 things.*22%/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Sam, Truck A.*Short 2 things/ }));
     expect(screen.queryByText(/Alex/)).toBeNull();
     expect(screen.getByRole('link', { name: 'Message Sam' }).getAttribute('href')).toBe('/admin/communications#tab=sms&staff=t1');
     expect(screen.getByRole('link', { name: 'Text Sample Customer' }).getAttribute('href')).toContain('action=sms');
-    expect(screen.getByRole('button', { name: 'Add Product A' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Stops' }));
-    expect(within(screen.getByTestId('truck-stop-1')).getByText('0.6 oz, short')).toBeTruthy();
+    expect(screen.getByText('Product A (0.6 oz)')).toBeTruthy();
+    expect(screen.getByText('Get gas (22% left)')).toBeTruthy();
+    expect(screen.getByText('Stop at SiteOne')).toBeTruthy();
+    // One at a time, gas and the store first.
+    expect(screen.getAllByRole('list')[0].getAttribute('aria-label')).toBe('Stops');
+    expect(screen.getByText('1 of 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('button', { name: /Alex, Truck B.*Ready/ })).toBeTruthy();
     expect(adminFetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
@@ -62,7 +64,7 @@ describe('TruckPage', () => {
     mount('admin', '/admin/dispatch?tab=truck&tech=t1');
     const text = await screen.findByRole('link', { name: 'Text Sample Customer' });
     expect(decodeURIComponent(text.getAttribute('href'))).toContain('2025550100');
-    await screen.findByRole('button', { name: 'Add Product A' });
+    await screen.findByText('Product A (0.6 oz)');
     const checks = fetch.mock.calls.length;
     const day = `/admin/schedule?date=${etDateString()}`;
     answers[day] = { services: answers[day].services.map((row) => ({ ...row, customerPhone: '+12025550199' })) };
@@ -81,13 +83,43 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual(['/admin/inventory/tech-cart', `/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
   });
 
+  it('one truck out is open already; a low product is said once, and another day has its own things', async () => {
+    const [date, other] = ['2099-01-02', '2099-01-03'];
+    answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] },
+      [`/admin/schedule?date=${other}`]: { services: [visit('2', 't1', 'Sam')] }, [`/tech/truck-day?date=${other}`]: { date: other, trucks: [], gas: {}, missingGateCodes: [] } };
+    mount('admin');
+    expect(await screen.findByRole('button', { name: 'Add Product A' })).toBeTruthy();
+    expect(screen.getAllByText('Product A (0.6 oz)')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.queryByText('Load')).toBeNull();
+    expect(screen.queryByText('Stops')).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'Saturday, January 3, 2099' }));
+    expect(screen.queryByText('Product A (0.6 oz)')).toBeNull();
+    expect(await screen.findByText('Load')).toBeTruthy();
+    expect(screen.queryByText('Low')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add Product A' })).toBeNull();
+  });
+
+  it('an empty tank reads as 0%, and a picked day that has passed gives way to the day the server sends', async () => {
+    const day = '2099-01-02';
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], date: day, trucks: [truck('t1', 'Truck A')], gas: { t1: { percent: 0, readAt: new Date().toISOString() } } };
+    answers[`/admin/schedule?date=${day}`] = { services: [visit('1', 't1', 'Sam')] };
+    // The server moves a day that is over on to the next route.
+    answers['/tech/truck-day?date=2099-01-03'] = answers['/tech/truck-day'];
+    mount('admin');
+    expect(await screen.findByText('Get gas (0% left)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'Saturday, January 3, 2099' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/tech/truck-day?date=2099-01-03'));
+    expect(await screen.findByText('Get gas (0% left)')).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Friday, January 2, 2099' }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('leaves out what has no reading, and says so when nothing loads', async () => {
-    answers['/tech/truck-day'] = { trucks: [], gas: {}, missingGateCodes: [] };
+    answers['/tech/truck-day'] = { date: etDateString(), trucks: [], gas: {}, missingGateCodes: [] };
     const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');
-    expect(await screen.findByText('No truck assigned.')).toBeTruthy();
-    expect(screen.queryByText('Gas')).toBeNull();
-    expect(screen.queryByText('Ready', { selector: 'span' })).toBeNull();
-    page.unmount();
+    expect(await screen.findByText('Product A (0.6 oz)')).toBeTruthy();
+    expect(screen.queryByText(/gas/i)).toBeNull();
+        page.unmount();
     delete answers['/tech/truck-day'];
     mount('technician');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy());

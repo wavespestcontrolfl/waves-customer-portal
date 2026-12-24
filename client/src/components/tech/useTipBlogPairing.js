@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { suggestedPost, suggestedTipId } from '../../lib/tech-tips';
 
 export function applyTipPickWithBlog(prev, id, { blogPosts, blogAvailable, pairedPostId }) {
   const isPairedCurrent = Boolean(pairedPostId && prev.blogPost?.id === pairedPostId);
@@ -56,7 +57,20 @@ function useRestoredUndoBlogPost({ blog, tips, form, restoredBlogIdRef, manualTo
   }, [tips, blogPosts, form.tipId, form.blogPost?.id, manualTouchedRef, setPairedPostId]);
 }
 
+// The sheet opens with a tip picked for this service (owner 2026-12-24). Once: a tip the tech takes off stays off, and one
+// already there (picked, typed, or put back by Undo) is left alone.
+export function useSuggestedTip({ library, restored = false, setForm }) {
+  const settled = useRef(restored);
+  useEffect(() => {
+    if (settled.current || !library) return;
+    settled.current = true;
+    const id = suggestedTipId(library);
+    if (id) setForm((prev) => (prev.tipId || prev.customTip.trim() ? prev : { ...prev, tipId: id }));
+  }, [library, setForm]);
+}
+
 export default function useTipBlogPairing({ service, form, tips, blog, setForm }) {
+  useSuggestedTip({ library: tips, restored: Boolean(service?.restoredFromUndo), setForm });
   const [pairedPostId, setPairedPostId] = useState(null);
   const restoredBlogIdRef = useRef(service?.restoredFromUndo?.blogPostId || null);
   const manualTouchedRef = useRef(Boolean(service?.restoredFromUndo && !restoredBlogIdRef.current));
@@ -64,11 +78,12 @@ export default function useTipBlogPairing({ service, form, tips, blog, setForm }
   useRestoredUndoBlogPost({ blog, tips, form, restoredBlogIdRef, manualTouchedRef, setForm, setPairedPostId });
   useEffect(() => {
     if (!blog.available || !form.tipId || form.blogPost || manualTouchedRef.current || restoredBlogIdRef.current) return;
-    const linked = blogPosts?.[form.tipId] || null;
+    // The tip the sheet starts with brings a post for the service when it has none of its own (owner 2026-12-24).
+    const linked = blogPosts?.[form.tipId] || (form.tipId === suggestedTipId(tips) ? suggestedPost(tips) : null);
     if (!linked) return;
     setForm((prev) => (prev.tipId === form.tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
     setPairedPostId(linked.id || linked.url || form.tipId);
-  }, [blog.available, form.tipId, form.blogPost, blogPosts, setForm]);
+  }, [blog.available, form.tipId, form.blogPost, blogPosts, tips, setForm]);
   const pickTip = (id) => {
     restoredBlogIdRef.current = null;
     const next = applyTipPickWithBlog(form, id, { blogPosts, blogAvailable: blog.available, pairedPostId });
@@ -82,5 +97,5 @@ export default function useTipBlogPairing({ service, form, tips, blog, setForm }
     setPairedPostId(null);
     setForm((prev) => ({ ...prev, blogPost: post }));
   };
-  return { pairedPostId, isPaired: (post) => Boolean(pairedPostId && post?.id === pairedPostId), pickTip, changeBlog };
+  return { pairedPostId, isPaired: (post) => Boolean(pairedPostId && post?.id === pairedPostId && blogPosts?.[form.tipId]?.id === post.id), pickTip, changeBlog };
 }

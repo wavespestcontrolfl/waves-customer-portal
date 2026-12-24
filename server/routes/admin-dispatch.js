@@ -590,7 +590,7 @@ async function loadPreviousRecommendations({ customerId, serviceType, serviceId,
 // hub posts matching every typed word, newest first, at most eight, each as
 // { id, title, url } under the one link rule (report-blog-post.js). The pick
 // rides /complete as blogPostId and is frozen there for every service but
-// WDO, termite pre-treat, and tree, shrub & palm (blogPostAllowedFor,
+// WDO, termite pre-treat, and palm-only visits (blogPostAllowedFor,
 // the completion's own rule), so any other visit answers { available: false }
 // too. Read-only; off = the answer is { available: false } with no database
 // read.
@@ -823,11 +823,8 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       date: /^\d{4}-\d{2}-\d{2}$/.test(visitDay || '') ? visitDay : new Date(),
       yard,
     });
-    // The 90-day window is ET calendar days: the database's own current
-    // date follows the session zone (UTC on Railway) and would roll the
-    // cutoff a day early through the Eastern evening. service_date is a
-    // DATE column, so the bound is the ET day string itself.
-    const sentSinceDay = etDateString(addETDays(new Date(), -90));
+    // Every tip this customer was ever sent, with no cut-off: the picker
+    // repeats none until all were seen (owner 2026-12-24).
     let sentRows = [];
     let prefs = null;
     if (svc.customer_id) {
@@ -841,7 +838,6 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
           .whereRaw("COALESCE(structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'")
           // an incomplete closeout freezes its picks but delivers no report
           .whereRaw("COALESCE(structured_notes->>'visitOutcome', '') <> 'incomplete'")
-          .where('service_date', '>=', sentSinceDay)
           .orderBy('service_date', 'desc')
           .select('service_date', db.raw("structured_notes->'techTips' AS tech_tips"))
           .catch(() => []),
@@ -4475,6 +4471,15 @@ async function settleRecapSupplies(serviceId, result) {
     }
   } catch (err) { logger.error(`[dispatch] recap supplies consumption failed: ${err.message}`); }
 }
+
+// The feet around the home a technician tapped, kept for that home's next visits.
+router.post('/:serviceId/home-feet', async (req, res, next) => {
+  try {
+    if (!(await assertRecapOwnership(req, res))) return;
+    const { ok, status, ...body } = await require('../services/pest-home-feet').saveHomeFeet(req.params.serviceId, req.body?.feet, { actorId: req.technicianId || null });
+    res.status(ok ? 200 : status).json(body);
+  } catch (err) { next(err); }
+});
 
 router.post('/:serviceId/pest-recap', async (req, res, next) => {
   try {

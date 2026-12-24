@@ -144,12 +144,6 @@ const REQUIRED_TEMPLATE_PLACEHOLDERS = Object.freeze({
   rain_out_moved_day_v2: Object.freeze(['new_option']),
   appointment_series_rescheduled_day_v1: Object.freeze(['start_date']),
   appointment_recurring_placement_confirmed_day_v1: Object.freeze(['start_date']),
-  // Outbound voicemail text-back: the callback number and the STOP footer
-  // for unlinked prospects are promises the lane makes (codex #4195 r1 P2).
-  outbound_voicemail_missed_you: Object.freeze(['first_name', 'callback_clause', 'optout_clause']),
-  outbound_voicemail_quote_request: Object.freeze(['first_name', 'callback_clause', 'optout_clause']),
-  outbound_voicemail_returning_call: Object.freeze(['first_name', 'callback_clause', 'optout_clause']),
-  outbound_voicemail_saw_text: Object.freeze(['first_name', 'callback_clause', 'optout_clause']),
   // Promised reschedule link: the link IS the promise. An edit that drops it
   // renders nothing the worker can send, so every promise on the queue parks
   // for manual review instead (codex #4293 r1 P2).

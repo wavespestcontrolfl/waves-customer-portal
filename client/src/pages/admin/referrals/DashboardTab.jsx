@@ -3,8 +3,8 @@ import { CompactStatSummary } from "../../../components/admin/CompactStatSummary
 import {
   BarList, CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WARN, ChartFigures, SplitBar,
 } from "../../../components/dashboard/chartPrimitives";
-import { CardBody, cn } from "../../../components/ui";
-import { Empty, ErrorRow, MilestoneTag, ROW, Section, StatusTag, fc, fd, friendName, promoterName } from "./parts";
+import { CardBody } from "../../../components/ui";
+import { Empty, ErrorRow, MilestoneTag, ROW, Section, fc, fd } from "./parts";
 
 // This month's clicks and results. The server's own rewards and ROI for the month count every converted referral, not
 // the rewards earned or paid, so they are never shown: the totals above hold the one figure for each.
@@ -40,8 +40,8 @@ function TopPromoters({ promoters }) {
   // The first page arrives sorted by conversions.
   const top = promoters.filter((p) => p.total_referrals_converted > 0).slice(0, 10);
   const most = top[0]?.total_referrals_converted;
+  if (!top.length) return null;
   return <Section title="Top promoters">
-    {!top.length && <Empty>No converted referrals yet</Empty>}
     {top.map((p, i) => (
       <div key={p.id} className={ROW}>
         <div className="flex items-center justify-between gap-3">
@@ -61,7 +61,7 @@ function TopPromoters({ promoters }) {
   </Section>;
 }
 
-export function DashboardTab({ stats, month, monthFailed, onRetryMonth, queue, promoters, errors, onRetry }) {
+export function DashboardTab({ stats, month, monthFailed, onRetryMonth, promoters, errors, onRetry }) {
   return <div className="space-y-4">
     {!stats && errors.stats && <ErrorRow what="referral stats" onRetry={onRetry} />}
     {stats && <Section title="All time"><CardBody><CompactStatSummary columns={3} ariaLabel="Referral totals" items={[
@@ -69,26 +69,10 @@ export function DashboardTab({ stats, month, monthFailed, onRetryMonth, queue, p
       { label: "Referrals", value: stats.totalReferrals, sub: `${stats.convertedReferrals} converted` },
       { label: "Pending", value: stats.pendingReferrals },
       { label: "Total rewards", value: fd(stats.totalRewardsDollars), sub: "earned or paid" },
-      { label: "Paid out", value: fc(stats.totalPaidOutCents), sub: `${stats.pendingPayouts} pending` },
+      { label: "Paid out", value: fc(stats.totalPaidOutCents), sub: stats.pendingPayouts > 0 ? `${stats.pendingPayouts} pending` : undefined },
       { label: "Program ROI", value: `${stats.programROI}%` },
     ]} /></CardBody></Section>}
     <MonthSection month={month} failed={monthFailed} onRetry={onRetryMonth} />
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {errors.queue ? <ErrorRow what="recent referrals" onRetry={onRetry} /> : (
-        <Section title="Recent activity">
-          {!queue.length && <Empty>No referrals yet</Empty>}
-          {queue.slice(0, 8).map((r) => (
-            <div key={r.id} className={cn(ROW, "flex items-center justify-between gap-3")}>
-              <div className="min-w-0">
-                <div className="font-medium text-zinc-900">{friendName(r)}</div>
-                <div className="text-ink-secondary">From {promoterName(r)} · {r.source || "portal"}</div>
-              </div>
-              <StatusTag status={r.status} />
-            </div>
-          ))}
-        </Section>
-      )}
-      {errors.promoters ? <ErrorRow what="top promoters" onRetry={onRetry} /> : <TopPromoters promoters={promoters} />}
-    </div>
+    {errors.promoters ? <ErrorRow what="top promoters" onRetry={onRetry} /> : <TopPromoters promoters={promoters} />}
   </div>;
 }
