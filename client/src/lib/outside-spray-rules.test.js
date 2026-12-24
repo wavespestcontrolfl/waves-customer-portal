@@ -120,9 +120,15 @@ describe('the quick sheet', () => {
 });
 
 it('the full form fills once from a trace and never over what was entered', () => {
-  const row = { byFeet: true, epaRegNumber: '101563-143', carrierGallons: '', totalAmount: '' };
+  const row = { byFeet: true, epaRegNumber: '101563-143', carrierGallons: '', totalAmount: '', rate: 0.5, rateUnit: 'fl_oz/gal', amountUnit: 'fl_oz' };
   expect(tracedSprayFill(row, HOME)).toEqual({ carrierGallons: 2, totalAmount: 1 });
   for (const other of [{ ...row, totalAmount: 3 }, { ...row, carrierGallons: 1 }, { ...row, byFeet: false }]) expect(tracedSprayFill(other, HOME)).toEqual({});
+  // The rate and the unit the technician chose before tracing hold; one that cannot be converted leaves the amount to them.
+  expect(tracedSprayFill({ ...row, amountUnit: 'tsp' }, HOME)).toEqual({ carrierGallons: 2, totalAmount: 6 });
+  expect(tracedSprayFill({ ...row, rate: '0.75' }, HOME)).toEqual({ carrierGallons: 2, totalAmount: 1.5 });
+  for (const other of [{ ...row, amountUnit: 'gal' }, { ...row, rate: '' }, { ...row, rateUnit: 'oz/1000sf' }]) expect(tracedSprayFill(other, HOME)).toEqual({});
+  // A tested sprayer's own output sets the gallons, as when the row opened.
+  expect(tracedSprayFill(row, HOME, { galPer1000: 1 }).carrierGallons).toBe(outsideSprayFor(row, HOME, { galPer1000: 1 }).gallons);
 });
 
 it('Talus 70 DF is never offered: its label bars residential areas', () => {

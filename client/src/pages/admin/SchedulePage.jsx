@@ -17599,7 +17599,7 @@ export function CompletionPanel({
         );
         if (areaRequirement?.unit !== "linear_ft") return p;
         if (Number(p.areaValue) > 0) return p;
-        return { ...p, areaValue: rounded, areaUnit: "linear_ft", ...tracedSprayFill(p, rounded) };
+        return { ...p, areaValue: rounded, areaUnit: "linear_ft", ...tracedSprayFill(p, rounded, bandOf({ cardDefaults: protocolCompletionDefaults })) };
       }),
     );
   }

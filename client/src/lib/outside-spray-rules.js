@@ -3,6 +3,7 @@
 // What an outside pest spray other than the house mix opens at (owner 2026-12-24): the feet around the home, a 6 ft band and the
 // label's rate, never a flat 4 fl oz. By EPA number, since names vary. A spray that is not here opens blank: check its label.
 // Tekko Pro and Archer are left out on purpose: their rate and band depend on the pest, which no form has asked by then.
+import { TSP_PER_FL_OZ } from './measure-units';
 import { TARGET_GAL_PER_1000, amountFor, bandGallons } from './pest-tanks';
 
 // fl oz per 1,000 sq ft: where a visit starts and the most the label allows.
@@ -56,11 +57,19 @@ export function outsideRowFields({ checkLabel = false, byFeet = false, rate }, p
   return { byFeet, carrierGallonsManual: true, totalAmount: sized ? sized.flOz : '', carrierGallons: sized ? sized.gallons : '' };
 }
 
-/** The full form's row once the home is traced: filled only when the technician has entered neither gallons nor an amount. */
-export function tracedSprayFill(row, feet) {
+// The amount units a traced spray can fill in; any other the technician chose stays blank.
+const PER_FL_OZ = { fl_oz: 1, tsp: TSP_PER_FL_OZ };
+
+/**
+ * The full form's row once the home is traced: filled only when the technician has entered neither gallons nor an amount, at the
+ * rate and in the unit the row shows by then.
+ */
+export function tracedSprayFill(row, feet, band = null) {
   if (!row?.byFeet || Number(row.carrierGallons) > 0 || Number(row.totalAmount) > 0) return {};
-  const sized = outsideSprayFor(row, feet);
-  return sized ? { carrierGallons: sized.gallons, totalAmount: sized.flOz } : {};
+  const inUnit = row.rateUnit === 'fl_oz/gal' && PER_FL_OZ[row.amountUnit];
+  const sized = inUnit && Number(row.rate) > 0 ? outsideSprayFor(row, feet, band) : null;
+  if (!sized) return {};
+  return { carrierGallons: sized.gallons, totalAmount: Math.round(amountFor(Number(row.rate), sized.gallons) * inUnit * 1000) / 1000 };
 }
 
 /** Temprid FX on a stinging-insect or fire ant visit goes on the nest itself at its own strength, never by the feet. */
