@@ -72,7 +72,7 @@ export default function ProtocolSopSheet({
     ? { sheetClass: "protocol-sop-sheet tech-field-portal font-sans", closeDensity: "touch" }
     : { sheetClass: "protocol-sop-sheet font-sans", closeDensity: "comfortable" };
   return (
-    <Sheet open={open} onClose={onClose} width="lg" ariaLabel={`${visitTitle || "Protocol"} Full SOP`} className={sheetClass}>
+    <Sheet swipeToClose open={open} onClose={onClose} width="lg" ariaLabel={`${visitTitle || "Protocol"} Full SOP`} className={sheetClass}>
       <SheetHeader className="gap-3">
         <div className="min-w-0">
           <h2 className="m-0 text-[20px] font-bold leading-snug pg-heading">{visitTitle || "Full SOP"}</h2>

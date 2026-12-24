@@ -3,7 +3,7 @@
 // Bait stations planned by AI before an install visit (GATE_STATION_AI_PLACEMENT, owner 2026-12-23 and 2026-12-24).
 //
 // Each run: read the answers that are back, then ask about new install visits. A home is asked about ONCE: its row is
-// claimed before the paid call and a claimed row is never sent again. The call goes through Gemini's batch API (half price,
+// claimed before the paid call, a claimed row is never sent again, and any other visit there uses the answer already paid for. The call goes through Gemini's batch API (half price,
 // back within minutes to hours), so a visit is picked up days ahead.
 //
 // An install visit is the first bait station visit of a program at a home with no station of that program, ever: installs
@@ -13,13 +13,18 @@ const logger = require('./logger');
 const MODELS = require('../config/models');
 const llmCost = require('./llm-cost');
 const { extractUsage } = require('./llm-dispatch-metrics');
+const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 const { stationSheetProgramFor } = require('./visit-station-facts');
 const { stationProgramForProfile } = require('./termite-stations');
 const { stampedDivergesSql } = require('./stamped-address');
+const { excludeHeld, rowIsHeld } = require('./visit-hold');
+const { storedEstimateContainer } = require('./estimate-result-container');
+const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { raiseAdminAlert } = require('./admin-alert-compose');
+const NotificationService = require('./notification-service');
 const { buildRead, readSpots, MAX_OUTPUT_TOKENS } = require('./station-placement-read');
 const { saveStationPhoto } = require('./station-map-photo');
 const { etDateString, addETDays, parseETDateTime, dateOnlyString, etParts } = require('../utils/datetime-et');
@@ -28,49 +33,70 @@ const TABLE = 'station_placement_plans';
 const DAYS_AHEAD = 7;
 const PER_RUN = 5;
 const MONTH_CAP_CENTS = 100;
-const BATCH_PRICE = 0.5;
 // The most one call can use: the photo and question measure about 2,000 tokens in, and maxOutputTokens stops the answer.
-const MOST_TOKENS = Object.freeze({ input_tokens: 6000, output_tokens: MAX_OUTPUT_TOKENS });
+const MOST_INPUT_TOKENS = 6000;
 const GIVE_UP_HOURS = 24;
 const OPEN_HOURS = [7, 20];
 
+const ONE_PER_VISIT = () => db.raw("(scheduled_service_id, program) WHERE status <> 'unused'");
 const settle = (id, patch) => db(TABLE).where({ id }).update({ ...patch, updated_at: db.fn.now() });
 
-// Cents for the tokens of one call at the model's price today, or null when that is not known.
-async function centsFor(usage) {
+// Rounded up to what the column holds, so many small calls never add up to more than the month shows.
+const centsOf = (usage, rates) => Math.ceil((llmCost.costUsd('gemini', usage, rates) || 0) * 100 * 1000 - 1e-6) / 1000;
+
+// What the call is sent with: the model, its prices now (kept on the row, so a later model or price change can't reprice a call
+// that is out) and the most it can cost, all of its output billed at the dearer of the answer's and the thinking's rate.
+async function termsOfCall() {
+  const model = MODELS.GEMINI_STATION_PLACEMENT;
   const { map } = await llmCost.loadPrices();
-  const usd = usage.input_tokens == null ? null : llmCost.costUsd('gemini', usage, llmCost.priceFor(map, MODELS.GEMINI_STATION_PLACEMENT));
-  return usd > 0 ? usd * 100 * BATCH_PRICE : null;
+  const rates = llmCost.batchRates(llmCost.priceFor(map, model));
+  const most = Math.max(...['output_tokens', 'reasoning_tokens'].map((kind) => centsOf({ input_tokens: MOST_INPUT_TOKENS, [kind]: MAX_OUTPUT_TOKENS }, rates)));
+  if (!(most > 0)) throw new Error(`no price for ${model}: nothing sent`);
+  return { most, rates: { model, input: rates.input, output: rates.output, reasoning: rates.reasoning, cacheRead: rates.cacheRead } };
+}
+
+// What the call cost, or null when its token counts are missing or do not add up to its own total: it then keeps the most.
+function centsSpent(response, rates) {
+  const usage = extractUsage('gemini', response);
+  const total = response.usageMetadata?.totalTokenCount;
+  const complete = usage.input_tokens > 0 && usage.output_tokens != null && total === usage.input_tokens + usage.output_tokens + (usage.reasoning_tokens || 0);
+  return complete ? centsOf(usage, rates) : null;
 }
 
 // ── Which visits ──────────────────────────────────────────────────────────
 
 const stationWork = (q) => q.whereRaw("ss.service_type ~* 'termite|rodent|bait'");
 
-async function upcomingVisits(now) {
-  return db('scheduled_services as ss')
+// Visits still to come: a visit on hold is off the route, so it is not one.
+const openVisits = () => excludeHeld(db('scheduled_services as ss')
     .join('customers as c', 'c.id', 'ss.customer_id')
     .whereIn('ss.status', ['pending', 'confirmed'])
-    .whereBetween('ss.scheduled_date', [etDateString(now), etDateString(addETDays(now, DAYS_AHEAD))])
     .whereNull('c.deleted_at')
     .modify(stationWork)
-    .orderBy(['ss.scheduled_date', 'ss.created_at'])
     .select('ss.*', 'c.first_name', db.raw('COALESCE(ss.service_address_zip, c.zip) as zip'),
       // The booked home, by the visit map's own rule (admin-dispatch.js property-map).
       db.raw(`COALESCE(ss.lat, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.latitude END) as home_lat`),
-      db.raw(`COALESCE(ss.lng, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.longitude END) as home_lng`));
-}
+      db.raw(`COALESCE(ss.lng, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.longitude END) as home_lng`)), 'ss');
+const upcomingVisits = (now) => openVisits()
+  .whereBetween('ss.scheduled_date', [etDateString(now), etDateString(addETDays(now, DAYS_AHEAD))])
+  .orderBy(['ss.scheduled_date', 'ss.created_at']);
+
+/** The booked home as its map's centre, or null when it is not on the map. */
+const homeOf = (visit) => (visit.home_lat == null || visit.home_lng == null ? null
+  : [visit.home_lat, visit.home_lng].map((degrees) => roundCentre(Number(degrees)).toFixed(5)).join(','));
 
 const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db);
 
-const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
+const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${visit.window_start || '99'} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
+// They use the bait station form at a home whose stations are already in the ground (services catalog). A termite install is
+// booked as termite_bait or termite_installation_setup.
+const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly'];
 const DONE_OR_UNDERWAY = ['completed', 'on_site', 'en_route'];
-
-const isPlanned = (visit, program) => db(TABLE).where({ scheduled_service_id: visit.id, program }).first('id');
 
 // A visit with a second form on it (pest and stations in one) keeps the full form, which has no plan to show: it is not asked
 // about, but it does count as the home's install here.
 async function isInstall(visit, program, now) {
+  if (NEVER_INSTALLS.includes((await profileOf(visit)).serviceKey)) return false;
   if (await db('termite_stations').where({ customer_id: visit.customer_id, program }).first('id')) return false;
   const others = await db('scheduled_services as ss')
     .where('ss.customer_id', visit.customer_id)
@@ -79,14 +105,23 @@ async function isInstall(visit, program, now) {
       .orWhere((ahead) => ahead.whereIn('ss.status', ['pending', 'confirmed']).where('ss.scheduled_date', '>=', etDateString(now))))
     .modify(stationWork)
     .select('ss.*');
-  for (const other of others) {
-    const first = DONE_OR_UNDERWAY.includes(other.status) || orderOf(other) < orderOf(visit);
-    if (first && stationProgramForProfile(await profileOf(other)) === program) return false;
+  for (const other of others.filter((row) => !rowIsHeld(row) || DONE_OR_UNDERWAY.includes(row.status))) {
+    const profile = await profileOf(other);
+    const first = DONE_OR_UNDERWAY.includes(other.status) || (!NEVER_INSTALLS.includes(profile.serviceKey) && orderOf(other) < orderOf(visit));
+    if (first && stationProgramForProfile(profile) === program) return false;
   }
   return true;
 }
 
-// The number of stations on the visit's estimate, or null. Every saved estimate shape keeps it on the program's own line.
+// The row's visit while it is still the install the row was made for, else null.
+async function installOf(row, now) {
+  const visit = await openVisits().where('ss.id', row.scheduled_service_id).first();
+  if (!visit || homeOf(visit) !== row.home || stationSheetProgramFor(await profileOf(visit)) !== row.program) return null;
+  return await isInstall(visit, row.program, now) ? visit : null;
+}
+
+// The number of stations on the visit's estimate, or null: from the mapped result, else the program's own line.
+const MAPPED = { termite: (r) => r?.tmBait?.sta, rodent: (r) => (r?.rodBait || r?.rodentBait)?.stations };
 const LINES = { termite: /^termite_bait/, rodent: /^rodent_bait/ };
 function countIn(node, program) {
   if (!node || typeof node !== 'object') return null;
@@ -99,28 +134,33 @@ function countIn(node, program) {
 }
 async function quotedCount(visit, program) {
   if (!visit.source_estimate_id) return null;
-  const row = await db('estimates').where({ id: visit.source_estimate_id }).first('estimate_data');
-  try {
-    return countIn(typeof row?.estimate_data === 'string' ? JSON.parse(row.estimate_data) : row?.estimate_data, program);
-  } catch { return null; }
+  const row = await db('estimates').where({ id: visit.source_estimate_id }).first('estimate_data', 'pricing_authority');
+  // A repriced estimate keeps the old result beside the one that counts.
+  const result = storedEstimateContainer(row?.estimate_data, { pricingAuthority: row?.pricing_authority }) || row?.estimate_data;
+  return [result?.results, result].map((shape) => Number(MAPPED[program](shape))).find((n) => n > 0) || countIn(result, program);
 }
 
 // ── Telling the office ────────────────────────────────────────────────────
 
 const REASONS = {
   roof_hidden: 'Trees hide the roof in the photo', shared_roof: 'The roof is shared with another home', off_the_map: 'The home does not fit the map picture',
+  other_roof: 'The photo reading landed on another roof',
+  too_many: 'The home needs more stations than a map holds',
   no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up',
 };
+const noticeKey = (visit, program) => `station-placement:${visit.id}:${program}`;
 async function tellOffice(visit, program, action, why, doneWhen) {
-  // A visit called off while the answer was out needs nobody.
-  if (!visit || !['pending', 'confirmed'].includes(visit.status)) return;
   const name = String(visit.first_name || '').trim().slice(0, 14).trim() || 'Customer';
   await raiseAdminAlert('schedule', {
     area: 'Schedule', action: `${name}: ${action}`, why, severity: 'needs-you', who: 'person', doneWhen,
     link: `/admin/customers?customerId=${encodeURIComponent(visit.customer_id)}`,
     subject: { type: 'visit', id: String(visit.id) },
-  }, { bell: true, dedupeKey: `station-placement:${visit.id}:${program}`, metadata: { customerId: visit.customer_id, scheduledServiceId: visit.id } });
+  }, { bell: true, dedupeKey: noticeKey(visit, program), dedupeOpenOnly: true, refreshOnDedupe: true, metadata: { customerId: visit.customer_id, scheduledServiceId: visit.id } });
 }
+// The notice no longer fits: the plan changed, or the visit is not the install any more.
+const closeNotice = (visit, program) => NotificationService._private.openToCloser(db('notifications').where({ recipient_type: 'admin' }), 'station-placement')
+  .whereRaw("metadata->>'dedupeKey' = ?", [noticeKey(visit, program)])
+  .update(NotificationService._private.doneColumns({ by: 'station-placement', resolution: 'The station plan changed', at: new Date(), keepExisting: true, conn: db }));
 const leftBlank = async (row, visit, reason, patch = {}) => {
   await settle(row.id, { status: 'blank', reason, ...patch });
   await tellOffice(visit, row.program, `${row.program} station map is blank`,
@@ -135,54 +175,55 @@ async function monthCents(now) {
   return Number(cents) || 0;
 }
 
-// The next run tries again while the visit is still days off; nothing was paid.
+// The next run tries again while the visit is still days off; nothing was paid, and the run's next home gets the turn.
 async function tryLater(row, visit, now, err) {
   logger.warn(`[station-placement] visit ${visit.id} not asked: ${err.message}`);
   if (dateOnlyString(visit.scheduled_date) > etDateString(addETDays(now, 1))) return db(TABLE).where({ id: row.id, status: 'claimed' }).del();
   return leftBlank(row, visit, 'no_photo', { cost_cents: 0 });
 }
 
+/** True when a call went out. */
 async function askAbout(visit, program, now) {
   // The worst this call can cost is booked while it is out, so the month can never pass the cap. No known price, no call.
-  const most = await centsFor(MOST_TOKENS);
-  if (!most) throw new Error(`no price for ${MODELS.GEMINI_STATION_PLACEMENT}: nothing sent`);
+  const { most, rates } = await termsOfCall();
   const capped = (await monthCents(now)) + most > MONTH_CAP_CENTS;
   const [row] = await db(TABLE).insert({
-    scheduled_service_id: visit.id, program, status: 'claimed', cost_cents: most, quoted_count: await quotedCount(visit, program),
-  }).onConflict(['scheduled_service_id', 'program']).ignore().returning('*');
-  if (!row) return;
-  if (capped) { await leftBlank(row, visit, 'month_cap', { cost_cents: 0 }); return; }
+    scheduled_service_id: visit.id, program, home: homeOf(visit), status: 'claimed', cost_cents: most, rates: JSON.stringify(rates), quoted_count: await quotedCount(visit, program),
+  }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
+  if (!row) return false;
+  if (capped) { await leftBlank(row, visit, 'month_cap', { cost_cents: 0 }); return false; }
   const county = resolveRestrictionCounty({ zip: visit.zip, city: visit.service_address_city });
   let read;
   try {
-    read = visit.home_lat == null || visit.home_lng == null ? null : await buildRead({ lat: Number(visit.home_lat), lng: Number(visit.home_lng), county });
+    read = !row.home ? null : await buildRead({ lat: Number(visit.home_lat), lng: Number(visit.home_lng), county });
     if (read) await saveStationPhoto(read.frame.photo, read.mapPhoto);
-  } catch (err) { await tryLater(row, visit, now, err); return; }
-  if (!read) { await leftBlank(row, visit, 'no_photo', { cost_cents: 0 }); return; }
+  } catch (err) { await tryLater(row, visit, now, err); return false; }
+  if (!read) { await leftBlank(row, visit, 'no_photo', { cost_cents: 0 }); return false; }
   try {
-    const batchName = await submitGeminiBatch(MODELS.GEMINI_STATION_PLACEMENT, read.request, { name: 'station-placement', key: row.id });
+    const batchName = await submitGeminiBatch(rates.model, read.request, { name: 'station-placement', key: row.id });
     await settle(row.id, { status: 'submitted', batch_name: batchName, photo: JSON.stringify(read.frame) });
   } catch (err) {
     // Refused before any work = free, so it may be asked again. Anything else may have been billed: never sent twice.
-    if (err.status >= 400 && err.status < 500) await tryLater(row, visit, now, err);
-    else await leftBlank(row, visit, 'no_answer');
+    if (err.status >= 400 && err.status < 500) { await tryLater(row, visit, now, err); return false; }
+    await leftBlank(row, visit, 'no_answer');
   }
+  return true;
 }
 
 // ── Reading the answers ───────────────────────────────────────────────────
 
-const visitOf = (row) => db('scheduled_services as ss').join('customers as c', 'c.id', 'ss.customer_id')
-  .where('ss.id', row.scheduled_service_id).first('ss.id', 'ss.customer_id', 'ss.status', 'c.first_name');
+// Null for an answer that was cut off, blocked or is not JSON.
 const parsed = (response) => {
+  if (geminiEnvelopeError(response, MAX_OUTPUT_TOKENS)) return null;
   try { return JSON.parse(response.candidates[0].content.parts.filter((p) => !p.thought).map((p) => p.text || '').join('')); } catch { return null; }
 };
 
 // The answer, or done: false while there is none. A read that fails is the same as no answer yet, so it still ends after a day.
 async function answerOf(row) {
   // A claim whose run died after the call may have been billed: it keeps its cost and is not sent again.
-  if (row.status === 'claimed') return { done: false };
+  if (!row.batch_name) return { done: false };
   try {
-    return await readGeminiBatch(row.batch_name, MODELS.GEMINI_STATION_PLACEMENT, { laneId: 'satellite', policyLabel: 'station_placement' });
+    return await readGeminiBatch(row.batch_name, row.rates.model, { laneId: 'station_placement', policyLabel: 'station_placement' });
   } catch (err) {
     logger.warn(`[station-placement] answer not read: ${err.message}`);
     return { done: false };
@@ -190,23 +231,66 @@ async function answerOf(row) {
 }
 
 async function collect(row, now) {
-  const visit = await visitOf(row);
-  const { done, response } = await answerOf(row);
-  if (!done && now - new Date(row.created_at) < GIVE_UP_HOURS * 3600 * 1000) return;
-  if (!response) { await leftBlank(row, visit, 'no_answer'); return; }
-  await savePlan(row, visit, response);
+  if (!row.answer) {
+    const { done, response } = await answerOf(row);
+    if (!done && now - new Date(row.created_at) < GIVE_UP_HOURS * 3600 * 1000) return;
+    if (response) {
+      const paid = { answer: JSON.stringify({ said: parsed(response) }), cost_cents: centsSpent(response, row.rates) ?? row.cost_cents };
+      await settle(row.id, paid);
+      Object.assign(row, { answer: JSON.parse(paid.answer) });
+    }
+  }
+  // Moved, rebooked, on hold, called off or switched while the answer was out: it is kept for the home, and nobody is told.
+  const visit = await installOf(row, now);
+  if (visit) await publish(row, visit);
+  else await settle(row.id, { status: 'unused' });
 }
 
-async function savePlan(row, visit, response) {
-  // An answer that names no usage keeps the most it could have cost.
-  const cost = { cost_cents: (await centsFor(extractUsage('gemini', response)).catch(() => null)) ?? row.cost_cents };
-  const { spots, blank } = readSpots(parsed(response), { frame: row.photo, program: row.program, quoted: row.quoted_count });
-  if (blank) { await leftBlank(row, visit, blank, cost); return; }
-  await settle(row.id, { status: 'planned', spots: JSON.stringify(spots), ...cost });
-  if (row.quoted_count && spots.length > row.quoted_count) {
-    await tellOffice(visit, row.program, 'more stations than quoted',
-      `The map plans ${spots.length} ${row.program} stations and the estimate has ${row.quoted_count}, so bring extra; the price does not change.`, 'install_finished');
+async function publish(row, visit) {
+  if (!row.answer) { await leftBlank(row, visit, 'no_answer'); return; }
+  const quoted = await quotedCount(visit, row.program);
+  const { spots, gap, blank } = readSpots(row.answer.said, { frame: row.photo, program: row.program, quoted });
+  if (blank) { await leftBlank(row, visit, blank, { spots: null, quoted_count: quoted }); return; }
+  await settle(row.id, { status: 'planned', reason: null, spots: JSON.stringify(spots), quoted_count: quoted });
+  const notes = [
+    quoted && spots.length > quoted && `The map plans ${spots.length} ${row.program} stations and the estimate has ${quoted}, so bring extra; the price does not change.`,
+    gap && `There is no soil for ${gap.feet} ft on the ${gap.side} side, so a drilled station may be needed there.`,
+  ].filter(Boolean);
+  if (!notes.length) await closeNotice(visit, row.program);
+  else await tellOffice(visit, row.program, quoted && spots.length > quoted ? 'more stations than quoted' : 'wide gap between stations', notes.join(' '), 'install_finished');
+}
+
+const roomThisMonth = async (now) => (await monthCents(now)) + (await termsOfCall()).most <= MONTH_CAP_CENTS;
+
+/**
+ * Whether the visit has its row already. It is set aside when it was read for another home (the address changed), when the visit
+ * is not the install any more, or when the month's limit left it blank and has room again. A new quoted number places the
+ * stations again.
+ */
+async function hasRow(visit, program, now) {
+  const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
+  if (!own || !['planned', 'blank'].includes(own.status)) return !!own;
+  if (own.home !== homeOf(visit) || !(await isInstall(visit, program, now)) || (own.reason === 'month_cap' && await roomThisMonth(now))) {
+    await settle(own.id, { status: 'unused' });
+    await closeNotice(visit, program);
+    return false;
   }
+  if (own.answer && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
+  return true;
+}
+
+/** Uses the answer already paid for at this home, whichever visit or program it was asked for. False when none was. */
+async function usePaidAnswer(visit, program) {
+  const home = homeOf(visit);
+  const paid = home && await db(TABLE).where({ home }).where('cost_cents', '>', 0).orderBy('created_at', 'desc').first();
+  if (!paid) return false;
+  // Still out: this visit gets its copy once it is back.
+  if (['claimed', 'submitted'].includes(paid.status)) return true;
+  const [copy] = await db(TABLE).insert({
+    scheduled_service_id: visit.id, program, home, status: 'submitted', photo: JSON.stringify(paid.photo), answer: paid.answer && JSON.stringify(paid.answer), quoted_count: null,
+  }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
+  if (copy) await publish(copy, visit);
+  return true;
 }
 
 // One home's trouble never stops the others.
@@ -224,9 +308,8 @@ async function runStationPlacement(now = new Date()) {
   await each(await upcomingVisits(now), async (visit) => {
     if (asked >= PER_RUN) return;
     const program = stationSheetProgramFor(await profileOf(visit));
-    if (!LINES[program] || await isPlanned(visit, program) || !(await isInstall(visit, program, now))) return;
-    asked += 1;
-    await askAbout(visit, program, now);
+    if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
+    if (await askAbout(visit, program, now)) asked += 1;
   });
   return { asked };
 }

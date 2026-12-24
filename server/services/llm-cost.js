@@ -310,6 +310,10 @@ function ratesForCall(p, prompt) {
 // Lanes whose calls send audio. Their totals price input with audioInputRates.
 const AUDIO_INPUT_LANES = new Set(['call_sound_check']);
 
+// Lanes whose calls go through the provider's batch API, billed at half the listed rates.
+const BATCH_LANES = new Set(['station_placement']);
+const batchRates = (rates) => rates && scaleRates(rates, 0.5);
+
 // The rates of a call whose input may be audio. Its input count has no audio share in it, so every input token
 // is priced at the dearer of the text and the audio input rate (a model with no listed audio rate bills audio as
 // text), and a cache read as plain input: the feed lists no cached-audio rate. The figure may read high, never low.
@@ -419,6 +423,7 @@ function foldLaneCosts(rows, prices) {
     // a session turn that reached a tier may be several shorter calls: unknown which rate applies
     if (r.row_kind === 'session_turn' && rates !== price) rates = null;
     if (AUDIO_INPUT_LANES.has(r.lane_id)) rates = audioInputRates(rates);
+    if (BATCH_LANES.has(r.lane_id)) rates = batchRates(rates);
     const cost = costUsd(r.provider, r, rates);
     if (cost == null) lane.unpricedCalls += calls;
     else {
@@ -737,6 +742,7 @@ async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
 module.exports = {
   audioInputRates,
   AUDIO_INPUT_LANES,
+  batchRates,
   pullPrices,
   loadPrices,
   laneCosts,

@@ -44,6 +44,12 @@ describe("lookupPretreatProduct", () => {
     });
   });
 
+  it("works out Navigator SC exactly as Taurus SC (the same fipronil and label volumes)", () => {
+    const work = (productName) => computePretreatChemistry({ productName, squareFootage: "2400" });
+    expect(lookupPretreatProduct("Navigator SC")).toMatchObject({ label: "Navigator SC", concentrationPct: "0.060", concentrateOzPerGal: 0.8 });
+    expect(work("Navigator SC")).toEqual(work("Taurus SC"));
+  });
+
   it("does not match unrelated products or prefixes without a word break", () => {
     expect(lookupPretreatProduct("Termidor HE")).toBeNull();
     expect(lookupPretreatProduct("")).toBeNull();

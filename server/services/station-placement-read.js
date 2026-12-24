@@ -9,6 +9,7 @@ const sharp = require('sharp');
 const R = require('./roof-imagery-geometry');
 const G = require('./station-placement-geometry');
 const { FRAME: MAP, photoName, countyFrameUrl } = require('./station-map-photo');
+const { MAX_ACTIVE_STATIONS } = require('./termite-stations');
 const { rodentBaitBracketFor } = require('./pricing-engine/service-pricing');
 
 const CROP_METERS = 66;
@@ -18,6 +19,9 @@ const VIEW_PX = 1024;
 const PIN_RADIUS = 0.035;
 const HIDDEN_TENTHS = 5;
 const MAX_OUTPUT_TOKENS = 4000;
+// The roof read must be the booked home's: the middle of its outline (or its map point) is on that roof or this close to it.
+const HOME_WITHIN_FT = 15;
+const PHOTO_EDGE = 5;
 const EDGE = 0.02;
 const MIN_HOUSE_SQFT = 300;
 // The roof-read's Sarasota source covers only the city; the county's own covers all of it.
@@ -160,35 +164,61 @@ function pinAt(frame, spot) {
   };
 }
 
+// { points, gap }: `gap` is a paved stretch of over 30 ft with no soil for a termite station, { feet, side }, for the office.
+const DRILL_FT = 30;
+const sideOf = (p, house) => {
+  const [dx, dy] = [p.x - middle(house.map((q) => q.x)), p.y - middle(house.map((q) => q.y))];
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : (dy > 0 ? 'south' : 'north');
+};
 function spotsFor(program, { house, by, door, cover, count }) {
   const [cages, patios, paved, water] = ['cage', 'patio', 'driveway', 'water'].map(by);
   if (program === 'termite') {
     const route = G.routeAround(house, cages, G.TERMITE_OFFSET_FT, { patios, water });
-    return G.placeTermite(route, house, [...paved, ...patios]).map((d) => G.pointAt(route, d));
+    const hard = [...paved, ...patios];
+    const spots = G.placeTermite(route, house, hard);
+    const { feet, from } = G.widestGap(route, spots);
+    const mid = G.pointAt(route, from + feet / 2);
+    // Stations keep clear of water by rule: only pavement is a place to drill.
+    const drill = feet > DRILL_FT && hard.some((area) => G.pointInPolygon(mid, area));
+    return { points: spots.map((d) => G.pointAt(route, d)), gap: drill ? { feet: Math.round(feet), side: sideOf(mid, house) } : null };
   }
   const wall = G.routeAround(house, [], G.RODENT_OFFSET_FT, { water });
   const outside = G.routeAround(house, cages, G.RODENT_OFFSET_FT, { patios, water });
-  return G.placeRodent(wall, house, count, { outside, blocked: [...cages, ...patios], paved, cover, door }).map((d) => G.pointAt(wall, d));
+  return { points: G.placeRodent(wall, house, count, { outside, blocked: [...cages, ...patios], paved, cover, door }).map((d) => G.pointAt(wall, d)), gap: null };
 }
 
-/**
- * The model's answer as { spots } or { blank: reason }. Never a guess: a shared roof, a roof under trees, a bad answer or a
- * home that does not fit the map gives a blank map. `quoted` is the number on the estimate, or null.
- */
-function readSpots(answer, { frame, program, quoted = null }) {
+// The booked home's roof in feet, or why there is none to trust: a bad answer, a shared roof, one under trees or another home's.
+function houseIn(answer, frame, feet) {
   if (!validAnswer(answer)) return { blank: 'bad_answer' };
-  if (answer.home === 'attached') return { blank: 'shared_roof' };
-  if (answer.home === 'hidden' || answer.hidden_tenths >= HIDDEN_TENTHS) return { blank: 'roof_hidden' };
-  const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
+  const unread = answer.hidden_tenths >= HIDDEN_TENTHS ? 'roof_hidden' : { attached: 'shared_roof', hidden: 'roof_hidden' }[answer.home];
+  if (unread) return { blank: unread };
+  // A roof that runs to the photo's edge goes on past it.
+  if (answer.roof.some((p) => Math.min(p.x, p.y) < PHOTO_EDGE || Math.max(p.x, p.y) > 1000 - PHOTO_EDGE)) return { blank: 'off_the_map' };
   const house = answer.roof.map(feet);
   // Crossed walls or a sliver is not a house: spots around it would be nonsense.
   if (G.polygonArea(house) < MIN_HOUSE_SQFT || !G.isSimplePolygon(house)) return { blank: 'bad_answer' };
+  const target = { x: frame.x, y: frame.y };
+  if (!G.pointInPolygon(target, house) && G.distanceToPolygonEdge(target, house) > HOME_WITHIN_FT) return { blank: 'other_roof' };
+  return { house };
+}
+
+/**
+ * The model's answer as { spots } or { blank: reason }. Never a guess: a roof that can't be trusted or a home that does not
+ * fit the map gives a blank map. `quoted` is the number on the estimate, or null.
+ */
+function readSpots(answer, { frame, program, quoted = null }) {
+  const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
+  const { house, blank } = houseIn(answer, frame, feet);
+  if (blank) return { blank };
   const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
-  const spots = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) }).map((spot) => pinAt(frame, spot));
+  if ([house, ...by('cage')].flat().some((p) => Math.max(Math.abs(p.x), Math.abs(p.y)) > G.ROOM_FT)) return { blank: 'off_the_map' };
+  const { points, gap } = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) });
+  const spots = points.map((point) => pinAt(frame, point));
   if (!spots.length || (program === 'rodent' && spots.length < count)) return { blank: 'no_room' };
+  if (spots.length > MAX_ACTIVE_STATIONS) return { blank: 'too_many' };
   if (spots.some((pin) => Math.min(pin.cx, pin.cy) < EDGE || Math.max(pin.cx, pin.cy) > 1 - EDGE)) return { blank: 'off_the_map' };
-  return { spots };
+  return { spots, gap };
 }
 
 const sourceById = (id) => (id === SARASOTA_COUNTY.source ? SARASOTA_COUNTY : R.findSourceById(id));

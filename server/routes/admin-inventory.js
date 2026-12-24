@@ -2,10 +2,10 @@ const express = require('express');
 const { parse: parseCsvSync } = require('csv-parse/sync');
 const router = express.Router();
 const db = require('../models/db');
-const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { categoryGroup } = require('../services/product-category-groups');
 const productPhotos = require('../services/product-photos');
+const readPhoto = require('../middleware/one-photo');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
@@ -1251,9 +1251,6 @@ router.patch('/lawn-outline-facts/:id', async (req, res, next) => {
 });
 
 // POST /:id/photo — the office's photo of a product, one image in the `photo` field (admin-only). Staff see it, never customers.
-const onePhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } }).single('photo');
-const readPhoto = (req, res, next) => onePhoto(req, res, (err) => (err instanceof multer.MulterError
-  ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The photo is larger than 15 MB' : 'Send one photo' }) : next(err)));
 router.post('/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
   try {
     if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid product id' });
@@ -4108,10 +4105,10 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
-    const product = await inventoryOperations.createCatalogProduct({
+    const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
       defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold,
-    }, { actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null });
+    }, { trx, actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null }));
     if (!product) return res.status(409).json({ error: 'An active product with this name already exists' });
 
     res.status(201).json(product);

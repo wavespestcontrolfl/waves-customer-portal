@@ -198,9 +198,7 @@ export default function PriceMatchPage() {
         // a stale race, or the operator just keeps clicking Send into the same failure.
         const actionable =
           action === "send" &&
-          (err.code === "not_configured" ||
-            err.code === "rejected" ||
-            err.code === "send_attempt_unrecorded");
+          ["not_configured", "rejected", "too_soon", "send_attempt_unrecorded"].includes(err.code);
         // Resync FIRST (the backend may have advanced the draft, e.g. pending ->
         // sending), then report any action failure against the current record.
         await loadDrafts();

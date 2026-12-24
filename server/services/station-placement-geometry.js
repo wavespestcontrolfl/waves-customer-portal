@@ -15,6 +15,8 @@
 
 const CELL_FT = 0.5;
 const HALF_FT = 110;
+// A house or cage past this would have its line cut off at the grid's edge.
+const ROOM_FT = HALF_FT - 10;
 const SIZE = Math.round((HALF_FT * 2) / CELL_FT);
 const TERMITE_SPACING_FT = 15;
 const TERMITE_LABEL_FT = 20;
@@ -323,6 +325,12 @@ function fillGaps(route, spots, paved) {
   return spots;
 }
 
+/** The widest stretch between two neighbouring stations: { feet, from: where it starts on the line }. */
+function widestGap(route, spots) {
+  return spots.map((d, i) => ({ feet: ((spots[(i + 1) % spots.length] - d + route.total) % route.total) || route.total, from: d }))
+    .reduce((best, gap) => (gap.feet > best.feet ? gap : best), { feet: 0 });
+}
+
 // The four outer corners in the house's own direction (its longest wall).
 function outerCorners(route, house) {
   const walls = house.map((a, i) => ({ a, b: house[(i + 1) % house.length] }));
@@ -396,8 +404,9 @@ function placeRodent(route, house, count, { outside = route, blocked = [], paved
 }
 
 module.exports = {
+  ROOM_FT,
   TERMITE_SPACING_FT, TERMITE_OFFSET_FT, RODENT_OFFSET_FT,
   polygonArea, isSimplePolygon, pointInPolygon, distanceToPolygonEdge,
   edgeField, alignRings, slide,
-  routeAround, pointAt, placeTermite, placeRodent,
+  routeAround, pointAt, placeTermite, placeRodent, widestGap,
 };
