@@ -1,4 +1,5 @@
 const db = require('../models/db');
+const { counterpartServiceName } = require('../config/service-name-aliases');
 
 const APPLICATION_CATEGORIES = new Set([
   'pest_control',
@@ -423,11 +424,14 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
   const serviceIds = [...new Set(jobs.map((job) => job.service_id).filter(Boolean))];
   const serviceNames = [...new Set(jobs
     .filter((job) => !job.service_id && job.service_type)
-    .map((job) => String(job.service_type).trim())
+    .flatMap((job) => [String(job.service_type).trim(), counterpartServiceName(job.service_type)])
     .filter(Boolean))];
+  const nameKey = (name) => String(name || '').trim().toLowerCase();
 
   const byId = new Map();
   const byName = new Map();
+  // A visit booked before a rename still carries the old name.
+  const rowNamed = (name) => byName.get(nameKey(name)) || byName.get(nameKey(counterpartServiceName(name)));
   if (serviceIds.length || serviceNames.length) {
     const q = knex('services').select(...REQUIREMENT_COLUMNS);
     q.where((qb) => {
@@ -437,14 +441,14 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
     const rows = strict ? await q : await q.catch(() => []);
     for (const row of rows) {
       byId.set(row.id, row);
-      byName.set(String(row.name || '').trim().toLowerCase(), row);
+      byName.set(nameKey(row.name), row);
     }
   }
 
   const addOnRows = await areaAddOnCatalogRowsByVisit(jobs, { knex, strict });
   for (const job of jobs) {
     const serviceType = job.service_type || job.metadata?.serviceType || null;
-    const catalogRow = byId.get(job.service_id) || byName.get(String(serviceType || '').trim().toLowerCase());
+    const catalogRow = byId.get(job.service_id) || rowNamed(serviceType);
     const own = normalizeRequirements(catalogRow || fallbackCatalogRowForJob(job), serviceType);
     const extraRows = addOnRows.get(String(job.id)) || [];
     const extra = extraRows.map((row) => normalizeRequirements(row));

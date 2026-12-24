@@ -10,6 +10,8 @@ const { SERVICE_RENAMES, counterpartServiceName } = require('../config/service-n
 const { serviceNameCandidates } = require('../services/service-completion-profiles');
 const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const TaxCalculator = require('../services/tax-calculator');
+const { resolveCloseoutRequirementsForJobs } = require('../services/service-closeout-requirements');
+const { normalizeBookingServiceKey, canonicalBookingServiceLabel } = require('../routes/booking')._internals;
 
 const KEY = 'rodent_dead_animal_removal';
 const OLD = 'Dead Rodent Removal & Odor Treatment';
@@ -75,6 +77,28 @@ describe('both names keep working', () => {
     expect(counterpartServiceName(OLD)).toBe(NEW);
     expect(serviceNameCandidates(OLD)).toContain(NEW);
     expect(serviceNameCandidates(NEW)).toContain(OLD);
+  });
+
+  // No service_id on the visit: the closeout rules come from the catalog row its name points at.
+  test.each([[OLD, NEW], [NEW, NEW], [NEW, OLD]])('a visit named "%s" gets the closeout rules of the row named "%s"', async (visitName, rowName) => {
+    const row = { id: 'svc-1', ...seed.SERVICE, ...seed.CLOSEOUT, name: rowName };
+    const knex = () => {
+      let names = [];
+      const q = {
+        select: () => q,
+        where(fn) { fn({ whereIn: (_col, list) => { names = list; } }); return q; },
+        catch: () => q,
+        then: (resolve) => resolve(names.includes(row.name) ? [row] : []),
+      };
+      return q;
+    };
+    const rules = (await resolveCloseoutRequirementsForJobs([{ id: 'v1', service_type: visitName }], { knex })).get('v1');
+    expect(rules).toMatchObject({ requiresApplicationLog: false, requiresCustomerNotice: false, requiresLicense: true, licenseCategory: 'GHP' });
+  });
+
+  test.each([OLD, NEW, 'Dead Rodent Removal & Odor Control'])('a booking request that only sends the label "%s" is accepted under the new name', (label) => {
+    expect(normalizeBookingServiceKey(label)).toBe(KEY);
+    expect(canonicalBookingServiceLabel(label)).toBe(NEW);
   });
 
   // The tax rule is found by looking for the visit's name inside the rule's label, so the label must keep the long name.
