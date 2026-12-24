@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -91,6 +91,7 @@ const MODULES = [
   ['complete-visit-tools', 'COMPLETE_VISIT_TOOLS', 'executeCompleteVisitTool'],
   ['place-call-tools', 'PLACE_CALL_TOOLS', 'executePlaceCallTool'],
   ['send-contract-tools', 'SEND_CONTRACT_TOOLS', 'executeSendContractTool'],
+  ['enter-expense-tools', 'ENTER_EXPENSE_TOOLS', 'executeEnterExpenseTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
   ['invoice-edit-tools', 'INVOICE_EDIT_TOOLS', 'executeInvoiceEditTool'],
@@ -193,6 +194,7 @@ const GATED_ACTIONS = {
   complete_visit: () => ibCompleteVisitLive(),
   place_call: () => ibPlaceCallLive(),
   send_contract: () => ibSendContractLive(),
+  enter_expense: () => ibEnterExpenseLive(),
   edit_invoice: () => ibInvoiceEditsLive(),
   archive_invoice: () => ibInvoiceEditsLive(),
   unarchive_invoice: () => ibInvoiceEditsLive(),

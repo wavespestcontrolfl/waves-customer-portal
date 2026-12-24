@@ -1930,7 +1930,7 @@ describe('reschedule — shared arrival window co-visit premise hydration', () =
     const { trxScheduled } = wireRescheduleMocks(svc);
     findConflictingVisits.mockResolvedValue([
       { id: 'svc-a1', technician_id: 'tech-1', customer_id: 'cust-a', visit_id: null },
-      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-b', visit_id: null },
+      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-a', visit_id: null },
     ]);
     const loadSpy = jest.spyOn(sharedWindows, 'loadServiceCoordsForSharedCheck').mockResolvedValue({
       lat: 27.4989,
@@ -1994,7 +1994,7 @@ describe('reschedule — shared arrival window co-visit premise hydration', () =
     wireRescheduleMocks(svc);
     findConflictingVisits.mockResolvedValue([
       { id: 'svc-a1', technician_id: 'tech-1', customer_id: 'cust-a', visit_id: null },
-      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-b', visit_id: null },
+      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-a', visit_id: null },
     ]);
     jest.spyOn(sharedWindows, 'loadServiceCoordsForSharedCheck').mockResolvedValue({
       lat: 27.4989,
@@ -2024,6 +2024,18 @@ describe('reschedule — shared arrival window co-visit premise hydration', () =
     )).rejects.toMatchObject({ statusCode: 409, code: 'SLOT_TAKEN' });
   });
 
+  test('a night writer finds the hour taken when another customer holds it, however near (owner 2026-12-24)', async () => {
+    jest.spyOn(require('../services/scheduling/blackout-dates'), 'isBlackoutDate').mockResolvedValue(false);
+    wireRescheduleMocks(service({
+      id: 'svc-a2', customer_id: 'cust-a', technician_id: 'tech-1', visit_id: null, lat: 27.4989, lng: -82.5748, estimated_duration_minutes: 25, window_start: '13:00:00', window_end: '14:00:00',
+    }));
+    findConflictingVisits.mockResolvedValue([{ id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-b', visit_id: null }]);
+    const verifySpy = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValue({ fits: true, order: ['svc-a2', 'svc-b1'], sharedHours: [15] });
+    await expect(SmartRebooker.reschedule('svc-a2', TARGET, { start: '15:00', end: '16:00' }, 'auto_dispatch', 'auto_dispatch'))
+      .rejects.toMatchObject({ statusCode: 409, code: 'SLOT_TAKEN' });
+    expect(verifySpy).not.toHaveBeenCalled();
+  });
+
   test('standalone reschedule without caller-owned options.trx NEVER defers whole-day shared check even when deferSharedArrivalCheckToCaller is true', async () => {
     jest.spyOn(require('../services/scheduling/blackout-dates'), 'isBlackoutDate').mockResolvedValue(false);
     const svc = service({
@@ -2041,7 +2053,7 @@ describe('reschedule — shared arrival window co-visit premise hydration', () =
     });
     wireRescheduleMocks(svc);
     findConflictingVisits.mockResolvedValue([
-      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-b', visit_id: null },
+      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-a', visit_id: null },
     ]);
     const verifySpy = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValue({
       fits: false,

@@ -25,6 +25,7 @@ const {
 const { etParts } = require('../utils/datetime-et');
 const { publicFindingEvidence, publicBasis } = require('../services/lawn-diagnostic-evidence');
 const { lawnReportInForce } = require('../services/assessment-staff-edits');
+const { groupByReading, labeledFindings, newSodLine, publicConfidence, wateringSequenceInForce } = require('../services/lawn-public-findings');
 const featureGates = require('../config/feature-gates');
 
 function evidenceGateLive() {
@@ -58,14 +59,6 @@ function parseJson(value, fallback = {}) {
   } catch {
     return fallback;
   }
-}
-
-const CONFIDENCE_VALUES = new Set(['low', 'moderate', 'high', 'unknown']);
-const SEVERITY_VALUES = new Set(['mild', 'moderate', 'severe']);
-
-function clampEnum(value, allowed) {
-  const key = String(value || '').toLowerCase();
-  return allowed.has(key) ? key : null;
 }
 
 // Generate the customer-facing finding note SERVER-SIDE from safe fields. The raw
@@ -110,6 +103,60 @@ function serverSeasonalNote(createdAt) {
   return SWFL_SEASONAL_NOTES[swflSeasonForMonth(etParts(d).month)] || null;
 }
 
+// Fixed response shape: only the keys named here ever leave the server, every
+// customer-visible string is scrubbed at egress, and enums are clamped to known
+// values. Even if a stale/buggy client stored unsanitized or extra nested data,
+// no raw AI text, brand/active-ingredient name, or confirmed-pest claim escapes.
+// Findings that read the same to the customer are listed once (groupByReading).
+function publicFindings(diagnosis, evidenceLive) {
+  // Allowlisted, confidence-gated labels — never the raw stored name, and never a
+  // named cause for a low/unknown finding.
+  return groupByReading(labeledFindings(diagnosis)).slice(0, 12).map(({ lead: { label: name, confidence, severity } }) => {
+    // Fixed copy selected by the label and confidence — never the stored
+    // observed_evidence / inferred_context / confirmation_step free text.
+    const evidence = evidenceLive ? publicFindingEvidence(name, confidence) : null;
+    return {
+      name,
+      confidence,
+      severity,
+      // Server-generated from the allowlisted label — never the raw client wording.
+      customer_note: safeFindingNote(name, confidence),
+      ...(evidence ? { evidence } : {}),
+    };
+  });
+}
+
+// Cause-specific expectations are published only when a confidence-gated public
+// finding still names that cause. `findings[].name` is already downgraded to a generic
+// symptom below moderate, so a stale/low stored expectation bucket can't leak
+// disease/insect/weed copy past the naming gate. turf_recovery is generic.
+function publicExpectations(expectations, findings) {
+  const gatedNames = findings.map((f) => f.name.toLowerCase()).join(' ');
+  const whenNamed = (cause, text) => (cause.test(gatedNames) && scrubCustomerText(text)) || null;
+  return {
+    weeds: whenNamed(/weed/, servedExpectation('weeds', expectations.weeds)),
+    fungus: whenNamed(/fung/, expectations.fungus),
+    insects: whenNamed(/chinch|caterpillar|grub|insect/, servedExpectation('insects', expectations.insects)),
+    turf_recovery: scrubCustomerText(expectations.turf_recovery) || null,
+  };
+}
+
+// Gate the hero summary + primary label by the MORE CONSERVATIVE of the top-level
+// diagnosis confidence and the matching primary finding's own confidence. A stale or
+// inconsistent contract (diagnosis.confidence 'high' but the primary finding 'low')
+// must not publish a named pest in the hero just because the top-level value is high.
+// `gate` decides the wording: a value that is missing or not one of ours never names
+// a cause. `shown` is what the page prints: null for a stored value we do not know.
+function heroConfidenceOf(diagnosis) {
+  const read = (value) => publicConfidence(value) || 'unknown';
+  const primaryRow = Array.isArray(diagnosis.findings)
+    ? diagnosis.findings.find((f) => f && f.name === diagnosis.primary_finding)
+    : null;
+  const stored = diagnosis.confidence;
+  const gate = lowerConfidence(stored == null ? null : read(stored), primaryRow && read(primaryRow.confidence)) || 'unknown';
+  return { gate, shown: stored == null || publicConfidence(stored) ? gate : null };
+}
+
 /**
  * Whitelist a stored diagnostic into the customer-facing report payload.
  * Pure + exhaustive allowlist: only the fields named here ever leave the server.
@@ -127,53 +174,15 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
   const diagnosis = contract.diagnosis || {};
   const watering = contract.watering || {};
   const ongoing = watering.ongoing_irrigation || {};
-  const expectations = contract.expectations || {};
 
-  // Fixed response shape: only the keys named here ever leave the server, every
-  // customer-visible string is scrubbed at egress, and enums are clamped to known
-  // values. Even if a stale/buggy client stored unsanitized or extra nested data,
-  // no raw AI text, brand/active-ingredient name, or confirmed-pest claim escapes.
-  const findings = Array.isArray(diagnosis.findings)
-    ? diagnosis.findings.slice(0, 12).map((finding) => {
-      // Allowlisted, confidence-gated label — never the raw stored name, and never a
-      // named cause for a low/unknown finding.
-      const name = safeConditionLabel(finding.name, finding.confidence);
-      const confidence = clampEnum(finding.confidence, CONFIDENCE_VALUES);
-      const evidence = evidenceLive ? publicFindingEvidence(name, confidence) : null;
-      return {
-        name,
-        confidence,
-        severity: clampEnum(finding.severity, SEVERITY_VALUES),
-        // Server-generated from the allowlisted label — never the raw client wording.
-        customer_note: safeFindingNote(name, confidence),
-        // Fixed copy selected by the two values above — never the stored
-        // observed_evidence / inferred_context / confirmation_step free text.
-        ...(evidence ? { evidence } : {}),
-      };
-    }).filter((f) => f.name)
-    : [];
+  const findings = publicFindings(diagnosis, evidenceLive);
 
   const firstName = contact.first_name
     || (typeof contact.name === 'string' ? contact.name.trim().split(/\s+/)[0] : null)
     || null;
 
-  // Gate the hero summary + primary label by the MORE CONSERVATIVE of the top-level
-  // diagnosis confidence and the matching primary finding's own confidence. A stale or
-  // inconsistent contract (diagnosis.confidence 'high' but the primary finding 'low')
-  // must not publish a named pest in the hero just because the top-level value is high.
-  const primaryRow = Array.isArray(diagnosis.findings)
-    ? diagnosis.findings.find((f) => f && f.name === diagnosis.primary_finding)
-    : null;
-  const heroConfidence = lowerConfidence(diagnosis.confidence, primaryRow && primaryRow.confidence);
-
-  // Cause-specific expectations are published only when a confidence-gated public
-  // finding still names that cause. `findings[].name` is already downgraded to a generic
-  // symptom below moderate, so a stale/low stored expectation bucket can't leak
-  // disease/insect/weed copy past the naming gate. turf_recovery is generic.
-  const gatedNames = findings.map((f) => (f.name || '').toLowerCase()).join(' ');
-  const hasWeedCause = /weed/.test(gatedNames);
-  const hasFungusCause = /fung/.test(gatedNames);
-  const hasInsectCause = /chinch|caterpillar|grub|insect/.test(gatedNames);
+  const { gate: heroConfidence, shown: shownConfidence } = heroConfidenceOf(diagnosis);
+  const newSod = newSodLine(contract);
 
   return {
     // Snapshots accept arbitrary strings at capture, so derive/allowlist at egress — a
@@ -183,24 +192,21 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     overall_status: overallStatusLabel(overallScore),
     // Confidence-gated (finding-level): a low/unknown report never names a cause here.
     summary: safeCustomerSummary(contract.customer_summary, heroConfidence),
+    // Fixed server line, only on an assessment that recorded sod still rooting.
+    ...(newSod ? { new_sod: newSod } : {}),
     // Allowlisted, confidence-gated label, never the raw stored primary_finding.
     primary_finding: diagnosis.primary_finding ? safeConditionLabel(diagnosis.primary_finding, heroConfidence) : null,
     // The conservative hero confidence, so the badge can't contradict a downgraded label.
-    confidence: clampEnum(heroConfidence, CONFIDENCE_VALUES),
+    confidence: shownConfidence,
     findings,
     // How many photos the read used and whether their quality held it back —
     // a fixed sentence, never the stored photo limitations (free text).
     ...(evidenceLive ? { basis: publicBasis({ photoCount, photoQuality: (contract.input_assessment || {}).photo_quality }) } : {}),
     watering: {
-      customer_sequence: scrubCustomerText(watering.customer_sequence) || null,
+      customer_sequence: scrubCustomerText(wateringSequenceInForce(contract)) || null,
       restriction_summary: scrubCustomerText(ongoing.restriction_summary_customer) || null,
     },
-    expectations: {
-      weeds: hasWeedCause ? (scrubCustomerText(servedExpectation('weeds', expectations.weeds)) || null) : null,
-      fungus: hasFungusCause ? (scrubCustomerText(expectations.fungus) || null) : null,
-      insects: hasInsectCause ? (scrubCustomerText(servedExpectation('insects', expectations.insects)) || null) : null,
-      turf_recovery: scrubCustomerText(expectations.turf_recovery) || null,
-    },
+    expectations: publicExpectations(contract.expectations || {}, findings),
     // Server-generated from scrubbed finding names — NOT contract.watch_items,
     // which is built from finding.confirmation_step (internal tech/QA text).
     watch_items: [...new Set(findings.map((f) => f.name).filter(Boolean))].slice(0, 6)

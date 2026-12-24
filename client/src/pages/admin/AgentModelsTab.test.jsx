@@ -7,172 +7,117 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeData } from "./agents/modelDraft.fixture";
+import { AREAS, makeData } from "./agents/modelDraft.fixture";
 
 vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
 
 import { adminFetch } from "../../utils/admin-fetch";
-import AgentModelsTab from "./AgentModelsTab";
+import AgentControlCenterTab from "./agents/AgentControlCenterTab";
 
 afterEach(cleanup);
-beforeEach(() => {
-  adminFetch.mockReset();
+
+// The hook has no screen of its own: these drive it where the owner does, from a lane's sheet and a model's page.
+const laneRead = ({ id, name, describe: what, area, primary, continuity }) => ({ id, name, describe: what, area, continuity, modelNow: primary.model, status: "active", ledger: "call", attentionReasons: [] });
+const USAGE = { window: { key: "30d", unit: "day", buckets: ["2026-12-23", "2026-12-24"] }, recording: true, costed: true, rows: [] };
+
+function serve({ models = async () => makeData(), search = { newest: [], results: [], unavailable: [] }, probe = (b) => ({ ok: true, provider: b.provider, id: b.id }), lanes } = {}) {
   adminFetch.mockImplementation(async (path, init) => {
-    if (path === "/admin/agents/models") return makeData();
-    if (path.startsWith("/admin/agents/models/search")) return { newest: [], results: [], unavailable: [] };
-    if (path === "/admin/agents/models/probe") return { ok: true, provider: JSON.parse(init.body).provider, id: JSON.parse(init.body).id };
+    if (path === "/admin/agents/models") return models();
+    if (path.startsWith("/admin/agents/models/search")) return typeof search === "function" ? search(path) : search;
+    if (path === "/admin/agents/models/probe") return probe(JSON.parse(init.body));
+    if (path.startsWith("/admin/agents/control/lanes")) return { lanes: (lanes || makeData().lanes).map(laneRead) };
+    if (path.startsWith("/admin/agents/control/usage")) return USAGE;
+    if (path.startsWith("/admin/agents/control/runs")) return { runs: [] };
     throw new Error(`unexpected fetch ${path}`);
   });
+}
+const withData = (edit) => async () => { const data = makeData(); edit(data); return data; };
+
+beforeEach(() => {
+  adminFetch.mockReset();
+  serve();
 });
 
-function renderTab(entry = "/admin/agents?tab=models") {
+const readsOf = (path) => adminFetch.mock.calls.filter(([p]) => p === path).length;
+const modelReads = () => readsOf("/admin/agents/models");
+
+function renderTab(entry = "/admin/agents?tab=overview", view = "areas") {
   render(
     <MemoryRouter initialEntries={[entry]}>
-      <AgentModelsTab />
+      <AgentControlCenterTab areas={AREAS} view={view} />
     </MemoryRouter>,
   );
 }
+async function openLane(name) {
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+  return screen.findByRole("dialog", { name: `${name} details` });
+}
+async function openPicker(name, leg = "Runs on") {
+  const sheet = await openLane(name);
+  fireEvent.click(await within(sheet).findByRole("button", { name: `Change ${leg}` }));
+  return screen.findByRole("dialog");
+}
+// Picks the first model offered; the review opens on its own.
+async function draftFirst(name, leg) {
+  fireEvent.click(within(await openPicker(name, leg)).getAllByRole("button", { name: "Use" })[0]);
+  await screen.findByRole("button", { name: "Copy env lines" });
+}
+const closeDialog = () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^(Close|Cancel)$/ }));
+const envBlock = () => [...document.querySelectorAll("pre")].map((e) => e.textContent).join("\n");
 
-describe("AgentModelsTab", () => {
-  it("renders one row per lane grouped by area, with model names only", async () => {
-    renderTab();
-    expect(await screen.findByText("SMS intent")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "SMS & messaging" })).toBeInTheDocument();
-    const card = screen.getByText("SMS intent").closest("[data-lane-model]");
-    expect(within(card).getByText("Claude Opus 4.8")).toBeInTheDocument();
-    expect(within(card).getByText("GPT-5.6 Luna")).toBeInTheDocument();
-    // No env / file vocabulary on a row.
-    expect(within(card).queryByText(/MODEL_FLAGSHIP|Model via|Where/)).toBeNull();
-    const draftCard = screen.getByText("SMS draft").closest("[data-lane-model]");
-    expect(within(draftCard).getByText("No backup")).toBeInTheDocument();
-  });
-
-  it("search narrows the lanes by every typed word across name, what it does, area and models, and survives a chip change", async () => {
-    renderTab();
-    await screen.findByText("SMS intent");
-    const search = screen.getByRole("searchbox", { name: "Search lanes" });
-    // GPT-5.6 Luna is the backup of SMS intent and of Intelligence Bar, and of no other lane.
-    fireEvent.change(search, { target: { value: "luna" } });
-    expect(screen.getByText("SMS intent")).toBeInTheDocument();
-    expect(screen.queryByText("SMS draft")).toBeNull();
-    expect(screen.queryByText("Report copy")).toBeNull();
-    // An area word plus a word from what the lane does: both must match.
-    fireEvent.change(search, { target: { value: "messaging reply" } });
-    expect(screen.getByText("SMS draft")).toBeInTheDocument();
-    expect(screen.queryByText("SMS intent")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "No backup" }));
-    expect(search).toHaveValue("messaging reply");
-    expect(screen.getByText("SMS draft")).toBeInTheDocument();
-    fireEvent.change(search, { target: { value: "no such lane" } });
-    expect(screen.getByText("No lanes match this filter.")).toBeInTheDocument();
-  });
-
-  it("a row opens to what the lane does and why it is locked, and badges only a lane that has a check", async () => {
-    renderTab();
-    const locked = (await screen.findByText("Deep audit")).closest("[data-lane-model]");
-    expect(within(locked).getByText("Bake-off")).toBeInTheDocument();
-    expect(within(locked).getByText("Verified")).toBeInTheDocument();
-    expect(within(locked).queryByRole("button", { name: /Change/ })).toBeNull();
-    expect(within(locked).queryByText("Audits the books")).toBeNull();
-    fireEvent.click(within(locked).getByRole("button", { name: "Show details for Deep audit" }));
-    expect(within(locked).getByText("Audits the books")).toBeInTheDocument();
-    expect(within(locked).getByText("pinned by ruling")).toBeInTheDocument();
-    // Unchecked is the usual case, so the row carries no badge for it; its details still say so.
-    const unchecked = screen.getAllByText("Intelligence Bar").map((e) => e.closest("[data-lane-model]")).find(Boolean);
-    expect(within(unchecked).queryByText("Unchecked")).toBeNull();
-    fireEvent.click(within(unchecked).getByRole("button", { name: "Show details for Intelligence Bar" }));
-    expect(within(unchecked).getByText("Nothing catches a regression after a switch except you.")).toBeInTheDocument();
-  });
-
+describe("useModelChanges, from the Overview", () => {
   it("does not refresh while a picker or unsaved model draft is open", async () => {
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    const modelReads = () => adminFetch.mock.calls.filter(([path]) => path === "/admin/agents/models").length;
+    const dialog = await openPicker("SMS intent");
     expect(modelReads()).toBe(1);
-
-    fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
-    await screen.findByRole("dialog");
     fireEvent(window, new Event("focus"));
     expect(modelReads()).toBe(1);
-
-    fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "Use" })[0]);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
     await screen.findByText(/lanes move after restart/);
     fireEvent(window, new Event("focus"));
     expect(modelReads()).toBe(1);
   });
 
-  it.each(["picker", "migration"])("resumes refresh after %s supersedes a foreground retry", async (dialogType) => {
+  it("a locked lane says why and offers no change", async () => {
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    adminFetch.mockRejectedValueOnce(new Error("registry unavailable"));
-    fireEvent(window, new Event("focus"));
-    await screen.findByRole("alert");
-    let resolveRetry;
-    adminFetch.mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve; }));
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(resolveRetry).toBeTypeOf("function"));
-    if (dialogType === "picker") {
-      fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
-    } else {
-      fireEvent.click(screen.getByRole("button", { name: /Move a model/ }));
-    }
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: dialogType === "picker" ? "Cancel" : "Close" }));
-    await act(async () => { resolveRetry(makeData()); });
-    const readsBefore = adminFetch.mock.calls.filter(([path]) => path === "/admin/agents/models").length;
-    fireEvent(window, new Event("focus"));
-    await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path === "/admin/agents/models")).toHaveLength(readsBefore + 1));
+    const sheet = await openLane("Deep audit");
+    expect(await within(sheet).findByText("Locked: pinned by ruling")).toBeInTheDocument();
+    expect(within(sheet).queryByRole("button", { name: /Change/ })).toBeNull();
   });
 
-  it("?area= narrows to that area and the No backup chip filters", async () => {
-    renderTab("/admin/agents?tab=models&area=ib");
-    expect(await screen.findByRole("heading", { name: "Intelligence Bar" })).toBeInTheDocument();
-    expect(screen.getAllByText("Intelligence Bar")).toHaveLength(2); // area heading + the one lane
-    expect(screen.queryByText("SMS intent")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "No backup" }));
-    expect(screen.getByText("No lanes match this filter.")).toBeInTheDocument();
-  });
-
-  it("a Change model link from Overview (?lane=) opens that lane's picker once", async () => {
-    const laneId = makeData().lanes.find((l) => l.name === "SMS intent").id;
-    renderTab(`/admin/agents?tab=models&lane=${laneId}`);
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("SMS intent")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: /Cancel|Close/ }));
+  it("a ?lane= link opens that lane's picker once", async () => {
+    renderTab("/admin/agents?tab=models&lane=sms_intent", "models");
+    expect(within(await screen.findByRole("dialog")).getByText("SMS intent")).toBeInTheDocument();
+    closeDialog();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("picking a model for a lane drafts the shared setting and the review dialog shows the env line", async () => {
+  it("picking a model for a lane drafts the shared setting and opens the review on its env line", async () => {
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
-    // Dialog lists what the lane can run; Use probes then drafts.
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await openPicker("SMS intent");
     expect(within(dialog).getByText("Claude Opus 5")).toBeInTheDocument();
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/agents/models/probe", expect.objectContaining({ method: "POST" })));
-    // The selector moves every unpinned follower: SMS intent, SMS draft, Deep audit.
-    expect(await screen.findByText(/lanes move after restart/)).toHaveTextContent(/^3 lanes move after restart$/);
-    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     expect(await screen.findByText("MODEL_FLAGSHIP=m2")).toBeInTheDocument();
-    // Two of the moving lanes have nothing to degrade to — the dialog says so instead of promising a backup.
+    expect(readsOf("/admin/agents/models/probe")).toBe(1);
+    // The selector moves every unpinned follower: SMS intent, SMS draft, Deep audit.
+    expect(screen.getByText(/lanes move after restart/)).toHaveTextContent(/^3 lanes move after restart$/);
+    // Two of the moving lanes have nothing to degrade to: the dialog says so instead of promising a backup.
     expect(screen.getByText(/No backup for SMS draft, Deep audit/)).toBeInTheDocument();
     expect(screen.queryByText(/Every moving lane keeps its backup/)).toBeNull();
+    closeDialog();
+    expect(screen.getAllByText("Changing")).toHaveLength(3);
   });
 
   it("drops the pending bar into the shell's bottom padding so list rows never show under it", async () => {
-    // .admin-main pads its bottom (MAIN_PADDING in AdminLayoutV2.jsx): on
-    // desktop the whole padding, on a phone the part past the 56px tab bar.
-    // A bottom-0 bar pinned above that padding and list rows showed through.
+    // .admin-main pads its bottom (MAIN_PADDING in AdminLayoutV2.jsx): on desktop the whole padding, on a phone the
+    // part past the 56px tab bar. A bottom-0 bar pinned above that padding and list rows showed through.
     const shell = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../components/AdminLayoutV2.jsx"), "utf8");
     const padding = shell.match(/const MAIN_PADDING = \[\s*\{ top: \d+, bottom: (\d+), x: \d+ \},\s*\{ top: "[^"]*", bottom: "calc\(56px \+ env\(safe-area-inset-bottom\) \+ (\d+)px\)"/);
     expect(padding, "MAIN_PADDING in AdminLayoutV2.jsx").not.toBeNull();
     const [, desktop, phone] = padding;
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Use" })[0]);
-    const bar = (await screen.findByText(/lanes move after restart/)).closest(".sticky");
+    await draftFirst("SMS intent");
+    const bar = screen.getByText(/lanes move after restart/).closest(".sticky");
     expect(bar).toHaveClass(`bottom-[-${phone}px]`, `md:bottom-[-${desktop}px]`);
     expect(bar).not.toHaveClass("bottom-0");
     // On a phone the tab bar below it already clears the home indicator.
@@ -180,229 +125,187 @@ describe("AgentModelsTab", () => {
   });
 
   it("a lane on an overridden selector can delete the override, back to the registry default", async () => {
-    adminFetch.mockImplementation(async (path) => {
-      if (path === "/admin/agents/models") {
-        const data = makeData();
-        Object.assign(data.selectors[0], { overridden: true, overrideEnv: "MODEL_FLAGSHIP", codeDefault: "m2", unpinnedModel: "m2" });
-        return data;
-      }
-      if (path.startsWith("/admin/agents/models/search")) return { newest: [], results: [], unavailable: [] };
-      throw new Error(path);
-    });
+    serve({ models: withData((d) => Object.assign(d.selectors[0], { overridden: true, overrideEnv: "MODEL_FLAGSHIP", codeDefault: "m2", unpinnedModel: "m2" })) });
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await openPicker("SMS intent");
     fireEvent.click(within(dialog).getByRole("button", { name: /Remove the FLAGSHIP override · back to the registry default \(Claude Opus 5\)/ }));
-    expect(await screen.findByText(/lanes move after restart/)).toHaveTextContent(/^3 lanes move after restart$/);
-    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     expect(await screen.findByText(/# delete MODEL_FLAGSHIP \(unpin → Claude Opus 5\)/)).toBeInTheDocument();
+    expect(screen.getByText(/lanes move after restart/)).toHaveTextContent(/^3 lanes move after restart$/);
   });
 
   it("moving a lane's backup never promises that backup as coverage", async () => {
     renderTab();
-    await screen.findByText("SMS intent");
-    const card = screen.getAllByText("Intelligence Bar").map((e) => e.closest("[data-lane-model]")).find(Boolean); // the lane card, not the area heading
-    fireEvent.click(within(card).getByRole("button", { name: "Show details for Intelligence Bar" }));
-    const change = within(card).getAllByRole("button", { name: "Change" });
-    fireEvent.click(change[change.length - 1]); // the backup leg (OPENAI_FAST)
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/agents/models/probe", expect.objectContaining({ method: "POST" })));
-    fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    expect(await screen.findByText(/No backup for SMS intent, Intelligence Bar/)).toBeInTheDocument();
+    await draftFirst("Intelligence Bar", "Backup");
+    expect(screen.getByText(/No backup for SMS intent, Intelligence Bar/)).toBeInTheDocument();
     expect(screen.queryByText(/Every moving lane keeps its backup/)).toBeNull();
   });
 
-  it("an unverified draft keeps its warning until THAT draft is replaced or discarded", async () => {
-    adminFetch.mockImplementation(async (path, init) => {
-      if (path === "/admin/agents/models") return makeData();
-      if (path.startsWith("/admin/agents/models/search")) return { newest: [], results: [], unavailable: [] };
-      if (path === "/admin/agents/models/probe") {
-        const body = JSON.parse(init.body);
-        return body.id === "m2" ? { ok: false, reason: "no_key" } : { ok: true, provider: body.provider, id: body.id }; // only Opus 5 is unverifiable here
-      }
-      return {};
-    });
+  it("an unverified draft keeps its warning until THAT draft is replaced or undone", async () => {
+    serve({ probe: (b) => (b.id === "m2" ? { ok: false, reason: "no_key" } : { ok: true, provider: b.provider, id: b.id }) }); // only Opus 5 cannot be checked here
     renderTab();
-    const sms = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    fireEvent.click(within(sms).getByRole("button", { name: /Change/ }));
-    let dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Claude Opus 5 (m2) → cannot be checked here → unverified
-    expect(await screen.findByText(/Drafted UNVERIFIED/)).toHaveTextContent(/Claude Opus 5 \(MODEL_FLAGSHIP\)/);
+    await draftFirst("SMS intent");
+    expect(screen.getByText(/Drafted UNVERIFIED/)).toHaveTextContent(/Claude Opus 5 \(MODEL_FLAGSHIP\)/);
+    closeDialog();
     // A later VERIFIED pick on another env must not clear it.
-    const ib = screen.getAllByText("Intelligence Bar").map((e) => e.closest("[data-lane-model]")).find(Boolean);
-    fireEvent.click(within(ib).getByRole("button", { name: "Show details for Intelligence Bar" }));
-    const change = within(ib).getAllByRole("button", { name: "Change" });
-    fireEvent.click(change[change.length - 1]);
-    dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
-    await waitFor(() => expect(adminFetch.mock.calls.filter((c) => c[0] === "/admin/agents/models/probe")).toHaveLength(2));
+    await draftFirst("Intelligence Bar", "Backup");
+    expect(readsOf("/admin/agents/models/probe")).toBe(2);
     expect(screen.getByText(/Drafted UNVERIFIED/)).toHaveTextContent(/MODEL_FLAGSHIP/);
-    // Discarding the unverified draft clears its warning.
-    fireEvent.click(screen.getByRole("button", { name: "Discard change to SMS intent" }));
+    closeDialog();
+    const sheet = await openLane("SMS intent");
+    fireEvent.click(within(sheet).getAllByRole("button", { name: "Undo" })[0]);
     await waitFor(() => expect(screen.queryByText(/Drafted UNVERIFIED/)).toBeNull());
   });
 
-  it("discarding a selector draft also drops the hold it generated for a locked follower", async () => {
-    adminFetch.mockImplementation(async (path, init) => {
-      if (path === "/admin/agents/models") {
-        const data = makeData();
-        // A locked lane that follows FLAGSHIP through its own UNSET env: drafting FLAGSHIP holds it via PIN_PROBE.
-        data.lanes.push({ id: "mentions_prober", name: "Mentions prober", describe: "Probes the answer engines", area: "sms", continuity: "verified", inbound: false, lock: { label: "Measurement probe", detail: "frozen" }, fanout: false, applies: "restart", primary: { model: "m1", selector: "FLAGSHIP", pinEnv: "PIN_PROBE", setEnv: null, pinned: false, unpinnedModel: "m1", accepts: { providers: ["anthropic"], cap: "text", deep: false }, live: false }, fallback: null, retry: null, also: [] });
-        return data;
-      }
-      if (path.startsWith("/admin/agents/models/search")) return { newest: [], results: [], unavailable: [] };
-      if (path === "/admin/agents/models/probe") return { ok: true, provider: JSON.parse(init.body).provider, id: JSON.parse(init.body).id };
-      return {};
-    });
+  it("undoing a selector draft also drops the hold it generated for a locked follower", async () => {
+    // A locked lane that follows FLAGSHIP through its own UNSET env: drafting FLAGSHIP holds it via PIN_PROBE.
+    serve({ models: withData((d) => d.lanes.push({ id: "mentions_prober", name: "Mentions prober", describe: "Probes the answer engines", area: "sms", continuity: "verified", inbound: false, lock: { label: "Measurement probe", detail: "frozen" }, fanout: false, applies: "restart", primary: { model: "m1", selector: "FLAGSHIP", pinEnv: "PIN_PROBE", setEnv: null, pinned: false, unpinnedModel: "m1", accepts: { providers: ["anthropic"], cap: "text", deep: false }, live: false }, fallback: null, retry: null, also: [] })) });
     renderTab();
-    const sms = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    fireEvent.click(within(sms).getByRole("button", { name: /Change/ }));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
-    fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    const envBlock = () => Array.from(document.querySelectorAll("pre")).map((e) => e.textContent).join("\n");
-    await waitFor(() => expect(envBlock()).toMatch(/MODEL_FLAGSHIP=m2/));
+    await draftFirst("SMS intent");
+    expect(envBlock()).toMatch(/MODEL_FLAGSHIP=m2/);
     expect(envBlock()).toMatch(/PIN_PROBE=m1/); // the hold
-    fireEvent.click(screen.getByRole("button", { name: "Discard change to SMS intent" }));
-    await waitFor(() => expect(envBlock()).not.toMatch(/MODEL_FLAGSHIP=m2/));
-    expect(envBlock()).not.toMatch(/PIN_PROBE=m1/);
+    closeDialog();
+    fireEvent.click(within(await openLane("SMS intent")).getByRole("button", { name: "Undo" }));
     expect(screen.queryByText(/lanes? moves? after restart/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull(); // no change left, the hold included
   });
 
   it("a fan-out lane shows its second model as running alongside, not as a backup", async () => {
-    adminFetch.mockImplementation(async (path) => {
-      if (path === "/admin/agents/models") {
-        const data = makeData();
-        data.lanes[0].fanout = true;
-        return data;
-      }
-      throw new Error(path);
-    });
+    serve({ models: withData((d) => { d.lanes[0].fanout = true; }) });
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    expect(within(card).getByText(/Alongside/)).toBeInTheDocument();
-    expect(within(card).queryByText(/Backup/)).toBeNull();
+    const sheet = await openLane("SMS intent");
+    expect(await within(sheet).findByText("Alongside")).toBeInTheDocument();
+    expect(within(sheet).queryByText(/Backup/)).toBeNull();
   });
 
-  it("on a guarded ladder a backup that equals the primary is hidden (never called) and the retry becomes the backup — until a draft splits them", async () => {
-    adminFetch.mockImplementation(async (path, init) => {
-      if (path.startsWith("/admin/agents/models/search")) return { newest: [], results: [], unavailable: [] };
-      if (path === "/admin/agents/models/probe") return { ok: true, provider: JSON.parse(init.body).provider, id: JSON.parse(init.body).id };
-      if (path === "/admin/agents/models") {
-        const data = makeData();
-        const lane = data.lanes[0];
-        lane.skipsEqualLeg = true;
-        lane.retry = { ...lane.fallback, model: "m3", unpinnedModel: "m3" };
-        lane.fallback = { ...lane.fallback, model: "m1", unpinnedModel: "m1", skipped: true }; // same as primary m1
-        return data;
-      }
-      throw new Error(path);
-    });
+  it("on a guarded ladder a backup equal to the primary is marked not used, until a draft splits them", async () => {
+    serve({ models: withData(({ lanes: [lane] }) => {
+      lane.skipsEqualLeg = true;
+      lane.retry = { ...lane.fallback, model: "m3", unpinnedModel: "m3" };
+      lane.fallback = { ...lane.fallback, model: "m1", unpinnedModel: "m1", skipped: true }; // same as primary m1
+    }) });
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
-    expect(within(card).getByText(/Backup/)).toBeInTheDocument();
-    expect(within(card).getByText("GPT-5.6 Terra")).toBeInTheDocument();
-    expect(within(card).queryByText(/then/)).toBeNull();
-    // Drafting the primary onto Opus 5 splits it from the backup: the Opus 4.8
-    // rung runs again, so the chain shows it, then Terra.
-    fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
-    // The dialog also carries the lane name, so re-find the lane card itself.
-    const cardNow = () => screen.getAllByText("SMS intent").map((e) => e.closest("[data-lane-model]")).find((c) => c && /Runs on/.test(c.textContent));
-    await waitFor(() => expect(within(cardNow()).getByText(/then/)).toBeInTheDocument());
-    expect(within(cardNow()).getByText("Claude Opus 4.8")).toBeInTheDocument();
+    let sheet = await openLane("SMS intent");
+    expect(await within(sheet).findByText("Backup, not used: same model")).toBeInTheDocument();
+    expect(within(sheet).getByText("Backup").closest("li")).toHaveTextContent("GPT-5.6 Terra");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    await draftFirst("SMS intent");
+    closeDialog();
+    sheet = await openLane("SMS intent");
+    expect(within(sheet).getByText("Backup").closest("li")).toHaveTextContent("Claude Opus 4.8");
+    expect(within(sheet).getByText("Second backup").closest("li")).toHaveTextContent("GPT-5.6 Terra");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    // The backup the draft brings back counts everywhere, not only in the sheet.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search lanes, models and usage" }), { target: { value: "opus 4.8 intent" } });
+    expect(within(screen.getByRole("region", { name: "Results" })).getByRole("button", { name: /^SMS intent/ })).toBeInTheDocument();
   });
 
-  it("a failed load offers Retry, and a failed refresh keeps the lanes on screen", async () => {
+  it("a failed registry read offers Retry and keeps the lanes; a background recovery clears the error", async () => {
     let fail = true;
-    adminFetch.mockImplementation(async (path) => {
-      if (path === "/admin/agents/models") {
-        if (fail) throw new Error("upstream 502");
-        return makeData();
-      }
-      throw new Error(path);
-    });
+    serve({ models: async () => { if (fail) throw new Error("upstream 502"); return makeData(); } });
     renderTab();
     expect(await screen.findByRole("alert")).toHaveTextContent("upstream 502");
+    expect(screen.getByRole("button", { name: /^SMS intent/ })).toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("SMS intent")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    fail = true;
+    fireEvent(window, new Event("focus"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("upstream 502");
+    fail = false;
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
-  it("clears a background refresh error after automatic recovery", async () => {
-    renderTab();
-    await screen.findByText("SMS intent");
-    adminFetch.mockRejectedValueOnce(new Error("temporary registry outage"));
+  it.each(["picker", "move"])("resumes refresh after a %s supersedes a foreground retry", async (kind) => {
+    let hold = null;
+    let fail = false;
+    serve({ models: () => {
+      if (hold) return hold;
+      return fail ? Promise.reject(new Error("registry unavailable")) : Promise.resolve(makeData());
+    } });
+    if (kind === "move") renderTab("/admin/agents?tab=models&model=m1", "models");
+    else renderTab();
+    await screen.findByRole("button", { name: /^SMS intent/ });
+    fail = true;
     fireEvent(window, new Event("focus"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("temporary registry outage");
+    await screen.findByRole("alert");
+    let answer;
+    hold = new Promise((done) => { answer = done; });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    if (kind === "picker") await openPicker("SMS intent");
+    else fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await screen.findByRole("dialog");
+    closeDialog();
+    hold = null;
+    fail = false;
+    await act(async () => { answer(makeData()); });
+    const before = modelReads();
     fireEvent(window, new Event("focus"));
-    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
-    expect(screen.getByText("SMS intent")).toBeInTheDocument();
+    await waitFor(() => expect(modelReads()).toBe(before + 1));
   });
 
   it.each([false, true])("clears Retry loading when focus supersedes it (failure=%s)", async (fails) => {
-    adminFetch.mockRejectedValueOnce(new Error("Registry unavailable"));
+    const answers = [];
+    let live = true;
+    serve({ models: () => (live ? Promise.reject(new Error("Registry unavailable")) : new Promise((done, fail) => { answers.push({ done, fail }); })) });
     renderTab();
     const retry = await screen.findByRole("button", { name: "Retry" });
-    let finishRetry;
-    let finishRefresh;
-    adminFetch.mockReturnValueOnce(new Promise((resolve) => { finishRetry = resolve; }));
-    adminFetch.mockReturnValueOnce(new Promise((resolve, reject) => {
-      finishRefresh = () => fails ? reject(new Error("Refresh unavailable")) : resolve(makeData());
-    }));
+    live = false;
     act(() => { retry.click(); window.dispatchEvent(new Event("focus")); });
-    expect(adminFetch).toHaveBeenCalledTimes(3);
-    await act(async () => finishRetry(makeData()));
-    await act(async () => finishRefresh());
-    if (fails) expect(screen.getByRole("alert")).toHaveTextContent("Refresh unavailable");
-    else expect(screen.getByText("SMS intent")).toBeInTheDocument();
+    expect(answers).toHaveLength(2);
+    await act(async () => answers[0].done(makeData()));
+    await act(async () => (fails ? answers[1].fail(new Error("Refresh unavailable")) : answers[1].done(makeData())));
+    if (fails) expect(await screen.findByRole("alert")).toHaveTextContent("Refresh unavailable");
+    else await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     await act(async () => window.dispatchEvent(new Event("focus")));
-    expect(adminFetch).toHaveBeenCalledTimes(4);
-    expect(screen.getByText("SMS intent")).toBeInTheDocument();
+    expect(answers).toHaveLength(3);
   });
 
-  it("Move a model… walks the migration set and drafts only the eligible env", async () => {
-    renderTab();
-    await screen.findByText("SMS intent");
-    fireEvent.click(screen.getByRole("button", { name: /Move a model/ }));
-    let dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Move" })[0]); // Claude Opus 4.8, most used
-    fireEvent.click(within(dialog).getByRole("button", { name: "Pick the target model" }));
-    dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Claude Opus 5
+  it("Move on a model's page walks the migration set and drafts only the eligible env", async () => {
+    renderTab("/admin/agents?tab=models&model=m1", "models");
+    fireEvent.click(await screen.findByRole("button", { name: "Move" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Use" })[0]); // Claude Opus 5
     expect(await screen.findByText("Eligible")).toBeInTheDocument();
-    dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Report copy")).toBeInTheDocument();
     expect(within(dialog).getByText(/carries customer content/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Draft eligible" }));
-    const bar = await screen.findByText(/lane move after restart/);
-    expect(bar).toHaveTextContent(/^1 lane move after restart$/);
-    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     expect(await screen.findByText("PIN_REPORT=m2")).toBeInTheDocument();
     expect(screen.queryByText("MODEL_FLAGSHIP=m2")).toBeNull();
+    expect(screen.getByText(/lane move after restart/)).toHaveTextContent(/^1 lane move after restart$/);
   });
 
-  it("Move a model… to a target found by live search still classifies the set (not 'unknown model')", async () => {
-    adminFetch.mockImplementation(async (path, init) => {
-      if (path === "/admin/agents/models") return makeData();
-      if (path.startsWith("/admin/agents/models/search")) {
-        return path.includes("q=next") ? { results: [{ id: "m9", label: "Claude Next", provider: "anthropic" }], unavailable: [] } : { newest: [], results: [], unavailable: [] };
-      }
-      if (path === "/admin/agents/models/probe") return { ok: true, provider: JSON.parse(init.body).provider, id: JSON.parse(init.body).id };
-      throw new Error(path);
-    });
-    renderTab();
-    await screen.findByText("SMS intent");
-    fireEvent.click(screen.getByRole("button", { name: /Move a model/ }));
+  it("Move waits for the model registry, so an early tap cannot lose it", async () => {
+    let answer;
+    serve({ models: () => new Promise((done) => { answer = done; }) });
+    renderTab("/admin/agents?tab=models&model=m1", "models");
+    expect(await screen.findByRole("button", { name: "Move" })).toBeDisabled();
+    await act(async () => answer(makeData()));
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("Move is off on a model that a lane only reaches by a change not applied yet, until it is discarded", async () => {
+    renderTab("/admin/agents?tab=models&model=m1", "models");
+    fireEvent.click(await screen.findByRole("button", { name: "Move" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Use" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Draft eligible" }));
+    await screen.findByText("PIN_REPORT=m2");
+    closeDialog();
+    expect(screen.getByRole("button", { name: "Move" })).toBeEnabled(); // m1 still has its live lanes
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Claude Opus 5/ }));
+    expect(screen.getByText("Apply or discard your changes before moving this model.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByText("Apply or discard your changes before moving this model.")).toBeNull();
+  });
+
+  it("Move to a target found by live search still classifies the set (not 'unknown model')", async () => {
+    serve({ search: (path) => (path.includes("q=next") ? { results: [{ id: "m9", label: "Claude Next", provider: "anthropic" }], unavailable: [] } : { newest: [], results: [], unavailable: [] }) });
+    renderTab("/admin/agents?tab=models&model=m1", "models");
+    fireEvent.click(await screen.findByRole("button", { name: "Move" }));
     let dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Move" })[0]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Pick the target model" }));
-    dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(/^(Search|Filter) /), { target: { value: "next" } });
     expect(await within(dialog).findByText("Claude Next")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Use" }));
@@ -414,91 +317,27 @@ describe("AgentModelsTab", () => {
   });
 
   it("warns on inbound Gemini moves only for lanes without a systemInstruction boundary (including combined-prompt callers like contact dictation)", async () => {
-    adminFetch.mockImplementation(async (path, init) => {
-      if (path === "/admin/agents/models") {
-        const data = makeData();
-        data.models.g1 = { label: "Gemini 3.8", provider: "gemini", caps: ["text"], status: "current" };
-        data.models.g2 = { label: "Gemini 4", provider: "gemini", caps: ["text"], status: "current" };
-        data.lanes = [
-          {
-            id: "shared_inbound",
-            name: "Shared Gemini lane",
-            describe: "Routes through shared adapter",
-            area: "sms",
-            continuity: "verified",
-            inbound: true,
-            geminiFoldsSystem: false,
-            lock: null,
-            fanout: false,
-            applies: "restart",
-            primary: { model: "g1", selector: null, pinEnv: "PIN_SHARED_G", setEnv: "PIN_SHARED_G", pinned: true, unpinnedModel: "g1", accepts: { providers: ["gemini"], cap: "text", deep: false }, live: false },
-            fallback: null,
-            retry: null,
-            also: [],
-          },
-          {
-            id: "contact_dictation",
-            name: "Contact dictation decoder",
-            describe: "Sends combined prompt without separated system channel",
-            area: "sms",
-            continuity: "verified",
-            inbound: true,
-            geminiFoldsSystem: true,
-            lock: null,
-            fanout: false,
-            applies: "restart",
-            primary: { model: "g1", selector: null, pinEnv: "GEMINI_CONTACT_DECODER_MODEL", setEnv: "GEMINI_CONTACT_DECODER_MODEL", pinned: true, unpinnedModel: "g1", accepts: { providers: ["gemini"], cap: "text", deep: false }, live: true },
-            fallback: null,
-            retry: null,
-            also: [],
-          },
-          {
-            id: "legacy_omitted_flag",
-            name: "Legacy API inbound lane",
-            describe: "Server response predates geminiFoldsSystem flag",
-            area: "sms",
-            continuity: "verified",
-            inbound: true,
-            lock: null,
-            fanout: false,
-            applies: "restart",
-            primary: { model: "g1", selector: null, pinEnv: "PIN_LEGACY_INBOUND", setEnv: "PIN_LEGACY_INBOUND", pinned: true, unpinnedModel: "g1", accepts: { providers: ["gemini"], cap: "text", deep: false }, live: true },
-            fallback: null,
-            retry: null,
-            also: [],
-          },
-        ];
-        return data;
-      }
-      if (path.startsWith("/admin/agents/models/search")) return { newest: [], results: [], unavailable: [] };
-      if (path === "/admin/agents/models/probe") return { ok: true, provider: JSON.parse(init.body).provider, id: JSON.parse(init.body).id };
-      throw new Error(path);
-    });
+    const gemini = (id, name, pinEnv, over) => ({ id, name, describe: name, area: "sms", continuity: "verified", inbound: true, lock: null, fanout: false, applies: "restart", primary: { model: "g1", selector: null, pinEnv, setEnv: pinEnv, pinned: true, unpinnedModel: "g1", accepts: { providers: ["gemini"], cap: "text", deep: false }, live: false }, fallback: null, retry: null, also: [], ...over });
+    const lanes = [
+      gemini("shared_inbound", "Shared Gemini lane", "PIN_SHARED_G", { geminiFoldsSystem: false }),
+      gemini("contact_dictation", "Contact dictation decoder", "GEMINI_CONTACT_DECODER_MODEL", { geminiFoldsSystem: true }),
+      gemini("legacy_omitted_flag", "Legacy API inbound lane", "PIN_LEGACY_INBOUND"), // the server response predates the flag
+    ];
+    serve({ lanes, models: withData((d) => {
+      d.models.g1 = { label: "Gemini 3.8", provider: "gemini", caps: ["text"], status: "current" };
+      d.models.g2 = { label: "Gemini 4", provider: "gemini", caps: ["text"], status: "current" };
+      d.lanes = lanes;
+    }) });
     renderTab();
-    const sharedCard = (await screen.findByText("Shared Gemini lane")).closest("[data-lane-model]");
-    fireEvent.click(within(sharedCard).getByRole("button", { name: /Change/ }));
-    let dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
-    fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    expect(await screen.findByText("PIN_SHARED_G=g2")).toBeInTheDocument();
+    await draftFirst("Shared Gemini lane");
+    expect(envBlock()).toMatch(/PIN_SHARED_G=g2/);
     expect(screen.queryByText(/Moves customer text onto Gemini/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-
-    const legacyCard = screen.getByText("Legacy API inbound lane").closest("[data-lane-model]");
-    fireEvent.click(within(legacyCard).getByRole("button", { name: /Change/ }));
-    dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
-    fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    let warning = await screen.findByText(/Moves customer text onto Gemini for/);
-    expect(warning).toHaveTextContent(/Legacy API inbound lane/);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-
-    const contactCard = screen.getByText("Contact dictation decoder").closest("[data-lane-model]");
-    fireEvent.click(within(contactCard).getByRole("button", { name: /Change/ }));
-    dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
-    fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    warning = await screen.findByText(/Moves customer text onto Gemini for/);
+    closeDialog();
+    await draftFirst("Legacy API inbound lane");
+    expect(screen.getByText(/Moves customer text onto Gemini for/)).toHaveTextContent(/Legacy API inbound lane/);
+    closeDialog();
+    await draftFirst("Contact dictation decoder");
+    const warning = screen.getByText(/Moves customer text onto Gemini for/);
     expect(warning).toHaveAttribute("role", "alert");
     expect(warning).toHaveTextContent(/Contact dictation decoder/);
     expect(warning).toHaveTextContent(/Legacy API inbound lane/);

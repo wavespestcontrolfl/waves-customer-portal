@@ -31,7 +31,7 @@ const { appSimCheck, finalVerdict, coVisitGroups } = require('../services/day-re
 const { runDayReplanIfEnabled, _internals: replanInternals } = require('../services/day-replan');
 const { _internals: applyInternals } = require('../services/day-replan/apply');
 const nightlyAuditEmail = require('../services/auto-dispatch/nightly-audit-email');
-const { makeDb, zigzagRows, row, makeApplyDeps } = require('./helpers/day-replan-db');
+const { makeDb, nightLog, zigzagRows, row, makeApplyDeps } = require('./helpers/day-replan-db');
 
 const HQ = { lat: 27.4330885, lng: -82.4056801 };
 const H = (hr) => hr * 60;
@@ -431,12 +431,12 @@ describe('3. Single 9-case overlap parity table across planner, apply.assertNoCl
       ],
     },
     {
-      name: '2a. two shareable stops whose combined work is >60 min (40m+40m) are legal under shared windows',
+      name: '2a. two shareable stops whose combined work is >60 min (40m+40m) are legal under shared windows for one customer (the writer never joins two, owner 2026-12-24)',
       sharedLive: true,
       expectedIllegal: false,
       rows: () => [
-        svcRow('sh1', 9, { dur: 40, lngOffset: 0.01 }),
-        svcRow('sh2', 9, { dur: 40, lngOffset: 0.015 }),
+        svcRow('sh1', 9, { cust: 'cust-one', dur: 40, lngOffset: 0.01 }),
+        svcRow('sh2', 9, { cust: 'cust-one', dur: 40, lngOffset: 0.015 }),
       ],
     },
     {
@@ -539,8 +539,8 @@ describe('3. Single 9-case overlap parity table across planner, apply.assertNoCl
       sharedLive: true,
       expectedIllegal: false,
       rows: () => [
-        svcRow('s1', 9, { dur: 30, lngOffset: 0.01 }),
-        svcRow('s2', 9, { dur: 30, lngOffset: 0.012 }),
+        svcRow('s1', 9, { cust: 'cust-one', dur: 30, lngOffset: 0.01 }),
+        svcRow('s2', 9, { cust: 'cust-one', dur: 30, lngOffset: 0.012 }),
         svcRow('ph9327', null, { dur: 30, startStr: null, endMinStr: null, windowsPreclosed: true }),
       ],
     },
@@ -659,7 +659,7 @@ describe('4. Hard churn bounds, >2h block lock, >24h old+new lock, $0 API, and u
       row('flex9', 0.015, 9, { estimated_duration_minutes: 30 }),
       row('late15', 0.02, 15, { estimated_duration_minutes: 30 }),
     ];
-    const { conn, db } = makeDb({ rows });
+    const { conn, db } = makeDb({ rows, log: nightLog(rows) });
     const { deps } = makeApplyDeps(db, { now: NOW });
     const out = await runDayReplanIfEnabled({ now: NOW, conn, deps });
     expect(out.accepted).toBe(1);
@@ -684,7 +684,7 @@ describe('4. Hard churn bounds, >2h block lock, >24h old+new lock, $0 API, and u
         window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
       }),
     ];
-    const { conn, db } = makeDb({ rows });
+    const { conn, db } = makeDb({ rows, log: nightLog(rows) });
     const out = await runDayReplanIfEnabled({ now: NOW, conn });
     expect(out.accepted).toBe(1);
     const insert = db.inserts.find((i) => i.table === 'day_replan_plans').row;
@@ -710,7 +710,7 @@ describe('4. Hard churn bounds, >2h block lock, >24h old+new lock, $0 API, and u
       row('m9b', 0.015, 9, { estimated_duration_minutes: 30 }),
       row('locked10', 0.02, 10, { auto_dispatch_locked: true, estimated_duration_minutes: 30 }),
     ];
-    const { conn, db } = makeDb({ rows });
+    const { conn, db } = makeDb({ rows, log: nightLog(rows) });
     const { deps } = makeApplyDeps(db, { now: nowAt8Et });
     const out = await runDayReplanIfEnabled({ now: nowAt8Et, conn, deps });
     expect(out.accepted).toBe(1);
@@ -727,6 +727,22 @@ describe('4. Hard churn bounds, >2h block lock, >24h old+new lock, $0 API, and u
     ).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'within_24h' });
   });
 
+  test('the same double-booking is left alone when the office made it (owner 2026-12-24)', async () => {
+    process.env.GATE_DAY_REPLAN = 'true';
+    process.env.DAY_REPLAN_DAYS_AHEAD = '1';
+    const rows = [
+      row('office9', 0.01, 9, { estimated_duration_minutes: 30 }),
+      row('flex9', 0.02, 9, { estimated_duration_minutes: 30 }),
+    ];
+    const { conn, db } = makeDb({ rows, log: nightLog([rows[1]]) }); // office9 was booked there: no move history
+    const { deps } = makeApplyDeps(db, { now: NOW });
+    await runDayReplanIfEnabled({ now: NOW, conn, deps });
+    expect(db.rows.map((r) => r.window_start.slice(0, 5))).toEqual(['09:00', '09:00']);
+    expect(JSON.parse(db.inserts.find((i) => i.table === 'day_replan_plans').row.fixed)).toEqual(expect.arrayContaining([
+      { id: 'office9', why: 'office_shared_hour' }, { id: 'flex9', why: 'office_shared_hour' },
+    ]));
+  });
+
   test('appSimCheck makes $0 paid road-time API calls and plan row + reschedule_log record exact before/after times for undo', async () => {
     const spyFallback = jest.spyOn(RouteOptimizer, 'fallbackLegMetrics');
     const spyDistMatrix = RouteOptimizer.getDistanceMatrix ? jest.spyOn(RouteOptimizer, 'getDistanceMatrix') : null;
@@ -736,7 +752,7 @@ describe('4. Hard churn bounds, >2h block lock, >24h old+new lock, $0 API, and u
       row('locked9', 0.01, 9, { auto_dispatch_locked: true, estimated_duration_minutes: 30 }),
       row('flex9', 0.02, 9, { estimated_duration_minutes: 30 }),
     ];
-    const { conn, db } = makeDb({ rows });
+    const { conn, db } = makeDb({ rows, log: nightLog(rows) });
     const { deps } = makeApplyDeps(db, { now: NOW });
     await runDayReplanIfEnabled({ now: NOW, conn, deps });
 
@@ -812,7 +828,7 @@ describe('6. Nightly applied cap: max 3 overlap_cleared plans per night (Must-Fi
       // Day 5: normal drive-saving zigzag day (reason='accepted') MUST still apply!
       ...zigzagRows().map((r) => ({ ...r, id: `${r.id}-d5`, scheduled_date: dates[4] })),
     ];
-    const { conn, db } = makeDb({ rows });
+    const { conn, db } = makeDb({ rows, log: nightLog(rows) });
     const { deps } = makeApplyDeps(db, { now: NOW });
     const out = await runDayReplanIfEnabled({ now: NOW, conn, deps });
 
@@ -841,7 +857,7 @@ describe('6. Nightly applied cap: max 3 overlap_cleared plans per night (Must-Fi
     process.env.DAY_REPLAN_DAYS_AHEAD = '4';
     const dates = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'];
     const rows = dates.flatMap((d, i) => overlapDay(d, `b${i + 1}`));
-    const { conn, db } = makeDb({ rows });
+    const { conn, db } = makeDb({ rows, log: nightLog(rows) });
     const { deps } = makeApplyDeps(db, {
       now: NOW,
       over: { isBlackoutDate: jest.fn(async (d) => d === dates[1]) },

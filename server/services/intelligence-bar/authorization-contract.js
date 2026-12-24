@@ -55,6 +55,8 @@ const PROPERTY_ACTION_TOOL_NAMES = new Set(['add_customer_property', 'update_cus
 const IRREVERSIBLE_TOOL_NAMES = new Set([
   // Grouping visits is retired, so a separated service can't be put back.
   'split_visit',
+  // No page edits or deletes a saved expense.
+  'enter_expense',
   // A removed saved property has no restore in the portal or the bar, and the
   // same address cannot be added again (the add path dedups against it).
   'remove_customer_property',
@@ -209,6 +211,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
 CURATED_PREVIEW_TOOL_NAMES.add('place_call');
 // send_contract: its card lines come from its own preview (send-contract-tools.js cardLines).
 CURATED_PREVIEW_TOOL_NAMES.add('send_contract');
+// enter_expense: its card lines come from its own preview (enter-expense-tools.js cardLines). It messages nobody.
+CURATED_PREVIEW_TOOL_NAMES.add('enter_expense');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
 for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) CURATED_PREVIEW_TOOL_NAMES.add(name);
 // The invoice reminder and payment-plan cards: their card lines come from their own previews (invoice-reminder-tools.js and
@@ -326,6 +330,7 @@ const ACTION_LABELS = {
   complete_visit: 'Complete a pest visit',
   place_call: 'Call a customer or lead',
   send_contract: 'Send a document to a customer',
+  enter_expense: 'Record a business expense',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
   unarchive_invoice: 'Unarchive an invoice (sends nothing)',
@@ -424,6 +429,8 @@ const OWN_CARD_LINES = {
   place_call: (p) => require('./place-call-tools').cardLines(p),
   // Which document, to which address, the message itself, and what happens to the old link.
   send_contract: (p) => require('./send-contract-tools').cardLines(p),
+  // The amount, who was paid, the category and any look-alike already in the books.
+  enter_expense: (p) => require('./enter-expense-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

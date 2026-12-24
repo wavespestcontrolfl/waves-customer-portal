@@ -208,6 +208,7 @@ function hourFree(input, hour) {
 
 function hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour) {
   const {
+    allSameCustomer,
     canShareHour,
     sharedPairWithinDistance,
     exceedsConsecutiveSharedHours,
@@ -234,6 +235,8 @@ function hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour) {
     if (exclusive.has(h) || (counts.get(h) || 0) >= maxPerHour) return false;
     if ((counts.get(h) || 0) === 1) {
       const partner = partnersByHour.get(h);
+      const bookedTogether = [group[0], partner].every((r) => r && Number(String(r.window_start).slice(0, 2)) === h);
+      if (!bookedTogether && !allSameCustomer([partner || {}], group[0].customer_id)) return false;
       if (partner && !sharedPairWithinDistance(group[0], partner, MAX_SHARED_PAIR_STRAIGHT_MILES)) return false;
       if (exceedsConsecutiveSharedHours([...existingShared, h], MAX_CONSECUTIVE_SHARED_HOURS, h)) return false;
     }

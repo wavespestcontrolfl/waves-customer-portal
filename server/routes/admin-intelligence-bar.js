@@ -1213,6 +1213,8 @@ const VERIFIED_VERSION_PARAMS = {
   place_call: '_verified_place_call_version',
   // send_contract binds the document and its last change, the customer, the recipient and the message.
   send_contract: '_verified_contract_version',
+  // enter_expense binds every field, the category, the deductible amount and the look-alikes shown.
+  enter_expense: '_verified_expense_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
@@ -3837,6 +3839,7 @@ RULES:
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
 - Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document: that is done on the Contracts page.
+- Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
 - Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services, behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.

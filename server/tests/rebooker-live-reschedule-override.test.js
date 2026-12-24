@@ -491,6 +491,7 @@ describe('live-status reschedule override (allowLive)', () => {
       report: expect.any(Object),
       // The office's own move: the follow-up is not judged on shift hours (GATE_TECH_SHIFT_HOURS).
       shiftLive: false,
+      holdOfficeHour: false,
     });
   });
 

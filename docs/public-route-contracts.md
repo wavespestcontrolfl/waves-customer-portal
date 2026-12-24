@@ -6141,7 +6141,21 @@ while the rest of the summary is kept; a summary with nothing left falls back to
 the route's existing neutral summary. Text with no timing passes through
 byte-identical. The prospect diagnostic prompt's RESULT TIMING block is generated
 from the approved rows that carry a label- or catalog-sourced window
-(`PROMPT_VERSION` `lawn-diagnostic-v0.7`)),
+(`PROMPT_VERSION` `lawn-diagnostic-v0.7`). Findings that read the same (owner
+2026-12-24 "fix it"; no gate, applied at egress so stored reports read right too;
+`server/services/lawn-public-findings.js`): stored findings whose customer label
+is the same, or that mean the same ("color stress" with "color and nutrient
+stress", "general lawn stress" with "a lawn condition we are monitoring"), are
+one entry in `findings` (and so in `watch_items` and the assessment teaser's
+`findings_count`); the most severe one speaks, with its own confidence.
+`watering.customer_sequence` is `null` when the stored contract says no product
+was applied (`treatment_rationale` and `watering.product_label_constraints`
+empty) and no watering restriction is on file; with a product applied, or a
+restriction, it is unchanged. Optional `new_sod` (string): present only when a
+staff-created assessment recorded sod that is still rooting; fixed text in
+`server/services/lawn-public-findings.js`, never the date or the area staff
+named. A finding whose stored confidence is missing or unrecognized never names
+a cause (its `confidence` is still `null`)),
 `/api/public/lawn-diagnostic/:token/quote-request` (write; same token gate
 + sent/unexpired requirement + generic 404, 10 req/min limit, strict body
 validation before coercion — name plus a valid email or phone — links one
@@ -11693,6 +11707,7 @@ Save-screen time-promise guard, server SMS preview & series confirmation burst d
 
 Photo assessment staff edits (owner 2026-12-20 `"hide a finding, reword the summary, correct a pest ID"`, live with no gate: staff-only until released, no new message and `$0/mo`; migration `20261220110000_assessment_staff_edits.js` adds nullable JSONB `staff_edits` to `lawn_diagnostics` and `pest_identifications`; `server/services/assessment-staff-edits.js`, `server/routes/admin-photo-assessments.js`, `server/routes/public-lawn-diagnostic.js`, `server/services/pest-identification.js`):
 - `GET /api/public/lawn-diagnostic/:token` and `GET /api/public/pest-identifier/:token` (public token routes): response shape unchanged, key for key. Values now come from the stored contract with the staff edits RELEASED to that link applied (`staff_edits.released`; no public route reads the working `draft`). Lawn: a hidden finding is left out of `findings`, `watch_items` and the cause-gated `expectations`; hiding the main finding re-derives `primary_finding` / `confidence` from the findings left (`buildDiagnosis`) and sends `summary: null` unless staff reworded it; with a finding hidden, `overall_status` is scored from the findings left (`deriveOverallScore`); a reworded `summary` passes `safeCustomerSummary` exactly as the model's does, after the customer-copy screen (`customerCopyViolations`): a stored summary that fails it is left off, and the model's summary (or `null` with the main finding hidden) is served. Pest: a corrected ID is a `PEST_LIBRARY` slug and reads as that entry's contract at high confidence through `publicIdentificationLabel` (inspection-first entries stay hedged), and `pricing` is `null` when the snapshot was priced for a different service. A row with no released edits (every existing row: the column is NULL) serves exactly what it did.
+- Each entry of `edits.findings` on `GET /api/admin/photo-assessments/:type/:id` adds `names`, every stored finding behind that line (owner 2026-12-24).
 - `POST /api/admin/photo-assessments/:type/:id/edits` (admin only, `requireAdmin`): saves the working draft; `409` where the report is not releasable, `400` for a finding not on the assessment, for hiding every finding, for a summary the customer-copy screen refuses (`customerCopyViolations`, before anything is stored), and for a pest outside the library. Release happens in `mintReportToken` (Send report / Get link), which copies draft to released in the same update that releases the link, and in the send of an estimate whose Send window has the assessment ticked (owner 2026-12-22), so a later edit does not change a page a customer already has until staff send again. `GET /api/admin/photo-assessments/:type/:id` adds `edits` and builds `customer_preview` from the working draft. The model's stored output (`report_contract`, `ai_summary`, `overall_score`, `species_slug`) is never rewritten. No public routes added.
 
 Email-first third-party contract sending (`GATE_CONTRACT_THIRD_PARTY_SEND`, owner 2026-12-19 `"do what you rec"` -> email first, ships DARK by default, `$0/mo`, migration `20261219183000_contract_third_party_recipients.js`; `server/config/feature-gates.js`, `server/config/contract-third-party.js`, `server/routes/admin-document-templates.js`, `server/routes/contracts-public.js`, `server/services/contracts.js`, `server/services/document-contract-delivery.js`, `server/services/contract-signed-email.js`, `server/services/pdf/contract-pdf.js`):
@@ -11765,6 +11780,8 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar complete a visit (`GATE_IB_COMPLETE_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/dispatch/:serviceId/complete` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `completeScheduledService` for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar enter an expense (`GATE_IB_ENTER_EXPENSE`, owner 2026-12-24): no public route changes.** `POST /api/admin/tax/expenses` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for an admin. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar place a call (`GATE_IB_PLACE_CALL`, owner 2026-12-24): no public route changes.** `POST /api/admin/communications/call` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for an admin. The new gate is read only by the Intelligence Bar.
 
