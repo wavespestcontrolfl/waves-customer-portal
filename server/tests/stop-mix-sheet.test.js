@@ -4,6 +4,8 @@
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/job-card', () => ({ jobCardEnabled: jest.fn(() => true), buildJobCard: jest.fn() }));
+const fs = require('fs');
+const path = require('path');
 const jobCard = require('../services/job-card');
 const { stopMixSheet, mixSheetLines } = require('../services/stop-mix-sheet');
 
@@ -50,6 +52,32 @@ test.each([
   }));
   expect(sheet.products[0].amounts).toEqual([text]);
   expect(JSON.stringify(sheet)).not.toContain('0.4');
+});
+
+test('every line a protocol row has comes along, tied to its place when a product has several', async () => {
+  const drench = row('z', { where: 'Drench, shrubs', dose: '0.2 fl oz per foot', note: 'Single plants only, never hedges', limit: 'Once a year' });
+  const one = await sheetOf(card({ products: [{ id: 'z', name: 'Test Drench' }], protocol: { procedure: { mixRates: [{ ...drench, condition: 'Optional', sprayVolume: '1 gal per 1,000 sq ft' }] }, addons: [] } }));
+  expect(one.products[0].limits).toEqual(['Optional', '1 gal per 1,000 sq ft', 'Single plants only, never hedges', 'Once a year']);
+  const two = await sheetOf(card({ products: [{ id: 'z', name: 'Test Drench' }], protocol: { procedure: { mixRates: [drench, row('z', { where: 'Drench, trees', dose: '0.4 fl oz per inch', note: 'Never the 110-gal tank' })] }, addons: [] } }));
+  expect(mixSheetLines(two)[0]).toContain('Drench, shrubs: Single plants only, never hedges. Drench, shrubs: Once a year. Drench, trees: Never the 110-gal tank.');
+});
+
+// A new kind of line in the protocol files must be shown here, or named as one that needs no words.
+test('the sheet shows every field a protocol row can have', () => {
+  const found = new Set();
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node || typeof node !== 'object') return undefined;
+    for (const item of Array.isArray(node.mixRates) ? node.mixRates : []) Object.keys(item).forEach((key) => found.add(key));
+    return Object.values(node).forEach(walk);
+  };
+  const dir = path.join(__dirname, '../config');
+  fs.readdirSync(dir).filter((file) => file.endsWith('.json')).forEach((file) => walk(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))));
+  const shown = ['where', 'perGallon', 'dose', 'condition', 'sprayVolume', 'note', 'limit', 'labelRateMissing'];
+  // The product itself, its number and stand-in, and the sprayers: a wrong sprayer for this truck is in the row's calibration warnings.
+  const noWords = ['product', 'generic', 'epa', 'nonPesticide', 'sprayers', 'smallSprayer'];
+  expect([...found].filter((key) => ![...shown, ...noWords].includes(key))).toEqual([]);
+  expect(found.size).toBeGreaterThan(8);
 });
 
 test('a lawn product picked on the spot keeps its yearly limit, its conditions and its notes beside the rate', async () => {

@@ -74,7 +74,9 @@ const palmSkip = (plan, dose) => (dose?.basis === 'palms' && plan.palms && !Obje
 const skipReason = (card, product, dose) => dose?.skip || palmSkip(card.treeShrubPlan, dose) || product.lawnDose?.skip || taurusSkip(card, product);
 
 // What may go down and how often, beside the amount: the same words the Job tab shows.
-const limitsOf = ({ governed, yearUse }, rows) => [...new Set([governed?.limit, ...rows.map((row) => row.limit), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
+// With several rows, each line names the place it is for.
+const rowLimits = (rows) => rows.flatMap((row) => [row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
+const limitsOf = ({ governed, yearUse }, rows) => [...new Set([governed?.limit, ...rowLimits(rows), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
 
 const warningsOf = (product, rows) => [...new Set([
   product.yearUse?.alert,
