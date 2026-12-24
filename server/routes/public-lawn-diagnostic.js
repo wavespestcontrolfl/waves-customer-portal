@@ -25,7 +25,7 @@ const {
 const { etParts } = require('../utils/datetime-et');
 const { publicFindingEvidence, publicBasis } = require('../services/lawn-diagnostic-evidence');
 const { lawnReportInForce } = require('../services/assessment-staff-edits');
-const { groupByReading, labeledFindings, newSodLine, wateringSequenceInForce } = require('../services/lawn-public-findings');
+const { groupByReading, labeledFindings, newSodLine, publicConfidence, wateringSequenceInForce } = require('../services/lawn-public-findings');
 const featureGates = require('../config/feature-gates');
 
 function evidenceGateLive() {
@@ -61,7 +61,6 @@ function parseJson(value, fallback = {}) {
   }
 }
 
-const CONFIDENCE_VALUES = new Set(['low', 'moderate', 'high', 'unknown']);
 const SEVERITY_VALUES = new Set(['mild', 'moderate', 'severe']);
 
 function clampEnum(value, allowed) {
@@ -182,7 +181,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
   const primaryRow = Array.isArray(diagnosis.findings)
     ? diagnosis.findings.find((f) => f && f.name === diagnosis.primary_finding)
     : null;
-  const heroConfidence = lowerConfidence(diagnosis.confidence, primaryRow && (clampEnum(primaryRow.confidence, CONFIDENCE_VALUES) || 'unknown'));
+  const heroConfidence = lowerConfidence(diagnosis.confidence, primaryRow && (publicConfidence(primaryRow.confidence) || 'unknown'));
 
 
   const newSod = newSodLine(contract);
@@ -200,7 +199,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     // Allowlisted, confidence-gated label, never the raw stored primary_finding.
     primary_finding: diagnosis.primary_finding ? safeConditionLabel(diagnosis.primary_finding, heroConfidence) : null,
     // The conservative hero confidence, so the badge can't contradict a downgraded label.
-    confidence: clampEnum(heroConfidence, CONFIDENCE_VALUES),
+    confidence: publicConfidence(heroConfidence),
     findings,
     // How many photos the read used and whether their quality held it back —
     // a fixed sentence, never the stored photo limitations (free text).

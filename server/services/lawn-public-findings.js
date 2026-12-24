@@ -25,6 +25,14 @@ const SEVERITY_RANK = { mild: 1, moderate: 2, severe: 3 };
 const CONFIDENCE_RANK = { low: 1, moderate: 2, high: 3 };
 const rank = (ranks, value) => ranks[value] || 0;
 
+// The one reading of a stored confidence for the customer's report and the edit
+// box: one of ours, or null. Null never names a cause.
+const CONFIDENCES = new Set(['low', 'moderate', 'high', 'unknown']);
+function publicConfidence(value) {
+  const given = String(value || '').toLowerCase();
+  return CONFIDENCES.has(given) ? given : null;
+}
+
 /**
  * Each stored finding with the customer label it may carry. A confidence that
  * is missing or not one of ours is null, and its label never names a cause.
@@ -32,8 +40,7 @@ const rank = (ranks, value) => ranks[value] || 0;
 function labeledFindings(diagnosis) {
   const stored = (diagnosis || {}).findings;
   return (Array.isArray(stored) ? stored.filter(Boolean) : []).map((finding) => {
-    const given = String(finding.confidence || '').toLowerCase();
-    const confidence = CONFIDENCE_RANK[given] || given === 'unknown' ? given : null;
+    const confidence = publicConfidence(finding.confidence);
     // Read at call time: lawn-diagnostic-report requires this module.
     return { ...finding, confidence, label: require('./lawn-diagnostic-report').safeConditionLabel(finding.name, confidence || 'unknown') };
   }).filter((finding) => finding.label);
@@ -97,4 +104,4 @@ function newSodLine(contract) {
   return sod.covers === 'part' ? `Part of this lawn is new sod. ${line}` : line;
 }
 
-module.exports = { groupByReading, labeledFindings, newSodLine, wateringSequenceInForce };
+module.exports = { groupByReading, labeledFindings, newSodLine, publicConfidence, wateringSequenceInForce };

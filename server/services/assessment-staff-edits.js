@@ -29,7 +29,7 @@
  */
 
 const { buildDiagnosis } = require('./lawn-diagnostic-report');
-const { groupByReading, labeledFindings } = require('./lawn-public-findings');
+const { groupByReading, labeledFindings, publicConfidence } = require('./lawn-public-findings');
 const { deriveOverallScore } = require('./lawn-diagnostic-analyze');
 const { PEST_LIBRARY } = require('./pest-identification');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
@@ -95,8 +95,11 @@ function lawnContractWith(contract, edits) {
   return {
     ...contract,
     // Hiding the main finding promotes the next one, by the ranking that
-    // picked the main finding in the first place.
-    diagnosis: mainHidden ? buildDiagnosis(kept) : { ...diagnosis, findings: kept },
+    // picked the main finding in the first place. A confidence the page would
+    // not accept stays unknown: rebuilding must not turn it into a usable one.
+    diagnosis: mainHidden
+      ? buildDiagnosis(kept.map((finding) => ({ ...finding, confidence: publicConfidence(finding.confidence) || 'unknown' })))
+      : { ...diagnosis, findings: kept },
     // The model wrote its summary around the main finding, so that summary
     // goes when the finding is hidden. Staff's own wording always wins.
     customer_summary: staffSummary || (mainHidden ? null : contract.customer_summary),

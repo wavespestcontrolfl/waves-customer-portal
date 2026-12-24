@@ -114,6 +114,15 @@ describe('findings that read the same are listed once', () => {
     expect(describeEdits('lawn', row).findings.map((f) => f.label)).toEqual(['general lawn stress']);
   });
 
+  test.each(['constructor', 'medium', ' High ', '__proto__', 0.9, {}])('confidence %p names no pest, before or after the main finding is hidden', (confidence) => {
+    const contract = contractOf([{ name: 'Broadleaf weeds', confidence: 'high', severity: 'severe' }]);
+    contract.diagnosis.findings.push({ name: 'Chinch bugs', confidence, severity: 'mild' });
+    const row = rowOf(contract);
+    const hidden = { ...row, staff_edits: { released: { hidden_findings: ['Broadleaf weeds'] } } };
+    expect(describeEdits('lawn', row).findings.map((f) => f.label)).toEqual(['weed pressure', 'general lawn stress']);
+    for (const each of [row, hidden]) expect(JSON.stringify(buildPublicLawnReport(each))).not.toMatch(/chinch|constructor/i);
+  });
+
   test('nor do the summary and main finding, when the main finding has no usable confidence', () => {
     const contract = contractOf(FOUR);
     contract.customer_summary = 'Chinch bugs are damaging the front lawn.';
