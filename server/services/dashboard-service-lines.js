@@ -2,8 +2,8 @@
  * Dashboard "By service line" card (GET /api/admin/dashboard/service-lines).
  *
  * Three numbers per service line for the selected dashboard period:
- *   1. close rate   - RESOLVED-ONLY denominator, same rule as the client's
- *                     PipelineAnalytics + estimate-winloss.js: won = accepted or
+ *   1. close rate   - RESOLVED-ONLY denominator, same rule as
+ *                     estimate-winloss.js: won = accepted or
  *                     booked another way (booked_other_way is the latter's count),
  *                     lost = declined or expired, resolution date = accepted_at /
  *                     declined_at / expires_at (same fallback chain) inside the

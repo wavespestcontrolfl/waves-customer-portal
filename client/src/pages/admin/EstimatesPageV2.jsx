@@ -184,9 +184,9 @@ function isPipelineVisibleQuote(e) {
 
 function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
-  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. PipelineAnalytics
-  // computes all-time KPIs from this list, so a numeric page-size here would
-  // silently truncate the funnel once the table outgrows it.
+  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. The Open chart
+  // counts every open estimate from this list, so a numeric page-size here would
+  // silently undercount once the table outgrows it.
   const base = `limit=all&pricingRisk=1`;
   if (filter === "archived") {
     return [`/admin/estimates?archived=only&${base}`];
