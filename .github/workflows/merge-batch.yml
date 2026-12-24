@@ -73,7 +73,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MERGE_BATCH: ${{ vars.MERGE_BATCH }}
           PRS: ${{ inputs.prs }}
+          ENDED: ${{ inputs.ended }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # GitHub's list can still show the ended batch as running, so hand over the run itself, as `stamp` does.
+          if [ -n "$ENDED" ] && node scripts/merge-batch --ended "$ENDED"; then export GITHUB_EVENT_PATH="$RUNNER_TEMP/ended.json"; fi
           if [ -n "$PRS" ]; then node scripts/merge-batch --trial "$PRS"; else node scripts/merge-batch --tick; fi

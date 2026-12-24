@@ -147,16 +147,16 @@ describe('the real scripts against a stand-in GitHub', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   // Every PR carries owner-exception, so only the tests half decides.
-  const runScript = (script, args, { event = {}, pulls = [], runs = [], statuses = {}, on = 'on' } = {}) => {
+  const runScript = (script, args, { event = {}, pulls = [], runs = [], statuses = {}, on = 'on', one = runs[0], env = {} } = {}) => {
     const bin = path.join(dir, 'bin');
     fs.rmSync(bin, { recursive: true, force: true });
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'data.json'), JSON.stringify({ pulls, runs, statuses }));
+    fs.writeFileSync(path.join(bin, 'data.json'), JSON.stringify({ pulls, runs, statuses, one }));
     fs.writeFileSync(path.join(bin, 'gh'), `#!/usr/bin/env node
       const fs = require('fs'); const args = process.argv.slice(2); const a = args.join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
       const none = { nodes: [], pageInfo: { hasPreviousPage: false, hasNextPage: false } };
       if (a.includes('POST') || a.includes('DELETE')) { fs.appendFileSync(__dirname + '/sent', a + '\\n'); if (!a.includes('/dispatches')) console.log('{}'); process.exit(0); }
-      if (/actions\\/runs\\/\\d+$/.test(a)) { console.log(JSON.stringify(d.runs[0])); process.exit(0); }
+      if (/actions\\/runs\\/\\d+$/.test(a)) { console.log(JSON.stringify(d.one)); process.exit(0); }
       const bySha = (sha) => d.pulls.find((p) => p.head.sha === sha || (p.commits || []).includes(sha));
       const page = () => { const p = d.pulls.find((x) => a.endsWith('pr=' + x.number)); return [{ data: { repository: { pullRequest: { number: p.number, state: 'OPEN', baseRefName: 'main', headRefOid: p.head.sha,
         labels: { nodes: [{ name: 'owner-exception' }] }, early: none, comments: none, reviews: none, reviewThreads: none } } } }]; };
@@ -167,7 +167,8 @@ describe('the real scripts against a stand-in GitHub', () => {
       console.log(JSON.stringify(out));`, { mode: 0o755 });
     const eventFile = path.join(dir, 'event.json');
     fs.writeFileSync(eventFile, JSON.stringify({ repository: { default_branch: 'main' }, ...event }));
-    execFileSync(process.execPath, [path.join(ROOT, script), ...args], { cwd: work, stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: REPO, RUNNER_TEMP: dir, GITHUB_EVENT_PATH: eventFile, MERGE_BATCH: on } });
+    const [cmd, params] = script === 'bash' ? ['bash', ['-e', '-c', ...args]] : [process.execPath, [path.join(ROOT, script), ...args]];
+    execFileSync(cmd, params, { cwd: work, stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: REPO, RUNNER_TEMP: dir, GITHUB_EVENT_PATH: eventFile, MERGE_BATCH: on, ...env } });
     const sent = path.join(bin, 'sent');
     return fs.existsSync(sent) ? fs.readFileSync(sent, 'utf8').trim().split('\n') : [];
   };
@@ -226,6 +227,12 @@ describe('the real scripts against a stand-in GitHub', () => {
       git(work, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main');
       const moved = { ...facts.pulls[0], head: { ...facts.pulls[0].head, sha: later }, commits: [shas[1]] };
       expect(stamps(runScript('scripts/merge-ready', ['--post'], { ...facts, pulls: [moved, facts.pulls[1]] }))).toEqual([[later, 'success'], [shas[2], 'success']]);
+    });
+    test('red: the real workflow step starts the retests, though its own event names no run and the list still says running', () => {
+      const { event, ...facts } = ended('failure');
+      const step = yaml.load(read('merge-batch.yml')).jobs.batch.steps.at(-1).run.replace(/node scripts/g, `node ${ROOT}/scripts`);
+      runScript('bash', [step], { ...facts, one: event.workflow_run, env: { ENDED: '5', PRS: '' } });
+      expect(branches().map(([, ref]) => ref.replace(/.*\d{8}-\d{6}-/, '')).sort()).toEqual(['1', '1-2', '2']);
     });
     test('its last job names the run, and that becomes the event the stamps read', () => {
       const facts = ended('success');
