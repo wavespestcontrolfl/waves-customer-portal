@@ -54,6 +54,7 @@ export const ADMIN_NAV_ITEMS = {
   dashboard: {
     id: "dashboard",
     path: "/admin/dashboard",
+    sectionPaths: ["/admin"],
     label: "Dashboard",
     icon: LayoutDashboard,
     mobileTabIcon: Home,
@@ -102,6 +103,7 @@ export const ADMIN_NAV_ITEMS = {
   schedule: {
     id: "schedule",
     path: "/admin/schedule",
+    sectionPaths: ["/admin/dispatch"],
     label: "Schedule",
     keywords: ["dispatch", "calendar", "appointments", "board"],
     icon: Calendar,
@@ -438,6 +440,7 @@ function materializeItem(itemId, surface) {
     flag: item.flag || null,
     anyFlag: item.anyFlag || null,
     keywords: item.keywords || [],
+    sectionPaths: item.sectionPaths,
   };
 }
 
@@ -685,8 +688,6 @@ export function isAdminNavItemActive(item, pathname, search = "", { role = "admi
   const itemPathname = pathnameFor(item?.path);
   if (!itemPathname) return false;
   if (pathname === itemPathname || item.sectionPaths?.includes(pathname)) return true;
-  if (item.id === "dashboard" && pathname === "/admin") return true;
-  if (item.id === "schedule" && pathname === "/admin/dispatch") return true;
   if (item.id === "pipeline" && ADMIN_ESTIMATES_RE.test(pathname)) {
     return true;
   }
