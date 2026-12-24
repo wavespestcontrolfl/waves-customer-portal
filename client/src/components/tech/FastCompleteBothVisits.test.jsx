@@ -3,6 +3,8 @@
 // (GATE_FINISH_PEST_AND_BAIT, owner 2026-12-24): one note, one report, one button, two completions.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
@@ -10,8 +12,9 @@ vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" a
 vi.mock('../../pages/admin/SchedulePage', () => ({ StationMarkingStep: () => null }));
 
 import FastCompleteSheet from './FastCompleteSheet';
+import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 
-beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
+beforeEach(() => { globalThis.indexedDB = new IDBFactory(); vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
@@ -55,7 +58,7 @@ const answer = (value) => {
   if (next instanceof Error) throw next;
   return next;
 };
-function makeRequest({ baitComplete = [{ success: true }], baitContext = {}, stations = STATIONS_READ } = {}) {
+function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, stations = STATIONS_READ } = {}) {
   const calls = [];
   const replies = [
     ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG })],
@@ -73,7 +76,8 @@ function makeRequest({ baitComplete = [{ success: true }], baitContext = {}, sta
     ['/admin/schedule/generate-report', () => ({ report: REPORT })],
     ['svc-pest/voice-facts', () => ({ available: true, status: 'read', areas: ['Outside'], pests: ['ghost ants'], spray: 'perimeter' })],
     ['svc-bait/typed-facts', () => stations],
-    ['svc-pest/complete', () => ({ success: true })],
+    ['svc-pest/complete', () => answer(pestComplete)],
+    ['/fast-complete/voice-fill/products', () => products],
     ['svc-bait/complete', () => answer(baitComplete)],
   ];
   const request = vi.fn(async (path, options) => {
@@ -91,8 +95,8 @@ const press = async (name) => {
   await waitFor(() => expect(button(name).disabled).toBe(false), { timeout: 5000 });
   fireEvent.click(button(name));
 };
-async function toReport(request) {
-  render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
+async function toReport(request, props = {}) {
+  render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 5000 });
 }
 async function generate() {
@@ -148,6 +152,68 @@ describe('pest and bait stations on one sheet', () => {
     const [, first, second] = request.completes();
     expect(request.completes()).toHaveLength(3);
     expect(second).toEqual(first);
+  });
+
+  test('the sheet is closed before the pest visit is confirmed: Retry on the reopened sheet still finishes both', async () => {
+    const lost = Object.assign(new Error('Network down'), { status: 503 });
+    const request = makeRequest({ pestComplete: [lost, { success: true }] });
+    await toReport(request, { operatorId: 'tech-a' });
+    await generate();
+    setBaitAmount();
+    await press('Send and finish both');
+    await screen.findByText(/We couldn't confirm it saved/, {}, { timeout: 5000 });
+    expect(request.completes().map((call) => call.path)).toEqual(['/admin/dispatch/svc-pest/complete']);
+    cleanup();
+    render(<FastCompleteSheet service={SERVICE} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Retry/ }, { timeout: 5000 }));
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    const [first, again, bait] = request.completes();
+    expect(again).toEqual(first);
+    expect(again.body).not.toHaveProperty('alsoFinish');
+    expect(bait.body).toMatchObject({ finishedWith: 'svc-pest', products: [{ productId: 'contrac', totalAmount: 2 }] });
+    expect(bait.body.termiteStations).toHaveLength(3);
+    await waitFor(async () => expect((await getFastCompletionAttempt('svc-bait', 'tech-a')).attempt).toBeNull());
+  });
+
+  test('this device cannot save the bait station visit: the sheet says so and Retry sends it', async () => {
+    const request = makeRequest();
+    await toReport(request, { operatorId: 'tech-a' });
+    await generate();
+    setBaitAmount();
+    const inner = request.getMockImplementation();
+    request.mockImplementation(async (path, options) => {
+      const result = await inner(path, options);
+      if (path.endsWith('svc-pest/complete')) globalThis.indexedDB = { open: () => { throw new Error('full'); } };
+      return result;
+    });
+    await press('Send and finish both');
+    await screen.findByText(/Rodent Bait Stations is not finished.*reload-safe copy/, {}, { timeout: 5000 });
+    expect(request.completes()).toHaveLength(1);
+    await press('Retry');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    expect(request.completes()).toHaveLength(2);
+  });
+
+  test('no bait eaten: the pest report still stands, and both visits finish', async () => {
+    const request = makeRequest({ stations: { ...STATIONS_READ, values: { bait_consumption: 'None' }, stationExceptions: [] } });
+    await toReport(request);
+    await generate();
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    expect(request.completes()[1].body.structuredFindings.values).toMatchObject({ bait_consumption: 'None', stations_checked: '3' });
+  });
+
+  test('a report written again after the stations added the bait can still be sent', async () => {
+    const serviced = { ...STATIONS_READ, stationExceptions: [{ id: 'st-3', number: 3, status: 'serviced', quote: 'put fresh bait in station 3' }] };
+    const request = makeRequest({ stations: serviced, products: { available: true, status: 'read', products: [] } });
+    await toReport(request, { voiceFillEnabled: true });
+    await generate();
+    await screen.findByRole('region', { name: 'Bait used' }, { timeout: 5000 });
+    setBaitAmount();
+    await press('Write again');
+    await waitFor(() => expect(request.mock.calls.filter(([path]) => path.endsWith('/generate-report'))).toHaveLength(2), { timeout: 5000 });
+    await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
+    await waitFor(() => expect(button('Send and finish both').disabled).toBe(false), { timeout: 5000 });
   });
 
   test('Leave open: only the pest visit is finished, with nothing of the other on it', async () => {

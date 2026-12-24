@@ -147,7 +147,7 @@ import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import {
-  BaitVisitResult, BothVisitsCard, baitVisitOn, sendLabelOf, useBothSubmissions, useBothVisits, useSheetRows, withBaitVisit,
+  BaitVisitResult, BothVisitsCard, baitVisitOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, withBaitVisit,
 } from './FastCompleteBothVisits';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
@@ -792,7 +792,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   // Only the report flow renders the confirmable prompts (the edited-report
   // heads-up, a promise changed since the report was written).
   const submission = useBothSubmissions(both, useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: fastCompleteServiceLineFor(service), stageLoading: stageWaitingForContext(ctx, service),
+    base, request: both.send, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: fastCompleteServiceLineFor(service), stageLoading: stageWaitingForContext(ctx, service),
   }));
   const { submitting, done } = submission;
   const photoManager = usePhotoManager(service);
@@ -874,7 +874,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
       <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {reportFlow ? <>
           <SentSummary result={submission.done.response} base={`/admin/dispatch/${service.id}`} request={request} followupBooking={ctx.followupBooking} />
-          <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
+          <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} /><BaitVisitResult bait={submission.bait} onPaymentOpen={onPaymentOpen} />
         </> : <CustomerTextResult outcome={submission.done.customerText} />}
       </SavedView>
     );
@@ -1654,7 +1654,8 @@ function typedRecordHolds({ active, draft, record, typedSchema, stationSendHold 
       : 'Where you applied the product is picked on the Full form. Use the Full form.'],
     [scoreMissing, `Pick the ${String(typedSchema.activity?.label || 'activity').toLowerCase()} score, 0 to 5.`],
     [scoreConflict, scoreConflict],
-    [standardWording, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
+    // Only a report written for this record: a bait station visit on a pest sheet has none of its own.
+    [draft && standardWording, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
     [baitMonitoringHold, baitMonitoringHold],
   ];
 }
@@ -2413,7 +2414,7 @@ function ReportFlowForm({
     let preFilled = null;
     if (oneBreath.needsProductRead(readNote, noteText, form.note) && unsettled(rows)) {
       setPreReading(true);
-      preFilled = productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note);
+      preFilled = sheetRowsOf(ctx, productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note));
       setPreReading(false);
       setReadNote(noteText);
       if (unsettled(preFilled)) return;
@@ -2425,7 +2426,7 @@ function ReportFlowForm({
     const rowsFor = (facts, productFill) => {
       if (filledRows) return filledRows;
       if (oneBreath.skipSettle(form.note)) return rows;
-      filledRows = productVoice.settle(productFill, reportSprayMethod(facts), form.note);
+      filledRows = sheetRowsOf(ctx, productVoice.settle(productFill, reportSprayMethod(facts), form.note));
       setReadNote(noteText);
       return filledRows;
     };

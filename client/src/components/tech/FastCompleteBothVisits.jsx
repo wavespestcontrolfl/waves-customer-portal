@@ -3,7 +3,7 @@
 // The Complete service sheet of a pest visit that also finishes the same stop's rodent bait station visit
 // (GATE_FINISH_PEST_AND_BAIT, owner 2026-12-24): one note, one report, one button, two visits
 // (lib/finish-with-pest.js). `service.alsoFinish` is the bait station visit; without it every part here does nothing.
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { isRodentBait, splitBothBodies, stationObservations } from '../../lib/finish-with-pest';
@@ -45,28 +45,37 @@ export function useBothVisits({ service, request, operatorId, useContext }) {
     base: `/admin/dispatch/${bait?.id}`, request, serviceId: bait?.id, operatorId, confirmable: true,
     invoiceFields: bait && completionInvoiceFields(bait),
   });
-  return { bait, submission, ctx: contextForBoth({ own, bait, baitCtx, submission, included, setIncluded }) };
+  // What this sheet saves on the device for the pest visit also holds the bait station visit's completion, so a retry
+  // after a reload still finishes both. It is taken off here, before the pest visit's own request.
+  const bodyRef = useRef(null);
+  const send = useCallback((path, options) => {
+    if (!options?.body?.includes?.('"alsoFinish"')) return request(path, options);
+    const { alsoFinish, ...body } = JSON.parse(options.body);
+    bodyRef.current = alsoFinish?.id === bait?.id ? alsoFinish : null;
+    return request(path, { ...options, body: JSON.stringify(body) });
+  }, [request, bait]);
+  return { bait, submission, bodyRef, send, ctx: contextForBoth({ own, bait, baitCtx, submission, included, setIncluded }) };
 }
 
 /** The pest visit's submission, which then sends the bait station visit. */
-export function useBothSubmissions({ bait, submission: second }, own) {
-  const bodyRef = useRef(null);
+export function useBothSubmissions({ bait, submission: second, bodyRef }, own) {
   const secondRef = useRef(second);
   secondRef.current = second;
-  const saved = !!own.done;
+  // Once the pest visit is saved and this device's saved copy of the other was looked for.
+  const next = !!own.done && !second.recovering;
   useEffect(() => {
-    if (!saved || !bodyRef.current) return;
+    if (!next || !bodyRef.current) return;
     const { body } = bodyRef.current;
     void secondRef.current.submit(() => body, '');
-  }, [saved]);
+  }, [next, bodyRef]);
   if (!bait) return own;
   return {
     ...own,
     submitting: own.submitting || second.submitting,
     submit: (buildBody, ...rest) => own.submit(() => {
+      bodyRef.current = null;
       const bodies = splitBothBodies(buildBody());
-      bodyRef.current = bodies.bait;
-      return bodies.own;
+      return bodies.bait ? { ...bodies.own, alsoFinish: bodies.bait } : bodies.own;
     }, ...rest),
     bait: { visit: bait, submission: second, sent: !!bodyRef.current },
   };
@@ -76,15 +85,18 @@ export const baitVisitOn = (ctx) => (ctx?.both?.on ? ctx.both.bait : null);
 export const sendLabelOf = (ctx, label) => (baitVisitOn(ctx) ? 'Send and finish both' : label);
 
 /** The sheet's rows, rodent bait marked as the bait station visit's; bait the stations added goes when that visit does. */
-export function useSheetRows(ctx, rows) {
-  const { both } = ctx;
-  const on = both?.on;
-  return useMemo(() => {
-    if (!both) return rows;
-    return on
-      ? rows.map((row) => (isRodentBait(row.product) || row.forStations ? { ...row, forBaitVisit: true } : row))
-      : rows.filter((row) => !row.forStations);
-  }, [!both, on, rows]);
+export function sheetRowsOf({ both }, rows) {
+  if (!both) return rows;
+  return both.on
+    ? rows.map((row) => (isRodentBait(row.product) || row.forStations ? { ...row, forBaitVisit: true } : row))
+    : rows.filter((row) => !row.forStations);
+}
+
+/** The same, for the rows a render shows: one list until they or the choice change. */
+export function useSheetRows({ both }, rows) {
+  const offered = !!both;
+  const on = !!both?.on;
+  return useMemo(() => sheetRowsOf({ both: offered ? { on } : null }, rows), [offered, on, rows]);
 }
 
 /**
@@ -160,11 +172,11 @@ export function BothVisitsCard({ ctx, service, locked }) {
 }
 
 function BaitVisitProblem({ name, submission }) {
-  const { prompt, retryPending, error } = submission;
+  const { prompt, retryPending, error, storageWarning } = submission;
   const action = (prompt && ['Send anyway', submission.confirm]) || (retryPending && ['Retry', submission.retry]);
   return (
     <>
-      <ActionFeedback error className="tech-visit-feedback">{`${name} is not finished. ${prompt?.message || error}`}</ActionFeedback>
+      <ActionFeedback error className="tech-visit-feedback">{`${name} is not finished. ${prompt?.message || error || storageWarning}`}</ActionFeedback>
       {action
         ? <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => action[1]()}>{action[0]}</Button>
         : <p className="tech-visit-muted">Open it from the schedule to finish it.</p>}
@@ -187,6 +199,6 @@ export function BaitVisitResult({ bait, onPaymentOpen }) {
       </>
     );
   }
-  if (submission.error || submission.prompt) return <BaitVisitProblem name={name} submission={submission} />;
+  if (!submission.submitting && [submission.error, submission.prompt, submission.retryPending].some(Boolean)) return <BaitVisitProblem name={name} submission={submission} />;
   return <ActionFeedback className="tech-visit-feedback">{`Finishing ${name}…`}</ActionFeedback>;
 }
