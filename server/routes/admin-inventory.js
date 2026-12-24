@@ -3158,6 +3158,13 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
   }
 });
 
+// GET /missed-stock — finished visits' product lines that did not come off stock. Owner-only: it names customers.
+router.get('/missed-stock', async (req, res, next) => {
+  try {
+    res.json(await require('../services/missed-stock').listMissedStock());
+  } catch (err) { next(err); }
+});
+
 // GET /unit-review — products and forecast rows with inventory unit issues.
 router.get('/unit-review', async (req, res, next) => {
   try {

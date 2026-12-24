@@ -1658,3 +1658,11 @@ describe('multi-card confirmation race (P1-3) and composer provenance / disabled
     expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
   });
 });
+
+it('skips the admin-only threads and tasks probes when opened by a technician', async () => {
+  const ref = createRef();
+  render(<MemoryRouter initialEntries={['/admin/today']}><GlobalCommandPalette ref={ref} user={{ id: 'tech-1', role: 'technician' }} /></MemoryRouter>);
+  act(() => ref.current.open());
+  await screen.findByLabelText('Ask Waves AI');
+  expect(fetchMock.mock.calls.some(([url]) => /\/intelligence-bar\/(threads\/latest|tasks)/.test(String(url)))).toBe(false);
+});

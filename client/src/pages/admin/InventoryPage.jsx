@@ -29,6 +29,7 @@ import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
+import MissedStockTab from "./InventoryMissedStock";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
@@ -138,7 +139,7 @@ const TAB_GROUPS = [
     key: "planning",
     label: "Planning",
     Icon: ShoppingCart,
-    tabs: ["forecast", "limits", "unit-review"],
+    tabs: ["forecast", "missed-stock", "limits", "unit-review"],
   },
   {
     key: "content",
@@ -182,6 +183,10 @@ const LEAF_META = {
     label: "Limits",
     heading: "Reorder Limits",
     Icon: ShoppingCart,
+  },
+  "missed-stock": {
+    label: "Missed",
+    Icon: ClipboardList,
   },
   "unit-review": {
     label: "Units",
@@ -236,6 +241,8 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   // Unit review exists to fix inventory units (POST .../unit-review/:id/fix is
   // admin-only): a technician tab that could only ever 403 on its one action.
   "unit-review",
+  // Names customers (GET /missed-stock is requireAdmin).
+  "missed-stock",
   // Suggested reorder limits: the read and the save (PUT /:id) are owner-only.
   "limits",
 ]);
@@ -274,6 +281,7 @@ const PLAIN_TABS = {
   "price-match": PriceMatchPage,
   approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
+  "missed-stock": MissedStockTab,
   "unit-review": UnitReviewTab,
 };
 // The tab this role may open; anything else opens Products.

@@ -5,10 +5,10 @@
 //  - the products the note names are read and land as rows the tech confirms,
 //    like on a pest visit;
 //  - such a sheet opens with no product, so Generate reads the note for products
-//    FIRST; a note that names none stays on the visit, held as an empty list
-//    always is, and no report is written;
+//    FIRST; a note that names none is written without one, and Complete waits for
+//    the work done or a product;
 //  - no row follows a How here, so each row takes the way said for it.
-// Off, an empty product list holds Generate exactly as before
+// Off, nothing reads the note for products
 // (FastCompleteSheet.lane-flow.test.jsx).
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -94,16 +94,17 @@ async function generate(note = NOTE) {
   await waitFor(() => expect(generateButton().disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(generateButton());
 }
-const NO_PRODUCT = /Add the product you applied/;
+const NO_WORK = /^Pick the work you did/;
 
 describe('a specialty visit, voice fill off', () => {
-  test('an empty product list holds Generate, as before', async () => {
+  test('an empty product list writes the report; Complete waits for the work done or a product', async () => {
     const request = makeRequest();
     await openSheet(request, {});
-    typeNote();
-    await screen.findByText(NO_PRODUCT);
-    expect(generateButton().disabled).toBe(true);
     expect(mic.props.clipHandler).toBeUndefined();
+    await generate();
+    await screen.findByText(NO_WORK, {}, { timeout: 10000 });
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
+    expect(request.bodies('/voice-fill/products')).toEqual([]);
   });
 });
 
@@ -134,27 +135,25 @@ describe('a specialty visit, voice fill on', () => {
     expect(request.bodies('/complete')[0].products).toEqual([expect.objectContaining({ productId: 'temprid', totalAmount: 1, amountUnit: 'fl_oz' })]);
   });
 
-  test('a note that names no product stays on the visit: held, and no report is written', async () => {
+  test('a note that names no product still gets its report, and Complete waits for the work done or a product', async () => {
     const request = makeRequest({ fill: read([]) });
     await openSheet(request);
     await generate('Second treatment in the master bedroom.');
-    await screen.findByText(NO_PRODUCT);
-    expect(generateButton().disabled).toBe(true);
-    expect(request.bodies('generate-report')).toEqual([]);
-    expect(request.bodies('/lane-facts')).toEqual([]);
-    // saying the product (an edited note) opens Generate again
-    request.fill = read([TEMPRID_ONE]);
-    await generate();
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
-    expect(request.bodies('generate-report')).toHaveLength(1);
+    await screen.findByText(NO_WORK, {}, { timeout: 10000 });
+    expect(request.order()).toEqual(['products', 'lane-facts', 'generate-report']);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Change Work done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Vacuuming performed' }));
+    await waitFor(() => expect(screen.queryByText(NO_WORK)).toBeNull());
   });
 
-  test('a failed read with no product on the sheet holds the same way', async () => {
+  test('a failed read with no product on the sheet still says to check the products before the send', async () => {
     const request = makeRequest({ fill: () => { throw Object.assign(new Error('down'), { status: 502 }); } });
     await openSheet(request);
     await generate();
-    await screen.findByText(NO_PRODUCT);
-    expect(request.bodies('generate-report')).toEqual([]);
+    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    expect(within(screen.getByRole('region', { name: 'Check' })).getByText(PRODUCT_READ_FAILED)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
 
   test('a failed read beside a product already on the sheet: the report is written, and a Check holds the send', async () => {

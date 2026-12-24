@@ -66,7 +66,7 @@ export function UnitSelect({ value, ...rest }) {
 
 const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
-const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
+export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
 export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
