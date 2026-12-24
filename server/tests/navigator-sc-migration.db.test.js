@@ -79,6 +79,22 @@ if (!SKIP && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(process.env.D
     expect(await trx('product_aliases').where({ product_id: taurus.id })).toHaveLength(3 - moved);
   }));
 
+  test('the slab volume is added to the termite line once, and an office note stays', () => rolledBack(async (trx) => {
+    const slab = require('../models/migrations/20261224111000_navigator_sc_slab_volume');
+    const note = async () => (await product(trx, 'Navigator SC')).use_site_rates.find((s) => s.site === 'termite_trench_006').note;
+    await slab.up(trx); // no Navigator row yet: nothing to do
+    await migration.up(trx);
+    await slab.up(trx);
+    const once = await note();
+    expect(once).toMatch(/trench or rod 4 gal\/10 linear ft per ft depth; slab 1-1\.5 gal\/10 sq ft\./);
+    await slab.up(trx);
+    expect(await note()).toBe(once);
+    const { id, use_site_rates: sites } = await product(trx, 'Navigator SC');
+    await trx('products_catalog').where({ id }).update({ use_site_rates: JSON.stringify(sites.map((s) => ({ ...s, note: 'Office note' }))) });
+    await slab.up(trx);
+    expect(await note()).toBe('Office note');
+  }));
+
   test('a second run changes nothing', () => rolledBack(async (trx) => {
     const counts = async () => Promise.all(['products_catalog', 'vendor_pricing', 'price_history', 'audit_log'].map(async (t) => Number((await trx(t).count('* as n').first()).n)));
     await migration.up(trx);
