@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PPCDashboardPage from "./PPCDashboardPage";
 
@@ -37,7 +37,8 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Campaigns did not load.");
     expect(screen.queryByText("No Campaigns Yet")).not.toBeInTheDocument();
     // Ad health and Call matching have their own reads: one failed read does not hide them.
-    expect(reads("/api/admin/ads/health")).toHaveLength(1);
+    // The health card starts its read just after it appears, so wait for it.
+    await waitFor(() => expect(reads("/api/admin/ads/health")).toHaveLength(1));
     expect(screen.getByRole("link", { name: "Open call matching" })).toBeInTheDocument();
 
     routes["/api/admin/ads/campaigns"] = ok({ campaigns: [CAMPAIGN] });
