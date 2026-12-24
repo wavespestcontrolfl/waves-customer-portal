@@ -1,0 +1,185 @@
+'use strict';
+
+/**
+ * County wall lengths for a new termite bait quote (GATE_TERMITE_COUNTY_WALLS, owner ruling 2026-12-23), left on the
+ * profile (`enriched.termiteBaitWalls`) for the callers that declare them in lookup-callers.js.
+ *
+ * Free sources only: one county request and one FEMA roof outline per home, both kept on the cached lookup row by
+ * parcel. Manatee today. A measurement that outlasts its caller's deadline still finishes, for the home's next lookup.
+ * Any failure leaves the profile without a stamp, so the quote keeps the formula.
+ */
+
+const logger = require('../logger');
+const { measureCountyDrawing } = require('./county-wall-sketch');
+
+const SKETCH_URL = 'https://www.manateepao.gov/wp-content/themes/frontier-child/models/pao-model-sketches.php';
+const REQUEST_TIMEOUT_MS = 4000;
+const PHOTO_CROP_METERS = 60;
+const EARTH_RADIUS_M = 6378137;
+const DEGREES = 180 / Math.PI;
+const DETACHED_HOME = /^(?!.*(?:condo|town|duplex|semi|attached|multi|villa|apartment)).*(?:single.?family|detached)/i;
+
+// Street, city, state (a lead's line leaves it out) and ZIP, nothing more: any other piece, or a "city" like 2B, may be a unit.
+const WHOLE_ADDRESS = /^[^,]+,\s*[a-z][a-z .'-]{2,}?,?\s+(?:(?:FL|Florida),?\s+)?(\d{5})(?:-\d{4})?(?:,\s*(?:USA|United States))?$/i;
+
+const positive = (value) => (Number(value) > 0 ? Number(value) : null);
+
+// The lookup is sure of the address and saw a detached home there.
+function isTrustedDetachedHome(enriched) {
+  const { lookupPropertyTypeIsTrustworthy } = require('../lookup-confidence');
+  return lookupPropertyTypeIsTrustworthy(enriched) && enriched._observed?.propertyType !== false
+    && !enriched.isCommercial && !enriched.residentialUnitLookup && !enriched.multiSitusMasterParcel && DETACHED_HOME.test(enriched.propertyType);
+}
+
+// Any photo reader that saw a shared wall. "Unknown" from one reader does not contradict "detached" from another.
+function showsSharedWall(aiAnalysis) {
+  const listed = aiAnalysis?.aiDivergences;
+  const disputes = (Array.isArray(listed) ? listed : []).filter((entry) => entry?.field === 'structureAttachment');
+  const reads = [aiAnalysis?.structureAttachment, ...disputes.flatMap((entry) => Object.values(entry))];
+  // The merged count is one reader's; `_sharedWallCounts` has them all. A row cached before those were kept is judged on
+  // the merged count and every reader's attachment answer, beside the county's own unit count and home type.
+  const counts = [aiAnalysis?.sharedWallCount].concat(aiAnalysis?._sharedWallCounts);
+  return counts.some((count) => positive(count)) || reads.some((read) => /^(ATTACHED|STACKED)/i.test(read));
+}
+
+// The lot the drawing is of has the typed street and ZIP (the county's city is not always the mailing one); neither has a unit.
+function isTypedLot(address, { situsAddress, situsZip }) {
+  const { wholeHomeAddress } = require('../lead-draft-measurements')._private;
+  const { samePremiseDisplay } = require('../lead-address-unverified');
+  const typedZip = WHOLE_ADDRESS.exec(String(address).trim())?.[1];
+  return Boolean(situsZip) && typedZip === String(situsZip).slice(0, 5) && [address, situsAddress].every(wholeHomeAddress) && samePremiseDisplay(address, `${situsAddress}, FL ${situsZip}`);
+}
+
+// One detached home on one lot, or null. Any doubt keeps the formula.
+function eligibleHome(address, { propertyRecord: record, enriched, satellite, aiAnalysis }) {
+  const parcel = record?._parcel;
+  if (showsSharedWall(aiAnalysis)) return null;
+  if (parcel?.county !== 'Manatee' || !parcel.paoParcelId || !isTypedLot(address, parcel) || !isTrustedDetachedHome(enriched)) return null;
+  if (parcel.residentialUnits !== 1 || parcel.buildingCount > 1 || record.unitCount > 1) return null;
+  const livingSqFt = positive(parcel.livingAreaSqft);
+  return livingSqFt && { parcelId: String(parcel.paoParcelId), livingSqFt, polygon: parcel.polygon, point: satellite || {} };
+}
+
+async function fetchCountyDrawing(parcelId) {
+  const res = await fetch(`${SKETCH_URL}?parid=${encodeURIComponent(parcelId)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`county drawing ${res.status}`);
+  const body = await res.json();
+  const { cols, rows } = typeof body === 'string' ? JSON.parse(body) : body;
+  if (!Array.isArray(rows)) throw new Error('county drawing has no rows');
+  const names = (cols || []).map((col) => String(col?.title || col?.data || col)); // for rows that answer as arrays
+  const read = rows.map((row) => (Array.isArray(row) ? Object.fromEntries(names.map((name, i) => [name, row[i]])) : row));
+  if (read.some((row) => String(row?.PARID ?? '') !== parcelId)) throw new Error('county drawing is for another parcel');
+  return read;
+}
+
+// The nearest roof can be a neighbor's: it counts only when most of the ground it covers, read every meter, is on this
+// parcel. No more than most: the roof map and the parcel map can sit a few meters apart.
+function roofIsOnParcel(ring, { xmin, ymin, xmax, ymax }, polygon) {
+  const { pointInsidePolygon } = require('./parcel-gis');
+  const roof = [ring.map(({ x, y }) => [x, y])];
+  const steps = Array.from({ length: PHOTO_CROP_METERS * 1.5 }, (_, i) => (i + 0.5) / PHOTO_CROP_METERS - 0.25); // -0.25 to 1.25, as far as an outline runs
+  const spots = steps.flatMap((x) => steps.map((y) => ({ x, y }))).filter(({ x, y }) => pointInsidePolygon(roof, x, y));
+  const inside = spots.filter(({ x, y }) => {
+    const lng = ((xmin + x * (xmax - xmin)) / EARTH_RADIUS_M) * DEGREES;
+    const lat = Math.atan(Math.sinh((ymax - y * (ymax - ymin)) / EARTH_RADIUS_M)) * DEGREES;
+    return pointInsidePolygon(polygon, lng, lat);
+  });
+  return inside.length > spots.length / 2;
+}
+
+async function fetchRoofOutlineFt({ point: { lat, lng }, polygon }) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !polygon?.length) return null;
+  const { cropBounds, buildMetricFrame } = require('../roof-imagery-geometry');
+  const [xmin, ymin, xmax, ymax] = cropBounds(lat, lng, PHOTO_CROP_METERS);
+  const extent = { xmin, ymin, xmax, ymax };
+  const outline = await shareRequest(`roof|${lat}|${lng}`, () => require('../exclusion-starter-footprint')
+    .fetchStarterFootprint(lat, lng, 'Manatee', buildMetricFrame(extent, 512, 512, lat)));
+  return outline && roofIsOnParcel(outline.points, extent, polygon) ? positive(outline.perimeterFt) : null;
+}
+
+const inFlight = new Map(); // lookups at the same moment share each request; each judges the answer on its own parcel
+function shareRequest(key, ask) {
+  if (!inFlight.has(key)) inFlight.set(key, ask().finally(() => inFlight.delete(key)));
+  return inFlight.get(key);
+}
+
+// A drawing we cannot trust is kept too, so it is asked for once. It is kept before the photo is in, then completed.
+async function measureAndKeep(address, home, known, { mayKeep, rowVersion }, soFar) {
+  const { parcelId } = home;
+  const keep = async (walls, replaces) => {
+    if (mayKeep) await require('./lookup-cache').attachCountyWallsToCachedLookup(address, walls, { replaces, ...rowVersion });
+    return walls;
+  };
+  const photo = fetchRoofOutlineFt(home).catch(() => null);
+  let walls = known;
+  if (!walls) {
+    const rows = await shareRequest(`drawing|${parcelId}`, () => fetchCountyDrawing(parcelId));
+    walls = { parcelId, ...measureCountyDrawing(rows), photoFt: null };
+    soFar.walls = walls; // before the write: a slow save never costs the caller its drawing
+    if (walls.reason !== 'no_drawing') await keep(walls, null);
+  }
+  const photoFt = walls.ok ? await photo : null;
+  if (!photoFt) return walls;
+  soFar.walls = { ...walls, photoFt };
+  return keep(soFar.walls, walls);
+}
+
+// Out of time: the drawing alone when it is in (the quote then asks for a check, for want of a photo), else an error.
+function waitAtMost(run, ms, soFar) {
+  let timer;
+  const late = new Promise((resolve, reject) => {
+    timer = setTimeout(() => (soFar.walls ? resolve(soFar.walls) : reject(new Error('lookup time is up'))), ms);
+  });
+  return Promise.race([run, late]).finally(() => clearTimeout(timer));
+}
+
+async function readOrMeasure(address, result, home, options, deadline) {
+  const kept = result.propertyRecord._countyWalls;
+  const known = kept?.parcelId === home.parcelId ? kept : null;
+  const backfill = options.termiteBaitBackfill === true;
+  if ((options.cacheOnly === true && !backfill) || (known && (!known.ok || known.photoFt))) return known;
+  const soFar = { walls: known };
+  const meta = result.meta || {};
+  const run = measureAndKeep(address, home, known, {
+    mayKeep: options.persist !== false || backfill,
+    rowVersion: { attemptId: meta.attemptId, dataSavedAt: meta.cachedAt },
+  }, soFar);
+  return deadline ? waitAtMost(run, Math.max(0, deadline - Date.now()), soFar) : run;
+}
+
+function cageSeenInPhoto({ aiAnalysis, enriched }) {
+  const { lookupConfidenceIsAdequate, lookupDisputedPhotoFields } = require('../lookup-confidence');
+  // A cage by an unconfirmed pool may be the neighbor's.
+  const poolFlagged = enriched.pool !== 'YES' || (enriched.fieldVerifyFlags || []).some((flag) => /pool/i.test(flag?.field));
+  const stalePhoto = enriched.turfObservation === 'unobservable'; // taken before the home was built
+  return aiAnalysis?.poolCage === 'YES' && enriched._observed?.poolCage !== false && !poolFlagged && !stalePhoto
+    && lookupConfidenceIsAdequate(enriched, { requireExplicitScore: true })
+    && !lookupDisputedPhotoFields(aiAnalysis).has('poolCage');
+}
+
+/** The lookup result with the stamp on its profile, or the result untouched. Never throws. `deadline`: epoch ms, or null for no limit. */
+async function withTermiteBaitWalls(address, result, options = {}, deadline = null) {
+  if (options.termiteBaitWalls !== true || !require('../../config/feature-gates').termiteCountyWallsLive()) return result;
+  try {
+    const home = eligibleHome(address, result || {});
+    if (!home) return result;
+    const walls = await readOrMeasure(address, result, home, options, deadline);
+    if (!walls?.ok) {
+      if (walls) logger.info(`[termite-bait-walls] formula kept: ${walls.reason}`);
+      return result;
+    }
+    const termiteBaitWalls = {
+      wallsFt: walls.wallsFt,
+      aroundCageFt: walls.aroundCageFt ?? null,
+      photoFt: walls.photoFt ?? null,
+      cageSeen: cageSeenInPhoto(result),
+      livingSqFt: home.livingSqFt,
+    };
+    return { ...result, enriched: { ...result.enriched, termiteBaitWalls } };
+  } catch (err) {
+    logger.warn(`[termite-bait-walls] formula kept: ${err.message}`);
+    return result;
+  }
+}
+
+module.exports = { withTermiteBaitWalls };

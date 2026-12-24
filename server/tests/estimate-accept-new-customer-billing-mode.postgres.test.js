@@ -321,7 +321,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       // The job card reads the same row: nothing missing, a grass type to check on site.
       const { loadLawnGrass } = require('../services/job-card-lawn-grass');
       expect(await loadLawnGrass({ customerId: customer.id, serviceKey: 'lawn_care_one_time', lawnSqft: 4200 }, mockTransaction))
-        .toMatchObject({ state: 'confirm', grassLabel: 'Zoysia', lawnSqft: 4200 });
+        .toMatchObject({ state: 'saved', grassLabel: 'Zoysia', lawnSqft: 4200 });
     });
 
     test('an engine-shaped save (quote wizard, agent) counts too, and a satellite size fills an empty profile', async () => {

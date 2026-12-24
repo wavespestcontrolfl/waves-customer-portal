@@ -9,9 +9,8 @@ import JobCardLawnGrass from "./JobCardLawnGrass";
 const D = { action: {}, card: "#fff", text: "#111", red: "#c00", muted: "#555", heading: "#111", border: "#ddd", inputBorder: "#aaa", input: "#fff", teal: "#065a8c" };
 const OFFICE = { profile: null, irrigation_home_changed_at: "2026-11-02T15:00:00.000Z" };
 const TECH = { ...OFFICE, lawnSqftReadOnly: true };
-const MISSING = { state: "missing", title: "No grass type or lawn size on file", covers: [], grassType: null, grassLabel: null, lawnSqft: null };
-const CONFIRM = { state: "confirm", title: null, covers: [], grassType: "st_augustine", grassLabel: "St. Augustine", lawnSqft: 4200 };
-const SAVED = { ...CONFIRM, state: "saved", grassType: "zoysia", grassLabel: "Zoysia" };
+const MISSING = { state: "missing", title: "No lawn size on file", covers: [], grassType: "st_augustine", grassLabel: "St. Augustine", lawnSqft: null };
+const SAVED = { state: "saved", title: null, covers: [], grassType: "zoysia", grassLabel: "Zoysia", lawnSqft: 4200 };
 const BAHIA = { state: "no_program", title: "No lawn program for Bahia", covers: [], grassType: "bahia", grassLabel: "Bahia", lawnSqft: 4200 };
 
 function setup(lawnGrass, { turf = OFFICE, request = vi.fn(async (url, { body }) => ({ profile: JSON.parse(body) })) } = {}) {
@@ -27,10 +26,11 @@ const typeSize = (value) => fireEvent.change(screen.getByLabelText("Lawn size (s
 afterEach(cleanup);
 
 describe("job card grass type and lawn size", () => {
-  it("nothing on file: saves both facts to the turf profile, then waits for the new card", async () => {
+  it("no size on file: saves a changed grass and the size facts to the turf profile, then waits for the new card", async () => {
     const { request, onSaved, sent, reread } = setup(MISSING);
-    expect(screen.getByText("No grass type or lawn size on file")).toBeInTheDocument();
-    expect(screen.getByText("The lawn plan needs both before it can list products.")).toBeInTheDocument();
+    expect(screen.getByText("No lawn size on file")).toBeInTheDocument();
+    expect(button("St. Augustine")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("The lawn plan needs it for the mix amounts.")).toBeInTheDocument();
     expect(button("Save")).toBeDisabled();
     tap("Zoysia");
     expect(button("Zoysia")).toHaveAttribute("aria-pressed", "true");
@@ -71,17 +71,15 @@ describe("job card grass type and lawn size", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("grass type from the estimate: Confirm saves it as checked; Change starts from it and can be cancelled", async () => {
-    const { sent } = setup(CONFIRM);
-    expect(screen.getByText("Grass type: St. Augustine")).toBeInTheDocument();
-    expect(screen.getByText("From the estimate. Check it on site.")).toBeInTheDocument();
+  it("a known lawn shows both facts on one line, asks nothing, and Change can be cancelled", () => {
+    const { request } = setup(SAVED);
+    expect(screen.getByText("Zoysia · 4,200 sq ft")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
     tap("Change");
-    expect(button("St. Augustine")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Zoysia")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("Lawn size (sq ft)")).toHaveValue("4200");
     tap("Cancel");
-    tap("Confirm");
-    await screen.findByText("Saved. Updating the job card…");
-    expect(sent()).toEqual({ active: true, grass_type: "st_augustine", track_key: "st_augustine", grass_confirmed: true, confirmed_as_of: OFFICE.irrigation_home_changed_at });
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("Bahia says why the plan is empty, and Change is the way out", async () => {
@@ -95,17 +93,18 @@ describe("job card grass type and lawn size", () => {
     expect(sent()).toMatchObject({ grass_type: "bermuda", track_key: "bermuda" });
   });
 
-  it("a technician picks the grass only: the size prices the lawn, so the office adds it", async () => {
+  it("a technician changes the grass only: the size prices the lawn, so the office adds it", async () => {
     const { sent, reread } = setup(MISSING, { turf: TECH });
-    expect(screen.queryByLabelText("Lawn size (sq ft)")).toBeNull();
     expect(screen.getByText(/The office adds the lawn size\./)).toBeInTheDocument();
+    // Nothing a technician must fill in.
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    reread(SAVED);
+    tap("Change");
+    expect(screen.queryByLabelText("Lawn size (sq ft)")).toBeNull();
     tap("Bermuda");
     tap("Save");
     await screen.findByText("Saved. Updating the job card…");
     expect(sent()).not.toHaveProperty("lawn_sqft");
-    // With only the size left there is nothing for a technician to fill in.
-    reread({ ...MISSING, title: "No lawn size on file", grassType: "bermuda", grassLabel: "Bermuda" });
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 
   it("says so when the server kept the old size, and sends no home stamp it never read", async () => {

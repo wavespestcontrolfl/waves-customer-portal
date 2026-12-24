@@ -11,7 +11,7 @@ vi.mock("../../hooks/useFeatureFlag", () => ({ useFeatureFlagReady: () => ({ ena
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const visit = { id: "visit-1", customerId: "cust-1", serviceType: "One-Time Lawn Care Service", customerName: "Fixture account" };
-const MISSING = { state: "missing", title: "No grass type or lawn size on file", covers: ["missing_turf_profile", "missing_protocol_visit"], grassType: null, grassLabel: null, lawnSqft: null };
+const MISSING = { state: "missing", title: "No lawn size on file", covers: ["missing_lawn_area"], grassType: null, grassLabel: null, lawnSqft: null };
 const SAVED = { state: "saved", title: null, covers: [], grassType: "zoysia", grassLabel: "Zoysia", lawnSqft: 4200 };
 const BLACKOUT = { code: "nitrogen_blackout", message: "Fixture blackout." };
 const product = (id, name, stock) => ({ id, name, role: "base", conditional: false, verdict: "ok", planned: null, line: `${name} line`, short: false, onHand: 128, onHandUnit: "fl_oz", lowStock: false, ...stock });
@@ -45,7 +45,7 @@ describe("the Job tab's grass type and lawn size", () => {
   it("a save re-reads the card and the turf profile, and tells the schedule to read its bar again", async () => {
     const onLawnSaved = vi.fn();
     const calls = openDrawer(
-      card({ lawnGrass: MISSING, planBlocks: [{ code: "missing_turf_profile", message: "Customer has no active turf profile." }, BLACKOUT] }),
+      card({ lawnGrass: MISSING, planBlocks: [{ code: "missing_lawn_area", message: "No lawn size is on file." }, BLACKOUT] }),
       card({ lawnGrass: SAVED, planBlocks: [BLACKOUT], products: [product("p1", "Fixture herbicide")] }),
       { onLawnSaved },
     );
