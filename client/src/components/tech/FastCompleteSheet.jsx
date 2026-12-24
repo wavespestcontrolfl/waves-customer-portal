@@ -146,6 +146,9 @@ export { isSendableRateUnit };
 import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
+import {
+  BaitVisitResult, BothVisitsCard, baitVisitOn, sendLabelOf, useBothSubmissions, useBothVisits, useSheetRows, withBaitVisit,
+} from './FastCompleteBothVisits';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { Button, Field, Input, ActionFeedback } from '../ui';
@@ -688,6 +691,7 @@ function useFastCompleteContext({
     rating: { allowed: false, scaleLabels: null },
   });
   useEffect(() => {
+    if (!base) return undefined;
     let active = true;
     (async () => {
       try {
@@ -753,6 +757,25 @@ const inspectionPhotoModalProps = (service) => {
   return { darkSurface: dark, defaultPhotoType: dark ? 'issue' : 'after' };
 };
 
+// The context a sheet opens on, for the visit the schedule routed it with (nothing is read for no visit).
+function useSheetContext(service, request) {
+  return useFastCompleteContext({
+    base: service?.id ? `/admin/dispatch/${service.id}` : null,
+    request,
+    serviceType: service?.serviceType,
+    routedCustomerId: service?.routedCustomerId,
+    routedScheduledDate: service?.routedScheduledDate,
+    routedPropertyId: service?.routedPropertyId,
+    routedAddress: service?.routedAddress,
+    routedServiceType: service?.routedServiceType,
+    routedServiceKey: service?.routedServiceKey,
+    reportFlow: service?.reportFlow === true,
+    laneKey: routedLaneOf(service),
+    typedType: routedTypedOf(service),
+    boraCareFlow: isBoraCareSheetService(service),
+  });
+}
+
 export default function FastCompleteSheet({ service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended, voiceFillEnabled }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
@@ -763,26 +786,14 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
   const reportFlow = service?.reportFlow === true;
-  const ctx = useFastCompleteContext({
-    base,
-    request,
-    serviceType: service?.serviceType,
-    routedCustomerId: service?.routedCustomerId,
-    routedScheduledDate: service?.routedScheduledDate,
-    routedPropertyId: service?.routedPropertyId,
-    routedAddress: service?.routedAddress,
-    routedServiceType: service?.routedServiceType,
-    routedServiceKey: service?.routedServiceKey,
-    reportFlow,
-    laneKey: routedLaneOf(service),
-    typedType: routedTypedOf(service),
-    boraCareFlow: isBoraCareSheetService(service),
-  });
+  // With the same stop's bait station visit (service.alsoFinish), one sheet finishes both (FastCompleteBothVisits.jsx).
+  const both = useBothVisits({ service, request, operatorId, useContext: useSheetContext });
+  const { ctx } = both;
   // Only the report flow renders the confirmable prompts (the edited-report
   // heads-up, a promise changed since the report was written).
-  const submission = useFastCompleteSubmit({
+  const submission = useBothSubmissions(both, useFastCompleteSubmit({
     base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: fastCompleteServiceLineFor(service), stageLoading: stageWaitingForContext(ctx, service),
-  });
+  }));
   const { submitting, done } = submission;
   const photoManager = usePhotoManager(service);
   // Another dialog a sheet opens over itself (the report flow's spray
@@ -944,7 +955,7 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
     setRows((prev) => {
       if (prev.some((row) => String(row.productId) === String(product.id))) return prev;
       inserted = true;
-      return [...prev, { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement' }];
+      return [...prev, { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement', forStations: true }];
     });
     return inserted;
   }, [ctx.products, serviceType, lane]);
@@ -1239,7 +1250,9 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
     // A lane or typed visit's record is what the report says.
     ...(recordPart || {}),
     note: form.note.trim(),
-    products: rows.filter((row) => row.active)
+    // Bait the flagged stations put on a pest sheet lands after the report is written, and changes nothing in it: the
+    // stations are in the record above.
+    products: rows.filter((row) => row.active && !(row.forStations && row.forBaitVisit))
       .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null])
       .sort(([a], [b]) => a.localeCompare(b)),
     customerHome: form.customerHome,
@@ -1438,6 +1451,8 @@ function reportFlowMissing({ active, dictationPending, photoHold, traceHold, pho
   const unread = stage === 'generate' && productsFromNote;
   const missingAmount = unread ? null : active.find((row) => !hasAmount(row));
   const noProduct = unread ? null : noProductHold(mode, noCard);
+  // Rodent bait is the bait station visit's product, never the pest visit's own.
+  const own = active.filter((row) => !row.forBaitVisit);
   const [, reason = '', stockRow = null, fix = null] = [
     [dictationPending, 'Finish dictating first.'],
     [photoHold, photoHold],
@@ -1449,7 +1464,7 @@ function reportFlowMissing({ active, dictationPending, photoHold, traceHold, pho
     // is never written without them, and one that cannot be judged goes to the
     // Full form.
     [stationHold, stationHold],
-    [!active.length && noProduct, noProduct],
+    [!own.length && noProduct, noProduct],
     [!stockAdvisory && outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory or remove it.`, outOfStock],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
     ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, ...sendInputs }) : []),
@@ -1604,8 +1619,7 @@ function typedScoreOf(schema, record) {
   return Number.isInteger(derived) ? derived : null;
 }
 
-function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, record, typedSchema, traceOnReport = true, stationSendHold = '' }) {
-  const ready = reportReadyHolds({ draft, writing, traceRead });
+function typedRecordHolds({ active, draft, record, typedSchema, stationSendHold = '' }) {
   const values = record.values;
   const missing = typedCardFields(typedSchema).find((field) => typedFieldRequiredNow(field, values) && !String(values[field.key] ?? '').trim());
   const typedIn = missing && (missing.type === 'text' || missing.type === 'count');
@@ -1619,7 +1633,6 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
   const score = typedScoreOf(typedSchema, record);
   const scoreConflict = typedActivityScoreConflict(typedSchema.type, values, score);
   const standardWording = typedZeroStateRefusesBody(typedSchema.type, values, score);
-  const shownTrace = draft && traceOnReport && traceRead.zone;
   // A product's place is the visit's treated side on the report (as on a
   // lane visit): the form's own area field, or, for a form whose places the
   // full form picks (pest inspection, wildlife, a bait station visit where
@@ -1630,7 +1643,6 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
     ? !parseApplicationAreas(values[areaField.key]).length
     : typedFormTakesPlaces(typedSchema.type, { sprayed }));
   return [
-    ...ready.report,
     // The stations not known yet (never "all OK" before the note was read), or a
     // consumption mark beside "None" (the completion refuses it); it holds
     // before the count fields read as missing.
@@ -1644,6 +1656,15 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
     [scoreConflict, scoreConflict],
     [standardWording, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
     [baitMonitoringHold, baitMonitoringHold],
+  ];
+}
+
+function typedSendHolds({ writing, traceRead, traceOnReport = true, ...visit }) {
+  const ready = reportReadyHolds({ draft: visit.draft, writing, traceRead });
+  const shownTrace = visit.draft && traceOnReport && traceRead.zone;
+  return [
+    ...ready.report,
+    ...typedRecordHolds(visit),
     ...ready.trace,
     // No trace is required on any visit (owner 2026-10-22): an untraced perimeter spray holds nothing.
     [shownTrace, 'This visit has a saved trace the customer’s report would show, and this sheet doesn’t check it. Remove the trace, or use the Full form.', null, 'remove_trace'],
@@ -1657,7 +1678,7 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
 // "Feet sprayed" box for a perimeter spray with no saved trace, and its trace read holds nothing: still loading or
 // failed, the body omits traceSeen (a saved trace the sheet could not read still shows on the report). A saved trace
 // that gives no feet (an outline, an old trace) keeps the rules below.
-function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = false, typedFeet = null, typedFeetText = '' }) {
+function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = false, typedFeet = null, typedFeetText = '', stationSendHold = '' }) {
   const ready = reportReadyHolds({ draft, writing, traceRead });
   // No trace and no typed feet are required on any visit (owner 2026-10-22, "trace should not be required for any
   // service"). Feet typed in the box (shown beside a perimeter spray, feetFieldFor) must be a whole number above 0: a
@@ -1668,6 +1689,8 @@ function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = 
   }
   return [
     ...ready.report,
+    // What the bait station visit finished with this one still needs.
+    [stationSendHold, stationSendHold],
     // A saved trace is still read first, so the send carries the stamp of the trace the tech saw.
     ...ready.trace,
     // A saved outline (a lawn or yard capture, no perimeter length) beside a perimeter spray would show on the report
@@ -1890,11 +1913,13 @@ function useReportDraft({ request, base, mode = null, houseMix = false, skipAiRe
     stationRead.begin(note);
     // `extraRead` (voice fill): the note's products, read beside its facts; the
     // answer goes to `signature` and `buildPayload`, which land it on the rows.
-    const [heard, extra] = await Promise.all([
+    const [heard, extra, baitFacts] = await Promise.all([
       skipAiRead ? null : request(`${base}/${read.endpoint}`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null),
       extraRead ? extraRead() : null,
+      // A bait station visit finished with this one: the same note, read for its own record.
+      stationRead.readBait?.(note),
     ]);
-    const facts = read.factsOf(heard, { houseMix });
+    const facts = { ...read.factsOf(heard, { houseMix }), ...baitFacts };
     if (sequence !== sequenceRef.current) return;
     // A station visit's report is never written without the station read: a
     // read that did not succeed leaves the stations unknown, and unknown is
@@ -2073,7 +2098,7 @@ function useTypedRecord(service, request, note = '') {
     // How the report write reads the stations from the note (a no-op when not to).
     stationRead: stations.stationRead,
     // The server refused the completion: the stations changed since they were read.
-    stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
+    stationTotal: stations.pinned.length, stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
     // What the stations allow now: Generate waits on the registry (a registry the
     // sheet cannot judge goes to the full form); Complete on the stations being
     // known (the note's read, or the tech's hand check), then on a consumption
@@ -2140,9 +2165,12 @@ function useTypedRecord(service, request, note = '') {
 
 // The record a report-flow visit keeps: a lane visit's, a typed visit's, or
 // none (a pest visit, whose facts the note gives).
-function useVisitRecord(service, request, note = '') {
+// A pest visit finished with the stop's bait station visit keeps that visit's record beside its own facts.
+function useVisitRecord(service, request, note, { ctx, active }) {
+  const bait = baitVisitOn(ctx);
   const laneState = useLaneRecord(service);
-  const typedState = useTypedRecord(service, request, note);
+  const typedState = useTypedRecord(bait || service, request, note);
+  if (bait) return withBaitVisit(typedState, { ctx, active, hostId: service.id, request, factsOf: typedFactsOf, holdsOf: typedRecordHolds });
   return laneState.lane ? laneState : typedState;
 }
 
@@ -2239,7 +2267,7 @@ function ReportFlowForm({
   const base = `/admin/dispatch/${service.id}`;
   const products = useProductRows(ctx, service.serviceType, productLaneOf(service), service?.restoredFromUndo);
   const { addProduct } = products;
-  const rows = inspectionAwareRows(service, products.rows);
+  const rows = useSheetRows(ctx, inspectionAwareRows(service, products.rows));
   const active = rows.filter((row) => row.active);
   const isReservice = isReserviceVisit(ctx.visit);
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -2266,7 +2294,7 @@ function ReportFlowForm({
   const visitPhotos = useVisitPhotos({ serviceId: service.id, request, version: photos.version + photoReloads, keepOnFailure: noteBoxPhotos });
   const trace = useVisitTrace({ serviceId: service.id, request });
   // A lane or typed visit's own record (or none: a pest visit).
-  const recordState = useVisitRecord(service, request, form.note);
+  const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
   const { stationServicedCount, baitAutoAdded, stationBait } = useStationBaitAutoAdd({
     record, ctx, autoAddBaitRow: products.autoAddBaitRow,
@@ -2490,7 +2518,7 @@ function ReportFlowForm({
     return (
       <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <SentSummary result={submission.done.response} doneMarks={doneMarks} base={base} request={request} followupBooking={ctx.followupBooking} />
-        <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
+        <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} /><BaitVisitResult bait={submission.bait} onPaymentOpen={onPaymentOpen} />
       </SavedView>
     );
   }
@@ -2586,7 +2614,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2616,7 +2644,7 @@ function ReportStep({
   const [editing, setEditing] = useState(false);
   const showDraft = draft && !writing;
   let footer = (
-    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={completeMissing.reason} />} label={SEND_LABEL} onSubmit={onSubmit}>
+    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={completeMissing.reason} />} label={sendLabelOf(ctx, SEND_LABEL)} onSubmit={onSubmit}>
       {stockButton}
       <TraceFooterButtons
         locked={locked}

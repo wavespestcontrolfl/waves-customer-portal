@@ -16,7 +16,7 @@ export function VisitOutcomeChoice({ service, value, onChange, notBilled = false
   const titleId = useId();
   return (
     <section className="tech-visit-choice-section" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">Visit</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{service?.outcomeTitle || 'Visit'}</h3>
       <div className="tech-visit-tile-grid" role="group" aria-labelledby={titleId}>
         {VISIT_OUTCOME_CHOICES.map((choice) => (
           <Chip key={choice.value} label={choice.label} pressed={value === choice.value} disabled={locked} onClick={() => onChange(choice.value)} />
