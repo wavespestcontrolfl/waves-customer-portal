@@ -335,6 +335,14 @@ async function filterReportEmailRecipientsByContactPrefs(recipients = [], custom
   });
 }
 
+// Who gets a visit's report by email, each contact's own choices applied. `only`: 'holder' = the account holder, who gets
+// a linked day's reports in one email (linked-day-messages.js); 'contacts' = everyone else (a home's contacts, a billing contact).
+async function reportEmailRecipients(customer, prefs, only = null) {
+  const { getServiceReportEmailRecipients } = require('./customer-contact');
+  const recipients = await filterReportEmailRecipientsByContactPrefs(getServiceReportEmailRecipients(customer, prefs || {}), customer);
+  return only ? recipients.filter((r) => (r.role === 'primary') === (only === 'holder')) : recipients;
+}
+
 // Does this resolved recipient — a service-contact-role contact — decline
 // `channel` through their own master switch? Review outreach (review-
 // request.js) resolves ONE recipient rather than a list, so it asks here
@@ -713,6 +721,7 @@ module.exports = {
   textPathsOpened,
   declinedEmailSlotRoles,
   filterReportEmailRecipientsByContactPrefs,
+  reportEmailRecipients,
   contactDeclinesChannel,
   contactAddressStillAllowed,
   contactPhoneDeclinesText,

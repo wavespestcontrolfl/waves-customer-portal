@@ -14,12 +14,17 @@
  *    that leaves that day and comes back to it has it again). It saves an answer for
  *    every job that day, so a move or a later Link never brings back a job the office had left out.
  *  - `ownInvoice` jobs never join: they bill the way they do today.
+ *  - Once a day's group is on its way out (linked_day_groups, linked-day-release.js), the set is what went out and is
+ *    locked; a job finished later that day bills on its own.
  */
 const db = require('../models/db');
+const logger = require('./logger');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 const { predictCompletionBilling, siblingCoverageForSchedule, UNBILLED_MONEY_GAP_REASONS } = require('./billing-lane');
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
+const { occupancyBlockFor } = require('./scheduling/window-rules');
+const { parseEstimateAddress } = require('./estimate-property-linkage');
 const { etDateString } = require('../utils/datetime-et');
 
 const MAX_GAP_MINUTES = 60;
@@ -64,7 +69,7 @@ function backToBackRuns(jobs, others) {
 function linkedSet(jobs, others) {
   const runs = backToBackRuns(jobs, others);
   // Beside a set the office made, a job booked later joins only when it runs back to back with one of its jobs.
-  const officeMade = jobs.some((j) => j.choice === true);
+  const officeMade = jobs.some((j) => j.choice === true && !j.ownInvoice);
   const picked = officeMade ? runs.filter((run) => run.some((j) => j.choice === true)) : runs.sort((a, b) => b.length - a.length).slice(0, 1);
   const auto = new Set(picked.flat().map((j) => String(j.id)));
   const ids = jobs.filter((j) => !j.ownInvoice && (j.choice ?? auto.has(String(j.id)))).map((j) => String(j.id));
@@ -78,6 +83,28 @@ function ownInvoiceReason(job, { payer, invoiced, sibling, annualCovered }) {
   if (annualCovered || job.billing_mode === 'annual_prepay') return 'Annual prepay';
   const plain = LINKABLE_BILLING_MODES.includes(job.billing_mode) && ![job.property_type, job.home_type].some((type) => COMMERCIAL.includes(String(type || '').toLowerCase()));
   return plain && sibling === 'none' ? null : 'Own invoice';
+}
+
+// Money tied to one job that only that job's own close-out settles: a plan fee in place of a price, a part payment, a setup fee, a card hold, a one-time
+// card consent (given or still being given), a retention credit, an estimate deposit, or a proposal billed on its own terms.
+async function carriesOwnMoney(conn, job) {
+  // A job with no price of its own would bill the customer's one plan fee: two of them on one invoice would bill it twice.
+  if ((Number(job.prepaid_amount) > 0 || job.estimated_price == null) && jobPrice(job) > 0) return true;
+  const { rows: [found] } = await conn.raw(`
+    select exists (select 1 from scheduled_services where id = :parent and coalesce(pending_setup_fee, 0) <> 0)
+      or exists (select 1 from estimate_card_holds where scheduled_service_id = :id and status not in ('released', 'cancelled', 'failed'))
+      or (:oneTime::boolean and exists (select 1 from appointment_card_requests where scheduled_service_id = :id and status not in ('released', 'cancelled', 'waived')))
+      or exists (select 1 from retention_offers where customer_id = :customer and status = 'granted') as held`,
+  { id: job.id, parent: job.recurring_parent_id || job.id, customer: job.customer_id, oneTime: !(job.is_recurring || job.recurring_parent_id) });
+  if (found.held) return true;
+  if (!job.source_estimate_id) return false;
+  if (await require('./estimate-deposits').pendingDepositCredit(job.source_estimate_id, conn)) return true;
+  const estimate = await conn('estimates').where({ id: job.source_estimate_id }).first('id', 'status', 'bill_by_invoice', 'estimate_data');
+  if (require('./bill-by-invoice').wonAuthoredProposal(estimate)) return true;
+  const fee = await require('./setup-fee-obligation').findUnmintedSetupFeeObligation({
+    sourceEstimateId: job.source_estimate_id, customerId: job.customer_id, excludeScheduledServiceId: job.id, visitPlanRow: job,
+  }, conn);
+  return fee.owed === true;
 }
 
 // The jobs an invoice already bills, by the links an invoice has to a visit (a combined first-application invoice is
@@ -110,9 +137,22 @@ async function markBilling(conn, jobs) {
     const annualCovered = await Prepay.annualCoverageVerdictForPrediction(job, conn, { deferredCustomerIds });
     const { coverage } = await siblingCoverageForSchedule({ svc: job, dbConn: conn });
     const { payerId } = await require('./payer').resolveForInvoice({ database: conn, customerId: job.customer_id, scheduledServiceId: job.id, throwOnError: true });
-    job.ownInvoice = ownInvoiceReason(job, { payer: payerId, invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true });
     job.free = freeIds.has(String(job.id));
+    job.ownInvoice = ownInvoiceReason(job, { payer: payerId, invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true })
+      || (await carriesOwnMoney(conn, job) ? 'Own invoice' : null);
   }
+}
+
+// Which home a visit is at, for the staff's box and the customer's list alike: its own address, else the one on its
+// estimate, else the customer's. The columns need s (visit), p (its property), e (its estimate) and c (customer) joined.
+const homeColumns = (conn) => [
+  conn.raw(`case when s.service_address_line1 is not null then concat_ws(' ', s.service_address_line1, s.service_address_line2)
+    when p.address_line1 is not null then concat_ws(' ', p.address_line1, p.address_line2) end as own_address`),
+  'e.address as estimate_address', conn.raw("concat_ws(' ', c.address_line1, c.address_line2) as main_address"),
+];
+function homeAddress({ own_address: own, estimate_address: quoted, main_address: main }) {
+  const parsed = own ? null : parseEstimateAddress(quoted);
+  return (own || (parsed && [parsed.address_line1, parsed.address_line2].filter(Boolean).join(' ')) || main || '').trim();
 }
 
 function dayRows(conn, days) {
@@ -120,6 +160,8 @@ function dayRows(conn, days) {
     .leftJoin('customers as c', 'c.id', 's.customer_id') // a new caller's visit has no customer yet and is still a stop
     .leftJoin('customer_properties as p', function ownProperty() { this.on('p.id', '=', 's.property_id').andOn('p.customer_id', '=', 's.customer_id'); })
     .leftJoin('estimates as e', 'e.id', 's.source_estimate_id')
+    .leftJoin('linked_day_jobs as h', 'h.scheduled_service_id', 's.id')
+    .leftJoin('linked_day_groups as g', function thatDay() { this.on('g.customer_id', '=', 's.customer_id').andOn('g.service_date', '=', 's.scheduled_date'); })
     .leftJoin('linked_day_choices as l', function sameDay() { this.on('l.scheduled_service_id', '=', 's.id').andOn('l.service_date', '=', 's.scheduled_date'); })
     .whereIn('s.scheduled_date', days)
     .whereNull('c.deleted_at')
@@ -127,19 +169,32 @@ function dayRows(conn, days) {
     .whereNull('s.reservation_expires_at') // a slot someone is still booking online is not a stop yet
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
-  return query.select('s.*', 'l.linked as choice', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
+  return query.select('s.*', 'l.linked as choice', 'h.state as hold_state', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
-    conn.raw(`trim(case when s.service_address_line1 is not null then concat_ws(' ', s.service_address_line1, s.service_address_line2)
-      when p.address_line1 is not null then concat_ws(' ', p.address_line1, p.address_line2)
-      when trim(e.address) <> '' then split_part(e.address, ',', 1)
-      else concat_ws(' ', c.address_line1, c.address_line2) end) as address`),
-    conn.raw("to_char(s.window_start, 'HH24:MI') as start"), conn.raw("to_char(s.window_end, 'HH24:MI') as end"),
+    ...homeColumns(conn),
     conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
 }
 
-/** Every customer's day with two or more live jobs: [{ customerId, day, jobs, linked: Set }]. */
+const onSharedBill = (job) => ['releasing', 'billed', 'sent'].includes(job.hold_state);
+
+// One customer's day. `billsAlone` is why a job bills on its own judged now; `ownInvoice` is what the box says, which
+// for a job already on the shared bill is nothing.
+function dayFrom(unsorted, others) {
+  const jobs = [...unsorted].sort((a, b) => (a.start || '99').localeCompare(b.start || '99') || String(a.id).localeCompare(String(b.id)));
+  const [{ customer_id: customerId, day, group_status: status }] = jobs;
+  const locked = Boolean(status) && status !== 'open';
+  for (const job of jobs) {
+    job.billsAlone = job.ownInvoice;
+    // Finished without being held: it already went out by itself.
+    if (job.status === 'completed' && job.hold_state !== 'held') job.ownInvoice = onSharedBill(job) ? null : job.ownInvoice || 'Own invoice';
+  }
+  const linked = locked ? new Set(jobs.filter(onSharedBill).map((j) => String(j.id))) : linkedSet(jobs, others);
+  return { customerId, day, jobs, linked, locked };
+}
+
+/** Every customer's day with two or more live jobs: [{ customerId, day, jobs, linked: Set, locked }]. */
 async function loadDays(conn, days, customerId = null) {
-  const rows = await dayRows(conn, days);
+  const rows = (await dayRows(conn, days)).map((row) => Object.assign(row, { start: null, end: null, address: homeAddress(row) }, occupancyBlockFor(row)));
   const byCustomerDay = new Map();
   for (const row of rows.filter((r) => r.customer_id && (!customerId || same(r.customer_id, customerId)))) {
     const key = `${row.customer_id}|${row.day}`;
@@ -148,11 +203,7 @@ async function loadDays(conn, days, customerId = null) {
   const shared = [...byCustomerDay.values()].filter((jobs) => jobs.length > 1);
   if (!shared.length) return [];
   await markBilling(conn, shared.flat());
-  return shared.map((jobs) => {
-    const [{ customer_id: owner, day }] = jobs;
-    const others = rows.filter((r) => r.day === day && !same(r.customer_id, owner));
-    return { customerId: owner, day, jobs, linked: linkedSet(jobs, others) };
-  });
+  return shared.map((jobs) => dayFrom(jobs, rows.filter((r) => r.day === jobs[0].day && !same(r.customer_id, jobs[0].customer_id))));
 }
 
 /** The ids among a schedule feed's rows that carry the small "Linked" tag, today and later. */
@@ -164,6 +215,7 @@ async function linkedVisitIds(conn, days) {
 
 // What the job adds to the bill: the net amount after a recorded prepayment, 0 for a free or paid one, null with no price on file.
 function jobPrice(job) {
+  if (['billed', 'sent'].includes(job.hold_state)) return Number(job.billed_amount) || 0;
   if (job.free) return 0;
   const billing = predictCompletionBilling({
     lane: job.billing_mode, billingMode: job.billing_mode, estimatedPrice: job.estimated_price, primaryLinePrice: job.primary_line_price,
@@ -192,7 +244,11 @@ function totalOf(jobs, count) {
   return Math.round(prices.reduce((sum, price) => sum + price, 0) * 100) / 100;
 }
 
-function boxOf(req, visitId, { jobs, linked }) {
+// What the office's box showed: a Link or Unlink from a list that has changed since is refused.
+const stampOf = ({ day, jobs, linked }) => [day, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${Boolean(j.ownInvoice)}`).sort()].join('|');
+
+function boxOf(req, visitId, found) {
+  const { jobs, linked, locked } = found;
   const office = req.techRole === 'admin';
   // A technician reads their own jobs only: another technician's job is counted, never shown, and hides the total.
   const mine = jobs.filter((j) => office || same(j.technician_id, req.technicianId));
@@ -202,7 +258,7 @@ function boxOf(req, visitId, { jobs, linked }) {
   const canJoin = (job) => linked.size > 0 || (job !== opened && !opened.ownInvoice);
   const homes = new Set(mine.map((j) => j.address)).size;
   return {
-    jobs: mine.sort((a, b) => (a.start || '99').localeCompare(b.start || '99') || String(a.id).localeCompare(String(b.id))).map((j) => ({
+    jobs: mine.map((j) => ({
       id: j.id,
       start: j.start,
       title: homes > 1 ? j.address : j.service_type,
@@ -211,10 +267,11 @@ function boxOf(req, visitId, { jobs, linked }) {
       ownInvoice: j.ownInvoice,
       done: j.status === 'completed',
       linked: linked.has(String(j.id)),
-      canChange: office && !j.ownInvoice && canJoin(j),
+      canChange: office && !locked && !j.ownInvoice && canJoin(j),
     })),
     count: linked.size,
     total: totalOf(mine.filter((j) => linked.has(String(j.id))), linked.size),
+    ...(office ? { stamp: stampOf(found) } : {}),
   };
 }
 
@@ -234,18 +291,21 @@ function setAfter({ linked: now }, linkable, { visitId, jobId, linked }) {
   return together.size > 1 ? together : new Set();
 }
 
-/** The office links or unlinks one job of the opened job's day, given the linked ids its box showed (`seen`). Admins only. */
-async function setLink(req, visitId, { jobId, linked, seen }, conn = db) {
-  if (typeof linked !== 'boolean' || !Array.isArray(seen)) throw refuse(400, 'bad_choice', 'Choose Link or Unlink.');
+/** Links, unlinks and releases of one customer's day take turns. */
+const lockDay = (trx, customerId, day) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['linked.day', `${customerId}|${day}`]);
+
+/** The office links or unlinks one job of the opened job's day, given the `stamp` its box carried. Admins only. */
+async function setLink(req, visitId, { jobId, linked, stamp }, conn = db) {
+  if (typeof linked !== 'boolean' || typeof stamp !== 'string') throw refuse(400, 'bad_choice', 'Choose Link or Unlink.');
   return conn.transaction(async (trx) => {
     const day = await dayOf(req, visitId, trx);
     if (!day) return null;
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['linked.day', `${day.found?.customerId}|${day.found?.day}`]);
+    await lockDay(trx, day.found?.customerId, day.found?.day);
     // Read again under the lock: the opened job may have moved to another day while the lock was awaited.
     const found = (await dayOf(req, visitId, trx))?.found;
     const linkable = (found?.jobs || []).filter((j) => !j.ownInvoice).map((j) => String(j.id));
-    const asSeen = found?.day === day.found?.day && found?.linked.size === seen.length && seen.every((id) => found.linked.has(String(id)));
-    const together = asSeen
+    if (found?.locked) throw refuse(409, 'already_sent', 'These jobs were already sent.');
+    const together = found && found.day === day.found?.day && stampOf(found) === stamp
       ? setAfter(found, linkable, { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked })
       : null;
     if (!together) throw refuse(409, 'not_linkable', 'These jobs changed. Check the list and try again.');
@@ -257,4 +317,52 @@ async function setLink(req, visitId, { jobId, linked, seen }, conn = db) {
   });
 }
 
-module.exports = { linkedSet, loadDays, linkedVisitIds, readBox, setLink };
+/** Under the mint lock: a job waiting for its linked jobs, or on their shared invoice until it is sent, gets no invoice of its own. */
+async function assertNotHeld(trx, scheduledServiceId) {
+  if (!await trx('linked_day_jobs').where({ scheduled_service_id: scheduledServiceId })
+    .where((q) => q.where({ state: 'held' }).orWhere((on) => on.where({ state: 'billed' }).whereNotNull('invoice_id'))).first('group_id')) return;
+  throw refuse(409, 'held_with_linked_jobs', 'This job waits for one invoice with the customer\'s other jobs that day. Unlink it to bill it alone.');
+}
+
+// Every job on a shared invoice, and whether it is still owed there: not reopened, paid ahead, made free or voided off
+// it since the invoice was made. Who pays for it is assertSharedBill's to ask.
+async function billedJobs(conn, invoiceId, lock = '') {
+  const { rows } = await conn.raw(`
+    select s.id, (s.status = 'completed' and s.customer_id = i.customer_id and s.is_callback is not true and s.prepaid_at is null
+        and coalesce(s.prepaid_amount, 0) <= 0 and i.status not in ('void', 'canceled', 'cancelled')
+        and (d.invoice_id is not distinct from i.id or (d.id is null and s.id = i.scheduled_service_id))) is true as owed
+    from linked_day_jobs j join invoices i on i.id = j.invoice_id join scheduled_services s on s.id = j.scheduled_service_id
+      left join visit_billing_dispositions d on d.scheduled_service_id = s.id
+    where j.invoice_id = ? order by s.id ${lock}`, [invoiceId]);
+  return rows;
+}
+
+/**
+ * Before any automatic charge or account credit, inside its transaction: locks every job on a shared invoice and refuses
+ * when one is no longer owed on it. An ordinary invoice has no such job.
+ */
+async function assertSharedBill(trx, invoice) {
+  if (!invoice.id || !await trx('linked_day_jobs').where({ invoice_id: invoice.id }).first('group_id')) return;
+  // The customer first, then the jobs: a payer can be set on either.
+  await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
+  const jobs = await billedJobs(trx, invoice.id, 'for update of s');
+  const payers = [];
+  for (const job of jobs) payers.push((await require('./payer').resolveForInvoice({ database: trx, customerId: invoice.customer_id, scheduledServiceId: job.id, throwOnError: true })).payerId);
+  if (payers.some(Boolean) || jobs.some((job) => !job.owed)) throw refuse(409, 'shared_bill_changed', 'A job on this invoice was changed after the invoice was made. Void it, and the jobs are billed again as they are now.');
+  for (const job of jobs) await require('./call-billing-payer-guard').assertSelfPayVisitNotBillingHeld(trx, job.id, false, logger);
+}
+
+/**
+ * What the invoice bills for the customer's other linked jobs, each at its own accepted price as frozen when the
+ * invoice was made. The accepted-price cap of the job the invoice belongs to is that much higher. Nothing once a job on
+ * it has changed, and never on a card saved for one appointment (`oneCardOneJob`): that consent is for its own amount.
+ */
+async function ridersTotal(conn, invoice, { oneCardOneJob = false } = {}) {
+  if (oneCardOneJob || !invoice?.id || !invoice.scheduled_service_id) return 0;
+  if ((await billedJobs(conn, invoice.id)).some((job) => !job.owed)) return 0;
+  const row = await conn('linked_day_jobs').where({ invoice_id: invoice.id }).whereNot({ scheduled_service_id: invoice.scheduled_service_id })
+    .sum({ total: 'amount' }).first();
+  return Number(row?.total) || 0;
+}
+
+module.exports = { homeColumns, homeAddress, assertNotHeld, assertSharedBill, ridersTotal, linkedSet, loadDays, linkedVisitIds, readBox, setLink, lockDay, jobPrice, linkedJobsLive: live };

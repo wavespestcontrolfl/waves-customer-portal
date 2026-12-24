@@ -171,6 +171,24 @@ describe('service report email recipient delivery', () => {
     expect(result.attachedPdf).toBe(true);
   });
 
+  // GATE_LINKED_JOBS_ONE_INVOICE: the account holder gets one email that lists every report of the day.
+  test("a linked job's report goes to the home's own contact only", async () => {
+    const { sendServiceReportV1Email } = require('../services/service-report/email-delivery');
+    EmailTemplateLibrary.sendTemplate.mockResolvedValue({ sent: true, message: { provider_message_id: 'fixture-message' } });
+    await sendServiceReportV1Email('record-1', { token: 'token-1', contactsOnly: true });
+    expect(EmailTemplateLibrary.sendTemplate.mock.calls.map(([args]) => args.to)).toEqual(['tenant@example.com']);
+  });
+
+  test("the linked day's one email goes to the account holder only; a billing contact keeps each home's own report", async () => {
+    const { reportEmailRecipients } = require('../services/contact-notification-prefs');
+    const customer = { id: 'c1', first_name: 'Pat', email: 'pat@example.com', service_contact_name: 'Lee', service_contact_email: 'lee@example.com' };
+    const prefs = { service_report_notify_billing: true, billing_email: 'books@example.com' };
+    const emails = async (only) => (await reportEmailRecipients(customer, prefs, only)).map((r) => r.email);
+    expect(await emails('holder')).toEqual(['pat@example.com']);
+    expect((await emails('contacts')).filter((email) => email !== 'lee@example.com')).toEqual(['books@example.com']);
+    expect(await emails(null)).toEqual(expect.arrayContaining(['pat@example.com', 'books@example.com']));
+  });
+
   test('every recipient gets the one follow line', async () => {
     const { sendServiceReportV1Email } = require('../services/service-report/email-delivery');
     EmailTemplateLibrary.sendTemplate.mockResolvedValue({ sent: true, message: { provider_message_id: 'fixture-message' } });

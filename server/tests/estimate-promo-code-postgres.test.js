@@ -116,6 +116,11 @@ jest.mock('../config/feature-gates', () => ({
       t.timestamp('paid_at');
       t.timestamp('updated_at', { useTz: true });
     });
+    await schema.createTable('linked_day_jobs', (t) => {
+      id(t);
+      t.uuid('group_id');
+      t.uuid('invoice_id');
+    });
     await schema.createTable('stripe_invoice_charge_attempts', (t) => {
       id(t);
       t.uuid('invoice_id');
