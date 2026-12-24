@@ -467,6 +467,15 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect(await check([spray(5, { application_method: 'crack_crevice' })])).toEqual([]);
     });
 
+    test('spot work recorded only in indoor areas is not counted; one outdoor area, or a perimeter spray, still is', async () => {
+      const homes = [{ id: 'home-1', linear_ft_perimeter: 200 }];
+      const at = (area, extra = {}) => check([spray(1.6, { application_method: 'spot_treatment', sp_area_value: null, sp_area_unit: null, sp_application_area: area, ...extra })], { homes });
+      expect(await at('Interior entry points')).toEqual([]);
+      expect(await at('Kitchen, Interior entry points')).toEqual([]);
+      expect(await at('Kitchen, Back yard')).toEqual([expect.objectContaining({ severity: 'warning' })]);
+      expect(await at('Garage', { application_method: 'perimeter_spray' })).toEqual([expect.objectContaining({ severity: 'warning' })]);
+    });
+
     test('two homes of one customer are never added together', async () => {
       const rows = [spray(0.8), spray(0.8, { property_id: 'home-2' })];
       expect(await check(rows, { opts: { serviceType: 'Quarterly Pest Control' } })).toEqual([]);

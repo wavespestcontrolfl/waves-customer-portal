@@ -35,6 +35,7 @@ const { savepointScope } = require('../utils/savepoint-read');
 const { convertInventoryQuantity } = require('./inventory-units');
 const { worstPropertyTotal } = require('../utils/property-counts');
 const { flOzAmount } = require('../../shared/taurus-concentration.cjs');
+const AREA_SCOPES = require('../../shared/treatment-area-scopes.json');
 
 const APPROACHING_SHARE = 0.75;
 const ROLLING_365_DAYS = 365;
@@ -362,6 +363,7 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
       'sp.product_name as sp_product_name',
       'sp.epa_reg_number as sp_epa_reg_number',
       'sp.application_method as sp_application_method',
+      'sp.application_area as sp_application_area',
       'sp.total_amount as sp_total_amount',
       'sp.amount_unit as sp_amount_unit',
       'sp.area_value as sp_area_value',
@@ -504,6 +506,16 @@ function lawnAmountWarning({ family, member, product, rows, sqft }) {
 
 const BAND_FT = 6;
 const INDOOR_METHOD_RE = /\b(?:crack|crevice|interior|void|bait)\b/i;
+const INDOOR_AREAS = new Set(AREA_SCOPES.interior.map((area) => area.toLowerCase()));
+
+// Indoor work by its method, or spot work whose every recorded area is indoors ("Kitchen, Interior entry points"). A spray around
+// the home is outside whatever else was ticked.
+function isIndoorWork(row) {
+  const method = normalizeWords([row.application_method, row.sp_application_method]);
+  if (INDOOR_METHOD_RE.test(method)) return true;
+  const areas = String(row.sp_application_area || '').toLowerCase().split(',').map((area) => area.trim()).filter(Boolean);
+  return !/perimeter/i.test(method) && areas.length > 0 && areas.every((area) => INDOOR_AREAS.has(area));
+}
 
 // The feet saved for each of the customer's homes. A failed read leaves only the feet each visit recorded.
 async function homeFeetOf(database, customerId) {
@@ -531,7 +543,7 @@ const recordedFlOz = (row) => flOzAmount(row.sp_total_amount, row.sp_amount_unit
 /** The year's outside sprays of one family on a home, as a share of its yearly maximum for the area. Quiet below three quarters. */
 async function bandAmountWarning({ database, customerId, family, product, rows, propertyId, sizingNote }) {
   const feetById = await homeFeetOf(database, customerId);
-  const outside = rows.filter((row) => matchMember(family, row) && !INDOOR_METHOD_RE.test(normalizeWords([row.application_method, row.sp_application_method])));
+  const outside = rows.filter((row) => matchMember(family, row) && !isIndoorWork(row));
   const entries = outside.map((row) => {
     const home = row.property_id || row.visit_property_id || propertyId || null;
     const sqft = bandSqftOf(row, feetById.get(String(home)));
