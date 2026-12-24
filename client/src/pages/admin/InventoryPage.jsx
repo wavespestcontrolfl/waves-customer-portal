@@ -1687,7 +1687,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""]));
+    const form = { inBlocks: !!blocksPerStockUnit(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
     editStart.current = { ...form, held: p.inventoryOnHand ?? "" };
     setEditing(p.id);
     setEditForm(form);
@@ -1797,7 +1797,7 @@ export function ProductsTab({
                 <TR key={p.id} className="inv-expanded-row">
                   <TD colSpan={11}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
-                      inBlocks={!!blocksPerStockUnit(p)} onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
                 </TR>
               );

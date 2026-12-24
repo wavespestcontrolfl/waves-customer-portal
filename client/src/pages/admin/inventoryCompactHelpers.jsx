@@ -69,11 +69,11 @@ const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
-// Bait blocks are counted in blocks, so their form has no stock unit to pick.
-export function ProductForm({ title, form, setForm, saving, inBlocks = false, onCancel, onSave }) {
+export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  // Bait is typed in blocks. Any other amount is typed in the stock unit, whatever unit the list shows it in.
-  const amountUnit = inBlocks ? "blocks" : unitText(form.inventoryUnit);
+  // Bait is typed in blocks, so its form has no stock unit to pick. Any other amount is typed in the stock unit,
+  // whatever unit the list shows it in.
+  const amountUnit = form.inBlocks ? "blocks" : unitText(form.inventoryUnit);
   const amountLabel = (label) => amountUnit ? `${label} (${amountUnit})` : label;
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
   return (
@@ -93,7 +93,7 @@ export function ProductForm({ title, form, setForm, saving, inBlocks = false, on
           </Field>
         ) : box("containerSize", "Size")}
         {box("inventoryOnHand", amountLabel("On hand"), AMOUNT)}
-        {!inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
+        {!form.inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
         {box("lowStockThreshold", amountLabel("Low at"), AMOUNT)}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
