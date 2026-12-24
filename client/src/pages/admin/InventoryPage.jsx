@@ -41,6 +41,7 @@ import {
   ProductForm,
   ProductNameButton,
   ProductStock,
+  formatStockText,
   UnitSelect,
   adminFetch,
   safeExternalHref,
@@ -2657,7 +2658,7 @@ function ProductFacts({ product }) {
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],
-    ["Stock", product.inventoryOnHand != null ? `${product.inventoryOnHand} ${unit}` : "not set"],
+    ["Stock", formatStockText(product)],
     ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
   ];
   return (
