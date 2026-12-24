@@ -7,7 +7,7 @@
 // A sign that means something ("10%", "José", "#4") is part of its word, so that a cut never loses it. Words are compared
 // without accents and signs.
 const tokens = (text) => [...String(text || '').matchAll(/[\p{L}\p{M}\p{N}\p{S}#%&@*]+(?:['’.,:/-][\p{L}\p{M}\p{N}\p{S}#%&@*]+)*/gu)]
-  .map((m) => ({ word: m[0].toLowerCase().replace(/[’']s$/, '').normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '') || m[0], index: m.index, end: m.index + m[0].length }));
+  .map((m) => ({ word: m[0].toLowerCase().replace(/[’']s$/, '').normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '') || m[0], raw: m[0].toLowerCase(), index: m.index, end: m.index + m[0].length }));
 
 const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer';
 const ASKS = {
@@ -61,7 +61,7 @@ function hisOwn(kind, value, said, names) {
   // "House note on John Carver in Venice park on the street": the city belongs to the name, not to his words.
   if (wanted[0]?.word === 'in' && names.has(wanted[1]?.word)) dropNames(wanted, names);
   // "tell her that we're late" says "We're late"; "tell her that was a wasp nest" keeps its first word.
-  if (wanted[0]?.word === 'that' && !AFTER_THAT.has(wanted[1]?.word)) wanted.shift();
+  if (wanted[0]?.raw === 'that' && !AFTER_THAT.has(wanted[1]?.word)) wanted.shift();
   return wanted.length && !(kind === 'message' && notAMessage(wanted.map((w) => w.word).join(' '))) ? wanted : null;
 }
 

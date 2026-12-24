@@ -8,8 +8,8 @@ const Question = require('../services/intelligence-bar/voice-question');
 const World = require('./fixtures/ib-voice/world');
 
 const empty = Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
-const check = (words, fields, { screen = '', exact, answer, customerId, technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
-  { words, exact, answer, customerId, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
+const check = (words, fields, { screen = '', exact, answer, customerId, visitId, technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
+  { words, exact, answer, customerId, visitId, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
 
 describe('a text: his own words, cut from what he said', () => {
   const text = (message, person = 'Jane Doe') => ({ action: 'text_customer', person, message });
@@ -26,6 +26,7 @@ describe('a text: his own words, cut from what he said', () => {
     ['Jane Doe needs a heads up, text her please unlock the gate', 'unlock the gate', 'Please unlock the gate'],
     ["please text Jane Doe please, we're late", "we're late", "We're late"],
     ['text Jane Doe Hi José!', 'Hi José!', 'Hi José!'], ['text Jane Doe your discount is 10%', 'your discount is 10%', 'Your discount is 10%'], ['text Jane Doe see you at gate #4', 'see you at gate 4', 'See you at gate #4'],
+    ["text Jane Doe That's not the price we quoted", "That's not the price we quoted", "That's not the price we quoted"],
     ["tell Jane Doe by text that we're close", "we're close", "We're close"], ["can you text Jane Doe that we're close", "we're close", "We're close"],
     ["text Jane Doe that we're on the way", "that we're on the way", "We're on the way"],
     ['tell Jane Doe that was a wasp nest', 'that was a wasp nest', 'That was a wasp nest'],
@@ -74,6 +75,8 @@ describe('a text: his own words, cut from what he said', () => {
     const one = { ...World.customers.find((c) => c.id === 'jane'), id: 'alex', first_name: 'Alex', last_name: 'Adam' };
     const find = { ...World.find, allCustomers: async () => [...World.customers, one] };
     expect(await check("text Alex Adams I'm outside", text("I'm outside", 'Alex Adams'), { find })).toMatchObject({ kind: 'full_bar', reason: 'person_not_found' });
+    const both = { ...World.find, allCustomers: async () => [...World.customers, one, { ...one, id: 'alexs', last_name: 'Adams' }] };
+    expect(await check("text Alex Adams I'm outside", text("I'm outside", 'Alex Adam'), { find: both })).toMatchObject({ reason: 'person_not_in_words' });
     expect((await check('cancel Jane Does visit', { action: 'cancel_visit', person: 'Jane Does' })).toolUse.input.appointment_id).toBe('jane-pest');
   });
   test('more people than he can be asked about: no question about only some of them', async () => {
@@ -179,6 +182,7 @@ describe('a cancellation is one visit', () => {
     const her = (words) => check(words, cancel({ person: '', open_record: true }), { screen: 'jane-pest-2' });
     expect((await her('cancel her next appointment')).toolUse.input.appointment_id).toBe('jane-pest');
     expect((await her('cancel her appointment')).toolUse.input.appointment_id).toBe('jane-pest-2');
+    expect((await check('cancel her appointment', cancel({ person: 'her' }), { screen: 'jane-pest-2' })).toolUse.input.appointment_id).toBe('jane-pest-2');
   });
   test.each([
     ['cancel Jane Doe', {}], ["cancel Jane Doe's service", { service: 'service' }], ["cancel Jane Doe's plan visit", {}], ["cancel all of Jane Doe's visits", {}],
@@ -188,6 +192,9 @@ describe('a cancellation is one visit', () => {
     ["cancel Jane Doe's visit tomorrow if it rains", { day: '2026-12-22' }], ["cancel Jane Doe's visit unless she calls", {}], ["did we cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
     ["should I cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }], ["I don't want you to go ahead and cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
   ])("today's path: %s", async (words, over) => { expect((await check(words, cancel(over))).kind).toBe('full_bar'); });
+  test('her monthly visit is not the quarterly one', async () => {
+    expect(await check("cancel Jane Doe's monthly pest visit", cancel({ service: 'monthly pest' }))).toMatchObject({ kind: 'ask', reason: 'no_visit_fits' });
+  });
   test('words left over that only say which customer must be right about that customer', async () => {
     const jon = (left_over) => check("I gotta cancel Jon Carver's appointment, the Ellenton one on River Road", cancel({ person: 'Jon Carver', left_over }));
     expect((await jon('the Ellenton one on River Road')).toolUse?.input).toEqual({ appointment_id: 'jon-pest' });
@@ -278,6 +285,13 @@ describe("the answer to Waves' own question", () => {
     const answered = (answer) => check(`text I'm running late, ${answer}`, { action: 'text_customer', person: 'Jane Doe', message: "I'm running late" }, { exact: "text I'm running late", answer });
     expect((await answered('Jane Doe')).toolUse.input).toEqual({ customer_id: 'jane', message: "I'm running late" });
     expect(await answered('Jane Doe tomorrow morning')).toMatchObject({ kind: 'full_bar', reason: 'more_than_who' });
+  });
+  test('the visit he was asked about is the one that moves, or none', async () => {
+    const asked = await check('move Jane Doe', { action: 'move_visit', person: 'Jane Doe' });
+    expect(asked).toMatchObject({ kind: 'ask', reason: 'no_day', visitId: 'jane-pest' });
+    const answered = (visitId) => check('move Jane Doe, Friday at 3', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-25', time: '15:00' }, { visitId });
+    expect((await answered('jane-pest')).toolUse.input.appointment_id).toBe('jane-pest');
+    expect(await answered('closed-meanwhile')).toMatchObject({ kind: 'full_bar', reason: 'visit_changed' });
   });
   test('a customer picked before does not cover somebody else he names now', async () => {
     const move = (words, person) => check(words, { action: 'move_visit', person, day: '2026-12-25', time: '15:00' }, { customerId: 'mary2' });

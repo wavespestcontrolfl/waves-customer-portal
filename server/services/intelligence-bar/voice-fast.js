@@ -72,7 +72,7 @@ function ownsIt({ action, person }, words) {
   if (['text_customer', 'house_note'].includes(action)) return new RegExp(`\\b${his} (?:house|home|place)\\b`).test(norm(words));
   return new RegExp(`\\b${his} (?:${MODIFIER} ){0,4}(?:visit|appointment|stop|service|job|house|home|place|gate|garage|lockbox|code|price|technician)s?\\b|\\b(?:to|at) ${his}$`).test(norm(words));
 }
-const nameSaid = (person, words) => saidIn(person, words) || saidIn(`${norm(person)}s`, words);
+const nameSaid = (person, words) => saidIn(person, words) || (saidIn(`${norm(person)}s`, words) && ownsIt({ person: `${person}s` }, words));
 
 async function allCustomers() {
   return db('customers').whereNull('deleted_at').orderByRaw('active DESC NULLS LAST').select('id', 'first_name', 'last_name', 'address_line1', 'city', 'active');
@@ -210,8 +210,11 @@ function visitNotFollowed(action, words) {
 }
 
 // The same kind of service (pest, lawn, mosquito); a service with no kind of its own is matched by its name.
+const HOW_OFTEN = /\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time)\b/g;
 function sameService(visit, service) {
   const { tag } = classifyAppointmentType(service);
+  const often = norm(service).match(HOW_OFTEN) || []; // her monthly visit is not the quarterly one
+  if (!often.every((word) => norm(visit.service_type).includes(word))) return false;
   return tag === 'general' ? norm(visit.service_type).includes(norm(service)) : classifyAppointmentType(visit.service_type).tag === tag;
 }
 
@@ -458,6 +461,7 @@ async function addVisits(fields, ctx, find) {
   if (!ON_A_VISIT.has(fields.action)) return null;
   const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
+  if (ctx.visitId && picked.visit && String(picked.visit.id) !== String(ctx.visitId)) return bar('visit_changed'); // the one he was asked about is gone
   return picked.visit ? null : picked;
 }
 
@@ -466,6 +470,7 @@ const GENERIC_SERVICE = new RegExp(`\\b(?:${MONTHS.join('|')}|visits?|appointmen
 // A model sometimes writes an empty field as "" with its quotes.
 function cleaned(answer) {
   const fields = Object.fromEntries(Object.entries(answer || {}).map(([k, v]) => [k, typeof v === 'string' ? (/[a-z0-9]/i.test(v) ? v.replace(/^["'`\s]+|["'`\s]+$/g, '') : '') : v]));
+  if (POINTS_AT_SCREEN.test(norm(fields.person))) Object.assign(fields, { person: '', open_record: true }); // "her" names nobody
   return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/\s+/g, ' ').trim() };
 }
 
@@ -595,7 +600,7 @@ async function whoIsMeant(fields, { words, answer, customerId, screen, find }) {
 
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
 // `exact`, `answer`, `customerId`: when he answered a question, the first command as he said it, the answer, and the customer he picked.
-async function ground(heard, { words, exact = words, answer, customerId, screen, now, find = LOOKUPS, technicianId }) {
+async function ground(heard, { words, exact = words, answer, customerId, visitId, screen, now, find = LOOKUPS, technicianId }) {
   const fields = cleaned(heard);
   const left = leftOver(fields, words);
   const unread = notFollowed(fields, left);
@@ -606,7 +611,7 @@ async function ground(heard, { words, exact = words, answer, customerId, screen,
   const person = await whoIsMeant(fields, { words, answer, customerId, screen, find });
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
-  const ctx = { ...person, exact, words: withoutStreet(fields, words, person.customer), screen, now, find, said: {} };
+  const ctx = { ...person, exact, words: withoutStreet(fields, words, person.customer), screen, now, find, said: {}, visitId };
   if (WITH_A_DAY.has(fields.action)) {
     ctx.said = readSaid(fields, ctx.words, now);
     if (ctx.said.kind) return ctx.said;
@@ -615,7 +620,7 @@ async function ground(heard, { words, exact = words, answer, customerId, screen,
     const stop = await addVisits(fields, ctx, find);
     if (stop) return stop;
   }
-  return BUILD[fields.action](fields, ctx);
+  return { ...await BUILD[fields.action](fields, ctx), visitId: ctx.visit?.id };
 }
 
 /** The customer and visit open on the operator's screen, read by id: { customerId, visitId, name } or {}. */
@@ -683,9 +688,9 @@ async function record(result, { outcome, reason = result.reason, startedAt }) {
 }
 
 /** A question or an answer of the short path as the bar's reply, or null when it is neither. */
-function spokenReply({ kind, question, choices, people, reply: answer, reason, action, words, customerId, on }) {
+function spokenReply({ kind, question, choices, people, reply: answer, reason, action, words, customerId, visitId, on }) {
   const none = { pendingActions: [], toolActivity: [] };
-  if (kind === 'ask') return { response: question, choices, ...none, spokenAsk: { reason, action, words, people, customerId, on } };
+  if (kind === 'ask') return { response: question, choices, ...none, spokenAsk: { reason, action, words, people, customerId, visitId, on } };
   return kind === 'answer' ? { response: answer, ...none } : null;
 }
 
