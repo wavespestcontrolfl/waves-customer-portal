@@ -92,7 +92,7 @@ describe('the fixed customer sentences', () => {
   const fill = (text) => text.replace(/\{(\w+)\}/g, (_, key) => FIGURES[key]);
   const strings = [
     COPY.yourPartTitle, COPY.walkOnLabel, COPY.alsoLabel, COPY.nothingToDo, COPY.storySummaryToggle,
-    COPY.whenToCallTitle, ...COPY.whenToCall, COPY.mowing,
+    COPY.whenToCallTitle, COPY.whenToCall, COPY.whenToCallUntreated, COPY.mowing,
   ].map(fill);
 
   test.each(strings)('passes the customer-copy rules: %s', (text) => {
@@ -111,6 +111,19 @@ describe('the fixed customer sentences', () => {
   test('every token in a sentence is one the page fills', () => {
     const tokens = new Set(strings.length ? [...JSON.stringify(COPY).matchAll(/\{(\w+)\}/g)].map((m) => m[1]) : []);
     expect([...tokens].sort()).toEqual(['grass', 'max', 'min', 'phone']);
+  });
+
+  // The findings, headline, walk-on, photo-note and water sentences (owner 2026-12-24), filled the way the page fills them.
+  const STORY = require('../../shared/lawn-report-story-copy.json');
+  const STORY_FIGURES = {
+    grass: 'St. Augustine', control: 'fungus control', it: 'it', found: 'the leaf spots and the sedge', count: 'Five', color: 'pale yellow-green', amount: '1.57 inches', compare: 'more than',
+  };
+  test.each(Object.entries(STORY).filter(([key]) => key !== '_note'))('the story sentence passes the customer-copy rules: %s', (key, template) => {
+    const text = template.replace(/\{(\w+)\}/g, (_, token) => STORY_FIGURES[token]);
+    expect(text).not.toMatch(/undefined|[{}]|\bsafe\b/i);
+    expect(customerCopyViolations(text)).toEqual([]);
+    // The approved weed timeline names a number of weeks; the two water lines state the measured past week, not a result.
+    if (!['weedExpect', 'rainLine', 'totalLine'].includes(key)) expect(lawnResultTimingViolation(text)).toBeFalsy();
   });
 });
 

@@ -291,13 +291,49 @@ async function loadDashboardHistory(kw, since, fetchSince, spanDays) {
   return matching.filter((r) => { const d = dateOnlyString(r.check_date); return d >= windowStart && d <= latestDate; });
 }
 
+// A stored row with no position and no SERP facts is a check that returned
+// nothing (the provider was down or unpaid). It is not a ranking.
+function isRankCheck(row, kw) {
+  return row.organic_position != null || row.map_pack_position != null || hasPopulatedSerpRow(row, kw);
+}
+
+// Places gained between two checks (positive = improved). Null when either
+// check has no position: a keyword that entered or left the page has no
+// honest number.
 function rankDelta(latest, baseline) {
   const curr = latest?.organic_position;
   const prev = baseline?.organic_position;
-  return curr && prev ? prev - curr : 0; // positive = improved
+  return curr && prev ? prev - curr : null;
 }
 
-function rankTrend(delta) { return delta > 0 ? 'improving' : (delta < 0 ? 'declining' : 'stable'); }
+// What happened between the first and last check of the window. Each check
+// reads the first results page only, so "no position" means "not on page one".
+function rankMovement(latest, baseline) {
+  if (!latest) return 'unchecked';
+  const curr = latest.organic_position;
+  if (!baseline) return curr ? 'single' : 'unranked';
+  const prev = baseline.organic_position;
+  if (curr && prev) return curr < prev ? 'improving' : (curr > prev ? 'declining' : 'stable');
+  // Entering or leaving the page needs the one stored position to be on it: a
+  // Search Console stand-in past the tenth place is neither.
+  const placed = curr ? latest : baseline;
+  if (!isOnPageOne({ currentPosition: placed.organic_position, serpFeatures: placed.serp_features })) return 'unranked';
+  return curr ? 'new' : 'lost';
+}
+
+// What a keyword with no check in the window reports: no date, no positions.
+const NO_CHECK = Object.freeze({ check_date: null });
+const IMPROVED = new Set(['improving', 'new']);
+const DECLINED = new Set(['declining', 'lost']);
+
+// A results-page check reads page one only, so any position it stores is on
+// it. The Search Console stand-in (no results page to read) stores an average
+// position that can be far past it.
+function isOnPageOne(row) {
+  const position = row.currentPosition;
+  if (!position) return false;
+  return parseSerpFeatures(row.serpFeatures)?.fallback !== 'gsc' || position <= 10;
+}
 
 const inFlightKeywordClaims = new Map();
 const dailyAlertSerial = new Map();
@@ -324,25 +360,47 @@ async function withKeywordSerpClaim(keywordId, date, work, queryKey = '') {
   }
 }
 
+// A row that holds a full results page, as opposed to the empty row a check
+// leaves behind when the provider returned nothing.
+function fullSerpRowSql(alias) {
+  return `(${alias}.serp_features IS NOT NULL AND (${alias}.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb AND COALESCE(${alias}.serp_features->>'fallback', '') <> 'gsc')`;
+}
+
+// Priority keywords that fell 3 or more places, or left page one (a full page
+// with no position), since their last real check. Those that left come first.
+// Leaving needs the earlier position to be on page one, by isOnPageOne's rule.
 async function loadTodayPriorityDrops(today) {
   const result = await db.raw(
     `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr, p.organic_position AS prev, p.check_date AS prev_date
      FROM seo_target_keywords k
      JOIN seo_rank_history t ON t.keyword_id = k.id AND t.check_date = ?
      JOIN LATERAL (
-       SELECT h.organic_position, h.check_date FROM seo_rank_history h
+       SELECT h.organic_position, h.check_date, h.serp_features FROM seo_rank_history h
        WHERE h.keyword_id = k.id AND h.check_date < ? AND ${snapshotMatchesKeywordSql('h')}
+         AND (h.organic_position IS NOT NULL OR ${fullSerpRowSql('h')})
        ORDER BY h.check_date DESC LIMIT 1
      ) p ON true
      WHERE k.priority = 1 AND ${snapshotMatchesKeywordSql('t')}
-       AND t.organic_position IS NOT NULL AND p.organic_position IS NOT NULL AND (t.organic_position - p.organic_position) >= 3
-     ORDER BY (t.organic_position - p.organic_position) DESC, k.keyword ASC`,
+       AND p.organic_position IS NOT NULL
+       AND ((t.organic_position IS NOT NULL AND (t.organic_position - p.organic_position) >= 3)
+         OR (t.organic_position IS NULL AND ${fullSerpRowSql('t')}
+           AND (COALESCE(p.serp_features->>'fallback', '') <> 'gsc' OR p.organic_position <= 10)))
+     ORDER BY (t.organic_position IS NULL) DESC, (t.organic_position - p.organic_position) DESC, k.keyword ASC`,
     [today, today],
   );
-  return (result?.rows || []).map((r) => ({
-    keyword: r.keyword, city: r.city, from: Number(r.prev), to: Number(r.curr),
-    delta: Number(r.curr) - Number(r.prev), prevDate: dateOnlyString(r.prev_date),
-  }));
+  return (result?.rows || []).map((r) => {
+    const to = r.curr == null ? null : Number(r.curr);
+    return {
+      keyword: r.keyword, city: r.city, from: Number(r.prev), to,
+      delta: to == null ? null : to - Number(r.prev), prevDate: dateOnlyString(r.prev_date),
+    };
+  });
+}
+
+function rankDropLine(a) {
+  const since = a.prevDate ? `vs ${a.prevDate}` : '';
+  if (a.to == null) return `"${a.keyword}" ${a.from}→off page one${since && ` (${since})`}`;
+  return `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta}${since && ` ${since}`})`;
 }
 
 const ALERT_LOCK_MAX_ATTEMPTS = 6;
@@ -356,13 +414,14 @@ async function writeDailyRankDropAlert(today) {
     await require('../ops-digest').resolveOpsDigest({ key: 'owner-alert:seo-rank-drops', dedupeKey, source: null, resolvedBy: 'seo-rank-drops', lockKey: dedupeKey });
     return { drops: [], recorded: true };
   }
-  const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta}${a.prevDate ? ` vs ${a.prevDate}` : ''})`).join('\n');
+  const alertText = drops.slice(0, 3).map(rankDropLine).join('\n');
+  const what = drops.some((a) => a.to == null) ? 'fell 3 or more places or left page one' : 'fell 3 or more places';
   const res = await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
     action: 'check SEO rank drops',
-    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places since the prior check.`,
+    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} ${what} since the prior check.`,
     subject: { type: 'check', id: 'seo-rank-drops' },
-    text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
-    link: '/admin/ads',
+    text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/seo`,
+    link: '/admin/seo',
     dedupeKey,
   });
   const recorded = Boolean(res?.ok === true && res?.channel === 'in_app');
@@ -584,29 +643,39 @@ class RankTracker {
     const rankings = [];
     for (const kw of keywords) {
       const history = await loadDashboardHistory(kw, since, fetchSince, spanDays);
-      const latest = history[0] || null;
-      const baseline = history.length > 1 ? history[history.length - 1] : null;
-      const delta = rankDelta(latest, baseline);
+      const checks = history.filter((h) => isRankCheck(h, kw));
+      const latest = checks[0] || NO_CHECK;
+      const baseline = checks.length > 1 ? checks[checks.length - 1] : null;
 
       rankings.push({
         ...kw,
         target_url: kw.target_url || resolveTargetUrlForKeyword(kw),
-        currentPosition: latest?.organic_position,
-        mapPackPosition: latest?.map_pack_position,
-        delta,
-        trend: rankTrend(delta),
-        serpFeatures: latest?.serp_features,
-        aiOverviewCited: latest?.ai_overview_cited,
-        competitorPositions: latest?.competitor_positions,
-        history: history.map(h => ({ date: h.check_date, position: h.organic_position })),
+        currentPosition: latest.organic_position,
+        previousPosition: baseline?.organic_position ?? null,
+        mapPackPosition: latest.map_pack_position,
+        checkedOn: dateOnlyString(latest.check_date),
+        delta: rankDelta(latest, baseline),
+        movement: rankMovement(checks[0], baseline),
+        serpFeatures: latest.serp_features,
+        aiOverviewCited: latest.ai_overview_cited,
+        competitorPositions: latest.competitor_positions,
+        history: checks.map(h => ({ date: h.check_date, position: h.organic_position })),
       });
     }
 
-    const improving = rankings.filter(r => r.delta > 0).length;
-    const declining = rankings.filter(r => r.delta < 0).length;
-    const inMapPack = rankings.filter(r => r.mapPackPosition).length;
-
-    return { rankings, summary: { total: rankings.length, improving, declining, stable: rankings.length - improving - declining, inMapPack } };
+    const count = (test) => rankings.filter(test).length;
+    return {
+      rankings,
+      summary: {
+        total: rankings.length,
+        checked: count(r => r.checkedOn),
+        onPageOne: count(isOnPageOne),
+        improving: count(r => IMPROVED.has(r.movement)),
+        declining: count(r => DECLINED.has(r.movement)),
+        stable: count(r => r.movement === 'stable'),
+        inMapPack: count(r => r.mapPackPosition),
+      },
+    };
   }
 }
 

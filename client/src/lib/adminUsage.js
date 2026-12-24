@@ -91,6 +91,7 @@ const SELF_REPORTING_PAGES = new Set([
   'inventory',
   'service-library',
   'timetracking',
+  'seo',
 ]);
 const SELF_REPORT_SETTLE_MS = 5000;
 

@@ -259,11 +259,6 @@ const ALLOWLIST = [
     reason: 'from_phone = the opting-out customer\'s own number — every send reservation is Waves\' own outbound row and can never match a customer\'s from_phone.',
   },
   {
-    file: 'services/outbound-call-reason.js',
-    snippet: 'db(\'sms_log\')',
-    reason: 'inbound-only (direction: \'inbound\') — a send reservation is always an outbound row.',
-  },
-  {
     file: 'routes/admin-communications.js',
     snippet: 'const newerInbound = await db(\'sms_log\')',
     reason: 'inbound-only (direction: \'inbound\') — a send reservation is always an outbound row.',
@@ -490,16 +485,6 @@ const ALLOWLIST = [
     file: 'services/new-recurring-welcome-sms.js',
     snippet: ': await db(\'sms_log\')',
     reason: 'status filtered to a set that excludes \'sending\' — an unresolved reservation cannot match (once promoted to \'sent\' it is real delivery evidence by design, not a reservation).',
-  },
-  {
-    file: 'services/outbound-call-reason.js',
-    snippet: 'const arrivalText = await db(\'sms_log\')',
-    reason: 'message_type restricted to ARRIVAL_TEXT_TYPES (tech_en_route / tech_arrived), disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
-  },
-  {
-    file: 'services/outbound-voicemail-sms.js',
-    snippet: 'const prior = await db(\'sms_log\')',
-    reason: 'message_type restricted to this file\'s own MESSAGE_TYPE constant, disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
   },
   {
     file: 'services/recipient-optin.js',

@@ -399,6 +399,13 @@ function ciAttr(attrs) {
   return (name) => map[String(name).toLowerCase()];
 }
 
+// Manatee's three newest permits. The appraiser closes one (PAOSTATUS C) once the parcel's record is up to date, so an
+// open pool, cage or screen room permit means the building drawing may not show it yet (probed 2026-12-24).
+const MANATEE_PERMIT_SLOTS = ['PERMIT1', 'PERMIT2', 'PERMIT3'];
+const POOL_OR_SCREEN_PERMIT = /POOL|SCREEN|ALUMINUM STRUCTURE/;
+const hasOpenPoolPermit = (g) => MANATEE_PERMIT_SLOTS.some((slot) => cleanStr(g(`${slot}_PAOSTATUS`)) === 'O'
+  && POOL_OR_SCREEN_PERMIT.test(cleanStr(g(`${slot}_TYPE_DESC`)) || ''));
+
 const COUNTY_LAYERS = {
   Manatee: {
     url: 'https://gis.manateepao.gov/arcgis/rest/services/Website/WebLayers/MapServer/0/query',
@@ -408,6 +415,7 @@ const COUNTY_LAYERS = {
       'BLDG_C1_SQFTLIVNG', 'BLDG_C1_STORIES', 'BLDG_C1_YRBUILT',
       'BLDGS_LIVINGUNITS', 'CUR_DOR_LUC_CODE', 'CUR_MAN_LUC_DESC',
       'PAR_SUBDIV_NAME', 'PAR_SWIMPOOL_FLAG', 'CUR_ROLL_YEAR', 'FEATS_SQFT_IMPERV',
+      ...MANATEE_PERMIT_SLOTS.flatMap((slot) => [`${slot}_TYPE_DESC`, `${slot}_PAOSTATUS`]),
     ],
     parse: (g) => ({
       parcelId: cleanStr(g('PARID')),
@@ -427,6 +435,7 @@ const COUNTY_LAYERS = {
       landUseDescription: cleanStr(g('CUR_MAN_LUC_DESC')),
       subdivision: cleanStr(g('PAR_SUBDIV_NAME')),
       poolFlag: yesNoFlag(g('PAR_SWIMPOOL_FLAG')),
+      openPoolPermit: hasOpenPoolPermit(g),
       rollYear: positiveOrNull(g('CUR_ROLL_YEAR')),
       // Assessed impervious sqft (driveways, pool decks) — feeds the shadow
       // footprint-turf computation when the GIS layer is the only county hit

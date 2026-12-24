@@ -528,7 +528,7 @@ export default function CreateProjectModal({
   const [recommendations, setRecommendations] = useState('');
   const [saving, setSaving] = useState(false);
   // A mic (the recommendations box or a finding field) is recording or transcribing: its words
-  // are still on the way, so Save and AI draft wait instead of reading the fields without them.
+  // are still on the way, so Save waits instead of reading the fields without them.
   const dictationPending = useDictationPending();
   const [error, setError] = useState(null);
   const [createdProject, setCreatedProject] = useState(null);

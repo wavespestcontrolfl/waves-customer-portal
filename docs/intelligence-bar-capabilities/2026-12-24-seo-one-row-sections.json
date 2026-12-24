@@ -1,0 +1,22 @@
+[
+  {
+    "id": "7c554efefbb87de81723088b",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 6909,
+      "handler": "SEOPage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/seo",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_exception",
+    "reviewedFingerprint": "UPdt1n_-fX54yPS-HLg4yxNTEQlFQRiDoyUXEtmMPBQ",
+    "exception": {
+      "review": "Admin audit program, SEO lane (owner 2026-12-19): one row of sections. client/src/pages/admin/SEOPage.test.jsx covers every old link and the view that renders; client/src/pages/admin/seo/seoSections.test.js covers the name recorded.",
+      "reason": "Not an operator action and not a request: useRenderedTabBeacon reports the SEO view that rendered to the admin usage log, the same page-view beacon the other self-reporting hubs emit. No domain read or write, nothing for the Intelligence Bar to expose."
+    }
+  }
+]

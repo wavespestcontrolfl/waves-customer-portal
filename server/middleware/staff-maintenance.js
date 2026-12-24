@@ -11,6 +11,7 @@ const STAFF_API_PREFIXES = [
   '/api/service/records',
   '/api/ai/admin',
   '/api/visual-moments',
+  '/api/glasses', // commands from the owner's glasses act as the owner
 ];
 
 // Bouncie vehicle/location reads are customer-authenticated and must remain

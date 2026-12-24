@@ -142,6 +142,7 @@ import {
   scheduleMenuItem,
   useEstimateToggles,
 } from "./estimateRowActions";
+import { EstimateResultsChart } from "./quotes/QuoteCharts";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -3829,6 +3830,7 @@ function QuoteTotals({ listRows, filter, setFilter, setDate, setPage }) {
   const tileLabel = TILE_LIST_LABELS[filter];
   return (
     <section ref={ref} aria-label="Quote totals" className="mb-3 scroll-mt-20 md:scroll-mt-44">
+      <EstimateResultsChart />
       <Button aria-expanded={open} onClick={() => setOpen(!open)} className="w-full justify-between">
         Quote totals
         <ChevronDown size={16} aria-hidden className={cn(open && "rotate-180")} />
