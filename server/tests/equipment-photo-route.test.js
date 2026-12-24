@@ -5,7 +5,7 @@ jest.mock('../models/db', () => {
   return Object.assign(jest.fn(() => query), { raw: jest.fn((sql) => sql) });
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/product-photos', () => ({ setEquipmentPhoto: jest.fn(), productPhotoUrl: jest.fn(async (key) => (key ? `https://signed.example/${key}` : null)) }));
+jest.mock('../services/product-photos', () => ({ setEquipmentPhoto: jest.fn(), photoFor: jest.fn(async ({ name, photo_s3_key: key }) => (key ? `https://signed.example/${key}` : `starter:${name}`)) }));
 let mockRole = 'admin';
 jest.mock('../middleware/admin-auth', () => {
   const actual = jest.requireActual('../middleware/admin-auth');
@@ -57,6 +57,6 @@ test.each(['admin', 'technician'])('the list gives the link and not the storage 
   mockRole = role;
   mockRows.push({ id: ITEM, name: 'Synthetic reel', photo_s3_key: 'a' }, { id: 'b', name: 'Synthetic pump', photo_s3_key: null });
   const { equipment } = (await call('')).body;
-  expect(equipment.map((e) => e.photoUrl)).toEqual(['https://signed.example/a', null]);
+  expect(equipment.map((e) => e.photoUrl)).toEqual(['https://signed.example/a', 'starter:Synthetic pump']);
   expect(equipment[0]).not.toHaveProperty('photo_s3_key');
 });
