@@ -275,6 +275,17 @@ async function syncEmploymentPeriods(trx, rawOpts) {
 /**
  * Loads employment periods and technician separation metadata for a batch of technician IDs.
  */
+// What syncEmploymentPeriods would record, from the function itself: it runs in a transaction that is always rolled back.
+async function previewEmploymentPeriods(conn, opts) {
+  const trx = await conn.transaction();
+  try {
+    const result = await syncEmploymentPeriods(trx, opts);
+    return { ...result, latest: await latestPeriodOf(trx, opts.technicianId) };
+  } finally {
+    await trx.rollback();
+  }
+}
+
 async function loadEmploymentStateByTech(trx, technicianIds) {
   const ids = [...new Set((technicianIds || []).filter(Boolean))];
   const byTech = new Map();
@@ -345,6 +356,7 @@ module.exports = {
   parseEmploymentEndedOnInput,
   validateEndedOnConsistency,
   syncEmploymentPeriods,
+  previewEmploymentPeriods,
   loadEmploymentStateByTech,
   isEmployedOnDate,
 };

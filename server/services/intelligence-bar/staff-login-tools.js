@@ -12,11 +12,14 @@
  * The owner's own login, office access, pay, Social Security numbers, PINs and Google sign-in stay on the Staff page.
  *
  *   unconfirmed -> a PREVIEW: nothing is changed. `_version` pins the person, their login and the change.
- *   confirmed   -> re-derives the preview and refuses with preview_changed on any drift, then runs the handler once.
+ *   confirmed   -> runs the handler once. Under the handler's own locks, before it writes, the preview is derived again
+ *                  and any drift refuses with preview_changed.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
 const { dateOnlyString } = require('../../utils/date-only');
+const { etDateString } = require('../../utils/datetime-et');
+const employmentPeriods = require('../technician-employment-periods');
 const { canonicalStaffEmail, findStaffByLoginEmail } = require('../../utils/staff-identity');
 const { isFullAccessEmail } = require('./ib-access');
 const { UUID_RE } = require('./task-context');
@@ -70,12 +73,12 @@ async function readEmail(input, context, excludeId) {
   const refused = emailRefusal(email, context);
   if (refused) return refused;
   if (isFullAccessEmail(email)) return refusal('That is an owner address. The owner login is changed on the Staff page.', 'owner_login');
-  if (await findStaffByLoginEmail(db, email, excludeId)) return refusal('Another staff member already uses that address.', 'email_in_use');
+  if (await findStaffByLoginEmail(context.conn, email, excludeId)) return refusal('Another staff member already uses that address.', 'email_in_use');
   return { email };
 }
 
-async function findPerson(input) {
-  const staff = await db('technicians').whereIn('role', ['admin', 'technician']).orderBy('name');
+async function findPerson(input, conn) {
+  const staff = await conn('technicians').whereIn('role', ['admin', 'technician']).orderBy('name');
   if (input.staff_id) return staff.find((row) => row.id === String(input.staff_id).toLowerCase()) || refusal('That staff member was not found.', 'not_found');
   const said = squash(input.person).toLowerCase();
   if (!said) return refusal('Who is it for? Pass person or staff_id.', 'choose_person', { staff: staff.map(listed) });
@@ -88,12 +91,12 @@ async function findPerson(input) {
 async function planAdd(input, context) {
   const name = squash(input.new_name);
   if (!name.includes(' ')) return refusal('Ask for the first and last name of the new technician.', 'name_required');
-  const same = await db('technicians').whereRaw("LOWER(REGEXP_REPLACE(TRIM(name), '\\s+', ' ', 'g')) = ?", [name.toLowerCase()]).first();
+  const same = await context.conn('technicians').whereRaw("LOWER(REGEXP_REPLACE(TRIM(name), '\\s+', ' ', 'g')) = ?", [name.toLowerCase()]).first();
   if (same) return refusal(`${same.name} is already on staff, and their login is ${STATUS_WORDS[statusOf(same)]}. Change that one, or add a second person with the same name on the Staff page.`, 'already_on_staff');
   const read = await readEmail(input, context);
   return read.error ? read : { name, email: read.email, before: NEW_PERSON, effects: [
     'They are added as a technician, not an office admin',
-    'Records today as the start of their employment',
+    `Records ${etDateString(new Date())} as the start of their employment`,
     'Nothing is sent to them. They choose a password with Forgot password on the sign-in page, using this address',
     'They can’t be put on the schedule until you turn that on on the Staff page',
   ] };
@@ -111,28 +114,36 @@ async function planEmail(input, context, person) {
   ] };
 }
 
+// The dates the Staff page's own payroll step will record for this change.
+const employmentAfter = (conn, person, nextStatus) => employmentPeriods.previewEmploymentPeriods(conn, {
+  technicianId: person.id, previousStatus: statusOf(person), nextStatus, hireDate: person.hire_date, createdAt: person.created_at,
+  paidWeekMinimumLastDay: person.paid_week_minimum_last_day, currentEmploymentEndedOn: person.employment_ended_on,
+});
+
 async function planOff(_input, context, person) {
   if (statusOf(person) === 'inactive') return refusal(`${person.name}’s login is already off.`, 'no_change');
   const { deactivationBlocker, listFutureAssignedVisits } = page()._staffLogin;
-  const blocker = await deactivationBlocker(db, person, context.technicianId);
+  const blocker = await deactivationBlocker(context.conn, person, context.technicianId);
   if (blocker) return refusal(`${blocker}.`, 'cannot_turn_off');
-  if (await db('time_entries').where({ technician_id: person.id, status: 'active' }).first('id')) return refusal(`${person.name} is clocked in. Close their time entry first.`, 'clocked_in');
-  const visits = await listFutureAssignedVisits(db, person.id);
+  if (await context.conn('time_entries').where({ technician_id: person.id, status: 'active' }).first('id')) return refusal(`${person.name} is clocked in. Close their time entry first.`, 'clocked_in');
+  const visits = await listFutureAssignedVisits(context.conn, person.id);
+  const employment = await employmentAfter(context.conn, person, 'inactive');
   return { visits: visits.map((row) => row.id), effects: [
     'They are signed out everywhere and can’t sign in',
-    'Records today as their last day of employment',
+    employment.cancelledUnstarted ? 'Cancels their start date, which has not come yet' : `Records ${employment.employmentEndedOn} as their last day of employment`,
     'Removes their work phone line and voice line PIN. Turning the login back on does not bring those back',
     visits.length > 0 && `${visits.length} visit${visits.length === 1 ? '' : 's'} from ${dateOnlyString(visits[0].scheduled_date)} on stay${visits.length === 1 ? 's' : ''} assigned to them. Reassign ${visits.length === 1 ? 'it' : 'them'} on the Schedule`,
   ] };
 }
 
-async function planOn(_input, _context, person) {
+async function planOn(_input, context, person) {
   if (statusOf(person) === 'active') return refusal(`${person.name}’s login is already on.`, 'no_change');
   if (!canonicalStaffEmail(person.email)) return refusal(`${person.name} has no email on file. Add one on the Staff page first.`, 'email_required');
+  const { latest } = await employmentAfter(context.conn, person, 'active');
   return { effects: [
     `They can sign in again with ${person.email}`,
     person.role === 'admin' && 'They are an office admin, so this gives back full office access',
-    'Records today as the start of a new period of employment',
+    `Records ${latest.started_on} as the start of a new period of employment`,
     person.field_dispatchable === true && 'They can be put on the schedule again',
   ] };
 }
@@ -143,7 +154,7 @@ async function planFor(input, context) {
   if (!ACTIONS.includes(input.action)) return refusal('action must be add, change_email, turn_off or turn_on.', 'invalid_input');
   if (input.staff_id && !UUID_RE.test(String(input.staff_id))) return refusal('staff_id is not valid.', 'invalid_input');
   if (input.action === 'add') return planAdd(input, context);
-  const person = await findPerson(input);
+  const person = await findPerson(input, context.conn);
   if (person.error) return person;
   if (isFullAccessEmail(person.email)) return refusal('The owner login is changed on the Staff page.', 'owner_login');
   if (statusOf(person) === 'prospective') return refusal(`${person.name} is not hired yet, so there is no login. Use Hired on the Staff page.`, 'not_hired');
@@ -192,14 +203,14 @@ function cardLines(preview) {
 }
 
 // One call of a Staff page handler, as the signed-in owner. A thrown error rejects.
-function callPage(handler, { body = {}, id = null, actor }) {
+function callPage(handler, { body, id, actor, recheckStaff }) {
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,
       status(code) { this.statusCode = code; return this; },
       json(json) { resolve({ status: this.statusCode, json }); return this; },
     };
-    const req = { params: { id }, body, technicianId: actor.id, technician: actor, techRole: actor.role };
+    const req = { params: { id }, body, technicianId: actor.id, technician: actor, techRole: actor.role, recheckStaff };
     Promise.resolve(page()._handlers[handler](req, res, reject)).catch(reject);
   });
 }
@@ -217,13 +228,26 @@ const DONE = {
   turn_on: (v) => `${v.name}’s login is back on.`,
 };
 
-async function run(version, actor) {
+// The handler calls this once it holds its locks and before it writes. A throw rolls its transaction back.
+const recheck = (input, context) => async (trx) => {
+  const { id } = input._verified_staff_login_version;
+  if (id) await trx('technicians').where({ id }).forUpdate().first('id');
+  const plan = await buildPlan(input, { ...context, conn: trx });
+  const changed = plan.error
+    ? refusal(`Nothing was changed: ${plan.error}`, plan.code, { preview_changed: true })
+    : JSON.stringify(plan._version) !== JSON.stringify(input._verified_staff_login_version)
+      && refusal('Something changed after the card was shown, so nothing was changed. Ask again for a fresh card.', 'preview_changed', { preview_changed: true });
+  if (changed) throw Object.assign(new Error(changed.code), { refusal: changed });
+};
+
+async function run(version, actor, recheckStaff) {
   const [handler, body] = CALLS[version.action](version);
   try {
-    const { status, json } = await callPage(handler, { body, id: version.id, actor });
+    const { status, json } = await callPage(handler, { body, id: version.id, actor, recheckStaff });
     if (status !== 200) return { failed: true, code: 'staff_page_refused', error: `Nothing was changed: ${json?.error || 'the Staff page refused it'}` };
     return { success: true, action: version.action, staff_id: json.technician?.id || version.id, note: DONE[version.action](version) };
   } catch (err) {
+    if (err.refusal) return err.refusal;
     logger.error(`[intelligence-bar:staff-login] ${version.action} outcome unknown (${err.code || err.name || 'error'})`);
     return { outcome_unknown: true, code: 'execution_interrupted', error: 'This may or may not have been saved. Check the person on the Staff page before trying again.' };
   }
@@ -234,12 +258,7 @@ async function commit(input, context) {
   if (!pinned) return refusal('Use the confirmation card to approve this.', 'approval_required');
   const actor = context.technicianId ? await db('technicians').where({ id: context.technicianId }).first('id', 'name', 'email', 'role') : null;
   if (!actor) return refusal('Sign in again to change a staff login.', 'permission_denied');
-  const plan = await buildPlan(input, context);
-  if (plan.error) return refusal(`Nothing was changed: ${plan.error}`, plan.code, { preview_changed: true });
-  if (JSON.stringify(plan._version) !== JSON.stringify(pinned)) {
-    return refusal('Something changed after the card was shown, so nothing was changed. Ask again for a fresh card.', 'preview_changed', { preview_changed: true });
-  }
-  return run(plan._version, actor);
+  return run(pinned, actor, recheck(input, context));
 }
 
 async function executeStaffLoginTool(toolName, input = {}, actionContext = {}) {
@@ -248,7 +267,7 @@ async function executeStaffLoginTool(toolName, input = {}, actionContext = {}) {
   if (!require('../../config/feature-gates').ibStaffLoginsLive()) return refusal('Changing staff logins from the bar is switched off.', 'gate_off');
   try {
     // Only /confirm-action sets confirmed (route-derived, never a model param).
-    return input.confirmed === true ? await commit(input, actionContext) : await buildPlan(input, actionContext);
+    return input.confirmed === true ? await commit(input, actionContext) : await buildPlan(input, { ...actionContext, conn: db });
   } catch (err) {
     logger.error(`[intelligence-bar:staff-login] failed (${err.code || err.name || 'error'})`);
     return input.confirmed === true

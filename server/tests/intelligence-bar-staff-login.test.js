@@ -9,6 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const db = require('../models/db');
 const { _handlers: handlers, _staffLogin: checks } = require('../routes/admin-timetracking');
 const { executeStaffLoginTool } = require('../services/intelligence-bar/staff-login-tools');
+const employmentPeriods = require('../services/technician-employment-periods');
 const registry = require('../services/intelligence-bar/action-registry');
 const gates = require('../services/intelligence-bar/write-gates');
 
@@ -18,15 +19,18 @@ const INPUT = { action: 'turn_off', staff_id: SAM.id };
 const run = (input = INPUT, context = OWNER) => executeStaffLoginTool('staff_login', input, context);
 const confirm = (card, context = {}) => run({ ...INPUT, confirmed: true, _verified_staff_login_version: card._version }, { ...OWNER, confirmed: true, ...context });
 
+let staff;
 beforeEach(() => {
+  staff = [SAM];
   process.env.GATE_IB_PLATFORM = 'true';
   process.env.GATE_IB_STAFF_LOGINS = 'true';
   db.mockImplementation((table) => {
-    const rows = table === 'technicians' ? [SAM] : [];
+    const rows = table === 'technicians' ? staff : [];
     const q = { first: async () => rows[0], then: (ok, no) => Promise.resolve(rows).then(ok, no) };
-    for (const m of ['where', 'whereIn', 'whereNot', 'whereRaw', 'orderBy']) q[m] = () => q;
+    for (const m of ['where', 'whereIn', 'whereNot', 'whereRaw', 'orderBy', 'forUpdate']) q[m] = () => q;
     return q;
   });
+  jest.spyOn(employmentPeriods, 'previewEmploymentPeriods').mockResolvedValue({ employmentEndedOn: '2026-12-24' });
   jest.spyOn(checks, 'listFutureAssignedVisits').mockResolvedValue([]);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -56,18 +60,18 @@ test('the last admin and your own login are refused before a card', async () => 
   expect(await run()).toMatchObject({ code: 'cannot_turn_off', error: 'You cannot deactivate your own staff account.' });
 });
 
-test('a login that changed after the card is left alone', async () => {
-  const off = jest.spyOn(handlers, 'deactivateTechnician');
+test('a login that changed after the card is caught by the check the handler makes under its locks', async () => {
   const card = await run();
+  jest.spyOn(handlers, 'deactivateTechnician').mockImplementation(async (req, res, next) => {
+    try { await req.recheckStaff(db); res.json({ technician: SAM }); } catch (err) { next(err); }
+  });
+  expect(await confirm(card)).toMatchObject({ success: true });
   for (const change of [{ role: 'admin' }, { auth_token_version: 2 }]) {
-    db.mockImplementationOnce(db.getMockImplementation()).mockImplementationOnce(() => {
-      const q = { whereIn: () => q, orderBy: async () => [{ ...SAM, ...change }] };
-      return q;
-    });
-    jest.spyOn(checks, 'deactivationBlocker').mockResolvedValue(null);
+    staff = [{ ...SAM, ...change }];
     expect(await confirm(card)).toMatchObject({ code: 'preview_changed' });
   }
-  expect(off).not.toHaveBeenCalled();
+  staff = [{ ...SAM, employment_status: 'inactive' }];
+  expect(await confirm(card)).toMatchObject({ code: 'no_change', preview_changed: true });
 });
 
 test('a refusal from the Staff page changed nothing; a failure is unknown', async () => {

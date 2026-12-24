@@ -1424,6 +1424,9 @@ const UNCONFIRMED_CALLS = [
     // DB — install this row's token env vars + a fetch mock that answers its
     // calls in order, and restore both afterward so nothing leaks to the
     // next row (or to another suite requiring the same cached module).
+    // staff_login reads the employment dates from a transaction that is rolled back (covered on real Postgres).
+    const employmentDates = toolName === 'staff_login'
+      ? jest.spyOn(require('../services/technician-employment-periods'), 'previewEmploymentPeriods').mockResolvedValue({ latest: { started_on: '2026-12-24' } }) : null;
     const dedupeReaders = toolName === 'delete_duplicate_customer'
       ? [
         jest.spyOn(require('../services/customer-dedupe'), 'loserAutoBlockers').mockResolvedValue([]),
@@ -1461,6 +1464,7 @@ const UNCONFIRMED_CALLS = [
       : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     try { result = await executor(toolName, input, ownerContext); } finally {
       pricingSync?.mockRestore();
+      employmentDates?.mockRestore();
       closeoutStatus?.mockRestore();
       receiptResolvers.forEach((spy) => spy.mockRestore());
       autopayPreflight?.mockRestore();

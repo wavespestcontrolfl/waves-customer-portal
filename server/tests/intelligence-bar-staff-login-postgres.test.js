@@ -41,6 +41,9 @@ suite('staff_login on real Postgres', () => {
     return { card: body.pendingActions?.[0] || null, told: JSON.stringify(mockModel.mock.calls.at(-1)[0].messages) };
   }
   const confirm = (card, staff) => api('/confirm-action', { pending_action_id: card.id, contract_hash: card.contract_hash }, staff);
+  const today = () => require('../utils/datetime-et').etDateString(new Date());
+  const periods = async (id) => (await db('technician_employment_periods').where({ technician_id: id }).orderBy('started_on')
+    .select(db.raw("to_char(started_on, 'YYYY-MM-DD') as s"), db.raw("to_char(ended_on, 'YYYY-MM-DD') as e"))).map((r) => [r.s, r.e]);
   const words = (card) => card.contract.effects.map((effect) => effect.label).join('\n');
 
   beforeAll(async () => {
@@ -62,6 +65,7 @@ suite('staff_login on real Postgres', () => {
     if (server) await new Promise((done) => { server.close(done); });
     if (db) {
       made.push(...(await db('technicians').where('email', 'like', `%${tag}%`).select('id')).map((r) => r.id));
+      await db('technician_employment_periods').whereIn('technician_id', made).del();
       await db('scheduled_services').whereIn('technician_id', made).del();
       await db('customers').where({ email: at('customer') }).del();
       await db('technicians').whereIn('id', made).del();
@@ -113,7 +117,7 @@ suite('staff_login on real Postgres', () => {
     const [customer] = await db('customers').insert({ first_name: 'Pat', last_name: 'Tester', phone: '+19415550188', email: at('customer') }).returning('id');
     await db('scheduled_services').insert({ customer_id: customer.id, technician_id: lee.id, scheduled_date: '2099-01-05', service_type: 'Pest Control', status: 'pending' });
     const off = await ask({ action: 'turn_off', person: lee.name }, `Turn off ${lee.name}'s login`, { dictation_used: true });
-    expect(words(off.card)).toContain('Records today as their last day of employment');
+    expect(words(off.card)).toContain(`Records ${today()} as their last day of employment`);
     expect(words(off.card)).toContain('1 visit from 2099-01-05 on stays assigned to them');
     expect((await confirm(off.card)).body).toMatchObject({ success: true });
     expect(await row(lee.id)).toMatchObject({ active: false, employment_status: 'inactive', auth_token_version: 2 });
@@ -121,7 +125,8 @@ suite('staff_login on real Postgres', () => {
     expect((await ask({ action: 'turn_off', staff_id: lee.id }, 'Turn it off')).told).toContain('no_change');
 
     const on = await ask({ action: 'turn_on', staff_id: lee.id }, 'Turn Lee back on');
-    expect(words(on.card)).toContain('start of a new period of employment');
+    expect(words(on.card)).toContain(`Records ${today()} as the start of a new period of employment`);
+    expect(await periods(lee.id)).toEqual([[today(), today()]]); // The card's own look at the dates saved nothing.
     expect((await confirm(on.card)).body).toMatchObject({ success: true });
     expect(await row(lee.id)).toMatchObject({ active: true, employment_status: 'active' });
   });
@@ -132,6 +137,42 @@ suite('staff_login on real Postgres', () => {
     await db('technicians').where({ id: kim.id }).update({ role: 'admin' });
     expect((await confirm(card)).status).toBe(409);
     expect(await row(kim.id)).toMatchObject({ active: true });
+  });
+
+  test('the card names the employment dates payroll will record, and a change to them stops it', async () => {
+    const mo = await person('Mo', { hire_date: '2026-01-05', paid_week_minimum_last_day: '2026-12-11' });
+    await db('technician_employment_periods').insert({ technician_id: mo.id, started_on: '2026-01-05' });
+    const old = await ask({ action: 'turn_off', staff_id: mo.id }, 'Turn off Mo');
+    expect(words(old.card)).toContain('Records 2026-12-11 as their last day of employment');
+    expect(await periods(mo.id)).toEqual([['2026-01-05', null]]);
+    await db('technicians').where({ id: mo.id }).update({ paid_week_minimum_last_day: '2026-12-18' });
+    expect((await confirm(old.card)).status).toBe(409);
+    const { card } = await ask({ action: 'turn_off', staff_id: mo.id }, 'Turn off Mo');
+    expect((await confirm(card)).body).toMatchObject({ success: true });
+    expect(await periods(mo.id)).toEqual([['2026-01-05', '2026-12-18']]);
+
+    await db('technicians').where({ id: mo.id }).update({ hire_date: '2099-02-01' });
+    const on = await ask({ action: 'turn_on', staff_id: mo.id }, 'Turn on Mo');
+    expect(words(on.card)).toContain('Records 2099-02-01 as the start of a new period of employment');
+    expect((await confirm(on.card)).body).toMatchObject({ success: true });
+    expect(words((await ask({ action: 'turn_off', staff_id: mo.id }, 'Turn off Mo')).card)).toContain('Cancels their start date, which has not come yet');
+  });
+
+  test('a Staff page change still being saved when Confirm is pressed is not overwritten', async () => {
+    const vi = await person('Vi', { active: false, employment_status: 'inactive' });
+    const { card } = await ask({ action: 'turn_on', staff_id: vi.id }, 'Turn on Vi');
+    const other = await db.transaction();
+    await other('technicians').where({ id: vi.id }).update({ role: 'admin' });
+    const pressed = confirm(card);
+    // Wait until Confirm is held up behind that change.
+    for (let i = 0; i < 100; i++) {
+      const { rows } = await db.raw("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+      if (rows.length) break;
+      await new Promise((done) => { setTimeout(done, 50); });
+    }
+    await other.commit();
+    expect((await pressed).body.success).not.toBe(true);
+    expect(await row(vi.id)).toMatchObject({ active: false, role: 'admin' });
   });
 
   test('the owner login, an owner address, your own login, a clocked-in person and a future hire are refused', async () => {
