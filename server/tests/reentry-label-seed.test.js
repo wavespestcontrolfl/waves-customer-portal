@@ -29,7 +29,9 @@ describe('the re-entry countdown seed from the picked products', () => {
   test.each([
     ['a spray whose label says until dry', [SPRAY], { minutes: 0, note: 'Label: keep off until dry.' }],
     ['a granule that is watered in is stricter than a spray', [SPRAY, GRANULE], { minutes: 0, note: 'Label: keep off until watered in and dry.' }],
-    ['the longest label hours win', [SPRAY, LONG, GRANULE], { minutes: 720, note: 'Label: 12 hours (Fixture Long).' }],
+    ['label hours alone', [LONG], { minutes: 720, note: 'Label: 12 hours (Fixture Long).' }],
+    ['label hours beside a condition say both', [SPRAY, LONG, GRANULE], { minutes: 720, note: 'Label: 12 hours (Fixture Long). Label: keep off until watered in and dry.' }],
+    ['label hours never hide a product that is not confirmed', [LONG, SILENT], { minutes: 720, note: 'Label: 12 hours (Fixture Long). Label re-entry time not confirmed: Fixture Silent.' }],
     ['a product with no label time is named, never guessed', [SPRAY, SILENT], { minutes: 0, note: 'Label re-entry time not confirmed: Fixture Silent.' }],
   ])('%s', async (_name, rows, expected) => {
     expect(await seed(...rows)).toEqual(expected);

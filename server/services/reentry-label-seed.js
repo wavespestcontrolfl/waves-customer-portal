@@ -22,11 +22,10 @@ const hoursOf = (row) => {
 };
 const nameList = (rows) => rows.map((row) => row.name).join(', ');
 
-function labelNote(rows) {
+// The products whose label states no hours: their shared condition, or the names of the ones not confirmed.
+function conditionNote(rows) {
   const { approvedReportProductFacts } = require('./service-report/report-data');
   const { visitReentry } = require('./service-report/lawn-report-facts');
-  const longest = rows.reduce((top, row) => (hoursOf(row) > hoursOf(top) ? row : top), rows[0]);
-  if (hoursOf(longest)) return `Label: ${hoursOf(longest)} hours (${longest.name}).`;
   // The method only matters for a granule with no watering rule, which reads as "not confirmed".
   const visit = visitReentry(rows.map((row) => ({
     id: row.id, application_method: row.application_method || 'broadcast_spray', approved_report_product_facts: approvedReportProductFacts(row),
@@ -34,6 +33,16 @@ function labelNote(rows) {
   if (RULE_NOTE[visit.rule]) return RULE_NOTE[visit.rule];
   const unknown = new Set(visit.products.filter((p) => p.rule === null).map((p) => p.id));
   return `Label re-entry time not confirmed: ${nameList(rows.filter((row) => unknown.has(String(row.id))))}.`;
+}
+
+// Every product is spoken for: the longest label hours, then what the rest ask for.
+function labelNote(rows) {
+  const longest = rows.reduce((top, row) => (hoursOf(row) > hoursOf(top) ? row : top), rows[0]);
+  const rest = rows.filter((row) => !hoursOf(row));
+  return [
+    hoursOf(longest) ? `Label: ${hoursOf(longest)} hours (${longest.name}).` : null,
+    rest.length ? conditionNote(rest) : null,
+  ].filter(Boolean).join(' ');
 }
 
 /** { minutes, note } for the picked products, or null when none resolve. */
