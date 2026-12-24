@@ -2,8 +2,8 @@
 // "Not listed? Ask for it" (owner 2026-12-23): the technician's ask and the office's line for it, on the real Order tab.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
 import EquipmentPage from './EquipmentPage';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
@@ -20,6 +20,7 @@ const reply = (data, status = 200) => ({ ok: status < 400, status, headers: new 
 let asks;
 let onPost;
 let where;
+let go;
 const sent = (part) => fetch.mock.calls.filter(([url, init]) => String(url).endsWith(part) && init?.method === 'POST').map(([, init]) => init.body);
 
 beforeEach(() => {
@@ -38,6 +39,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function Host({ role }) {
   where = useLocation();
+  go = useNavigate();
   return <IntelligenceBarPageDataProvider><Outlet context={{ user: { role } }} /></IntelligenceBarPageDataProvider>;
 }
 const mount = (role) => render(<MemoryRouter initialEntries={['/admin/inventory?tab=restock']}><Routes>
@@ -79,6 +81,7 @@ describe('the office', () => {
     mount('admin');
     const list = await screen.findByRole('list', { name: 'Asked for, not listed' });
     expect(screen.queryByRole('button', { name: 'Not listed? Ask for it' })).toBeNull();
+    expect(list).toHaveTextContent('similar in Inventory');
     fireEvent.click(within(list).getByRole('button', { name: /^Synthetic foam/ }));
     expect(list).toHaveTextContent('Wasp nests');
     expect(list).toHaveTextContent('Similar in Inventory: Synthetic Foam II. Technicians cannot see it.');
@@ -87,6 +90,15 @@ describe('the office', () => {
     await waitFor(() => expect(sent(`/item-asks/${ASK}/action`)).toEqual(['{"action":"decline"}']));
     fireEvent.click(await screen.findByRole('button', { name: 'Bought Synthetic foam' }));
     await waitFor(() => expect(sent(`/item-asks/${ASK}/action`)).toHaveLength(2));
+  });
+
+  it('shows a new ask when its alert opens over the list', async () => {
+    asks = [officeAsk()];
+    mount('admin');
+    await screen.findByRole('button', { name: /^Synthetic foam/ });
+    asks = [officeAsk(), officeAsk({ id: 'second', name: 'Synthetic wand' })];
+    act(() => go('/admin/inventory?tab=restock&ask=second'));
+    expect(await screen.findByRole('button', { name: /^Synthetic wand/ })).toBeInTheDocument();
   });
 
   it('adds a product from the ask and comes back to the list', async () => {

@@ -279,7 +279,7 @@ const allowedTab = (requested, isAdminRole) => {
   return ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
 };
 // An ask opens the new-product form through these (InventoryItemAsks.jsx useAskToAdd); another tab drops them.
-const ASK_LINK = ["new", "name", "item_ask"];
+const ASK_LINK = ["new", "name", "item_ask", "ask"];
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -1906,8 +1906,8 @@ function RestockRequestsTab({
   refreshId,
   requestId,
 }) {
-  const [, setSearchParams] = useSearchParams();
-
+  const [params, setSearchParams] = useSearchParams();
+  const askId = params.get("ask"); // an alert opened over this list: load it again, so the new ask is on it
   const [requests, setRequests] = useState(null); // null = this view has not loaded yet
   const [extras, setExtras] = useState({}); // usual products, and asks for things that are not in Inventory or Equipment
   const [ordersRefreshId, setOrdersRefreshId] = useState(0);
@@ -1984,7 +1984,7 @@ function RestockRequestsTab({
   useEffect(() => {
     void load();
     return () => { loadSequence.current += 1; };
-  }, [load, refreshId, ordersRefreshId]);
+  }, [load, refreshId, ordersRefreshId, askId]);
 
   const [askFirst, confirmDialog] = useConfirmDialog();
   // Both end the request for good, so a slip of the thumb asks first.

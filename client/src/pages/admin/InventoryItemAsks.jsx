@@ -14,9 +14,16 @@ const STATE = { open: "Asked", bought: "Bought", declined: "Not buying" };
 
 const day = (value) => formatETDate(value, { month: "short", day: "numeric" });
 
+// Whether the office already has it. An answered ask was not looked up, so it says nothing.
+function whereItIs(ask) {
+  if (ask.added) return `now in ${HOME[ask.kind]}`;
+  if (ask.status !== "open") return "";
+  return `${ask.onFile ? "similar" : "not found"} in ${HOME[ask.kind]}`;
+}
+
 function askSummary(ask, canAuthor) {
   const who = canAuthor && String(ask.askedBy || "A tech").trim().split(/\s+/)[0];
-  return [`${ask.quantity}`, who, day(ask.createdAt), canAuthor && `${ask.added ? "now" : "not"} in ${HOME[ask.kind]}`].filter(Boolean).join(" \u00b7 ");
+  return [`${ask.quantity}`, who, day(ask.createdAt), canAuthor && whereItIs(ask)].filter(Boolean).join(" \u00b7 ");
 }
 
 const addLink = (ask) => {

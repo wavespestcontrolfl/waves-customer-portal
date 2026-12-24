@@ -98,6 +98,7 @@ describeDb('asks for something not listed', () => {
     const rows = await bells(body.id);
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows[0])).toContain('Sam asked for');
+    expect(rows[0].link).toBe(`/admin/inventory?tab=restock&ask=${body.id}`);
     expect(await mine('matt', body.id)).toEqual({
       id: body.id, kind: 'equipment', name: `Fixture wand ${tag}`, quantity: 2, reason: 'Old one leaks', status: 'open',
       createdAt: expect.any(String), closedAt: null, photos: [{ url: expect.stringContaining('https://photos.test/') }],
@@ -145,6 +146,8 @@ describeDb('asks for something not listed', () => {
     expect((await answer('office', id, 'decline')).status).toBe(200);
     expect((await answer('office', id, 'decline')).status).toBe(200);
     expect((await answer('office', id, 'bought')).status).toBe(409);
+    expect([await mine('office', id, 'open'), await mine('office', id, 'ordered')]).toEqual([undefined, undefined]);
+    expect(await mine('office', id, 'all')).toMatchObject({ status: 'declined' });
     expect((await bells(id))[0].metadata).toMatchObject({ autoCleared: true, autoClearedReason: 'item_ask_closed' });
     expect(await mine('matt', id)).toMatchObject({ status: 'declined', closedAt: expect.any(String) });
     expect(await mine('office', id)).toBeUndefined();

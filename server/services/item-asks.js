@@ -45,11 +45,11 @@ async function tellOffice(trx, ask) {
     await trx.transaction((sp) => raiseAdminAlert('alert', {
       area: 'Inventory',
       action: cutAtWord(`${who} asked for ${what}`, MAX_HEADLINE_CHARS - 'Inventory — '.length),
-      why: cutAtWord(`${who} asked for ${ask.quantity} of ${what}, not found in ${HOME[ask.kind]}.`, MAX_WHY_CHARS),
+      why: cutAtWord(`${who} asked for ${ask.quantity} of ${what}, saying it is not listed in ${HOME[ask.kind]}.`, MAX_WHY_CHARS),
       severity: 'needs-you',
       who: 'person',
       subject: { type: 'check', id: bellKey(ask.id) },
-      link: '/admin/inventory?tab=restock',
+      link: `/admin/inventory?tab=restock&ask=${ask.id}`,
       doneWhen: 'item_ask_closed',
     }, { bell: true, dedupeKey: bellKey(ask.id), trx: sp, metadata: { itemAskId: ask.id, dedupeKey: bellKey(ask.id) } }));
   } catch (err) {
@@ -122,7 +122,8 @@ async function shape(row, isAdmin) {
   return { ...ask, askedBy: row.technician_name, added, onFile: added || row.status !== 'open' ? null : await alreadyOnFile(row) };
 }
 
-// active: what is still open, and for a technician also what was answered lately, so they see the answer.
+// active: what is still open, and for a technician also what was answered lately, so they see the answer. all: everything.
+// Anything else is one status, as on the restock queue.
 async function listAsks({ isAdmin, technicianId, status = 'active' }) {
   const query = db('item_asks').orderBy('created_at', 'desc').limit(LIST_LIMIT);
   if (!isAdmin) query.where({ technician_id: technicianId });
@@ -131,7 +132,7 @@ async function listAsks({ isAdmin, technicianId, status = 'active' }) {
       q.where({ status: 'open' });
       if (!isAdmin) q.orWhereRaw(`closed_at > now() - interval '${ANSWER_DAYS} days'`);
     });
-  }
+  } else if (status !== 'all') query.where({ status: String(status) });
   return Promise.all((await query).map((row) => shape(row, isAdmin)));
 }
 
