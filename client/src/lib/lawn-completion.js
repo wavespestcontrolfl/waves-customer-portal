@@ -6,13 +6,12 @@ import { isTankCalculation } from './product-rate-prefill';
 // prepare editable closeout fields and select a previous confirmed visit.
 export const LAWN_DEFAULT_AREAS = ['Front yard', 'Back yard', 'Side yards'];
 
-// A lawn visit treats the whole recorded lawn: the property areas read's lawn
-// entry counts when staff reviewed it or when it is the property's own recorded
-// area (reviewedAt stays null for that one). A lookup estimate (satellite or
-// computed) is a suggestion, never a default. Undefined = no recorded area.
-export function recordedLawnArea(area) {
+// A lawn visit treats the whole lawn: the property areas read's lawn entry, whether staff reviewed it, the property
+// records it or the satellite estimated it (owner 2026-12-24: the estimate is accurate enough to work from).
+// Undefined = no area known.
+export function knownLawnArea(area) {
   if (!area) return undefined;
-  return area.reviewedAt || (area.source === 'recorded' && Number(area.sqft) > 0) ? area.sqft : undefined;
+  return area.reviewedAt || Number(area.sqft) > 0 ? area.sqft : undefined;
 }
 
 const PLAN_FIELDS = ['rate', 'rateUnit', 'amountUnit', 'areaValue', 'areaUnit', 'totalAmount', 'applicationMethod'];

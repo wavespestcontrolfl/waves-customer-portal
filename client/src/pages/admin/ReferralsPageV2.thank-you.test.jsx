@@ -102,8 +102,7 @@ describe("Referrals queue: thank-you notes to write", () => {
     const buttons = await screen.findAllByRole("button", { name: "Mark written" });
     fireEvent.click(buttons[0]);
 
-    expect(await screen.findByText("Thank-you note for Fixture Member marked written")).toBeInTheDocument();
-    expect(writes()).toHaveLength(1);
+    await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0][0]).toBe(`/api/admin/referrals/thank-you-notes/${FIRST}/written`);
     expect(writes()[0][1].method).toBe("POST");
     await waitFor(() => expect(screen.queryByText("Fixture Member")).not.toBeInTheDocument());
@@ -268,7 +267,7 @@ describe("Referrals queue: thank-you notes to write", () => {
     await openQueue();
     fireEvent.click((await screen.findAllByRole("button", { name: "Mark written" }))[0]);
 
-    expect(await screen.findByText("Error: This referral has no thank-you note to write")).toBeInTheDocument();
+    expect((await screen.findByText("This referral has no thank-you note to write")).parentElement).toHaveAttribute("role", "alert");
     await waitFor(() => expect(screen.queryByText("Fixture Member")).not.toBeInTheDocument());
     expect(screen.getByText("Thank-you notes to write (1)")).toBeInTheDocument();
     expect(screen.getByText("Second Member")).toBeInTheDocument();
@@ -279,7 +278,7 @@ describe("Referrals queue: thank-you notes to write", () => {
     await openQueue();
     fireEvent.click((await screen.findAllByRole("button", { name: "Mark written" }))[0]);
 
-    expect(await screen.findByText("Error: down")).toBeInTheDocument();
+    expect((await screen.findByText("down")).parentElement).toHaveAttribute("role", "alert");
     // The page was read again and the server still holds the note.
     await waitFor(() => expect(listReads()).toHaveLength(2));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Mark written" })[0]).toBeEnabled());

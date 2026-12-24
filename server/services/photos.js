@@ -82,9 +82,11 @@ const PhotoService = {
    * own S3Client, so there is one place that knows how to read this bucket.
    * Returns { buffer, contentType } or throws.
    */
-  async getPhotoBuffer(s3Key, { maxBytes = 0 } = {}) {
+  async getPhotoBuffer(s3Key, { maxBytes = 0, signal } = {}) {
     const tooLarge = () => Object.assign(new Error('Stored file exceeds size limit'), { code: 'OBJECT_TOO_LARGE' });
-    const res = await s3Client.send(new GetObjectCommand({ Bucket: config.s3.bucket, Key: s3Key }));
+    const res = await s3Client.send(new GetObjectCommand({ Bucket: config.s3.bucket, Key: s3Key }), ...(signal ? [{ abortSignal: signal }] : []));
+    // The client's own signal ends with the headers; this stops the download too.
+    signal?.addEventListener('abort', () => res.Body.destroy?.(new Error('Storage read aborted')), { once: true });
     const contentType = res.ContentType || 'image/jpeg';
     if (!maxBytes) return { buffer: Buffer.from(await res.Body.transformToByteArray()), contentType };
     if (Number(res.ContentLength) > maxBytes) { if (res.Body.destroy) res.Body.destroy(); throw tooLarge(); }

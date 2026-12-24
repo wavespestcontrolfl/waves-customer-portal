@@ -92,8 +92,8 @@ const EXCLUDED_DIR_HINTS = [
 //   described (13px labels, ★ glyphs, the local W palette in tokens.js).
 // - NotificationBell / NewsletterSignup are the 09-07 audit's own findings,
 //   invisible to CI until now. Their weights are cleared; the undersized
-//   labels are what is left. InstallPrompt and VanScene were weight-only and
-//   are gone from this list entirely.
+//   labels are what is left. InstallPrompt was weight-only and
+//   is gone from this list entirely.
 // - BrandFooter and AppShowcaseCard's 7.5px is App Store / Google Play badge
 //   artwork reproduced as inline SVG — fixed proportions, not page type.
 // - ServiceRecapModal carries emoji the Icon sweep has not reached. (Icon.jsx

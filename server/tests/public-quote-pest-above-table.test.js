@@ -87,7 +87,7 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
     return data.engineInput;
   };
 
-  const calculate = async (homeSqFt, stories, services = { pest: { frequency: 'quarterly' } }, lotSqFt = 9000) => {
+  const calculate = async (homeSqFt, stories, services = { pest: { frequency: 'quarterly' } }, lotSqFt = 9000, unit = undefined) => {
     db.__recorded.length = 0;
     const res = await fetch(`${base}/calculate`, {
       method: 'POST',
@@ -95,12 +95,23 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
       body: JSON.stringify({
         firstName: 'Casey', lastName: 'Sample', email: 'casey.sample@example.com', phone: '9415550142',
         address: '123 Sample St, Parrish, FL 34219', city: 'Parrish', zip: '34219',
-        homeSqFt, ...(lotSqFt === null ? {} : { lotSqFt }), stories, services,
+        unit, homeSqFt, ...(lotSqFt === null ? {} : { lotSqFt }), stories, services,
       }),
     });
     const json = await res.json();
     return { status: res.status, json };
   };
+
+  test('a quote for one unit never reads the county wall lengths of the building: the lookup itself is asked without the unit', async () => {
+    const { performPropertyLookup } = require('../routes/property-lookup-v2');
+    for (const [unit, asks] of [[undefined, true], ['Unit 2', undefined]]) {
+      performPropertyLookup.mockClear();
+      await calculate(2000, 1, undefined, 9000, unit);
+      const [address, options] = performPropertyLookup.mock.calls[0];
+      expect(address).not.toMatch(/unit/i);
+      expect(options.termiteBaitWalls).toBe(asks);
+    }
+  });
 
   test('a 12,000 sq ft one-story home prices its full footprint: $128 + $8 x 6.5 = $180 a visit, never the flat $128', async () => {
     recordSays(1);
