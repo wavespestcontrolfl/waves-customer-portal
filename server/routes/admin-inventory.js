@@ -3328,7 +3328,7 @@ router.get('/restock-requests', async (req, res, next) => {
     });
     if (req.query.includeUsual === '1') {
       data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
-      if (!req.query.requestId) data.itemAsks = await itemAsks.listAsks({ isAdmin, technicianId: req.technicianId, status: req.query.status });
+      if (!req.query.requestId) data.itemAsks = await itemAsks.listAsks({ isAdmin, technicianId: req.technicianId, status: req.query.status, askId: req.query.ask });
     }
     res.json(data);
   } catch (err) { next(err); }

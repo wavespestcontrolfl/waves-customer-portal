@@ -118,11 +118,21 @@ async function onFileFinder(asks) {
   };
 }
 
+// A photo that cannot be signed is left out, so the rest of the Order list still opens.
+async function viewPhoto({ key }) {
+  try {
+    return { url: await PhotoService.getViewUrl(key, 60 * 60) };
+  } catch (err) {
+    logger.error(`[item-asks] photo link failed: ${err.message}`);
+    return null;
+  }
+}
+
 async function shape(row, findOnFile) {
   const ask = {
     id: row.id, kind: row.kind, name: row.name, quantity: row.quantity, reason: row.reason, status: row.status,
     createdAt: row.created_at, closedAt: row.closed_at,
-    photos: await Promise.all((row.photos || []).map(async (photo) => ({ url: await PhotoService.getViewUrl(photo.key, 60 * 60) }))),
+    photos: (await Promise.all((row.photos || []).map(viewPhoto))).filter(Boolean),
   };
   if (!findOnFile) return ask;
   return { ...ask, askedBy: row.technician_name, onFile: row.status === 'open' ? findOnFile(row) : null };
@@ -130,16 +140,20 @@ async function shape(row, findOnFile) {
 
 // active: what is still open, and for a technician also what was answered lately, so they see the answer. all: everything.
 // Anything else is one status, as on the restock queue.
-async function listAsks({ isAdmin, technicianId, status = 'active' }) {
-  const query = db('item_asks').orderBy('created_at', 'desc');
+// askId: the ask an alert opened. It comes first, whatever the filter; a technician still gets only their own.
+async function listAsks({ isAdmin, technicianId, status = 'active', askId }) {
+  const query = db('item_asks');
+  if (UUID_RE.test(String(askId))) query.orderByRaw('(id = ?) desc', [askId]);
+  query.orderBy('created_at', 'desc');
   if (!isAdmin) query.where({ technician_id: technicianId });
-  if (status === 'active') {
+  if (status === 'all') query.limit(LIST_LIMIT); // only the full history is cut: an open ask always shows
+  else {
     query.where((q) => {
-      q.where({ status: 'open' });
-      if (!isAdmin) q.orWhereRaw(`closed_at > now() - interval '${ANSWER_DAYS} days'`);
+      q.where({ status: status === 'active' ? 'open' : String(status) });
+      if (status === 'active' && !isAdmin) q.orWhereRaw(`closed_at > now() - interval '${ANSWER_DAYS} days'`);
+      if (UUID_RE.test(String(askId))) q.orWhere({ id: askId });
     });
-  } else if (status === 'all') query.limit(LIST_LIMIT); // only the full history is cut: an open ask always shows
-  else query.where({ status: String(status) });
+  }
   const rows = await query;
   const findOnFile = isAdmin ? await onFileFinder(rows.filter((row) => row.status === 'open')) : null;
   return Promise.all(rows.map((row) => shape(row, findOnFile)));

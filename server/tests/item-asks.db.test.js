@@ -107,6 +107,14 @@ describeDb('asks for something not listed', () => {
     expect([await badge('matt'), await badge('office')]).toEqual([before[0] + 1, before[1] + 1]);
   });
 
+  test('a photo that cannot be signed is left out, and the list still opens', async () => {
+    const { body: { id } } = await ask('matt', {}, [PNG]);
+    photos.getViewUrl.mockRejectedValue(new Error('S3 down'));
+    const seen = await mine('office', id);
+    photos.getViewUrl.mockImplementation(async (key) => `https://photos.test/${key}`);
+    expect(seen).toMatchObject({ id, photos: [] });
+  });
+
   test("another technician's ask id is refused, and so is an office login", async () => {
     const clientId = crypto.randomUUID();
     await ask('matt', { clientId });
@@ -150,6 +158,9 @@ describeDb('asks for something not listed', () => {
     expect((await bells(id))[0].metadata).toMatchObject({ autoCleared: true, autoClearedReason: 'item_ask_closed' });
     expect(await mine('matt', id)).toMatchObject({ status: 'declined', closedAt: expect.any(String) });
     expect(await mine('office', id)).toBeUndefined();
+    const named = (who) => call(who, 'GET', `/inventory/restock-requests?status=active&includeUsual=1&ask=${id}`);
+    expect((await named('office')).body.itemAsks[0]).toMatchObject({ id, status: 'declined' }); // its alert still opens it
+    expect((await named('other')).body.itemAsks.map((row) => row.id)).not.toContain(id);
     expect(await mine('office', id, 'all')).toMatchObject({ status: 'declined' });
     await db('item_asks').where({ id }).update({ closed_at: db.raw("now() - interval '15 days'") });
     expect(await mine('matt', id)).toBeUndefined();

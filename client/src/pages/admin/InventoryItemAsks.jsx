@@ -60,7 +60,7 @@ function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onDecline }) {
     <span className="flex min-w-0 items-center gap-3">
       <AskPicture ask={ask} />
       <span className="block min-w-0">
-        <span className="block font-semibold line-clamp-2">{ask.name}</span>
+        <span className={`block font-semibold ${open ? "" : "line-clamp-2"}`}>{ask.name}</span>
         <span className="block font-normal text-ink-secondary u-nums">{askSummary(ask, canAuthor)}</span>
       </span>
     </span>

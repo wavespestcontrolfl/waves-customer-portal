@@ -1965,7 +1965,7 @@ function RestockRequestsTab({
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
-      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}&includeUsual=1`);
+      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}${askId ? `&ask=${encodeURIComponent(askId)}` : ""}&includeUsual=1`);
       if (sequence !== loadSequence.current) return;
       setRequests(data.requests || []);
       setExtras({ usual: data.usual, itemAsks: data.itemAsks });
@@ -1973,14 +1973,14 @@ function RestockRequestsTab({
     } catch (err) {
       if (sequence === loadSequence.current) setLoadError(err.message);
     }
-  }, [queueStatus, requestId]);
+  }, [queueStatus, requestId, askId]);
 
   // Another view starts empty; a refresh of the same view keeps its lines on screen.
   useEffect(() => { setRequests(null); }, [queueStatus, requestId]);
   useEffect(() => {
     void load();
     return () => { loadSequence.current += 1; };
-  }, [load, refreshId, ordersRefreshId, askId]);
+  }, [load, refreshId, ordersRefreshId]);
 
   const [askFirst, confirmDialog] = useConfirmDialog();
   // Both end the request for good, so a slip of the thumb asks first.
