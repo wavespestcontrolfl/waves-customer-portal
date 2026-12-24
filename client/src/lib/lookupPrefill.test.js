@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { palmPrefillAllowed, profilePalmCount, withProfilePalmCount, subdivisionMedianPrefillSqFt, permitPlanPrefillSqFt, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "./lookupPrefill";
+import { palmPrefillAllowed, pricedPalmFields, profilePalmCount, withProfilePalmCount, subdivisionMedianPrefillSqFt, permitPlanPrefillSqFt, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "./lookupPrefill";
 
 describe("palm-count prefill gate", () => {
   it("prefills a server-trusted count", () => {
@@ -285,6 +285,13 @@ describe("palms priced from the profile when the box is blank", () => {
     expect(profilePalmCount({ estimatedPalmCount: 7, palmCountTrusted: false })).toBeUndefined();
     expect(profilePalmCount({ palmCount: 0 })).toBeUndefined();
     expect(profilePalmCount(null)).toBeUndefined();
+  });
+
+  it("sends the typed count over the profile's, and nothing when there is neither", () => {
+    expect(pricedPalmFields({ palmCount: 4, palmInventory: { source: "tech", palmCount: 4 } }, 6))
+      .toEqual({ palmCount: 6, estimatedPalmCount: 6, palmInventory: { source: "tech", palmCount: 6 } });
+    expect(pricedPalmFields({ estimatedPalmCount: 7 })).toEqual({ palmCount: 7, estimatedPalmCount: 7, palmInventory: { palmCount: 7 } });
+    expect(pricedPalmFields({ estimatedPalmCount: 7, palmCountTrusted: false })).toEqual({});
   });
 
   it("fills only a blank box the operator did not clear", () => {

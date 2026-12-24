@@ -40,6 +40,16 @@ export function profilePalmCount(profile) {
 }
 
 /**
+ * The palm fields a price request sends: the typed count, else the profile's
+ * own. Nothing when neither has one.
+ */
+export function pricedPalmFields(profile, typedCount) {
+  const palmCount = typedCount ?? profilePalmCount(profile);
+  if (!palmCount) return {};
+  return { palmCount, estimatedPalmCount: palmCount, palmInventory: { ...(profile?.palmInventory || {}), palmCount } };
+}
+
+/**
  * A saved estimate can carry palms on its profile with a blank palm box (a
  * draft made outside the builder). Those palms are priced, so the box shows
  * them. A box the operator cleared (`_palmCountAuto === false`) stays blank.

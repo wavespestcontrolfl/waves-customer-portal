@@ -69,7 +69,7 @@ import {
 } from "../../lib/discountCatalog";
 import { humanizeQuoteReason, quoteRequiredReasonNote } from "../../lib/quoteDisplay";
 import { largePalmHelpText, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
-import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, profilePalmCount, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
+import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, pricedPalmFields, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
 import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercialSuiteSize";
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
 import AreaAddOnsGroup, { PerApplicationPrice } from "../../components/admin/AreaAddOnsGroup";
@@ -5677,14 +5677,7 @@ function EstimateToolViewV2({
         delete profile.estimatedPalmCount;
         if (profile.palmInventory) delete profile.palmInventory.palmCount;
       } else {
-        const palmCount = propertyPalmCount ?? profilePalmCount(baseProfile);
-        if (palmCount) {
-          Object.assign(profile, {
-            palmCount,
-            estimatedPalmCount: palmCount,
-            palmInventory: { ...(baseProfile.palmInventory || {}), palmCount },
-          });
-        }
+        Object.assign(profile, pricedPalmFields(baseProfile, propertyPalmCount));
         // The profile spread above still carries the RAW baseProfile fields —
         // when the verdict rejected the AI count and nothing explicit
         // replaced it, strip the estimate so the server translator (which
