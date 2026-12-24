@@ -19,9 +19,6 @@
     "server/services/ai-assistant/assistant.js": {
       "paid-sdk-import": 1
     },
-    "server/services/alert-clear-agent.js": {
-      "paid-sdk-import": 1
-    },
     "server/services/call-recording-processor.js": {
       "paid-sdk-import": 1,
       "raw-provider-url": 4

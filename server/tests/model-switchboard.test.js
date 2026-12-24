@@ -36,7 +36,6 @@ describe('model-switchboard', () => {
     const tiers = selectAnthropicTiers(defaultExports);
     expect(tiers).toContain('FLAGSHIP');
     expect(tiers).toContain('SMS_SONNET');
-    expect(tiers).toContain('ALERT_CLEAR');
     expect(tiers).toContain('EMAIL_CLASSIFY');
     for (const k of tiers) expect({ k, v: defaultExports[k] }).toEqual({ k, v: expect.stringMatching(/^claude-/) });
     // Key-based exclusion keeps catching a misconfigured Anthropic tier.
@@ -553,9 +552,8 @@ describe('model-switchboard', () => {
     // llm/call.js, and the content agents take the model only at registration.
     // SMS_OPERATIONAL_ACTIONS: its default (Sonnet 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
-    // ALERT_CLEAR: its default (Sonnet 5.5) is a requires:'deep' model; its one direct site floors max_tokens and reads the first text block.
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'ALERT_CLEAR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'VISION', 'WORKHORSE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'VISION', 'WORKHORSE']);
     for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
       const sel = selectors.find((s) => s.key === tierKey);
       expect(sel.accepts.catalogOnly).toBe(true);
@@ -577,7 +575,6 @@ describe('model-switchboard', () => {
       ['csr_coach', 'OPENAI_CSR_COACH', 'FLAGSHIP'],
       ['sms_verifier', 'OPENAI_SMS_VERIFIER', 'DEEP'],
       ['intent_composer', 'OPENAI_INTENT_COMPOSER', 'DEEP'],
-      ['alert_clear_agent', 'OPENAI_ALERT_CLEAR', 'ALERT_CLEAR'],
       ['lead_synopsis', 'OPENAI_LEAD_SYNOPSIS', 'ROUTINE'],
     ]) {
       const lane = lanes.find((l) => l.id === id);
