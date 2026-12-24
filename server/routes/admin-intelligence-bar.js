@@ -3969,7 +3969,7 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
   const startedAt = Date.now();
   const actorId = getAdminActorId(req);
   const { prompt } = req.body;
-  const result = await VoiceFast.run({ words: prompt, pageData: req.body.pageData, history: historyBase.slice(-8), taskId: activeTask.id, technicianId: req.technicianId });
+  const result = await VoiceFast.run({ words: prompt, pageData: req.body.pageData, history: historyBase.slice(-8), thread: priorThread, taskId: activeTask.id, actorId, technicianId: req.technicianId });
   let reply = VoiceFast.spokenReply(result);
   let turn = [];
   if (result.kind === 'action') {

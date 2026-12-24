@@ -62,6 +62,7 @@ const stopColumns = (conn) => [
   'scheduled_services.scheduled_date',
   'scheduled_services.window_start',
   'scheduled_services.window_end',
+  'scheduled_services.customer_pick_by', 'scheduled_services.recurring_dispatch_due_date',
   'scheduled_services.arrived_at',
   'scheduled_services.notes',
   'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2', 'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
@@ -77,17 +78,21 @@ const stopColumns = (conn) => [
 // predicates (visit-tech-relay.js liveStops: not ended, not finished by the
 // tracker, no lapsed slot hold) plus a customer on the row, which leaves out a
 // booking's uncommitted slot hold (customer_id is set only when it books).
-async function pickStop(conn, technicianId, now = new Date()) {
-  if (!technicianId) return null;
+async function dayStops(conn, technicianId, date) {
+  if (!technicianId) return [];
   const query = conn('scheduled_services')
     .leftJoin('customers', 'customers.id', 'scheduled_services.customer_id')
     .where('scheduled_services.technician_id', technicianId)
-    .where('scheduled_services.scheduled_date', etDateString(now))
+    .where('scheduled_services.scheduled_date', date)
     .whereNotNull('scheduled_services.customer_id');
   const rows = await liveStops(query, conn, 'scheduled_services.')
     .orderByRaw(DAY_PLAN_ORDER)
     .select(...stopColumns(conn));
-  const list = Array.isArray(rows) ? rows : [];
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function pickStop(conn, technicianId, now = new Date()) {
+  const list = await dayStops(conn, technicianId, etDateString(now));
   const onSite = list.filter(atStop);
   if (onSite.length) return onSite.reduce((best, r) => (arrivedMs(r) > arrivedMs(best) ? r : best));
   return list[0] || null;
@@ -325,4 +330,4 @@ async function answer(conn, kind, { technicianId, now = new Date() } = {}) {
   return { kind, title: body.title, lines: body.lines, ...(body.photos ? { photos: body.photos } : {}), visitId: stop.id };
 }
 
-module.exports = { INSTANT_ANSWER_KINDS, atStop, pickStop, answer, houseFacts, _test: { DAY_PLAN_ORDER, spokenFact, WAY_IN_WORDS, PET_WORDS } };
+module.exports = { INSTANT_ANSWER_KINDS, dayStops, atStop, pickStop, answer, houseFacts, _test: { DAY_PLAN_ORDER, spokenFact, WAY_IN_WORDS, PET_WORDS } };

@@ -189,7 +189,7 @@ suite('spoken commands, short path (scripted model)', () => {
     expect(body.response).toContain(`Save for Gus ${name}: gate code 4 5 1 2, pets, in place of any earlier pet note: "two big dogs". The way in: already holds this, left as is.`);
   }, 30000);
 
-  describe('a text, a cancellation, a house note and a question', () => {
+  describe('a text, a cancellation, a house note and three questions', () => {
     const only = (tool, body) => { expect(modelsAsked()).toEqual([MODELS.VOICE_COMMAND]); expect(body.pendingActions.map((card) => card.tool)).toEqual(tool ? [tool] : []); };
     test('a text is a card with his own words; nothing is sent', async () => {
       const id = await customer('Hal', name);
@@ -227,15 +227,89 @@ suite('spoken commands, short path (scripted model)', () => {
       expect((await db('home_notes').where({ customer_id: id }).first('body')).body).toBe('Key under the third pot.\nThe dog is friendly');
       expect(JSON.stringify(await cards(body.taskId))).not.toContain('third pot');
     }, 30000);
-    test("a customer's next visit is answered from the calendar, with no card", async () => {
-      const id = await customer('Lee', name);
-      const visitId = await visit(id, addDays(1));
-      const when = async () => { mockModel.mockReset(); mockModel.mockResolvedValueOnce(heard({ action: 'next_visit', person: `Lee ${name}` })); const { body } = await say(`When is Lee ${name} next`); only(null, body); return body.response; };
-      expect(await when()).toContain(`Lee ${name}'s next visit is `);
-      expect((await log()).map((row) => row.outcome)).toEqual(['answered']);
-      // A visit that was moved away is not booked.
-      await db('scheduled_services').where({ id: visitId }).update({ status: 'rescheduled' });
-      expect(await when()).toBe(`Lee ${name} has no visit booked.`);
+    test('next stop, his schedule and the next visit are answered from the calendar, with no card', async () => {
+      const mine = async (first, date, start, status = 'confirmed') => {
+        const visitId = await visit(await customer(first, name), date);
+        await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner, window_start: start, status });
+      };
+      await mine('Kay', addDays(0), '08:00', 'completed');
+      await mine('Lee', addDays(0), '23:00');
+      await mine('Max', addDays(1), '10:00');
+      const ask = async (words, fields) => { mockModel.mockReset(); mockModel.mockResolvedValueOnce(heard(fields)); const { body } = await say(words); only(null, body); return body.response; };
+      expect(await ask("What's my next stop", { action: 'next_stop' })).toMatch(new RegExp(`^Your next stop is Lee ${name} at 11 PM, \\d+ Example Street, Bradenton\\.`));
+      expect(await ask("What's on my schedule tomorrow", { action: 'my_schedule', day: addDays(1) })).toMatch(new RegExp(`^You have 1 stop on .*: 10 AM Max ${name}, Bradenton\\.$`));
+      expect(await ask(`When is Max ${name} next`, { action: 'next_visit', person: `Max ${name}` })).toContain(`Max ${name}'s next visit is `);
+      expect((await log()).map((row) => row.outcome)).toEqual(['answered', 'answered', 'answered']);
+      // A visit that still waits for its place on the route is no stop.
+      await db('scheduled_services').where({ id: await visit(await customer('Una', name), addDays(1)) }).update({ technician_id: owner, window_start: null, window_end: null, recurring_dispatch_due_date: addDays(1) });
+      expect(await ask("What's on my schedule tomorrow", { action: 'my_schedule', day: addDays(1) })).toMatch(/^You have 1 stop on /);
+      // Two services at one stop are one stop, and he is there when either says so. A visit that was moved away or is over for the tracker is not booked.
+      const lee = made.customers[made.customers.length - 3];
+      const [first] = await db('scheduled_services').where({ customer_id: lee }).select('id');
+      const second = await visit(lee, addDays(0));
+      await db('scheduled_services').where({ id: second }).update({ technician_id: owner, window_start: '23:00', status: 'on_site', service_type: 'Lawn Care' });
+      expect(await ask("What's on my schedule today", { action: 'my_schedule', day: addDays(0) })).toMatch(/^You have 1 stop left today/);
+      expect(await ask("What's my next stop", { action: 'next_stop' })).toBe(`Lee ${name} is your last stop today.`);
+      await db('scheduled_services').whereIn('id', [first.id, second]).update({ status: 'rescheduled' });
+      expect(await ask(`When is Lee ${name} next`, { action: 'next_visit', person: `Lee ${name}` })).toBe(`Lee ${name} has no visit booked.`);
+    }, 60000);
+    test('which of two people: his answer picks the record, and no stored address goes to the model', async () => {
+      const both = [await customer('Pat', name), await customer('Pat', name)];
+      const fields = heard({ action: 'text_customer', person: `Pat ${name}`, message: 'the gate is open' });
+      mockModel.mockResolvedValueOnce(fields);
+      const first = (await say(`Text Pat ${name} the gate is open`)).body;
+      expect(first.choices).toHaveLength(2);
+      mockModel.mockResolvedValueOnce(fields);
+      const second = (await say('the second one', { thread_id: first.threadId, thread_seq: first.threadSeq, conversationHistory: first.conversationHistory })).body;
+      expect([...first.spokenAsk.people].sort()).toEqual(both.sort());
+      expect((await cards(second.taskId))[0].params).toMatchObject({ customer_id: first.spokenAsk.people[1], message: 'The gate is open' });
+      expect(JSON.stringify(mockModel.mock.calls)).not.toContain('Example Street');
+    }, 60000);
+    test('"this visit" is still the visit that was open when Waves asked', async () => {
+      const id = await customer('Ria', name);
+      const [open, other] = [await visit(id, addDays(3)), await visit(id, addDays(9))];
+      const on = (visitId) => ({ pageData: { customer_id: id, appointment_id: visitId } });
+      const ask = async () => { mockModel.mockReset(); mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', open_record: true })); return (await say('Move this visit', on(open))).body; };
+      const answer = async (first, visitId) => {
+        mockModel.mockReset(); mockModel.mockResolvedValue(longPath()); mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', open_record: true, day: addDays(1), time: '15:00' }));
+        return (await say('tomorrow at three', { ...on(visitId), thread_id: first.threadId, thread_seq: first.threadSeq, conversationHistory: first.conversationHistory })).body;
+      };
+      const same = await answer(await ask(), open);
+      expect((await cards(same.taskId))[0].params).toMatchObject({ appointment_id: open });
+      const moved = await answer(await ask(), other);
+      expect(await cards(moved.taskId)).toEqual([]);
+      expect(moved.voiceFast).toBeUndefined();
+    }, 60000);
+    test('an answer finishes the question of its own conversation, never the newest one of another', async () => {
+      const ask = async (person) => {
+        await visit(await customer(person, name), addDays(3));
+        mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: `${person} ${name}` }));
+        return (await say(`Move ${person} ${name}`)).body;
+      };
+      const mine = await ask('Uma'); await ask('Bo');
+      mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: `Uma ${name}`, day: addDays(1), time: '15:00' }));
+      await say('tomorrow at three', { thread_id: mine.threadId, thread_seq: mine.threadSeq, conversationHistory: mine.conversationHistory });
+      const sent = JSON.stringify(mockModel.mock.calls[mockModel.mock.calls.length - 1]);
+      expect(sent).toContain(`Move Uma ${name}, tomorrow at three`);
+      expect(sent).not.toContain(`Bo ${name}`);
+    }, 60000);
+    test("the answer to Waves' own question finishes the first command: one small call each, one card", async () => {
+      const id = await customer('Nan', name);
+      const visitId = await visit(id, addDays(3));
+      mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: `Nan ${name}` }));
+      const first = (await say(`Move Nan ${name}`)).body;
+      expect(first).toMatchObject({ pendingActions: [], spokenAsk: { reason: 'no_day', action: 'move_visit' } });
+      const answer = (extra = {}) => ({ thread_id: first.threadId, thread_seq: first.threadSeq, conversationHistory: first.conversationHistory, ...extra });
+      mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: `Nan ${name}`, day: addDays(1), time: '15:00' }));
+      const second = (await say('tomorrow at three', answer())).body;
+      expect(modelsAsked()).toEqual([MODELS.VOICE_COMMAND, MODELS.VOICE_COMMAND]);
+      expect(second.pendingActions.map((card) => card.tool)).toEqual(['reschedule_appointment']);
+      expect(await visitDay(visitId)).toBe(addDays(3));
+      // Later, or as another command, the usual path reads it with the conversation.
+      await db('ib_tasks').where({ id: first.taskId }).update({ created_at: db.raw("now() - interval '4 minutes'") });
+      mockModel.mockReset(); mockModel.mockResolvedValue(longPath());
+      expect((await say('tomorrow at three', answer({ thread_id: undefined, thread_seq: undefined }))).body.voiceFast).toBeUndefined();
+      expect(modelsAsked()).not.toContain(MODELS.VOICE_COMMAND);
     }, 60000);
   });
 

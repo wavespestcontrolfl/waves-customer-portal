@@ -1,6 +1,6 @@
 'use strict';
 
-// Every word of a cancellation or of "when is her next visit" must be one this short path understands (voice-fast.js).
+// Every word of a cancellation or of a question about the calendar must be one this short path understands (voice-fast.js).
 // A word it does not know ("without sending her a text", "if it rains", "the March one") may change what he wants, and the
 // card or the answer would lose it: today's path takes the command.
 
@@ -13,8 +13,13 @@ const MANNER = `a an the this that it its s i m we we're us me my you your he sh
   well waves actually right now oh do does favor customer client one d ll re ve`;
 const KINDS = 'control care treatment'; // "pest control": the kind itself (pest, lawn, mosquito) must be one the model heard too
 const VISIT = 'visit appointment appt stop service job next upcoming coming booked scheduled schedule calendar books';
+// His own day. No "his", "her" or "their", and no "with": that would be somebody else's.
+const OWN_DAY = `a an the this that it its s i m we re us me my is are am be do does doing have has ve got get going go in on at to for of from up and so can could would let please thanks thank
+  uh um hey okay ok yeah well waves actually now what whats where how look looks looking like read tell show give pull run through remind today route schedule scheduled book books booked any anything stop stops visit visits appointment appointments job jobs`;
 const KNOWN = {
   cancel_visit: set(`${MANNER} ${VISIT} ${KINDS} cancel canceled cancelled canceling cancelling called off take taken out remove drop scratch kill`),
+  next_stop: set(`${OWN_DAY} next up headed heading comes coming customer house which who done wrapping here im`),
+  my_schedule: set(`${OWN_DAY} many much busy left rest day days plate working work calendar`),
   next_visit: set(`${MANNER} ${VISIT} ${KINDS} when what day date time which see seeing again back due there out find show tell am anything anywhere`),
 };
 const TOLD_WHOLE = /\bcall(?=(?: \w+){0,4} off\b)|\bnot happening\b/gi; // "call it off"; "call her" is something else

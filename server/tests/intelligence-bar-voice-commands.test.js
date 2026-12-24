@@ -1,13 +1,15 @@
-/** Part C of the commands from the glasses: a text, a cancellation, a house note, and a question answered by code. Made-up customers, no model, no database. */
+/** Part C of the commands from the glasses: a text, a cancellation, a house note, three questions answered by code, and
+ * the answer to Waves' own question. Made-up customers, no model, no database. */
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('no database here'); }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const VoiceFast = require('../services/intelligence-bar/voice-fast');
+const Question = require('../services/intelligence-bar/voice-question');
 const World = require('./fixtures/ib-voice/world');
 
 const empty = Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
-const check = (words, fields, { screen = '', technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
-  { words, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
+const check = (words, fields, { screen = '', exact, answer, customerId, visitId, technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
+  { words, exact, answer, customerId, visitId, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
 
 describe('a text: his own words, cut from what he said', () => {
   const text = (message, person = 'Jane Doe') => ({ action: 'text_customer', person, message });
@@ -52,6 +54,15 @@ describe('a text: his own words, cut from what he said', () => {
     ['words on both sides', "text Jane Doe we're late, send that to Tom", "we're late"],
   ])("%s is today's path", async (_why, words, message) => {
     expect(await check(words, text(message))).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+  });
+  test('two people with that name: a question, and the answer picks one; no stored address goes to the model', async () => {
+    const first = "text Mary Smith I'm on my way to you";
+    const fields = text("I'm on my way to you", 'Mary Smith');
+    const asked = await check(first, fields);
+    expect(asked).toMatchObject({ kind: 'ask', reason: 'two_people', people: ['mary1', 'mary2'] });
+    const next = Question.together({ words: first, ...asked }, 'the second one');
+    expect(next).toEqual({ words: first, customerId: 'mary2' });
+    expect((await check(next.words, fields, { exact: first, customerId: 'mary2' })).toolUse.input).toEqual({ customer_id: 'mary2', message: "I'm on my way to you" });
   });
   test.each([
     ['text Mary Smith we are in Bradenton and running late', 'we are in Bradenton and running late', ''],
@@ -122,6 +133,9 @@ test('words left over that say nothing new', async () => {
   expect((await code("Jane Doe's garage code changed, it's now 2580")).toolUse.input).toEqual({ customer_id: 'jane', garage_code: '2580' });
   expect(await code("Jane Doe's garage code changed, it's now 2580, text her that")).toMatchObject({ reason: 'words_left_over' });
   expect((await check('house note for this customer the dog bites', { action: 'house_note', person: '`', open_record: true, message: 'the dog bites' }, { screen: 'robert' })).toolUse.input.customer_id).toBe('robert');
+  const day = (words, left) => check(words, { action: 'my_schedule', day: '2026-12-21', left_over: left });
+  expect((await day('anything on my route today', 'anything on my route today')).kind).toBe('answer');
+  expect(await day('anything on my route today and cancel it', 'cancel it')).toMatchObject({ reason: 'words_left_over' });
 });
 
 describe('a house note', () => {
@@ -208,14 +222,51 @@ test('"see if you can" is a plain request, and a "don\'t" of his own words is th
   expect((await check("house note for Jane Doe don't move the planters", { action: 'house_note', person: 'Jane Doe', message: "don't move the planters" })).toolUse.input.note).toBe("Don't move the planters");
 });
 
-describe('a question answered by code', () => {
-  test('his own day is not answered here yet: today\'s path', async () => {
-    for (const action of ['next_stop', 'my_schedule']) expect(await check("what's next today", { action })).toMatchObject({ kind: 'full_bar', reason: 'model_full_bar' });
+describe('three questions answered by code', () => {
+  test('the next stop is the first one he has not reached', async () => {
+    expect((await check("what's my next stop", { action: 'next_stop' })).reply).toBe('Your next stop is Sam Porter at 2 PM, 18 Cedar Ct, Nokomis. Seasonal Mosquito Control Service.');
+    const stops = await World.find.dayStops(World.TECHNICIAN, '2026-12-21');
+    const left = (list) => ({ find: { ...World.find, dayStops: async () => list } });
+    expect((await check("what's next", { action: 'next_stop' }, left(stops.slice(0, 1)))).reply).toBe('Olivia Park is your last stop today.');
+    expect((await check("what's next", { action: 'next_stop' }, left([]))).reply).toBe('You have no more stops today.');
+  });
+  test('"after this" is after the stop he is at; on the road it is a question for the usual path', async () => {
+    const [here, ...rest] = await World.find.dayStops(World.TECHNICIAN, '2026-12-21');
+    const said = (words, list) => check(words, { action: 'next_stop' }, { find: { ...World.find, dayStops: async () => list } });
+    for (const words of ['Where am I headed after this?', 'who do I have after this one', "After I wrap up here, who's the next customer?", "once I'm done here where to"]) {
+      expect((await said(words, [here, ...rest])).reply).toMatch(/^Your next stop is Sam Porter/);
+      expect((await said(words, rest)).kind).toBe('full_bar');
+    }
+    expect((await said('who do I have after this one and the next', [here, ...rest])).kind).toBe('full_bar');
+  });
+  test.each([['Am I working Christmas Eve?', '2026-12-24', 'You have 1 stop on Thursday, December 24'], ['do i have anything on christmas day', '2026-12-25', 'You have no stops on Friday, December 25'],
+    ["what's on my schedule for New Year's Day", '2027-01-01', 'You have no stops on Friday, January 1']])('%s', async (words, day, said) => {
+    expect((await check(words, { action: 'my_schedule', day })).reply).toContain(said);
+    expect((await check(words.replace(/christmas|new year/i, 'the day after $&'), { action: 'my_schedule', day })).kind).not.toBe('answer');
+  });
+  test('his schedule on a day', async () => {
+    const schedule = (words, over = {}) => check(words, { action: 'my_schedule', ...over });
+    expect((await schedule("what's on my schedule Wednesday", { day: '2026-12-23' })).reply).toBe('You have 2 stops on Wednesday, December 23: 10 AM Mary Smith, Sarasota; 10 AM Robert Fielding, Venice.');
+    expect((await schedule("what's left today", { day: '2026-12-21' })).reply).toMatch(/^You have 3 stops left today: 8 AM Olivia Park, Osprey;/);
+    expect((await schedule('what do I have Friday', { day: '2026-12-25' })).reply).toBe('You have no stops on Friday, December 25.');
+    expect((await schedule('what do I have Friday', { day: '2026-12-24' })).kind).toBe('ask'); // the model and the words differ
+    expect((await schedule("what's on Adam's schedule Wednesday", { day: '2026-12-23', technician: 'Adam' })).kind).toBe('full_bar');
+    expect((await check('what do I have Friday', { action: 'my_schedule', day: '2026-12-25' }, { technicianId: null })).kind).toBe('full_bar');
   });
   test.each([
+    ['my_schedule', 'what does my week look like'], ['my_schedule', 'how many stops do I have in Venice today'], ['my_schedule', 'what does Miguels route look like today'], ['my_schedule', 'how many lawn visits do I have today'], ['my_schedule', 'who am I working with today'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
+    ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's my next stop on December 30th"], ['next_stop', "what's my next stop at 4 PM"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
     ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', "when is Jane Doe's next pest visit"], ['next_visit', "when is Jane Doe's next visit at 1 PM"], ['next_visit', 'when is Jane Doe next and what does she owe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
   ])("another question, whatever the model made of it: %s, %s", async (action, words) => {
     expect((await check(words, { action, ...(action === 'next_visit' ? { person: 'Jane Doe' } : {}) })).kind).toBe('full_bar');
+  });
+  test.each(["what's today's schedule", "what's left today", 'what do I have today', "read me today's stops"])('%s', async (words) => {
+    expect((await check(words, { action: 'my_schedule', day: '2026-12-21' })).reply).toMatch(/^You have 3 stops left today/);
+  });
+  test('more stops than an ear can hold are counted, not read', async () => {
+    const stops = await World.find.dayStops(World.TECHNICIAN, '2026-12-22');
+    const find = { ...World.find, dayStops: async () => Array(8).fill(stops[0]) };
+    expect((await check("what's my schedule tomorrow", { action: 'my_schedule', day: '2026-12-22' }, { find })).reply).toMatch(/^You have 8 stops on Tuesday, December 22: .*; and 3 more\.$/);
   });
   test("a customer's next visit", async () => {
     const next = (person, over = {}) => check(`when is ${person} booked next`, { action: 'next_visit', person, ...over });
@@ -351,6 +402,62 @@ test('"my next stop at Tom\'s" is no visit of another technician', async () => {
   expect((await next("When's my next stop at Tom Nguyen's?")).kind).toBe('answer');
   expect(await next("When's my next stop at Tom Nguyen's?", { find })).toMatchObject({ kind: 'full_bar', reason: 'another_question' });
   expect((await next('When is Tom Nguyen booked next?', { find })).kind).toBe('answer');
+});
+
+describe("the answer to Waves' own question", () => {
+  test('a text has no place for a time in the answer to "which customer?"', async () => {
+    const answered = (answer) => check(`text I'm running late, ${answer}`, { action: 'text_customer', person: 'Jane Doe', message: "I'm running late" }, { exact: "text I'm running late", answer });
+    expect((await answered('Jane Doe')).toolUse.input).toEqual({ customer_id: 'jane', message: "I'm running late" });
+    expect(await answered('Jane Doe tomorrow morning')).toMatchObject({ kind: 'full_bar', reason: 'more_than_who' });
+  });
+  test('the visit he was asked about is the one that moves, or none', async () => {
+    const asked = await check('move Jane Doe', { action: 'move_visit', person: 'Jane Doe' });
+    expect(asked).toMatchObject({ kind: 'ask', reason: 'no_day', visitId: 'jane-pest' });
+    const answered = (visitId) => check('move Jane Doe, Friday at 3', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-25', time: '15:00' }, { visitId });
+    expect((await answered('jane-pest')).toolUse.input.appointment_id).toBe('jane-pest');
+    expect(await answered('closed-meanwhile')).toMatchObject({ kind: 'full_bar', reason: 'visit_changed' });
+  });
+  test('the customer he picked by address has a visit at another home: today\'s path', async () => {
+    const find = { ...World.find, openVisits: async (id) => (await World.find.openVisits(id)).map((v) => ({ ...v, service_address_line1: '9 Rental Row' })) };
+    expect(await check('move Mary Smith to Friday at 3', { action: 'move_visit', person: 'Mary Smith', day: '2026-12-25', time: '15:00' }, { customerId: 'mary2', find })).toMatchObject({ kind: 'full_bar', reason: 'visit_at_another_home' });
+  });
+  test('a customer picked before does not cover somebody else he names now', async () => {
+    const move = (words, person) => check(words, { action: 'move_visit', person, day: '2026-12-25', time: '15:00' }, { customerId: 'mary2' });
+    expect(await move('move Mary Smith to Friday at 3, Jane Doe', 'Mary Smith')).toMatchObject({ kind: 'full_bar', reason: 'another_person_named' });
+    expect(await move('move Mary Smith, Jane to Friday at 3', 'Jane')).toMatchObject({ kind: 'full_bar', reason: 'another_person_named' });
+    expect(Question.together({ reason: 'no_day', words: 'move Mary Smith', choices: [], customerId: 'mary2' }, 'move Jane Doe to Friday')).toBeNull();
+  });
+  const question = (reason, over = {}) => ({ words: 'move Mary Smith to Tuesday at 2', action: 'move_visit', reason, choices: [], people: [], ...over });
+  const twins = { choices: ['Mary Smith, 4 Palm Ave, Sarasota', 'Mary Smith, 88 Lake Dr, Bradenton'], people: ['mary1', 'mary2'] };
+  test.each([
+    ['the one on Palm', 'mary1'], ['Bradenton', 'mary2'], ['the second one', 'mary2'], ['um the Bradenton one please', 'mary2'], ['Mary Smith on Lake Drive', 'mary2'], ['Palm Avenue in Sarasota', 'mary1'],
+  ])('"%s" is one of the two', (answer, customerId) => {
+    expect(Question.together(question('two_people', twins), answer)).toEqual({ words: 'move Mary Smith to Tuesday at 2', customerId });
+  });
+  test.each([['Mary Smith'], ['the third one'], ['Sarasota or Bradenton'], ['never mind'], ['no, Tom Nguyen'], ["cancel that, what's my next stop"],
+    ['Bradenton but wait until tomorrow'], ['the Bradenton one and make it 3'], ['Bradenton at 3'], ['the second one if she is home']])('"%s" picks none', (answer) => {
+    expect(Question.together(question('two_people', twins), answer)).toBeNull();
+  });
+  test('a day or a yes completes the command; an answer that replaces something is read by today\'s path', () => {
+    expect(Question.together(question('no_day', { words: 'move Jane Doe' }), 'Thursday at three')).toEqual({ words: 'move Jane Doe, Thursday at three' });
+    const onScreen = question('no_person', { words: 'move to Thursday', choices: ['Yes, Tom Nguyen'], people: ['tom'] });
+    expect(Question.together(onScreen, 'yes please')).toEqual({ words: 'move to Thursday', customerId: 'tom' });
+    expect(Question.together(onScreen, 'Jane Doe')).toEqual({ words: 'move to Thursday, Jane Doe' });
+    expect(Question.together(question('no_day', { customerId: 'mary2' }), 'Thursday')).toEqual({ words: 'move Mary Smith to Tuesday at 2, Thursday', customerId: 'mary2' }); // picked one question earlier
+    const four = question('two_people', { people: ['a', 'b', 'c', 'd'], choices: ['Mary Smith, 1 Oak Street', 'Mary Smith, 2 Elm Street', 'Mary Smith, 3 Fig Street', 'Mary Smith, 4 Bay Street'] });
+    expect(Question.together(four, 'the second one')).toBeNull(); // four are not read aloud, so there is no second
+    expect(Question.together(four, 'Elm Street')).toMatchObject({ customerId: 'b' });
+    expect(Question.together(question('day_unclear'), 'Wednesday')).toBeNull();
+    expect(Question.together(question('already_booked'), 'book another')).toBeNull();
+  });
+});
+
+test('a move that takes later visits of the plan along says how many', () => {
+  const move = (occurrences) => VoiceFast.readBack({ name: 'reschedule_appointment', input: { new_date: '2026-12-24' } },
+    { pinned_appointment: { customer_name: 'Jane Doe', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-22' }, ...(occurrences ? { series_move: { occurrences } } : {}) }, { contract: { effects: [] } });
+  expect(move([{}, {}, {}])).toContain(' This also moves 2 later visits.');
+  expect(move([{}])).not.toContain('later');
+  expect(move()).not.toContain('later');
 });
 
 test('what is said with the new cards comes from the card', () => {
