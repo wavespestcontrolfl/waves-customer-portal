@@ -170,6 +170,18 @@ postgres('Newsletter admin search and answers (real Postgres)', () => {
     const second = await db('newsletter_subscribers').where({ id: row.id }).first();
     expect(new Date(second.unsubscribed_at).getTime()).toBe(new Date(first.unsubscribed_at).getTime());
 
+    // A public re-signup that is still waiting for its click is revoked: the
+    // date moves past the confirmation that was sent, so its link is void.
+    const sentAt = new Date(Date.now() - 60 * 60 * 1000);
+    await db('newsletter_subscribers').where({ id: row.id }).update({
+      unsubscribed_at: new Date(sentAt.getTime() - 60 * 60 * 1000), confirmation_sent_at: sentAt, confirmation_token: randomUUID(),
+    });
+    expect((await unsubscribe(row.id)).json).toEqual({ success: true, alreadyUnsubscribed: false });
+    const third = await db('newsletter_subscribers').where({ id: row.id }).first();
+    expect(third.status).toBe('unsubscribed');
+    expect(new Date(third.unsubscribed_at).getTime()).toBeGreaterThan(sentAt.getTime());
+    expect((await unsubscribe(row.id)).json).toEqual({ success: true, alreadyUnsubscribed: true });
+
     await db('newsletter_subscribers').where({ id: row.id }).del();
     expect((await unsubscribe(row.id)).status).toBe(409);
   });

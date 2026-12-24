@@ -310,10 +310,10 @@ router.delete('/subscribers/:subscriberId', async (req, res, next) => {
     // it) is refused, never unsubscribed in its place.
     const match = { id: subscriberId };
     if (typeof req.body?.email === 'string') match.email = req.body.email.trim().toLowerCase();
-    // An earlier unsubscribe keeps its date.
-    const changed = await db('newsletter_subscribers')
-      .where(match)
-      .whereRaw("status IS DISTINCT FROM 'unsubscribed'")
+    // An earlier unsubscribe keeps its date, unless a public re-signup is
+    // still waiting for its click: then the date moves up, so that emailed
+    // link stops confirming (the rule every opt-out writer follows).
+    const changed = await NewsletterSubscribers.whereOptOutNeedsWrite(db('newsletter_subscribers').where(match))
       .update({ status: 'unsubscribed', unsubscribed_at: new Date(), updated_at: new Date() });
     if (!changed && !(await db('newsletter_subscribers').where(match).first('id'))) {
       return res.status(409).json({ error: 'This subscriber changed. Reload the list.', code: 'SUBSCRIBER_CHANGED' });
