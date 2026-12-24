@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { spokenSearch } from "../../lib/spokenSearch";
+import { searchWords, spokenSearch } from "../../lib/spokenSearch";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { checkServerDictation, refreshServerDictation, tidyDictationText } from "../../hooks/serverDictation";
@@ -689,15 +689,15 @@ function FocusedBoxMicInner() {
   const onTranscript = useCallback((text) => {
     const session = sessionRef.current;
     if (!session) return;
+    if (isBoxOpen(session.el) && session.selection && session.el.value !== session.selection.value && text) {
+      setPendingInsert({ el: session.el, text: isSearchBar(session.el) ? searchWords(text).words : text, context: session.context });
+      return;
+    }
     if (isSearchBar(session.el) && text) {
       const { handled, words, whole } = spokenSearch(session.el, text);
       if (handled) return;
       const all = { start: 0, end: session.el.value.length, value: session.el.value };
       insertNow(session.el, words, whole ? all : session.selection, session.context);
-      return;
-    }
-    if (isBoxOpen(session.el) && session.selection && session.el.value !== session.selection.value && text) {
-      setPendingInsert({ el: session.el, text, context: session.context });
       return;
     }
     insertNow(session.el, text, session.selection, session.context);
