@@ -255,7 +255,7 @@ function sanitizeAlertText(raw, maxLen) {
 
 // The person a review text to this customer would reach, only when they are the one who wrote the praise.
 async function praiseWriterContact(db, customer, smsLogId) {
-  const inbound = await db('sms_log').where({ id: smsLogId, direction: 'inbound' }).first('from_phone');
+  const inbound = await db('sms_log').where({ id: smsLogId }).first('from_phone');
   const contact = await require('./recipient-optin').resolveServiceContactSmsRecipient(customer);
   const wrote = phoneIdentityKey(inbound?.from_phone);
   return wrote && wrote === phoneIdentityKey(contact?.phone) ? contact : null;
