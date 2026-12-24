@@ -144,8 +144,71 @@ function OpenRates({ sends }) {
 // open. Until a read that finished after History opened lands, it shows
 // Loading, never an older list. A failed refresh keeps the last loaded rows
 // on screen, marked as not refreshed, with a retry.
+// The rows History offers an action on.
+const hasSendAction = (s) => ["draft", "scheduled", "failed"].includes(s.status) || s.sending_stale || (s.status === "sent" && s.correctable);
+// Refusals the resume route names, in staff words. Any other refusal gets the action's own line.
+const SEND_REFUSALS = {
+  STILL_SENDING: "This campaign is still sending.",
+  ALREADY_CLAIMED: "This campaign is already being sent.",
+  NOTHING_TO_RESUME: "Nobody is left to send to.",
+  VALIDATION_FAILED: "This campaign did not pass its content checks. Nothing was sent.",
+};
+const quoted = (send, otherwise) => (send?.subject ? `"${send.subject}"` : otherwise);
+// A failed campaign that never went out has no list to finish: Resume mails
+// everyone on its list (prepareResumeCampaign), and the question says so.
+function resumeQuestion(send) {
+  const recovery = send.status === "sending";
+  const lead = `${recovery ? "Recover" : "Resume"} ${quoted(send, "this campaign")}?`;
+  if (send.resume_sends_to_all) return [`${lead} It never went out, so it is sent to everyone on its list.`, "Send to everyone"];
+  return [`${lead} It is sent only to the people it has not reached yet.`, recovery ? "Recover send" : "Resume send"];
+}
+
+// The three campaign actions. Each asks first and names the campaign, and a yes
+// counts only while the rows that carry an action are as they were when asked.
+function useSendActions(sends, load) {
+  const { ask, dialog, inform } = useAdminDialogs(JSON.stringify(sends.filter(hasSendAction)
+    .map((s) => [s.id, s.status, s.subject, s.scheduled_for, s.sending_stale, s.correctable, s.resume_sends_to_all])));
+  const inFlight = useRef(false);
+  // `refused` is the answer for a route that said no (the row is not what it showed), `failed` the answer for a fault.
+  const confirmed = async (question, options, run, refused, failed) => {
+    if (inFlight.current) return;
+    const yes = await ask(question, options);
+    if (yes === null) inform("The campaigns changed while you were asked. Nothing was done.");
+    if (!yes) return;
+    inFlight.current = true;
+    try {
+      await run();
+    } catch (e) {
+      inform(SEND_REFUSALS[e.code] || ([400, 404, 409].includes(e.status) ? refused : failed));
+    } finally {
+      inFlight.current = false;
+    }
+    // Reload either way: a refused resume can still change the row (a campaign
+    // that never went out returns to draft, a stale claim is released).
+    load();
+  };
+  const find = (id) => sends.find((s) => s.id === id);
+  const cancelSchedule = (id) => confirmed(
+    `Cancel the scheduled send of ${quoted(find(id), "this campaign")} and return it to draft?`,
+    { confirmLabel: "Cancel send", cancelLabel: "Keep scheduled" },
+    () => adminFetch(`/admin/newsletter/sends/${id}/cancel-schedule`, {
+        method: "POST",
+      }),
+    "This send is no longer scheduled. Nothing was cancelled.", "Could not cancel this send. Try again.",
+  );
+  const deleteDraft = (id) => confirmed(`Delete ${quoted(find(id), "this draft")}?`, { confirmLabel: "Delete draft" },
+    () => adminFetch(`/admin/newsletter/sends/${id}`, { method: "DELETE" }),
+    "This is no longer a draft. Nothing was deleted.", "Could not delete this draft. Try again.");
+  const resumeSend = (send) => {
+    const [question, confirmLabel] = resumeQuestion(send);
+    return confirmed(question, { confirmLabel },
+      () => adminFetch(`/admin/newsletter/sends/${send.id}/resume`, { method: "POST" }),
+      "This campaign cannot be resumed as it stands. Nothing was sent.", "Could not resume this campaign. Try again.");
+  };
+  return { cancelSchedule, deleteDraft, resumeSend, dialog };
+}
+
 export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) {
-  const { ask, dialog, inform } = useAdminDialogs(sendsData);
   const [openedAtRead] = useState(sendsReads);
   const fresh = sendsReads > openedAtRead;
   const [lastLoaded, setLastLoaded] = useState(null);
@@ -167,49 +230,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
   const [quizOpenId, setQuizOpenId] = useState(null);
   const [feedbackResults, setFeedbackResults] = useState({});
   const [feedbackOpenId, setFeedbackOpenId] = useState(null);
-  const load = onRefresh;
-  const cancelSchedule = async (id) => {
-    if (!(await ask("Cancel this scheduled send and return it to draft?", { confirmLabel: "Cancel send", cancelLabel: "Keep scheduled" }))) return;
-    try {
-      await adminFetch(`/admin/newsletter/sends/${id}/cancel-schedule`, {
-        method: "POST",
-      });
-      load();
-    } catch (e) {
-      inform("Cancel failed: " + e.message);
-    }
-  };
-  const deleteDraft = async (id) => {
-    if (!(await ask(
-      "Delete this draft? A linked weekly calendar entry will be marked skipped so autopilot cannot recreate it.",
-      { confirmLabel: "Delete draft" },
-    ))) return;
-    try {
-      await adminFetch(`/admin/newsletter/sends/${id}`, { method: "DELETE" });
-      load();
-    } catch (e) {
-      inform("Delete failed: " + e.message);
-    }
-  };
-  const resumeSend = async (send) => {
-    const recovery = send.status === "sending";
-    if (!(await ask(
-      recovery
-        ? "Recover this stalled campaign? Only recipients without a success signal will be retried."
-        : "Resume this campaign? Only failed or unfinished recipients will be retried.",
-      { confirmLabel: recovery ? "Recover send" : "Resume send" },
-    ))) return;
-    try {
-      await adminFetch(`/admin/newsletter/sends/${send.id}/resume`, { method: "POST" });
-      load();
-    } catch (e) {
-      inform(`${recovery ? "Recovery" : "Resume"} failed: ${e.message}`);
-      // A refused resume can still change the row (a zero-ledger campaign
-      // returns to draft, a stale claim is released): reload so the row
-      // shows its real state and next action.
-      load();
-    }
-  };
+  const { cancelSchedule, deleteDraft, resumeSend, dialog } = useSendActions(sends, onRefresh);
 
   // Toggle the A/B breakdown panel. First open lazy-loads /sends/:id (the
   // detail endpoint includes variantStats); subsequent toggles read from
@@ -364,7 +385,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
           </ActionFeedback>
         ) : sends.length === 0 ? (
           <div className="text-ui-body text-ink-secondary p-8 text-center">
-            No campaigns yet. The weekly issue appears here after the Wednesday autopilot drafts it.
+            No campaigns yet.
           </div>
         ) : (
           <div className="space-y-0">
