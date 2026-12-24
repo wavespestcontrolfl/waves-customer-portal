@@ -1,0 +1,94 @@
+[
+  {
+    "id": "50f827cc0e0c0dd581330d67",
+    "module": "customers",
+    "ui": {
+      "file": "client/src/components/admin/HomePeopleSection.jsx",
+      "line": 88,
+      "handler": "changeRole"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/home-people/:param/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "qtfrObw5f_Su78jVi1_CTw7z8d1Zx5mMhE15_0iS5os",
+    "evidence": [
+      "client/src/components/admin/HomePeopleSection.test.jsx"
+    ],
+    "exception": {
+      "review": "People at this home (owner 2026-12-24): reads, sets or removes the label that ties two customers to one home, through /admin/home-people (admin only).",
+      "reason": "Office-only screen action. It moves no record and sends nothing, or it is a merge that a person must confirm on this page. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  },
+  {
+    "id": "7e3d05cf2da2cd82cd2529fa",
+    "module": "customers",
+    "ui": {
+      "file": "client/src/components/admin/HomePeopleSection.jsx",
+      "line": 74,
+      "handler": "HomePeopleSection"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/home-people/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "1yDthXyxK1Ob6Oq13tyrjyDu1e-tG8rUpg3_ZCh5hrY",
+    "evidence": [
+      "client/src/components/admin/HomePeopleSection.test.jsx"
+    ],
+    "exception": {
+      "review": "People at this home (owner 2026-12-24): reads, sets or removes the label that ties two customers to one home, through /admin/home-people (admin only).",
+      "reason": "Office-only screen action. It moves no record and sends nothing, or it is a merge that a person must confirm on this page. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  },
+  {
+    "id": "e1201d4d3232dfbfba3497a3",
+    "module": "customers",
+    "ui": {
+      "file": "client/src/components/admin/HomePeopleSection.jsx",
+      "line": 90,
+      "handler": "changeRole"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/home-people/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "1yDthXyxK1Ob6Oq13tyrjyDu1e-tG8rUpg3_ZCh5hrY",
+    "evidence": [
+      "client/src/components/admin/HomePeopleSection.test.jsx"
+    ],
+    "exception": {
+      "review": "People at this home (owner 2026-12-24): reads, sets or removes the label that ties two customers to one home, through /admin/home-people (admin only).",
+      "reason": "Office-only screen action. It moves no record and sends nothing, or it is a merge that a person must confirm on this page. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  },
+  {
+    "id": "5725a2e26150e43259474591",
+    "module": "customers",
+    "ui": {
+      "file": "client/src/pages/admin/DuplicateCustomersPage.jsx",
+      "line": 266,
+      "handler": "runAction"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "PW3iSQOCAYo45PadPLQs5UBeIMb6Gs9SbrbHjPrzIeI",
+    "evidence": [
+      "client/src/pages/admin/DuplicateCustomersPage.same-name.test.jsx"
+    ],
+    "exception": {
+      "review": "Duplicates page actions (owner 2026-12-24): the shared runner now also sends PUT for Tie to home. Merge, Not a duplicate and Undo are unchanged.",
+      "reason": "Office-only screen action. It moves no record and sends nothing, or it is a merge that a person must confirm on this page. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  }
+]

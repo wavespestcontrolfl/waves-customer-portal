@@ -5,7 +5,8 @@
  * POST /merge | /link-as-property accept kind 'same_address' for those pairs.
  * Technicians are refused by the router-level requireAdmin (the REAL one).
  */
-jest.mock('../models/db', () => jest.fn());
+// Its one read here is the full rows for the text-permission note: nobody on this list has contacts.
+jest.mock('../models/db', () => jest.fn(() => ({ whereIn: () => ({ select: async () => [] }) })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // adminAuthenticate is stubbed to read the role from a header; requireAdmin is the real middleware.
 jest.mock('../middleware/admin-auth', () => {

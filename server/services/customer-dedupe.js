@@ -4465,6 +4465,7 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     await prepareCustomerMovesAndCardRequestsBeforeSweep(trx, loser.id);
     // The loser's open pin suggestion (and its bell) is retired, not moved: it names the retired profile.
     await retirePinSuggestionsBeforeSweep(trx, loser.id);
+    const homeTies = await require('./home-people').endTiesBeforeMerge(trx, winnerId, loserId);
     const fks = await customerFkColumns(trx);
     for (const { table_name: table, column_name: column } of fks) {
       // Capture the moving row keys BEFORE the update, in an own savepoint:
@@ -5186,6 +5187,8 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
         // winner's ([{ id, from, to }]; absent when none were). Audit only:
         // the undo moves those rows back by id and keeps the new numbers.
         dunning_episode_renumbers: dunningEpisodeRenumbers.length ? dunningEpisodeRenumbers : undefined,
+        // Ties to a home the merge ended and answers it carried over (home-people.js), for the undo.
+        home_ties: homeTies,
       }),
       winner_backfills: JSON.stringify(backfills),
       tier: mode === 'auto' ? 'green' : 'manual',
@@ -5552,6 +5555,8 @@ const ACTIVITY_CHECKED_TABLES = new Set(['scheduled_services', 'estimates', 'cus
   // A home note only the archived customer had moves with the plain sweep; staff who then rewrite it for the kept
   // customer stamp updated_at, and the undo must not carry that edited text back to the restored profile.
   'home_notes',
+  // Who is who at a home: a role changed for the kept customer since the merge must not go back to the restored one.
+  'home_people',
   // Moving rows can accumulate post-merge service requests, estimates, or to_property_id on winner.
   'customer_moves']);
 
@@ -5791,6 +5796,7 @@ const TABLE_TIMESTAMP_COLUMNS = {
   customer_properties: ['created_at', 'updated_at'],
   // explicit pair (20261127134200): the staff note's last edit stamp.
   home_notes: ['created_at', 'updated_at'],
+  home_people: ['created_at', 'updated_at'],
   // created_at ONLY (20260617120000, 20260401000107, 20260424000014,
   // 20260511000002) — append-only ledgers/authorizations/audit rows; no
   // in-place update to detect.
@@ -7958,6 +7964,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       })
       .onConflict(['customer_id_a', 'customer_id_b'])
       .ignore();
+    await require('./home-people').restoreTiesAfterUndo(trx, [winnerId, loserId], recorded.home_ties);
 
     await trx('customer_merge_journal').where({ id: journalId }).update({
       undone_at: trx.fn.now(),
