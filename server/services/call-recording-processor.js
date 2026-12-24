@@ -3640,7 +3640,7 @@ function demoteFailOpenOnV1AddressConflict(routingResult, extracted, knownCaller
     ...(routingResult.gateDemotedFlags?.length ? {
       failedOpenFlags: [...routingResult.gateDemotedFlags],
       gateDemotedFlags: [...routingResult.gateDemotedFlags],
-      ...(routingResult.renterBooking ? { renterBooking: true } : {}),
+      renterBooking: routingResult.renterBooking,
       ...(routingResult.unclearServiceDemotedFlags?.length ? { unclearServiceDemotedFlags: [...routingResult.unclearServiceDemotedFlags] } : {}),
     } : {}),
   };

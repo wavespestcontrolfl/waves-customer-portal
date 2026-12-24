@@ -259,6 +259,14 @@ describe('what still holds', () => {
     expect(renterCardExtraction('caller_not_authorized', r, renter()).meta.call_summary).toMatch(/^The renter agreed this time with staff/);
   });
 
+  test('a renter re-held on a conflicting address keeps the renter marker for its card', () => {
+    const { demoteFailOpenOnV1AddressConflict } = require('../services/call-recording-processor')._test;
+    const verdict = { allowed: true, flags: [], usesOnFileAddress: true, renterBooking: true, failedOpenFlags: ['caller_not_authorized'], gateDemotedFlags: ['caller_not_authorized'] };
+    const onFile = { address_line1: '100 Example St', city: 'Venice', state: 'FL', zip: '34285' };
+    const stated = { address_line1: '900 Other Ave', city: 'Sarasota', state: 'FL', zip: '34236' };
+    expect(demoteFailOpenOnV1AddressConflict(verdict, stated, onFile)).toMatchObject({ allowed: false, reason: 'v1_only_new_address', renterBooking: true });
+  });
+
   test('an authorized family booking carries no renter marker', () => {
     const r = route(renter({ caller: { relationship_to_property: 'family_member' } }));
     expect(r.allowed).toBe(true);
