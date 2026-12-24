@@ -34,7 +34,7 @@ function bookedLeadRows(conn, now) {
     conn('leads')
       .join('scheduled_services as ss', 'ss.customer_id', 'leads.customer_id')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id)'))
+      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id, ss.followup_source_service_id)'))
       .where('leads.status', 'contacted')
       .whereNull('leads.converted_at')
       .whereNull('leads.deleted_at')
