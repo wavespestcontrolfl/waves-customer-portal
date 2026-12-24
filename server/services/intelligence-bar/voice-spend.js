@@ -12,8 +12,11 @@ const Wallet = require('./spoken-wallet');
 const TABLE = 'voice_command_log';
 const MONTHLY_LIMIT_USD = 25;
 const round6 = (n) => Math.ceil(n * 1e6) / 1e6;
-// A long prompt bills at the model's higher rates.
-const usd = (usage, price) => llmCost.costUsd('anthropic', usage, llmCost.ratesForCall(price, llmCost.promptTokens('anthropic', usage)));
+// A long prompt bills at the model's higher rates. The bar keeps its prompt in the cache for an hour, which costs twice the
+// plain input; a price list can hold only the cheaper five-minute rate.
+const hourInCache = (rates) => (rates.cacheWrite == null ? rates : { ...rates, cacheWrite: Math.max(rates.cacheWrite, 2 * rates.input) });
+const ratesFor = (price, promptTokens) => price && hourInCache(llmCost.ratesForCall(price, promptTokens));
+const usd = (usage, price) => llmCost.costUsd('anthropic', usage, ratesFor(price, llmCost.promptTokens('anthropic', usage)));
 // No token is shorter than one byte, so the bytes of a request are the most tokens it can hold.
 const mostTokens = (request) => Buffer.byteLength(typeof request === 'string' ? request : JSON.stringify(request));
 const hasCounts = (usage) => usage?.input_tokens != null && usage?.output_tokens != null;
@@ -21,7 +24,7 @@ const hasCounts = (usage) => usage?.input_tokens != null && usage?.output_tokens
 /** The most a call can cost, or null without a price for it. */
 function mostFor(price, { provider = 'anthropic', maxInputTokens, maxOutputTokens, cached = false }) {
   const kinds = cached ? ['input_tokens', 'cache_write_tokens'] : ['input_tokens'];
-  const costs = kinds.map((kind) => llmCost.costUsd(provider, { [kind]: maxInputTokens, output_tokens: maxOutputTokens }, price && llmCost.ratesForCall(price, maxInputTokens)));
+  const costs = kinds.map((kind) => llmCost.costUsd(provider, { [kind]: maxInputTokens, output_tokens: maxOutputTokens }, ratesFor(price, maxInputTokens)));
   return costs.includes(null) ? null : Math.max(...costs);
 }
 
@@ -64,6 +67,7 @@ const refuse = (wallet, claim) => { wallet.refused = claim.refused; };
 
 /** Pay one dollar ahead for calls from deeper down; every other call then pays for itself. False = no money for it. */
 async function openWallet(wallet, taskId) {
+  if (wallet.state) return false; // once: a wallet that was closed stays closed
   Object.assign(wallet, { taskId, left: Wallet.PAID_AHEAD_USD, state: 'opening' });
   const { map } = await llmCost.loadPrices(db);
   wallet.mostFor = ({ provider, model, request, maxTokens }) => mostFor(llmCost.priceFor(map, model), { provider, maxInputTokens: mostTokens(request), maxOutputTokens: maxTokens, cached: provider === 'anthropic' });

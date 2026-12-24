@@ -169,6 +169,24 @@ suite('the glasses pass and the money of a long answer', () => {
       expect(Number((await log())[1].spent_usd)).toBeCloseTo(COST, 5);
     });
 
+    test('a price list with only the five-minute cache rate: an hour in the cache still counts as twice the input', async () => {
+      await db('llm_model_prices').where({ model_key: MODEL }).update({ cache_write_per_mtok: 6.25 });
+      const used = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 100000, cache_read_input_tokens: 0 };
+      let during;
+      await inWallet(() => Spend.payForCall(params, async () => { during = (await log())[1]; return message(used); }));
+      expect(Number(during.reserved_usd)).toBeCloseTo((Buffer.byteLength(JSON.stringify(params)) * 10 + 4096 * 25) / 1e6, 5);
+      expect(Number((await log())[1].spent_usd)).toBeCloseTo(1, 5);
+      await db('llm_model_prices').where({ model_key: MODEL }).update({ cache_write_per_mtok: 10 });
+    });
+
+    test('a wallet that was closed does not open again', async () => {
+      await inWallet(() => {});
+      await Spend.closeWallet(wallet);
+      expect(await Spend.openWallet(wallet, null)).toBe(false);
+      expect(wallet.state).toBe('closed');
+      expect(await log()).toHaveLength(1);
+    });
+
     test('without a price for writing the cache the call is not made', async () => {
       await db('llm_model_prices').where({ model_key: MODEL }).update({ cache_write_per_mtok: null });
       const call = jest.fn(async () => message());
@@ -202,7 +220,9 @@ suite('the glasses pass and the money of a long answer', () => {
       expect(await Spend.openWallet(next, null)).toBe(false);
       expect(next).toMatchObject({ refused: 'limit' });
       const { tagModelCallError, isModelCallError } = require('../services/intelligence-bar/model-failure');
-      expect(isModelCallError(tagModelCallError(Object.assign(new Error('x'), { code: 'SPOKEN_LIMIT' })))).toBe(false); // no "AI is down" bell
+      const { unpaid } = require('../services/intelligence-bar/spoken-wallet');
+      for (const err of [unpaid('x'), unpaid('x', 'SPOKEN_LIMIT')]) expect(isModelCallError(tagModelCallError(err))).toBe(false); // no "AI is down" bell
+      expect(isModelCallError(tagModelCallError(new Error('x')))).toBe(true);
     });
 
     test('a web search is not made: what it reads is billed and has no known price before', async () => {
