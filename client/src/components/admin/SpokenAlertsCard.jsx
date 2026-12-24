@@ -6,7 +6,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { formatETTime } from "../../lib/timezone";
 
 const TOPIC = {
-  way_in: "getting in", bill: "a bill or a price", pet: "a pet", work: "the work", time: "the time",
+  way_in: "getting in", bill: "a bill or a price", pet: "a pet", work: "the work", time: "the time", about_photo: "a photo",
 };
 const HOUSE = { pet: "pets", way_in: "the way in", parking: "parking", promise: "a promise", house_note: "the house" };
 const OUTCOME = {
