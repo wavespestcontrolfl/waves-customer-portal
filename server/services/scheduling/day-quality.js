@@ -351,15 +351,15 @@ function dayStopSelect(conn) {
 async function dropFittingOfficePairs(conn, date, stops, byTech) {
   if (!sharedArrivalWindowsLive()) return;
   const { farPairVerdict } = require('../auto-dispatch/current-conflict');
-  const byId = new Map(stops.map((s) => [String(s.id), s]));
-  const endOf = (s) => parseHHMM(s.window_end) ?? parseHHMM(s.window_start) + 60;
-  const meetsUnassigned = (pair) => stops.some((s) => !s.technician_id && parseHHMM(s.window_start) != null
-    && pair.some((m) => parseHHMM(s.window_start) < endOf(m) && endOf(s) > parseHHMM(m.window_start)));
+  const timed = occupiedRows(stops.filter((s) => parseHHMM(s.window_start) != null));
+  const byId = new Map(timed.map((s) => [String(s.id), s]));
+  const unassigned = timed.filter((s) => !s.technician_id);
+  const meetsUnassigned = (pair) => unassigned.some((s) => pair.some((m) => s.startMin < m.endMin && s.endMin > m.startMin));
   for (const tech of byTech) {
     const kept = [];
     for (const pair of tech.doubleBookedVisits) {
       const members = pair.ids.map((id) => byId.get(String(id)));
-      const sameStart = new Set(members.map((s) => parseHHMM(s.window_start))).size === 1;
+      const sameStart = new Set(members.map((s) => s.startMin)).size === 1;
       const verdict = sameStart && !meetsUnassigned(members) ? await farPairVerdict(conn, members[0], date).catch(() => null) : null;
       if (!verdict?.fits) kept.push(pair);
     }
