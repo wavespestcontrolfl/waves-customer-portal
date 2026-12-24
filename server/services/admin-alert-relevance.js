@@ -339,7 +339,7 @@ function askedAtOf(row, meta = parseMeta(row.metadata)) {
 }
 
 const TEXT_NOTE_CLASS = 'text_note_checked';
-const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form']);
+const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form', 'attention_contacted']);
 // (portal_add_service_request has no contact witness; its estimate boundary is bellEventAt, in loadQuoteHandoffs.)
 
 // The classes that judge a text from a sender with no customer on file, and what each names (needs the text's sid).
@@ -390,8 +390,10 @@ function contactRefs(kind, row, data, cls) {
   if (kind === 'customer') {
     const customerId = uuidOrNull(refs.meta.customerId);
     if (customerId) return { customerId };
-    // An unfinished-booking bell for a visitor with no customer on file: matched by the phone the bell carries.
-    const phone = String(refs.meta.dedupeKey || '').startsWith(UNFINISHED_BOOKING_PREFIX) ? String(refs.meta.contactPhone || '').trim() : '';
+    // An unfinished-booking bell or an estimate bell (attention-bell-kinds.js) for someone with no customer on file:
+    // matched by the phone the bell carries.
+    const byPhone = cls?.key === 'attention_contacted' || String(refs.meta.dedupeKey || '').startsWith(UNFINISHED_BOOKING_PREFIX);
+    const phone = byPhone ? String(refs.meta.contactPhone || '').trim() : '';
     return phone ? { customerId: null, phone } : null;
   }
   return leadContactRefs(refs, data, cls);
@@ -1989,6 +1991,11 @@ const CLASSES = [
     key: 'lead_contacted', categories: ['lead'], doneWhen: LEAD_CONTACTED, contact: 'lead', rule: leadContactedMovedOn,
     match: (meta, row) => meta.doneWhen === LEAD_CONTACTED && !!refsFromRow(row).leadId,
   },
+  // attention-bells.js: an estimate viewed, declined or expiring, or a customer who may cancel. A person's call, text or
+  // email after the bell closes it here; the estimate's own outcome closes it there. Final (rearm: false).
+  ...require('./attention-bell-kinds').CONTACT_CLOSES.map(([prefix, category]) => ({
+    key: 'attention_contacted', categories: [category], prefix, contact: 'customer', contactRule: customerQuoteFormAnswered, rearm: false,
+  })),
 ];
 
 // One row's verdict: `reason` closes it now (null = nothing to close). A contact rule is silent when its witnesses

@@ -132,8 +132,6 @@ it("polls messages without repeating the blocklist query", async () => {
   fireEvent(document, new Event("visibilitychange")); await tick();
   expect(logRequests()).toHaveLength(5);
   expect(callsTo("/blocked-numbers")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" })); await tick();
-  expect(callsTo("/blocked-numbers")).toHaveLength(2);
 });
 
 it("requires a recipient before composing text, media, or a scheduled send", async () => {
@@ -1367,7 +1365,7 @@ it("phones get no Log tab, and a window that narrows while the Log is open goes 
   }
 });
 
-it("an open conversation keeps the search and Refresh, so a search that still filters new replies stays in view", async () => {
+it("an open conversation keeps the search, so a search that still filters new replies stays in view", async () => {
   messages = [inbound("a", "Please check the gate")];
   setup(); await tick();
   fireEvent.change(searchBox(), { target: { value: "gate" } }); await tick(1000);
@@ -1375,8 +1373,7 @@ it("an open conversation keeps the search and Refresh, so a search that still fi
   expect(chatIsOpen()).toBe(true);
   expect(searchBox()).toHaveValue("gate");
   const loads = logRequests().length;
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-  await tick();
+  await tick(30000);
   expect(logRequests().length).toBeGreaterThan(loads);
   expect(new URL(String(logRequests().at(-1)[0]), "http://x").searchParams.get("search")).toBe("gate");
 });
@@ -2214,7 +2211,8 @@ it("removes Done from phone Needs reply immediately and reopens for a later ques
 it("offers Mark all read only in the Unread pile, and never in a search or before the whole list is loaded", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false, responseNeedsResponse: true }];
   phoneInbox(); await tick();
-  expect(phoneButton("Refresh")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(searchBox()).toHaveAttribute("placeholder", "Search texts");
   expect(markAll()).toBeNull();
   await pile("unread");
   expect(markAll()).toBeEnabled();
@@ -2272,9 +2270,12 @@ it("shows an empty pile in one line and keeps the list when a refresh fails", as
   expect(screen.getByText("Please check the gate")).toBeVisible();
   await pile("all");
   failLog = true;
-  fireEvent.click(phoneButton("Refresh")); await tick();
+  await tick(30000);
   expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
   expect(screen.getByText("Please check the gate")).toBeVisible();
+  failLog = false;
+  fireEvent.click(phoneButton("Retry")); await tick();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 const previewRow = { ...inbound("a", undefined), previewText: "Short preview", inboxPreview: true, isRead: false };

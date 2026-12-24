@@ -618,7 +618,7 @@ describe("Health", () => {
     route([["/admin/seo/audit", audit]]);
     renderPage("?workspace=technical&view=site-audit");
     expect(await screen.findByText("Add an H1 heading")).toBeInTheDocument();
-    expect(screen.getByText(/Last audit:/)).toHaveTextContent("5:00:00 AM");
+    expect(screen.getByText(/Last audit:/)).toHaveTextContent("Last audit: Dec 20, 5:00 AM");
 
     fireEvent.click(screen.getByText("/synthetic-page"));
     expect(screen.getByText("Add a meta description")).toBeInTheDocument();

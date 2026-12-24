@@ -3,8 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { Badge, Button, Card, SearchInput, UiSurface, buttonStyles, cn, useUiDensity } from "../../components/ui";
-import StatusStrip from "./agents/StatusStrip";
-import WindowPresets from "./agents/WindowPresets";
+import { readRunSearch, runMatches } from "./agents/runSearch";
 import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { etDateString, formatETDate, formatETTime } from "../../lib/timezone";
@@ -14,12 +13,6 @@ import { etDateString, formatETDate, formatETTime } from "../../lib/timezone";
 // Read-only in this PR; the Review affordance links to the surface that owns
 // the decision. Dark behind GATE_AGENT_ACTIVITY — the endpoint answers
 // { available: false } and this tab explains itself instead of rendering.
-
-const WINDOWS = [
-  { key: 24, label: "24 hours" },
-  { key: 72, label: "3 days" },
-  { key: 168, label: "7 days" },
-];
 
 // Status → badge tone + label. Only failed / blocked use alert-fg (genuine
 // alerts).
@@ -31,7 +24,6 @@ const STATUS_META = {
   completed: { label: "Completed", tone: "neutral" },
   skipped: { label: "Skipped", tone: "neutral" },
 };
-const STATUS_ORDER = ["running", "awaiting_review", "blocked", "failed", "completed", "skipped"];
 
 // Wall-clock in Eastern (client/src/lib/timezone.js), never the browser zone.
 function fmtTime(iso) {
@@ -222,7 +214,7 @@ function ActivityRow({ item, onReview, onDone, doneBusy, focused }) {
 // quick window changes can resolve out of order and the 24h rows would
 // overwrite the 7d view.
 function useActivityFeed(hours, focusParam) {
-  const [feed, setFeed] = useState(null);
+  const [read, setRead] = useState(null); // { hours, feed }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const requestRef = useRef(0);
@@ -243,7 +235,7 @@ function useActivityFeed(hours, focusParam) {
       // link can point at a row this fetch would never otherwise return.
       const focusQuery = focusParam ? `&focus=${encodeURIComponent(focusParam)}` : "";
       const next = await adminFetch(`/admin/agents/activity?hours=${hours}${focusQuery}`);
-      if (isCurrent()) setFeed(next);
+      if (isCurrent()) setRead({ hours, feed: next });
     } catch (e) {
       if (isCurrent()) setError(e?.message || "Failed to load activity");
     } finally {
@@ -272,62 +264,75 @@ function useActivityFeed(hours, focusParam) {
     await load();
   }, [load]);
 
-  return { feed, loading, error, load, markDone, doneBusyId, doneNote };
+  return { feed: read?.hours === hours ? read.feed : null, loading, error, load, markDone, doneBusyId, doneNote };
 }
 
-// Search matches what the old Status and Agent dropdowns selected: the
-// title, the agent, the subtitle and the status word.
-function matchesSearch(item, query) {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = [item.title, item.agent, item.subtitle, STATUS_META[item.status]?.label].join(" ").toLowerCase();
-  return words.every((w) => hay.includes(w));
+const NEEDS_ATTENTION = ["failed", "blocked", "awaiting_review"];
+
+// What needs a person first, then what is going, then the rest. A search for a status or a name is one list.
+function groupRuns(runs, ask) {
+  if (ask.statuses.length || ask.words.length) return [["Results", runs]];
+  const attention = runs.filter((r) => NEEDS_ATTENTION.includes(r.status));
+  const running = runs.filter((r) => r.status === "running");
+  const finished = runs.filter((r) => r.status !== "running" && !NEEDS_ATTENTION.includes(r.status));
+  return [["Needs attention", attention], ["Running", running], ["Finished", finished]].filter(([, list]) => list.length > 0);
 }
 
-function FeedBody({ feed, loading, items, rowProps, focusTarget }) {
-  if (!feed) return loading ? <div className="p-5 text-14 text-ink-secondary" role="status">Loading activity…</div> : null;
+function RunGroup({ title, runs, rowProps, focusTarget }) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="m-0 text-16 font-semibold text-zinc-900">{title}</h2>
+        <span className="text-14 text-ink-secondary u-nums">{runs.length}</span>
+      </div>
+      <Card className="overflow-hidden">
+        <ol className="m-0 list-none p-0">
+          {runs.map((item) => (
+            <ActivityRow key={item.id} item={item} {...rowProps} doneBusy={rowProps.doneBusyId === item.id} focused={focusTarget != null && item.id === focusTarget} />
+          ))}
+        </ol>
+      </Card>
+    </section>
+  );
+}
+
+// `feed` is null until the period asked for has loaded, so runs never sit under another period's label.
+function Runs({ feed, loading, ask, rowProps, focusTarget }) {
+  if (!feed) return loading ? <div className="py-6 text-14 text-ink-secondary" role="status">Loading…</div> : null;
   if (feed.available === false) {
     return (
-      <div className="p-5 text-14 text-ink-secondary">
+      <Card className="p-5 text-14 text-ink-secondary">
         The Activity feed is not enabled on this deployment. Set <code>GATE_AGENT_ACTIVITY=true</code> to turn it on.
-      </div>
+      </Card>
     );
   }
-  if (items.length === 0) return <div className="p-5 text-14 text-ink-secondary">No activity matches these filters.</div>;
+  const runs = feed.items.filter((item) => runMatches(item, ask));
   return (
-    <ol className="m-0 list-none p-0">
-      {items.map((item) => (
-        <ActivityRow key={item.id} item={item} {...rowProps} doneBusy={rowProps.doneBusyId === item.id} focused={focusTarget != null && item.id === focusTarget} />
-      ))}
-    </ol>
+    <>
+      <p className="m-0 text-14 text-ink-secondary">
+        {ask.label}
+        {feed.summary?.healthyJobs > 0 && <> · <span className="u-nums">{feed.summary.healthyJobs}</span> scheduled jobs healthy</>}
+      </p>
+      {runs.length === 0 && <p className="m-0 text-14 text-ink-secondary">{ask.statuses.length || ask.words.length ? "Nothing matches." : "No runs."}</p>}
+      {runs.length > 0 && groupRuns(runs, ask).map(([title, list]) => <RunGroup key={title} title={title} runs={list} rowProps={rowProps} focusTarget={focusTarget} />)}
+    </>
   );
 }
 
 export default function AgentActivityTab() {
-  const [hours, setHours] = useState(24);
-  const [status, setStatus] = useState("all");
+  // One search box for status, period and name (agents/runSearch.js).
   const [query, setQuery] = useState("");
+  const ask = useMemo(() => readRunSearch(query), [query]);
   // ?focus=<notification id> — the bell's deep link into this feed (a
   // digest item's id is `digest:<that same id>` — see digestItem in
   // services/agent-activity.js).
   const [searchParams] = useSearchParams();
   const focusParam = searchParams.get("focus");
-  const { feed, loading, error, load, markDone, doneBusyId, doneNote } = useActivityFeed(hours, focusParam);
-
-  const items = useMemo(
-    () => (feed?.items || []).filter((item) => (status === "all" || item.status === status) && matchesSearch(item, query)),
-    [feed, status, query],
-  );
-  const summary = feed?.available ? feed.summary : null;
-  // A chip per status that has runs (and the selected one), so the row stays short.
-  const chips = [{ key: "all", label: "All" }, ...STATUS_ORDER.filter((s) => summary?.[s] || s === status).map((s) => ({ key: s, label: STATUS_META[s].label }))];
+  const { feed, loading, error, load, markDone, doneBusyId, doneNote } = useActivityFeed(ask.hours, focusParam);
 
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-3 pb-6">
-      <SearchInput value={query} onChange={(e) => setQuery(e.target.value)} />
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <StatusStrip value={status} counts={summary ? { ...summary, all: summary.total } : null} onChange={setStatus} chips={chips} label="Run status" alertKeys={["failed", "blocked"]} />
-        <WindowPresets value={hours} onChange={setHours} options={WINDOWS} />
-      </div>
+    <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
+      <SearchInput value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search runs" />
       {doneNote && <div className="text-14 text-ink-secondary" role="status">{doneNote}</div>}
       {error && (
         <div className="flex items-center justify-between gap-3 text-14 text-alert-fg" role="alert">
@@ -342,14 +347,7 @@ export default function AgentActivityTab() {
           Not migrated on this deployment, so not shown: {feed.unavailableSources.join(", ")}.
         </div>
       )}
-      {summary?.healthyJobs > 0 && (
-        <div className="text-14 text-ink-secondary">
-          <span className="u-nums">{summary.healthyJobs}</span> scheduled jobs healthy (not listed)
-        </div>
-      )}
-      <Card className="overflow-hidden">
-        <FeedBody feed={feed} loading={loading} items={items} rowProps={{ onReview: markDigestRead, onDone: markDone, doneBusyId }} focusTarget={focusParam ? `digest:${focusParam}` : null} />
-      </Card>
+      <Runs feed={feed} loading={loading} ask={ask} rowProps={{ onReview: markDigestRead, onDone: markDone, doneBusyId }} focusTarget={focusParam ? `digest:${focusParam}` : null} />
     </UiSurface>
   );
 }

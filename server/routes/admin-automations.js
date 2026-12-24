@@ -50,6 +50,18 @@ function normalizeAsmGroup(value, fallback = 'service') {
   return group;
 }
 
+// Whole hours after the step before (or after enrollment). Left out, the
+// step keeps its delay. Sent, it must be digits: a blank or a word is never
+// read as 0, which would send the step at once.
+function stepDelayHours(value, fallback) {
+  if (value == null) return fallback;
+  const typed = typeof value === 'number' ? String(value) : value;
+  if (typeof typed !== 'string' || !/^\d{1,5}$/.test(typed.trim())) {
+    throw badRequest('Delay must be a whole number of hours, 0 or more');
+  }
+  return Number(typed);
+}
+
 function limitedText(value, field, max) {
   if (value == null) return '';
   const text = String(value).trim();
@@ -143,7 +155,7 @@ router.post('/templates/:key/steps', async (req, res, next) => {
     const [row] = await db('automation_steps').insert({
       template_key: req.params.key,
       step_order: nextOrder,
-      delay_hours: delayHours ?? 0,
+      delay_hours: stepDelayHours(delayHours, 0),
       subject: subject || null,
       preview_text: previewText || null,
       html_body: htmlBody || null,
@@ -169,7 +181,7 @@ router.put('/steps/:id', async (req, res, next) => {
 
     const { delayHours, subject, previewText, htmlBody, textBody, fromName, fromEmail, replyTo, enabled, stepOrder } = req.body;
     await db('automation_steps').where({ id: req.params.id }).update({
-      delay_hours: delayHours ?? step.delay_hours,
+      delay_hours: stepDelayHours(delayHours, step.delay_hours),
       subject: subject !== undefined ? subject : step.subject,
       preview_text: previewText !== undefined ? previewText : step.preview_text,
       html_body: htmlBody !== undefined ? htmlBody : step.html_body,
