@@ -2490,6 +2490,22 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "open_blog_preview": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "publish_blog_post": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",

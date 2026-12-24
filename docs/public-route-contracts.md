@@ -11808,3 +11808,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar staff logins (`GATE_IB_STAFF_LOGINS`, owner 2026-12-24): no public route changes.** `POST`, `PUT` and `DELETE /api/admin/timetracking/technicians` keep their guards, bodies, responses and status codes; the Intelligence Bar runs the same handlers in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar store orders (`GATE_IB_STORE_ORDERS`, owner 2026-12-24): no public route changes.** `POST /api/admin/inventory/order-cart/order` and `/order-cart/buy` keep their guards, bodies, responses and status codes; the Intelligence Bar calls the same functions in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar blog publishing (`GATE_IB_BLOG_PUBLISH`, owner 2026-12-24): no public route changes.** `POST /api/admin/content/blog/:id/publish-astro` and `/merge-astro` keep their guards, bodies, responses and status codes; the Intelligence Bar calls the same functions in process for the owner login. The new gate is read only by the Intelligence Bar.

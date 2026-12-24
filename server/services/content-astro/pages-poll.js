@@ -381,6 +381,18 @@ function liveShareOnFlipEnabled() {
   return !/^(0|false|no|off)$/i.test(String(process.env.SOCIAL_BLOG_LIVE_SHARE_ENABLED || '').trim());
 }
 
+// Whether a manual-lane post is shared to social by itself once it is live.
+// Also read by the Intelligence Bar's publish card, so the card and the share
+// cannot disagree. Same flag set as the autonomous poller's live-share path:
+// rssAutopublish is the established kill switch for autonomous blog shares
+// (shareUrlOnce leaves policy gating to callers).
+async function sharesWhenLive(post) {
+  if (!liveShareOnFlipEnabled() || !post.auto_share_social || post.shared_to_social) return false;
+  const social = require('../social-media');
+  if (!social.SOCIAL_FLAGS?.automationEnabled || !social.SOCIAL_FLAGS?.rssAutopublish) return false;
+  return !(await social.isPausedByAdmin());
+}
+
 async function pollLivePost(post) {
   const url = post.astro_live_url || liveUrlForPost(post);
   if (!url) return { skipped: true, reason: 'no live url' };
@@ -437,14 +449,8 @@ async function pollLivePost(post) {
       // await the returned _sharePromise.
       sharePromise = (async () => {
         const fresh = await db('blog_posts').where({ id: post.id }).first();
-        if (!fresh || !fresh.auto_share_social || fresh.shared_to_social) return;
-        const social = require('../social-media');
-        // Same flag set as the autonomous poller's live-share path:
-        // rssAutopublish is the established kill switch for autonomous
-        // blog shares (shareUrlOnce leaves policy gating to callers).
-        if (!social.SOCIAL_FLAGS?.automationEnabled || !social.SOCIAL_FLAGS?.rssAutopublish
-          || (await social.isPausedByAdmin())) return;
-        const r = await social.shareUrlOnce({
+        if (!fresh || !(await sharesWhenLive(fresh))) return;
+        const r = await require('../social-media').shareUrlOnce({
           title: fresh.title,
           description: fresh.meta_description || '',
           link: url,
@@ -569,6 +575,7 @@ module.exports = {
   pollPost,
   pollPending,
   pollLivePost,
+  sharesWhenLive,
   liveUrlResponds,
   deploymentMatchesMergedPost,
   runPostPublishVisibility,
