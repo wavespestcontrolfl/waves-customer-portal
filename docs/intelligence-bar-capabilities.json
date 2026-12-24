@@ -18615,7 +18615,7 @@
       },
       "baselineFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
       "status": "partially_verified",
-      "reviewedFingerprint": "cJ6Pi05hXDc6b7k_ySaS1cFlguDL-Gdgl-tEv8AgIns",
+      "reviewedFingerprint": "_j1vBnEipdEh1dU0C4-9POuVqUl7aWHuYawN57TNVGI",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -18631,6 +18631,10 @@
         {
           "scope": "other estimate programs, lifecycle and roles",
           "reason": "Multi-service, commercial, technician, send/follow-up and conversion workflows need their own implementation and outcome verification."
+        },
+        {
+          "scope": "replacing a lead's sent, viewed, declined or expired estimate",
+          "reason": "Editor only (PR #10888): the save asks staff first and names the old estimate. No Intelligence Bar tool passes replaceEstimateId, so its saves keep the refusal."
         }
       ],
       "review": "docs/intelligence-bar-estimate-workflows.md",
