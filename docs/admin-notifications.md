@@ -111,6 +111,12 @@ leaves out serves none; a failed read serves none of that kind). The tap still c
 Done fence). A changed row, a second tap or a refusal by the step answers 409 with a short message,
 and the bell reloads its list.
 
+**Text** is not one of those buttons (owner 2026-12-24, the approved notifications design). The bell list marks a row
+`text: 'draft'` when `server/services/alert-text-draft.js` has words for its kind. `POST /:id/text-draft` answers
+`{ to, customerId, body }` and sends nothing; a person reads it, changes it if they like, and their own Send goes through
+`POST /api/admin/communications/sms` with that route's checks. `text: 'estimate'` is an estimate never sent: it uses the
+estimate's own preview and send.
+
 Kinds today:
 - `referral_inbound` (`server/services/referral-inbound-bell.js`): the
   row for a card in Referrals → Queue, with **Confirm <referrer>** and **Not a referral**, the

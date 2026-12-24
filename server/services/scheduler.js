@@ -8256,11 +8256,8 @@ function initScheduledJobs() {
       // Best-effort, AFTER the engine's own work and outside its lock: close
       // hot-estimate bells whose estimate settled (ALERT_EPISODES). Never
       // fails or delays the tick's result.
-      try {
-        await require('./estimate-hot-view-alert').closeSettledHotViewAlerts();
-      } catch (err) {
-        logger.warn(`[est-engage] hot-view settle pass failed: ${err.message}`);
-      }
+      await require('./estimate-hot-view-alert').closeSettledHotViewAlerts()
+        .catch((err) => logger.warn(`[est-engage] hot-view settle pass failed: ${err.message}`));
       // The same for the stuck-booking alerts of estimates that settled (estimate-stuck-alert.js; never throws).
       await require('./estimate-stuck-alert').closeSettledStuckAlerts();
       // And the no-time-soon bells (estimate-no-time-soon-check.js; no picker run, never throws).

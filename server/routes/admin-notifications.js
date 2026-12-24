@@ -14,6 +14,7 @@ const { isBellPolicyEnabled } = require('../services/notification-bell-policy');
 // app-icon badge in notification-triggers so the two counts can't drift.
 const { liveAlertNotifications, isLiveDuplicate, getUnreadCountForAdmin } = require('../services/admin-unread');
 const { withAlertButtons, runAlertButton } = require('../services/admin-alert-buttons');
+const { textDraftFor, withTextKinds } = require('../services/alert-text-draft');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { customersForAlerts } = require('../services/admin-alert-customer');
 
@@ -136,7 +137,7 @@ router.get('/', async (req, res, next) => {
     // a page containing only live-alert duplicates must still allow paging.
     const dedupedPersisted = persisted.slice(0, limit).filter((n) => !isLiveDuplicate(n, liveCtx.liveKeys));
     const lastServed = persisted.slice(0, limit).at(-1);
-    const served = await withAlertButtons(dedupedPersisted.map(withoutCursorFields), { role: req.techRole });
+    const served = withTextKinds(await withAlertButtons(dedupedPersisted.map(withoutCursorFields), { role: req.techRole }), { role: req.techRole });
     const { withTextNoteSources } = require('../services/sms-operational-actions');
     const withCustomers = await withCustomerLines(served, { role: req.techRole });
     const withSources = await withTextNoteSources(withCustomers, { role: req.techRole });
@@ -620,6 +621,19 @@ router.post('/:id/actions/:actionId', requireAdmin, async (req, res, next) => {
       technicianId: req.technicianId, role: req.techRole,
     });
     res.status(status).json(body);
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/notifications/:id/text-draft — the text a person can send from this row, already written:
+// { to, customerId, body }. Admin only. Sends nothing; the bell posts it to /admin/communications/sms.
+// A POST because the estimate and pay links are made when it is asked for.
+router.post('/:id/text-draft', requireAdmin, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
+    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
+    const draft = await textDraftFor(id);
+    res.status(draft.error ? 409 : 200).json(draft);
   } catch (err) { next(err); }
 });
 
