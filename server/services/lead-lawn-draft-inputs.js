@@ -5,9 +5,10 @@ const { moneyCents } = require('./estimate-pricing-bundle-utils');
 const logger = require('./logger');
 
 /**
- * A quote made from a web lead keeps its priced request under the automation record, not in engineInputs. With a
- * recurring lawn line and no request, the page has no current lawn schedule to offer and refuses the quote as an old
- * one. So the request is read from there, but only when the page will then open on the price that was sent:
+ * A quote made automatically from a lead (the website, or an email inquiry) keeps its priced request under the
+ * automation record, not in engineInputs. With a recurring lawn line and no request, the page has no current lawn
+ * schedule to offer and refuses the quote as an old one. So the request is read from there, but only when the page will
+ * then open on the price that was sent:
  *  - lawn alone, or lawn with quarterly pest. The page opens pest on quarterly, so another pest schedule, or any other
  *    service, stays with the office as before.
  *  - the request still gives every saved amount to the cent, on the saved schedule. A quote edited since, or priced
@@ -32,7 +33,7 @@ function leadLawnDraftInput(estData = {}) {
 const soldAs = (line) => JSON.stringify([
   ...['annual', 'monthly', 'price', 'total'].map((key) => moneyCents(line[`${key}AfterDiscount`] ?? line[key] ?? 0)),
   ...['perApp', 'perVisit', 'initialFee', 'manualFinalAnnual', 'manualFinalOneTime'].map((key) => moneyCents(line[key] ?? 0)),
-  ...['service', 'tier', 'visitsPerYear', 'visits'].map((key) => line[key] ?? null),
+  ...['service', 'tier', 'cadence', 'visitsPerYear', 'visits'].map((key) => line[key] ?? null),
   line.frequency ?? line.visitsPerYear ?? null,
 ]);
 

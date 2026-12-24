@@ -681,6 +681,7 @@ function compactLineItem(item = {}) {
     stations: Number(item.stations) > 0 ? Number(item.stations) : undefined,
     pricingBasis: item.pricingBasis ?? undefined,
     ...savedTermitePlanFields(item),
+    ...savedLawnSizeFields(item),
     // A generated lead draft is persisted directly and its engine input is
     // nested under automation, so the public replay path cannot reconstruct
     // trapping scope from that input. Keep the finite allowance on the saved
@@ -701,6 +702,11 @@ function compactLineItem(item = {}) {
     quoteRequired: item.quoteRequired || item.requiresManualReview || item.requiresMeasurement || false,
     reason: item.reason || item.manualReviewReason || item.manualReviewReasons?.[0] || null,
   };
+}
+
+// The lawn size this line was priced on: accepting the quote fills it in for a customer who has none (lawn-size-sync).
+function savedLawnSizeFields({ service, lawnSqFt, turfBasis, turfEstimated }) {
+  return service === 'lawn_care' && turfBasis ? { lawnSqFt, turfBasis, turfEstimated } : {};
 }
 
 // The lawn minimum this quote was priced under. Without it a later read takes the quote as older than the minimum.

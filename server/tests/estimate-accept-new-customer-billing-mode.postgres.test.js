@@ -488,6 +488,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
       expect(Number(saved.annual_total)).toBe(annual);
       expect(await firstBill(estimateId)).toBe(bill);
+      expect(Number((await customerForEstimate(estimateId)).property_sqft)).toBe(4500); // the lawn size it was priced on
     });
 
     test('one already sent, with the refused page frozen on it, can be accepted too', async () => {
@@ -553,6 +554,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       ['a price per application edited by one cent', 'Lawn Care', (data) => { lawnLine(data).perApp = 63.99; }],
       ['one held for manual review', 'Lawn Care', (data) => { Object.assign(data.automation.draftEstimateAutomation, { status: 'manual_review_required', generated: false }); }],
       ['one marked for the office to price', 'Lawn Care', (data) => { Object.assign(data, { quoteRequired: true, quoteRequiredReason: 'property_type_unresolved' }); }],
+      ['a lawn schedule named differently from its visits', 'Lawn Care + Pest Control', (data) => { lawnLine(data).cadence = 'monthly'; }],
       ['a one-time charge added since', 'Lawn Care', (data, draft) => { Object.assign(draft, { oneTimeTotal: 50 }); }],
       ['lawn with monthly pest', 'Lawn Care + Monthly Pest Control', () => {}],
       ['lawn with every-other-month pest', 'Lawn Care + Bi-Monthly Pest Control', () => {}],
@@ -564,8 +566,13 @@ suite('public accept — billing lane of the customer the accept creates', () =>
 
     test('a saved request the engine no longer takes stays with the office', () => {
       const { replayLeadLawnDraft } = require('../services/lead-lawn-draft-inputs');
-      const estData = { automation: { draftEstimateAutomation: { engineInput: { services: { lawn: {} } } } }, engineResult: { lineItems: [{ service: 'lawn_care' }] } };
-      expect(replayLeadLawnDraft(estData, {}, () => { throw new Error('old value'); })).toBeNull();
+      const estData = {
+        automation: { draftEstimateAutomation: { status: 'generated', engineInput: { services: { lawn: {} } } } },
+        engineResult: { lineItems: [{ service: 'lawn_care' }] },
+      };
+      const extract = jest.fn(() => { throw new Error('old value'); });
+      expect(replayLeadLawnDraft(estData, {}, extract)).toBeNull();
+      expect(extract).toHaveBeenCalled();
     });
 
     test('pest alone is as it was', async () => {
