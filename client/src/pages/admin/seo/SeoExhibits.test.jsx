@@ -46,7 +46,9 @@ it("says above the slides when Google clicks do not load, then draws them last",
   expect(slides).not.toContainElement(retry);
   fireEvent.click(retry);
   expect(await within(slides).findByText("in the week to Dec 9, up 43% since Dec 7")).toBeInTheDocument();
-  expect(within(slides).getAllByRole("figure").map((chart) => within(chart).getAllByRole("listitem").length)).toEqual([4, 3]);
+  const [rankings, clicks] = within(slides).getAllByRole("figure");
+  expect(within(rankings).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(clicks).getAllByRole("button").map((week) => week.getAttribute("aria-label"))).toEqual(["Dec 7: 212 clicks", "Dec 8: 250 clicks", "Dec 9: 304 clicks"]);
 });
 
 it("says so when website visits did not load, and stays out of the way when there is too little to compare", () => {

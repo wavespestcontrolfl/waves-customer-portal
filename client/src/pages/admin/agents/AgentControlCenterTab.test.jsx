@@ -54,7 +54,7 @@ async function renderTab(entry = "/admin/agents?tab=overview", view = "areas") {
   return screen.findByRole("searchbox", { name: "Search lanes, models and usage" });
 }
 const ask = (text) => fireEvent.change(screen.getByRole("searchbox"), { target: { value: text } });
-const fig = async (name) => (await screen.findByRole("heading", { name, exact: true })).closest(".waves-fig");
+const fig = async (name) => (await screen.findByRole("heading", { name, exact: true })).closest("figure");
 const urls = () => adminFetch.mock.calls.map(([p]) => p);
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -259,9 +259,9 @@ describe("Lane sheet", () => {
     await renderTab();
     fireEvent.click(await screen.findByRole("button", { name: /^SMS intent/ }));
     const sheet = await screen.findByRole("dialog", { name: "SMS intent details" });
-    const calls = within(sheet).getByRole("heading", { name: "Calls" }).closest(".waves-fig");
+    const calls = within(sheet).getByRole("heading", { name: "Calls" }).closest("figure");
     expect(calls).toHaveTextContent("3of 20 calls failed in 7 days");
-    expect(within(calls).getByRole("listitem", { name: /10, 3 failed/ })).toBeInTheDocument();
+    expect(within(calls).getByRole("button", { name: /10 calls, 3 failed/ })).toBeInTheDocument();
     expect(await within(sheet).findByText("Failed")).toBeInTheDocument();
     expect(await within(sheet).findByRole("button", { name: "Change Backup" })).toBeInTheDocument();
     expect(urls()).toContain("/admin/agents/control/runs?lane=sms_intent&limit=4");
@@ -307,19 +307,20 @@ describe("Chart motion", () => {
       observe(el) { seen.set(el, this.cb); }
       disconnect() {}
     });
-    const showing = (el, part) => act(() => seen.get(el)([{ isIntersecting: part > 0, intersectionRect: { width: 100 * part }, boundingClientRect: { width: 100 } }]));
+    const showing = (el, part, top = 0) => act(() => seen.get(el)([{ isIntersecting: part > 0, intersectionRatio: part, intersectionRect: { width: 100 * part }, boundingClientRect: { width: 100, top, bottom: top + 100 } }]));
     await renderTab();
-    const tokens = await fig("Tokens by area");
-    expect(tokens).toHaveAttribute("data-grow", "wait");
+    const tokens = (await fig("Tokens by area")).querySelector("[data-chart-draw]");
+    expect(tokens).toHaveAttribute("data-chart-draw", "wait");
     showing(tokens, 0.1);
-    expect(tokens).toHaveAttribute("data-grow", "wait");
+    expect(tokens).toHaveAttribute("data-chart-draw", "wait");
     showing(tokens, 0.9);
-    expect(tokens).toHaveAttribute("data-grow", "go");
+    expect(tokens).toHaveAttribute("data-chart-draw", "go");
     showing(tokens, 0.5); // half way: no flicker
-    expect(tokens).toHaveAttribute("data-grow", "go");
+    expect(tokens).toHaveAttribute("data-chart-draw", "go");
     showing(tokens, 0.1);
-    expect(tokens).toHaveAttribute("data-grow", "wait");
-    // The figure never waits for the bars.
-    expect(tokens).toHaveTextContent("5.5K");
+    expect(tokens).toHaveAttribute("data-chart-draw", "wait");
+    showing(tokens, 0.9);
+    showing(tokens, 0, -500); // the page scrolled past it
+    expect(tokens).toHaveAttribute("data-chart-draw", "go");
   });
 });

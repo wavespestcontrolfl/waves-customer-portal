@@ -1,8 +1,7 @@
 // Consultation (Waves Assessment) outcomes for Dashboard -> Growth, from
 // GET /api/admin/consultations/stats (server/routes/admin-consultations.js).
 import React from "react";
-import { Card, CardBody, UiSurface } from "../../components/ui";
-import { ChartFigures, DrawIn } from "../../components/dashboard/chartPrimitives";
+import { ChartFigures } from "../../components/dashboard/chartPrimitives";
 import { BarRows, ChartSlides, Exhibit, TONE } from "../../components/dashboard/exhibits";
 import { consultationHeadline } from "../../lib/salesHeadlines";
 
@@ -53,16 +52,7 @@ function outcomeRows({ booked, showed, noShow, lost, open, won }) {
 }
 
 function Breakdown({ title, rows, max, emptyText }) {
-  return (
-    <UiSurface as={Card} density="comfortable">
-      <CardBody>
-        <figure className="m-0">
-          <figcaption className="mb-4 text-16 font-medium text-zinc-900">{title}</figcaption>
-          {rows.length > 0 ? <DrawIn><BarRows rows={rows} max={max} /></DrawIn> : <div className="text-14 text-ink-secondary">{emptyText}</div>}
-        </figure>
-      </CardBody>
-    </UiSurface>
-  );
+  return <Exhibit label={title} rows={rows} max={max}>{rows.length === 0 && <div className="text-14 text-ink-secondary">{emptyText}</div>}</Exhibit>;
 }
 
 // How many each reason or channel had, and its share of them all.

@@ -212,7 +212,7 @@ describe("Analytics tab", () => {
   it("draws a chart when it scrolls into view, with its numbers readable before that", async () => {
     let reach;
     vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback) { reach = () => callback([{ isIntersecting: true }]); }
+      constructor(callback) { reach = () => callback([{ isIntersecting: true, intersectionRatio: 1, intersectionRect: { width: 100 }, boundingClientRect: { width: 100, top: 0, bottom: 100 } }]); }
       observe(node) { if (!node) throw new TypeError("nothing to watch"); }
       disconnect() {}
     });

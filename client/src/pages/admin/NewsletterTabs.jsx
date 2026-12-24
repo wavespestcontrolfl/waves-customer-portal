@@ -30,7 +30,8 @@ import {
   Checkbox,
   UiSurface,
 } from "../../components/ui";
-import { BarColumns, Exhibit } from "../../components/dashboard/exhibits";
+import { Exhibit } from "../../components/dashboard/exhibits";
+import { series } from "../../components/dashboard/RoundedColumns";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { newsletterHeadline } from "../../lib/salesHeadlines";
 import { formatETDate } from "../../lib/timezone";
@@ -119,6 +120,7 @@ function adminFetch(path, options = {}) {
 // ── History ────────────────────────────────────────────────────────
 
 // The last 8 newsletters that have had two days to be opened. A newer or tiny send would read as a false drop.
+const percent = (rate) => `${Math.round(rate * 100)}%`;
 const OPEN_WAIT_MS = 48 * 60 * 60 * 1000;
 function OpenRates({ sends }) {
   const rows = sends
@@ -126,12 +128,12 @@ function OpenRates({ sends }) {
     .filter((s) => Date.now() - new Date(s.sent_at).getTime() >= OPEN_WAIT_MS)
     .sort((a, b) => new Date(a.sent_at) - new Date(b.sent_at))
     .slice(-8)
-    .map((s) => ({ key: s.id, value: s.rates.openRate, label: formatETDate(s.sent_at, { month: "short", day: "numeric" }) }));
+    .map((s) => ({ key: s.id, amount: s.rates.openRate, name: formatETDate(s.sent_at, { month: "short", day: "numeric" }) }))
+    .map((row) => ({ ...row, value: percent(row.amount), text: percent(row.amount), sub: "opened" }));
   if (rows.length < 3) return null;
   return (
-    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" label="Open rate" headline={newsletterHeadline(rows.map((row) => row.value))}>
-      <BarColumns rows={rows} format={(rate) => `${Math.round(rate * 100)}%`} />
-    </Exhibit>
+    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" label="Open rate" headline={newsletterHeadline(rows.map((row) => row.amount))}
+      chart="Open rate by newsletter" columns={series(rows)} />
   );
 }
 

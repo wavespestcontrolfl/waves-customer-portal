@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
 // The four search and website charts: AI answers, rankings, Google clicks and visits.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BarColumns, BarRows, ChartSlides, Exhibit, TONE } from "../../../components/dashboard/exhibits";
+import { BarRows, ChartSlides, Exhibit, TONE } from "../../../components/dashboard/exhibits";
+import { series } from "../../../components/dashboard/RoundedColumns";
 import { ActionFeedback } from "../../../components/ui";
 import { count } from "../../../lib/chartHeadlines";
 import { aiAnswersHeadline, clicksHeadline, rankingsHeadline, visitsHeadline } from "../../../lib/searchHeadlines";
@@ -44,12 +45,9 @@ function GoogleClicksExhibit({ weeks }) {
   const first = weeks[0];
   const last = weeks.at(-1);
   return (
-    <Exhibit label="Google clicks" headline={clicksHeadline({ first: first.clicks, last: last.clicks, to: shortDay(last.end), since: shortDay(first.end) })}>
-      <BarColumns
-        rows={weeks.map((week) => ({ key: week.end, label: shortDay(week.end), value: week.clicks }))}
-        format={compact}
-      />
-    </Exhibit>
+    <Exhibit label="Google clicks" headline={clicksHeadline({ first: first.clicks, last: last.clicks, to: shortDay(last.end), since: shortDay(first.end) })}
+      chart="Google clicks by week"
+      columns={series(weeks.map(({ end, clicks }) => ({ key: end, name: shortDay(end), value: count(clicks), sub: "clicks", text: compact(clicks), amount: clicks })))} />
   );
 }
 

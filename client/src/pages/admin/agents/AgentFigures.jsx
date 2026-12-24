@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
 import React, { useState } from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
-import { Bars, Columns, Fig, Swipe } from "./charts";
-import { MEASURES, changeText, count, groupBy, percent, perCall, periodText, points, total } from "./usage";
+import { BarRows, ChartSlides, Exhibit, TONE } from "../../../components/dashboard/exhibits";
+import { MEASURES, bucketLabel, changeText, count, groupBy, percent, perCall, periodText, points, total } from "./usage";
 
 // The Agents chart rows. Each takes a period's usage (usage.js usageIn) and draws from its rows, so two charts of one
 // thing always show the same number. Cost is left out while there is none to show.
@@ -19,14 +19,28 @@ const measuresOf = (costed, rows) => {
 };
 const unpriced = (measure, t) => (measure === "usd" && t.unpricedCalls > 0 ? `, ${count(t.unpricedCalls)} ${t.unpricedCalls === 1 ? "call" : "calls"} not priced` : "");
 
+// One column per day (or hour). On calls, the red foot of a column is the calls that failed.
+function columnsOf(list, unit, measure) {
+  const { short, format, phrase } = MEASURES[measure];
+  const calls = measure === "calls";
+  const failing = calls && list.some((p) => p.errors > 0);
+  const few = list.length <= 7;
+  const label = (p, i) => (few || i === 0 || i === list.length - 1 ? bucketLabel(p.t, unit, few) : "\u00a0");
+  return list.map((p, i) => ({
+    key: p.t, name: bucketLabel(p.t, unit), label: label(p, i), value: format(p[measure]), text: short(p[measure]),
+    sub: calls && p.errors > 0 ? `${phrase}, ${count(p.errors)} failed` : phrase,
+    bars: [{ from: 0, to: p[measure], color: failing ? TONE.soft : TONE.main, foot: calls && p.calls ? p.errors / p.calls : 0 }],
+  }));
+}
+
 function measureFig({ measure, usage, rows, pick, name, children }) {
   const t = total(rows);
   const { label, format, phrase } = MEASURES[measure];
   return (
-    <Fig key={measure} name={name || label} value={format(t[measure])} note={`${phrase} ${periodText(usage.period)}${changeText(usage, measure, pick)}${unpriced(measure, t)}`}>
-      <Columns points={points(usage, rows)} unit={usage.unit} measure={measure} />
+    <Exhibit key={measure} label={name || label} headline={{ figure: format(t[measure]), line: `${phrase} ${periodText(usage.period)}${changeText(usage, measure, pick)}${unpriced(measure, t)}` }}
+        columns={columnsOf(points(usage, rows), usage.unit, measure)}>
       {children}
-    </Fig>
+    </Exhibit>
   );
 }
 
@@ -35,9 +49,9 @@ export function MeasureFigures({ usage, pick, costed, start, onMeasure }) {
   const rows = usage.rows.filter(pick);
   const keys = measuresOf(costed, rows);
   return (
-    <Swipe label="Tokens, cost and calls" start={Math.max(0, keys.indexOf(start))} onIndex={onMeasure && ((i) => onMeasure(keys[i]))}>
+    <ChartSlides scroll label="Tokens, cost and calls" start={Math.max(0, keys.indexOf(start))} onIndex={onMeasure && ((i) => onMeasure(keys[i]))}>
       {keys.map((measure) => measureFig({ measure, usage, rows, pick }))}
-    </Swipe>
+    </ChartSlides>
   );
 }
 
@@ -61,22 +75,22 @@ export function AreaFigures({ usage, areas, areaOf, costed, onOpen }) {
     const { label: name, format, phrase } = MEASURES[measure];
     const list = ranked(groups, measure);
     return (
-      <Fig key={measure} name={`${name} by area`} value={format(t[measure])} note={`${phrase} ${when}, ${format(list[0].amount)} on ${label.get(list[0].key)}${unpriced(measure, t)}`}>
-        <Bars rows={list.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.amount, text: format(a.amount), onOpen: () => onOpen(a.key) }))} />
-      </Fig>
+      <Exhibit key={measure} label={`${name} by area`} headline={{ figure: format(t[measure]), line: `${phrase} ${when}, ${format(list[0].amount)} on ${label.get(list[0].key)}${unpriced(measure, t)}` }}>
+        <BarRows rows={list.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.amount, value: format(a.amount), onOpen: () => onOpen(a.key) }))} />
+      </Exhibit>
     );
   };
   const rates = [...groups].map(([key, rows]) => ({ key, ...total(rows) })).filter((a) => a.calls >= 20)
     .map((a) => ({ ...a, rate: percent(a.errors, a.calls) })).sort((a, b) => b.rate - a.rate);
   return (
-    <Swipe label="Usage by area">
+    <ChartSlides scroll label="Usage by area">
       {["usd", "tokens", "calls"].filter((m) => measuresOf(costed, usage.rows).includes(m)).map(by)}
       {t.errors > 0 && rates.length > 1 && (
-        <Fig key="errors" name="Failed calls" value={`${percent(t.errors, t.calls).toFixed(1)}%`} note={`of calls failed ${when}, most often in ${label.get(rates[0].key)}`}>
-          <Bars rows={rates.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.rate, text: `${a.rate.toFixed(1)}%`, onOpen: () => onOpen(a.key) }))} />
-        </Fig>
+        <Exhibit key="errors" label="Failed calls" headline={{ figure: `${percent(t.errors, t.calls).toFixed(1)}%`, line: `of calls failed ${when}, most often in ${label.get(rates[0].key)}` }}>
+          <BarRows rows={rates.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.rate, value: `${a.rate.toFixed(1)}%`, onOpen: () => onOpen(a.key) }))} />
+        </Exhibit>
       )}
-    </Swipe>
+    </ChartSlides>
   );
 }
 
@@ -95,22 +109,22 @@ export function ModelFigures({ usage, pick, costed, start, catalog, models, lane
     <>
       <MeasureFigures usage={usage} pick={pick} costed={costed} start={measure} onMeasure={setMeasure} />
       {list.length + quiet.length > 0 && (
-        <Swipe label={`${label} by model`}>
-          <Fig key="all" name={`${label} by model`} value={top ? shareText(top.amount, t) : format(0)} note={!top ? `${phrase} ${periodText(usage.period)}` : `of the ${label.toLowerCase()} ${measure === "calls" ? "go" : "is"} ${measure === "calls" ? "to " : ""}${catalog[top.key]?.label || top.key}`}>
-            <Bars rows={[
-              ...list.map((m) => ({ key: m.key, label: <ModelName catalog={catalog} id={m.key} />, amount: m.amount, text: format(m.amount), onOpen: () => onModel(m.key) })),
-              ...quiet.map((m) => ({ key: m.id, label: <ModelName catalog={catalog} id={m.id} />, amount: 0, text: m.backupOnly ? "Backup" : "Not used", onOpen: () => onModel(m.id) })),
+        <ChartSlides scroll label={`${label} by model`}>
+          <Exhibit key="all" label={`${label} by model`} headline={{ figure: top ? shareText(top.amount, t) : format(0), line: !top ? `${phrase} ${periodText(usage.period)}` : `of the ${label.toLowerCase()} ${measure === "calls" ? "go" : "is"} ${measure === "calls" ? "to " : ""}${catalog[top.key]?.label || top.key}` }}>
+            <BarRows rows={[
+              ...list.map((m) => ({ key: m.key, label: <ModelName catalog={catalog} id={m.key} />, amount: m.amount, value: format(m.amount), onOpen: () => onModel(m.key) })),
+              ...quiet.map((m) => ({ key: m.id, label: <ModelName catalog={catalog} id={m.id} />, amount: 0, value: m.backupOnly ? "Backup" : "Not used", onOpen: () => onModel(m.id) })),
             ]} />
-          </Fig>
+          </Exhibit>
           {list.filter((m) => m.amount > 0).slice(0, 8).map((m) => (
-            <Fig key={m.key} name={<ModelName catalog={catalog} id={m.key} />} value={format(m.amount)} note={`${phrase} ${periodText(usage.period)}, ${shareText(m.amount, t)} of the total`}>
-              <Columns points={points(usage, m.rows)} unit={usage.unit} measure={measure} />
+            <Exhibit key={m.key} label={<ModelName catalog={catalog} id={m.key} />} headline={{ figure: format(m.amount), line: `${phrase} ${periodText(usage.period)}, ${shareText(m.amount, t)} of the total` }}
+        columns={columnsOf(points(usage, m.rows), usage.unit, measure)}>
               <p className="m-0 mt-3 text-14 font-semibold text-ink-secondary">Biggest lanes</p>
-              <Bars rows={ranked(groupBy(m.rows, (r) => r.lane), measure).filter((l) => l.amount > 0).slice(0, 4)
-                .map((l) => ({ key: l.key, label: laneName(l.key), amount: l.amount, text: format(l.amount), onOpen: () => onLane(l.key) }))} />
-            </Fig>
+              <BarRows rows={ranked(groupBy(m.rows, (r) => r.lane), measure).filter((l) => l.amount > 0).slice(0, 4)
+                .map((l) => ({ key: l.key, label: laneName(l.key), amount: l.amount, value: format(l.amount), onOpen: () => onLane(l.key) }))} />
+            </Exhibit>
           ))}
-        </Swipe>
+        </ChartSlides>
       )}
     </>
   );
@@ -127,16 +141,16 @@ export function LaneFigures({ usage, lane, areaOf, costed }) {
   const failed = t.errors > 0;
   const compare = [["This lane", rows], ["Its area", usage.rows.filter((r) => areaOf.get(r.lane) === lane.area)], ["All lanes", usage.rows]];
   return (
-    <Swipe label="Calls, tokens and cost">
-      <Fig key="calls" name="Calls" bad={failed && lane.status === "attention"} value={count(failed ? t.errors : t.calls)} note={failed ? `of ${count(t.calls)} calls failed ${when}` : `${t.calls === 1 ? "call" : "calls"} ${when}, none failed`}>
-        <Columns points={points(usage, rows)} unit={usage.unit} measure="calls" />
-      </Fig>
+    <ChartSlides scroll label="Calls, tokens and cost">
+      <Exhibit key="calls" label="Calls" headline={{ figure: count(failed ? t.errors : t.calls), line: failed ? `of ${count(t.calls)} calls failed ${when}` : `${t.calls === 1 ? "call" : "calls"} ${when}, none failed`, bad: failed && lane.status === "attention" }}
+        columns={columnsOf(points(usage, rows), usage.unit, "calls")}>
+      </Exhibit>
       {measuresOf(costed, rows).filter((m) => m !== "calls").map((measure) => measureFig({ measure, usage, rows, pick }))}
       {costed && t.usd > 0 && (
-        <Fig key="each" name="Cost per call" value={perCall(each(rows))} note={`a call ${when}`}>
-          <Bars rows={compare.map(([label, list], i) => ({ key: label, label, amount: each(list), text: perCall(each(list)), quiet: i > 0 }))} />
-        </Fig>
+        <Exhibit key="each" label="Cost per call" headline={{ figure: perCall(each(rows)), line: `a call ${when}` }}>
+          <BarRows rows={compare.map(([label, list], i) => ({ key: label, label, amount: each(list), value: perCall(each(list)), color: i > 0 ? TONE.soft : TONE.main }))} />
+        </Exhibit>
       )}
-    </Swipe>
+    </ChartSlides>
   );
 }

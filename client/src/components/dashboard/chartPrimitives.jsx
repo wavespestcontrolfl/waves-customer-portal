@@ -4,7 +4,7 @@
 // paint immediately without blocking on the ~430 kB Recharts bundle.
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Card, CardBody, CardHeader, CardTitle, UiSurface, cn } from '../ui';
+import { Card, CardBody, CardHeader, CardTitle, UiSurface } from '../ui';
 import { formatETDateOnly } from '../../lib/timezone';
 
 // ─── Palette ──────────────────────────────────────────────────────
@@ -58,8 +58,9 @@ export function fmtMonth(ym) {
 }
 
 // ─── Chart-card wrapper & Empty state ─────────────────────────────
-// Draws the marks inside, once, when they scroll into view. The numbers never wait
-// for it. Reduced motion, print and old browsers get the finished chart.
+// Draws the marks inside when they come into view, and again each time a chart is swiped back to. Scrolling the page past
+// a chart does not redraw it. The numbers never wait for it. Reduced motion, print and old browsers get the finished chart.
+const SEEN = [0, 0.05, 0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.9, 1];
 export function DrawIn({ children }) {
   const ref = useRef(null);
   const [draw, setDraw] = useState(undefined);
@@ -67,15 +68,20 @@ export function DrawIn({ children }) {
     if (typeof IntersectionObserver === 'undefined') return undefined;
     setDraw('wait');
     const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      setDraw('go');
-      observer.disconnect();
-    }, { threshold: 0.1 });
+      const { boundingClientRect: box, intersectionRect, intersectionRatio } = entries.at(-1);
+      const across = intersectionRect.width / (box.width || 1);
+      const level = box.bottom > 0 && box.top < window.innerHeight;
+      if (across > 0.6 && intersectionRatio >= 0.1) setDraw('go');
+      else if (across < 0.3 && level) setDraw('wait');
+    }, { threshold: SEEN });
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, []);
   return <div ref={ref} data-chart-draw={draw}>{children}</div>;
 }
+
+// Marks start one after another within 250ms and draw for 450ms, so a chart is finished within the 700ms the contract allows.
+export const stagger = (i, total) => ({ '--delay': `${Math.round((i / total) * 250)}ms` });
 
 export function ChartCard({ title, sub, action, children, className, animate = false }) {
   return (
@@ -94,7 +100,7 @@ export function ChartCard({ title, sub, action, children, className, animate = f
 
 // One labelled bar: name left, number right, bar under both. `tick` marks a point on the same scale;
 // `start` moves the bar right, for steps that begin where the last one ended.
-export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, thick = false, children }) {
+export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, children }) {
   const width = (pct) => `${Math.max(0, Math.min(100, pct || 0))}%`;
   return (
     <Component>
@@ -102,7 +108,7 @@ export function BarRow({ as: Component = 'div', label, value, share, color = CHA
         <span className="min-w-0 break-words text-zinc-900">{label}</span>
         <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{value}</span>
       </div>
-      <div className={cn("waves-progress-track relative overflow-hidden rounded-full bg-[var(--border-default)]", thick ? "waves-bar-track h-3.5" : "h-2")}>
+      <div className="waves-progress-track relative h-2 overflow-hidden rounded-full bg-[var(--border-default)]">
         <div className="waves-chart-mark h-full rounded-full" style={{ marginLeft: width(start), width: width(share), background: color }} />
         {tick != null && (
           <div className="absolute inset-y-0 w-0.5" style={{ left: `min(${width(tick)}, calc(100% - 2px))`, background: CHART_INK }} aria-hidden="true" />
