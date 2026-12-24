@@ -21,26 +21,26 @@ const results = { months: [month("2026-11-01", 20, 7, 4), month("2026-12-01", 12
 describe("speedSlides", () => {
   it("leads with this month's typical time, by month", () => {
     const { Speed } = byName(speedSlides(speed));
-    expect(Speed).toMatchObject({ value: "14 min", sub: "typical time to first contact this month" });
+    expect(Speed).toMatchObject({ say: "14 min to first contact", sub: "Typical time to first contact by month" });
     expect(Speed.columns.map((c) => [c.name, c.value, c.text])).toEqual([["November 2026", "1.6 hours", "1.6h"], ["December 2026 so far", "14 min", "14m"]]);
   });
 
   it("counts the leads nobody reached, which the typical time leaves out", () => {
     const { Reached } = byName(speedSlides(speed));
-    expect(Reached).toMatchObject({ value: "55%", sub: "of 20 leads heard from a person within 15 minutes, last 30 days", note: "2 leads left out: the time is unclear" });
+    expect(Reached).toMatchObject({ say: "55% reached within 15 minutes", sub: "20 leads by how soon a person reached them, last 30 days", note: "2 leads left out: the time is unclear" });
     expect(Reached.rows.map((r) => [r.label, r.value])).toEqual([["Within 15 minutes", "11"], ["Later", "6"], ["Not reached", "3"]]);
   });
 
   it("shows how often each speed books, and says a speed with no leads has none", () => {
     const { Booked } = byName(speedSlides(speed));
-    expect(Booked).toMatchObject({ value: "42%", sub: "of leads contacted within 15 minutes booked, last 12 months" });
+    expect(Booked).toMatchObject({ say: "42% book when contacted in 15 minutes" });
     expect(Booked.whole).toBe(100);
     expect(Booked.rows.map((r) => r.value)).toEqual(["42% of 50", "30% of 10", "13% of 8", "No leads"]);
   });
 
   it("never draws a missing month as an instant answer", () => {
     const { Speed } = byName(speedSlides({ ...speed, months: [{ month: "2026-12-01", minutes: null, leads: 0 }] }));
-    expect(Speed).toMatchObject({ value: "—", sub: "no first contact recorded this month" });
+    expect(Speed.say).toBe("No first contact yet this month");
     expect(Speed.columns[0]).toMatchObject({ value: "—", text: "—" });
   });
 
@@ -52,30 +52,27 @@ describe("speedSlides", () => {
 describe("resultSlides", () => {
   it("sets accepted beside expired and declined, by count and by dollars", () => {
     const { Count, Value } = byName(resultSlides(results));
-    expect(Count).toMatchObject({ value: "12", sub: "accepted this month, 9 expired, 3 declined" });
+    expect(Count).toMatchObject({ say: "12 accepted, 12 lost this month" });
     expect(Count.columns[1].bars.map((b) => [b.lane, b.from, b.to])).toEqual([[0, 0, 12], [1, 0, 9], [1, 9, 12]]);
     expect(Count.columns[0]).toMatchObject({ text: "20 / 11", value: "20 accepted", sub: "7 expired, 4 declined" });
-    expect(Value).toMatchObject({ value: "$7,200", sub: "accepted this month, counting a year of each plan. $5,700 expired or declined" });
+    expect(Value).toMatchObject({ say: "$7,200 accepted this month", sub: "Estimate value by month, counting a year of each plan" });
   });
 
   it("follows the last 30 days' estimates from sent to accepted", () => {
     const { Steps } = byName(resultSlides(results));
-    expect(Steps).toMatchObject({ value: "30%", sub: "of the 40 estimates sent in the last 30 days are accepted so far" });
+    expect(Steps).toMatchObject({ say: "30% accepted so far", sub: "40 estimates sent in the last 30 days" });
     expect(Steps.rows.map((r) => r.value)).toEqual(["40", "31 (78%)", "12 (30%)"]);
-    expect(byName(resultSlides({ ...results, steps: { sent: 0, viewed: 0, accepted: 0 } })).Steps.value).toBe("—");
+    expect(byName(resultSlides({ ...results, steps: { sent: 0, viewed: 0, accepted: 0 } })).Steps.say).toBe("No estimates sent yet");
   });
 });
 
 describe("the cards in Quotes", () => {
-  it("is one row with its number until opened", async () => {
+  it("shows its charts without a click", async () => {
     adminFetch.mockResolvedValue(speed);
     render(<LeadSpeedChart />);
-    const row = await screen.findByRole("button", { name: /Speed to lead.*14 min/ });
+    expect((await screen.findAllByRole("tab")).map((tab) => tab.textContent)).toEqual(["Speed", "Reached", "Booked"]);
     expect(adminFetch).toHaveBeenCalledWith("/admin/leads/analytics/speed");
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    fireEvent.click(row);
-    expect(row).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Speed", "Reached", "Booked"]);
+    expect(screen.getByText("14 min to first contact")).toBeInTheDocument();
   });
 
   it("says it could not load, and tries again", async () => {
@@ -83,6 +80,6 @@ describe("the cards in Quotes", () => {
     render(<EstimateResultsChart />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Results could not be loaded.");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: /Results.*12/ })).toBeInTheDocument();
+    expect(await screen.findByText("12 accepted, 12 lost this month")).toBeInTheDocument();
   });
 });
