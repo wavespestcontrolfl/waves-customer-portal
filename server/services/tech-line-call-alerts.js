@@ -17,12 +17,16 @@ const FRESH = '2 hours';
 const MESSAGE_GRACE = '5 minutes';
 const ALERTED = "call_log.metadata->>'tech_line_alerted_at'";
 
+// A stranger's hang-up the office's phone stays quiet for (missed-call-bell.js quietRobodialerPush) stays quiet here too:
+// a caller routed straight to silent voicemail, or one the office pass already marked as a robocall. A real message rings.
+const NOT_QUIETED = "COALESCE(call_log.metadata->>'spam_route', '') <> 'silent_voicemail' AND call_log.metadata->>'missed_call_spam_wave' IS NULL";
+
 const freshCalls = (tech, line) => ownMissedCalls(tech.id, line)
   .modify(whereNotBlockedCall)
   .whereRaw(`call_log.created_at > now() - interval '${FRESH}'`)
   .whereRaw(`${ALERTED} IS NULL`)
   .whereRaw(`((call_log.recording_url IS NOT NULL AND ${FROM_RECORDER}) OR (call_log.updated_at < now() - interval '${MESSAGE_GRACE}'
-    AND (call_log.customer_id IS NOT NULL OR call_log.duration_seconds >= ?)))`, [UNKNOWN_CALLER_MIN_SECONDS]);
+    AND (call_log.customer_id IS NOT NULL OR (call_log.duration_seconds >= ? AND ${NOT_QUIETED}))))`, [UNKNOWN_CALLER_MIN_SECONDS]);
 
 // Marked before the push, so two sweeps never alert twice; a push that fails leaves the call on the list.
 const claim = (callId) => db('call_log').where({ id: callId }).whereRaw(`${ALERTED} IS NULL`)
