@@ -6,7 +6,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Field, Input, Select } from "../../components/ui";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
+import { shownStock, storedStock } from "../../lib/bait-blocks";
 import { formatETDate } from "../../lib/timezone";
+import { readStock, stockInOunces } from "../../lib/dry-ounces";
 import { DetailSection, LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 // One key per draft: the server applies a draft once, so a repeat send (a
@@ -21,8 +23,10 @@ const newDraft = (movementType = "restock", unit = "") => ({
 
 // A count is what is on the shelf: the server works out the change from the
 // stock it holds at that moment. Every other type sends the change itself.
-function adjustmentBody({ movementType, quantity, ...draft }, stockUnit) {
-  const body = { ...draft, unit: stockUnit || draft.unit };
+// Bait blocks are typed as blocks and sent in the unit the stock is kept in.
+function adjustmentBody({ movementType, quantity: typed, ...draft }, product) {
+  const quantity = storedStock(product, typed);
+  const body = { ...draft, unit: product.inventoryUnit || draft.unit };
   return movementType === "count"
     ? { ...body, movementType: "correction", setTotal: Number(quantity) }
     : { ...body, movementType, quantity: Number(quantity) };
@@ -59,7 +63,7 @@ function useStockDraft({ product, showToast, onSaved }) {
     try {
       await adminFetch(`/admin/inventory/${product.id}/adjust`, {
         method: "POST",
-        body: JSON.stringify(adjustmentBody(draft, product.inventoryUnit)),
+        body: JSON.stringify(adjustmentBody(draft, product)),
       });
       showToast?.(draft.movementType === "count" ? "Count saved" : "Inventory adjusted");
       setDraft(newDraft(draft.movementType, draft.unit));
@@ -86,7 +90,7 @@ function useStockDraft({ product, showToast, onSaved }) {
 function StockAdjustment({ product, showToast, onSaved }) {
   const { draft, setDraft, saving, save } = useStockDraft({ product, showToast, onSaved });
   const set = (field) => (e) => setDraft((d) => ({ ...d, [field]: e.target.value }));
-  const { inventoryOnHand: onHand, inventoryUnit: stockUnit } = product;
+  const { amount: onHand, unit: stockUnit } = shownStock(product, product.inventoryOnHand);
   const isCount = draft.movementType === "count";
   const after = stockAfter(onHand, draft);
   return (
@@ -111,6 +115,7 @@ function StockAdjustment({ product, showToast, onSaved }) {
         {after != null && (
           <div className="col-span-full text-ui-body u-nums">
             On hand {onHand ?? 0} → <strong>{after}</strong> {unitText(stockUnit || draft.unit)}
+            {stockInOunces(product, after) != null && ` (${stockInOunces(product, after)} oz)`}
           </div>
         )}
         <Field label="Lot number"><Input value={draft.lotNumber} onChange={set("lotNumber")} /></Field>
@@ -127,9 +132,14 @@ function StockAdjustment({ product, showToast, onSaved }) {
 const movementLabel = (type) =>
   type === "damaged_lost" ? "Damaged/Lost" : String(type || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-// The amount as it was recorded, signed by what it did to the stock. A use
+// Read in the movement's own unit: the product's stock unit can have changed since.
+const shownThen = (movement, product, amount) => readStock({ ...product, inventoryUnit: movement.unit }, amount);
+
+// The amount, signed by what it did to the stock. A use
 // recorded after a later count leaves the stock alone, so it carries no sign.
-function movementAmount({ stockBefore, stockAfter: left, quantity, unit }) {
+function movementAmount(movement, product) {
+  const { stockBefore, stockAfter: left } = movement;
+  const { amount: quantity, unit } = shownThen(movement, product, movement.quantity);
   if (quantity == null) return "—";
   const moved = stockBefore == null || left == null ? 0 : Math.sign(left - stockBefore);
   const amount = moved ? `${moved > 0 ? "+" : "-"}${Math.abs(quantity)}` : quantity;
@@ -137,7 +147,7 @@ function movementAmount({ stockBefore, stockAfter: left, quantity, unit }) {
 }
 
 const MOVEMENTS_SHOWN = 10;
-function MovementList({ movements }) {
+function MovementList({ movements, product }) {
   const [showAll, setShowAll] = useState(false);
   if (movements.length === 0) return <div className="text-ink-secondary text-ui-body">No inventory movements yet.</div>;
   const rows = showAll ? movements : movements.slice(0, MOVEMENTS_SHOWN);
@@ -147,11 +157,11 @@ function MovementList({ movements }) {
         {rows.map((m) => (
           <li key={m.id} className="inv-line">
             <span className="font-medium">{movementLabel(m.movementType)}</span>
-            <span className="u-nums font-medium">{movementAmount(m)}</span>
+            <span className="u-nums font-medium">{movementAmount(m, product)}</span>
             <span className="inv-line-meta u-nums">
               {[
                 m.createdAt && formatETDate(m.createdAt),
-                `${m.stockBefore ?? "—"} → ${m.stockAfter ?? "—"}`,
+                `${shownThen(m, product, m.stockBefore).amount ?? "—"} → ${shownThen(m, product, m.stockAfter).amount ?? "—"}`,
                 m.customerName || m.metadata?.reason || m.metadata?.note,
               ].filter(Boolean).join(" · ")}
             </span>
@@ -200,11 +210,11 @@ export default function ProductStockPanel({ product, showToast, onInventoryChang
   };
   return (
     <>
-      <StockAdjustment product={product} showToast={showToast} onSaved={onSaved} />
+      <StockAdjustment key={`${product.inventoryUnit}/${product.unitWeightOz}`} product={product} showToast={showToast} onSaved={onSaved} />
       <DetailSection title="Movement History">
         {loading && <div className="text-ink-secondary text-ui-body">Loading movements...</div>}
         {!loading && error && <LoadRetry what="movement history" error={error} onRetry={load} />}
-        {!loading && !error && <MovementList movements={movements} />}
+        {!loading && !error && <MovementList product={product} movements={movements} />}
       </DetailSection>
     </>
   );

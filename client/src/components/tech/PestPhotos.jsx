@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
-import useLockBodyScroll from '../../hooks/useLockBodyScroll';
-import useModalFocus from '../../hooks/useModalFocus';
+import PhotoViewer from '../PhotoViewer';
 
 const API = import.meta.env.VITE_API_URL || '';
 const LINK_STYLE = { color: 'var(--tf-ocean)', fontWeight: 600, textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' };
@@ -61,37 +59,6 @@ export function PestPhotoThumb({ photo }) {
   );
 }
 
-function PestPhotoViewer({ src, alt, onClose }) {
-  const dialogRef = useModalFocus(true, onClose);
-  useLockBodyScroll(true);
-  return createPortal(
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label={alt}
-      onClick={onClose}
-      className="bg-black text-white"
-      style={{
-        position: 'fixed', inset: 0, zIndex: 1200,
-        display: 'flex', flexDirection: 'column', gap: 12,
-        padding: 'calc(12px + env(safe-area-inset-top, 0px)) 12px calc(12px + env(safe-area-inset-bottom, 0px))',
-      }}
-    >
-      <button
-        type="button"
-        onClick={onClose}
-        className="border border-white/40 bg-black text-white"
-        style={{ alignSelf: 'flex-end', minHeight: 48, padding: '0 18px', borderRadius: 12, fontSize: 16, fontWeight: 600, cursor: 'pointer' }}
-      >
-        Close
-      </button>
-      <img src={src} alt={alt} style={{ flex: 1, minHeight: 0, width: '100%', objectFit: 'contain', touchAction: 'pinch-zoom' }} />
-    </div>,
-    document.body,
-  );
-}
-
 function PestPhotoFigure({ photo, name, wide }) {
   const { src, failed, retry } = useStaffPhoto(photo.id);
   const [open, setOpen] = useState(false);
@@ -117,7 +84,7 @@ function PestPhotoFigure({ photo, name, wide }) {
           <a href={photo.source} target="_blank" rel="noopener noreferrer" style={LINK_STYLE}>Source</a>
         </span>
       </figcaption>
-      {open && src && <PestPhotoViewer src={src} alt={alt} onClose={() => setOpen(false)} />}
+      {open && src && <PhotoViewer src={src} alt={alt} onClose={() => setOpen(false)} />}
     </figure>
   );
 }

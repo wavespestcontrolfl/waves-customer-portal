@@ -91,7 +91,7 @@ import {
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
-  amountText, categoryLabel, hasAmount, productUnits, seededAmount, stockHolds,
+  categoryLabel, hasAmount, productUnits, rowAmount, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { pestSweepActions, pestSweepCompletionFields } from '../../lib/pest-sweep-action';
@@ -1768,7 +1768,7 @@ function productNoteFor(ctx, active, sprayMethod) {
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
 // pretreatment only (lib/classic-complete-sheet.js). Every other visit gets ProductList.
 function ProductsLine({ active, locked, onOpen, taurusNote = null, sizing = null }) {
-  const listed = active.map((row) => (hasAmount(row) ? `${row.name} ${amountText(row.totalAmount, row.amountUnit)}` : row.name));
+  const listed = active.map((row) => (hasAmount(row) ? `${row.name} ${rowAmount(row)}` : row.name));
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
