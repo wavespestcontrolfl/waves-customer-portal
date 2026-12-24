@@ -20,7 +20,7 @@ import { ReportBox, ReportBoxRow } from './ReportBox';
 import StickerButton from './StickerButton';
 import CertificateFields from './CertificateFields';
 import useCertificateAnswers from '../../hooks/useCertificateAnswers';
-import { certificateIssue, methodAnswer } from '../../lib/certificateAnswers';
+import { certificateIssue, followingAnswers } from '../../lib/certificateAnswers';
 import { wdoAnswersLine } from '../../lib/officialFormLabels';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { VisitDetailsContext } from './FastCompleteHeaderParts';
@@ -1330,7 +1330,7 @@ export default function CreateProjectModal({
     // listener (Codex r13 P2).
     userDirtyRef.current = true;
     if (key === 'previous_treatment_evidence') treatmentAnsweredRef.current = true;
-    setFindings(prev => ({ ...prev, [key]: value, ...(isCertificate && methodAnswer(key, value)) }));
+    setFindings(prev => ({ ...prev, [key]: value, ...(isCertificate && followingAnswers(prev, key, value)) }));
   }
 
   function handleApplicatorChange(value) {

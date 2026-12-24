@@ -47,6 +47,7 @@ vi.mock('../ui', async (importOriginal) => ({
 }));
 
 import { etDateString } from '../../lib/timezone';
+import { slabFeet } from '../../lib/certificateAnswers';
 import { warrantyRenewalDate } from '../../lib/pretreatWarrantyValues';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from './CreateProjectModal';
 import * as projectTypesModule from '../../../../server/services/project-types.js';
@@ -1375,6 +1376,10 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     // Worked out from the slab's size, with other sizes one tap away.
     await waitFor(() => expect(input('gallons_applied').value).toBe('326'));
     expect(screen.getByRole('button', { name: '215', pressed: true })).toBeTruthy();
+    fireEvent.change(input('square_footage'), { target: { value: '1500' } });
+    await waitFor(() => expect(input('linear_feet').value).toBe(String(slabFeet('1500').feet)));
+    fireEvent.change(input('square_footage'), { target: { value: '2400' } });
+    await waitFor(() => expect(input('linear_feet').value).toBe('215'));
     fireEvent.click(screen.getByRole('button', { name: '300' }));
     await waitFor(() => expect(input('gallons_applied').value).toBe('360'));
     fireEvent.change(input('linear_feet'), { target: { value: '' } });

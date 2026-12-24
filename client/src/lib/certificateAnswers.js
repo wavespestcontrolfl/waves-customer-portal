@@ -21,12 +21,6 @@ function settlesMethod(findings) {
   return method !== '' && method === findings.treatment_method;
 }
 
-// The method follows the product, when the product settles it.
-export function methodAnswer(key, value) {
-  const method = key === 'product_name' && certificateMethod(value);
-  return method ? { treatment_method: method } : {};
-}
-
 // The feet around a slab of this size, with other sizes to pick from. Null until its square feet are known.
 export function slabFeet(squareFootage) {
   const homeSqft = Number(String(squareFootage || '').replace(/,/g, '').match(/^\s*\d+(\.\d+)?/)?.[0]);
@@ -35,11 +29,22 @@ export function slabFeet(squareFootage) {
   return { feet, choices: pickerFeet(feet), note: `About ${feet} ft, worked out from the slab’s ${homeSqft.toLocaleString('en-US')} sq ft. Tap another size or type it if it’s off.` };
 }
 
+const feetGuess = (squareFootage) => String(slabFeet(squareFootage)?.feet ?? '');
+
+// What changes along with an answer: the method follows the product, when the product settles it, and the worked-out
+// feet follow the slab's size. Feet that somebody picked or typed stay.
+export function followingAnswers(findings, key, value) {
+  const method = key === 'product_name' && certificateMethod(value);
+  if (method) return { treatment_method: method };
+  const guessed = key === 'square_footage' && has(findings.foundation_type)
+    && String(findings.linear_feet ?? '') === feetGuess(findings.square_footage);
+  return guessed ? { linear_feet: feetGuess(value) } : {};
+}
+
 // The usual start for a trench around a slab. "No" clears all three: the certificate prints what these boxes hold.
 export function trenchAnswers(findings, answer) {
   if (answer === 'No') return { linear_feet: '', foundation_type: '', trench_depth_ft: '' };
-  const feet = findings.linear_feet || slabFeet(findings.square_footage)?.feet;
-  return { linear_feet: feet ? String(feet) : '', foundation_type: findings.foundation_type || 'Slab-on-grade', trench_depth_ft: findings.trench_depth_ft || '1' };
+  return { linear_feet: findings.linear_feet || feetGuess(findings.square_footage), foundation_type: findings.foundation_type || 'Slab-on-grade', trench_depth_ft: findings.trench_depth_ft || '1' };
 }
 
 function borateBoxes(findings) {

@@ -1,6 +1,6 @@
 # 2026-12-24 — Slab certificate: the feet around the slab start from its size
 
-**Decision:** Answering Yes to "Trenched around the outside?" fills the feet around the slab from its square feet, with four other sizes to tap. A line under them says it was worked out. The box can still be typed in.
+**Decision:** Answering Yes to "Trenched around the outside?" fills the feet around the slab from its square feet, with four other sizes to tap. A line under them says it was worked out. The box can still be typed in. Correcting the square feet moves the worked-out number, never one that was picked or typed.
 
 **Context:** The owner asked for the feet-around-the-home idea from the pest visit here too.
 
