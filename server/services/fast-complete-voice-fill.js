@@ -1390,8 +1390,8 @@ function governingWords(mention, world) {
 }
 
 function productSameAsLast(raw, amount, heard, transcript, unclear, product, world) {
-  // a spoken number wins over the flag
-  if (raw.sameAsLast !== true || amount !== null) return false;
+  // a spoken number wins over the flag, also a bait count, which is left to the tech
+  if (raw.sameAsLast !== true || amount !== null || (product.measure === 'block' && raw.amount)) return false;
   // Read from the sentence where THIS product is named, never from the quote: a
   // stitched quote ("Taurus, same as last time" / "same as last time, Taurus") could
   // borrow the phrase from another product's sentence.

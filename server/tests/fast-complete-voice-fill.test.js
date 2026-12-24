@@ -438,11 +438,11 @@ describe('quantity and unit are checked together against what was said', () => {
     expect(withoutVisitOmission(many)).toEqual([{ heard: 'Taurus, four', reason: 'unclear_unit' }]);
   });
 
-  test.each(['Placed eight blocks of Tomcat', 'Placed Tomcat, two blocks a station, four stations'])('a bait count is left to the tech, never read out of the note: %s', (transcript) => {
+  test.each(['Placed eight blocks of Tomcat', 'Placed Tomcat, two blocks a station, four stations', 'Tomcat, same as last time, eight blocks'])('a bait count is left to the tech, never read out of the note: %s', (transcript) => {
     const bait = { id: 'p-tomcat', name: 'Tomcat Bait Chunx', fullName: 'Tomcat Bait Chunx', aliases: [], measure: 'block', units: ['each'] };
     const amount = transcript.includes('eight') ? 8 : 2;
-    const out = validateFill(answer({ products: [product({ productId: 'p-tomcat', amount, unit: 'each', heard: transcript })] }), { ...ctx, products: [...ctx.products, bait] }, transcript);
-    expect(out.products[0]).toMatchObject({ productId: 'p-tomcat', amount: null, unit: '' });
+    const out = validateFill(answer({ products: [product({ productId: 'p-tomcat', amount, unit: 'each', sameAsLast: /same/.test(transcript), heard: transcript })] }), { ...ctx, products: [...ctx.products, bait] }, transcript);
+    expect(out.products[0]).toMatchObject({ productId: 'p-tomcat', amount: null, unit: '', sameAsLast: false });
     expect(withoutVisitOmission(out)).toEqual([{ heard: transcript, reason: 'amount_said_not_filled' }]);
   });
 
