@@ -1,5 +1,4 @@
 // admin-ui-standard: v1
-import { useState } from "react";
 import DashboardFeed from "../DashboardFeed";
 import { ActionFeedback } from "../../../../components/ui";
 import {
@@ -9,7 +8,6 @@ import {
   ChartCard,
   EstimateFunnel,
   KpiSparklineTile,
-  RevenueByCity,
   RevenueTrendArea,
   fmtInt,
   fmtMoney,
@@ -19,7 +17,6 @@ import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
-import FunnelBySource from "../FunnelBySource";
 import LeadSourceActions from "../LeadSourceActions";
 import LeadReportCards from "../LeadReportCards";
 import { CallsThisMonth } from "../CallReports";
@@ -137,13 +134,12 @@ export default function GrowthSection({
   kpiTargets,
   kpiHistory,
   funnel,
-  revenueByCity,
   capAlloc,
   callsBySource,
   leadsBySource,
   channelMix,
   attributionLoading, attributionError,
-  leadFunnel, leadReports,
+  leadReports,
   serviceLines, onDrillSource,
   pending = {},
   errors = {},
@@ -152,7 +148,6 @@ export default function GrowthSection({
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
   const stale = (key, value, label) => ({ value, label, onRetry, error: errors[key] });
   const loaded = !!data?.kpis;
-  const [funnelView, setFunnelView] = useState("source"); // kept here: the card reloads with each period
   const attribution = attributionLoading || attributionError ? null : leadsBySource;
   return (
     <DashboardSection id="growth" title="Growth">
@@ -186,19 +181,11 @@ export default function GrowthSection({
         </KpiStrip>
       </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2">
+      <div className="mb-4 md:mb-5">
         <ChartCard title="Estimate funnel" sub={periodTag(funnel, kpis)}>
           <DashboardFeed {...feed("funnel", funnel, "estimate funnel")}>
             <EstimateFunnel funnel={funnel?.funnel} cohort={funnel?.cohort} byService={funnel?.by_service} />
             <Verdict verdict={funnelVerdict(funnel)} />
-          </DashboardFeed>
-        </ChartCard>
-        <ChartCard
-          title="Revenue by city"
-          sub={revenueByCity && `${fmtMoney(revenueByCity.total || 0)} · ${periodTag(revenueByCity, kpis)}`}
-        >
-          <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}>
-            <RevenueByCity cities={revenueByCity?.cities} />
           </DashboardFeed>
         </ChartCard>
       </div>
@@ -226,12 +213,6 @@ export default function GrowthSection({
         <LeadSourceActions onSaved={onRetry} />
       </FoldCard>
 
-      <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
-      <FoldCard title="Lead funnel" sub={periodTag(leadFunnel, kpis)}>
-        <DashboardFeed {...feed("leadFunnel", leadFunnel, "lead funnel")}>
-          <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
-        </DashboardFeed>
-      </FoldCard>
       <LeadReportCards reports={leadReports} feed={feed} />
     </DashboardSection>
   );

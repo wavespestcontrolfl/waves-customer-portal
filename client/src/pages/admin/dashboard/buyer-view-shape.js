@@ -1,5 +1,5 @@
-// The containers BuyerViewRow reads from /admin/dashboard/buyer-view. A response missing any of them is malformed, and the
-// row shows its unavailable state instead of reading a field of undefined. (planRevenueKept may be { error }, still a record.)
+// The containers the Overview and Cash read from /admin/dashboard/buyer-view. A response missing any of them is malformed, and the
+// card shows its unavailable state instead of reading a field of undefined. (planRevenueKept may be { error }, still a record.)
 const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const CONTAINERS = ["months", "revenue", "recurring", "planRevenueKept", "grossMargin", "ownerProfit", "officeCost"];
 

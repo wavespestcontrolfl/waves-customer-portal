@@ -94,14 +94,6 @@ const FIXTURES = {
     mrrBreakdown: { committed: 9374, atRisk: 376 },
     revenueChart: { daily: [{ date: "2026-07-01", total: 497 }] },
   },
-  "/admin/dashboard/ops-scoreboard": {
-    window: { from: "2026-06-24", to: "2026-06-30" },
-    aiCallShare: { aiHandled: 6, transferred: 1, humanAnswered: 3, voicemail: 2, share: 0.6 },
-    driveMinutesPerStop: { share: 11.2, timedStops: 30, completedStops: 32, vanDrivingMiles: 210 },
-    bookingsWithoutStaff: { share: 0.35, ai: 2, customerSelfServe: 1, staff: 5, aiPendingReview: 0 },
-    aiRouteDays: { share: 0.8, daysFollowed: 4, denominator: 5 },
-    customerPickerConversion: { numerator: 3, denominator: 6, share: 0.5 },
-  },
   "/admin/dashboard-ops/paid-callbacks": { items: [] },
   "/admin/dashboard/report-engagement": {
     total: { sent: 80, opened: 52, open_rate_pct: 65 },
@@ -113,7 +105,6 @@ const FIXTURES = {
     expected_available: true,
     lowest: { booked: { week_start: "2026-08-10", usd: 4200 }, expected: { week_start: "2026-07-20", usd: 9800 } },
   },
-  "/admin/dashboard/profit-by-zip": { zips: [{ zip: "00001", revenue: 5400, profit: 3100, visits: 60, callbacks: 2, cancels: 1 }] },
   "/admin/dashboard/compare": {
     deltas: { revenue: 230.6 },
     period: { series: [] },
@@ -177,17 +168,6 @@ const FIXTURES = {
     total_outstanding: 2660,
     total_overdue: 2410,
   },
-  "/admin/dashboard/mrr-trend": { trend: [], avg_growth_pct: 7 },
-  "/admin/dashboard/recurring-plans-bridge": {
-    today: "2026-07-04",
-    reconstructed: true,
-    basis: "customers_lifecycle",
-    summary: { customers: 249, monthly: 13320, byLane: { per_application: 190, annual_prepay: 45, monthly_membership: 14 } },
-    months: [
-      { month: "2026-06-01", label: "Jun ’26", inProgress: false, reconstructed: true, monthly: 13100, customers: 245, added: { monthly: 350, count: 6 }, lost: { monthly: 120, count: 2 }, net: 230 },
-      { month: "2026-07-01", label: "Jul ’26", inProgress: true, reconstructed: true, monthly: 13320, customers: 249, added: { monthly: 300, count: 5 }, lost: { monthly: 80, count: 1 }, net: 220 },
-    ],
-  },
   "/admin/dashboard/churn-reasons": {
     period: { from: "2025-08-01", months: 12 },
     reasons: [
@@ -196,61 +176,6 @@ const FIXTURES = {
     ],
     totals: { customers: 7, mrr: 700 },
     unclassifiedShare: 42.9,
-  },
-  "/admin/dashboard/mrr-bridge": {
-    months: [
-      {
-        month: "2026-06-01", label: "Jun \u201926", degraded: true, inProgress: false,
-        startMrr: null, endMrr: null, net: 75,
-        new: { mrr: 120, count: 2 }, reactivated: { mrr: 0, count: 0 },
-        expansion: { mrr: 0, count: 0 }, contraction: { mrr: 0, count: 0 },
-        churned: { mrr: 45, count: 1 },
-      },
-      {
-        month: "2026-07-01", label: "Jul \u201926", degraded: false, inProgress: true,
-        startMrr: 9804.69, endMrr: 9749.69, net: -55,
-        new: { mrr: 0, count: 0 }, reactivated: { mrr: 0, count: 0 },
-        expansion: { mrr: 0, count: 0 }, contraction: { mrr: 0, count: 0 },
-        churned: { mrr: 55, count: 1 },
-      },
-    ],
-    snapshotStart: "2026-06-01",
-    today: "2026-07-04",
-  },
-  "/admin/dashboard/ebitda-bridge": {
-    rows: [
-      { key: "revenue", label: "Revenue", amount: 497, kind: "start" },
-      { key: "cogs", label: "COGS (labor · materials · drive)", amount: -114, kind: "minus" },
-      { key: "gross_profit", label: "Gross profit", amount: 383, kind: "subtotal", marginPct: 77 },
-      { key: "marketing", label: "Marketing (ads · retainers · referral rewards)", amount: -50, kind: "minus" },
-      { key: "contribution", label: "Contribution", amount: 333, kind: "subtotal", marginPct: 67 },
-      { key: "overhead", label: "Overhead (vehicle · insurance · software · admin)", amount: -160, kind: "minus" },
-      { key: "ebitda", label: "Adjusted EBITDA", amount: 173, kind: "result", marginPct: 34.8 },
-    ],
-    revenue: 497,
-    cogs: 114,
-    grossProfit: 383,
-    grossMarginPct: 77,
-    marketing: { adSpend: 50, fixedCosts: 0, referralRewards: 0, total: 50 },
-    contribution: 333,
-    contributionMarginPct: 67,
-    overhead: { vehicle: 28, insurance: 13, software: 12, admin: 107, total: 160 },
-    overheadEntered: true,
-    ebitda: 173,
-    ebitdaMarginPct: 34.8,
-    monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
-    uncostedRevenue: 0,
-  },
-  "/admin/dashboard/office-cost-per-stop": {
-    months: [
-      { month: "2026-05-01", officeCost: 800, paidStops: 80, officeCostPerStop: 10 },
-      { month: "2026-06-01", officeCost: 900, paidStops: 90, officeCostPerStop: 10 },
-    ],
-    trailing: { months: ["2026-05-01", "2026-06-01"], officeCost: 1700, paidStops: 170, officeCostPerStop: 10 },
-    ownerOfficeTime: { status: "none", monthsWithAllowance: 0, months: 2 },
-    pnlIncompleteMonths: [],
-    officeCategories: ["Office Expenses"],
   },
   "/admin/dashboard/cross-sell": {
     series: [
@@ -280,8 +205,6 @@ const FIXTURES = {
     prepaidOwed: { value: 15500, month: "2026-05-01" },
     pnlIncompleteMonths: [],
   },
-  "/admin/dashboard/service-mix": { mix: [], total_services: 3 },
-  "/admin/dashboard/revenue-by-city": { cities: [], total: 331 },
   "/admin/dashboard/review-trend": { trend: [], total: 180, avgRating: 5 },
   "/admin/dashboard/retention-cohort": { cohorts: [], maxOffset: 0 },
   "/admin/ads/capital-allocation": null,
@@ -294,17 +217,6 @@ const FIXTURES = {
   "/admin/dashboard/calls-this-month": { start: "2026-12-01", total: 0, sources: [] },
   "/admin/call-recordings/stats": { processing: 0 },
   "/ai/admin/calls/route-calibration": { total: 0, byAction: [] },
-  "/admin/dashboard/lead-funnel": {
-    period: { label: "Month to Date" },
-    sources: [
-      { sourceKey: "google_ads", source: "Google Ads", isPaid: true, leads: 8, contacted: 7, estimate: 5, booked: 4, completed: 3, lost: 1, rates: { contactRate: 88, estimateRate: 63, bookRate: 50, completeRate: 38 } },
-      { sourceKey: "organic", source: "Organic", isPaid: false, leads: 3, contacted: 2, estimate: 1, booked: 1, completed: 1, lost: 0, rates: { contactRate: 67, estimateRate: 33, bookRate: 33, completeRate: 33 } },
-    ],
-    stagesPresent: { contacted: true, estimate: true, booked: true },
-    totals: { leads: 11, contacted: 9, estimate: 6, booked: 5, completed: 4, lost: 1, bookRate: 45, completeRate: 36 },
-    paid: { leads: 8, contacted: 7, estimate: 5, booked: 4, completed: 3, lost: 1, bookRate: 50 },
-    organic: { leads: 3, contacted: 2, estimate: 1, booked: 1, completed: 1, lost: 0, bookRate: 33 },
-  },
 };
 
 function mockFetchWithFixtures() {
@@ -389,9 +301,6 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Board alerts" }),
     );
-    expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Weekly ops scoreboard"),
-    );
     expect(screen.queryByText("Weekly Monday BI briefing")).not.toBeInTheDocument();
     // GROWTH
     await screen.findByText("Google Reviews");
@@ -410,13 +319,6 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Pending"),
     );
-    // Lead funnel: card + a source row with visible low-sample pill
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Lead funnel"),
-    );
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Low sample · n=3"),
-    );
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("What leads asked for"),
     );
@@ -425,56 +327,16 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Termite"),
     );
-    // PROFIT — the adjusted-EBITDA bridge is its own card NEXT TO the margin
-    // tiles (company-level vs job-level; never combined).
+    // PROFIT
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Tech Utilization"),
     );
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Stops / Hour"),
     );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Service mix"),
-    );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Adjusted EBITDA bridge"),
-    );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Adjusted EBITDA"),
-    );
-    // Buyer view: the three numbers the scorecard above it does not show.
-    expect(document.getElementById("today")).toBeInTheDocument();
-    expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
-    expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
-    expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Buyer view")).getByText("$31.0k")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(8);
-    expect(screen.getByText("94.1%")).toBeInTheDocument();
-    // Office cost per stop: the stored-snapshot card, with the owner-time note while it is not counted.
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("per stop, last 2 months"),
-    );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText(/Your own office time is not counted yet/),
-    );
-    // RETENTION — defaults to All recurring plans and toggles cleanly to Monthly dues
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Recurring plans trend"),
-    );
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Recurring plans movement"),
-    );
-    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues" }));
+    // RETENTION
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("14d Re-Service (30d)"),
-    );
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Monthly dues trend"),
-    );
-    // Monthly dues movement: month strip + waterfall rows + in-progress flag
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Monthly dues movement"),
     );
     // Churn Pareto card + always-visible unclassified share
     expect(document.getElementById("retention")).toContainElement(
@@ -484,14 +346,13 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("42.9% unclassified"),
     );
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Churned (1)"),
-    );
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("in progress"),
-    );
-    expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Retention by cohort"),
     );
+    // Numbers the Overview shows, or that are not about growth, left Reports (owner 2026-12-24).
+    for (const gone of ["Scorecard", "This month vs same days last month", "Weekly & buyer numbers", "Revenue by city", "Lead funnel",
+      "Adjusted EBITDA bridge", "Service mix", "Office cost per stop", "Owner reliance", "By ZIP", "Recurring plans trend"]) {
+      expect(screen.queryByText(gone), gone).not.toBeInTheDocument();
+    }
     // CASH
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Prepaid Owed"),
@@ -548,10 +409,10 @@ describe("DashboardPageV2 sections", () => {
 
   it("suppresses every retry control while a retry batch is already running", async () => {
     const fetchFixture = adminFetch.getMockImplementation();
-    adminFetch.mockImplementation((path, options) => path.includes("/ebitda-bridge")
+    adminFetch.mockImplementation((path, options) => path.includes("/cross-sell")
       ? Promise.reject(new Error("Unavailable")) : fetchFixture(path, options));
     renderPage();
-    await screen.findByText("Could not load profitability.");
+    await screen.findByText("Could not load customers with 2+ services.");
     await act(async () => {});
     const retry = screen.getAllByRole("button", { name: "Retry" })[0];
     const completedCalls = adminFetch.mock.calls.length;
@@ -656,9 +517,6 @@ describe("DashboardPageV2 sections", () => {
         momentum: null,
         ar: { days: null, open: null, overdueCount: null },
         retention: { pct: null, lost: null },
-        // 3 techs, so the leaderboard card is live and its failed read shows.
-        financial: { ...CORE_KPIS.financial, activeTechs: 3 },
-        leaderboard: null,
         sales: { ...CORE_KPIS.sales, callToBooking: null, inboundCalls: null },
         billing: {
           ...CORE_KPIS.billing, collectionFailed: true, collectionRate: null, issuedCount: 0,
@@ -673,12 +531,8 @@ describe("DashboardPageV2 sections", () => {
         ...FIXTURES["/admin/dashboard/cash-runway"],
         opening: { bank_usd: 15200, partial: true, card_owed_usd: null },
       },
-      "/admin/dashboard/ops-scoreboard": {
-        ...FIXTURES["/admin/dashboard/ops-scoreboard"],
-        customerPickerConversion: { error: "unavailable" },
-      },
     };
-    const down = ["/admin/dashboard/sales-capture", "/admin/dashboard/revenue-by-city"];
+    const down = ["/admin/dashboard/sales-capture", "/admin/dashboard/cross-sell"];
     adminFetch.mockImplementation((path, options) => {
       const key = path.split("?")[0];
       if (down.includes(key)) return Promise.reject(new Error("down"));
@@ -688,8 +542,7 @@ describe("DashboardPageV2 sections", () => {
 
     // Both failed cards stay on the page and say so.
     expect(await screen.findByText("Could not load sales capture.", {}, { timeout: 20000 })).toBeInTheDocument();
-    expect(screen.getByText("Could not load revenue by city.")).toBeInTheDocument();
-    expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
+    expect(screen.getByText("Could not load customers with 2+ services.")).toBeInTheDocument();
     for (const label of [
       "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
       "Collection Rate", "AR Days", "Autopay Coverage", "Card Balance Owed",
@@ -699,7 +552,6 @@ describe("DashboardPageV2 sections", () => {
       expect(tile, label).toMatch(/unavailable$/);
     }
     expect(screen.getAllByText(/ · card balance not counted$/)).toHaveLength(2);
-    expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
   }, 30000);
 
   it("passes the alerts response's failed checks to the action inbox instead of All clear", async () => {

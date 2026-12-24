@@ -1,9 +1,9 @@
 // admin-ui-standard: v1
 // The Overview's strip for today, and how its cards write numbers. Pure: no React, no fetches.
 import { isETToday } from "../../../lib/timezone";
-import { MISSING_SUB } from "./owner-scorecard";
 
 const DASH = "—";
+const MISSING_SUB = { loading: "Loading", unavailable: "Unavailable", none: "No data yet" };
 export const money = (n) => `${n < 0 ? "−" : ""}$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
 export const signedMoney = (n) => (Math.round(n) > 0 ? `+${money(n)}` : money(n));
 export const percent = (n) => `${n < 0 ? "−" : ""}${Math.abs(n)}%`;

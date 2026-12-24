@@ -2,53 +2,11 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import OpsScoreboardCard from "./OpsScoreboardCard";
 import CashRunwayCard from "./CashRunwayCard";
 
 afterEach(cleanup);
-
-describe("OpsScoreboardCard", () => {
-  it("renders voicemail alert, drive/stop, bookings, route adherence, and picker conversion", () => {
-    render(
-      <OpsScoreboardCard
-        data={{
-          window: { from: "2026-11-20", to: "2026-11-26" },
-          aiCallShare: { aiHandled: 10, transferred: 2, humanAnswered: 3, voicemail: 5, share: 0.67 },
-          driveMinutesPerStop: { share: 11.4, timedStops: 42, completedStops: 45, vanDrivingMiles: 312.6 },
-          bookingsWithoutStaff: { share: 0.4, ai: 3, customerSelfServe: 1, staff: 6, aiPendingReview: 2 },
-          aiRouteDays: { share: 0.75, daysFollowed: 6, denominator: 8 },
-          customerPickerConversion: { numerator: 5, denominator: 10, share: 0.5 },
-        }}
-      />,
-    );
-    const vmVal = screen.getByText("25%");
-    expect(vmVal.className).toContain("text-alert-fg");
-    expect(screen.getByText("11.4m")).toBeInTheDocument();
-    expect(screen.getByText(/313 van mi/)).toBeInTheDocument();
-    expect(screen.getByText("40%")).toBeInTheDocument();
-    expect(screen.getByText(/2 pending/)).toBeInTheDocument();
-    expect(screen.getByText("75%")).toBeInTheDocument();
-    expect(screen.getByText(/50%/)).toBeInTheDocument();
-  });
-
-  it("handles degraded sub-metrics without crashing", () => {
-    render(
-      <OpsScoreboardCard
-        data={{
-          window: { from: "2026-11-20", to: "2026-11-26" },
-          aiCallShare: { error: "unavailable" },
-          driveMinutesPerStop: { error: "unavailable" },
-          bookingsWithoutStaff: { error: "unavailable" },
-          aiRouteDays: { error: "unavailable" },
-        }}
-      />,
-    );
-    expect(screen.getByText("call data unavailable")).toBeInTheDocument();
-    expect(screen.getByText("drive data unavailable")).toBeInTheDocument();
-  });
-});
 
 describe("CashRunwayCard", () => {
   it("renders bank balance, card owed, 13-week lows, alerts on negative balance, and links to Banking", () => {

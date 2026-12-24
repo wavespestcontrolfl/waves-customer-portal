@@ -266,20 +266,6 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
   );
 }
 
-// ─── Service mix ──────────────────────────────────────────────────
-
-// `mix` is an array of { category, service_count, pct_of_total }.
-export function ServiceMixBars({ mix = [] }) {
-  if (!mix.length) return <EmptyState>No completed services this period</EmptyState>;
-  return (
-    <ul className="m-0 list-none space-y-3 p-0">
-      {mix.map((m) => (
-        <BarRow as="li" key={m.category} label={m.category} value={`${fmtInt(m.service_count)} · ${m.pct_of_total}%`} share={m.pct_of_total} />
-      ))}
-    </ul>
-  );
-}
-
 // ─── Estimate funnel (horizontal bars) ────────────────────────────
 
 // `funnel` { sent, viewed, accepted, declined, pending } counts what happened in
@@ -402,20 +388,6 @@ export function AgingBar({ aging = {}, totalOutstanding, totalOverdue }) {
         ))}
       </ul>
     </div>
-  );
-}
-
-// ─── Revenue by city ──────────────────────────────────────────────
-
-export function RevenueByCity({ cities = [] }) {
-  if (!cities.length) return <EmptyState>No completed-service revenue this period</EmptyState>;
-  const top = Math.max(...cities.map((c) => c.revenue || 0), 1);
-  return (
-    <ul className="m-0 list-none space-y-3 p-0">
-      {cities.map((c) => (
-        <BarRow as="li" key={c.city} label={c.city} value={`${fmtMoneyCompact(c.revenue)} · ${c.jobs} jobs`} share={(c.revenue / top) * 100} />
-      ))}
-    </ul>
   );
 }
 
@@ -607,34 +579,6 @@ export function RetentionCohortGrid({ cohorts = [], maxOffset = 0 }) {
         </tbody>
       </table>
     </UiSurface>
-  );
-}
-
-// ─── Tech leaderboard ─────────────────────────────────────────────
-
-// The unassigned row is work nobody is credited for (visits saved without a technician), so it is red.
-export function TechLeaderboardBars({ leaderboard = [] }) {
-  if (!leaderboard.length) return <EmptyState>No technician activity this period</EmptyState>;
-  const top = Math.max(...leaderboard.map((t) => t.revenue || 0), 1);
-  return (
-    <ul className="m-0 list-none space-y-4 p-0">
-      {leaderboard.map((t, i) => (
-        <BarRow
-          as="li"
-          key={t.techId || `unassigned-${i}`}
-          label={<span className={cn(t.unassigned && 'text-alert-fg')}>{i + 1}. {t.name} · {t.jobs} jobs</span>}
-          value={fmtMoney(t.revenue)}
-          share={(t.revenue / top) * 100}
-          color={t.unassigned ? CHART_ALERT : CHART_SUCCESS}
-        >
-          <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-14 text-ink-secondary u-nums">
-            <span>{fmtMoney(t.rpmh)} per man-hour</span>
-            <span className={cn(t.margin < 40 && 'font-medium text-alert-fg')}>{t.margin}% margin</span>
-            <span className={cn(t.callbackRate >= 6 && 'font-medium text-alert-fg')}>{t.callbackRate}% callbacks</span>
-          </div>
-        </BarRow>
-      ))}
-    </ul>
   );
 }
 

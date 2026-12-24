@@ -95,11 +95,10 @@ function DashboardPageV2({ isMobile }) {
     isMobile ? mobileTab : "all", periodQS,
   );
   const {
-    data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
-    callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines, mix,
-    revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
-    mrrBridge, recurringPlansBridge, revenueOverview, profitByZip, churnReasons, staleVisits, buyerView,
-    opsScoreboard, paidCallbacks, reportEngagement, cashForecast,
+    data, kpis, compare, salesCapture, funnel, aging, cohort, capAlloc,
+    callsBySource, leadsBySource, channelMix, serviceLines, reviewTrend, today, billing, alerts, kpiHistory, crossSell, opsMetrics,
+    revenueOverview, churnReasons, staleVisits, buyerView,
+    paidCallbacks, reportEngagement, cashForecast,
   } = values;
   const kpiTargets = useMemo(() => Object.fromEntries(
     (values.kpiTargets?.targets || []).map((row) => [row.metric, row]),
@@ -182,7 +181,7 @@ function DashboardPageV2({ isMobile }) {
       {sectionVisible("today") && (
         <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
           alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
-          buyerView={buyerView} opsScoreboard={opsScoreboard} paidCallbacks={paidCallbacks} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics} compare={compare}
+          paidCallbacks={paidCallbacks}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
 
@@ -214,12 +213,11 @@ function DashboardPageV2({ isMobile }) {
           compare={compare}
           salesCapture={salesCapture}
           funnel={funnel}
-          revenueByCity={revenueByCity}
           capAlloc={capAlloc}
           callsBySource={callsBySource}
           leadsBySource={leadsBySource}
           channelMix={channelMix}
-          leadFunnel={leadFunnel} leadReports={values}
+          leadReports={values}
           attributionLoading={attributionLoading}
           attributionError={attributionError}
           serviceLines={serviceLines}
@@ -232,12 +230,9 @@ function DashboardPageV2({ isMobile }) {
         <ProfitSection
           pending={pending}
           onRetry={retryFeed}
-          mix={mix}
-          ebitda={ebitda}
-          officeCost={officeCost}
           crossSell={crossSell}
           opsMetrics={opsMetrics}
-          profitByZip={profitByZip} revenueOverview={revenueOverview}
+          revenueOverview={revenueOverview}
           {...kpiStripProps}
         />
       )}
@@ -246,9 +241,6 @@ function DashboardPageV2({ isMobile }) {
         <RetentionSection
           pending={pending}
           onRetry={retryFeed}
-          mrrTrend={mrrTrend}
-          mrrBridge={mrrBridge}
-          recurringPlansBridge={recurringPlansBridge}
           churnReasons={churnReasons}
           cohort={cohort}
           reviewTrend={reviewTrend}

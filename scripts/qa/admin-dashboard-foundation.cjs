@@ -95,23 +95,16 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/billing-health') return { summary: { total_billable: 173, autopay_active: 70, autopay_chargeable: 70, autopay_unchargeable: 0, autopay_paused: 0, no_payment_method: 0, failed_last_30_days: 0, in_retry_queue: 0, escalated_last_30_days: 0, expiring_cards_60_days: 0, charged_this_month: 10 } };
   if (api === '/admin/dashboard/alerts') return { alerts: [] };
   if (api === '/admin/dashboard/funnel') return { funnel: { sent: 5, viewed: 4, accepted: 2, declined: 1, pending: 2 }, rates: { view_rate: 80, close_rate: 40, decline_rate: 20 }, by_service: [] };
-  if (api === '/admin/dashboard/profit-by-zip') return { zips: [] };
   if (api === '/admin/dashboard/aging') return { aging: { current: 300, days_30: 150 }, invoice_count: 2, total_outstanding: 450, total_overdue: 150 };
-  if (api === '/admin/dashboard/mrr-trend') return { trend: [], avg_growth_pct: 2 };
-  if (api === '/admin/dashboard/service-mix') return { mix: [], total_services: 4 };
   if (api === '/admin/dashboard/service-lines') return { lines: [], total: 497 };
-  if (api === '/admin/dashboard/revenue-by-city') return { cities: [], total: 497 };
   if (api === '/admin/dashboard/review-trend') return { trend: [], total: 180, avgRating: 5 };
   if (api === '/admin/dashboard/retention-cohort') return { cohorts: [], maxOffset: 0 };
   if (api === '/admin/ads/capital-allocation') return { channels: [] };
   if (api === '/admin/dashboard/kpi-history') return { series: {} };
   if (api === '/admin/kpi-targets') return { targets: [] };
-  if (api === '/admin/dashboard/ebitda-bridge') return { rows: [], revenue: 0 };
-  if (api === '/admin/dashboard/office-cost-per-stop') return { months: [], trailing: {} };
   if (api === '/admin/dashboard/cross-sell') return { series: [], now: { asOf: '2026-09-11', recurringCustomers: 0, multiServiceCustomers: 0, share: null }, sources: {}, pestOnly: [] };
   if (api === '/admin/dashboard/ops-buyer-metrics') return { errors: {}, ownerReliance: null, revenuePerRouteDay: null, routeFill: null, returnVisitRate: null };
   if (api === '/admin/dashboard/buyer-view') return { months: { count: 0 }, revenue: {}, recurring: {}, planRevenueKept: {}, grossMargin: {}, ownerProfit: {}, officeCost: {} };
-  if (api === '/admin/dashboard/mrr-bridge') return { months: [] };
   if (api === '/admin/revenue/overview') return { byServiceLine: [] };
   if (api === '/admin/dashboard/churn-reasons') return { reasons: [], totals: { customers: 0, mrr: 0 } };
   if (api === '/admin/command-center/stale-visits') return { visits: [], total: 0 };
@@ -125,12 +118,9 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/ai/admin/calls/route-calibration') return { windowDays: 30, total: 40, accepted: 36, denied: 4, denyRate: 0.1, byAction: [{ key: 'auto_route', denied: 3, total: 30 }, { key: 'needs_review', denied: 1, total: 10 }] };
   if (api === '/admin/dashboard/leads-by-source') return { sources: [], period: { label: 'This month' } };
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };
-  if (api === '/admin/dashboard/lead-funnel') return { sources: [], totals: {} };
-  if (api === '/admin/dashboard/ops-scoreboard') return { window: { from: '2026-09-04', to: '2026-09-10' }, aiCallShare: { aiHandled: 10, transferred: 2, humanAnswered: 8, voicemail: 5 }, driveMinutesPerStop: { share: 11.4, timedStops: 18, completedStops: 20, vanDrivingMiles: 140 }, bookingsWithoutStaff: { share: 0.4, ai: 2, customerSelfServe: 2, staff: 6 }, aiRouteDays: { share: 0.85, daysFollowed: 6, denominator: 7 }, customerPickerConversion: { share: 0.5, numerator: 2, denominator: 4 } };
   if (api === '/admin/dashboard-ops/paid-callbacks') return { items: [] };
   if (api === '/admin/dashboard/report-engagement') return { total: { visits: 0, openRatePct: null, reservice14dCount: 0, reservice14dPct: null } };
   if (api === '/admin/dashboard/cash-runway') return { today: '2026-09-11', window_end: '2026-12-11', opening: { bank_usd: 15000, card_owed_usd: 1200, partial: false }, expected_available: true, lowest: { booked: { usd: 12000, week_start: '2026-10-05' }, expected: { usd: 14500, week_start: '2026-10-12' } } };
-  if (api === '/admin/dashboard/recurring-plans-bridge') return { today: '2026-09-11', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 0, monthly: 0, byLane: {} }, months: [] };
   if (api === '/admin/leads/analytics/lost') return { reasons: [{ reason: 'no_response', count: 3 }, { reason: 'price', count: 1 }] };
   if (api === '/admin/leads/analytics/quote-paths') return { bookedDays: 14, paidDays: 30, minGroup: 30, existingCustomers: 2, rows: [
     { path: 'form', label: 'Quote request', people: 80, stillOpen: 7, priceSeen: 20, linkSent: 24, booked: 16, assessment: 12, paid: 15, paidOf: 60, small: false },

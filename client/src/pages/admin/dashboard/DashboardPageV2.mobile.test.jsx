@@ -79,11 +79,9 @@ const FIXTURES = {
   "/admin/dashboard/alerts": { alerts: [] },
   "/admin/dashboard/today-completion": { total: 0, completed: 0 },
   "/admin/command-center/stale-visits": { visits: [] },
-  "/admin/dashboard/ops-scoreboard": { window: { from: "2026-07-01", to: "2026-07-07" } },
   "/admin/dashboard-ops/paid-callbacks": { items: [] },
   "/admin/dashboard/report-engagement": { total: { visits: 0 } },
   "/admin/dashboard/cash-runway": { opening: { bank_usd: 1000 } },
-  "/admin/dashboard/recurring-plans-bridge": { today: "2026-07-01", reconstructed: true, basis: "customers_lifecycle", summary: { customers: 0, monthly: 0, byLane: {} }, months: [] },
 };
 
 function mockFetch() {
@@ -126,7 +124,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
   it.each([
     ["Growth", "/admin/dashboard/funnel", "estimate funnel", "No estimates sent this period", { funnel: {}, rates: {} }, "No estimates sent this period"],
     ["Growth", "/admin/ads/capital-allocation", "lead sources", "No leads in the last 90 days", { channels: [] }, "No leads in the last 90 days"],
-    ["Profit", "/admin/dashboard/service-mix", "service mix", "0 completed services this month", { mix: [], total_services: 8 }, "8 completed services this month"],
+    ["Profit", "/admin/dashboard/cross-sell", "customers with 2+ services", "0.0%", { series: [], now: { share: 0.12 } }, "12.0%"],
     ["Retention", "/admin/dashboard/review-trend", "reviews", "0 reviews · —★ avg", { trend: [], total: 12, avgRating: 5 }, "12 reviews · 5★ avg"],
     ["Cash", "/admin/dashboard/aging", "accounts receivable", "No outstanding invoices", { aging: {}, invoice_count: 4 }, "4 open invoices"],
     ["Cash", "/admin/billing-health", "billing health", "0 billable · 0 charged this month", { summary: { total_billable: 7 } }, "7 billable · 0 charged this month"],

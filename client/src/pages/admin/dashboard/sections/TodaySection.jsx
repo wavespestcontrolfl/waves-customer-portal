@@ -1,18 +1,11 @@
 // admin-ui-standard: v1
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../../components/ui";
-import { ChartCard, fmtMoney } from "../../../../components/dashboard/chartPrimitives";
+import { fmtMoney } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
-import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
-import BuyerViewRow from "../BuyerViewRow";
-import OpsScoreboardCard from "../OpsScoreboardCard";
 import PaidCallbacksCard from "../PaidCallbacksCard";
-import OwnerScorecard from "../OwnerScorecard";
-import PaceCard from "../PaceCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import { RowLink } from "../RowLink";
-import FoldCard from "../FoldCard";
-import { formatETDateOnly } from "../../../../lib/timezone";
 
 const CHECK_NAMES = new Map([
   ["ar_overdue_60", "invoices 60+ days overdue"],
@@ -109,23 +102,6 @@ function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, 
   );
 }
 
-function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
-  const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
-  const opsSub = opsScoreboard?.window && `${day(opsScoreboard.window.from)} to ${day(opsScoreboard.window.to)}`;
-  return (
-    <FoldCard title="Weekly & buyer numbers" folded>
-      <div className="space-y-3">
-        <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
-        <ChartCard title="Weekly ops scoreboard" sub={opsSub}>
-          <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
-            <OpsScoreboardCard data={opsScoreboard} />
-          </DashboardFeed>
-        </ChartCard>
-      </div>
-    </FoldCard>
-  );
-}
-
 // The callback tile's lines: the count with what a costed callback costs in labor and products, then the industry's
 // (NPMA/PCT 2023, 596 firms). A callback with no cost record is named on its own line. A feed without the cost fields
 // keeps the count alone.
@@ -150,10 +126,7 @@ export default function TodaySection({
   onRetry,
   today,
   staleVisits,
-  buyerView,
-  opsScoreboard,
   paidCallbacks,
-  recurringPlansBridge, capAlloc, opsMetrics, compare,
   kpis, kpisLoading, kpisError, kpiTargets, kpiHistory,
 }) {
   return (
@@ -171,8 +144,6 @@ export default function TodaySection({
         pending={pending}
         onRetry={onRetry}
       />
-      <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
-      <PaceCard data={compare} pending={pending.compare} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <div className="mb-4">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
@@ -200,12 +171,6 @@ export default function TodaySection({
           )}
         </KpiStrip>
       </div>
-      <TodayExtraReports
-        buyerView={buyerView}
-        opsScoreboard={opsScoreboard}
-        pending={pending}
-        onRetry={onRetry}
-      />
     </DashboardSection>
   );
 }

@@ -11,7 +11,6 @@ import {
 import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile, signed } from "../KpiTile";
-import RecurringPlansToggleCard from "../RecurringPlansToggleCard";
 import ChurnParetoCard from "../ChurnParetoCard";
 
 // New minus lost. `change` is missing when the read failed. Keeps its sign-based red; there is no default target.
@@ -85,7 +84,7 @@ function RetentionKpiTiles({ kpis, kpiTargets, kpiHistory, reportEngagement }) {
   );
 }
 
-// RETENTION: are customers staying? Net movement first, then why it moved, who stays by signup month, why they leave,
+// RETENTION: are customers staying? Net movement first, then who stays by signup month, why they leave,
 // and what they say about us.
 export default function RetentionSection({
   kpis,
@@ -93,9 +92,6 @@ export default function RetentionSection({
   kpisError,
   kpiTargets,
   kpiHistory,
-  mrrTrend,
-  mrrBridge,
-  recurringPlansBridge,
   churnReasons,
   cohort,
   reviewTrend,
@@ -118,14 +114,6 @@ export default function RetentionSection({
           )}
         </KpiStrip>
       </div>
-
-      <RecurringPlansToggleCard
-        recurringPlansBridge={recurringPlansBridge}
-        mrrTrend={mrrTrend}
-        mrrBridge={mrrBridge}
-        pending={pending}
-        onRetry={onRetry}
-      />
 
       <FoldCard title="Retention by cohort" sub="% of each signup month still active · last 12 months">
         <DashboardFeed {...feed("cohort", cohort, "retention cohorts")}>

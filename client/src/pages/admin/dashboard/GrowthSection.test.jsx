@@ -13,10 +13,8 @@ const props = {
   funnel: { funnel: {}, rates: {} },
   capAlloc: { channels: [] },
   serviceLines: { lines: [], caveats: [] },
-  revenueByCity: { cities: [], total: 0 },
   callsBySource: { sources: [] },
   leadsBySource: { sources: [] },
-  leadFunnel: { sources: [] },
   leadReports: { lostReasons: { reasons: [] }, quotePaths: { rows: [] }, consultations: { booked: 0 },
     callsThisMonth: { start: '2026-12-01', total: 0, sources: [] }, callPipeline: { processing: 0 }, routeCalibration: { total: 0, byAction: [] } },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
@@ -39,11 +37,8 @@ it('keeps independent growth panels usable when the main feed fails', () => {
 it('labels retained growth and channel data as stale without removing it', () => {
   const retry = vi.fn();
   const error = new Error('offline');
-  mount({ data, onRetry: retry, errors: { data: error, leadFunnel: error },
-    leadFunnel: { sources: [{ sourceKey: 'paid', source: 'Paid search', leads: 3, completed: 1 }], totals: { leads: 3, completed: 1 } },
-  });
+  mount({ data, onRetry: retry, errors: { data: error, serviceLines: error } });
   expect(screen.getByText('Active Customers')).toBeInTheDocument();
-  expect(screen.getByText('Paid search')).toBeInTheDocument();
   const alerts = screen.getAllByRole('alert');
   expect(alerts).toHaveLength(2);
   for (const alert of alerts) expect(alert).toHaveTextContent('Showing last loaded data');
@@ -56,12 +51,10 @@ it('counts wins and losses when no quote amount gives a capture rate', () => {
   expect(screen.getByText('1 won · 0 lost')).toBeInTheDocument();
 });
 
-it('says a marketing card is unavailable, with a retry, instead of showing an empty one', () => {
+it('says marketing attribution is unavailable, with a retry, instead of showing an empty one', () => {
   const retry = vi.fn();
-  mount({ data, onRetry: retry, attributionError: new Error('offline'), leadFunnel: undefined });
-  for (const label of ['marketing attribution', 'lead funnel']) {
-    expect(screen.getByText(`Could not load ${label}.`)).toBeInTheDocument();
-  }
+  mount({ data, onRetry: retry, attributionError: new Error('offline') });
+  expect(screen.getByText('Could not load marketing attribution.')).toBeInTheDocument();
   expect(screen.queryByText('No attribution data in this window')).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
   expect(retry).toHaveBeenCalledOnce();
@@ -78,7 +71,7 @@ it('shows recurring revenue from every plan customer, and a dash rather than $0 
   expect(screen.queryByText('$0')).not.toBeInTheDocument();
 });
 
-it('shows this month\'s revenue once, on the revenue card, and leaves monthly dues to the Retention tab', () => {
+it('shows this month\'s revenue once, on the revenue card, and no monthly dues', () => {
   const compare = { deltas: { revenue: -12.5 }, against: { label: 'Last month to date', series: [] }, period: { series: [] } };
   mount({ data, compare });
   expect(screen.getByText('$123 · ↓ 12.5% vs last month to date')).toBeInTheDocument();
@@ -93,7 +86,7 @@ it('puts Log cost with the report that counts logged costs', () => {
   const page = document.body.textContent;
   const at = (text) => page.indexOf(text);
   expect(at('Log cost')).toBeGreaterThan(at('Marketing attribution'));
-  expect(at('Log cost')).toBeLessThan(at('Lead funnel'));
+  expect(at('Log cost')).toBeLessThan(at('Why leads were lost'));
   expect(at('Marketing attribution')).toBeGreaterThan(at('Lead sources'));
 });
 
