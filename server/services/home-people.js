@@ -54,12 +54,12 @@ async function answerNotADuplicate(trx, a, b, by) {
     .where('customer_duplicate_dismissals.reason', undone());
 }
 
-// The home's saved property that is also the other person's address, when there is one.
+// The home's saved property that is also the other person's address. Two of them = nobody said which, so none.
 async function sharedProperty(trx, homeId, personId) {
-  const row = await trx('customer_properties as h').join('customer_properties as p', 'p.address_key', 'h.address_key')
+  const shared = await trx('customer_properties as h').join('customer_properties as p', 'p.address_key', 'h.address_key')
     .where({ 'h.customer_id': homeId, 'h.active': true, 'p.customer_id': personId, 'p.active': true })
-    .whereRaw("COALESCE(h.address_key, '') <> ''").orderBy('h.id').first('h.id');
-  return row?.id || null;
+    .whereRaw("COALESCE(h.address_key, '') <> ''").distinct('h.id').limit(2);
+  return shared.length === 1 ? shared[0].id : null;
 }
 
 async function checkAgentMay(trx, a, b, history) {
@@ -132,30 +132,43 @@ async function carryAnswer(trx, winnerId, personId, reason) {
   const [a, b] = ordered(winnerId, personId);
   const pair = { customer_id_a: a, customer_id_b: b };
   const before = await trx('customer_duplicate_dismissals').where(pair).forUpdate().first('reason', 'created_by');
-  if (before && (before.reason !== undone() || reason === undone())) return null;
+  const fromTies = [ANSWER, undone()];
+  if (before && (!fromTies.includes(before.reason) || before.reason === reason)) return null;
   await trx('customer_duplicate_dismissals').insert({ ...pair, reason, created_by: BY_MERGE })
-    .onConflict(['customer_id_a', 'customer_id_b']).merge(['reason', 'created_by']).where('customer_duplicate_dismissals.reason', undone());
+    .onConflict(['customer_id_a', 'customer_id_b']).merge(['reason', 'created_by']).whereIn('customer_duplicate_dismissals.reason', fromTies);
   return { pair, reason, before: before || null };
+}
+
+// Which of these ties to one person the kept customer has after a merge: one a person set, the kept customer's own first.
+// The agent's stays only where no person took a tie to them away from either record.
+function tieThatStays(ties, winnerId) {
+  const live = ties.filter((row) => !row.removed_at).sort((a, b) => (b.side === winnerId) - (a.side === winnerId));
+  const staffRemoved = ties.some((row) => row.removed_at && row.removed_by !== BY_MERGE);
+  return live.find((row) => row.source === 'person') || (staffRemoved ? null : live[0]) || null;
 }
 
 /**
  * A merge, before its sweep moves the retired record's rows (customer-dedupe.js). A tie between the two being merged ends,
- * and where both were tied to one person the kept customer's tie stays. The record it returns goes in the merge's journal.
+ * and where both were tied to one person one tie stays (tieThatStays). The record it returns goes in the merge's journal.
  */
 async function endTiesBeforeMerge(trx, winnerId, loserId) {
   const both = [winnerId, loserId];
   const rows = await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('id').forUpdate()
     .select('*', trx.raw('updated_at::text AS changed_at'));
-  const of = (id) => rows.filter((row) => row.customer_id === id || row.person_customer_id === id);
-  const live = (list) => list.filter((row) => !row.removed_at);
-  const kept = new Set(live(of(winnerId)).map((row) => other(row, winnerId)));
-  const ended = live(of(loserId)).filter((row) => other(row, loserId) === winnerId || kept.has(other(row, loserId))).map(({ id, changed_at }) => ({ id, changed_at }));
-  if (ended.length) await trx('home_people').whereIn('id', ended.map(({ id }) => id)).update({ removed_at: now(trx), removed_by: BY_MERGE, updated_at: now(trx) });
-  const tied = new Set(live(of(loserId)).map((row) => other(row, loserId)));
-  const answers = [];
-  for (const personId of new Set(of(loserId).map((row) => other(row, loserId)))) {
-    if (personId !== winnerId) answers.push(await carryAnswer(trx, winnerId, personId, tied.has(personId) ? ANSWER : undone()));
+  const pairs = new Map();
+  for (const row of rows) {
+    const side = [row.customer_id, row.person_customer_id].includes(winnerId) ? winnerId : loserId;
+    const personId = other(row, side);
+    pairs.set(personId, [...(pairs.get(personId) || []), { ...row, side }]);
   }
+  const ended = [];
+  const answers = [];
+  for (const [personId, ties] of pairs) {
+    const stays = both.includes(personId) ? null : tieThatStays(ties, winnerId);
+    ended.push(...ties.filter((row) => !row.removed_at && row !== stays).map(({ id, changed_at }) => ({ id, changed_at })));
+    if (!both.includes(personId)) answers.push(await carryAnswer(trx, winnerId, personId, stays ? ANSWER : undone()));
+  }
+  if (ended.length) await trx('home_people').whereIn('id', ended.map(({ id }) => id)).update({ removed_at: now(trx), removed_by: BY_MERGE, updated_at: now(trx) });
   return { ended, answers: answers.filter(Boolean) };
 }
 

@@ -102,6 +102,13 @@ maybeDescribe('people at a home (live Postgres)', () => {
     expect(await listed(a, b)).toBe(false);
   });
 
+  test('two homes in common leave the address blank: nobody said which', async () => {
+    const ids = await family();
+    for (const n of [1, 2]) for (const id of Object.values(ids)) await db('customer_properties').insert({ customer_id: id, active: true, address_key: `fixture-both-${serial}-${n}`, ...home(9900 + n) });
+    await tie(ids);
+    expect(await Home.listHomePeople(ids.homeId)).toEqual([expect.objectContaining({ address: null })]);
+  });
+
   test('a new role keeps the address the tie was made at, after the person moved away', async () => {
     const at = home(9800 + serial);
     const ids = { homeId: await customer('Grace', 'Fixture', at), personId: await customer('Pat', 'Tenantfixture', at) };
@@ -175,6 +182,30 @@ maybeDescribe('people at a home (live Postgres)', () => {
       await tie({ homeId: copyId, personId: ids.personId }, { role: 'other' });
       await merge(ids.homeId, copyId);
       expect(await Home.listHomePeople(ids.homeId)).toEqual([expect.objectContaining({ customerId: ids.personId, role: 'realtor' })]);
+    });
+
+    describe('where a person and the agent disagree across the two records', () => {
+      const byAgent = (homeId, personId) => tie({ homeId, personId }, { source: 'agent', role: 'household' });
+      const takenAway = async (homeId, personId) => { await tie({ homeId, personId }); await Home.removeHomePerson({ customerId: homeId, otherId: personId, removedBy: 'admin:Fixture' }); };
+
+      test.each([
+        ["the duplicate's staff tie beats the kept record's agent tie", byAgent, (h, p) => tie({ homeId: h, personId: p }, { role: 'realtor' }), ['realtor'], 'home_tie'],
+        ["the agent's tie does not return where staff took one off the kept record", takenAway, byAgent, [], 'undo_merge'],
+        ["the agent's tie ends where staff took one off the duplicate", byAgent, takenAway, [], 'undo_merge'],
+      ])('%s, and an undo puts both back', async (_what, onKept, onCopy, roles, reason) => {
+        const { homeId, personId } = await family();
+        const copyId = await copyOf(homeId);
+        await onKept(homeId, personId);
+        await onCopy(copyId, personId);
+        await db('notification_prefs').whereIn('customer_id', [homeId, copyId]).del();
+        const state = async () => Promise.all([homeId, copyId].map(async (id) => [(await Home.listHomePeople(id)).map((p) => p.role), (await answer(id, personId)).reason]));
+        const before = await state();
+        const { journalId } = await merge(homeId, copyId);
+        expect((await Home.listHomePeople(homeId)).map((p) => p.role)).toEqual(roles);
+        expect((await answer(homeId, personId)).reason).toBe(reason);
+        await dedupe.revertMerge({ journalId, performedBy: 'fixture' });
+        expect(await state()).toEqual(before);
+      });
     });
 
     test('undone, brings back a tie it ended and takes back the answers it carried, but not one a person gave since', async () => {
