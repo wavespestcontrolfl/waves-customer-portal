@@ -37,6 +37,9 @@ const CALLERS = freezeEntries({
   // Staff, can answer: the admin estimate tool's own lookup route (occupancy
   // buttons on the panel; wholeProperty for an association job).
   admin_estimate_tool: { surface: 'staff', suiteSizing: true, livePermitLookup: true, termiteBaitWalls: true, calls: 1, file: 'routes/property-lookup-v2.js', why: 'the panel asks and answers the scope question' },
+  // The county wall length a staff quote counts termite bait stations on: a free cache-only re-read when the estimate
+  // tool prices or saves, so a length posted by a browser is never used.
+  staff_bait_length: { surface: 'staff', suiteSizing: false, livePermitLookup: false, termiteBaitWalls: true, calls: 1, file: 'services/termite-bait-length-source.js', why: 'cache-only; reads the measured walls and nothing else' },
   // Automation that drafts a priced estimate from a call: the composer's own
   // commercial verdict answers for it, and an unresolved scope goes red.
   estimator_engine: { surface: 'automation', suiteSizing: true, livePermitLookup: true, termiteBaitWalls: true, calls: 1, file: 'services/estimator-engine/index.js', why: 'the engine answers scope from the call and refuses to price an unresolved one' },

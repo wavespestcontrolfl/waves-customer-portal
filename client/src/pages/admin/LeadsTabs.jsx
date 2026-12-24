@@ -66,6 +66,10 @@ const DRAFT_HOLD_LABELS = {
   open_parcel_basis_unconfirmed_footprint: "Confirm bed area",
   low_confidence_turf_requires_field_verification: "Confirm lawn area",
   zero_turf_verified: "No turf verified",
+  termite_bait_county_photo_disagree: "Check station count",
+  termite_bait_photo_unavailable: "Check station count",
+  termite_bait_cage_unconfirmed: "Check station count",
+  termite_bait_length_unusual: "Check station count",
 };
 
 function leadDraftSummaryText(preview) {
