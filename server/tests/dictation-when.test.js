@@ -1,0 +1,62 @@
+const { readWhen } = require('../services/dictation-when');
+
+// Thursday, December 24, 2026, 9:30 AM Eastern.
+const NOW = new Date('2026-12-24T14:30:00Z');
+const send = (words, extra) => readWhen(words, { kind: 'datetime', future: true, ...extra }, NOW);
+const date = (words, extra) => readWhen(words, { kind: 'date', ...extra }, NOW);
+
+describe('a spoken send time', () => {
+  test.each([
+    ['Hey, can you send this Monday at 8 a.m.?', ['2026-12-28T08:00']],
+    ['Send it at Monday at 8 a.m.', ['2026-12-28T08:00']],
+    ['Send this tomorrow at 8', ['2026-12-25T08:00']],
+    ['Friday at two', ['2026-12-25T14:00']],
+    ['send it at 3:15 pm', ['2026-12-24T15:15']],
+    ['December 30th at noon', ['2026-12-30T12:00']],
+    ['in two weeks at 9 am', ['2027-01-07T09:00']],
+  ])('%s', (words, values) => expect(send(words)).toEqual({ values, missing: null }));
+
+  test('two different days, or a six that could be morning or evening, are both offered', () => {
+    expect(send('Send this tomorrow at Monday at 8 a.m.').values).toEqual(['2026-12-25T08:00', '2026-12-28T08:00']);
+    expect(send('Monday at 6').values).toEqual(['2026-12-28T06:00', '2026-12-28T18:00']);
+  });
+
+  test('nothing is guessed: no clock time, a vague one, a past one', () => {
+    expect(send('send it immediately')).toEqual({ values: [], missing: 'time' });
+    expect(send('Friday evening')).toEqual({ values: [], missing: 'time' });
+    expect(send('Friday morning')).toEqual({ values: [], missing: 'time' });
+    expect(send('today at 8 am')).toEqual({ values: [], missing: 'range' });
+    expect(send('sometime next week at 8 am')).toEqual({ values: [], missing: 'day' });
+  });
+
+  test('a clock time alone keeps the day already in the box', () => {
+    expect(send('make it 10 am', { current: '2026-12-29T08:00' }).values).toEqual(['2026-12-29T10:00']);
+  });
+});
+
+describe('a spoken date', () => {
+  test.each([
+    ['yesterday', ['2026-12-23']],
+    ['last Friday', ['2026-12-18']],
+    ['last Thursday', ['2026-12-17']],
+    ['3 days ago', ['2026-12-21']],
+    ['December 3rd', ['2026-12-03']],
+    ['March 5th', ['2027-03-05']],
+    ['January 5th 2026', ['2026-01-05']],
+    ['the 20th', ['2026-12-20', '2027-01-20']],
+  ])('%s', (words, values) => expect(date(words)).toEqual({ values, missing: null }));
+
+  test("the box's own limits hold", () => {
+    expect(date('the 20th', { max: '2026-12-24' }).values).toEqual(['2026-12-20']);
+    expect(date('the 20th', { min: '2026-12-24' }).values).toEqual(['2027-01-20']);
+    expect(date('March 5th', { max: '2026-12-24' }).values).toEqual(['2026-03-05']);
+    expect(date('tomorrow', { max: '2026-12-24' })).toEqual({ values: [], missing: 'range' });
+  });
+});
+
+test('a spoken time', () => {
+  const time = (words) => readWhen(words, { kind: 'time' }, NOW).values;
+  expect(time('three thirty')).toEqual(['15:30']);
+  expect(time('9')).toEqual(['09:00']);
+  expect(time('7:45 am')).toEqual(['07:45']);
+});
