@@ -255,6 +255,15 @@ describe('the Mac run', () => {
     expect(autoReorder.ringRestockBell.mock.calls[0][0].request.id).toBe('r1');
   });
 
+  test.each(['auto_inventory', 'auto_reorder'])('the run a tap starts never looks at an %s request: nobody tapped it', async (source) => {
+    const state = baseState({ request: request({ source, metadata: { vendorId: 'v-siteone', branchStoreId: '238' } }) });
+    state.list = (table) => (table === 'product_restock_requests as prr' ? [{ id: 'r1' }] : []);
+    const place = jest.fn();
+    const run = (over) => dispatch.runVendorOrderDispatch({ conn: fakeConn(state), adapters: { siteone: { place, configured: () => true, quotesAtPlace: true } }, onlyAdapters: ['siteone'], reconcile: false, now: NOW, env: { GATE_FULL_AUTO_INVENTORY: 'true', SITEONE_ORDER_RUNNER: 'mac', SITEONE_APPROVED_STORE_ID: '238' }, ...over });
+    expect((await run({ cartOnly: true })).results).toEqual([]);
+    expect([place.mock.calls, state.inserts, state.updates]).toEqual([[], [], []]);
+  });
+
   test('the vendor scope is re-applied to the LOCKED vendor: an edit after the pre-filter is out of scope, no hand-off bell', async () => {
     const state = baseState({ request: request() });
     const read = state.read;
@@ -313,7 +322,7 @@ describe('the Mac run', () => {
     await macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: runDispatch, quotes: async () => [] });
     expect(exclusive.mock.calls[0][0]).toBe('siteone-mac-order');
     // The one env the adapter reads too: process.env itself, never a caller's copy.
-    expect(runDispatch).toHaveBeenCalledWith({ adapters: { siteone: {} }, onlyAdapters: ['siteone'], reconcile: false, env: process.env });
+    expect(runDispatch).toHaveBeenCalledWith({ adapters: { siteone: {} }, onlyAdapters: ['siteone'], reconcile: false, cartOnly: true, env: process.env });
     expect(runDispatch.mock.calls[0][0].env).toBe(process.env);
   });
 

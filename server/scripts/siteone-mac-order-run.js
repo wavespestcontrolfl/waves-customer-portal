@@ -1,10 +1,10 @@
 /**
- * siteone-mac-order-run.js — places the open SiteOne auto-reorder requests from the owner's Mac.
+ * siteone-mac-order-run.js — prices and buys the SiteOne cart orders someone tapped, from the owner's Mac.
  *
  * SiteOne blocks every server-side browser and takes no email orders, so the server (with
- * SITEONE_ORDER_RUNNER=mac) claims no SiteOne request; this job does, once each morning after the
- * 6:10 ET sweep, through the SAME dispatcher (claims, spend caps, ledger, bells, audit) with one
- * difference: its registry holds only the Chrome adapter (adapters/siteone-cdp.js), which drives the
+ * SITEONE_ORDER_RUNNER=mac) claims no SiteOne request; this job does, minutes after a tap
+ * (siteone-mac-listener.js), through the SAME dispatcher (claims, spend caps, ledger, bells, audit) with two
+ * differences: it takes cart orders only, never an automatic request (owner 2026-12-21: no auto ordering), and its registry holds only the Chrome adapter (adapters/siteone-cdp.js), which drives the
  * owner's own signed-in Chrome on SITEONE_CDP_URL. It never starts or restarts Chrome: Chrome closed
  * = a run-level failure, the claim is released and the job exits 1 (the Mac wrapper rings the bell);
  * after SITEONE_MAC_STALE_HOURS the server's watchdog hands the request to the office.
@@ -119,7 +119,7 @@ async function run({ adapters = null, runExclusive = null, dispatch = null, quot
     let skipped = null;
     for (const branchEnv of branchEnvs(env)) {
       try {
-        const pass = await runDispatch({ adapters: registryFor(branchEnv), onlyAdapters: ['siteone'], reconcile: false, env: branchEnv });
+        const pass = await runDispatch({ adapters: registryFor(branchEnv), onlyAdapters: ['siteone'], reconcile: false, cartOnly: true, env: branchEnv });
         results.push(...(pass?.results || []).filter((r) => r.skipped !== 'out_of_scope'));
         skipped = pass?.skipped || skipped;
       } catch (err) { failures.push(`store ${branchEnv.SITEONE_APPROVED_STORE_ID}: ${err.message}`); }

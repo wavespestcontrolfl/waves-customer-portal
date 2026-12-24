@@ -151,7 +151,7 @@ function screens(w) {
     [S.brandItemNumber]: [el({ text: sku === SKU ? w.brandText : `CSI-PEST : ${sku}` })],
     [S.formBrandItemNumber]: [el({ visible: false, value: sku === SKU ? w.formSku : sku })],
     [S.formStoreId]: [el({ visible: false, value: w.formStore })],
-    [S.uomRow]: w.uomRows.map((r) => el({ attrs: {}, text: r.label })),
+    [S.uomRow]: w.uomRows.map((r) => el({ attrs: r.attrs || {}, text: r.label })),
     [S.uomSelected]: w.uomRows.filter((r) => r.selected).map((r) => el({ attrs: { 'data-inventorymultiplier': String(r.mult) } })),
     [S.pdpQty]: [el({ onFill: (v) => { w.qty = Number(v); } })],
     [S.addToCart]: w.soldOut.includes(sku) ? [] : [el({ name: 'add-to-cart', onClick: () => {
@@ -1190,6 +1190,15 @@ describe('live SiteOne DOM selectors (walked 2026-11-29)', () => {
     const sub = await run({ accountText: '5550123-01_US' });
     expect(sub.error.refuse).toBe('account_mismatch');
     expect(sub.w.placed).toBe(0);
+  });
+
+  test('a product sold one way only shows no multiplier: it passes as Each, never as a case or with a second choice', async () => {
+    const only = (over, more = []) => run({ uomRows: [{ label: 'Each', mult: '', selected: true, attrs: { 'data-inventoryuomdesc': 'Each', 'data-sellableuomscount': '1', ...over } }, ...more] });
+    expect((await only({})).result.evidence.uom).toBe('single_unit');
+    for (const refused of [await only({ 'data-inventoryuomdesc': 'Case' }), await only({ 'data-sellableuomscount': '3' }), await only({ 'data-inventorymultiplier': '' }), await only({}, [{ label: 'Case(4)', mult: 4 }])]) {
+      expect(refused.error.refuse).toBe('uom_mismatch');
+      expect(refused.w.clicks).not.toContain('add-to-cart');
+    }
   });
 
   test('decimal unit-of-measure multiplier "1.0" passes while "2.0" and "1.5" refuse uom_mismatch', async () => {

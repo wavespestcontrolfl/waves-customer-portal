@@ -574,11 +574,19 @@ async function openProduct(run, line) {
   await openPage(run, target.toString());
 }
 
+// Sold one way only, SiteOne leaves the multiplier out (Navigator SC, live 12-24): one row, "Each", one sellable unit.
+async function soldOneWay(rows) {
+  if (rows.length !== 1) return false;
+  const [multiplier, unit, ways] = await Promise.all(['data-inventorymultiplier', 'data-inventoryuomdesc', 'data-sellableuomscount'].map((name) => rows[0].getAttribute(name).catch(() => 'unreadable')));
+  return multiplier === null && /^(each|bag)$/i.test(String(unit).trim()) && ways === '1';
+}
+
 async function readUom(page, evidence) {
   const rows = await shownAll(page, SELECTORS.uomRow);
   if (!rows.length) { evidence.uom = 'single_unit'; return; }
   const selected = await shownAll(page, SELECTORS.uomSelected);
   if (selected.length !== 1) throw new RefusedError('uom_mismatch', `SiteOne product shows ${selected.length} selected units of measure (expected exactly one)`, evidence);
+  if (await soldOneWay(rows)) { evidence.uom = 'single_unit'; return; }
   const mult = String((await selected[0].getAttribute('data-inventorymultiplier').catch(() => '')) || '').trim();
   evidence.uom = `multiplier_${mult || 'unreadable'}`;
   if (!/^\d+(?:\.0+)?$/.test(mult) || Number(mult) !== 1) throw new RefusedError('uom_mismatch', `SiteOne product's selected unit of measure has multiplier ${mult || 'unreadable'} (expected 1: Each / Bag)`, evidence);
