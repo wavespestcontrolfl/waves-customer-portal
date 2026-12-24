@@ -55,7 +55,7 @@ const TAURUS_EPA_PATTERN = COUNTED_EPA_SOURCE;
 // visits still apply perimeter-pest Taurus sprays and MUST remain counted.
 const TERMITE_METHOD_PATTERN = '(trench|sub[_ -]?slab|pre[_ -]?slab|soil[_ -]?barrier|termite[_ -]?(liquid|trench))';
 const TERMITE_KEY_PATTERN = '^(termite_(liquid|trench|pre|slab|sub_?slab|soil|barrier|spot|foam)|foam_(drill|recurring)$)';
-const TERMITE_SERVICE_PATTERN = '\\y(subterranean\\s+termite|termite\\s+(spot|foam|liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab|drill[- ]and[- ]foam\\s+termite|recurring\\s+foam\\s+treatment)\\y';
+const TERMITE_SERVICE_PATTERN = '\\y(subterranean\\s+termite|liquid\\s+termite|termite\\s+(spot|foam|liquid|trench|trenching|pre[- ]?treat(ment)?|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|slab\\s+pre[- ]?treat(ment)?|sub[- ]?slab|drill[- ]and[- ]foam\\s+termite|recurring\\s+foam\\s+treatment)\\y';
 const NON_LIQUID_TERMITE_PATTERN = '\\y(pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\\y';
 
 // The rows that count at all (not retracted, this year, one of the counted products by EPA number or name,
@@ -79,10 +79,12 @@ const COUNTED_ROWS_SQL = `
       OR (
         NOT (CONCAT_WS(' ', pah.application_method, sp.application_method) ~* 'perimeter')
         AND NOT (LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* '(^pest_|bait|monitor|inspection|renewal|bond)')
-        AND NOT (CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :nonLiquidTermitePattern)
         AND (
           LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* :termiteKeyPattern
-          OR CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :termiteServicePattern
+          OR (
+            NOT (CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :nonLiquidTermitePattern)
+            AND CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :termiteServicePattern
+          )
         )
       )
     )`;

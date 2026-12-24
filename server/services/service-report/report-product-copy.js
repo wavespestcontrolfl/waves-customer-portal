@@ -41,10 +41,14 @@ function passesReportCopyScreen(line) {
 // (owner ruling 2026-09-29) — a missing/unusable city falls back to the
 // no-city wording, never blocks the rest of the copy. Returns null on no
 // match (unapproved product, or nothing recorded to match on) — fail closed.
-function reportProductCopyForApplicationProduct(product = {}, city) {
+function reportProductCopyForApplicationProduct(product, city) {
+  const row = product || {};
   const match = {
-    epaReg: product?.epa_reg_number || product?.epa_reg || '',
-    name: product?.product_name || product?.name || '',
+    epaReg: row.epa_reg_number || row.epa_reg || '',
+    name: row.product_name || row.name || '',
+    // The visit row keeps the name and registration the tech's form saved, approved or not; only an approved
+    // catalog row gets these facts (attachApprovedReportProductFacts).
+    approved: Boolean(row.approved_report_product_facts),
   };
   const copy = reportProductCopyFor({ ...match, city });
   if (!copy) return null;
