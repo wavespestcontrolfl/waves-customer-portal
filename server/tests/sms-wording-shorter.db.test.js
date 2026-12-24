@@ -53,8 +53,9 @@ postgres('the swap', () => {
     const row = (template_key) => trx('sms_templates').where({ template_key }).first('body', 'is_active');
     expect(await row(known)).toEqual({ body: after, is_active: false });
     expect(await row(edited)).toEqual({ body: 'Office wording {first_name}', is_active: true });
-    const audits = await trx('audit_log').where({ action: 'sms_template.delivery_copy_updated' })
-      .whereRaw("metadata->>'migration' = '20261224020000_sms_wording_shorter' and metadata->>'template_key' = ?", [known]);
+    // This row only: on a migrated database the deploy's own run is logged too.
+    const { id } = await trx('sms_templates').where({ template_key: known }).first('id');
+    const audits = await trx('audit_log').where({ action: 'sms_template.delivery_copy_updated', resource_id: String(id) });
     expect(audits).toHaveLength(1);
     expect(audits[0].metadata.before).toBe(before);
   });
