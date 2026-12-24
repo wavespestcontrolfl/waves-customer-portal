@@ -56,7 +56,8 @@ function backToBackRuns(jobs, others) {
     if (joins) runs.at(-1).push(job); else { runs.push([job]); end = null; }
     end = Math.max(end ?? 0, minutes(job.end || job.start));
   });
-  return runs.map((run) => run.filter((j) => !j.ownInvoice)).filter((run) => run.length > 1);
+  // A job on its own invoice or left out by the office still shows the technician was with this customer; it never links.
+  return runs.map((run) => run.filter((j) => !j.ownInvoice && j.choice !== false)).filter((run) => run.length > 1);
 }
 
 /** Pure: the linked set after the office's own answers. A set of one is no set. */
@@ -118,17 +119,19 @@ function dayRows(conn, days) {
   const query = conn('scheduled_services as s')
     .leftJoin('customers as c', 'c.id', 's.customer_id') // a new caller's visit has no customer yet and is still a stop
     .leftJoin('customer_properties as p', function ownProperty() { this.on('p.id', '=', 's.property_id').andOn('p.customer_id', '=', 's.customer_id'); })
+    .leftJoin('estimates as e', 'e.id', 's.source_estimate_id')
     .leftJoin('linked_day_choices as l', function sameDay() { this.on('l.scheduled_service_id', '=', 's.id').andOn('l.service_date', '=', 's.scheduled_date'); })
     .whereIn('s.scheduled_date', days)
     .whereNull('c.deleted_at')
     .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', RETAINED_HISTORY_STATUSES))
-    .where((q) => q.whereNull('s.reservation_expires_at').orWhereRaw('s.reservation_expires_at > NOW()'))
+    .whereNull('s.reservation_expires_at') // a slot someone is still booking online is not a stop yet
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
   return query.select('s.*', 'l.linked as choice', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
     conn.raw(`trim(case when s.service_address_line1 is not null then concat_ws(' ', s.service_address_line1, s.service_address_line2)
       when p.address_line1 is not null then concat_ws(' ', p.address_line1, p.address_line2)
+      when trim(e.address) <> '' then split_part(e.address, ',', 1)
       else concat_ws(' ', c.address_line1, c.address_line2) end) as address`),
     conn.raw("to_char(s.window_start, 'HH24:MI') as start"), conn.raw("to_char(s.window_end, 'HH24:MI') as end"),
     conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
@@ -231,9 +234,9 @@ function setAfter({ linked: now }, linkable, { visitId, jobId, linked }) {
   return together.size > 1 ? together : new Set();
 }
 
-/** The office links or unlinks one job of the opened job's day. The route admits admins only. */
-async function setLink(req, visitId, { jobId, linked }, conn = db) {
-  if (typeof linked !== 'boolean') throw refuse(400, 'bad_choice', 'Choose Link or Unlink.');
+/** The office links or unlinks one job of the opened job's day, given the linked ids its box showed (`seen`). Admins only. */
+async function setLink(req, visitId, { jobId, linked, seen }, conn = db) {
+  if (typeof linked !== 'boolean' || !Array.isArray(seen)) throw refuse(400, 'bad_choice', 'Choose Link or Unlink.');
   return conn.transaction(async (trx) => {
     const day = await dayOf(req, visitId, trx);
     if (!day) return null;
@@ -241,10 +244,11 @@ async function setLink(req, visitId, { jobId, linked }, conn = db) {
     // Read again under the lock: the opened job may have moved to another day while the lock was awaited.
     const found = (await dayOf(req, visitId, trx))?.found;
     const linkable = (found?.jobs || []).filter((j) => !j.ownInvoice).map((j) => String(j.id));
-    const together = found?.day === day.found?.day && found
+    const asSeen = found?.day === day.found?.day && found?.linked.size === seen.length && seen.every((id) => found.linked.has(String(id)));
+    const together = asSeen
       ? setAfter(found, linkable, { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked })
       : null;
-    if (!together) throw refuse(409, 'not_linkable', 'This job changed. Refresh the visit.');
+    if (!together) throw refuse(409, 'not_linkable', 'These jobs changed. Check the list and try again.');
     const chosenAt = new Date();
     await trx('linked_day_choices').insert(linkable.map((id) => ({
       scheduled_service_id: id, service_date: found.day, linked: together.has(id), chosen_by: req.technicianId || null, chosen_at: chosenAt,

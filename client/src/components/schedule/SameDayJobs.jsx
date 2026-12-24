@@ -59,10 +59,12 @@ function Box({ visitId, onChanged }) {
     setBusy(true);
     setError('');
     try {
-      setBox(await request(visitId, { method: 'POST', body: { jobId: job.id, linked: !job.linked } }));
+      const seen = box.jobs.filter((j) => j.linked).map((j) => j.id);
+      setBox(await request(visitId, { method: 'POST', body: { jobId: job.id, linked: !job.linked, seen } }));
       onChanged?.();
     } catch (err) {
       setError(err.message);
+      await request(visitId).then(setBox).catch(() => {}); // the list as it is now
     } finally {
       setBusy(false);
     }

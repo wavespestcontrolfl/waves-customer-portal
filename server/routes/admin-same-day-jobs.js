@@ -3,7 +3,8 @@
 /**
  * The "Same-day jobs" box on one stop (services/linked-day-jobs.js), mounted at /api/admin/schedule/:visitId/same-day-jobs.
  * GET = the customer's jobs that day and which share one invoice, or { box: null }. A technician reads it for a visit
- * assigned to them. POST { jobId, linked } = the office's Link or Unlink: admins only. Texts and charges nobody.
+ * assigned to them. POST { jobId, linked, seen } = the office's Link or Unlink, with
+ * the linked ids its box showed (409 when they changed since): admins only. Texts and charges nobody.
  */
 const express = require('express');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
@@ -25,7 +26,7 @@ router.get('/', async (req, res, next) => {
 });
 
 router.post('/', requireAdmin, async (req, res, next) => {
-  try { send(res, await setLink(req, req.params.visitId, { jobId: req.body?.jobId, linked: req.body?.linked })); } catch (err) { failed(err, res, next); }
+  try { send(res, await setLink(req, req.params.visitId, { jobId: req.body?.jobId, linked: req.body?.linked, seen: req.body?.seen })); } catch (err) { failed(err, res, next); }
 });
 
 module.exports = router;

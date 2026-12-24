@@ -28,7 +28,7 @@ it('shows each job, what shares the invoice, and links another job with one tap'
   expect(await screen.findByText('One invoice, 3 jobs')).toBeInTheDocument();
   expect(screen.getByText('$318.60')).toBeInTheDocument();
   expect(fetch.mock.calls[1][0]).toContain('/admin/schedule/a/same-day-jobs');
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ jobId: 'c', linked: true });
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ jobId: 'c', linked: true, seen: ['a', 'b'] });
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 
@@ -40,15 +40,15 @@ it('a technician sees the jobs without buttons, and a job on its own invoice say
   expect(screen.getAllByText('Linked')).toHaveLength(2);
 });
 
-it('one job that day shows no box; a refused change says so and keeps the list', async () => {
+it('one job that day shows no box; a refused change says so and shows the list as it is now', async () => {
   serve(reply({ box: null }));
   const { container, unmount } = render(<SameDayJobs visitId="a" />);
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   expect(container).toBeEmptyDOMElement();
   unmount();
-  serve(reply({ box: two }), reply({ error: 'This job changed. Refresh the visit.' }, false));
+  serve(reply({ box: two }), reply({ error: 'These jobs changed. Check the list and try again.' }, false), reply({ box: three }));
   render(<SameDayJobs visitId="a" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Unlink 48 Shell St' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('This job changed. Refresh the visit.');
-  expect(screen.getByText('One invoice, 2 jobs')).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('These jobs changed. Check the list and try again.');
+  expect(await screen.findByText('One invoice, 3 jobs')).toBeInTheDocument();
 });

@@ -51,6 +51,11 @@ describe('which jobs link', () => {
     expect(linked([...pair, job('c', '10:00', '11:00'), ...later])).toEqual(['a', 'b', 'c']);
   });
 
+  test('jobs the office left out do not keep a later pair from linking', () => {
+    const left = [job('a', '08:00', '09:00', { choice: false }), job('b', '09:00', '10:00', { choice: false })];
+    expect(linked([...left, job('c', '14:00', '15:00'), job('d', '15:00', '16:00')])).toEqual(['c', 'd']);
+  });
+
   test('two technicians at once link; the longest run wins; a job with no time never links by itself', () => {
     expect(linked([job('a', '09:00', '10:00'), job('b', '09:00', '10:00', { technician_id: 't2' })])).toEqual(['a', 'b']);
     const day = [job('a', '08:00', '09:00'), job('b', '09:00', '10:00'), job('c', '13:00', '14:00'), job('d', '14:00', '15:00'), job('e', '15:00', '16:00')];
@@ -83,7 +88,8 @@ describeOrSkip('the Same-day jobs box', () => {
     return { status: res.status, body: await res.json() };
   }
   const box = async (who = 'office', id = ids.a) => (await call(who, `/${id}/same-day-jobs`)).body.box;
-  const link = (who, jobId, on, from = ids.a) => call(who, `/${from}/same-day-jobs`, { jobId, linked: on });
+  const seenBy = async (who, from) => ((await box(who, from))?.jobs || []).filter((j) => j.linked).map((j) => j.id);
+  const link = async (who, jobId, on, from = ids.a) => call(who, `/${from}/same-day-jobs`, { jobId, linked: on, seen: await seenBy(who, from) });
   const names = { [ids.a]: 'a', [ids.b]: 'b', [ids.c]: 'c' };
   const onInvoice = (found) => found.jobs.filter((j) => j.linked).map((j) => names[j.id]).join('');
 
@@ -226,6 +232,23 @@ describeOrSkip('the Same-day jobs box', () => {
     await db('customer_properties').where({ id: ids.home2 }).update({ property_type: 'Commercial' });
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
     await db('customer_properties').where({ id: ids.home2 }).update({ property_type: null });
+  });
+
+  test('a Link from a list that has changed since is refused; an online slot hold is not a stop; an estimate names the home', async () => {
+    const seen = await seenBy('office', ids.a);
+    await link('office', ids.b, false);
+    expect((await call('office', `/${ids.a}/same-day-jobs`, { jobId: ids.c, linked: true, seen })).status).toBe(409);
+    expect((await call('office', `/${ids.a}/same-day-jobs`, { jobId: ids.c, linked: true })).status).toBe(400);
+    expect((await box()).count).toBe(0);
+    await db('linked_day_choices').whereIn('scheduled_service_id', [ids.a, ids.b, ids.c]).del();
+    await db('scheduled_services').where({ id: ids.x }).update({ customer_id: null, window_start: '09:00', window_end: '10:00', route_order: 2, reservation_expires_at: new Date(Date.now() + 600000) });
+    expect(onInvoice(await box())).toBe('ab');
+    const [estimate] = await db('estimates').insert({ customer_id: ids.customer, address: '77 Estimate Way, Bradenton, FL 34208' }).returning('id');
+    await db('scheduled_services').where({ id: ids.b }).update({ property_id: null, source_estimate_id: estimate.id });
+    expect((await box()).jobs[1].title).toBe('77 Estimate Way');
+    await db('scheduled_services').where({ id: ids.b }).del();
+    await db('scheduled_services').where({ id: ids.x }).del();
+    await db('estimates').where({ id: estimate.id }).del();
   });
 
   test('a part prepayment counts once, a free callback counts nothing, and the visit address wins', async () => {
