@@ -509,6 +509,24 @@ async function isHoldCheckinSuppressed(phoneE164, conn) {
   }
 }
 
+// One check-in per customer, however many visits are on hold (owner 2026-12-24). A waiting draft covers all of them. So
+// does one a person sent or turned down, while its own visit is still held or when this visit was already held by then.
+// A draft the system retired carries no approved_at and covers nothing.
+function checkinCoversHold(draft, heldAt, heldIds) {
+  if (draft.status === 'pending') return true;
+  if (!draft.approved_at && !draft.sent_at) return false;
+  return heldIds.has(String(draft.source_ref || '').slice(DRAFT_REF_PREFIX.length))
+    || new Date(draft.approved_at || draft.sent_at) >= new Date(heldAt);
+}
+
+function checkinDraftsFor(customerIds, conn) {
+  return conn('message_drafts')
+    .where({ intent: DRAFT_INTENT })
+    .whereIn('customer_id', [...new Set(customerIds.filter(Boolean))])
+    .orderBy('created_at').orderBy('id')
+    .select('id', 'customer_id', 'source_ref', 'status', 'approved_at', 'sent_at');
+}
+
 async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
   if (!visitHoldLive()) return [];
   const held = await conn('scheduled_services as ss')
@@ -520,22 +538,21 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
       'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.held_at',
       'c.first_name', 'c.phone', 'c.deleted_at',
       'np.sms_enabled',
-    );
+    )
+    .orderBy('ss.held_at').orderBy('ss.scheduled_date').orderBy('ss.id');
   const due = held.filter((row) => daysBetweenET(row.held_at, now) >= DRAFT_DAY);
   if (!due.length) return [];
 
-  const refs = due.map((row) => `${DRAFT_REF_PREFIX}${row.id}`);
-  const existingRows = await conn('message_drafts')
-    .where({ intent: DRAFT_INTENT })
-    .whereIn('source_ref', refs)
-    .select('source_ref');
-  const existingRefs = new Set(existingRows.map((r) => r.source_ref));
+  const heldIds = new Set(held.map((row) => String(row.id)));
+  const existing = await checkinDraftsFor(due.map((row) => row.customer_id), conn);
+  const existingRefs = new Set(existing.map((r) => r.source_ref));
 
   const created = [];
   for (const row of due) {
     const sourceRef = `${DRAFT_REF_PREFIX}${row.id}`;
     if (existingRefs.has(sourceRef)) continue;
     if (!row.customer_id || row.deleted_at || row.sms_enabled === false) continue;
+    if (existing.some((d) => d.customer_id === row.customer_id && checkinCoversHold(d, row.held_at, heldIds))) continue;
     if (!isValidNanpNumber(row.phone)) continue;
     const toPhone = toE164(row.phone);
     if (!toPhone || await isHoldCheckinSuppressed(toPhone, conn)) continue;
@@ -560,6 +577,7 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
         }),
       });
       created.push(row.id);
+      existing.push({ customer_id: row.customer_id, source_ref: sourceRef, status: 'pending' });
     } catch (err) {
       if (err.code !== '23505') {
         logger.error(`[visit-hold] day-7 draft insert failed for ${row.id}: ${err.message}`);
@@ -598,6 +616,31 @@ async function retireStaleCheckinDrafts({ conn = db } = {}) {
   if (!staleIds.length) return 0;
   return Number(await conn('message_drafts')
     .whereIn('id', staleIds)
+    .where({ status: 'pending' })
+    .whereNull('sent_at')
+    .update({ status: 'rejected' })) || 0;
+}
+
+// Waiting check-ins from before the one-per-customer rule: the oldest stays, unless a person already sent or turned
+// down one that covers it. Runs after retireStaleCheckinDrafts, so every waiting draft left is for a held visit.
+async function retireDuplicateCheckinDrafts({ conn = db } = {}) {
+  const held = await conn('scheduled_services').whereNotNull('held_at').whereIn('status', HOLDABLE_STATUSES)
+    .select('id', 'customer_id', 'held_at');
+  const heldAtById = new Map(held.map((row) => [String(row.id), row.held_at]));
+  const drafts = await checkinDraftsFor(held.map((row) => row.customer_id), conn);
+  const decided = drafts.filter((d) => d.status !== 'pending');
+  const kept = new Set();
+  const extra = [];
+  for (const draft of drafts.filter((d) => d.status === 'pending')) {
+    const heldAt = heldAtById.get(String(draft.source_ref || '').slice(DRAFT_REF_PREFIX.length));
+    if (!heldAt) continue;
+    const answered = decided.some((d) => d.customer_id === draft.customer_id && checkinCoversHold(d, heldAt, heldAtById));
+    if (answered || kept.has(draft.customer_id)) extra.push(draft.id);
+    else kept.add(draft.customer_id);
+  }
+  if (!extra.length) return 0;
+  return Number(await conn('message_drafts')
+    .whereIn('id', extra)
     .where({ status: 'pending' })
     .whereNull('sent_at')
     .update({ status: 'rejected' })) || 0;
@@ -694,14 +737,16 @@ async function consecutiveHoldRiskCustomerIds(customerIds, { conn = db } = {}) {
 }
 
 /**
- * Daily sweep (scheduler.js): series close first, then day-7 drafts, stale draft retirement, day-14 bells, stale bells.
+ * Daily sweep (scheduler.js): series close first, then stale and duplicate draft retirement, day-7 drafts, day-14 bells,
+ * stale bells.
  * Inert while the gate is off.
  */
 async function runVisitHoldSweep({ now = new Date(), conn = db } = {}) {
   if (!visitHoldLive()) return { skipped: true };
   const closed = await closeExpiredSeriesHolds({ now, conn });
+  // Retire first: a waiting draft of an ended hold must not stand in for a visit still held.
+  const draftsRetired = await retireStaleCheckinDrafts({ conn }) + await retireDuplicateCheckinDrafts({ conn });
   const draftsCreated = await createDay7CheckinDrafts({ now, conn });
-  const draftsRetired = await retireStaleCheckinDrafts({ conn });
   const rang = await ringDay14Bells({ now, conn });
   const bellsClosed = await closeStaleBells({ now, conn });
   return {
@@ -747,6 +792,7 @@ module.exports = {
   createDay7CheckinDrafts,
   retireCheckinDraftForVisit,
   retireStaleCheckinDrafts,
+  retireDuplicateCheckinDrafts,
   countTrailingConsecutiveHolds,
   hasConsecutiveHoldCancelRisk,
   consecutiveHoldRiskCustomerIds,

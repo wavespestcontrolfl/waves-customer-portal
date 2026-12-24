@@ -787,6 +787,63 @@ postgres('visit on hold on PostgreSQL', () => {
       expect(retired.status).toBe('rejected');
     });
 
+    const daysAgo = (days) => new Date(Date.now() - days * 86400000);
+    const checkins = (where = {}) => trx('message_drafts').where({ intent: hold.DRAFT_INTENT, customer_id: customerId, ...where });
+    const waitingFor = (visitId, over = {}) => trx('message_drafts').insert({
+      customer_id: customerId, draft_response: 'Hi Synthetic, checking in on your visit.', intent: hold.DRAFT_INTENT,
+      status: 'pending', source_ref: `${hold.DRAFT_REF_PREFIX}${visitId}`, ...over,
+    });
+
+    test('a customer with several held visits gets one check-in, and none after a person sent or turned it down', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550114' });
+      await visit({ held_at: daysAgo(9), scheduled_date: ymdOffset(5) });
+      await visit({ held_at: daysAgo(9), scheduled_date: ymdOffset(95) });
+      await visit({ held_at: daysAgo(6), scheduled_date: ymdOffset(185) });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(1);
+      expect((await hold.runVisitHoldSweep({ conn: trx, now: new Date(Date.now() + 3 * 86400000) })).draftsCreated).toBe(0);
+      for (const status of ['approved', 'rejected']) {
+        await checkins().update({ status, approved_at: new Date() });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(0);
+      }
+      expect(await checkins()).toHaveLength(1);
+    });
+
+    test('when the visit behind the check-in is released unanswered, a visit still held gets its own', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550115' });
+      const first = await visit({ held_at: daysAgo(9), scheduled_date: ymdOffset(5) });
+      const second = await visit({ held_at: daysAgo(8), scheduled_date: ymdOffset(95) });
+      await hold.runVisitHoldSweep({ conn: trx });
+      await hold.releaseVisitHold({ visitId: first, conn: trx });
+      await hold.runVisitHoldSweep({ conn: trx });
+      const waiting = await checkins({ status: 'pending' });
+      expect(waiting.map((d) => d.source_ref)).toEqual([`${hold.DRAFT_REF_PREFIX}${second}`]);
+    });
+
+    test('a hold that starts after an answered check-in ended gets a new one', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550116' });
+      const old = await visit({ status: 'completed' });
+      await waitingFor(old);
+      await checkins().update({ status: 'approved', approved_at: daysAgo(30), sent_at: daysAgo(30) });
+      await visit({ held_at: daysAgo(8) });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(1);
+    });
+
+    test('the sweep clears waiting duplicates down to the oldest, or to none once one was sent', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550117' });
+      const visits = [];
+      for (let i = 0; i < 3; i += 1) {
+        visits.push(await visit({ held_at: daysAgo(10), scheduled_date: ymdOffset(5 + 90 * i) }));
+        await waitingFor(visits[i], { created_at: new Date(daysAgo(3).getTime() + i * 1000) });
+      }
+      const swept = await hold.runVisitHoldSweep({ conn: trx });
+      expect([swept.draftsRetired, swept.draftsCreated]).toEqual([2, 0]);
+      expect((await checkins({ status: 'pending' })).map((d) => d.source_ref)).toEqual([`${hold.DRAFT_REF_PREFIX}${visits[0]}`]);
+
+      await checkins({ source_ref: `${hold.DRAFT_REF_PREFIX}${visits[1]}` }).update({ status: 'approved', approved_at: new Date(), sent_at: new Date() });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsRetired).toBe(1);
+      expect(await checkins({ status: 'pending' })).toHaveLength(0);
+    });
+
     test('approving a visit_hold_checkin draft after the hold ended retires it with 409 VISIT_HOLD_ENDED', async () => {
       const adminId = randomUUID();
       await trx('technicians').insert({ id: adminId, name: 'Admin Reviewer', role: 'admin' });

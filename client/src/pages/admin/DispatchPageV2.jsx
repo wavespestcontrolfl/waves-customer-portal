@@ -1852,8 +1852,7 @@ export default function DispatchPageV2({
       <DispatchStagedHoldStrip {...holds.strip} />
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
-        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
-        showMoreExtra={<BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />}
+        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop} showMoreExtra={<BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />}
         {...stopStepsOf({ data: holds.day, markEnRoute: handleEnRoute })}
         onProtocol={setProtocolService} onOpenDetails={setDetailService} owesCompletion={completionResumeMarked}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService}>
