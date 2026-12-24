@@ -253,13 +253,8 @@ const JOB_EFFECTS = {
     ['billing', 'Inserts a runtime-dependent set of price_approvals rows for the approval queue (nothing is approved or purchased by this action)'],
   ],
   run_tax_advisor: [
-    ['operational', 'Generates and stores a fresh AI tax-advisor report (15–30 s; paid model + search calls)'],
-    // Conditional by the sender's own rules (GH r11 P2): tax-advisor.js
-    // texts only when the report carries a high-severity compliance alert
-    // or high-priority savings item, skips silently without ADMIN_PHONE,
-    // and swallows provider failures — a routine report sends nothing, so
-    // the card must not promise an unconditional SMS.
-    ['comms', 'MAY text a summary to the admin phone — only if the report finds a high-severity compliance alert or high-priority savings item (internal alert, not a customer message; best-effort send)'],
+    ['operational', 'Saves a fresh tax report built from portal records (no AI or search charge, no message)'],
+    ['operational', 'Adds or updates alerts for upcoming filings, the next 10 at most, and clears duplicate alerts. A filing already past due is included only while an extended date on file is still ahead'],
   ],
 };
 

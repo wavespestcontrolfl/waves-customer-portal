@@ -71,9 +71,6 @@
     "server/services/intelligence-bar/procurement-tools.js": {
       "paid-sdk-import": 1
     },
-    "server/services/intelligence-bar/tax-tools.js": {
-      "paid-sdk-import": 1
-    },
     "server/services/knowledge-base.js": {
       "paid-sdk-import": 1
     },
