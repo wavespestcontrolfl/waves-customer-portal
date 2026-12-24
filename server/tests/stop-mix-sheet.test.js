@@ -1,0 +1,91 @@
+/**
+ * The mix sheet a technician reads or hears: every number is the Job tab's own, nothing is worked out, and a product the
+ * sheet leaves out today never comes with an amount. Synthetic products and amounts.
+ */
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/job-card', () => ({ jobCardEnabled: jest.fn(() => true), buildJobCard: jest.fn() }));
+const jobCard = require('../services/job-card');
+const { stopMixSheet, mixSheetLines } = require('../services/stop-mix-sheet');
+
+const row = (id, over) => ({ product: `Row ${id}`, productId: id, where: 'Outside band', ...over });
+const card = (over = {}) => ({ serviceLine: 'pest', pestSizing: { taurusYearly: { eligible: true, count: 1 } }, protocol: { procedure: { mixRates: [] }, addons: [] }, products: [], planBlocks: [], ...over });
+const sheetOf = async (value) => { jobCard.buildJobCard.mockResolvedValueOnce(value); return stopMixSheet('visit-1'); };
+
+beforeEach(() => { jest.clearAllMocks(); jobCard.jobCardEnabled.mockReturnValue(true); });
+
+test('a per-gallon rate stays per gallon, with its place, limit and warnings, and no tank total', async () => {
+  const sheet = await sheetOf(card({
+    protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.625, unit: 'fl oz' }, limit: '7 days between applications', labelWarning: 'Label rate changed' })] }, addons: [] },
+    products: [{ id: 'p1', name: 'Test Spray', verdict: 'caution', verdictReason: 'Wind 14 mph at 2 PM', bestPrice: 41 }],
+  }));
+  expect(sheet.products).toEqual([{
+    product: 'Test Spray', only_if_needed: false, amounts: ['0.625 fl oz per gallon (Outside band)'],
+    limits: ['7 days between applications'], spreader: null, warnings: ['Wind 14 mph at 2 PM', 'Label rate changed'],
+  }]);
+  expect(mixSheetLines(sheet)).toEqual([
+    'Test Spray: 0.625 fl oz per gallon (Outside band). Wind 14 mph at 2 PM. Label rate changed.',
+    "Tank amounts for this home are on the stop's Job tab.",
+  ]);
+  expect(JSON.stringify(sheet)).not.toContain('41');
+});
+
+test('a planned amount is cut and never rounded up, and nothing is said in mL', async () => {
+  const sheet = await sheetOf(card({ serviceLine: 'lawn', products: [
+    { id: 'a', name: 'Lawn A', planned: { amount: 1.239999, unit: 'fl_oz' }, lawnDose: { waterGal: 14.04, sqft: 7020 } },
+    { id: 'b', name: 'Lawn B', planned: { amount: 100, unit: 'mL' } },
+    { id: 'c', name: 'Lawn C', conditional: true, lawnDose: { rate: { ratePer1000: 0.085, unit: 'oz' }, required: ['Count first'] } },
+  ] }));
+  expect(sheet.products.map((p) => p.amounts)).toEqual([['1.2399 fl oz in 14 gal of water over 7,020 sq ft'], ['3.3814 fl oz'], ['0.085 oz per 1,000 sq ft']]);
+  expect(JSON.stringify(sheet)).not.toMatch(/\bml\b/i);
+  expect(mixSheetLines(sheet)).toContain('If needed: Lawn C. Rates are on the Job tab.');
+});
+
+test.each([
+  ['the yearly limit is used up', { eligible: false, count: 4 }, 'Skip today. This home has had its yearly limit'],
+  ['the yearly count could not be read', null, 'Skip today. The yearly count for this home could not be read'],
+])('Taurus has no amount when %s', async (_case, taurusYearly, text) => {
+  const sheet = await sheetOf(card({
+    pestSizing: { taurusYearly }, products: [{ id: 't', name: 'Taurus SC' }],
+    protocol: { procedure: { mixRates: [row('t', { perGallon: { amount: 0.4, unit: 'fl oz' } })] }, addons: [] },
+  }));
+  expect(sheet.products[0].amounts).toEqual([text]);
+  expect(JSON.stringify(sheet)).not.toContain('0.4');
+});
+
+test('a tree and shrub product held today shows the reason, another its pounds', async () => {
+  const sheet = await sheetOf(card({ serviceLine: 'tree_shrub', products: [{ id: 'x', name: 'Bed Feed', conditional: true }, { id: 'y', name: 'Bed Guard', conditional: true }, { id: 'z', name: 'Palm Feed', conditional: true }],
+    treeShrubPlan: { doses: [{ productId: 'x', lb: 6.2, skip: 'Too soon since the last one' }, { productId: 'y', lb: 3.4 }, { productId: 'z', basis: 'palms' }], palms: { small: 0, large: 0 } } }));
+  expect(sheet.products.map((p) => p.amounts)).toEqual([['Skip today. Too soon since the last one'], ['3.4 lb'], ['Skip today. This property has no palms']]);
+  expect(mixSheetLines(sheet)).toEqual(['Bed Feed: Skip today. Too soon since the last one.', 'Bed Guard: 3.4 lb.', 'Palm Feed: Skip today. This property has no palms.']);
+});
+
+test('an added service reads its own row, and a product with no amount says so', async () => {
+  const sheet = await sheetOf(card({
+    protocol: { procedure: { mixRates: [row('p1', { dose: 'House dose 1 tube' })] }, addons: [{ name: 'Fire ant', procedure: { mixRates: [row('p1', { dose: '2 lb per mound area' })] } }] },
+    products: [{ id: 'p1', name: 'Shared Bait', addOnKey: 'fire_ant', source: 'Fire ant' }, { id: 'none', name: 'No Row' }],
+  }));
+  expect(sheet.products[0].amounts).toEqual(['2 lb per mound area (Outside band)']);
+  expect(sheet.products[1].amounts).toEqual(['No amount on the sheet. Check the Job tab and the label.']);
+});
+
+test('it asks for no prices and leaves no record of the read', async () => {
+  await sheetOf(card());
+  const [, options] = jobCard.buildJobCard.mock.calls[0];
+  expect(options.includePricing).toBe(false);
+  await expect(options.deps.recordSprayRainShadow()).resolves.toBeUndefined();
+});
+
+test('a sheet with only "if needed" products gives their amounts, and a small stored rate keeps every digit', async () => {
+  const sheet = await sheetOf(card({ products: [{ id: 'p1', name: 'Tank Helper', conditional: true }],
+    protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.0625, unit: 'fl oz' }, where: 'In the tank' })] }, addons: [] } }));
+  expect(mixSheetLines(sheet)[0]).toBe('If needed: Tank Helper: 0.0625 fl oz per gallon (In the tank).');
+});
+
+test('switched off, no visit, and no products each say what to do', async () => {
+  expect(mixSheetLines(await sheetOf(card()))).toEqual(["No products on this stop's sheet. Ask the office before you mix anything."]);
+  expect(await sheetOf(null)).toBeNull();
+  jobCard.jobCardEnabled.mockReturnValue(false);
+  jobCard.buildJobCard.mockClear();
+  expect(mixSheetLines(await stopMixSheet('visit-1'))).toEqual(['The mix sheet is switched off. Check the label, or ask the office.']);
+  expect(jobCard.buildJobCard).not.toHaveBeenCalled();
+});
