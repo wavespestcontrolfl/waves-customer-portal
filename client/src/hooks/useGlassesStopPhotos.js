@@ -1,8 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { getAdminUser } from '../lib/adminAuth';
 import { checkGlassesCapability, setGlassesActiveStop, subscribeGlassesEvents } from '../native/wavesAdminGlasses';
 import { onStopPhotosChanged, readStopPhotoFile, uploadStopPhotos } from '../lib/glasses-stop-photos';
 
-function onReturnToApp(run) {
+export function onReturnToApp(run) {
   const visible = () => { if (document.visibilityState !== 'hidden') run(); };
   document.addEventListener('visibilitychange', visible);
   window.addEventListener('online', visible);
@@ -38,15 +39,16 @@ export function useGlassesActiveStop(stop, { loading, error }) {
   const visit = activeGlassesVisit(stop);
   const stopId = visit ? String(visit.id) : null;
   const stopLabel = visit?.customerName || null;
+  const customerId = visit?.customerId || visit?.customer_id || null;
   useEffect(() => {
     if (!ready) return undefined;
     publishVisit(stopId ? { id: stopId, customerName: stopLabel } : null);
     let alive = true;
-    const send = async () => { if ((await checkGlassesCapability()) && alive) await setGlassesActiveStop({ stopId, stopLabel }); };
+    const send = async () => { if ((await checkGlassesCapability()) && alive) await setGlassesActiveStop({ stopId, stopLabel, customerId, staffId: getAdminUser()?.id || null }); };
     send();
     const off = onReturnToApp(send);
     return () => { alive = false; off(); };
-  }, [ready, stopId, stopLabel]);
+  }, [ready, stopId, stopLabel, customerId]);
   useEffect(() => () => publishVisit(null), []);
   return stop;
 }

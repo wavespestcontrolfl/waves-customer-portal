@@ -27,6 +27,7 @@ ios/WavesPay/
 │   ├── NativeBridge.swift    — admin bridge: capabilities, handoffOpen, save-card run
 │   ├── GlassesBridge.swift   — Meta glasses: photos, clips, buttons, voice, GPS lock
 │   ├── SpokenAlerts.swift    — alerts said in the glasses: the rules, receipts, double press
+│   ├── HouseNotes.swift      — a note about a home by voice: hold, let go, talk
 │   ├── WavesVoice.swift      — the one place that speaks, and Apple's voice
 │   ├── CustomerHandoff.swift — isolated customer web view + its bridge
 │   ├── HandoffLock.swift     — hand-off mode flag + Face ID check
@@ -186,7 +187,7 @@ saved." The page uploads the queue when it wakes. While the page's photo window 
 on screen (`glassesSetPhotoWindow`) the page takes the press itself, so one press
 never gives two photos: `captureButton` carries `handledByApp` when the app took it.
 All presses go through `handleCapturePress`. A double press reads out the last spoken
-alert in full and never takes a photo; hold does nothing yet.
+alert in full and never takes a photo. Hold takes a house note.
 
 Everything Waves says goes through one function, `WavesVoice.say` (`WavesVoice.swift`):
 the first voice of `speakers` that is ready says the whole message. A voice only makes
@@ -204,6 +205,17 @@ still. No answer is a no. It is silent in a call, a recording and a hand-off. Ea
 leaves a receipt without a word of what was said; the open page asks for them with
 `{ type: 'spokenReceipts' }`, gets `wavesadmin:spokenreceipts` (`{ receipts }`), and
 answers `{ type: 'spokenReceiptsSaved', ids }`.
+
+House notes (1.14 and later, `HouseNotes.swift`). Hold the button, let go, wait for "Go ahead.",
+talk. The glasses turn the words into text (Meta's Speech, `MWDATSpeech`): no sound is
+recorded, and neither the iPhone's microphone nor the camera's sound track is used. It ends
+after 2.5 seconds of silence or 45 seconds, leaves out a first word "note", says "Note kept."
+and the words, and keeps them
+in `GlassesOfflineQueue` as `house_note` with the visit's id. The open page puts them in that
+home's note and shows Undo (`glasses-house-notes.js`). Without a sound in the glasses, away
+from the visit, while driving or in a hand-off no note is taken. Meta asks once for its
+microphone: the panel's button sends `glassesAllowNotes`, the answer shows up as
+`noteMicrophone` in the status and is read again after every connect.
 
 Photos travel over Bluetooth, which needs `external-accessory` and
 `com.meta.ar.wearable` in `project.yml`. **Take both out before a TestFlight or App
