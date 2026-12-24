@@ -94,6 +94,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
 
   test('the technician\'s arrangement replaces the plan and keeps its photo', async () => {
     const seen = [spot(0.3), spot(0.6)];
+    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(...Array.from({ length: 81 }, (_, i) => 0.1 + i / 200)), seen })).toBe(false);
     expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2, 0.4, 0.8), seen })).toBe(true);
     // A second device still showing the first arrangement does not overwrite it.
     expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.1), seen })).toBe(false);
@@ -194,7 +195,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       expect(result('We installed two bait stations. The stations will be checked every quarter.').bodySource).toBe('technician_report');
       expect(result('We inspected the outside walls in 2026. We installed 2 bait stations.').bodySource).toBe('technician_report');
       for (const wrong of ['We found heavy activity at the stations.', 'We checked 2 bait stations and all is well.', 'All stations were inspected.', 'We installed 8 bait stations.', 'We installed eight new rodent bait stations.',
-        'We installed bait stations around the house, 8 in total.', 'Bait stations installed: 8.', 'We installed 2 bait stations. We checked them all.', 'We serviced 2 exterior rodent bait stations.',
+        'We installed bait stations around the house, 8 in total.', 'Bait stations installed: 8.', 'We installed 2 bait stations. We checked them all.', 'We installed 2 bait stations. All were checked.', 'We serviced 2 exterior rodent bait stations.',
         'We installed 2 bait stations. All bait was intact, with no consumption.']) {
         expect(result(wrong)).toEqual(copy.todaysResult);
       }

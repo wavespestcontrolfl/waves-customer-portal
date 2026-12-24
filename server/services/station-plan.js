@@ -102,8 +102,10 @@ async function planShown(trx, { visitId, program, shapes }) {
 /** The technician's own arrangement replaces the planned one (`seen`: the pins it was made from). False when that is not the visit's open plan. */
 async function savePlan(conn, { visitId, entries, seen }) {
   const program = await sheetProgramOf(conn, visitId);
-  const { sanitizeStationShape } = require('./termite-stations');
+  const { sanitizeStationShape, MAX_ACTIVE_STATIONS } = require('./termite-stations');
   const spots = entries.map((entry) => sanitizeStationShape(entry.shape));
+  // More than a home may hold could never be finished.
+  if (spots.length > MAX_ACTIVE_STATIONS) return false;
   return conn.transaction(async (trx) => {
     const plan = await planShown(trx, { visitId, program, shapes: seen });
     // Every pin stays on the plan's own photo: without it the plan could not be shown again.
