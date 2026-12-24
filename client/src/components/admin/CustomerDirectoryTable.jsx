@@ -77,7 +77,7 @@ function NextVisitDate({ date }) {
 function CustomerMarks({ customer, showDate }) {
   return <>
     <CustomerHealthGrade score={customer.healthScore} />
-    <TierShield tier={resolveTier(customer.tier)} size={28} />
+    <TierShield tier={resolveTier(customer.tier)} size={33} />
     {showDate && <NextVisitDate date={customer.nextServiceDate} />}
   </>;
 }

@@ -49,21 +49,24 @@
   .c360-directory-page section[aria-label="Customers controls"] > .ui-field .ui-control { width: 100%; }
 }
 
-/* The next visit as a calendar page: a blue binding, the month, then the day. */
+/* The next visit as a calendar page: a blue binding, the month, then the day. 32px tall, like the score ring and the shield as drawn. */
 .directory-date {
   display: inline-flex;
   flex-direction: column;
   flex-shrink: 0;
   align-items: center;
-  min-width: 36px;
-  padding: 1px 4px 2px;
+  box-sizing: border-box;
+  min-width: 34px;
+  height: 32px;
+  margin-left: 2px;
+  padding: 1px 3px 0;
   border: 1px solid var(--border-default);
   border-top: 4px solid var(--waves-ocean);
   border-radius: 6px;
   background: var(--surface-primary);
   color: var(--text-primary);
   font-size: 14px;
-  line-height: 14px;
+  line-height: 12.5px;
 }
 .directory-date strong { font-weight: 700; }
 
@@ -110,6 +113,11 @@
     min-width: 44px;
   }
   .customer-directory-table[data-compact] .customer-directory-actions { top: 6px; }
+  /* The score, shield and date stay level with the 44px menu button, however many lines the name takes. */
+  .customer-directory-table[data-compact] .customer-directory-identity > div { align-items: flex-start; }
+  .customer-directory-table[data-compact] .customer-directory-identity > div > svg { margin-top: 4px; }
+  .customer-directory-table[data-compact] .customer-directory-identity > div > span { margin-top: 5.5px; }
+  .customer-directory-table[data-compact] .customer-directory-identity > div > .directory-date { margin-top: 6px; }
   .customer-directory-table[data-compact] .customer-directory-actions summary { border: 0; background: var(--surface-hover); }
   .customer-directory-table[data-compact] .customer-directory-record td[data-label]::before { display: none; }
   .customer-directory-table[data-compact] .customer-directory-record td[data-label]:not(:empty),
