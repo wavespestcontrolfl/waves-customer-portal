@@ -96,14 +96,14 @@ it('drops vanished inbox selections while keeping visible rows selected for bulk
   : original(url,options));
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter>);
  const first=await screen.findByText('Vanished event');
- fireEvent.click(within(first.closest('tr')).getByRole('checkbox'));
- fireEvent.click(within(screen.getByText('Visible event').closest('tr')).getByRole('checkbox'));
+ fireEvent.click(within(first.closest('li')).getByRole('checkbox'));
+ fireEvent.click(within(screen.getByText('Visible event').closest('li')).getByRole('checkbox'));
  expect(screen.getByText('2 selected')).toBeInTheDocument();
  events=[events[1]];
  fireEvent(window,new Event('online'));
  await waitFor(()=>expect(screen.queryByText('Vanished event')).not.toBeInTheDocument());
  expect(screen.getByText('1 selected')).toBeInTheDocument();
- expect(within(screen.getByText('Visible event').closest('tr')).getByRole('checkbox')).toBeChecked();
+ expect(within(screen.getByText('Visible event').closest('li')).getByRole('checkbox')).toBeChecked();
  fireEvent.click(screen.getAllByRole('button',{name:'Approve',exact:true})[0]);
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/admin/newsletter/events/bulk-action',expect.objectContaining({
   method:'POST',body:JSON.stringify({action:'approve',ids:['event-b']})
@@ -130,11 +130,11 @@ it.each(['bulk', 'merge'])('recovers inbox polling after a failed %s action canc
   return original(url,options);
  });
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter>);
- fireEvent.click(within((await screen.findByText('First event')).closest('tr')).getByRole('checkbox'));
- fireEvent.click(within(screen.getByText('Second event').closest('tr')).getByRole('checkbox'));
+ fireEvent.click(within((await screen.findByText('First event')).closest('li')).getByRole('checkbox'));
+ fireEvent.click(within(screen.getByText('Second event').closest('li')).getByRole('checkbox'));
  fireEvent(window,new Event('online'));
  await waitFor(()=>expect(cancelledSignal).toBeDefined());
- fireEvent.click(action==='merge'?screen.getByRole('button',{name:'Merge 2'}):within(screen.getByText('2 selected').parentElement).getByRole('button',{name:'Approve',exact:true}));
+ fireEvent.click(action==='merge'?within(screen.getByText('2 selected').closest('div')).getByRole('button',{name:'Merge'}):within(screen.getByText('2 selected').closest('div')).getByRole('button',{name:'Approve',exact:true}));
  if(action==='bulk')await screen.findByText('0 of 2 events updated. 2 could not be updated and are still selected.');
  else {
   fireEvent.click(screen.getByRole('button',{name:'Merge events'}));
@@ -165,12 +165,12 @@ it('sends a large selection in batches, reports the server count and keeps unpro
  });
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter>);
  await screen.findByText('Batch event 0');
- fireEvent.click(within(screen.getAllByRole('columnheader')[0]).getByRole('checkbox'));
- fireEvent.click(within(screen.getByText('60 selected').parentElement).getByRole('button',{name:'Approve',exact:true}));
+ fireEvent.click(screen.getByRole('checkbox',{name:'Select all'}));
+ fireEvent.click(within(screen.getByText('60 selected').closest('div')).getByRole('button',{name:'Approve',exact:true}));
  expect(await screen.findByText('59 of 60 events updated. 1 could not be updated and is still selected.')).toBeInTheDocument();
  expect(batches.map(ids=>ids.length)).toEqual([50,10]);
  expect(screen.getByText('1 selected')).toBeInTheDocument();
- expect(within(screen.getByText('Batch event 59').closest('tr')).getByRole('checkbox')).toBeChecked();
+ expect(within(screen.getByText('Batch event 59').closest('li')).getByRole('checkbox')).toBeChecked();
 }, 20_000); // 60 rendered rows: generous under a loaded CI runner
 
 it('refuses a merge larger than one request before the confirm', async () => {
@@ -182,8 +182,8 @@ it('refuses a merge larger than one request before the confirm', async () => {
  });
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter>);
  await screen.findByText('Duplicate 0');
- fireEvent.click(within(screen.getAllByRole('columnheader')[0]).getByRole('checkbox'));
- fireEvent.click(screen.getByRole('button',{name:'Merge 52'}));
+ fireEvent.click(screen.getByRole('checkbox',{name:'Select all'}));
+ fireEvent.click(within(screen.getByText('52 selected').closest('div')).getByRole('button',{name:'Merge'}));
  expect(await screen.findByText('Merge up to 51 events at a time. 52 are selected.')).toBeInTheDocument();
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(fetch.mock.calls.some(([url])=>String(url).endsWith('/events/merge'))).toBe(false);

@@ -37,9 +37,9 @@ const openEvents = () => render(
   <MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage /></MemoryRouter>,
 );
 const queue = (name) => within(screen.getByRole('navigation', { name: 'Events queue' })).getByRole('button', { name });
-const row = (title) => screen.getByText(title).closest('tr');
+const row = (title) => screen.getByText(title).closest('li');
 const tick = (title) => fireEvent.click(within(row(title)).getByRole('checkbox'));
-const bulk = (count, name) => within(screen.getByText(`${count} selected`).parentElement).getByRole('button', { name });
+const bulk = (count, name) => within(screen.getByText(`${count} selected`).closest('div')).getByRole('button', { name });
 const sent = (fetchMock, suffix) => fetchMock.mock.calls
   .filter(([url]) => String(url).endsWith(suffix))
   .map(([, options]) => JSON.parse(options.body));
@@ -70,7 +70,7 @@ describe('Newsletter events list', () => {
     fireEvent.click(queue('Approved'));
     await screen.findByText('Loading…');
     expect(screen.queryByText('2 selected')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Merge 2' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Merge' })).not.toBeInTheDocument();
     expect(reads[1]).toMatchObject({ status: 'approved' });
   });
 
@@ -116,6 +116,66 @@ describe('Newsletter events list', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The event was not saved. Try again.');
     expect(screen.queryByText(/violates/)).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/events/sources'))).toBe(false);
+  });
+
+  it('shows an event as its name, when and where, and a mark only for what needs a look', async () => {
+    stubInbox(() => response({ events: [
+      // 03:00 UTC on Jan 2 is still Jan 1 in Florida.
+      event(0, { startAt: '2030-01-02T03:00:00.000Z', city: 'Venice', venueName: 'Example Park', eventUrl: 'https://example.invalid/e/0',
+        freshnessStatus: 'fresh_one_time', freshnessScore: 91, sourceName: 'Example feed', approvedVia: 'auto_curation' }),
+      event(1, { city: 'Sarasota', freshnessStatus: 'stale_recurring', eventUrl: 'javascript:alert(1)' }),
+      event(2, { adminStatus: 'approved', freshnessStatus: 'needs_review' }),
+    ], counts: {} }));
+    openEvents();
+    await screen.findByText('Event 0');
+
+    expect(row('Event 0')).toHaveTextContent('Event 0Tue, Jan 1 · Venice · Example Park');
+    // The name and its facts are one link, tall enough to tap.
+    expect(within(row('Event 0')).getByRole('link', { name: 'Event 0 Tue, Jan 1 · Venice · Example Park' })).toHaveAttribute('href', 'https://example.invalid/e/0');
+    expect(row('Event 1')).toHaveTextContent('Event 1StaleNo date · Sarasota');
+    // A link that is not http(s) is not offered.
+    expect(within(row('Event 1')).queryByRole('link')).not.toBeInTheDocument();
+    expect(row('Event 2')).toHaveTextContent('Event 2Needs reviewNo date');
+    // The queue already says which state its rows are in, and nobody acts on a score, a feed name or how a row got here.
+    expect(row('Event 0').parentElement).not.toHaveTextContent(/pending|Approved|One-Time|Score|91|Example feed|Auto|Held/);
+    ['Approve', 'Feature', 'Reject'].forEach((name) => expect(within(row('Event 0')).getByRole('button', { name })).toBeInTheDocument());
+    // An approved event is not offered Approve again.
+    expect(within(row('Event 2')).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('says which queue a row is in only in All', async () => {
+    stubInbox(() => response({ events: [event(0), event(1, { adminStatus: 'approved' }), event(2, { adminStatus: 'rejected' }), event(3, { adminStatus: 'featured' })], counts: {} }));
+    openEvents();
+    await screen.findByText('Event 0');
+    expect(row('Event 1')).not.toHaveTextContent('Approved');
+
+    fireEvent.click(queue('All'));
+    await waitFor(() => expect(row('Event 1')).toHaveTextContent('Approved'));
+    expect(row('Event 2')).toHaveTextContent('Rejected');
+    expect(row('Event 3')).toHaveTextContent('Featured');
+    expect(row('Event 0')).not.toHaveTextContent(/Pending|pending/);
+  });
+
+  it('offers the bulk actions in the select-all row only once a row is ticked, and Merge from two', async () => {
+    stubInbox(() => response({ events: range(0, 3), counts: {} }));
+    openEvents();
+    await screen.findByText('Event 0');
+    const all = screen.getByRole('checkbox', { name: 'Select all' });
+    const strip = all.closest('div');
+    expect(within(strip).queryByRole('button')).not.toBeInTheDocument();
+
+    tick('Event 0');
+    expect(within(strip).getByRole('checkbox', { name: '1 selected' })).not.toBeChecked();
+    expect(within(strip).getAllByRole('button').map((button) => button.textContent)).toEqual(['Approve', 'Feature', 'Reject']);
+
+    fireEvent.click(within(strip).getByRole('checkbox'));
+    expect(within(strip).getByRole('checkbox', { name: '3 selected' })).toBeChecked();
+    expect(within(strip).getAllByRole('button').map((button) => button.textContent)).toEqual(['Approve', 'Feature', 'Merge', 'Reject']);
+
+    fireEvent.click(within(strip).getByRole('checkbox'));
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).not.toBeChecked();
+    expect(within(strip).queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('says the list could not be read instead of saying no events match', async () => {
@@ -201,7 +261,7 @@ describe('Newsletter events list', () => {
 
     rows = [event(0, { adminStatus: 'approved' }), event(1)];
     fireEvent(window, new Event('online'));
-    await waitFor(() => expect(within(row('Event 0')).getByText('approved')).toBeInTheDocument());
+    await waitFor(() => expect(within(row('Event 0')).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument());
 
     fireEvent.click(within(question).getByRole('button', { name: 'Reject events' }));
     expect(await screen.findByText('The selected events changed while you were asked. Nothing was done.')).toBeInTheDocument();
@@ -215,7 +275,7 @@ describe('Newsletter events list', () => {
     await screen.findByText('Event 0');
     tick('Event 0');
     tick('Event 1');
-    fireEvent.click(screen.getByRole('button', { name: 'Merge 2' }));
+    fireEvent.click(bulk(2, 'Merge'));
     const question = await screen.findByRole('dialog', { name: 'Confirmation' });
     expect(question).toHaveTextContent('Keep "Event 0" and merge 1 duplicate into it?');
 
