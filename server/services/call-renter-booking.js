@@ -21,19 +21,34 @@ function staffOnCall(call) {
 }
 
 const SPOKEN_HOURS = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
-const MORNING = '(?:am|(?:in the|this) morning)';
-const LATER = '(?:pm|(?:in the|this) (?:afternoon|evening)|tonight)';
+const HOUR = `(?:1[0-2]|[1-9]|${SPOKEN_HOURS.join('|')}|noon|midnight)`;
+const HALF_OF_DAY = '(?:am|pm|(?:in the|this) (?:morning|afternoon|evening)|tonight)';
+const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
+const MINUTES = '(?:0?[1-9]|[1-5]\\d|five|ten|fifteen|twenty|thirty|forty|fifty)';
 
-// "five", "5", "5:00", "5 pm" for a 5 PM start, "noon" for 12 PM. Not "5:30", "half past five" or
-// "5 AM". `normalizedQuote` is lowercase words with "p.m." as "pm".
-function statesHour(normalizedQuote, startAt) {
+// The hour one spoken number names, 0-23 beside "am"/"pm" words, else 1-12 with `half` null.
+function spokenHour(word, half) {
+  if (word === 'noon') return { hour: 0, half: 'pm' };
+  if (word === 'midnight') return { hour: 0, half: 'am' };
+  const n = /^\d/.test(word) ? Number(word) : SPOKEN_HOURS.indexOf(word);
+  return { hour: n % 12, half: half ? (/^am$|morning/.test(half) ? 'am' : 'pm') : null };
+}
+
+// The sentence says the start hour and no other: every small number in it must be that hour. So
+// "5", "five", "5:00 pm" and "between five and six" for a 5 PM start, and not "5:30", "half past
+// five", "5 AM", "between four and five" or "at four in apartment five". A number after a month is
+// its day. `text` is lowercase words with "p.m." as "pm".
+function statesHour(text, startAt) {
   // Lazy: call-triage-flags requires this file.
   const wall = require('./call-triage-flags').etWallClockOfConfirmedStart(startAt);
   if (!wall) return false;
-  const hour = Number(wall.slice(11, 13));
-  const named = { 0: 'midnight|', 12: 'noon|' }[hour] || '';
-  const minutes = '\\d+|five|ten|fifteen|twenty|thirty|forty|fifty';
-  return new RegExp(`(?<!\\b(?:past|after|before|to|til|till|until) )\\b(?:${named}(?:${hour % 12 || 12}|${SPOKEN_HOURS[hour % 12]})(?: 00)?(?! (?:${minutes})\\b)(?! ${hour < 12 ? LATER : MORNING}\\b))(?!\\w)`).test(normalizedQuote);
+  const start = Number(wall.slice(11, 13));
+  const said = text.replace(new RegExp(`\\b${MONTH} \\d{1,2}(?:st|nd|rd|th)?\\b`, 'g'), ' ').replace(/\bone of\b/g, ' ')
+    // An arrival window starts at its first hour.
+    .replace(new RegExp(`\\b(?:between|from) (${HOUR}(?: 00)?(?: ${HALF_OF_DAY})?) (?:and|to) ${HOUR}(?: 00)?\\b`, 'g'), '$1');
+  if (new RegExp(`\\b(?:past|after|before|to|til|till|until) ${HOUR}\\b|\\b${HOUR} ${MINUTES}\\b`).test(said)) return false;
+  const hours = [...said.matchAll(new RegExp(`\\b(${HOUR})\\b(?: 00)?(?: (${HALF_OF_DAY})\\b)?`, 'g'))].map((m) => spokenHour(m[1], m[2]));
+  return hours.length > 0 && hours.every(({ hour, half }) => hour === start % 12 && (!half || half === (start < 12 ? 'am' : 'pm')));
 }
 
 const BOOKING_FIELDS = ['status', 'confirmed_start_at', 'agent_committed_booking'].map((k) => `/scheduling/${k}`);

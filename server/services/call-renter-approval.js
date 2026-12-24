@@ -1,6 +1,6 @@
 // What a renter's call says about the landlord's approval: still owed or refused, or settled.
-// Read in call order, so "I need to ask my landlord" followed by "she said yes" is settled, and
-// the reverse is open. Pure text rules; used only by call-renter-booking.js.
+// "I need to ask my landlord" is settled by a later "my landlord said yes". A refusal is never
+// settled here: the office reads that call. Pure text rules; used only by call-renter-booking.js.
 
 const LANDLORD = '(?:landlord|land lord|landlady|property manage(?:r|ment)|realty|leasing(?: office| agent)?|rental (?:office|company|agency))';
 const APPROVER = `(?:${LANDLORD}|manage(?:r|ment)|owner)`;
@@ -13,7 +13,7 @@ const OKAY = '(?:me |us )?(?:the |an? |(?:his|her|their) )?(?:ok|okay|approval|p
 const PERMISSION = `${GAP(20)}\\b(?:approval|permission|authorization|consent|(?:the|an|his|her|their) (?:ok|okay|go[- ]ahead))\\b`;
 // Still to come ("has to approve", "until she approves"), never the past "approved".
 const WILL_APPROVE = `(?:approves?|authorizes?|(?<!be )(?:okays?|oks?)|agrees?|signs? off|says? (?:yes|ok|okay)|gives? ${OKAY})\\b`;
-const DECIDE = `(?:(?:allow|approve|authorize|permit|agree|okay|consent)(?:e?d)?|let|sign(?:ed)? off|sa(?:y|id) (?:yes|ok|okay)|giv(?:e|en) ${OKAY})\\b`;
+const DECIDE = `(?:(?:allow|approve|authorize|permit|agree|okay|consent)(?:e?d)?|let|sign(?:ed)? off|sa(?:y|id) (?:yes|ok|okay)|g(?:ive|iven|ave) ${OKAY})\\b`;
 const NO = 'no\\b(?! (?:problem|worries|issue))';
 
 // "I need to ask my landlord", "let me check with the property manager", "I'll run it by the owner".
@@ -48,15 +48,15 @@ const PERMISSION_MISSING = re(
   `\\b(?:no|without)\\b(?: \\w+){0,2} (?:approval|permission|authorization|consent)\\b(?! (?:is |was )?(?:needed|required|necessary))`,
   `\\b(?:waiting (?:for|on)|wait for|hear back from)\\b${GAP(20)}\\b(?:${APPROVER}|approval|permission|authorization)\\b`,
 );
-const NAMED_OPEN = [ASKING, MUST_APPROVE, REFUSED, PERMISSION_MISSING];
+const NAMED_OWED = [ASKING, MUST_APPROVE, PERMISSION_MISSING];
 const NAMED_LANDLORD = re(`\\b${LANDLORD}\\b`);
 const OWN_LANDLORD = re(`\\b(?:my|our)\\b${GAP(15)}\\b${LANDLORD}\\b`);
 
-// "my landlord said yes", "the property manager approved it", "I did get permission". Not a bare "she
-// said yes": that may be a wife or a neighbor, and a call left held is only what happened before.
+// "my landlord said yes", "the property manager approved it", "I got permission from my landlord".
+// The landlord must be named: a bare "she said yes" may be a wife, "I have permission" may be to park.
 const SETTLED = re(
   `\\b${APPROVER}\\b${GAP(25)}\\b(?:said (?:yes|yeah|ok|okay|sure|go ahead|(?:it's|that's|it is|that is) (?:fine|ok|okay))|approved|authorized|okayed|agreed|signed off|gave ${OKAY})\\b`,
-  `\\b(?:got|have|received|did get|able to get|managed to get)\\b${PERMISSION}(?! from (?:my|our) (?!${APPROVER}))`,
+  `\\b(?:got|have|received|did get|able to get|managed to get)\\b${PERMISSION} from (?:\\w+ )?${APPROVER}\\b`,
 );
 // A condition, a guess, a denial or a question settles nothing.
 const UNSETTLED_FORM = /\b(?:if|once|until|unless|when|before|as soon as|should|will|would|might|may|maybe|probably|think|guess|hope|hoping|going to|try|trying|no|not|never|without)\b|n't\b|\?$/i;
@@ -67,25 +67,30 @@ const isCallerTurn = (line) => /^\s*caller\b[^:]{0,20}:/i.test(line);
 // when it states a landlord's refusal or says the landlord still has to approve, or speaks of "my
 // landlord" the way only a renter would. A question ("Do you need to ask your landlord?") states
 // nothing, and neither does staff's own "I will call the property manager".
-function openElsewhere(sentence) {
+function owedElsewhere(sentence) {
   if (sentence.endsWith('?')) return false;
-  return REFUSED.test(sentence) || (NAMED_LANDLORD.test(sentence) && [MUST_APPROVE, PERMISSION_MISSING].some((r) => r.test(sentence)))
-    || (OWN_LANDLORD.test(sentence) && NAMED_OPEN.some((r) => r.test(sentence)));
+  return (NAMED_LANDLORD.test(sentence) && [MUST_APPROVE, PERMISSION_MISSING].some((r) => r.test(sentence)))
+    || (OWN_LANDLORD.test(sentence) && NAMED_OWED.some((r) => r.test(sentence)));
 }
 
-// 'open', 'settled', or null when the sentence says nothing about approval.
+// 'refused', 'owed', 'settled', or null when the sentence says nothing about approval.
 function sentenceSays(sentence, byCaller) {
-  if (!byCaller) return openElsewhere(sentence) ? 'open' : null;
-  if ([...NAMED_OPEN, REFUSED_BY_PRONOUN].some((r) => r.test(sentence))) return 'open';
+  if (REFUSED.test(sentence) && (byCaller || !sentence.endsWith('?'))) return 'refused';
+  if (!byCaller) return owedElsewhere(sentence) ? 'owed' : null;
+  if (REFUSED_BY_PRONOUN.test(sentence)) return 'refused';
+  if (NAMED_OWED.some((r) => r.test(sentence))) return 'owed';
   return SETTLED.test(sentence) && !UNSETTLED_FORM.test(sentence) ? 'settled' : null;
 }
 
-/** True when the last thing the call says about the landlord's approval is that it is owed or refused. */
+// Straight apostrophes, and no commas or quotation marks: 'said, "No."' reads as 'said No.'
+const plainText = (transcript) => String(transcript || '').replace(/[\u2018\u2019]/g, "'").replace(/[",\u201c\u201d]|(?<!\w)'|'(?!\w)/g, '');
+
+/** True when the call says the landlord refused, or last says approval is still owed. */
 function landlordApprovalOpen(transcript) {
-  const said = String(transcript || '').replace(/[\u2018\u2019]/g, "'").split(/\n+/).flatMap((line) => (
+  const said = plainText(transcript).split(/\n+/).flatMap((line) => (
     (line.match(/[^.?!]+[.?!]*/g) || []).map((sentence) => sentenceSays(sentence.trim(), isCallerTurn(line)))
   )).filter(Boolean);
-  return said[said.length - 1] === 'open';
+  return said.includes('refused') || said[said.length - 1] === 'owed';
 }
 
 module.exports = { landlordApprovalOpen };

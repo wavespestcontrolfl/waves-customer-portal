@@ -2762,6 +2762,8 @@ function resolveCommercialDictatedDemotion(extraction, opts, {
 function canAutoRoute(extraction, opts = {}) {
   const out = {};
   const result = canAutoRouteDecision(extraction, opts, out);
+  // On a held verdict too: its advisory card must say why approval is not what holds the call.
+  if (out.renterBooking) result.renterBooking = true;
   if (out.onFileAddressSatisfiedFlags?.length) result.onFileAddressSatisfiedFlags = out.onFileAddressSatisfiedFlags;
   return result;
 }
@@ -2787,16 +2789,16 @@ function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
 // The renter ruling: takes caller_not_authorized out of the blocking flags and files it as an
 // advisory card (turning an earlier pass's blocking card advisory) through the lists every gated
 // demotion uses. A flag the agent-commitment path already demoted gets the same.
-function clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpenFlags, gateDemotedFlags }) {
+function clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpenFlags, gateDemotedFlags }, out) {
   const held = appointmentBlockingFlags.includes('caller_not_authorized');
-  const untouched = { blocking: appointmentBlockingFlags, verdict: {} };
-  if (!held && !failedOpenFlags.includes('caller_not_authorized')) return untouched;
+  if (!held && !failedOpenFlags.includes('caller_not_authorized')) return appointmentBlockingFlags;
   // A renter the agent-commitment path above already let through gets the note and the card too.
   const committed = !held && extraction.caller?.relationship_to_property === 'tenant';
-  if (!committed && (!renterAgreedTimeWithStaff(extraction, opts) || isAiCallerRelayOpts(extraction, opts))) return untouched;
+  if (!committed && (!renterAgreedTimeWithStaff(extraction, opts) || isAiCallerRelayOpts(extraction, opts))) return appointmentBlockingFlags;
   if (held) failedOpenFlags.push('caller_not_authorized');
   gateDemotedFlags.push('caller_not_authorized');
-  return { blocking: appointmentBlockingFlags.filter((f) => f !== 'caller_not_authorized'), verdict: { renterBooking: true } };
+  out.renterBooking = true;
+  return appointmentBlockingFlags.filter((f) => f !== 'caller_not_authorized');
 }
 
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
@@ -2994,8 +2996,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   // Renter who agreed the time with staff (owner ruling 2026-12-24, call-renter-booking.js):
   // caller_not_authorized turns advisory and the visit carries the call-the-property-manager
   // note. Every other hold still applies.
-  const renter = clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpenFlags, gateDemotedFlags });
-  appointmentBlockingFlags = renter.blocking;
+  appointmentBlockingFlags = clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpenFlags, gateDemotedFlags }, out);
 
   // Commercial dictated booking (opts.commercialDictatedBooking ←
   // GATE_CALL_COMMERCIAL_DICTATED_BOOKING, owner ruling 2026-09-30): a SECOND
@@ -3151,7 +3152,6 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // field happened to pick (the flag said the service is unclear), and the
     // resolver's unsupported-call veto must read the full transcript.
     ...(gateDemotedFlags.length ? { gateDemotedFlags } : {}),
-    ...renter.verdict,
     ...(commercialRangePrice ? { commercialRangePrice } : {}),
     ...(unclearServiceDemotedFlags.length ? {
       // Set whenever this gate admitted the call by waiving EITHER flag: the

@@ -3640,6 +3640,7 @@ function demoteFailOpenOnV1AddressConflict(routingResult, extracted, knownCaller
     ...(routingResult.gateDemotedFlags?.length ? {
       failedOpenFlags: [...routingResult.gateDemotedFlags],
       gateDemotedFlags: [...routingResult.gateDemotedFlags],
+      ...(routingResult.renterBooking ? { renterBooking: true } : {}),
       ...(routingResult.unclearServiceDemotedFlags?.length ? { unclearServiceDemotedFlags: [...routingResult.unclearServiceDemotedFlags] } : {}),
     } : {}),
   };
@@ -15657,7 +15658,7 @@ const CallRecordingProcessor = {
             for (const f of (routingResult.failedOpenFlags || []).filter((x) => !unneededCards.has(x)).slice(0, 10)) {
               try {
                 await db('triage_items')
-                  .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress }))
+                  .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: renterCardExtraction(f, routingResult, v2Extraction), severity: 'advisory', addressValidation, onFileAddress }))
                   .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
               } catch (fe) {
                 logger.warn(`[call-proc-v2] blocked-branch fail-open advisory insert failed for ${maskSid(callSid)} (${f}): ${fe.message}`);
