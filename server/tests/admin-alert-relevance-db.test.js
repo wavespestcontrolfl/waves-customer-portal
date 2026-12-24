@@ -369,6 +369,22 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(closed.metadata.retired).toMatchObject({ by: 'alert-relevance', reason: 'Answered by text' });
     });
 
+    test('Undo on a text somebody answered: the same answer never closes it again, the next one does (owner 2026-12-24)', async () => {
+      const NotificationService = require('../services/notification-service');
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const { row } = await text({ customer, phone: customer.phone, at: t0 });
+      await staffText(customer, customer.phone, mins(t0, 5));
+      await sweep();
+      const { token } = await db('notifications').where({ id: row.id }).first(db.raw('done_at::text AS token'));
+      expect(await NotificationService.reopenAdminDone(row.id, { expectedDoneAt: token })).toBe('reopened');
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_at: null, read_at: null });
+      await staffText(customer, customer.phone, mins(new Date(), 1));
+      await sweep(mins(new Date(), 2));
+      expect((await get(row.id)).done_by).toBe('relevance');
+    });
+
     test('a text: answered by a person\'s text, by a person\'s call, or no reply needed (a courtesy text) closes it; an unanswered one, a reply from before the text and an automated text do not', async () => {
       const t0 = mins(new Date(), -240);
       const answeredBy = await customerWith('+15555558003');

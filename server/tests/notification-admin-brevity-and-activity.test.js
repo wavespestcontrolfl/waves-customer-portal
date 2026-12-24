@@ -41,6 +41,9 @@ jest.mock('../models/db', () => {
           conds.push((r) => metaOf(r).feed !== 'activity');
         } else if (/ownerOnly/.test(sql)) {
           conds.push((r) => String(metaOf(r).ownerOnly ?? '') !== 'true');
+        } else if (/laterUntil/.test(sql)) {
+          // Nobody put anything off here (bell-inbox-postgres.test.js): unread is read_at IS NULL, and nothing is hidden.
+          if (/^\(read_at IS NULL OR/.test(sql)) conds.push((r) => r.read_at == null);
         } else {
           throw new Error(`unmocked whereRaw: ${sql}`);
         }

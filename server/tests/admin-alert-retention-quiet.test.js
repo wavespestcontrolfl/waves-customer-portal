@@ -185,7 +185,7 @@ describe('what a pass judges', () => {
   });
 
   test('one list of stamps for both policies, the quiet closer matches the notification service, the run is a retention stamp', () => {
-    expect(retention.ACTIVITY_STAMP_KEYS).toEqual(['rungAt', 'observedAt', 'lastFailureAt', NotificationService._private.QUIET_HOLD_KEY]);
+    expect(retention.ACTIVITY_STAMP_KEYS).toEqual(['rungAt', 'observedAt', 'lastFailureAt', NotificationService._private.QUIET_HOLD_KEY, 'laterUntil']);
     expect(retention.QUIET_BY).toBe(NotificationService._private.QUIET_FALL_OFF_DONE_BY);
     expect(retention.QUIET_RESOLUTION).toBe('No new activity for 3 days');
     expect(retention.QUIET_HOURS).toBe(72);

@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
+const { CALLER_REACHED } = require('./bell-inbox');
 const { isSentinelPhone, PHONE_SENTINELS } = require('./external-phone');
 const { whereNotBlockedCall, phoneKeySql } = require('../middleware/spam-block');
 const { whereNotSandboxCall, isInternalCallSource } = require('./voice-agent/relay-protocol');
@@ -1268,7 +1269,7 @@ const RETIRE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 async function retireCalledBackMissedCalls({ limit = 100 } = {}) {
   let retired = await retireOpenMissedCalls({
     clause: `NOT ${CALLED_BACK_ANSWERED_SQL}`,
-    resolution: 'The caller got through on a later call',
+    resolution: CALLER_REACHED.gotThrough,
     limit,
   });
   // Visit underway: a separate reason, so the office can see why the bell closed.
@@ -1288,6 +1289,8 @@ function openMissedCallBells(since = new Date(Date.now() - RETIRE_WINDOW_MS)) {
     .where({ 'notifications.recipient_type': 'admin', 'notifications.category': 'missed_call' })
     .whereRaw("notifications.metadata->>'triggerKey' = 'customer_missed_call'")
     .whereNull('notifications.done_at')
+    // Put back by a person after it closed (Undo): it is theirs until they mark it done.
+    .whereRaw("notifications.metadata->>'keptOpenAt' IS NULL")
     .where('notifications.created_at', '>', since);
 }
 
@@ -1353,7 +1356,7 @@ async function supersedeCalls(callLogIds, resolution) {
 // read_at is never evidence. Sends nothing to anyone.
 const CONTACT_CLAUSES = [
   {
-    resolution: 'A person texted the caller after the call',
+    resolution: CALLER_REACHED.texted,
     clause: (q) => {
       const { callStartedAtSql } = require('./sms-pending-conversations');
       const { phoneIdentitySql } = require('./sms-response-policy');
@@ -1373,7 +1376,7 @@ const CONTACT_CLAUSES = [
     },
   },
   {
-    resolution: 'A person emailed the caller after the call',
+    resolution: CALLER_REACHED.emailed,
     clause: (q) => q.whereRaw('call_log.customer_id IS NOT NULL'),
     narrow: async (rows) => {
       const calls = rows.map((r) => ({ id: String(r.call_id), customerId: String(r.customer_id), anchor: new Date(r.started_at) }))

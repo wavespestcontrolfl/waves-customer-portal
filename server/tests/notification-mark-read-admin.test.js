@@ -22,6 +22,7 @@ const { adoptOlderKeyAlerts, lockOlderKeyAlertCustomers } = require('../services
 // Done also closes the call request behind a bell (portal-inbox-postgres.test.js covers it on a real database).
 jest.mock('../services/portal-inbox', () => ({ closeCallRequestsOfDoneAlerts: jest.fn(async () => 0), reopenCallRequestsOfAlerts: jest.fn(async () => 0) }));
 const NotificationService = require('../services/notification-service');
+const { UNREAD_SQL } = require('../services/bell-inbox');
 
 describe('markReadAdmin', () => {
   beforeEach(() => {
@@ -57,11 +58,11 @@ describe('markAllReadAdmin', () => {
     db.__q.update.mockResolvedValue(1);
   });
 
-  test('marks only open (done_at IS NULL) and unread (read_at IS NULL) admin rows read', async () => {
+  test('marks only open (done_at IS NULL) and unread (never read, or back from Later) admin rows read', async () => {
     await NotificationService.markAllReadAdmin({ role: 'admin', fullAccess: true });
     expect(db.__q.where).toHaveBeenCalledWith({ recipient_type: 'admin' });
     expect(db.__q.whereNull).toHaveBeenCalledWith('done_at');
-    expect(db.__q.whereNull).toHaveBeenCalledWith('read_at');
+    expect(db.__q.whereRaw).toHaveBeenCalledWith(UNREAD_SQL);
     expect(db.__q.update).toHaveBeenCalledWith(expect.objectContaining({ read_at: expect.any(Date) }));
   });
 });
@@ -189,7 +190,7 @@ describe('openToCloser (the system closers\' selection)', () => {
 
 describe('reopenAdminDone', () => {
   const TOKEN = '2026-09-30 12:00:00.123456+00';
-  const { PERSON_DONE_BY_SQL, REOPENABLE_DONE_BY_SQL } = NotificationService._private;
+  const { PERSON_DONE_BY_SQL, REOPENABLE_DONE_BY_SQL, REOPENABLE_CLOSE_SQL } = NotificationService._private;
   beforeEach(() => {
     for (const fn of ['where', 'whereNotNull', 'whereRaw', 'update', 'first']) db.__q[fn].mockClear();
     db.raw.mockClear();
@@ -202,10 +203,10 @@ describe('reopenAdminDone', () => {
     expect(db.__q.where).toHaveBeenCalledWith({ id: 'n1', recipient_type: 'admin' });
     expect(db.__q.whereNotNull).toHaveBeenCalledWith('done_at');
     expect(db.__q.whereRaw).toHaveBeenCalledWith('done_at = ?::timestamptz', [TOKEN]);
-    expect(db.__q.whereRaw).toHaveBeenCalledWith(REOPENABLE_DONE_BY_SQL);
+    expect(db.__q.whereRaw).toHaveBeenCalledWith(REOPENABLE_CLOSE_SQL);
     // The done fields clear and a hold stamp (metadata.quietHoldFrom) lands in the same write.
-    expect(db.__q.update).toHaveBeenCalledWith({ done_at: null, done_by: null, resolution: null, metadata: expect.any(String) });
-    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining("COALESCE(metadata, '{}'::jsonb) || ?::jsonb"), [expect.stringMatching(/^\{"quietHoldFrom":"\d{4}-/)]);
+    expect(db.__q.update).toHaveBeenCalledWith({ done_at: null, done_by: null, resolution: null, read_at: expect.any(String), metadata: expect.any(String) });
+    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining("- 'retired') || ?::jsonb"), [expect.stringMatching(/^\{"quietHoldFrom":"\d{4}-/)]);
   });
 
   test('a reopened row goes through the older-key adoption in the same transaction; a refused reopen does not', async () => {
