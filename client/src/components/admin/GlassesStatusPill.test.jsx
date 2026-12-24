@@ -31,7 +31,7 @@ describe('GlassesStatusPill', () => {
   test('names the voice that speaks, and says nothing about it for an app without one', () => {
     const { rerender } = render(<GlassesStatusPill key="new" forceVisible initialStatus={{ connected: true, voiceName: 'Apple Ava' }} />);
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
-    expect(screen.getByText('To hear the last alert in full: press the button twice. Voice: Apple Ava.')).toBeTruthy();
+    expect(screen.getByText('To hear the last alert in full: press the glasses’ button twice. Voice: Apple Ava.')).toBeTruthy();
     rerender(<GlassesStatusPill key="old" forceVisible initialStatus={{ connected: true }} />);
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
     expect(screen.queryByText(/Voice:/)).toBeNull();

@@ -166,7 +166,7 @@ function TruckCaseRow({ status, busy, onToggle }) {
 // App 1.14 and later.
 function VoiceRows({ status }) {
   if (!status?.voiceName) return null;
-  return <p className="mt-2 text-12 text-zinc-600">To hear the last alert in full: press the button twice. Voice: {status.voiceName}.</p>;
+  return <p className="mt-2 text-12 text-zinc-600">To hear the last alert in full: press the glasses’ button twice. Voice: {status.voiceName}.</p>;
 }
 
 function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOpenPhotos, canCapture, waitingPhotos, runAction }) {
