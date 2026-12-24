@@ -2199,7 +2199,7 @@ export default function ReviewsPage() {
           inform(`Review link for ${loc.name} copied to clipboard!`);
         })
         .catch(() => {
-          window.open(loc.reviewUrl, "_blank");
+          inform(`Could not copy. The link for ${loc.name}: ${loc.reviewUrl}`);
         });
     }
   };

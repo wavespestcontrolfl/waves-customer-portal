@@ -1007,3 +1007,25 @@ it("keeps the phone search and the open reply queue while clearing the review fi
   expect(screen.getByRole("combobox", { name: "Rating" })).toHaveValue("all");
   expect(screen.getByRole("button", { name: "Open", current: "page" })).toBeInTheDocument();
 });
+
+it("Copy on an office shows the link when the browser refuses the copy, and confirms a copy that works", async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+  vi.stubGlobal("fetch", vi.fn(async () => response({
+    reviews: [],
+    locations: [{ id: "venice", name: "Venice", reviewUrl: "https://example.test/venice-review" }],
+    stats: {},
+  })));
+  render(<ReviewsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(await screen.findByText("Could not copy. The link for Venice: https://example.test/venice-review")).toBeInTheDocument();
+  expect(writeText).toHaveBeenCalledWith("https://example.test/venice-review");
+  // It used to open the link in a new tab without a word.
+  expect(opened).not.toHaveBeenCalled();
+  // A copy that works still says so.
+  fireEvent.click(screen.getByRole("button", { name: "OK" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  expect(await screen.findByText("Review link for Venice copied to clipboard!")).toBeInTheDocument();
+  opened.mockRestore();
+});
