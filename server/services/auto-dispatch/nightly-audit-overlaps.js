@@ -385,20 +385,22 @@ function findScheduledOverlaps(stops = [], opts = {}) {
   for (const dateStr of sortedDates) collectDateOverlaps(dateStr, byDate.get(dateStr), out, opts, { sortedDates, spillByDate, maxDate });
   return out.sort((x, y) => fmtDate(x.scheduled_date).localeCompare(fmtDate(y.scheduled_date)) || String(x.start_a || '').localeCompare(String(y.start_a || '')) || String(x.start_b || '').localeCompare(String(y.start_b || '')) || String(x.id_a || '').localeCompare(String(y.id_a || '')) || String(x.id_b || '').localeCompare(String(y.id_b || '')));
 }
-// Does the row's hour break the distance cap only, every other rule of this check kept?
-async function onlyTooFarApart(conn, row, hour) {
-  const day = await sharedWindows.loadTechDayForSharedCheck(conn, { dateStr: fmtDate(row.scheduled_date), techId: row.tech_id_a });
+// One hour of a technician's day against every rule of this check but the distance cap (properties told apart by id).
+async function hourKeepsAllButDistance(conn, { dateStr, techId, hour }) {
+  const day = await sharedWindows.loadTechDayForSharedCheck(conn, { dateStr, techId });
   return verifyCorrectedDaySharedHours(currentOrder(day.stops), day, new Set([hour]), null).has(hour);
 }
+const isSameHourPair = (r) => r.tech_id_a != null && String(r.tech_id_a) === String(r.tech_id_b)
+  && r.start_a != null && parseTimeUs(r.start_a) === parseTimeUs(r.start_b);
+// Another overlap of either visit (an unassigned visit, a long job running into the hour, another technician's).
+const hasOtherOverlap = (row, rows) => rows.some((o) => !isSameHourPair(o) && fmtDate(o.scheduled_date) === fmtDate(row.scheduled_date)
+  && [row.id_a, row.id_b].some((id) => id === o.id_a || id === o.id_b));
 // A pair the office put in one hour is no fault while the day fits, even over the distance cap (owner 2026-12-24).
 async function clearFittingOfficePairs(conn, rows) {
   const out = [];
   for (const r of rows) {
-    const startUs = parseTimeUs(r.start_a);
-    const farCandidate = r.physical_hour_ok === false && r.tech_id_a != null && String(r.tech_id_a) === String(r.tech_id_b)
-      && startUs != null && startUs === parseTimeUs(r.start_b) && startUs % US_PER_HOUR === 0;
-    const fits = farCandidate && await onlyTooFarApart(conn, r, startUs / US_PER_HOUR)
-      .then(async (far) => far && (await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date))).fits).catch(() => false);
+    const fits = r.physical_hour_ok === false && isSameHourPair(r) && !hasOtherOverlap(r, rows)
+      && (await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date)).catch(() => null))?.fits;
     out.push(fits ? { ...r, physical_hour_ok: true } : r);
   }
   return out;
@@ -488,4 +490,4 @@ function dedupeOverlaps(rows = []) {
   out[DEDUPED_OVERLAPS] = true;
   return out;
 }
-module.exports = { findScheduledOverlaps, verifyDbSharedOverlapCandidates, exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps };
+module.exports = { hourKeepsAllButDistance, findScheduledOverlaps, verifyDbSharedOverlapCandidates, exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps };

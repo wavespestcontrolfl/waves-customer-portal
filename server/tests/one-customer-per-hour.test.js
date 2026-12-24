@@ -125,6 +125,9 @@ describe('an hour the office gave two customers is left alone', () => {
     expect(await isPersonPlacedVisit(visits[1], fakeDb({ visits, log: edited }))).toMatchObject(HELD);
     const assigned = [{ id: 'x', resource_type: 'scheduled_service', resource_id: 'a', action: 'dispatch.technician_assigned', created_at: '2027-01-03T12:00:00Z' }];
     expect(await isPersonPlacedVisit(visits[1], fakeDb({ visits, log: nightPair, assigned }))).toMatchObject(HELD);
+    // A staff save that kept the date and the start (a technician-only move) writes no placement, but it is theirs.
+    const kept = move('a', 9, 'admin', { original_date: DAY, original_window: '09:00-10:00', created_at: '2027-01-03T12:00:00Z' });
+    expect(await isPersonPlacedVisit(visits[1], fakeDb({ visits, log: [...nightPair, kept] }))).toMatchObject(HELD);
   });
 
   test('alone in its hour, beside the same customer, a cancelled visit or a visit on hold, a staff placement holds nothing', async () => {
@@ -170,6 +173,7 @@ describe('a far pair in one hour', () => {
     jest.spyOn(require('../services/rebooker'), 'probeMoveConflicts').mockResolvedValue({ rows: visits });
     jest.spyOn(shared, 'verifyTechDaySharedHour').mockResolvedValue({ ok: false, reason: 'shared_pair_too_far' });
     jest.spyOn(shared, 'verifyTechDaySharedHours').mockResolvedValue({ fits });
+    jest.spyOn(shared, 'loadTechDayForSharedCheck').mockResolvedValue({ stops: visits, blockedIntervals: [] });
     const conn = (table) => (table === 'property_preferences' ? { where: () => ({ first: async () => null }) } : db(table));
     return currentConflict(visits[0], { db: conn, conflictMoves: true }, new Set(['a']));
   }
@@ -203,6 +207,10 @@ describe('a far pair in one hour', () => {
     // One customer's two properties with one fallback address are two stops, so the hour holds three.
     const homes = ['p1', 'p2'].map((property_id, i) => visit(i ? 'a2' : 'a', 9, { customer_id: 'one', property_id, ...place('1 Test Ln') }));
     expect(await faults([...homes, pair[1]])).toBeGreaterThan(0);
+    expect(await farPairVerdict(fakeDb({ visits: homes, log: [move('a', 9, 'admin')] }), homes[0], DAY)).toEqual({ office: true, fits: false });
+    // An unassigned visit in the hour, or a long job running into it, is still a fault, and so is the pair.
+    expect(await faults([...pair, visit('u', 9, { technician_id: null, ...place('3 Test Ln') })])).toBeGreaterThan(2);
+    expect(await faults([...pair, visit('long', 8, { window_end: '10:00:00', estimated_duration_minutes: 120, ...place('3 Test Ln') })])).toBeGreaterThan(2);
   });
 
   test('the night tools made is a conflict they may clear', async () => {

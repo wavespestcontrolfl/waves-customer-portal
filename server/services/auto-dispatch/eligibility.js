@@ -327,8 +327,17 @@ function customerExceptionAt(service) {
 // The automatic movers. Every other initiator (office, customer, system, one added later) counts as a person.
 const NIGHT_PLACERS = new Set(['auto_dispatch', 'day_replan', 'booking_make_room']);
 
-// Staff put the visit on another technician after the night tool placed it: the slot is the office's now.
-async function wasReassignedByStaff(db, service, placement) {
+// A person saved the visit in this slot after the night tool placed it (another technician, a longer visit): the slot is
+// the office's now. A move that keeps the date and start still writes a reschedule_log row; the dispatch board's
+// technician picker writes an audit_log row.
+async function wasSavedByPerson(db, service, placement) {
+  const saved = await db('reschedule_log')
+    .where({ scheduled_service_id: service.id })
+    .where('created_at', '>', placement.created_at)
+    .whereNotNull('new_date')
+    .whereNotIn('initiated_by', [...NIGHT_PLACERS])
+    .first('id');
+  if (saved) return true;
   const manual = await db('audit_log')
     .where({ resource_type: 'scheduled_service', resource_id: String(service.id), action: 'dispatch.technician_assigned' })
     .where('created_at', '>', placement.created_at)
@@ -347,7 +356,7 @@ async function isNightPlaced(db, service) {
   const owners = await newestPlacementRows(db, service.id, await loadNewestSlotRows(db, service.id), false);
   const [dateStr, start] = [toDateStr(service.scheduled_date), startOf(service.window_start)];
   if (!owners.length || !owners.every((r) => NIGHT_PLACERS.has(String(r.initiated_by)) && ownsSlot(r, dateStr, start))) return false;
-  return !(await wasReassignedByStaff(db, service, owners[0]));
+  return !(await wasSavedByPerson(db, service, owners[0]));
 }
 
 // The other live visits that start in the same clock hour of the same date on the same technician (isOtherStop, the
