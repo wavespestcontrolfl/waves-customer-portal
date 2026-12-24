@@ -17,8 +17,8 @@ export const STATUS_CHIPS = [
 ];
 
 // Without counts (a scope still loading, or its read failed) the chips carry
-// no number: a zero, or the previous scope's count, would be a claim. The
-// Runs section passes its own chips, label and alert keys (failed, blocked).
+// no number: a zero, or the previous scope's count, would be a claim. A
+// screen can pass its own chips, label and alert keys.
 export default function StatusStrip({ value, counts, onChange, chips = STATUS_CHIPS, label = "Lane status", alertKeys = ["attention"] }) {
   return (
     <div className="flex gap-2 md:flex-wrap u-mobile-slider" role="group" aria-label={label}>

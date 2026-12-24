@@ -63,9 +63,8 @@ function mount(width) {
   window.innerWidth = width;
   return render(<MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}><EstimatesPageV2 /></MemoryRouter>);
 }
-function filterMobile(name) {
-  fireEvent.click(within(screen.getByRole("group", { name: "Estimate list" })).getByRole("button", { name }));
-}
+const box = () => screen.getByRole("searchbox", { name: "Search estimates" });
+const type = (value) => fireEvent.change(box(), { target: { value } });
 
 beforeEach(() => {
   mutate = vi.fn(async () => response({}));
@@ -98,31 +97,31 @@ describe("estimate filter request recovery", () => {
     });
     expect(screen.getByText("Synthetic Active")).toBeInTheDocument();
     expect(screen.queryByText(/Obsolete/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Failed to load estimates")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Failed to load estimates/)).not.toBeInTheDocument();
   });
 
   it.each([768, 1440])("shows a failed archive request after populated results and retries at %ipx", async (width) => {
     loadArchive.mockResolvedValueOnce(response({ error: "Synthetic archive unavailable" }, 503));
     const { container } = mount(width);
     await screen.findByText("Synthetic Active");
-    fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
-    await screen.findByText("Failed to load estimates");
-    expect(screen.queryByText(/^No estimates in "Archived"/)).not.toBeInTheDocument();
+    type("archived");
+    await screen.findByText(/Failed to load estimates/);
+    expect(screen.queryByText("No estimates found")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Synthetic Archived");
     expect(container.querySelector('[data-estimate-id="qa-archived"]')).toHaveTextContent("Synthetic Archived");
-    expect(screen.queryByText("Failed to load estimates")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Failed to load estimates/)).not.toBeInTheDocument();
   });
 
   it("can leave a persistently failed Archived filter without reloading", async () => {
     loadArchive.mockResolvedValue(response({ error: "Archive unavailable" }, 503));
     mount(1440);
     await screen.findByText("Synthetic Active");
-    fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
-    await screen.findByText("Failed to load estimates");
-    fireEvent.click(screen.getByRole("button", { name: "Show all estimates" }));
+    type("archived");
+    await screen.findByText(/Failed to load estimates/);
+    type("");
     await screen.findByText("Synthetic Active");
-    expect(screen.queryByText("Failed to load estimates")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Failed to load estimates/)).not.toBeInTheDocument();
   });
 
   it.each([1440, 390])("refreshes the current filter after a delayed row action at %ipx", async (width) => {
@@ -130,14 +129,12 @@ describe("estimate filter request recovery", () => {
     mutate.mockReturnValueOnce(action.promise);
     mount(width);
     await screen.findByText("Synthetic Active");
-    if (width === 390) filterMobile(/^Archived/);
-    else fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
+    type("archived");
     await screen.findByText("Synthetic Archived");
     if (width === 390) fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Archived" }));
     fireEvent.click(screen.getByText("Unarchive", { exact: true }));
     expect(mutate).toHaveBeenCalledTimes(1);
-    // While archived rows show on a phone, All carries no count.
-    filterMobile(/^All( \(|$)/);
+    type("");
     await screen.findByText("Synthetic Active");
     loadActive.mockClear();
     loadArchive.mockClear();
@@ -151,8 +148,8 @@ describe("estimate filter request recovery", () => {
     loadArchive.mockResolvedValue(response({ estimates: [] }));
     mount(1440);
     await screen.findByText("Synthetic Active");
-    fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
-    await screen.findByText(/^No estimates in "Archived"/);
+    type("archived");
+    await screen.findByText("No estimates found");
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
@@ -161,13 +158,13 @@ describe("estimate filter request recovery", () => {
     loadArchive.mockReturnValueOnce(old.promise);
     const { container } = mount(width);
     await screen.findByText("Synthetic Active");
-    filterMobile(/^Archived/);
-    filterMobile(/^All /);
+    type("archived");
+    type("");
     await screen.findByText("Synthetic Active");
     await act(async () => { old.resolve(response({ estimates: [archived] })); });
     expect(screen.queryByText("Synthetic Archived")).not.toBeInTheDocument();
     expect(container.querySelector('[data-estimate-id="qa-active"]')).toHaveTextContent("Synthetic Active");
-    expect(within(screen.getByRole("group", { name: "Estimate list" })).getByRole("button", { pressed: true })).toHaveTextContent("All (1)");
+    expect(box()).toHaveValue("");
   });
 
   it("ignores an older failure and its loading completion while the current request is pending", async () => {
@@ -176,9 +173,9 @@ describe("estimate filter request recovery", () => {
     loadArchive.mockReturnValueOnce(old.promise);
     mount(390);
     await screen.findByText("Synthetic Active");
-    filterMobile(/^Archived/);
+    type("archived");
     loadActive.mockReturnValueOnce(current.promise);
-    filterMobile(/^All /);
+    type("");
     await act(async () => { old.resolve(response({ error: "Obsolete archive failure" }, 503)); });
     expect(screen.getByText("Loading estimates…")).toBeInTheDocument();
     expect(screen.queryByText(/Obsolete archive failure/)).not.toBeInTheDocument();
@@ -191,7 +188,7 @@ describe("estimate filter request recovery", () => {
     loadArchive.mockResolvedValueOnce(response({ error: "Synthetic archive unavailable" }, 503));
     mount(390);
     await screen.findByText("Synthetic Active");
-    filterMobile(/^Archived/);
+    type("archived");
     await screen.findByText(/Failed to load estimates: Synthetic archive unavailable/);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Synthetic Archived");
@@ -267,7 +264,7 @@ it.each(["success", "failure"])(
     loadArchive
       .mockReturnValueOnce(foreground.promise)
       .mockReturnValueOnce(silent.promise);
-    fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
+    type("archived");
     await screen.findByText("Loading estimates…");
     act(() => lateRefresh({}, { background: true }));
     expect(loadArchive).toHaveBeenCalledTimes(1);
@@ -278,7 +275,7 @@ it.each(["success", "failure"])(
         : response({ error: "Foreground unavailable" }, 503));
     });
     if (outcome === "success") await screen.findByText("Foreground archive");
-    else await screen.findByText("Foreground unavailable");
+    else await screen.findByText(/Foreground unavailable/);
     await waitFor(() => expect(loadArchive).toHaveBeenCalledTimes(2));
 
     await act(async () => {
@@ -286,9 +283,9 @@ it.each(["success", "failure"])(
     });
     if (outcome === "success") {
       expect(screen.getByText("Foreground archive")).toBeInTheDocument();
-      expect(screen.queryByText(/^No estimates in "Archived"/)).not.toBeInTheDocument();
+      expect(screen.queryByText("No estimates found")).not.toBeInTheDocument();
     } else {
-      expect(screen.getByText("Foreground unavailable")).toBeInTheDocument();
+      expect(screen.getByText(/Foreground unavailable/)).toBeInTheDocument();
       expect(screen.queryByText(/Silent unavailable/)).not.toBeInTheDocument();
     }
   },
@@ -326,11 +323,11 @@ it("recovers a failed filter when a late booking refresh succeeds", async () => 
   const lateRefresh = appointmentModalState.props.onChange;
   act(() => appointmentModalState.props.onClose());
   loadArchive.mockResolvedValueOnce(response({ error: "Archive unavailable" }, 503));
-  fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
-  await screen.findByText("Failed to load estimates");
+  type("archived");
+  await screen.findByText(/Failed to load estimates/);
   act(() => lateRefresh({}, { background: true }));
   expect(await screen.findByText("Synthetic Archived")).toBeInTheDocument();
-  expect(screen.queryByText("Failed to load estimates")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Failed to load estimates/)).not.toBeInTheDocument();
 });
 
 it("keeps Archived rows accessible when the active analytics fetch fails and hides Mark lost on repricePending rows", async () => {
@@ -343,9 +340,9 @@ it("keeps Archived rows accessible when the active analytics fetch fails and hid
   fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Reprice Hold" }));
 
   loadActive.mockResolvedValueOnce(response({ error: "Analytics unavailable" }, 503));
-  fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
+  type("archived");
   expect(await screen.findByText("Synthetic Archived")).toBeInTheDocument();
-  expect(screen.queryByText("Failed to load estimates")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Failed to load estimates/)).not.toBeInTheDocument();
 });
 
 it.each([1440, 390])(

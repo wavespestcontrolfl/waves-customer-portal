@@ -48,13 +48,6 @@ export function gateTag(summary, qualityGate) {
   return { tone: "neutral", label: "In review" };
 }
 
-export function linkTagTone(status) {
-  if (status === "failed" || status === "dismissed") return "alert";
-  if (["patch_candidate", "pr_open", "merged", "deployed"].includes(status)) return "forest";
-  if (status === "verified" || status === "applied") return "green";
-  return "neutral";
-}
-
 export function isNamedCompetitor(item) {
   return item?.skip_reason === "named_competitor_review";
 }
@@ -178,35 +171,11 @@ export function ExternalAnchor({ href, label }) {
   );
 }
 
-export function LinkContext({ title, value }) {
-  if (!value) return null;
-  return (
-    <Section title={title}>
-      <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-ink-secondary">
-        {value}
-      </div>
-    </Section>
-  );
-}
-
-export function scorePercent(value) {
-  if (value == null) return "";
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "";
-  return `${Math.round(n * 100)}% relevance`;
-}
-
 // "patch_candidate" reads "patch candidate".
 export const codeWords = (value) => String(value || "").replace(/_/g, " ");
 
 // A reason is a code or free text. Only a code is reworded; text may name a file.
 export const reasonText = (value) => (/^\w+$/.test(value || "") ? codeWords(value) : value);
-
-export function yesNo(value) {
-  if (value === true) return "yes";
-  if (value === false) return "no";
-  return "";
-}
 
 // A set of answers, one of which can publish, so all of them stay in view:
 // a swipe row would hide Dismiss past the edge of a phone.

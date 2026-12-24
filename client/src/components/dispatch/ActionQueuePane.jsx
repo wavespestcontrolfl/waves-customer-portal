@@ -1,9 +1,8 @@
 // admin-ui-standard: v1
 import React, { useState } from 'react';
-import AdminLink from '../admin/AdminLink';
 import { useDispatchAlerts } from '../../hooks/useDispatchAlerts';
 import AlertCard from './AlertCard';
-import { ActionFeedback, Button, UiSurface, buttonStyles, useConfirmDialog } from '../ui';
+import { ActionFeedback, Button, UiSurface, useConfirmDialog } from '../ui';
 
 const PROTECTED_DECISION_TYPES = new Set([
   'visit_not_closed_out',
@@ -81,7 +80,6 @@ export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRet
           <span className="text-14 text-ink-secondary tabular-nums">{isTruncated ? `${alerts.length} / ${openTotal}` : openTotal}</span>
         </div>
         <div className="flex items-center gap-1">
-          <AdminLink href="/admin/alerts?tab=dispatch" className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'min-h-11 px-2' })}>All alerts</AdminLink>
           <Button variant="primary" onClick={handleClearAll} disabled={loading || clearing || alerts.length === 0} className="min-h-11 px-2">
             {clearing ? 'Clearing...' : 'Clear'}
           </Button>

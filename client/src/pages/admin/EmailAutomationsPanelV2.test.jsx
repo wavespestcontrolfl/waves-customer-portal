@@ -224,3 +224,184 @@ describe('Automations panel editor', () => {
     expect(within(dialog).getByDisplayValue('Step 2 unsaved draft')).toBeInTheDocument();
   });
 });
+
+// One list, and every write answered by `writes[<METHOD> <path>]` (a function
+// or a response), so each test names only the request it is about.
+function stubPanel({ templates = [TEMPLATE], detail = DETAIL, writes = {} } = {}) {
+  let list = templates;
+  const fetchMock = vi.fn((url, options = {}) => {
+    const path = String(url).replace('/api', '');
+    const write = writes[`${options.method || 'GET'} ${path}`];
+    if (write) return Promise.resolve(typeof write === 'function' ? write(options) : write);
+    if (path === '/admin/automations/templates') return Promise.resolve(response({ templates: list }));
+    if (url === DETAIL_URL && !options.method) return Promise.resolve(response(detail));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return { fetchMock, setList: (next) => { list = next; } };
+}
+
+const sent = (fetchMock, method, path) => fetchMock.mock.calls
+  .filter(([url, options = {}]) => url === `/api${path}` && options.method === method)
+  .map(([, options]) => JSON.parse(options.body || '{}'));
+
+const WAITING = { ...TEMPLATE, enabled: false };
+const SWITCH_PATH = '/admin/automations/templates/welcome';
+const QUESTION = 'Turn on Welcome sequence? 2 people are partway through it. Steps already due start sending within a minute.';
+
+describe('Automations panel actions', () => {
+  beforeEach(() => {
+    localStorage.setItem('waves_admin_token', 'admin-token');
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('says the list could not load instead of showing an empty one, and Retry loads it', async () => {
+    const { fetchMock } = stubPanel({ writes: { 'GET /admin/automations/templates': vi.fn()
+      .mockReturnValueOnce(response({ error: 'down' }, false, 500))
+      .mockReturnValue(response({ templates: [TEMPLATE] })) } });
+    render(<EmailAutomationsPanelV2 />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not load automations.');
+    expect(screen.queryByText('Welcome sequence')).not.toBeInTheDocument();
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Welcome sequence')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks before turning on a sequence people are partway through, and only a yes turns it on', async () => {
+    const { fetchMock } = stubPanel({ templates: [WAITING] });
+    render(<EmailAutomationsPanelV2 />);
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'Welcome sequence' }));
+    const question = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(question).toHaveTextContent(QUESTION);
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sent(fetchMock, 'PUT', SWITCH_PATH)).toEqual([]);
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Welcome sequence' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Turn on' }));
+    await waitFor(() => expect(sent(fetchMock, 'PUT', SWITCH_PATH)).toEqual([{ enabled: true }]));
+  });
+
+  it('asks nothing to turn a sequence off, or on when nobody is partway through', async () => {
+    const { fetchMock, setList } = stubPanel();
+    const { unmount } = render(<EmailAutomationsPanelV2 />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Welcome sequence' }));
+    await waitFor(() => expect(sent(fetchMock, 'PUT', SWITCH_PATH)).toEqual([{ enabled: false }]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    unmount();
+
+    setList([{ ...WAITING, enrollment_counts: {} }]);
+    render(<EmailAutomationsPanelV2 />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Welcome sequence' }));
+    await waitFor(() => expect(sent(fetchMock, 'PUT', SWITCH_PATH)).toEqual([{ enabled: false }, { enabled: true }]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('drops a yes when the list changed while the question was open', async () => {
+    const OTHER = { ...TEMPLATE, key: 'renewal', name: 'Renewal sequence', enrollment_counts: {} };
+    let finishOther;
+    const { fetchMock, setList } = stubPanel({
+      templates: [OTHER, WAITING],
+      writes: { 'PUT /admin/automations/templates/renewal': () => new Promise((resolve) => { finishOther = resolve; }) },
+    });
+    render(<EmailAutomationsPanelV2 />);
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'Renewal sequence' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Welcome sequence' }));
+    const question = await screen.findByRole('dialog', { name: 'Confirmation' });
+
+    setList([{ ...OTHER, enabled: false }, { ...WAITING, enrollment_counts: { active: 5 } }]);
+    finishOther(response({}));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Renewal sequence' })).toHaveAttribute('aria-checked', 'false'));
+
+    fireEvent.click(within(question).getByRole('button', { name: 'Turn on' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The list changed while you were asked. Nothing was turned on.');
+    expect(sent(fetchMock, 'PUT', SWITCH_PATH)).toEqual([]);
+  });
+
+  it('says in plain words when a sequence could not be switched', async () => {
+    stubPanel({ writes: { [`PUT ${SWITCH_PATH}`]: response({ error: 'relation "x" does not exist' }, false, 500) } });
+    render(<EmailAutomationsPanelV2 />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Welcome sequence' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not turn Welcome sequence off. Try again.');
+    expect(alert).not.toHaveTextContent('relation');
+  });
+
+  it.each([
+    [[{ sent: true }, { sent: true }], 'status', 'Sent 2 test emails to contact@wavespestcontrol.com.'],
+    [[{ sent: true }, { sent: false, error: 'x' }, { skipped: 'empty' }], 'alert',
+      'Sent 1 test email to contact@wavespestcontrol.com. 1 step could not be sent. 1 step has no content yet.'],
+    [[{ sent: false, error: 'x' }, { sent: false, error: 'y' }], 'alert', 'Nothing was sent. 2 steps could not be sent.'],
+    [[{ skipped: 'empty' }], 'alert', 'Nothing was sent. 1 step has no content yet.'],
+  ])('says what a test send did: %j', async (results, role, text) => {
+    stubPanel({ writes: { 'POST /admin/automations/templates/welcome/test': response({ results }) } });
+    render(<EmailAutomationsPanelV2 />);
+    await openEditor();
+    const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Send test sequence' }));
+    const line = await within(dialog).findByText(text);
+    expect(line.closest(`[role="${role}"]`)).not.toBeNull();
+  });
+
+  it('refuses a blank delay instead of saving it as 0, and saves the hours typed', async () => {
+    const { fetchMock } = stubPanel({ detail: { ...DETAIL, steps: [{ ...DETAIL.steps[0], delay_hours: 24 }] } });
+    render(<EmailAutomationsPanelV2 />);
+    await openEditor();
+    const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
+    const delay = await within(dialog).findByRole('textbox', { name: 'Delay in hours' });
+    expect(delay).toHaveValue('24');
+
+    for (const refused of ['', '  ', '-5', '1.5', 'soon']) {
+      fireEvent.change(delay, { target: { value: refused } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save step' }));
+      expect(within(dialog).getByText('Enter the delay in whole hours, 0 or more.')).toBeInTheDocument();
+    }
+    expect(sent(fetchMock, 'PUT', '/admin/automations/steps/step-1')).toEqual([]);
+    expect(within(dialog).getByText('Fires 24h after enroll')).toBeInTheDocument();
+
+    fireEvent.change(delay, { target: { value: '48' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save step' }));
+    await within(dialog).findByText('Saved.');
+    expect(sent(fetchMock, 'PUT', '/admin/automations/steps/step-1')).toMatchObject([{ delayHours: 48 }]);
+  });
+
+  it('says when the steps could not be reloaded after a change', async () => {
+    const detail = vi.fn().mockReturnValueOnce(response(DETAIL)).mockReturnValue(response({ error: 'down' }, false, 500));
+    stubPanel({ writes: { 'GET /admin/automations/templates/welcome': detail } });
+    render(<EmailAutomationsPanelV2 />);
+    await openEditor();
+    const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Save step' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not reload the steps. Close and reopen this window.');
+    expect(within(dialog).getByText('Saved.')).toBeInTheDocument();
+    expect(within(dialog).getByDisplayValue('Hello there')).toBeInTheDocument();
+  });
+
+  it('adds one step when Add step is pressed twice', async () => {
+    let finishAdd;
+    const { fetchMock } = stubPanel({ writes: {
+      'POST /admin/automations/templates/welcome/steps': () => new Promise((resolve) => { finishAdd = resolve; }),
+    } });
+    render(<EmailAutomationsPanelV2 />);
+    await openEditor();
+    const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
+    const add = await within(dialog).findByRole('button', { name: '+ Add step' });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(add).toBeDisabled();
+    finishAdd(response({}));
+    await waitFor(() => expect(add).not.toBeDisabled());
+    expect(sent(fetchMock, 'POST', '/admin/automations/templates/welcome/steps')).toHaveLength(1);
+  });
+});

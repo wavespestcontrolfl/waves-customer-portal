@@ -3,7 +3,7 @@
 // GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL). Extracted out of FastCompleteSheet.jsx
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
-import React, { useRef, useState } from 'react';
+import React from 'react';
 import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote,
 } from '../../lib/fast-complete-dosage';
 import { gallonsText, pestHomeSize, pickedFeetByStop, pickerFeet } from '../../lib/pest-tanks';
@@ -11,6 +11,7 @@ import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
 import { rowAmount } from '../../lib/fast-complete-products';
+import useHomeFeetSave from '../../hooks/useHomeFeetSave';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';
@@ -93,8 +94,7 @@ export function TopchoiceLimitNotice({ note }) {
  */
 function HomeFeetChoice({ rows, dosageCtx, locked, onScale }) {
   const { dosageHints, visitId, saveHomeFeet, houseMix } = dosageCtx;
-  const [kept, setKept] = useState(null); // null, or the line about the last tap's save
-  const lastSave = useRef(null);
+  const { kept, keep } = useHomeFeetSave(visitId, saveHomeFeet);
   const { feet: typical } = pestHomeSize(dosageHints);
   const band = dosageHints?.pestBand;
   const inUse = pestFeetInUse(rows, typical, band);
@@ -102,12 +102,7 @@ function HomeFeetChoice({ rows, dosageCtx, locked, onScale }) {
     onScale(pestTankPatches(rows, feet, band));
     // The next spray added on this visit is sized for the same home.
     if (visitId) pickedFeetByStop.set(visitId, feet);
-    if (!saveHomeFeet) return;
-    // One at a time, in the order tapped, so the last tap is the one that stays.
-    const save = Promise.resolve(lastSave.current).then(() => saveHomeFeet(feet))
-      .then(() => 'Size saved for this home.', () => 'Size used for this visit. It was not saved for next time.');
-    lastSave.current = save;
-    save.then((line) => { if (lastSave.current === save) setKept(line); });
+    keep(feet);
   };
   const forTypical = houseMix && !pickedFeetByStop.has(visitId);
   return (

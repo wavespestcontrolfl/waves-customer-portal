@@ -14,7 +14,7 @@ const STATES = [
 ];
 const MEASURE_WORDS = [["tokens", /\b(tokens?|usage)\b/], ["usd", /\b(costs?|spend|spending|spent)\b/], ["calls", /\bcalls used\b|\bnumber of calls\b/]];
 const PERIODS = [
-  [/\b(?:last |past )?(\d+) ?(?:days?|d)\b/, (m) => daysPeriod(Number(m[1]))],
+  [/\b(?:last |past )?(\d+) ?d(?:a(?:ys?)?)?\b/, (m) => daysPeriod(Number(m[1]))],
   [/\btoday\b/, () => TODAY],
   [/\byesterday\b/, () => ({ days: 1, skip: 1 })],
   [/\b(?:this |last |past )?week\b/, () => WEEK],
@@ -24,20 +24,30 @@ const PERIODS = [
 // The records go back 30 days.
 const daysPeriod = (n) => (n <= 1 ? TODAY : { days: Math.min(30, n), skip: 0 });
 
-export function readSearch(text) {
+// Takes phrases out of what was typed, one at a time; rest() is what no one took.
+export function taker(text) {
   let rest = ` ${text.toLowerCase()} `;
   const take = (re) => {
     const found = rest.match(re);
     if (found) rest = rest.replace(re, " ");
     return found;
   };
-  let period = null;
+  return { take, rest: () => rest };
+}
+
+export function takePeriod(take) {
   for (const [re, toPeriod] of PERIODS) {
-    const found = !period && take(re);
-    if (found) period = toPeriod(found);
+    const found = take(re);
+    if (found) return toPeriod(found);
   }
+  return null;
+}
+
+export function readSearch(text) {
+  const { take, rest } = taker(text);
+  const period = takePeriod(take);
   const states = STATES.filter(([, re]) => take(re)).map(([key]) => key);
   const measure = MEASURE_WORDS.find(([, re]) => take(re))?.[0] || null;
-  const words = rest.replace(/\b(at|for|in|on|by|the|over|of)\b/g, " ").trim().replace(/\s+/g, " ");
+  const words = rest().replace(/\b(at|for|in|on|by|the|over|of)\b/g, " ").trim().replace(/\s+/g, " ");
   return { period, states, measure, words };
 }

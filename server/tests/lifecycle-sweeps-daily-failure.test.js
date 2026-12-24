@@ -33,7 +33,7 @@ beforeEach(() => {
 describe('runDailySweeps', () => {
   test('a failed bond sweep still runs the others, then rejects naming it', async () => {
     const asked = tables({ termite_bonds: new Error('connection lost') });
-    await expect(runDailySweeps()).rejects.toThrow('lifecycle-email-sweeps: 1 of 4 sweep(s) failed (bond renewal)');
+    await expect(runDailySweeps()).rejects.toThrow('lifecycle-email-sweeps: 1 of 4 sweep(s) failed (bond sync)');
     // Ownership and copy sweeps each checked their table after the bond sweep failed.
     expect(asked.filter((t) => t === 'estimate_acceptances')).toHaveLength(2);
   });
@@ -46,7 +46,7 @@ describe('runDailySweeps', () => {
   test('four clean sweeps resolve with their counts (the card reminder is off: no query)', async () => {
     tables();
     await expect(runDailySweeps()).resolves.toEqual({
-      bondRenewalsSent: 0, acceptanceOwnershipAttached: 0, acceptanceCopiesSent: 0, cardRemindersSent: 0, cardRemindersShadow: 0,
+      bondsSynced: 0, acceptanceOwnershipAttached: 0, acceptanceCopiesSent: 0, cardRemindersSent: 0, cardRemindersShadow: 0,
     });
   });
 

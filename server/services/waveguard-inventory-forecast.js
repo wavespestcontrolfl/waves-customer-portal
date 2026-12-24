@@ -384,6 +384,9 @@ async function syncForecastAlert(knex, forecast) {
     return { alertStatus: 'resolved', resolvedAlerts, actionable, short, warning, unitMismatch, notTracked };
   }
 
+  // Every short product, for the bells that open and close per product; topProducts is a preview for the page.
+  const shortProducts = forecast.products.filter((product) => product.status === 'short')
+    .map(({ productId, committedDemand, inventoryUnit }) => ({ productId, committedDemand, inventoryUnit }));
   const topProducts = forecast.products
     .filter((product) => ['short', 'warning', 'unit_mismatch', 'not_tracked'].includes(product.status))
     .slice(0, 8)
@@ -402,6 +405,16 @@ async function syncForecastAlert(knex, forecast) {
   const title = short > 0
     ? `WaveGuard forecast: ${short} product${short === 1 ? '' : 's'} short`
     : `WaveGuard forecast: ${actionable} inventory warning${actionable === 1 ? '' : 's'}`;
+  const metadata = JSON.stringify({
+    scanStartDate: forecast.startDate,
+    scanEndDate: forecast.endDate,
+    days: forecast.days,
+    statusCounts: forecast.statusCounts,
+    serviceCount: forecast.serviceCount,
+    productCount: forecast.productCount,
+    topProducts,
+    shortProducts,
+  });
   const [alert] = await knex('admin_alerts')
     .insert({
       dedupe_key: 'waveguard_inventory_forecast',
@@ -416,15 +429,7 @@ async function syncForecastAlert(knex, forecast) {
       detected_at: now,
       last_seen_at: now,
       created_by_rule: 'waveguard_inventory_forecast_scheduled_check',
-      metadata: JSON.stringify({
-        scanStartDate: forecast.startDate,
-        scanEndDate: forecast.endDate,
-        days: forecast.days,
-        statusCounts: forecast.statusCounts,
-        serviceCount: forecast.serviceCount,
-        productCount: forecast.productCount,
-        topProducts,
-      }),
+      metadata,
       updated_at: now,
     })
     .onConflict('dedupe_key')
@@ -436,15 +441,7 @@ async function syncForecastAlert(knex, forecast) {
       description: `${short} short, ${warning} low-after-forecast, ${unitMismatch} unit review, ${notTracked} not tracked for ${forecast.startDate} through ${forecast.endDate}.`,
       href: '/admin/inventory?tab=forecast',
       last_seen_at: now,
-      metadata: JSON.stringify({
-        scanStartDate: forecast.startDate,
-        scanEndDate: forecast.endDate,
-        days: forecast.days,
-        statusCounts: forecast.statusCounts,
-        serviceCount: forecast.serviceCount,
-        productCount: forecast.productCount,
-        topProducts,
-      }),
+      metadata,
       updated_at: now,
     })
     .returning(['id', 'dedupe_key', 'severity', 'title', 'href']);

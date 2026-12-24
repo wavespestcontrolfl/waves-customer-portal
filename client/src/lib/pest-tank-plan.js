@@ -19,6 +19,8 @@ export function pestTankPlan(card, picked = null) {
   return {
     feet,
     homeFeet: home.feet,
+    homeKnown: home.known,
+    cageFeet: home.withCage || null,
     size: home.size,
     productIds: mix.map((row) => String(row.productId)),
     tanks: [

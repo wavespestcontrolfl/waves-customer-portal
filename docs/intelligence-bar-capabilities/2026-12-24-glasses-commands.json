@@ -1,0 +1,98 @@
+[
+  {
+    "id": "1d03f8f4665be9aa6344a7ba",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/native/wavesAdminGlassesPass.js",
+      "line": 12,
+      "handler": "send"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/glasses/pass",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ITjIP5iY8BNTjU4rKKtPnKXpDlaKlQwTyyn_aMNY71o",
+    "evidence": [
+      "client/src/components/admin/GlassesCommandsCard.test.jsx",
+      "server/tests/glasses-pass-db.test.js"
+    ],
+    "exception": {
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
+      "reason": "The signed-in owner's own pass for this iPhone: made, renewed or ended. It changes no customer, visit or billing record. A login's own access is not an Intelligence Bar action."
+    }
+  },
+  {
+    "id": "3a80e947d1ed5f73650df803",
+    "module": "GlassesCommandsCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/GlassesCommandsCard.jsx",
+      "line": 11,
+      "handler": "readPhones"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/glasses/passes",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "AgPdo-a5MGzCn-Oe0CyAT0yIN-juDObFjUjNVvtmqlU",
+    "evidence": [
+      "client/src/components/admin/GlassesCommandsCard.test.jsx",
+      "server/tests/glasses-pass-db.test.js"
+    ],
+    "exception": {
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
+      "reason": "Lists the owner's own iPhones that hold a pass. A read of his own sign-ins, not business data."
+    }
+  },
+  {
+    "id": "5ddbc81644cfa8630281c2c3",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/hooks/useGlassesAnswer.js",
+      "line": 48,
+      "handler": "useGlassesAnswer"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/glasses/last",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "eQ2pudMJVACBLmJVFNrz8a_Xtk3JqgKxzscDiQ-OffY",
+    "evidence": [
+      "client/src/components/admin/GlobalCommandPalette.glasses-answer.test.jsx",
+      "server/tests/glasses-pass-db.test.js"
+    ],
+    "exception": {
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
+      "reason": "Finds the spoken command a notification is about, so Ask Waves can open the answer it already gave."
+    }
+  },
+  {
+    "id": "de77e16483773434bcd716ad",
+    "module": "GlassesCommandsCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/GlassesCommandsCard.jsx",
+      "line": 47,
+      "handler": "shutOut"
+    },
+    "operation": {
+      "method": "DELETE",
+      "endpoint": "/admin/glasses/passes/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ofTTINBP3DtPDfivO4uuwMXKfG0l7GM4ws0cQDkxQ58",
+    "evidence": [
+      "client/src/components/admin/GlassesCommandsCard.test.jsx",
+      "server/tests/glasses-pass-db.test.js"
+    ],
+    "exception": {
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
+      "reason": "Ends the pass of one of the owner's own iPhones. A login's own access is not an Intelligence Bar action."
+    }
+  }
+]

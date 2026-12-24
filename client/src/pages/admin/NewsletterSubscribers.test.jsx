@@ -83,6 +83,83 @@ describe('Newsletter subscriber dialogs', () => {
     expect(prompt).not.toHaveBeenCalled();
   });
 
+  it('asks before re-adding an address that unsubscribed, and says what an add did', async () => {
+    const answers = [
+      response({ error: 'This address unsubscribed.', code: 'UNSUBSCRIBED', unsubscribedAt: '2030-03-04T15:00:00.000Z' }, false, 409),
+      response({ success: true, action: 'resubscribed' }),
+      response({ success: true, action: 'already_active' }),
+      response({ success: true, action: 'skipped_inactive' }),
+    ];
+    const fetchMock = vi.fn((url, options = {}) => Promise.resolve(options.method === 'POST' ? answers.shift() : subscriberList()));
+    vi.stubGlobal('fetch', fetchMock);
+    const posts = () => fetchMock.mock.calls.filter(([, options = {}]) => options.method === 'POST').map(([, options]) => JSON.parse(options.body));
+    const openWith = async (email) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
+      fireEvent.change(within(dialog).getByLabelText(/Email address/), { target: { value: email } });
+      return dialog;
+    };
+    render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+
+    const dialog = await openWith('gone@example.com');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('gone@example.com unsubscribed on Mar 4, 2030. Add them again only if they asked.');
+    expect(posts()).toEqual([{ email: 'gone@example.com' }]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resubscribe' }));
+    expect(await screen.findByText('gone@example.com is subscribed again.')).toBeInTheDocument();
+    expect(posts()[1]).toEqual({ email: 'gone@example.com', confirmResubscribe: true });
+
+    fireEvent.click(within(await openWith('reader@example.com')).getByRole('button', { name: 'Add subscriber' }));
+    expect(await screen.findByText('reader@example.com is already subscribed.')).toBeInTheDocument();
+
+    const paused = await openWith('quiet@example.com');
+    fireEvent.click(within(paused).getByRole('button', { name: 'Add subscriber' }));
+    expect(await within(paused).findByRole('alert')).toHaveTextContent('Not added: quiet@example.com was paused for not opening.');
+    expect(posts()[3]).toEqual({ email: 'quiet@example.com' });
+  });
+
+  it('shows a refused address as the server said it, and a fault as a plain retry line', async () => {
+    const answers = [
+      response({ error: 'Enter a valid email address.' }, false, 400),
+      response({ error: 'relation "newsletter_subscribers" does not exist' }, false, 500),
+    ];
+    vi.stubGlobal('fetch', vi.fn((url, options = {}) => Promise.resolve(options.method === 'POST' ? answers.shift() : subscriberList())));
+    render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
+    fireEvent.change(within(dialog).getByLabelText(/Email address/), { target: { value: 'not-an-address' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter a valid email address.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('Could not add this address. Try again.'));
+  });
+
+  it('drops the second yes when the address is changed after the unsubscribed answer', async () => {
+    const answers = [
+      response({ error: 'This address unsubscribed.', code: 'UNSUBSCRIBED', unsubscribedAt: null }, false, 409),
+      response({ success: true, action: 'created' }),
+    ];
+    const fetchMock = vi.fn((url, options = {}) => Promise.resolve(options.method === 'POST' ? answers.shift() : subscriberList()));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
+    const box = within(dialog).getByLabelText(/Email address/);
+    fireEvent.change(box, { target: { value: 'gone@example.com' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('gone@example.com unsubscribed. Add them again only if they asked.');
+
+    fireEvent.change(box, { target: { value: 'other@example.com' } });
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    expect(await screen.findByText('Added other@example.com.')).toBeInTheDocument();
+    const second = fetchMock.mock.calls.filter(([, options = {}]) => options.method === 'POST')[1][1];
+    expect(JSON.parse(second.body)).toEqual({ email: 'other@example.com' });
+  });
+
   it('confirms a CSV import with the selected consent mode and does not import on cancel', async () => {
     const fetchMock = vi.fn((url, options = {}) => {
       if (options.method === 'POST') return Promise.resolve(response({ inserted: 1, skipped: 0 }));

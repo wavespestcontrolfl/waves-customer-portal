@@ -25,7 +25,6 @@ const LOADERS = {
   customers: [() => import('../pages/admin/CustomersPageV2')],
   menu: [() => import('../pages/admin/MorePage')],
   dashboard: [() => import('../pages/admin/DashboardPageV2')],
-  alerts: [() => import('../pages/admin/AdminAlertsPage')],
   today: [
     () => import('../pages/admin/TodayShell'),
     () => import('../pages/tech/TechHomePage'),
@@ -70,7 +69,6 @@ const ROUTE_PRELOAD_KEYS = new Map([
   ['/admin/health', 'customers'],
   ['/admin/more', 'menu'],
   ['/admin/dashboard', 'dashboard'],
-  ['/admin/alerts', 'alerts'],
   ['/admin/revenue', 'dashboard'],
   ['/admin/projects', 'projects'],
   ['/admin/timetracking', 'timetracking'],

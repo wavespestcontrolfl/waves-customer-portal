@@ -35,7 +35,7 @@ const ACCEPTED_PAGE_TABS = {
   ppc: new Set(['ppc-dashboard', 'overview', 'call-bridge', 'service-lines', 'advisor', 'route-fill', 'capacity']),
   'pricing-logic': new Set(['prices', 'margins', 'rate-review', 'notices']),
   referrals: new Set(['dashboard', 'queue', 'promoters', 'payouts', 'analytics', 'settings']),
-  reviews: new Set(['reviews', 'gbp', 'outreach', 'incentives', 'drafts']),
+  reviews: new Set(['reviews', 'responded', 'removed', 'all', 'requests', 'pipeline', 'never', 'activity', 'incentives', 'texts']),
   'service-library': new Set(['catalog', 'protocols', 'discounts']),
   settings: new Set(['general', 'integrations', 'gates', 'link-library', 'service-reports', 'blackout-days', 'day-start', 'kpi-targets', 'operating-costs', 'system', 'usage']),
   tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'pnl', 'filings', 'advisor', 'exports']),
@@ -61,6 +61,15 @@ const RETIRED_PAGE_TABS = new Set([
   'inventory:price-sync',
   'timetracking:scoreboard',
   'timetracking:timesheet',
+  'reviews:outreach',
+  'reviews:drafts',
+  'reviews:gbp',
+  'reviews:info',
+  'reviews:hours',
+  'reviews:services',
+  'reviews:photos',
+  'reviews:queue',
+  'reviews:history',
 ]);
 
 const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;

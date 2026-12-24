@@ -19,7 +19,7 @@ function Asked({ lines, quote, overWeek, busy, onDecide, onDecline, onBuy }) {
         <CartRow key={line.requestId} photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={`${atBranch(`${line.amountText || 'No amount'}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`, line)}${line.coming ? '. Already being bought' : ''}`} />
       ))}</ul>
       {overWeek && <ActionFeedback>{`Over ${who}'s limit for the week`}</ActionFeedback>}
-      <StoreQuote quote={quote} store={lines[0].store} branch={lines[0].branch} buying={busy === quote?.id} disabled={busy != null} onBuy={onBuy} />
+      <StoreQuote quote={quote} store={lines[0].store} branch={quote?.branch} buying={busy === quote?.id} disabled={busy != null} onBuy={onBuy} />
       <div className="flex gap-2">
         <Button variant="ghost" className="flex-1" disabled={busy != null} aria-label={`Decline ${who}`} onClick={() => onDecline(ids, `Decline what ${who} asked for? It cannot be undone.`)}>Decline</Button>
         {(!quote || quote.state === 'stopped') && <Button variant="primary" className="flex-1" loading={busy === ids[0]} disabled={busy != null} aria-label={`${word} ${who}`} onClick={() => onDecide(ids, true)}>{word}</Button>}
@@ -49,8 +49,8 @@ export default function TechApprovals({ techs, onDone }) {
   const decline = async (requestIds, question) => {
     if (await askFirst(question, { confirmLabel: 'Decline' })) await decide(requestIds, false);
   };
-  // Each Ask the store was asked about is its own order; the rest are together by technician, branch and store.
-  const keyOf = (line) => line.askKey || `${line.techId} ${line.branch}`;
+  // Each Ask is its own order, also after it came back without a price: two together could be too many for one.
+  const keyOf = (line) => line.askKey || `${line.techId} ${line.askedAt} ${line.branch}`;
   const byAsk = [...new Set(techs.asked.map(keyOf))].flatMap((key) => byStore(techs.asked.filter((line) => keyOf(line) === key)));
   const overWeek = (lines, quote) => {
     const cents = quote?.totalCents ?? lines.reduce((sum, line) => sum + (line.costCents || 0), 0);

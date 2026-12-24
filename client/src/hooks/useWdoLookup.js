@@ -43,7 +43,9 @@ function historyNote(history) {
  */
 export default function useWdoLookup({ ready, known, onProperty, onHistory, ...property }) {
   const [notes, setNotes] = useState({});
-  const [answers, setAnswers] = useState([]);
+  // Answers not used yet. A ref, so a redraw in between can never use one twice; the count redraws the form for a new one.
+  const waiting = useRef([]);
+  const [, setArrived] = useState(0);
   const started = useRef('');
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -52,9 +54,12 @@ export default function useWdoLookup({ ready, known, onProperty, onHistory, ...p
     if (!ready || started.current || !property.address) return;
     started.current = property.address;
     const note = (line) => mounted.current && setNotes((lines) => ({ ...lines, ...line }));
-    const keep = (answer) => mounted.current && setAnswers((waiting) => [...waiting, answer]);
+    const keep = (answer) => {
+      waiting.current.push(answer);
+      if (mounted.current) setArrived((count) => count + 1);
+    };
     if (!known.profile) lookUpProperty(property).then((data) => keep(['property', data])).catch(() => {});
-    if (known.history) return;
+    if (known.history) { note({ previous_treatment_notes: historyNote(known.history) }); return; }
     note({ previous_treatment_notes: HISTORY_NOTES.checking });
     lookUpHistory(property)
       .then(({ history }) => keep(['history', history]))
@@ -62,8 +67,8 @@ export default function useWdoLookup({ ready, known, onProperty, onHistory, ...p
   });
 
   useEffect(() => {
-    if (!ready || !answers.length) return;
-    setAnswers([]);
+    if (!ready || !waiting.current.length) return;
+    const answers = waiting.current.splice(0);
     if (property.address !== started.current) { setNotes({}); return; }
     for (const [kind, found] of answers) {
       if (kind === 'history') {

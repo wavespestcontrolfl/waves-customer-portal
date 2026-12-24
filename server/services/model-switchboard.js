@@ -120,6 +120,7 @@ const SELECTORS = [
   // requires:'deep' catalog model.
   { key: 'ADS_ADVISOR', env: 'MODEL_ADS_ADVISOR', description: 'Google Ads advisor, runs only from its button (owner 2026-10-01; 2026-11-27: Fable 5.1, effort high)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'SMS_SONNET', env: 'MODEL_SMS_SONNET', description: 'Every SMS draft route', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
+  { key: 'SMS_TONE_REWRITE', env: 'MODEL_SMS_TONE_REWRITE', description: 'The message box\'s star: rewrite and dictation cleanup (owner 2026-12-24: Opus 5.6)', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'CALL_EXTRACTION_ANTHROPIC', env: 'MODEL_CALL_EXTRACTION_ANTHROPIC', description: 'Call extraction Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 25-call bake-off route; run a new bake-off to move it' } },
   { key: 'OPENAI_REPORT_WRITER', env: 'MODEL_OPENAI_REPORT_WRITER', description: 'Reports + high-stakes backup (Sol)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_BALANCED', env: 'MODEL_OPENAI_BALANCED', description: 'Q&A + customer-copy backup; OpenAI leg of the vision route (Terra)', accepts: { providers: ['openai'], cap: 'vision' } },
@@ -171,7 +172,7 @@ const ROUTE_SELECTOR = {
   estimateAssistant: 'OPENAI_BALANCED',
   smsDraftDefault: 'SMS_SONNET',
   smsDraftSaveSale: 'SMS_SONNET',
-  smsToneRewrite: 'SMS_SONNET',
+  smsToneRewrite: 'SMS_TONE_REWRITE',
   smsSchedulingDecide: 'SMS_SCHEDULING_DECIDE',
   autoDispatchProofreader: 'AUTO_DISPATCH_PROOFREADER',
   lawnAssessmentReferee: 'LAWN_ASSESSMENT_REFEREE',

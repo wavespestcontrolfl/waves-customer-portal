@@ -56,8 +56,7 @@
       "unknown-bell-category": 1
     },
     "server/services/complete-scheduled-service.js": {
-      "silenced-needs-you-bell": 2,
-      "unknown-bell-category": 1
+      "silenced-needs-you-bell": 2
     },
     "server/services/content/email-approvals.js": {
       "silenced-needs-you-bell": 1
@@ -146,9 +145,6 @@
       "dynamic-bell-category": 1
     },
     "server/services/project-report-hold.js": {
-      "unknown-bell-category": 2
-    },
-    "server/services/purchase-receipts/sweep.js": {
       "unknown-bell-category": 2
     },
     "server/services/rate-review-apply.js": {

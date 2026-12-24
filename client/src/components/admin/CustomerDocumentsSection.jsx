@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Download, FileText, Mail, Trash2, Upload } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
+import { etDateString } from "../../lib/timezone";
 import {
   Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea,
 } from "../ui";
@@ -66,7 +67,7 @@ function UploadDocumentFields({
       <Field label="Title">
         <Input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder="e.g. WaveGuard Termite Bond" disabled={disabled} />
       </Field>
-      <Field label="Document or signed date (optional)" help="Leave blank to use today's date.">
+      <Field label="Document or signed date">
         <Input aria-label="Document date" type="date" value={documentDate} onChange={(e) => setDocumentDate(e.target.value)} disabled={disabled} />
       </Field>
       <Field label="Notes shown in customer portal (optional)">
@@ -82,7 +83,7 @@ function UploadDocumentFields({
 function UploadDocumentDialog({ open, onClose, customerId, onUploaded }) {
   const [documentType, setDocumentType] = useState("service_agreement");
   const [title, setTitle] = useState("");
-  const [documentDate, setDocumentDate] = useState("");
+  const [documentDate, setDocumentDate] = useState(() => etDateString());
   const [description, setDescription] = useState("");
   const [file, setFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -90,7 +91,7 @@ function UploadDocumentDialog({ open, onClose, customerId, onUploaded }) {
   const fileInputRef = useRef(null);
   useEffect(() => {
     if (!open) return;
-    setDocumentType("service_agreement"); setTitle(""); setDocumentDate(""); setDescription(""); setFile(null); setError("");
+    setDocumentType("service_agreement"); setTitle(""); setDocumentDate(etDateString()); setDescription(""); setFile(null); setError("");
     if (fileInputRef.current) fileInputRef.current.value = "";
   }, [open, customerId]);
   const handleFileChange = (e) => {

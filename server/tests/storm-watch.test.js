@@ -48,7 +48,7 @@ function hourlyAt(chance, when = NOON_ET) {
 // resolves a row only when the queried technician_id is in the set.
 // A second scheduled_services read is the visit-member lookup (rain-fit outdoorStopRows):
 // the grouped stops themselves plus `outside` members the list did not carry, or an error.
-function wireDb({ role = 'technician', stops = [], alertedTechIds = [], advisoryRows = [], addOns = [], outside = [], membersError = null } = {}) {
+function wireDb({ role = 'technician', stops = [], alertedTechIds = [], toldSevere = [], advisoryRows = [], addOns = [], outside = [], membersError = null } = {}) {
   const notifInsert = jest.fn().mockResolvedValue();
   const dedupeWhere = jest.fn();
   const whereIn = jest.fn().mockReturnThis();
@@ -83,7 +83,8 @@ function wireDb({ role = 'technician', stops = [], alertedTechIds = [], advisory
         }),
         whereRaw: jest.fn().mockReturnThis(),
         first: jest.fn(async () => (alertedTechIds.includes(queriedTechId) ? { id: 'n-1' } : undefined)),
-        select: jest.fn(async () => (queriedType === 'weather_safety_advisory' ? advisoryRows : [])),
+        select: jest.fn(async () => (queriedType === 'weather_safety_advisory' ? advisoryRows
+          : alertedTechIds.includes(queriedTechId) ? [{ payload: JSON.stringify({ job_id: 'an-earlier-stop', severe_alerts: toldSevere }) }] : [])),
         insert: notifInsert,
       };
       return builder;
@@ -159,7 +160,7 @@ describe('storm-watch sweep', () => {
     expect(notifInsert).not.toHaveBeenCalled();
   });
 
-  test('one alert per job per day per tech — existing notification suppresses', async () => {
+  test('one alert per storm per tech: another stop under the same storm stays quiet', async () => {
     const { notifInsert, dedupeWhere } = wireDb({ stops: [stop()], alertedTechIds: ['tech-1'] });
     getHourlyRainOutlook.mockResolvedValue(hourlyAt(90));
 
@@ -169,6 +170,19 @@ describe('storm-watch sweep', () => {
     expect(notifInsert).not.toHaveBeenCalled();
     // Dedupe is scoped to the CURRENT technician.
     expect(dedupeWhere).toHaveBeenCalledWith(expect.objectContaining({ technician_id: 'tech-1' }));
+  });
+
+  test('a severe warning this tech has not heard about rings through the quiet, once', async () => {
+    const until = new Date(NOON_ET.getTime() + 3600000).toISOString();
+    getNwsActiveAlerts.mockResolvedValue([{ event: 'Tornado Warning', moveTrigger: true, category: 'severe', onset: NOON_ET.toISOString(), ends: until, expires: until }]);
+    getHourlyRainOutlook.mockResolvedValue(hourlyAt(90));
+    const heard = wireDb({ stops: [stop()], alertedTechIds: ['tech-1'] });
+    await StormWatch.sweep(NOON_ET);
+    expect(heard.notifInsert).toHaveBeenCalledTimes(1);
+    const again = wireDb({ stops: [stop()], alertedTechIds: ['tech-1'], toldSevere: ['Tornado Warning'] });
+    await StormWatch.sweep(NOON_ET);
+    expect(again.notifInsert).not.toHaveBeenCalled();
+    getNwsActiveAlerts.mockResolvedValue([]);
   });
 
   test('a reassigned job still alerts the new tech even though the old tech was already pinged', async () => {

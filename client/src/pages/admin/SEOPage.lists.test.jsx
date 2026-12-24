@@ -1,0 +1,374 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import SEOPage from "./SEOPage";
+
+vi.mock("./SEODashboardPage", () => ({
+  default: () => <div>SEO dashboard fixture</div>,
+}));
+
+const respond = (body) =>
+  Promise.resolve({ ok: true, status: 200, statusText: "OK", json: async () => body, clone() { return this; } });
+
+// answers: { "/admin/seo/backlinks": body, ... }; every other read answers {}.
+function answer(answers) {
+  fetch.mockImplementation((input) => {
+    const path = new URL(String(input), "http://localhost").pathname.replace(/^\/api/, "");
+    return respond(answers[path] || {});
+  });
+}
+
+function renderPage(search) {
+  return render(
+    <MemoryRouter initialEntries={[`/admin/seo${search}`]}>
+      <SEOPage />
+    </MemoryRouter>,
+  );
+}
+
+const numbered = (count, make) => Array.from({ length: count }, (_, i) => make(i + 1));
+const two = (n) => String(n).padStart(2, "0");
+const type = (box, value) => fireEvent.change(box, { target: { value } });
+
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "seo-test", role: "admin", name: "SEO operator" }));
+  vi.stubGlobal("fetch", vi.fn(() => respond({})));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("Links, Citations", () => {
+  const listings = numbered(45, (n) => ({
+    id: n,
+    directory_name: `Synthetic Directory ${two(n)}`,
+    status: n === 44 ? "verified" : n === 45 ? "mismatched" : "unverified",
+    listing_url: n === 43 ? "https://listings.example.org/synthetic-pest" : null,
+  }));
+  const open = async () => {
+    answer({ "/admin/seo/backlinks": { citations: listings, citationStats: { total: 45 } } });
+    renderPage("?view=backlinks&linksTab=citations");
+    return screen.findByRole("searchbox", { name: "Search citations" });
+  };
+  const rows = () => screen.queryAllByText(/^Synthetic Directory \d\d$/).map((el) => el.textContent);
+
+  it("opens on twenty listings and loads twenty more with each press", async () => {
+    await open();
+    expect(rows()).toHaveLength(20);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(rows()).toHaveLength(40);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(rows()).toHaveLength(45);
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
+  });
+
+  it("finds a listing past the first twenty by its name, its state or its address", async () => {
+    const box = await open();
+
+    type(box, "directory 43");
+    expect(rows()).toEqual(["Synthetic Directory 43"]);
+
+    type(box, "mismatched");
+    expect(rows()).toEqual(["Synthetic Directory 45"]);
+
+    type(box, "listings.example");
+    expect(rows()).toEqual(["Synthetic Directory 43"]);
+  });
+
+  it("finds Verified without the Unverified listings", async () => {
+    const box = await open();
+    type(box, "verified");
+    expect(rows()).toEqual(["Synthetic Directory 44"]);
+  });
+
+  it("says when nothing matches, and starts again at twenty when the search changes", async () => {
+    const box = await open();
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(rows()).toHaveLength(40);
+
+    type(box, "no such listing");
+    expect(screen.getByRole("status")).toHaveTextContent("No matching citations.");
+    expect(rows()).toHaveLength(0);
+
+    type(box, "");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(20);
+  });
+});
+
+describe("Links, Outreach", () => {
+  const prospects = numbered(25, (n) => ({
+    id: n,
+    target_domain: `site-${two(n)}.example.org`,
+    target_page: n === 24 ? "https://example.com/termite-guide/" : "https://example.com/pest/",
+    status: n === 25 ? "lost" : "placed",
+    link_type: "editorial",
+    priority: "medium",
+  }));
+  const open = async () => {
+    answer({ "/admin/backlink-agent/prospects": { items: prospects } });
+    renderPage("?view=backlinks&linksTab=prospects");
+    return screen.findByRole("searchbox", { name: "Search prospects" });
+  };
+  const sites = () => screen.queryAllByText(/^site-\d\d\.example\.org$/).map((el) => el.textContent);
+
+  it("opens on twenty prospects and loads the rest", async () => {
+    await open();
+    expect(sites()).toHaveLength(20);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(sites()).toHaveLength(25);
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
+  });
+
+  it("finds a prospect by its site, our page or its stage, and says when nothing matches", async () => {
+    const box = await open();
+
+    type(box, "site-25");
+    expect(sites()).toEqual(["site-25.example.org"]);
+
+    type(box, "termite");
+    expect(sites()).toEqual(["site-24.example.org"]);
+
+    type(box, "lost");
+    expect(sites()).toEqual(["site-25.example.org"]);
+
+    type(box, "no such site");
+    expect(screen.getByRole("status")).toHaveTextContent("No matching prospects.");
+  });
+
+  it("shows no search box over an empty view or over the approvals", async () => {
+    answer({});
+    renderPage("?view=backlinks&linksTab=prospects");
+    expect(await screen.findByText("No prospects in this view.")).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Search prospects" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Links, Mentions", () => {
+  const answers = numbered(25, (n) => ({
+    query: `synthetic question ${two(n)}`,
+    llm_platform: "engine-one",
+    model_version: "model-one",
+    check_date: "2026-12-01",
+    response_raw: "Synthetic answer.",
+    waves_cited_urls: [],
+  }));
+  const dash = {
+    summary: { queriesTracked: 25, platforms: ["engine-one"] },
+    benchmark: {},
+    entity: {},
+    grid: answers,
+    competitors: numbered(25, (n) => ({ name: `Synthetic Rival ${two(n)}`, count: 30 - n })),
+    citedPageRanking: {
+      since: "2026-11-01",
+      pages: numbered(25, (n) => ({
+        key: `page-${n}`, rank: n, url: `https://directory.example.org/list-${two(n)}`,
+        currentMisses: 0, tier: 2, citations: 1, category: "listing", questions: [],
+      })),
+    },
+  };
+
+  it("opens each long list on twenty rows, with its own Load", async () => {
+    answer({ "/admin/seo/llm-mentions": dash });
+    renderPage("?view=backlinks&linksTab=llm");
+    await screen.findByText("Latest answer evidence");
+    const count = (pattern) => screen.queryAllByText(pattern).length;
+    expect(count(/^synthetic question \d\d/)).toBe(20);
+    expect(count(/^Synthetic Rival \d\d$/)).toBe(20);
+    expect(count(/directory\.example\.org\/list-\d\d$/)).toBe(20);
+
+    const rivals = screen.getByText("Competitors mentioned").closest(".ui-card");
+    fireEvent.click(within(rivals).getByRole("button", { name: "Load" }));
+    expect(count(/^Synthetic Rival \d\d$/)).toBe(25);
+    expect(count(/^synthetic question \d\d/)).toBe(20);
+    expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(2);
+  });
+});
+
+describe("Links, Overview", () => {
+  it("keeps the link scan and the link totals off the other Links tabs", async () => {
+    answer({ "/admin/seo/backlinks": { total: 7, citations: [], citationStats: { total: 0 } } });
+    renderPage("?view=backlinks");
+    expect(await screen.findByRole("button", { name: "Scan" })).toBeInTheDocument();
+    expect(screen.getByText("Total links")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Citations" }));
+    expect(await screen.findByText("Directory citations (0)")).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Search citations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Scan" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Total links")).not.toBeInTheDocument();
+  });
+});
+
+describe("Monitor", () => {
+  const moved = (n, movement, extra = {}) => ({
+    domain: "example.com", page_url: `https://example.com/${movement}-page-${two(n)}/`, movement,
+    pos_before: 9, pos_now: 6, change: movement === "win" ? -3 : 3, clicks_before: 1, clicks_now: 2,
+    impressions_before: 10, impressions_now: 20, ctr_before: 1, ctr_now: 2, annotations: [], ...extra,
+  });
+  const window90 = {
+    window: { current: { from: "2026-09-22", to: "2026-12-20" }, prior: { from: "2026-06-24", to: "2026-09-21" } },
+    summary: { pages_tracked: 70 },
+    pages: [
+      ...numbered(45, (n) => moved(n, "win", n === 44 ? { annotations: [{ type: "META", date: "2026-11-02" }] } : {})),
+      ...numbered(25, (n) => moved(n, "loss")),
+    ],
+  };
+  const open = async () => {
+    answer({ "/admin/seo/rankings-monitor": window90 });
+    renderPage("?view=rankings-monitor");
+    return screen.findByRole("searchbox", { name: "Search pages" });
+  };
+  const shown = (movement) => screen.queryAllByText(new RegExp(`^/${movement}-page-\\d\\d/$`)).length;
+
+  it("opens each table on twenty pages, with its own Load", async () => {
+    await open();
+    expect(screen.getByText("Position wins (45)")).toBeInTheDocument();
+    expect(shown("win")).toBe(20);
+    expect(shown("loss")).toBe(20);
+
+    // Each table's Load follows its card: wins first, then losses.
+    const [loadWins, loadLosses] = screen.getAllByRole("button", { name: "Load" });
+    fireEvent.click(loadWins);
+    expect(shown("win")).toBe(40);
+    expect(shown("loss")).toBe(20);
+
+    fireEvent.click(loadLosses);
+    expect(shown("loss")).toBe(25);
+    expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(1);
+  });
+
+  it("finds a page past the first twenty by its address or by what shipped to it", async () => {
+    const box = await open();
+    type(box, "win-page-44");
+    expect(screen.getByText("Position wins (1)")).toBeInTheDocument();
+    expect(screen.queryByText(/^Position losses/)).not.toBeInTheDocument();
+
+    type(box, "title");
+    expect(screen.getByText("/win-page-44/")).toBeInTheDocument();
+    expect(screen.getByText("Title · Nov 2")).toBeInTheDocument();
+    expect(shown("win")).toBe(1);
+  });
+
+  it("says nothing matches, and never that the window has no movement", async () => {
+    const box = await open();
+    type(box, "no such page");
+    expect(screen.getByRole("status")).toHaveTextContent("No matching pages.");
+    expect(screen.queryByText(/No position movement/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Health", () => {
+  const audited = (n) => ({
+    url: `https://example.com/audited-page-${two(n)}/`, technical_health_score: 40 + n,
+    issue_count_critical: n === 54 ? 2 : 0, issue_count_warning: n > 50 ? 1 : 0, issues: [],
+    meta_title: "Example page", meta_title_length: 12,
+  });
+  const audit = {
+    hasData: true, domain: "example.com",
+    latestRun: { id: "run-1", run_date: "2026-12-20T10:00:00.000Z", avg_health_score: "78", pages_crawled: 55, pages_healthy: 50, pages_warning: 4, pages_critical: 1 },
+    pages: numbered(55, audited), issues: [], history: [],
+  };
+  const open = async () => {
+    answer({ "/admin/seo/audit": audit });
+    renderPage("?view=site-audit");
+    return screen.findByRole("searchbox", { name: "Search pages" });
+  };
+  const pages = () => screen.queryAllByText(/^\/audited-page-\d\d\/$/).map((el) => el.textContent);
+
+  it("reaches every audited page: the first fifty listed, any other by its address", async () => {
+    const box = await open();
+    expect(screen.getByText("Pages (55)")).toBeInTheDocument();
+    expect(pages()).toHaveLength(50);
+    expect(screen.getByText("The first 50 of 55. Search finds the rest.")).toBeInTheDocument();
+
+    type(box, "audited-page-53");
+    expect(pages()).toEqual(["/audited-page-53/"]);
+    expect(screen.queryByText(/^The first 50 of/)).not.toBeInTheDocument();
+  });
+
+  it("lists the pages a count counts when its word is typed", async () => {
+    const box = await open();
+    type(box, "critical");
+    expect(pages()).toEqual(["/audited-page-54/"]);
+
+    type(box, "warning");
+    expect(pages()).toEqual(["/audited-page-51/", "/audited-page-52/", "/audited-page-53/", "/audited-page-55/"]);
+    expect(screen.getByText("Pages (4)")).toBeInTheDocument();
+  });
+
+  it("keeps the opened page open when a search moves it up the list", async () => {
+    const box = await open();
+    fireEvent.click(screen.getByText("/audited-page-03/"));
+    expect(screen.getByText("Title (12 chars)")).toBeInTheDocument();
+    // The row's "healthy" pill says it: an opened page with no issues adds no line.
+    expect(screen.queryByText(/No issues found/)).not.toBeInTheDocument();
+
+    type(box, "audited-page-0");
+    expect(screen.getByText("Title (12 chars)")).toBeInTheDocument();
+
+    type(box, "audited-page-04");
+    expect(screen.queryByText("Title (12 chars)")).not.toBeInTheDocument();
+  });
+});
+
+describe("Refresh", () => {
+  const candidates = numbered(25, (n) => ({
+    blogPostId: `post-${n}`, title: `Synthetic guide ${two(n)}`, url: `https://example.com/blog/guide-${two(n)}/`,
+    priority: 90 - n, ageDays: 200, qaGrade: "C", qaScore: 70, decayPct: null,
+    reasons: n === 23 ? ["Clicks down 38%"] : ["Not updated in 200 days"],
+  }));
+  const open = async () => {
+    answer({ "/admin/seo/refresh-audit": { summary: { totalPublished: 25 }, candidates } });
+    renderPage("?view=refresh-audit");
+    return screen.findByRole("searchbox", { name: "Search pages" });
+  };
+  const guides = () => screen.queryAllByText(/^Synthetic guide \d\d$/).map((el) => el.textContent);
+
+  it("opens on twenty candidates, loads the rest, and finds one by its title or its reason", async () => {
+    const box = await open();
+    expect(guides()).toHaveLength(20);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(guides()).toHaveLength(25);
+
+    type(box, "guide 24");
+    expect(guides()).toEqual(["Synthetic guide 24"]);
+
+    type(box, "clicks down");
+    expect(guides()).toEqual(["Synthetic guide 23"]);
+
+    type(box, "no such page");
+    expect(screen.getByRole("status")).toHaveTextContent("No matching pages.");
+  });
+});
+
+describe("Links, switch names", () => {
+  it("says a switched-off lane in staff words, never by its switch name", async () => {
+    answer({
+      "/admin/backlink-agent/owner-queue": { gateOn: false, cards: [] },
+      "/admin/backlink-agent/policy": { gateOn: false, policy: {}, rows: [] },
+    });
+    renderPage("?view=backlinks&linksTab=agent");
+    expect(await screen.findByText("Automatic link work is off — nothing parks until it is on")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/GATE_/);
+  });
+
+  it("says the outreach lane is off without the switch name", async () => {
+    answer({
+      "/admin/backlink-agent/prospects/outreach/pending": { gateOn: false, drafts: [], reconciles: [] },
+    });
+    renderPage("?view=backlinks&linksTab=prospects");
+    fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
+    expect(await screen.findByText("Outreach is off: nothing sends")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/GATE_/);
+  });
+});

@@ -6,7 +6,8 @@ import useSearchHint from '../../hooks/useSearchHint';
 
 // The one admin search bar: only the Waves face at rest, and a gray "Search" once
 // tapped (phone-first standard, rule 6). A placeholder passed by a caller is dropped.
-// `restHint` is the one exception: the completion sheets' bars say their section's title at rest (owner 2026-12-24).
+// `restHint` is for two exceptions (owner 2026-12-24): the completion sheets' bars say their section's title at rest,
+// and the Messages texts search says "Search texts".
 // The right padding keeps typed text clear of the mic FocusedBoxMic draws inside the bar.
 // Pass a more specific aria-label when a screen has more than one search.
 export const SearchInput = forwardRef(function SearchInput(
