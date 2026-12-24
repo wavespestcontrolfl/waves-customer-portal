@@ -324,8 +324,9 @@ async function personWitnesses(conn, { customerIds, peers, since, withAi }) {
 async function quoteHandedOff(conn, ident, bundle) {
   const { item, customerId, anchor } = ident;
   if (!customerId || !['sms', 'voice', 'email'].includes(item.kind)) return false;
-  const settled = [bundle.textAt, bundle.backAt, bundle.inAt, bundle.visitAt].some((at) => at && at.getTime() > anchor.getTime());
-  if (settled) return false;
+  // None of these settles a text by itself: a booking is no answer to it, and Messages may still show it waiting.
+  const cheaper = item.kind === 'sms' ? [] : [bundle.textAt, bundle.backAt, bundle.inAt, bundle.visitAt];
+  if (cheaper.some((at) => at && at.getTime() > anchor.getTime())) return false;
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   return !!(await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), anchor), customerId).first('estimates.id'));
 }

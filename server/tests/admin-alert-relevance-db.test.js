@@ -842,7 +842,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       const emailTo = (address, at, over = {}) => insert('emails', { gmail_id: sid('GM'), gmail_thread_id: sid('TH'), from_address: 'office@waves.example.invalid',
         to_address: address, cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), received_at: at, ...over });
       const texted = async () => { const c = await person(); return { c, row: (await text({ customer: c, phone: c.phone, at: t0 })).row }; };
-      const [emailed, earlier, elsewhere, byAgent, estimated] = [await texted(), await texted(), await texted(), await texted(), await texted()];
+      const [emailed, earlier, elsewhere, byAgent, estimated, bookedOnly] = [await texted(), await texted(), await texted(), await texted(), await texted(), await texted()];
       const caller = await person();
       const call = await insert('call_log', { direction: 'inbound', from_phone: caller.phone, to_phone: BIZ, customer_id: caller.id, status: 'no-answer', twilio_call_sid: sid('CAI'), created_at: t0 });
       const voicemail = await bell({ category: 'voicemail_callback', created_at: mins(t0, 3),
@@ -864,6 +864,10 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       await emailTo(byAgent.c.email, mins(t0, 20), { gmail_id: autoId, gmail_thread_id: thread });
       await insert('estimates', { status: 'sent', customer_id: estimated.c.id, sent_at: mins(t0, 50),
         estimate_data: JSON.stringify({ deliveryState: { firstDeliveredAt: mins(t0, 50).toISOString(), lastDeliveredAt: mins(t0, 50).toISOString() } }) });
+      // A visit booked since the text answers nothing by itself, and must not hide the estimate that does.
+      for (const { c } of [estimated, bookedOnly]) {
+        await insert('scheduled_services', { customer_id: c.id, scheduled_date: etDateString(new Date(Date.now() + 7 * DAY)), service_type: 'General Pest Control', status: 'pending', created_at: mins(t0, 30) });
+      }
       await emailTo(caller.email, mins(t0, 20));
       await emailTo(leadEmail, mins(t0, 20));
 
@@ -873,7 +877,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await get(voicemail.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by email' });
       expect(await get(leadBell.id)).toMatchObject({ done_by: 'relevance', resolution: 'Lead was contacted' });
       expect(await get(emailOnlyBell.id)).toMatchObject({ done_by: 'relevance', resolution: 'Lead was contacted' });
-      for (const open of [earlier, elsewhere, byAgent]) expect((await get(open.row.id)).done_at).toBeNull();
+      for (const open of [earlier, elsewhere, byAgent, bookedOnly]) expect((await get(open.row.id)).done_at).toBeNull();
     });
 
     test('a new lead: a person\'s text or call back after the bell closes it as contacted; contact from before the bell and a ring-out do not', async () => {
