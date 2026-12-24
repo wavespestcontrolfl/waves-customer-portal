@@ -141,18 +141,13 @@ function inferCanonicalServiceKey(line = {}) {
   return match ? match[1] : '';
 }
 
-function lawnComplexityMinutes(line = {}, property = {}) {
-  const complexity = String(
-    line.complexity || property.features?.complexity || property.landscapeComplexity || '',
-  ).trim().toLowerCase();
+// Owner 2026-12-24: landscaping (beds, walkways) never adds time to a lawn
+// visit, so property complexity is deliberately not read here.
+function lawnPressureMinutes(line = {}, property = {}) {
   const pressure = String(
     line.pressure || property.features?.pestPressure || property.pestPressure || '',
   ).trim().toUpperCase();
-  let extra = 0;
-  if (complexity === 'complex') extra += 10;
-  else if (complexity === 'moderate') extra += 5;
-  if (['HIGH', 'SEVERE', 'VERY_HIGH'].includes(pressure)) extra += 5;
-  return extra;
+  return ['HIGH', 'SEVERE', 'VERY_HIGH'].includes(pressure) ? 5 : 0;
 }
 
 function lawnOnSiteMinutes(line = {}, property = {}) {
@@ -169,7 +164,7 @@ function lawnOnSiteMinutes(line = {}, property = {}) {
   const minutes = LAWN_BASE_MINUTES
     + (underCap / 1000) * LAWN_MINUTES_PER_1K_UNDER_20K
     + (overCap / 1000) * LAWN_MINUTES_PER_1K_OVER_20K
-    + lawnComplexityMinutes(line, property);
+    + lawnPressureMinutes(line, property);
   return Math.round(minutes);
 }
 
