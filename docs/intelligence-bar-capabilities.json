@@ -3303,22 +3303,6 @@
       "status": "unmapped"
     },
     {
-      "id": "12cd97a5ae788002c6a0bfd7",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 492,
-        "handler": "handleOptimize"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/blog/:param/optimize",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "KZzOn_7yfPbBSqbP5z1Bpe0ewtth0IkSwvKnt-FuOYE",
-      "status": "unmapped"
-    },
-    {
       "id": "12d3bc7ae7e0b9c47c326881",
       "module": "BankingPage.jsx",
       "ui": {
@@ -6006,22 +5990,6 @@
         "resolution": "local_export"
       },
       "baselineFingerprint": "ZoZ2J2SCdobCuNPn6Hoi9O__uMnxvlr9RU1Fe394Nsg",
-      "status": "unmapped"
-    },
-    {
-      "id": "22a69c1dbbec4492ab3d9bf3",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 2983,
-        "handler": "BlogPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/blog/analytics",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "RaLW1hLxBkP7gwFhQKkjND1vwCQLzuD0T8kB3eyTdL0",
       "status": "unmapped"
     },
     {
@@ -42880,27 +42848,6 @@
       "status": "unmapped",
       "relocatedFrom": "f17ded439c97e6796f6ec196",
       "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused owed-queue pagination stability, polling, stale-response, and mutation-error regressions. The unchanged first-page commitments GET moved into readCommitmentWalk so initial, Retry, post-action, and visible-page refreshes share request ownership."
-    },
-    {
-      "id": "fd37774211eff4c4ac3564ef",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 562,
-        "handler": "handleRegenerateImage"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/blog/:param/regenerate-image",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "xiNQLBK_ErFeNaQNIba99RhI9xFglqYhZW58xOCIifI",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "AwHz_q209F8bSAlbxj4TL3uwK2ghUKhQJJ0xNoG55i0",
-      "exception": {
-        "review": "Blog picture variety (#7997, 2026-11-19): the editor's Regenerate image call now sends the selected post_type in its body.",
-        "reason": "Existing editor POST to /admin/content/blog/:id/regenerate-image. Endpoint and method are unchanged; the new optional body field post_type lets the route refuse, before the paid image call, an unsaved selection that would make the post an identification post. The route also refuses before the image call while featured_image_url cannot hold a generated picture (varchar(255) in production). No Intelligence Bar tool maps this paid image action."
-      }
     },
     {
       "id": "fd50f45b8062a03901cf62cd",
