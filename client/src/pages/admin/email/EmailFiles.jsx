@@ -1,22 +1,7 @@
 // admin-ui-standard: v1
-import { useRef } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { fileSize } from "./fileUploads";
-
-export function AttachButton({ editor, replyId = null, disabled }) {
-  const inputRef = useRef(null);
-  const attach = (event) => {
-    const picked = [...event.target.files];
-    // The same file can be picked again after it is removed.
-    event.target.value = "";
-    if (picked.length) editor.attachFiles(replyId, picked);
-  };
-  return <>
-    <Button disabled={disabled} onClick={() => inputRef.current.click()}>Attach</Button>
-    <input ref={inputRef} type="file" multiple hidden aria-label="Files to attach" onChange={attach} />
-  </>;
-}
 
 function FileRow({ name, detail, error, disabled, onRemove }) {
   return <li className="flex min-h-11 items-center justify-between gap-2 rounded-md bg-zinc-50 pl-3">

@@ -310,13 +310,15 @@ describe("Email workspace feedback and request ownership", () => {
 
   it("shows the label picker once the label list loads, and posts the picked label", async () => {
     mount(); await open();
-    expect(screen.queryByRole("combobox", { name: "Set email label" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Label" }));
+    expect(screen.queryByRole("group", { name: "Labels" })).not.toBeInTheDocument();
     cleanup();
     overrides.set("/api/admin/email/reclassify-options", () => response({ categories: ["lead_inquiry", "spam"] }));
     const posts = [];
     overrides.set(`/api/admin/email/message/${a.id}/reclassify`, (url, options) => { posts.push(options.body); return response({ classification: { category: "spam" } }); });
     mount(); await open();
-    fireEvent.change(await screen.findByRole("combobox", { name: "Set email label" }), { target: { value: "spam" } });
+    fireEvent.click(screen.getByRole("button", { name: "Label" }));
+    fireEvent.click(within(await screen.findByRole("group", { name: "Labels" })).getByRole("button", { name: "Spam" }));
     await screen.findByText("Email reclassified.");
     expect(posts).toEqual([JSON.stringify({ classification: "spam" })]);
   });
@@ -328,7 +330,8 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.click(screen.getByRole("button", { name: `Star ${a.subject}` }));
     await screen.findByText("Could not update the star. Try again.");
     expect(screen.getByRole("button", { name: `Star ${a.subject}` })).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: "Reclassify" }));
+    fireEvent.click(screen.getByRole("button", { name: "Label" }));
+    fireEvent.click(screen.getByRole("button", { name: "Let AI choose" }));
     await screen.findByText("Could not reclassify the email. Try again.");
     expect(screen.queryByText("AI classification:")).not.toBeInTheDocument();
   });
@@ -408,6 +411,7 @@ describe("Email workspace feedback and request ownership", () => {
     overrides.set(`/api/admin/email/message/${a.id}/ai-draft`, () => response(payload));
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Keep my original reply" } });
+    fireEvent.focus(reply);
     fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
     await screen.findByText("Could not create an AI draft. Your text is still here.");
     expect(reply).toHaveValue("Keep my original reply");
@@ -667,7 +671,7 @@ describe("Email actions that can drop mail ask first", () => {
 
   it("blocks a sender only after Block sender, and the question names the address", async () => {
     mount(); await open(a);
-    fireEvent.click(screen.getByRole("button", { name: "Block sender" }));
+    fireEvent.click(screen.getByRole("button", { name: "Block" }));
     const asked = await question();
     expect(within(asked).getByText(`Block ${a.from_address}? Future emails from this sender go to Trash.`)).toBeInTheDocument();
     expect(calls("/block")).toHaveLength(0);
