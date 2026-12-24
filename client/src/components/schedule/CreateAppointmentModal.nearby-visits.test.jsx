@@ -94,11 +94,11 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
     );
 
     const notice = await screen.findByTestId('nearby-property-visits-notice');
-    expect(notice.textContent).toContain('Already visiting this property within 14 days');
+    expect(notice.textContent).toContain('Also booked here');
     expect(notice.textContent).toContain('Rodent Exclusion');
     expect(notice.textContent).toContain('Adam');
 
-    const pairBtn = screen.getByRole('button', { name: /Pair at same arrival hour/i });
+    const pairBtn = screen.getByRole('button', { name: /^Pair: Mon, Dec 14/ });
     fireEvent.click(pairBtn);
 
     await waitFor(() => {
@@ -107,7 +107,7 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('nearby-property-visits-notice').textContent).toContain('Paired at same arrival hour');
+      expect(screen.getByTestId('nearby-property-visits-notice').textContent).toContain('Paired');
     });
   });
 
@@ -125,7 +125,7 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
     );
 
     await screen.findByTestId('nearby-property-visits-notice');
-    fireEvent.click(screen.getByRole('button', { name: /Use same date/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Same day: Mon, Dec 14/ }));
 
     await waitFor(() => {
       expect(screen.getByLabelText(/^Date$/i).value).toBe('2026-12-14');
@@ -133,9 +133,8 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
     });
 
     const updated = screen.getByTestId('nearby-property-visits-notice').textContent;
-    expect(updated).toContain('Same date selected');
-    expect(updated).not.toContain('Paired at same arrival hour');
-    expect(updated).not.toContain('one arrival reminder');
+    expect(updated).toContain('Same day');
+    expect(updated).not.toContain('Paired');
   });
 
   it('resets a paired technician back to auto-assign when switching booking properties', async () => {
@@ -159,10 +158,10 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
     );
 
     await screen.findByTestId('nearby-property-visits-notice');
-    fireEvent.click(screen.getByRole('button', { name: /Pair at same arrival hour/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Pair: Mon, Dec 14/ }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('nearby-property-visits-notice').textContent).toContain('Paired at same arrival hour');
+      expect(screen.getByTestId('nearby-property-visits-notice').textContent).toContain('Paired');
       expect(screen.getByLabelText(/^Technician$/i).value).toBe('tech-adam');
     });
 

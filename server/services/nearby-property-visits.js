@@ -7,12 +7,14 @@
 // window & one reminder, $0/mo, read-only & non-blocking).
 
 const { addDateOnlyDays, diffDateOnlyDays } = require('../utils/date-only');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, sameDayWindowElapsed } = require('../utils/datetime-et');
 const { arrivalStartForService } = require('./reservation-arrival');
 const { excludeHeld } = require('./visit-hold');
 
 const NEARBY_WINDOW_DAYS = 14;
 const INACTIVE_STATUSES = ['cancelled', 'completed', 'rescheduled', 'skipped', 'no_show'];
+// A visit someone is driving to or working on cannot take on another one.
+const UNDER_WAY_STATUSES = ['en_route', 'on_site'];
 const QUERY_LIMIT = 50;
 const RETURN_LIMIT = 5;
 
@@ -70,7 +72,8 @@ async function formatNearbyVisit(db, r, anchor) {
 
 /**
  * Active upcoming visits for one customer at one premise within ±14 days of
- * `date` (never earlier than today in ET). When `technicianId` is passed
+ * `date` (never earlier than today in ET, never one under way or whose
+ * arrival hour has started). When `technicianId` is passed
  * (operator explicitly chose a technician), limits matches to that same
  * technician or unassigned visits so two-tech lines are never paired onto
  * different trucks. Read-only and advisory.
@@ -100,7 +103,7 @@ async function nearbyPropertyVisits(db, customerId, {
     db('scheduled_services as ss')
       .leftJoin('technicians as tech', 'ss.technician_id', 'tech.id')
       .where('ss.customer_id', customerId)
-      .where((s) => s.whereNotIn('ss.status', INACTIVE_STATUSES).orWhereNull('ss.status'))
+      .where((s) => s.whereNotIn('ss.status', [...INACTIVE_STATUSES, ...UNDER_WAY_STATUSES]).orWhereNull('ss.status'))
       .whereNull('ss.reservation_expires_at')
       .where('ss.scheduled_date', '>=', since)
       .where('ss.scheduled_date', '<=', through),
@@ -119,6 +122,8 @@ async function nearbyPropertyVisits(db, customerId, {
   const matched = (rows || []).filter((row) => inPremise(row));
   const formatted = await Promise.all(matched.map((r) => formatNearbyVisit(db, r, anchor)));
   const visits = formatted
+    // Today's visit is offered only until its arrival hour starts (owner 2026-12-24).
+    .filter((v) => !sameDayWindowElapsed(v.date, v.windowStart))
     .sort((a, b) => a.daysApart - b.daysApart
       || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
       || String(a.windowStart || '99:99').localeCompare(String(b.windowStart || '99:99')))
