@@ -90,7 +90,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     try {
       // The stations this map showed (`seen`): the save is refused if they have changed since. A plan is saved whole.
       if (planned) {
-        await request(`/admin/dispatch/${serviceId}/station-plan`, { method: 'PUT', body: JSON.stringify({ stations: planEntries(stations, registry.image) }) });
+        await request(`/admin/dispatch/${serviceId}/station-plan`, { method: 'PUT', body: JSON.stringify({ stations: planEntries(stations, registry.image), seen: planEntries(registry.stations, registry.image).map((entry) => entry.shape) }) });
       } else {
         await request(`/admin/dispatch/${serviceId}/stations`, {
           method: 'PUT',

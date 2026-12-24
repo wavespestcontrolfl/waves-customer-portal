@@ -91,6 +91,9 @@ const STATION_OK_LEGEND = {
   trapping: 'Checked — no capture',
 };
 
+// The visit that put the traps out, or the bait stations in (mirrors StationMapCard).
+const isSetupMap = (stationMap) => [stationMap.initialSetup, stationMap.summary?.installed].includes(true);
+
 function stationStatusMeta(status, program, initialSetup = false) {
   const base = STATION_STATUS_META[status] || STATION_ON_FILE_META;
   if (status === 'activity') return { ...base, label: STATION_ACTIVITY_LEGEND[program] || base.label };
@@ -98,9 +101,8 @@ function stationStatusMeta(status, program, initialSetup = false) {
   // capture" claims an inspection that never happened and contradicts the
   // same report's trap-setup finding (codex P2 #3176 r25; mirrors
   // StationMapCard's rule, which shipped for the identical bug on #3159).
-  if (status === 'ok' && program === 'trapping' && initialSetup) {
-    return { ...base, label: 'Set this visit' };
-  }
+  // Bait stations put in on this visit were not checked on it either.
+  if (status === 'ok' && initialSetup) return { ...base, label: program === 'trapping' ? 'Set this visit' : 'Installed this visit' };
   if (status === 'ok' && STATION_OK_LEGEND[program]) return { ...base, label: STATION_OK_LEGEND[program] };
   return base;
 }
@@ -1618,14 +1620,14 @@ export default function ServiceReportDocument({ data, token }) {
               {stationMap.stations.map((station) => (
                 <span
                   key={station.id || station.number}
-                  className={`doc-station-pin ${stationStatusMeta(station.status, stationMap.program, stationMap.initialSetup === true).cls}`.trim()}
+                  className={`doc-station-pin ${stationStatusMeta(station.status, stationMap.program, isSetupMap(stationMap)).cls}`.trim()}
                   style={{ left: `${(station.cx * 100).toFixed(2)}%`, top: `${(station.cy * 100).toFixed(2)}%` }}
                 >{station.number}</span>
               ))}
             </div>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 6, fontSize: 9.5, color: MUTED }}>
               {['ok', 'serviced', 'activity', 'inaccessible', 'on_file']
-                .map((status) => (status === 'on_file' ? STATION_ON_FILE_META : stationStatusMeta(status, stationMap.program, stationMap.initialSetup === true)))
+                .map((status) => (status === 'on_file' ? STATION_ON_FILE_META : stationStatusMeta(status, stationMap.program, isSetupMap(stationMap))))
                 .map(({ cls, label }) => (
                 <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <span className={`doc-station-pin ${cls}`} style={{ position: 'static', transform: 'none', width: 11, height: 11, fontSize: 0 }} aria-hidden="true" />
@@ -1643,8 +1645,8 @@ export default function ServiceReportDocument({ data, token }) {
                   // disagrees with the typed finding is the contradiction
                   // being avoided (mirrors stationSummaryLine).
                   stationMap.summary.checked != null
-                    ? (stationMap.initialSetup === true
-                      ? (stationMap.setupCountVerified === false ? null : `${stationMap.summary.checked} set this visit`)
+                    ? (isSetupMap(stationMap)
+                      ? (stationMap.setupCountVerified === false ? null : `${stationMap.summary.checked} ${stationMap.program === 'trapping' ? 'set' : 'installed'} this visit`)
                       : `${stationMap.summary.checked} checked`)
                     : null,
                   stationMap.summary.serviced ? `${stationMap.summary.serviced} serviced this visit` : null,

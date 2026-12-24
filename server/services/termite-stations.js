@@ -721,7 +721,7 @@ const mapPicture = (satelliteMap, photo) => {
   return { image: { url, width: width || 640, height: height || 340 }, attributionText: (photo || satelliteMap).attributionText || '' };
 };
 
-// Only when every station on the map went in on this visit.
+// Only when every station on the map went in on this visit. In the summary, so every reader of the counts knows them for what they are.
 const installMark = (installed, program, statuses) => (installed && program !== 'trapping' && statuses.every(Boolean) ? { installed: true } : {});
 
 /**
@@ -805,6 +805,7 @@ function buildStationMapReportContext({
     activity: visitStatuses.filter((status) => status === 'activity').length,
     serviced: visitStatuses.filter((status) => status === 'serviced').length,
     inaccessible: visitStatuses.filter((status) => status === 'inaccessible').length,
+    ...installMark(installed, program, visitStatuses),
   };
 
   if (!satelliteMap?.available || !satelliteMap.live?.url) {
@@ -884,7 +885,6 @@ function buildStationMapReportContext({
         setupCountVerified: typedTrapCount == null || typedTrapCount === summary.checked,
       }
       : {}),
-    ...installMark(installed, program, visitStatuses),
     ...mapPicture(satelliteMap, photo),
     stations: pins,
     summary,

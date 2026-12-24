@@ -705,6 +705,8 @@ function attachTermiteReportV2(data, service = {}, options) {
   // An UNKNOWN stage (legacy companion with no frozen key) fails closed the
   // same way (local codex P1 r36): only a resolved monitoring stage renders.
   if (!dashboardApplies(stage, data.visitOutcome)) return data;
+  // The visit that put the stations in from their plan is an installation too, whatever service it was booked as.
+  if ([data.stationMap?.summary, data.stationMap?.checkSummary].some((summary) => summary?.installed)) return data;
   const resolved = termiteBaitSnapshotOf(service);
   if (!resolved) return data;
   // The customer-visible report entry that matches the snapshot: the

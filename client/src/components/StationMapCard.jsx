@@ -514,7 +514,7 @@ function handlePinActivateKey(event, key, onToggle) {
 }
 
 // The visit that put the traps out, or the bait stations in: nothing on it was inspected.
-const isSetupMap = (stationMap, variant) => variant !== 'plan' && [stationMap?.initialSetup, stationMap?.installed].includes(true);
+const isSetupMap = (stationMap, variant) => variant !== 'plan' && [stationMap?.initialSetup, stationMap?.summary?.installed].includes(true);
 
 function deriveStationCardView(stationMap, variant, sectionId, selectedKey, useTrapPins) {
   const plan = variant === 'plan';

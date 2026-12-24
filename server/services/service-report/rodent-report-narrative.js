@@ -180,6 +180,8 @@ function stationFacts(stationSummary = null, program = null, countDisputed = fal
   // findings still carry the tech's own counts — captures included — and
   // those are the ratified numbers.
   if (countDisputed) return { program: program || null, countDisputed: true };
+  // New stations: nothing was checked, so no fact may say so.
+  if (stationSummary.installed) return { program: program || null, stationsInstalledThisVisit: stationSummary.total };
   const base = {
     program: program || null,
     total: stationSummary.total,

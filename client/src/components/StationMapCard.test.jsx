@@ -319,7 +319,7 @@ describe('StationMapCard — phone-tappable station & trap pins', () => {
 
 describe('StationMapCard on the visit that installed the bait stations', () => {
   const map = {
-    ...STATION_MAP, program: 'termite', installed: true, summary: { total: 2, checked: 2, activity: 0, serviced: 0, inaccessible: 0 },
+    ...STATION_MAP, program: 'termite', summary: { total: 2, checked: 2, activity: 0, serviced: 0, inaccessible: 0, installed: true },
     stations: STATION_MAP.stations.map((station) => ({ ...station, status: 'ok' })),
   };
   it('says installed, never inspected or checked; My Plan keeps its own words', () => {

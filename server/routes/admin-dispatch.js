@@ -1558,7 +1558,7 @@ router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, 
 });
 
 // PUT /api/admin/dispatch/:serviceId/station-plan — the technician's own arrangement of an install visit's PLANNED
-// stations (body: { stations: [{ shape }] }), a visit of their own only. Nothing is installed by it: finishing the visit does.
+// stations (body: { stations: [{ shape }], seen: [shape] }, `seen` the pins the map showed), a visit of their own only. Nothing is installed by it: finishing the visit does.
 router.put('/:serviceId/station-plan', async (req, res, next) => {
   try {
     const visit = await db('scheduled_services')
@@ -1568,10 +1568,11 @@ router.put('/:serviceId/station-plan', async (req, res, next) => {
     if (!visit) return res.status(404).json({ error: 'Service not found' });
     const entries = req.body?.stations;
     const invalid = TermiteStations.validateStationEntriesBody(entries, { allowStatus: false });
-    if (invalid || !entries?.length || entries.some((entry) => entry.id != null || !entry.shape)) {
+    const { seen } = req.body || {};
+    if (invalid || !Array.isArray(seen) || !entries?.length || entries.some((entry) => entry.id != null || !entry.shape)) {
       return res.status(400).json({ error: invalid || 'stations must be the planned stations, each with its shape', code: 'termite_stations_invalid' });
     }
-    if (!(await require('../services/station-plan').savePlan(db, { visitId: visit.id, entries }))) {
+    if (!(await require('../services/station-plan').savePlan(db, { visitId: visit.id, entries, seen }))) {
       return res.status(409).json({ error: 'The stations on this property changed, so they are loaded again. Check the map.', code: 'station_roster_changed' });
     }
     return res.json({ ok: true });

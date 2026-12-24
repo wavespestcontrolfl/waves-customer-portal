@@ -31,9 +31,9 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     process.env.GATE_STATION_AI_PLACEMENT = 'true';
     trx = await database.transaction();
     const service = await trx('services').where({ service_key: 'rodent_bait_quarterly' }).first('id', 'name');
-    [{ id: customerId }] = await trx('customers').insert({ first_name: 'Sample', last_name: 'Customer', phone: '+19415550100' }).returning('id');
+    [{ id: customerId }] = await trx('customers').insert({ first_name: 'Sample', last_name: 'Customer', phone: '+19415550100', latitude: 27.44, longitude: -82.46 }).returning('id');
     [{ id: visitId }] = await trx('scheduled_services').insert({ customer_id: customerId, scheduled_date: etDateString(new Date()), status: 'on_site', service_id: service.id, service_type: service.name }).returning('id');
-    await trx('station_placement_plans').insert({ scheduled_service_id: visitId, program: 'rodent', status: 'planned', spots: JSON.stringify([spot(0.3), spot(0.6)]) });
+    await trx('station_placement_plans').insert({ scheduled_service_id: visitId, program: 'rodent', status: 'planned', home: '27.44000,-82.46000', spots: JSON.stringify([spot(0.3), spot(0.6)]) });
   });
   afterEach(async () => { delete process.env.GATE_STATION_AI_PLACEMENT; await trx.rollback(); });
 
@@ -77,11 +77,14 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
   });
 
   test('the technician\'s arrangement replaces the plan and keeps its photo', async () => {
-    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2, 0.4, 0.8) })).toBe(true);
+    const seen = [spot(0.3), spot(0.6)];
+    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2, 0.4, 0.8), seen })).toBe(true);
+    // A second device still showing the first arrangement does not overwrite it.
+    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.1), seen })).toBe(false);
     expect((await plan()).spots.map((s) => [s.cx, s.ref.photo])).toEqual([[0.2, ref.photo], [0.4, ref.photo], [0.8, ref.photo]]);
     expect(await stations()).toEqual([]);
     await trx('station_placement_plans').update({ status: 'recorded' });
-    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2) })).toBe(false);
+    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2), seen: [spot(0.2), spot(0.4), spot(0.8)] })).toBe(false);
   });
 
   test('a completed visit records every planned station once, each with its check', async () => {
@@ -108,6 +111,16 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
     await trx('termite_stations').del();
     await trx('station_placement_plans').del();
+    await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
+    expect(await stations()).toEqual([]);
+  });
+
+  test('a plan is refused once the switch is off, or the visit is at another home', async () => {
+    process.env.GATE_STATION_AI_PLACEMENT = 'false';
+    await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
+    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2), seen: [spot(0.3), spot(0.6)] })).toBe(false);
+    process.env.GATE_STATION_AI_PLACEMENT = 'true';
+    await trx('scheduled_services').where({ id: visitId }).update({ lat: 27.5, lng: -82.46 });
     await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
     expect(await stations()).toEqual([]);
   });
@@ -148,6 +161,6 @@ test('the report of the visit that installed the stations says installed', () =>
     checkRows: [{ station_id: 1, status: 'ok' }], satelliteMap: { available: true, live: { url: 'live.png' } }, imageContext: image,
     typedTypes: ['rodent_bait_station'], serviceDate: day, installed,
   });
-  expect(build(true)).toMatchObject({ available: true, installed: true });
-  expect(build(false)).not.toHaveProperty('installed');
+  expect(build(true)).toMatchObject({ available: true, summary: { total: 1, installed: true } });
+  expect(build(false).summary).not.toHaveProperty('installed');
 });

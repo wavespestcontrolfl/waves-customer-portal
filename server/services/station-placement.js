@@ -16,12 +16,11 @@ const { extractUsage } = require('./llm-dispatch-metrics');
 const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
+const { HOME_LAT, HOME_LNG, homeKey } = require('./station-plan');
 const { stationSheetProgramFor, stationFastCompleteEnabled } = require('./visit-station-facts');
 const { stationProgramForProfile } = require('./termite-stations');
-const { stampedDivergesSql } = require('./stamped-address');
 const { excludeHeld, rowIsHeld } = require('./visit-hold');
 const { storedEstimateContainer } = require('./estimate-result-container');
-const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const NotificationService = require('./notification-service');
@@ -78,16 +77,13 @@ const openVisits = () => excludeHeld(db('scheduled_services as ss')
     .whereNull('c.deleted_at')
     .modify(stationWork)
     .select('ss.*', 'c.first_name', db.raw('COALESCE(ss.service_address_zip, c.zip) as zip'),
-      // The booked home, by the visit map's own rule (admin-dispatch.js property-map).
-      db.raw(`COALESCE(ss.lat, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.latitude END) as home_lat`),
-      db.raw(`COALESCE(ss.lng, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.longitude END) as home_lng`)), 'ss');
+      db.raw(`${HOME_LAT} as home_lat`), db.raw(`${HOME_LNG} as home_lng`)), 'ss');
 const upcomingVisits = (now) => openVisits()
   .whereBetween('ss.scheduled_date', [etDateString(now), etDateString(addETDays(now, DAYS_AHEAD))])
   .orderBy(['ss.scheduled_date', 'ss.created_at']);
 
 /** The booked home as its map's centre, or null when it is not on the map. */
-const homeOf = (visit) => (visit.home_lat == null || visit.home_lng == null ? null
-  : [visit.home_lat, visit.home_lng].map((degrees) => roundCentre(Number(degrees)).toFixed(5)).join(','));
+const homeOf = (visit) => homeKey(visit.home_lat, visit.home_lng);
 
 // Strict: a failed read throws and the visit waits for the next run, never guessed at from its label.
 const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db, { strict: true });

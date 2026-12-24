@@ -6,10 +6,20 @@
 const { stationAiPlacementLive } = require('../config/feature-gates');
 const { resolveZoneRowsImageDrift } = require('./service-report/zone-drift');
 const { photoBehind, photoHere } = require('./station-map-photo');
+const { stampedDivergesSql } = require('./stamped-address');
 const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 
 const TABLE = 'station_placement_plans';
+
+// A visit's booked home (scheduled_services ss, customers c), by the visit map's own rule (admin-dispatch.js property-map), and as a plan names it.
+const HOME_LAT = `COALESCE(ss.lat, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.latitude END)`;
+const HOME_LNG = `COALESCE(ss.lng, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.longitude END)`;
+const homeKey = (lat, lng) => (lat == null || lng == null ? null : [lat, lng].map((degrees) => roundCentre(Number(degrees)).toFixed(5)).join(','));
+async function bookedHome(conn, visitId) {
+  const at = await conn('scheduled_services as ss').join('customers as c', 'c.id', 'ss.customer_id').where('ss.id', visitId).first(conn.raw(`${HOME_LAT} as lat`), conn.raw(`${HOME_LNG} as lng`));
+  return at ? homeKey(at.lat, at.lng) : null;
+}
 
 // ── The plan on the sheet ─────────────────────────────────────────────────
 
@@ -45,12 +55,29 @@ async function planForMap(conn, { visitId, payload }) {
   return { ...none, stationPlan: { program, shapes }, stationPhoto: photo };
 }
 
-/** The technician's own arrangement replaces the planned one. False when the visit has no open plan. */
-async function savePlan(conn, { visitId, entries }) {
+const placeOf = (shape) => [shape?.cx, shape?.cy].map((n) => Number(n).toFixed(5)).concat(shape?.ref?.photo || '').join();
+const samePins = (a, b) => a.map(placeOf).join('|') === b.map(placeOf).join('|');
+
+/**
+ * The visit's open plan, locked, while it is still the one a sheet shows (`shapes`, pin for pin) and the visit is still at the
+ * home it was read for; else null. So a sheet loaded before another device moved a pin, or before the switch went off, is refused.
+ */
+async function planShown(trx, { visitId, program, shapes }) {
+  if (!stationAiPlacementLive() || !program) return null;
+  const plan = await planned(trx, visitId, program).forUpdate().first('id', 'spots', 'home');
+  return plan && samePins(plan.spots, shapes) && plan.home === await bookedHome(trx, visitId) ? plan : null;
+}
+
+/** The technician's own arrangement replaces the planned one (`seen`: the pins it was made from). False when that is not the visit's open plan. */
+async function savePlan(conn, { visitId, entries, seen }) {
   const program = await sheetProgramOf(conn, visitId);
   const { sanitizeStationShape } = require('./termite-stations');
   const spots = entries.map((entry) => sanitizeStationShape(entry.shape));
-  return !!program && (await planned(conn, visitId, program).update({ spots: JSON.stringify(spots), updated_at: conn.fn.now() })) === 1;
+  return conn.transaction(async (trx) => {
+    const plan = await planShown(trx, { visitId, program, shapes: seen });
+    if (plan) await trx(TABLE).where({ id: plan.id }).update({ spots: JSON.stringify(spots), updated_at: trx.fn.now() });
+    return !!plan;
+  });
 }
 
 // ── Finishing the visit ───────────────────────────────────────────────────
@@ -62,13 +89,8 @@ const isPlanCompletion = ({ visitOutcome, entries, stationRosterSeen }) => visit
 /** Whether the completion's best-effort sync after the commit still has these to write. An install's planned stations went in with the visit's own transaction: a second write could bring back one moved since. */
 const syncsAfterCommit = (completion) => Array.isArray(completion.entries) && completion.entries.length > 0 && !isPlanCompletion(completion);
 
-const placeOf = (shape) => [shape?.cx, shape?.cy].map((n) => Number(n).toFixed(5)).concat(shape?.ref?.photo || '').join();
-
-/** Whether the visit's open plan is the one these entries came from, pin for pin, read under the visit's row lock: a sheet loaded before another device moved a pin is refused. */
-async function planCovers(trx, { visitId, program, entries }) {
-  const plan = await planned(trx, visitId, program).forUpdate().first('spots');
-  return !!plan && plan.spots.map(placeOf).join('|') === entries.map((entry) => placeOf(entry.shape)).join('|');
-}
+/** Whether the visit's open plan is the one these entries came from. */
+const planCovers = async (trx, { visitId, program, entries }) => !!(await planShown(trx, { visitId, program, shapes: entries.map((entry) => entry.shape) }));
 
 const markRecorded = (trx, { visitId, program }) => planned(trx, visitId, program).update({ status: 'recorded', updated_at: trx.fn.now() });
 
@@ -84,4 +106,4 @@ async function plannedCount(conn, { visitId, program }) {
 /** Whether the visit put its stations in from its plan: the report's map then says installed, not inspected. */
 const installedOn = async (conn, visitId) => !!visitId && !!(await conn(TABLE).where({ scheduled_service_id: visitId, status: 'recorded' }).first('id').catch(() => null));
 
-module.exports = { syncsAfterCommit, installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+module.exports = { HOME_LAT, HOME_LNG, homeKey, syncsAfterCommit, installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
