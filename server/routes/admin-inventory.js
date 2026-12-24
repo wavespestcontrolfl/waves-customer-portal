@@ -11,6 +11,7 @@ const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
 const itemAsks = require('../services/item-asks');
 const itemLookups = require('../services/item-lookups');
+const itemFinds = require('../services/item-lookup-finds');
 const logger = require('../services/logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../services/llm/anthropic-wire');
@@ -3380,6 +3381,10 @@ router.post('/item-asks/:id/action', requireAdmin,
 // POST /item-lookups — { name, registration? } (admin-only): EPA's record for a new product. Adds nothing to the catalog.
 router.post('/item-lookups', requireAdmin,
   itemAskRoute((req) => itemLookups.startLookup({ body: req.body, adminId: req.technicianId })));
+// POST /item-finds — { kind, name, size?, registration? }; GET /item-finds/:id (admin-only): web pages and store prices for a new
+// item, looked up by the office Mac. They are shown and never saved.
+router.post('/item-finds', requireAdmin, itemAskRoute((req) => itemFinds.askForFinds({ body: req.body, adminId: req.technicianId })));
+router.get('/item-finds/:id', requireAdmin, itemAskRoute((req) => itemFinds.readFinds(req.params.id)));
 
 // POST /restock-requests/:id/action — update request status and optionally receive stock (admin-only).
 router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next) => {
@@ -4091,8 +4096,14 @@ async function auditMowHoldDaysChange(req, product, mowHoldPatch, trx = null) {
   }
 }
 
+// A finished visit copies the ingredient into service_products.active_ingredient, which holds this many characters.
+const INGREDIENT_MAX = 100;
+const ingredientFits = (req, res, next) => (String(req.body?.activeIngredient || '').length > INGREDIENT_MAX
+  ? res.status(400).json({ error: `The active ingredient can be up to ${INGREDIENT_MAX} characters, so it fits on a visit record.` })
+  : next());
+
 // POST / — create a new product
-router.post('/', async (req, res, next) => {
+router.post('/', ingredientFits, async (req, res, next) => {
   try {
     const {
       name,
@@ -4251,7 +4262,7 @@ function expectedUnitConflict(body, unit) {
   return err;
 }
 
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', ingredientFits, async (req, res, next) => {
   try {
     const product = await db('products_catalog').where({ id: req.params.id }).first();
     if (!product) return res.status(404).json({ error: 'Product not found' });

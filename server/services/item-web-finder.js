@@ -3,12 +3,14 @@
 //
 // - The helper gets the item's name and nothing else: no note, cost, account price, login or customer. Web search is its one tool.
 // - What it answers is a claim. A fact is kept only when its page opens AND names the item; any other is dropped, so the card
-//   says "not found" and never a guess. No price is taken from here.
+//   says "not found" and never a guess. A price in its answer is never used: a tool's price is read here, from the store's
+//   own page, and only when the page states one price.
 const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { assertPublicHttpUrl, pinnedGet } = require('./event-reverify');
+const { collectJsonLdOffers } = require('./price-scan/extract');
 
 const KINDS = ['maker', 'model', 'manual', 'safety_sheet', 'photo_page', 'store_page'];
 const NAMED_VALUE = new Set(['maker', 'model']); // the value itself must be on the page
@@ -91,9 +93,7 @@ function mustSay(name) {
 }
 
 // yes: the page names the item. opens: a PDF, which is not read here, so the person opens it. no: dropped.
-async function checkFact(fact, name, open) {
-  let page = null;
-  try { page = await open(fact.url); } catch { /* a page that does not answer proves nothing */ }
+function namesItem(fact, name, page) {
   if (!page) return 'no';
   if (page.startsWith('%PDF-')) return NAMED_VALUE.has(fact.kind) ? 'no' : 'opens';
   const said = squash(page);
@@ -101,9 +101,24 @@ async function checkFact(fact, name, open) {
   return words.every((word) => word && said.includes(word)) ? 'yes' : 'no';
 }
 
+// The one price a tool's store page states for itself. Two prices, another currency or none: no price.
+function statedPrice(page) {
+  const blocks = [...page.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)].map((match) => match[1]);
+  const offers = collectJsonLdOffers(blocks);
+  const prices = new Set(offers.map((offer) => Number(offer.price)));
+  const plain = offers.every((offer) => (offer.currency || 'USD') === 'USD' && !offer.aggregate);
+  const [price] = prices;
+  return prices.size === 1 && plain && price > 0 ? price : null;
+}
+
 async function findOnWeb({ kind, name }, { ask = askHelper, open = openPage } = {}) {
   const facts = (await ask({ kind, name })).filter((fact) => KINDS.includes(fact?.kind) && typeof fact.value === 'string' && typeof fact.url === 'string');
-  const checked = await Promise.all(facts.map(async ({ kind: what, value, url }) => ({ kind: what, value, url, namesItem: await checkFact({ kind: what, value, url }, name, open) })));
+  const checked = await Promise.all(facts.map(async ({ kind: what, value, url }) => {
+    const page = await Promise.resolve(open(url)).catch(() => null); // a page that does not answer proves nothing
+    const says = namesItem({ kind: what, value }, name, page);
+    const priced = kind === 'equipment' && what === 'store_page' && says === 'yes';
+    return { kind: what, value, url, namesItem: says, priceUsd: priced ? statedPrice(page) : null };
+  }));
   return { facts: checked.filter((fact) => fact.namesItem !== 'no'), dropped: checked.filter((fact) => fact.namesItem === 'no').length };
 }
 

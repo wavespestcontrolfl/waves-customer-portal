@@ -63,7 +63,7 @@ describeDb('a lookup for a new product', () => {
     const cost = () => db('products_catalog').whereNotNull('best_price').orderBy('id').select('id', 'best_price', 'cost_per_unit');
     const before = [await cost(), await db('vendor_pricing').count('* as n').first()];
     const found = await lookUp();
-    expect(found.candidates).toEqual([{ ...facts(NUMBER), onFile: [] }]);
+    expect(found.candidates).toMatchObject([{ ...facts(NUMBER), onFile: [] }]);
     expect(await products()).toEqual([]);
     const { status, body } = await post('/', { name, lookupId: found.id, epaRegNumber: NUMBER, labelUrl: 'https://evil.test/x.pdf', activeIngredient: 'Fipronil 9.1%' });
     expect(status).toBe(201);
@@ -106,6 +106,28 @@ describeDb('a lookup for a new product', () => {
     epa.epaFacts.mockRejectedValueOnce(Object.assign(epa.labelError('Cancelled.'), { inactive: true }));
     expect((await post('/item-lookups', { name, registration: NUMBER })).status).toBe(422);
     expect(await kept()).toEqual(before);
+  });
+
+  test('names what is on file with the same actives at the same strength, in any order, and nothing else', async () => {
+    const actives = [{ name: `Synthetic ${tag}`, percent: 5 }, { name: 'Other one', percent: 0.5 }];
+    epa.epaFacts.mockImplementation(async (registration) => ({ ...facts(registration), ingredients: actives }));
+    const add = (suffix, activeIngredient) => post('/', { name: `${name} ${suffix}`, activeIngredient });
+    await add('same', `Other one 0.5% + Synthetic ${tag} 5.0%`);
+    await add('weaker', `Synthetic ${tag} 4% + Other one 0.5%`);
+    await add('half', `Synthetic ${tag} 5%`);
+    await add('no strength', `Synthetic ${tag} + Other one`);
+    expect((await lookUp()).candidates[0].sameActive).toEqual([`${name} same`]);
+    epa.epaFacts.mockImplementation(async (registration) => ({ ...facts(registration), ingredients: actives, partial: true }));
+    expect((await lookUp()).candidates[0].sameActive).toEqual([]);
+  });
+
+  test('an ingredient too long for a visit record is refused, on a new product and on an edit', async () => {
+    expect((await post('/', { name, activeIngredient: 'x'.repeat(101) })).status).toBe(400);
+    expect(await products()).toEqual([]);
+    const { status, body } = await post('/', { name, activeIngredient: 'x'.repeat(100) });
+    expect(status).toBe(201);
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/inventory/${body.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeIngredient: 'x'.repeat(101) }) });
+    expect(res.status).toBe(400);
   });
 
   test('a technician is refused', async () => {
