@@ -40,7 +40,7 @@ it.each([
   [{ status: 'viewed', total: 180, sent_on: `${year}-07-09` }, '$180.00, sent Jul 9'],
   [{ status: 'overdue', total: 180, sent_on: null }, '$180.00'],
   [{ status: 'prepaid', total: 180, paid_on: `${year}-07-28` }, '$180.00, prepaid'],
-  [{ status: 'processing', total: 180, sent_on: `${year}-07-09` }, '$180.00, payment processing'],
+  [{ status: 'processing', total: 180, sent_on: `${year}-07-09` }, '$180.00, sent Jul 9'],
   [{ status: 'refunded', total: 180, sent_on: `${year}-07-09` }, '$180.00, refunded'],
   [null, 'None yet'],
 ])('says plainly how the last bill stands: %j', (bill, words) => {

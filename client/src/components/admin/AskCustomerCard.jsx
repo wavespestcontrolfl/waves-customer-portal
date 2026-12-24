@@ -22,12 +22,11 @@ function clock(time) {
   return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "AM" : "PM"}`;
 }
 
-/** An open bill only says what was sent and when: whether it is owed is for the answer, which checks payments. */
+/** An open bill only says what was sent and when: whether it is owed, or a payment is on its way, is for the answer, which checks. */
 function billLine({ total, status, paid_on: paidOn, sent_on: sentOn }) {
   if (status === "prepaid") return listed(fmtMoney(total), "prepaid"); // covered by credit, not a payment that day
   if (status === "paid") return listed(fmtMoney(total), paidOn ? `paid ${day(paidOn)}` : "paid");
   if (status === "refunded") return listed(fmtMoney(total), "refunded");
-  if (status === "processing") return listed(fmtMoney(total), "payment processing");
   return listed(fmtMoney(total), sentOn && `sent ${day(sentOn)}`);
 }
 

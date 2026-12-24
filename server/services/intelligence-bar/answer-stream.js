@@ -62,13 +62,4 @@ function streamWhenAsked(req, res, next) {
 const failStream = (res, next) => err => (res.answer && res.headersSent && !res.writableEnded
   ? res.status(500).json({ error: 'Something went wrong. Ask again.' }) : next(err));
 
-/** One model call, its words passed on as they come. Same message back as messages.create. */
-async function createStreamed(anthropic, params, options, answer) {
-  const stream = anthropic.messages.stream(params, options);
-  stream.on('text', words => answer.onText(words));
-  const message = await stream.finalMessage();
-  answer.turnEnded(message);
-  return message;
-}
-
-module.exports = { streamWhenAsked, failStream, createStreamed, HOLD_CHARS };
+module.exports = { streamWhenAsked, failStream, HOLD_CHARS };

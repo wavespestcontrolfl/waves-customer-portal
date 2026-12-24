@@ -5,7 +5,6 @@
  * call only. Unset or invalid = the global MODEL_ANTHROPIC_EFFORT pin applies.
  */
 const { payForCall } = require('./voice-spend');
-const { createStreamed } = require('./answer-stream');
 
 const EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
@@ -20,6 +19,15 @@ function ibRequestedEffort(env = process.env) {
 const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded']);
 const orNothing = message => (CUT_OFF.has(message?.stop_reason) && message.content.some(block => block.type === 'tool_use')
   ? { ...message, content: [] } : message);
+
+/** One model call, its words passed on as they come. Same message back as messages.create. */
+async function createStreamed(anthropic, params, options, answer) {
+  const stream = anthropic.messages.stream(params, options);
+  stream.on('text', words => answer.onText(words));
+  const message = await stream.finalMessage();
+  answer.turnEnded(message);
+  return message;
+}
 
 // `anthropic.messages.create(params, options)` for the Intelligence Bar and for its own tools. With `answer` (a client that
 // shows the words as they are written, answer-stream.js) the same call is streamed; the message returned is the same.
