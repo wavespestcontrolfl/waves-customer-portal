@@ -129,7 +129,7 @@ class RenewalReminder {
     // pending-window settle/credit/reversal work whose one-shot
     // payment/refund hook was lost to a transient error (idempotent — see
     // reconcileCoveredTermsSweep). Independent try/catch: a sweep failure
-    // must not silence the reminders below.
+    // must not silence the steps below.
     try {
       const prepay = annualPrepay || require('../annual-prepay-renewals');
       if (prepay.reconcileCoveredTermsSweep) {
@@ -150,8 +150,7 @@ class RenewalReminder {
     // in this workflow.
     await runTermiteRenewalChargeLeg(failedSteps);
 
-    // Office bell before a prepaid year ends.
-    // Own try/catch inside the helper: a failure here must not silence the legs below.
+    // Office bells before a prepaid year, termite plan or termite bond ends (own try/catch each).
     await runPrepayYearEndBellLeg(failedSteps);
 
     throwIfStepsFailed(failedSteps);

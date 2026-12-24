@@ -1,6 +1,6 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-// The prepaid-year-end bell has its own suite; this one is about the other legs.
+// The office bells have their own suites; this one is about the other legs.
 jest.mock('../services/prepay-year-end-bell', () => ({ runPrepayYearEndBell: jest.fn(async () => ({ raised: 0, closed: 0 })) }));
 jest.mock('../services/termite-bond-ask', () => ({ runTermiteBondBell: jest.fn(async () => ({ raised: 0, closed: 0 })) }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn(async (name, fn) => fn()) }));

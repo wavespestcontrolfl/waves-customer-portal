@@ -1,7 +1,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
-// The prepaid-year-end bell has its own suite; this one is about the other legs.
+// The office bells have their own suites; this one is about the other legs.
 jest.mock('../services/prepay-year-end-bell', () => ({ runPrepayYearEndBell: jest.fn(async () => ({ raised: 0, closed: 0 })) }));
 jest.mock('../services/termite-bond-ask', () => ({ runTermiteBondBell: jest.fn(async () => ({ raised: 0, closed: 0 })) }));
 jest.mock('../services/annual-prepay-renewals', () => ({ activatePaidPendingTerms: jest.fn(async () => {}), checkAndSend: jest.fn() }));
@@ -11,7 +11,7 @@ const renewalReminder = require('../services/workflows/renewal-reminder');
 
 // OWNER RULING (2026-12-24): no customer gets a text or email that a termite plan, a termite bond or a prepaid
 // year is ending. The technician asks in person and the office gets a bell.
-test('the daily run notifies no customer and still rings the office bell', async () => {
+test('the daily run notifies no customer and still rings both office bells', async () => {
   await expect(renewalReminder.checkAndSend()).resolves.toEqual({ sent: 0 });
   const Prepay = require('../services/annual-prepay-renewals');
   expect(Prepay.activatePaidPendingTerms).toHaveBeenCalledTimes(1);
@@ -19,6 +19,7 @@ test('the daily run notifies no customer and still rings the office bell', async
   expect(require('../services/messaging/send-customer-message').sendCustomerMessage).not.toHaveBeenCalled();
   expect(db).not.toHaveBeenCalled();
   expect(require('../services/prepay-year-end-bell').runPrepayYearEndBell).toHaveBeenCalledTimes(1);
+  expect(require('../services/termite-bond-ask').runTermiteBondBell).toHaveBeenCalledTimes(1);
 });
 
 // Codex #4971 r8 P2: the termite renewal leg logs whenever the sweep did ANY
