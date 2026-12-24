@@ -23,7 +23,7 @@ function MissedProduct({ product }) {
   const wrongUnit = product.visits.some((visit) => visit.reason === "unit");
   return (
     <li className="border-t border-solid border-zinc-200 py-3">
-      <BesideProductPhoto productId={product.productId}>
+      <BesideProductPhoto productId={product.productId} enlarge={product.name}>
         <strong className="text-zinc-900">{product.name}</strong>
         <ul className="m-0 list-none p-0 text-ui-body text-ink-secondary">
           {product.visits.map((visit, index) => (
