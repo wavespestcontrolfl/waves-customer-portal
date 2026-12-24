@@ -207,6 +207,7 @@ import {
 } from "../../lib/protocol-completion-defaults";
 import {
   applyTaurusYearlyLimit,
+  productForVisitRate,
   productEpaRegNumber,
   taurusYearlyNote,
   taurusYearlyOf,
@@ -17443,7 +17444,7 @@ export function CompletionPanel({
       perBasisUnit,
       defaultUnit,
       labelMaxRate,
-    } = resolveRatePrefill(product, {
+    } = resolveRatePrefill(productForVisitRate(product, service), {
       applicationMethod,
       serviceLine: serviceLineFromType(rowType),
     });
