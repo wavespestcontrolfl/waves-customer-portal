@@ -238,6 +238,27 @@ router.get('/unread-count', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Best-effort: mark the corresponding persisted bell rows read so the
+// unread-count doesn't double-count after the live alert clears. Read
+// state on `notifications` is admin-shared today (see markRead in
+// notification-service), so this matches the existing semantics.
+// Loop instead of ANY() because targets is typically 1-3 alerts and
+// the query reads cleaner without driver-specific array casting.
+async function readPersistedAlerts(targets) {
+  for (const a of targets) {
+    try {
+      await db('notifications')
+        .where({ recipient_type: 'admin', category: 'alert' })
+        .whereRaw(bellInbox.UNREAD_SQL)
+        .whereRaw("metadata->>'triggerKey' = ?", ['dashboard_alert'])
+        .whereRaw("metadata->'payload'->>'alertId' = ?", [a.id])
+        .update({ read_at: new Date() });
+    } catch (err) {
+      logger.warn(`[admin-notifications] persisted alert read update failed for ${a.id}: ${err.message}`);
+    }
+  }
+}
+
 // Helper: snapshot the current live alerts and insert dismissal rows
 // for every one of them (used by mark-all-read and mark-one-read on
 // live: ids). dismissed_at_count is the alert's CURRENT count so an
@@ -339,24 +360,7 @@ async function dismissLiveAlerts(adminUserId, alertIdFilter = null) {
       return 0;
     }
   }
-  // Best-effort: mark the corresponding persisted bell rows read so the
-  // unread-count doesn't double-count after the live alert clears. Read
-  // state on `notifications` is admin-shared today (see markRead in
-  // notification-service), so this matches the existing semantics.
-  // Loop instead of ANY() because targets is typically 1-3 alerts and
-  // the query reads cleaner without driver-specific array casting.
-  for (const a of targets) {
-    try {
-      await db('notifications')
-        .where({ recipient_type: 'admin', category: 'alert' })
-        .whereRaw(bellInbox.UNREAD_SQL)
-        .whereRaw("metadata->>'triggerKey' = ?", ['dashboard_alert'])
-        .whereRaw("metadata->'payload'->>'alertId' = ?", [a.id])
-        .update({ read_at: new Date() });
-    } catch (err) {
-      logger.warn(`[admin-notifications] persisted alert read update failed for ${a.id}: ${err.message}`);
-    }
-  }
+  await readPersistedAlerts(targets);
   return targets.length;
 }
 
