@@ -223,7 +223,7 @@ export default function TechProductMixTab({ serviceLine = null }) {
 
   const product = useMemo(() => filtered.find((p) => p.id === selectedId) || filtered[0] || null, [filtered, selectedId]);
   const sites = product?.useSiteRates || [];
-  const site = useMemo(() => sites.find((s) => s.site === siteKey) || product?.defaultSite || sites[0] || null, [sites, siteKey, product]);
+  const site = useMemo(() => sites.find((s) => s.site === siteKey) || product?.defaultSite || null, [sites, siteKey, product]);
 
   useEffect(() => {
     if (!site) return;

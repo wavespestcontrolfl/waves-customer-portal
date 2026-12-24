@@ -35,7 +35,9 @@ export function mixRateFor(product, ctx) {
 /** What goes in each gallon, `{ amount, unit }`, or null when the product is not measured by the gallon or its strength is not known. */
 export function perGallonOf(row, method) {
   if (!SPRAYED.has(method)) return null;
-  const catalog = resolveRatePrefill(row.product, { serviceLine: 'pest' });
+  // Around the home a spray outside the house mix is mixed at its label's own rule, or has no strength to offer.
+  const around = method === 'perimeter_spray' && !row.lane && resolveRatePrefill(row.product, { serviceLine: 'pest', applicationMethod: method });
+  const catalog = around && !around.usePestSprayDefault ? around : resolveRatePrefill(row.product, { serviceLine: 'pest' });
   // A rate the technician typed for this way of spraying is the strength that went out.
   const typed = !row.rateAutoSized && row.rateMethod === method && Number(row.rateInput) > 0;
   const amount = Number(typed ? row.rateInput : row.mixRate ?? catalog.rate);
@@ -44,6 +46,10 @@ export function perGallonOf(row, method) {
   const unit = perGallon || (row.mixRate && houseMixKey(row.name) ? 'fl_oz' : null);
   return unit && amount > 0 ? { amount, unit } : null;
 }
+
+/** A spray around the home with no rule and no rate typed: the technician reads its label. */
+export const needsLabel = (row, method) => method === 'perimeter_spray' && !row.lane && !(Number(row.rateInput ?? row.mixRate) > 0)
+  && resolveRatePrefill(row.product, { serviceLine: 'pest', applicationMethod: method }).checkLabel === true;
 
 /**
  * The sprayers a product this visit adds goes out of, smallest first: the visit card's own for it, else every sprayer on the card,

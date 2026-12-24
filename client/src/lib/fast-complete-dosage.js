@@ -13,7 +13,8 @@ import { flOzAmount } from '@taurus-concentration';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { gallonsOf } from './lawn-weed-gallons';
 import { isPerGallonUnit } from './product-rate-prefill';
-import { DEFAULT_HOME_FEET, PER_GALLON, amountFor, gallonsText, isTested, pestHomeSize, pestTanks, pickerFeet } from './pest-tanks';
+import { nestRateFor, outsideSprayFor, outsideSprayMix } from './outside-spray-rules';
+import { DEFAULT_HOME_FEET, PER_GALLON, amountFor, gallonsText, isTested, pestHomeSize, pestTanks, pickedFeetByStop, pickerFeet } from './pest-tanks';
 import palmFeedSizes from '../../../shared/palm-feed-sizes.json';
 
 const round1 = (value) => Math.round(value * 10) / 10;
@@ -237,6 +238,35 @@ function formatMixAmountForUnit(flOz, amountUnit) {
 
 const houseMixRow = (rows, spec) => (Array.isArray(rows) ? rows : []).find((row) => row && spec.match.test(String(row.name || '').trim()));
 
+// The other outside sprays on the visit (outside-spray-rules.js), and each one's amount for a home this many feet around.
+const feetRows = (rows) => (Array.isArray(rows) ? rows : []).filter((row) => row?.takesFeet);
+function outsideSprayPatch(row, feet, band) {
+  const sized = outsideSprayFor(row.product, feet, band);
+  if (!sized) return {};
+  const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+  return {
+    totalAmount: formatMixAmountForUnit(sized.flOz, amountUnit), amountUnit, plannedGallons: sized.gallons, sprayedGallons: '', gallonsOther: false,
+    mixRate: String(sized.perGal), rateInput: String(sized.perGal), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true,
+  };
+}
+
+/**
+ * A product as it lands on the sheet, sized when it is an outside spray with a label rule: this home's feet (the technician's own
+ * pick first), or its strength alone when no size is known. Every other row comes back as it was.
+ */
+export function withOutsideSpray(row, ctx, method) {
+  // The visit card's own rate, the house mix and a lane's own work keep theirs.
+  if (row.lane || row.mixRate != null || row.rateInput != null) return row;
+  const nest = nestRateFor(row.product, ctx?.visitReason);
+  if (nest) return { ...row, methodInput: 'spot_treatment', mixRate: String(nest) };
+  const band = ctx?.dosageHints?.pestBand;
+  const mix = method === 'perimeter_spray' ? outsideSprayMix(row.product, band) : null;
+  if (!mix) return row;
+  const home = pestHomeSize(ctx?.dosageHints);
+  const feet = pickedFeetByStop.get(ctx?.visit?.id) || (ctx?.propertySizedAutofill && home.known && home.feet) || null;
+  return { ...row, takesFeet: true, mixRate: String(mix.perGal), ...outsideSprayPatch(row, feet, band) };
+}
+
 // Each product's amount for a home this many feet around. Taurus and Crosscheck also stamp their per-gallon rate WITH its unit
 // (perimeter_spray would fall back to a bare 'oz', and Crosscheck to the catalog's lawn rate) and as mixRate, the strength new
 // gallons are worked out from (spray-gallons.js), and every row writes amountUnit
@@ -259,6 +289,7 @@ export function pestTankPatches(rows, feet, band = null) {
       ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(perGallon[spec.key]), rateInput: String(perGallon[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
+  for (const row of feetRows(rows)) patches[row.productId] = outsideSprayPatch(row, feet, band);
   return patches;
 }
 
@@ -298,10 +329,12 @@ export function pestGallonsPatches(rows, tank, change) {
 // The home size the rows' amounts belong to (this home's own first), or null when a technician changed one.
 export function pestFeetInUse(rows, homeFeet, band = null) {
   const matched = HOUSE_MIX_SPECS.map((spec) => ({ spec, row: houseMixRow(rows, spec) })).filter(({ row }) => row?.active);
-  if (!matched.length || matched.some((item) => !taurusAtStandardRate(item))) return null;
+  const outside = feetRows(rows).filter((row) => row.active);
+  if ((!matched.length && !outside.length) || matched.some((item) => !taurusAtStandardRate(item))) return null;
   return [homeFeet, ...pickerFeet(homeFeet)].find((feet) => {
     const tanks = pestTanks(feet, band);
-    return matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - tanks[spec.key]) < 0.005);
+    return matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - tanks[spec.key]) < 0.005)
+      && outside.every((row) => Math.abs(rowFlOz(row) - outsideSprayFor(row.product, feet, band)?.flOz) < 0.005);
   }) ?? null;
 }
 

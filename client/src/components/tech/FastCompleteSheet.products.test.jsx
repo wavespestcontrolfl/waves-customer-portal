@@ -758,17 +758,16 @@ describe('FastCompleteSheet added product method', () => {
   });
 
   test('a rate typed for one way of going down is cleared when the tech picks another', async () => {
-    // Tekko Pro's label rate is per gallon at spot. At perimeter the only
-    // rate is the house default's oz, which is the house mix's and not this
-    // label's, so the added row has no rate there; a typed 0.5 fl oz/gal
-    // must never become 0.5 oz, nor come back when the tech returns to spot.
+    // Tekko Pro has no rule around the home, so its rate is blank there for
+    // the tech to read off the label. A rate typed for spot work must not
+    // carry over, nor come back when the tech returns to spot.
     const request = await openSheet();
     const editor = addProduct('Tekko Pro');
     enterAmount(editor, 1);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Tekko Pro rate'), { target: { value: '0.5' } });
     fireEvent.click(howChoice(editor, 'Perimeter spray'));
-    expect(screen.queryByLabelText('Tekko Pro rate')).toBeNull();
+    expect(screen.getByLabelText('Tekko Pro rate').value).toBe('');
     fireEvent.click(howChoice(editor, 'Spot treatment'));
     expect(screen.getByLabelText('Tekko Pro rate').value).toBe('');
     fireEvent.click(howChoice(editor, 'Perimeter spray'));

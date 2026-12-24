@@ -3,12 +3,12 @@
 // GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL). Extracted out of FastCompleteSheet.jsx
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
-import React from 'react';
+import React, { useState } from 'react';
 import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
 import { gallonsText, pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
+import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';
@@ -32,7 +32,7 @@ function mixText(amount, unit) {
 /** The gallons question for a sprayed product; its answer fills "How much?" below. Nothing for a product not mixed by the gallon. */
 export function SprayGallons({ row, method, locked, onChange }) {
   const each = perGallonOf(row, method);
-  if (!each) return null;
+  if (!each) return needsLabel(row, method) ? <p className="tech-visit-muted">Check the label for the amount.</p> : null;
   const gallons = gallonsOf(row);
   // What a full tank takes. The 1 gal sprayer's own line is the amount per gallon, so it is not said twice.
   const tanks = (row.sprayers || []).filter((sprayer) => sprayer.gallons > 1);
@@ -41,7 +41,7 @@ export function SprayGallons({ row, method, locked, onChange }) {
     ...tanks.map(({ label, gallons: size }) => `Full ${label}: ${mixText(round3(each.amount * size), each.unit)}`),
   ].map((line) => <span key={line} className="tech-mix-line">{line}</span>);
   return (
-    <GallonsPicker row={row} hint={hint} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
+    <GallonsPicker row={row} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
       {gallons && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${mixText(round3(each.amount * gallons), each.unit)}`}</p>}
     </GallonsPicker>
   );
@@ -86,31 +86,44 @@ export function TopchoiceLimitNotice({ note }) {
   );
 }
 
-export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale }) {
+/** The feet buttons. A tap sizes this visit's sprays and, with `onSave`, is kept for the home (owner 2026-12-24). */
+export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale, onSave = null }) {
+  const [kept, setKept] = useState(null); // null, 'saved' or 'failed'
   if (!Array.isArray(rows) || !rows.length) return null;
   const home = pestHomeSize(dosageHints);
   const band = dosageHints?.pestBand;
   const inUse = pestFeetInUse(rows, home.feet, band);
+  const pick = (feet) => {
+    onScale(pestTankPatches(rows, feet, band));
+    // This home's own size is already on file, or only a guess: it is saved when it puts back a size saved just now.
+    if (!onSave || (home.known && feet === home.feet && !kept)) return;
+    onSave(feet).then(() => setKept('saved'), () => setKept('failed'));
+  };
   return (
-    <SlideRow role="group" aria-label="Feet around the home">
+    <>
+      <SlideRow role="group" aria-label="Feet around the home">
       {pickerFeet(home.feet).map((feet) => (
         <Chip
           key={feet}
           disabled={locked}
           label={home.known && feet === home.feet ? `This home, ${feet} ft` : `${feet} ft`}
           pressed={inUse === feet}
-          onClick={() => onScale(pestTankPatches(rows, feet, band))}
+          onClick={() => pick(feet)}
         />
       ))}
     </SlideRow>
+    {kept && <p className="tech-visit-muted" role="status">{kept === 'saved' ? 'Size saved for this home.' : 'Size used for this visit. It was not saved for next time.'}</p>}
+    </>
   );
 }
+
+const takesFeet = (rows) => (rows || []).some((row) => row?.takesFeet && row.active);
 
 export function sizingUiFor(ctx, rows) {
   if (!ctx?.propertySizedAutofill) return { badge: null, topchoiceNote: null };
   return {
     badge: productSizingBadge({
-      houseMix: ctx.houseMix === true,
+      houseMix: ctx.houseMix === true || takesFeet(rows),
       rows,
       dosageHints: ctx.dosageHints,
       programKey: ctx.programKey,
@@ -129,8 +142,8 @@ export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   return (
     <>
       <ProductSizingBadge badge={badge} />
-      {dosageCtx?.houseMix && (
-        <PestHomeSizeSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} />
+      {(dosageCtx?.houseMix || takesFeet(rows)) && (
+        <PestHomeSizeSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} onSave={dosageCtx.saveHomeFeet} />
       )}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
@@ -155,6 +168,7 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
     houseMix: ctx.houseMix === true,
     propertySizedAutofill: ctx.propertySizedAutofill === true,
     topchoiceYearly: ctx.topchoiceYearly,
+    saveHomeFeet: ctx.saveHomeFeet || null,
   };
 }
 
@@ -167,6 +181,10 @@ export function autoSizedRateUnit(row, typed, fallbackUnit) {
 
 export function mergeRowPatch(row, change) {
   if (!change) return row;
+  // Sprayed another way, the amount for the feet around the home no longer holds.
+  if (row?.takesFeet && 'methodInput' in change && change.methodInput !== 'perimeter_spray') {
+    return { ...row, takesFeet: false, plannedGallons: null, totalAmount: '', rateInput: null, rateUnitOverride: null, rateAutoSized: false, mixRate: undefined, ...change };
+  }
   // An amount typed over the worked-out one no longer belongs to those gallons.
   const patch = 'totalAmount' in change || 'amountUnit' in change ? { sprayedGallons: '', gallonsOther: false, ...change } : change;
   if ('rateInput' in patch) {

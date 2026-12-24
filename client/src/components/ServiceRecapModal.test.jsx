@@ -38,6 +38,7 @@ const CATALOG = [
     id: 3,
     name: 'Adjourn SC',
     category: 'Insecticide',
+    epa_reg_number: '91234-243',
     active_ingredient: 'Esfenvalerate',
     moa_group: '3A',
     default_rate: '0.33-0.65',
@@ -154,21 +155,18 @@ describe('ServiceRecapModal application rates', () => {
     expect(screen.queryByLabelText('Application rate for Victor Rat Trap')).toBeNull();
   });
 
-  // The pest 4-oz perimeter house default outranks the dilution band's low
-  // bound — same precedence as CompletionPanel, via the shared resolver
-  // (codex P1 r6): the same visit and product prefill the same rate on
-  // either completion path.
-  test('a liquid perimeter-spray product prefills the 4 oz pest house default, not the dilution low bound', async () => {
+  // The label's rule for the band outranks the dilution band's low bound —
+  // same precedence as CompletionPanel, via the shared resolver (codex P1
+  // r6): the same visit and product prefill the same rate on either path.
+  test('an outside spray prefills its label rule per gallon, not 4 oz and not the dilution low bound', async () => {
     const request = makeRequest();
     render(<ServiceRecapModal service={{ id: 'svc-1' }} request={request} onClose={() => {}} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Adjourn SC' }));
 
     const input = screen.getByLabelText('Application rate for Adjourn SC');
-    expect(input.value).toBe('4');
-    expect(screen.getByText('oz')).toBeTruthy();
-    // 4 oz is the tank's house amount, not the label's fl oz per gallon: it is
-    // never flagged over Adjourn's 0.65 fl oz/gal label.
+    expect(input.value).toBe('0.5');
+    expect(screen.getByText('fl oz/gal')).toBeTruthy();
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 

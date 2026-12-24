@@ -85,6 +85,7 @@ import {
 import {
   applyPropertySizedPestRows, applyPropertySizedSpecialtyRows,
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
+  withOutsideSpray,
 } from '../../lib/fast-complete-dosage';
 import {
   PestTankGallons, ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
@@ -745,7 +746,9 @@ function useFastCompleteContext({
     setCtx((prev) => ({ ...prev, products: prev.products.map((product) => withFreshStock(product, fresh)) }));
     return fresh;
   }, [base, request]);
-  return { ...ctx, refreshStock };
+  // The feet a technician tapped, kept for this home.
+  const saveHomeFeet = useCallback((feet) => request(`${base}/home-feet`, { method: 'POST', body: JSON.stringify({ feet }) }), [base, request]);
+  return { ...ctx, refreshStock, saveHomeFeet };
 }
 
 // The sheet's title before and after the save: the report flow names a
@@ -945,13 +948,14 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const updateRow = useCallback((productId, patch) => {
     setRows((prev) => prev.map((row) => (row.productId === productId ? mergeRowPatch(row, patch) : row)));
   }, []);
+  const sizedRow = useCallback((row, visitMethod) => withOutsideSpray(row, ctx, rowMethod(row, visitMethod)), [ctx]);
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
       ...prev,
-      { ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) },
+      sizedRow({ ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) }, visitMethod),
     ]));
     setEditingId(product.id);
-  }, [ctx, serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane, sizedRow]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
     const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
     if (!product) return;
@@ -959,15 +963,15 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     const method = pickerItem.completionApplicationMethod || null;
     setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [
       ...prev,
-      {
+      sizedRow({
         ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
         ...(method && { methodInput: method }),
         ...(rate != null && { rateInput: rate, rateMethod: null }),
         mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx),
-      },
+      }, visitMethod),
     ]));
     setEditingId(product.id);
-  }, [ctx, serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane, sizedRow]);
   const autoAddBaitRow = useCallback((stationBait) => {
     if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
     const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));

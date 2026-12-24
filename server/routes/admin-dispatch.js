@@ -4451,6 +4451,15 @@ async function settleRecapSupplies(serviceId, result) {
   } catch (err) { logger.error(`[dispatch] recap supplies consumption failed: ${err.message}`); }
 }
 
+// The feet around the home a technician tapped, kept for that home's next visits.
+router.post('/:serviceId/home-feet', async (req, res, next) => {
+  try {
+    if (!(await assertRecapOwnership(req, res))) return;
+    const { ok, status, ...body } = await require('../services/pest-home-feet').saveHomeFeet(req.params.serviceId, req.body?.feet, { actorId: req.technicianId || null });
+    res.status(ok ? 200 : status).json(body);
+  } catch (err) { next(err); }
+});
+
 router.post('/:serviceId/pest-recap', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;

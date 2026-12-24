@@ -6,14 +6,15 @@
 // must prefill the same rate whichever completion path the technician
 // takes. Precedence, in order:
 //   1. verified per-1,000 catalog rate (default_rate_per_1000)
-//   2. pest perimeter-spray house default (4 oz) — liquid general-pest
-//      products with no catalog rate
+//   2. outside pest sprays with no catalog rate: the house mix's amount, else
+//      the label's rule for the band (outside-spray-rules.js), else blank
 //   3. per-basis display default's LOW bound in its label-native unit
 //      ("0.1 g/spot", "4 fl_oz/100gal", …)
 // A product whose label rate is kept in mL takes none of these but the house
 // default: nothing on a completion is in mL (resolveRatePrefill).
 import { methodsForProduct, normalizeApplicationMethod } from "@application-method";
 import { TSP_PER_FL_OZ, isMlUnit } from "./measure-units";
+import { outsideSprayMix } from "./outside-spray-rules";
 import { PEST_DEFAULT_MIX } from "./pest-default-mix";
 import { isCountedFipronil } from "./taurus-yearly-limit";
 
@@ -270,15 +271,44 @@ export function prefillRateCeiling(resolved, product = {}) {
   return Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
-// The pest perimeter house default's rate: a product in the house mix starts at
-// that mix's own amount (Taurus 0.292, Crosscheck 1.25) so its rate and total agree;
-// every other liquid pest product starts at 4. Navigator and Termidor SC are Taurus under other labels (fipronil 9.1%,
-// 0.4 fl oz/gal for the 0.03% band), so they start at Taurus's amount (owner 2026-12-24): 4 fl oz would be far over that rate.
-const PEST_HOUSE_RATE_DEFAULT = 4;
+// The pest perimeter house default's rate: a product in the house mix starts at that mix's own amount (Taurus 0.292, Crosscheck
+// 1.25) so its rate and total agree. Termidor SC is Taurus under another label, so it starts at Taurus's amount. Navigator is too,
+// but its foundation directions name only the 0.06% mix, so it opens blank until its maker answers (owner 2026-12-24). Null for
+// every other product: outside-spray-rules.js, or blank. Nothing opens at a flat 4 fl oz any more.
+const NAVIGATOR_RE = /^navigator\s*sc\b/i;
 function pestHouseRate(product) {
   const name = String(product?.name || "").trim();
+  if (NAVIGATOR_RE.test(name)) return null;
   const entry = PEST_DEFAULT_MIX.find((e) => (isCountedFipronil(product) ? e.key === "taurus" : e.pattern.test(name)));
-  return product?.houseAmount ?? entry?.totalAmount ?? PEST_HOUSE_RATE_DEFAULT;
+  return product?.houseAmount ?? entry?.totalAmount ?? null;
+}
+
+// The UPPER bound of a per-basis label band ("X-Y" -> Y; single value -> itself) in the label's own unit: the most a typed rate is
+// reviewed against (codex P1 r18). maxLabelRatePer1000 only covers per-1,000 products.
+function labelBandMax(product, unit) {
+  if (!isPerBasisUnit(unit)) return null;
+  const parts = String(product.default_rate ?? product.defaultRate ?? "").split("-").map((part) => parseFloat(part)).filter((n) => n > 0);
+  return parts.length ? parts[parts.length - 1] : null;
+}
+
+// An outside pest spray that is not in the house mix: its label's strength per gallon, with the total left to the feet or the
+// gallons. No rule: blank in the catalog's own unit, never the catalog's band, which is not this visit's band rate.
+function outsideSprayPrefill(product, defaultUnit, band) {
+  const mix = outsideSprayMix(product, band);
+  const unit = isMlUnit(defaultUnit) ? "" : defaultUnit;
+  const perBasisUnit = Boolean(mix) || isPerBasisUnit(unit);
+  return {
+    rate: mix ? mix.perGal : "",
+    // A blank rate is still checked against the catalog's maximum once the technician types one.
+    labelMaxRate: mix ? mix.mostPerGal : labelBandMax(product, unit),
+    rateUnit: mix ? "fl_oz/gal" : unit,
+    amountUnit: !mix && perBasisUnit ? unit.split("/")[0] : "fl_oz",
+    usePestSprayDefault: false,
+    perBasisUnit,
+    defaultUnit: unit,
+    checkLabel: !mix,
+    byFeet: Boolean(mix),
+  };
 }
 
 // A per-1,000 rate is written in rate_unit, so it always shows in that unit, even when default_unit differs (Delta Dust
@@ -293,30 +323,32 @@ function prefillUnit(product, catalogRate) {
 // unit (per-basis rates record the amount in the base unit before the "/"
 // — inventory deduction can't convert a concentration), and the flags the
 // downstream derivations key on.
-export function resolveRatePrefill(product = {}, { applicationMethod = "", serviceLine = "" } = {}) {
+export function resolveRatePrefill(product = {}, { applicationMethod = "", serviceLine = "", band = null } = {}) {
   const catalogRate =
     product.defaultRatePer1000 ?? product.default_rate_per_1000 ?? product.ratePer1000 ?? "";
   const defaultUnit = prefillUnit(product, catalogRate);
-  // General-pest perimeter sprays: when the catalog carries no rate, start
-  // at the house default (4 oz, or the house mix's own amount for a product
-  // in it: pestHouseRate; rate/total units move together with it so
-  // a catalog unit like "oz/1000sf" can't pair with the fallback value).
-  // Editable as before; catalog rates still win when present.
-  const usePestSprayDefault =
+  // General-pest perimeter sprays with no catalog rate: the house mix's own
+  // amount (pestHouseRate; rate/total units move together with it so a
+  // catalog unit like "oz/1000sf" can't pair with it), else the label's
+  // rule for the band, else blank. Editable; catalog rates still win.
+  const outsidePestSpray =
     catalogRate === "" &&
     !isDryFormProduct(product) &&
     !isAdjuvantProduct(product) &&
     applicationMethod === "perimeter_spray" &&
     serviceLine === "pest";
+  const houseRate = outsidePestSpray ? pestHouseRate(product) : null;
+  if (outsidePestSpray && houseRate == null) return outsideSprayPrefill(product, defaultUnit, band);
+  const usePestSprayDefault = outsidePestSpray;
   // A label rate kept in mL (Arborjet's "ml/inch dbh", Palm-Jet's "ml/palm",
   // a supplement's "ml/gal") is never prefilled or offered: nothing a tech
   // sees or enters on a completion is in mL (owner ruling 2026-09-27; every
   // service 2026-09-29). The row starts with a blank rate and its amount in
-  // fl oz; the catalog keeps the label's own figure. The pest house default
-  // is 4 oz, never the label's mL, so it still applies.
+  // fl oz; the catalog keeps the label's own figure. The house mix's amount
+  // is never the label's mL, so it still applies.
   if ([product.defaultUnit, product.default_unit, product.rateUnit, product.rate_unit].some(isMlUnit)) {
     return {
-      rate: usePestSprayDefault ? pestHouseRate(product) : "",
+      rate: usePestSprayDefault ? houseRate : "",
       labelMaxRate: null,
       rateUnit: usePestSprayDefault ? "oz" : "",
       amountUnit: usePestSprayDefault ? "oz" : "fl_oz",
@@ -327,27 +359,17 @@ export function resolveRatePrefill(product = {}, { applicationMethod = "", servi
   }
   // Per-basis products carry their verified label rate in the legacy
   // display fields (default_rate "0.2-0.8" + default_unit "fl_oz/gal").
-  // When there is no per-1k rate and the pest 4-oz house default doesn't
+  // When there is no per-1k rate and the pest house default doesn't
   // apply, start the tech at the label band's LOW end in the label's own
   // unit — parseFloat reads the low bound out of an "X-Y" band.
   const perBasisUnit = isPerBasisUnit(defaultUnit);
   const labelBandText = String(product.default_rate ?? product.defaultRate ?? "");
   const labelDisplayRate = perBasisUnit ? parseFloat(labelBandText) : NaN;
-  // The band's UPPER bound ("X-Y" -> Y; single value -> itself) in the
-  // label's own unit — the high-rate review ceiling for per-basis rates
-  // (codex P1 r18): maxLabelRatePer1000 only covers per-1,000 products,
-  // so without this a band like "0.25-1.5 fl_oz/gal" or "1-16
-  // each/placement" had no reviewable maximum at all.
-  const labelBandParts = perBasisUnit
-    ? labelBandText.split("-").map((part) => parseFloat(part)).filter((n) => Number.isFinite(n) && n > 0)
-    : [];
-  const labelMaxRate = labelBandParts.length
-    ? labelBandParts[labelBandParts.length - 1]
-    : null;
+  const labelMaxRate = labelBandMax(product, defaultUnit);
   // DB numerics arrive as strings with trailing zeros ("0.5000") — show the
   // tech a clean number.
   const rate = usePestSprayDefault
-    ? pestHouseRate(product)
+    ? houseRate
     : catalogRate !== "" && Number.isFinite(Number(catalogRate))
       ? Number(catalogRate)
       : Number.isFinite(labelDisplayRate)

@@ -8,11 +8,17 @@ const FULL_TANK = 4; // the FlowZone holds 4 gal: a bigger job is a second fill,
 export const PER_GALLON = { taurus: 0.4, crosscheck: 0.625, surfactant: 0.0625 };
 // What the band is sprayed at until a sprayer is tested. 0.625 fl oz per gal at 1.5 gal is 0.94 fl oz per 1,000 sq ft; the label
 // allows 1. A tested sprayer's own numbers come from the server (server/services/pest-band-sprayer.js `pestBand`).
-const TARGET_BAND = { galPer1000: 1.5, crosscheckPerGal: PER_GALLON.crosscheck };
+export const TARGET_GAL_PER_1000 = 1.5;
+const TARGET_BAND = { galPer1000: TARGET_GAL_PER_1000, crosscheckPerGal: PER_GALLON.crosscheck };
 export const DEFAULT_HOME_FEET = 240; // no size on file; pest-default-mix.js states the amounts it gives
 const PICKER_FEET = [150, 200, DEFAULT_HOME_FEET, 300, 400];
 
 const quarterDown = (gallons) => Math.max(0.25, Math.floor(gallons * 4 + 1e-9) / 4);
+/** The band's gallons to the quarter: down, or up for a label that sets the least water. */
+export function bandGallons(feet, galPer1000, up = false) {
+  const gallons = (feet * BAND_FT * galPer1000) / 1000;
+  return up ? Math.ceil(gallons * 4 - 1e-9) / 4 : quarterDown(gallons);
+}
 export const tankFills = (gallons) => (gallons > FULL_TANK ? [FULL_TANK, ...tankFills(gallons - FULL_TANK)] : [gallons]);
 // What a technician can measure, never over: 1 fl oz and up goes down to the nearest 0.05, less than that to the eighth of a
 // teaspoon (48 to the fl oz). The Job tab shows this and the close-out records it.
@@ -27,7 +33,7 @@ export const amountFor = (perGallon, gallons) => tankFills(gallons).reduce((sum,
 export function pestTanks(feet, band = null) {
   const { galPer1000, crosscheckPerGal } = band || TARGET_BAND;
   const taurusGal = quarterDown(feet / TAURUS_FT_PER_GAL);
-  const crosscheckGal = quarterDown((feet * BAND_FT * galPer1000) / 1000);
+  const crosscheckGal = bandGallons(feet, galPer1000);
   return {
     taurusGal,
     crosscheckGal,
@@ -40,14 +46,18 @@ export function pestTanks(feet, band = null) {
 const toFive = (feet) => Math.max(5, Math.round(feet / 5) * 5);
 const positive = (value) => (Number(value) > 0 ? Math.round(Number(value)) : null);
 
-/** The feet around the home: measured when on file, else worked out from its first floor (owner 2026-12-23), else from all its square feet. */
+// Feet around for each side of a square the same size. A house is longer than it is wide, so a tenth over the square's 4; living area
+// leaves out the garage, so more again (owner 2026-12-24, checked against 40 Manatee homes).
+const AROUND = { outline: 4.4, living: 5.5 };
+
+/** The feet around the home: measured when on file, else a guess from its first floor (owner 2026-12-23), else from all its square feet. */
 export function pestHomeSize(hints) {
   const firstFloor = positive(hints?.firstFloorSqft);
   const homeSqft = firstFloor || positive(hints?.homeSqft);
   const measured = positive(hints?.linearFtPerimeter);
-  if (!homeSqft && !measured) return { known: false, feet: DEFAULT_HOME_FEET, size: 'Home size not on file' };
-  // A house is longer than it is wide, so about a tenth more than the way around a square.
-  const feet = toFive(measured || 4.4 * Math.sqrt(homeSqft));
+  // A condo or townhome shares walls, so its square feet say nothing about its feet around.
+  if (!measured && (!homeSqft || hints?.feetUnknown)) return { known: false, feet: DEFAULT_HOME_FEET, size: hints?.feetUnknown ? 'Shared walls: pick the feet' : 'Home size not on file' };
+  const feet = toFive(measured || (AROUND[firstFloor && hints?.firstFloorSource] || AROUND.outline) * Math.sqrt(homeSqft));
   const size = [
     homeSqft && `${firstFloor ? 'First floor' : 'Home'} ${homeSqft.toLocaleString('en-US')} sq ft`,
     `${measured ? '' : 'about '}${feet.toLocaleString('en-US')} ft around`,
