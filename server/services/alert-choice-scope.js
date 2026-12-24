@@ -43,10 +43,9 @@ function forWhoOpenedTheGroup(alert, metadata) {
  */
 function turnedUp({ listed, policySilenced, levels }) {
   const choosersOnly = listed || policySilenced;
-  const rings = levels.includes('ring');
-  const picked = rings || levels.includes('list');
+  const picked = levels.includes('ring') || levels.includes('list');
   if (!choosersOnly || !picked) return { choosersOnly, picked, stamp: {} };
-  return { choosersOnly, picked, stamp: { usual: listed ? 'list' : 'off', ...(rings && { level: 'ring' }) } };
+  return { choosersOnly, picked, stamp: { usual: listed ? 'list' : 'off', ...(levels.includes('ring') && { level: 'ring' }) } };
 }
 
 /** turnedUp's stamp for a writer that raises a listed alert itself, without triggerNotification. */
