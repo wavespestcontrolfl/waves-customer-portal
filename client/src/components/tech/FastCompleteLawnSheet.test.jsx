@@ -1609,19 +1609,19 @@ describe('the submit body', () => {
     await openSheet();
     const chips = within(screen.getByRole('heading', { name: 'Customer' }).closest('section')).getAllByRole('button');
     expect(chips.map((b) => b.textContent)).toEqual([
-      'Home — spoke with them',
-      "Home — didn't speak with them",
-      'Not home — full access',
-      'Not home — partial access',
+      'Home, spoke',
+      "Home, didn't speak",
+      'Away, full access',
+      'Away, partial access',
     ]);
-    expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Home, spoke' }).getAttribute('aria-pressed')).toBe('true');
     await analyzeAndComplete();
     expect(completeCalls()[0].body.customerInteraction).toBe('tech_home_spoke_with_them');
   });
 
   test('a different customer choice is the one sent', async () => {
     await openSheet();
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, partial access' }));
     await analyzeAndComplete();
     expect(completeCalls()[0].body.customerInteraction).toBe('not_home_partial_access');
   });
@@ -1725,7 +1725,7 @@ describe('tips from your tech', () => {
     expect((await screen.findByRole('button', { name: /^Mow high/ })).getAttribute('aria-pressed')).toBe('true');
     expect(await screen.findByText('Mowing height')).toBeTruthy();
     await takeOffTip();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByText('Mowing height')).toBeNull();
     await analyzeAndComplete();
     expect(completeCalls()[0].body.techTips).toEqual({ ids: [], custom: null });
   });
@@ -1735,7 +1735,7 @@ describe('tips from your tech', () => {
     await openSheet();
     await openLawnExtras();
     await takeOffTip();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products', 'Treatment zone map', 'Customer', 'Tips']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products', 'Treatment zone map', 'Customer', 'Tip']);
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'sedge' } });
     expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Sedge/ }));
@@ -1759,8 +1759,7 @@ describe('tips from your tech', () => {
     expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
     fireEvent.change(searchBox, { target: { value: 'mow' } });
     fireEvent.click(screen.getByRole('button', { name: /Mow high/ }));
-    expect(await screen.findByText('Paired from tip')).toBeTruthy();
-    expect(screen.getByText('How High Should You Mow St. Augustine?')).toBeTruthy();
+    expect(await screen.findByText('How High Should You Mow St. Augustine?')).toBeTruthy();
     // Search still filters cleanly when tip is removed.
     fireEvent.click(screen.getByRole('button', { name: 'Remove tip' }));
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'chinch' } });
@@ -1823,7 +1822,7 @@ describe('tips from your tech', () => {
     tips = { available: false, groups: [] };
     await analyze();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull());
-    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tip' })).toBeNull();
   });
 });
 
@@ -1838,7 +1837,7 @@ describe('the blog post for the customer', () => {
     await openSheet();
     await openLawnExtras();
     await screen.findByRole('heading', { name: 'Blog post' });
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products', 'Treatment zone map', 'Customer', 'Tips', 'Blog post']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products', 'Treatment zone map', 'Customer', 'Tip', 'Blog post']);
   });
 
   test('a failed availability read is no section', async () => {
@@ -1963,8 +1962,8 @@ describe('the note box', () => {
     // The mic shares the textarea's own wrapper, so it sits in the text area's corner.
     const field = note.closest('.tech-visit-note-field');
     expect(field.querySelector('.tech-visit-note-mic')).not.toBeNull();
-    // The textarea leads its wrapper, and the wrapper leads the row: nothing to its left.
-    expect(field.firstElementChild).toBe(note);
+    // The Waves face leads the box, like the Products bar (owner 2026-12-24), and the wrapper leads the row.
+    expect(field.firstElementChild.classList.contains('tech-visit-note-face')).toBe(true);
     expect(row.firstElementChild).toBe(field);
   });
 });

@@ -224,8 +224,8 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect(await screen.findByText('No home size on file. These amounts are for a typical home until you pick the feet around it.')).toBeTruthy();
-    expect(screen.getByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
+    expect(await screen.findByText('Linear feet missing')).toBeTruthy();
+    expect(screen.getByText('Yearly limit reached')).toBeTruthy();
 
     // Its Crosscheck and surfactant stay; the capped Taurus is not on the sheet.
     expect(screen.queryByRole('group', { name: 'Taurus SC' })).toBeNull();
@@ -475,7 +475,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     await screen.findByRole('button', { name: 'Generate AI report' });
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked stations.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
+    await screen.findByText('Report');
     fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
     fireEvent.click(screen.getByRole('button', { name: 'Station 1' }));
 

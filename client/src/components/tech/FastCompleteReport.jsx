@@ -386,7 +386,7 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, serviceId }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, serviceId }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
@@ -997,7 +997,8 @@ export function ReportCard({
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
       <div className="tech-visit-tile-grid">
         <Button type="button" density="touch" disabled={locked} onClick={editing ? onDoneEditing : onEdit}>{editing ? 'Done' : 'Edit'}</Button>
-        <Button type="button" density="touch" disabled={locked} onClick={onWriteAgain}>Rewrite</Button>
+        {/* Out of date: the footer carries Rewrite, so it is offered once. */}
+        {!stale && <Button type="button" density="touch" disabled={locked} onClick={onWriteAgain}>Rewrite</Button>}
       </div>
     </section>
   );
@@ -1032,7 +1033,7 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
       <div className="tech-visit-tile-grid">
-        <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
+        {!stale && <Button type="button" density="touch" disabled={locked} onClick={onWriteAgain}>Rewrite</Button>}
       </div>
     </section>
   );

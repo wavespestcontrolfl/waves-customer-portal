@@ -113,7 +113,7 @@ async function generate(note = NOTE) {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: note } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
 }
 
 const stationsCard = () => screen.getByRole('region', { name: 'Bait stations' });
@@ -235,7 +235,8 @@ describe('the map edited after the report is written', () => {
     expect(sendButton().disabled).toBe(true);
     fireEvent.click(await screen.findByRole('button', { name: 'tap ground' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save map' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
+    await screen.findByText(/You changed the visit after this report was written/);
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     const body = await send(request);
     expect(body.termiteStations.map((entry) => entry.id)).toContain('st-termite-5');
@@ -351,7 +352,7 @@ describe('the report is written from the tech\'s station statuses', () => {
     release();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     // The first read carried the stations, and the writer was told their statuses.
     expect(request.bodies('/typed-facts')[0].stations).toHaveLength(4);
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
@@ -448,7 +449,7 @@ describe('"all stations OK" is only said when the note\'s station read is known 
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText(/Couldn’t read the stations from your note\. Try again/, {}, { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')).toHaveLength(1);
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
     expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
@@ -488,7 +489,7 @@ describe('"all stations OK" is only said when the note\'s station read is known 
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Stations checked by hand' }));
     expect(within(stationsCard()).getByText('4 stations, checked by hand, 1 flagged, the rest OK')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     // The hand marks went to the writer, and the note was not asked for stations again.
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }]);
     expect(request.bodies('/typed-facts')).toHaveLength(2);
@@ -536,7 +537,7 @@ describe('the typed read and the station read are independent: all four combinat
       expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
       return;
     }
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     // The stations were read, so their verdict stands whatever the form read said.
     expect(screen.queryByText(/Couldn’t read the stations/)).toBeNull();
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
@@ -625,7 +626,7 @@ describe('a visit the tech closes as an inspection only', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1]).not.toHaveProperty('stationInspectionOnly');
-    await screen.findByText('Report the customer will see');
+    await screen.findByText('Report');
     const body = await send(request);
     expect(body.visitOutcome).toBe('completed');
     expect(body.structuredFindings.values.stations_checked).toBe('4');
@@ -730,7 +731,7 @@ describe('a read that is refreshed or whose roster went stale', () => {
     expect(request.bodies('generate-report')).toEqual([]);
     await waitFor(() => expect(mapCalls()).toBe(2));
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
   }, 30000);
 });
@@ -774,7 +775,7 @@ describe('part of what the note said about the stations could not be pinned down
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Stations checked by hand' }));
     expect(within(stationsCard()).getByText('4 stations, checked by hand, 2 flagged, the rest OK')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'serviced' }, { number: 4, status: 'activity' }]);
     const body = await send(request);
     expect(body.termiteStations.map((entry) => entry.status)).toEqual(['ok', 'serviced', 'ok', 'activity']);
@@ -785,7 +786,7 @@ describe('part of what the note said about the stations could not be pinned down
     const request = makeRequest({ typedFacts: () => { calls += 1; return calls === 1 ? unresolved : TERMITE_READ; } });
     await generateUnresolved(request);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
   }, 30000);
 });
@@ -857,7 +858,7 @@ describe('a station remark with no number', () => {
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Station 4: Serviced' }));
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Stations checked by hand' }));
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 4, status: 'inaccessible' }]);
     const body = await send(request);
     expect(body.termiteStations.map((entry) => entry.status)).toEqual(['ok', 'ok', 'ok', 'inaccessible']);
@@ -883,7 +884,7 @@ describe('a retained read is bound to the marks on the sheet', () => {
     setNote(NOTE_B);
     fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(within(stationsCard()).getByRole('button', { name: 'Station 4: No access' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     setNote(NOTE);

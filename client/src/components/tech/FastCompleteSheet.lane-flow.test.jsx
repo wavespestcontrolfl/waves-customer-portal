@@ -108,7 +108,7 @@ async function generate(note = NOTE) {
   // read).
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
 }
 
 const recordCard = () => screen.getByRole('region', { name: 'Bed bug details' });
@@ -841,7 +841,7 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Broadcast treated around the foundation. No active fire ants observed today.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
 
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -873,7 +873,7 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'No active fire ants observed around the property.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
 
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');

@@ -10,7 +10,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
-import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
+import { WavesFace } from '../WavesIcons';
+import { rankTechTips, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
@@ -1083,6 +1084,7 @@ export function VisitNote({
           (() => {
             const field = (
               <div className="tech-visit-note-field tech-tap">
+                <WavesFace className="tech-visit-note-face text-ink-tertiary" />
                 {text}
                 <TapTools busy={talking} className="tech-visit-note-mic">
                   {addPhoto && !talking && (
@@ -1144,8 +1146,7 @@ function tipMark(tip, library) {
   return day ? techTipSentLabel(day) : null;
 }
 
-function TipOption({ tip, library, pressed, locked, onPick, fullCopy = false }) {
-  const preview = fullCopy ? String(tip.copy || '').trim() : techTipSubtext(tip.copy);
+function TipOption({ tip, library, pressed, locked, onPick }) {
   return (
     <Button
       type="button"
@@ -1157,7 +1158,7 @@ function TipOption({ tip, library, pressed, locked, onPick, fullCopy = false }) 
     >
       <span>
         {tip.label}
-        <span className="tech-visit-tip-copy">{[preview, tipMark(tip, library)].filter(Boolean).join(' · ')}</span>
+        {tipMark(tip, library) && <span className="tech-visit-tip-copy">{tipMark(tip, library)}</span>}
       </span>
     </Button>
   );
@@ -1275,7 +1276,7 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
       </div>
       {picked ? (
         <div className="tech-visit-tip-list">
-          <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
+          <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} />
         </div>
       ) : (
         <TipBrowsePanel library={library} query={query} q={q} results={results} serviceId={mic?.serviceId} locked={locked} onQuery={setQuery} onPick={onPick} />

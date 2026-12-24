@@ -149,7 +149,7 @@ async function generate({ note = NOTE } = {}) {
   // read).
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
 }
 
 function conflict(code, message) {
@@ -189,9 +189,9 @@ describe('the visit step', () => {
     for (const gone of ['Ants', 'Outside', 'Inside', 'Spot treatment', 'Perimeter spray', 'Light']) {
       expect(screen.queryByRole('button', { name: gone })).toBeNull();
     }
-    expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Not home — full access' }).getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Home, spoke' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Away, full access' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Away, partial access' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
@@ -324,7 +324,7 @@ describe('generate and read', () => {
   test('the report request carries the note and the taps; the note\'s facts are read beside it', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, partial access' }));
     await generate();
     const [payload] = request.bodies('/generate-report');
     // The note is read first, and the report is written from exactly what
@@ -374,7 +374,7 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     await generate({ note: 'Treated the kitchen and around the outside of the house.' });
     expect(screen.queryByText('Suggested from your note')).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tip' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Pet bowls up overnight/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.bodies('/complete')).toHaveLength(1));
@@ -423,14 +423,14 @@ describe('generate and read', () => {
   });
 
   // A read that failed shows no heard line and never holds the send (owner
-  // 2026-10-10: no rewriting the note); Write again still retries the read.
-  test('a note the facts could not be read from sends anyway, and Write again retries the read', async () => {
+  // 2026-10-10: no rewriting the note); Rewrite still retries the read.
+  test('a note the facts could not be read from sends anyway, and Rewrite retries the read', async () => {
     const request = makeRequest({ facts: { available: true, status: 'failed', areas: [], pests: [] } });
     await openSheet(request);
     await generate();
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/voice-facts')).toHaveLength(2));
   });
 
@@ -495,7 +495,7 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, full access' }));
     fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1]).toMatchObject({ customerInteraction: 'Customer not home — full access', fresh: true });
@@ -552,7 +552,7 @@ describe('generate and read', () => {
     releasePhotos();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
+    await screen.findByText('Report');
     expect(request.bodies('/generate-report')[0].photoCaptions).toEqual(['Counter edge']);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     list = [...list, { id: 'p2', url: 'https://example.test/p2.jpg', caption: 'Slider track' }];
@@ -624,24 +624,23 @@ describe('generate and read', () => {
     expect(within(screen.getByRole('region', { name: 'Customer reported' })).getByText('Garage door')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Text, Dec 16.*Saw ants near the garage door seal/ })).toBeTruthy();
 
-    // 4th customer option: Home — didn't speak with them.
-    fireEvent.click(screen.getByRole('button', { name: "Home — didn't speak with them" }));
-    expect(screen.getByRole('button', { name: "Home — didn't speak with them" }).getAttribute('aria-pressed')).toBe('true');
+    // 4th customer option: Home, didn't speak.
+    fireEvent.click(screen.getByRole('button', { name: "Home, didn't speak" }));
+    expect(screen.getByRole('button', { name: "Home, didn't speak" }).getAttribute('aria-pressed')).toBe('true');
 
-    // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
+    // Search-only Tips shows zero quick-pick chips before typing; a search pick shows its title and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
     expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Remove tip' }));
     expect(screen.queryByRole('button', { name: /Warm porch bulbs/ })).toBeNull();
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'porch' } });
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
-    expect(screen.getByRole('button', { name: /Warm porch bulbs/ }).textContent).toContain('reduce night bugs and spider webs.');
-    expect(screen.getByText('Paired from tip')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Warm porch bulbs/ }).textContent).toBe('Warm porch bulbs');
     expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
+    await screen.findByText('Report');
     expect(request.bodies('/generate-report')[0].customerInteraction).toBe("Customer home — didn't speak with them");
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -670,22 +669,20 @@ describe('generate and read', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     // The service's tip is on BEFORE /blog-posts resolves
     expect((await screen.findByRole('button', { name: /Warm porch bulbs/ })).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
 
     // Now resolve /blog-posts -> paired post appears automatically
     resolveBlog({ available: true, posts: [linkedPost] });
-    expect(await screen.findByText('Paired from tip')).toBeTruthy();
-    expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
+    expect(await screen.findByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
     // Manually removing the blog post keeps it removed (even after previewing the report and returning)
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(screen.queryByText('Paired from tip')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove blog post' }));
+    await waitFor(() => expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull());
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('What we found');
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await screen.findByRole('button', { name: 'Remove tip' });
-    expect(screen.queryByText('Paired from tip')).toBeNull();
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
   });
 
@@ -714,7 +711,7 @@ describe('generate and read', () => {
       />,
     );
     expect(await screen.findByText('Ghost Ants in Sarasota Kitchens')).toBeTruthy();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
     unmount();
 
     // Undo preserves saved blogPostId immediately even if the blog lookup fails
@@ -732,7 +729,7 @@ describe('generate and read', () => {
     );
     expect(await screen.findByText('Saved blog post')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
+    await screen.findByText('Report');
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(failLookupRequest.bodies('/complete')[0].blogPostId).toBe('post-ants-old');
@@ -749,7 +746,7 @@ describe('generate and read', () => {
     );
     await screen.findByRole('button', { name: 'Remove tip' });
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
   });
 
   test('a photo read still landing after the manager closes holds the send', async () => {
@@ -772,11 +769,11 @@ describe('generate and read', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 
-  test('Write again on the report asks for a fresh draft of the same visit', async () => {
+  test('Rewrite on the report asks for a fresh draft of the same visit', async () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1].fresh).toBe(true);
   });
@@ -867,7 +864,7 @@ describe('complete and send', () => {
       complete: [{ success: true, completionSmsStatus: 'sent', invoiceId: 'inv-1', invoiceTotal: 95, invoiceStatus: 'sent' }],
     });
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, partial access' }));
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -1334,8 +1331,8 @@ describe('complete and send', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const edited = REPORT.replace('for a few days', 'for a week or so');
     fireEvent.change(screen.getByLabelText('Edit the report'), { target: { value: edited } });
-    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
-    expect(screen.getByText('Edited by you')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.getByText('Edited')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
@@ -1446,7 +1443,7 @@ describe('the Waves blog post', () => {
     if (editExtras) fireEvent.click(editExtras);
     fireEvent.change(await screen.findByLabelText('Search the Waves blog'), { target: { value: 'ghost ants' } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(POST.title) }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove blog post' }));
     expect(screen.getByLabelText('Search the Waves blog')).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));

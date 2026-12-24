@@ -1100,3 +1100,8 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .admin-shell-v2 .tech-product-line-editor .tech-slide-row > .ui-action.tech-visit-action.tech-visit-product { min-width: 54px; padding: 0 8px; }
 .ui-action.tech-visit-section-remove { margin-right: -12px; padding: 0 12px; color: var(--tech-text); }
 .tech-visit-section-head:has(> .tech-visit-section-remove) > .tech-visit-section-title { margin: 0; }
+.tech-product-left-out { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; margin: 0; padding: 10px 14px; box-sizing: border-box; border-top: 1px solid var(--tech-border); color: var(--tech-muted); font-size: 16px; }
+.tech-product-left-out strong { color: var(--tech-error-text); font-weight: 500; }
+/* The note carries the Waves face like the bars under it. */
+.tech-visit-note-face { position: absolute; top: 16px; left: 11px; z-index: 1; width: 24px; height: 24px; pointer-events: none; }
+.tech-visit-note-row--inside textarea.ui-control.tech-visit-control, .tech-lawn-sheet .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { padding-left: 41px; }

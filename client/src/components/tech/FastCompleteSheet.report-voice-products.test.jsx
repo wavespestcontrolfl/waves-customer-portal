@@ -97,7 +97,7 @@ async function generate(label = 'Generate AI report') {
   // read).
   await waitFor(() => expect(screen.getByRole('button', { name: label }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: label }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
 }
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
@@ -136,7 +136,7 @@ describe('report flow, voice fill on: products from the note', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // confirming is not a change to what the report was written from
-    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
+    expect(screen.queryByText(/You changed the visit after this/)).toBeNull();
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
     const taurus = sent(request).products.find((p) => p.productId === 'taurus');
@@ -154,7 +154,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(payload.productsApplied).toContain('Advion Ant Bait Gel');
     expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 5 g/)).toBeTruthy();
     // the report was written from these rows: nothing is stale
-    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
+    expect(screen.queryByText(/You changed the visit after this/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Advion Ant Bait Gel — 5 g' }));
     fireEvent.click(completeButton());
@@ -188,7 +188,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, full access' }));
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
@@ -248,7 +248,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, full access' }));
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/voice-fill/products')).toHaveLength(1);
@@ -263,7 +263,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(screen.getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     request.fill = read([]);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, full access' }));
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByText(PRODUCT_READ_FAILED)).toBeNull();
@@ -291,7 +291,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Away, full access' }));
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Rewrite' }).disabled).toBe(true);
   });

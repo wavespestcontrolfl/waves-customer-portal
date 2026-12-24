@@ -116,7 +116,7 @@ export function applyTaurusYearlyLimit(selections, taurusYearly) {
   return known(taurusYearly) && taurusYearly.eligible ? list : list.filter(({ product }) => !isTaurusProduct(product));
 }
 
-const UNKNOWN_LINE = "Taurus left out: this year's count is unavailable. Add it only if this home is still within the label's yearly limit.";
+const UNKNOWN_LINE = "Skip Taurus: yearly count unavailable.";
 export const UNKNOWN_SELECTED_WARNING = "This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.";
 
 // The line under the house mix when Taurus was left out; null when the answer says it stays.
@@ -125,6 +125,12 @@ export function taurusLeftOutLine(taurusYearly) {
   return exhausted(taurusYearly)
     ? `Skip Taurus: yearly label limit reached (${taurusYearly.count} this year).`
     : null;
+}
+
+// The same answer in two or three words, for Taurus's own line among the products.
+export function taurusLeftOutStatus(taurusYearly) {
+  if (!known(taurusYearly)) return 'Count unavailable';
+  return exhausted(taurusYearly) ? 'Yearly limit reached' : null;
 }
 
 const SHARED_COUNT_LINE = 'Taurus, Navigator and Termidor SC share one yearly count.';

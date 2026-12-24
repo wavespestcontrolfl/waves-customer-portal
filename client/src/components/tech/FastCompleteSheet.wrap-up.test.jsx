@@ -131,7 +131,7 @@ async function generate(note = NOTE) {
   if (rating) fireEvent.click(rating);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
 }
 const sendButton = () => screen.getByRole('button', { name: 'Send and finish' });
 async function send(request) {

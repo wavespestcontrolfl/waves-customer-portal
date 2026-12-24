@@ -78,9 +78,9 @@ async function openSheet(context) {
 
 const tipButtons = () => Array.from(document.querySelectorAll('.tech-visit-tip')).map((el) => el.querySelector('span').firstChild.textContent);
 describe('the tip picker lists tips only for a search', () => {
-  test('heading is Tips, no tip chips, no Write your own, and no "Show all" until the tech searches', async () => {
+  test('heading is Tip, no tip chips, no Write your own, and no "Show all" until the tech searches', async () => {
     await openSheet(BASE_CONTEXT);
-    expect(screen.getByRole('heading', { name: 'Tips' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Tip' })).toBeTruthy();
     expect(tipButtons()).toEqual([]);
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();

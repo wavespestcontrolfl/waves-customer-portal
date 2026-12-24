@@ -235,7 +235,7 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     // Generate the report so the Bait stations card is shown, then flag Station 1 -> bait auto-adds.
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked stations.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
+    await screen.findByText('Report');
 
     fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
     fireEvent.click(screen.getByRole('button', { name: 'Station 1' }));

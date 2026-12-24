@@ -708,8 +708,8 @@ describe('the lawn screen rulings', () => {
   test('Customer is preset to the shared default (home, spoke with them: owner 2026-10-04, #5889) and rides /complete as customerInteraction', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(screen.getByRole('button', { name: 'Home, spoke' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Away, full access' }));
     const body = await completeBody(request);
     expect(body.customerInteraction).toBe('not_home_full_access');
   });

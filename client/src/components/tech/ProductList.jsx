@@ -65,7 +65,7 @@ function ProductLine({ row, id, open, locked, detail, notice, suggested, editor,
  * start off, waiting for a tap, so they are not struck through. A row with `toggles` (an optional extra) comes off with a tap on
  * its open line, so it has no "Didn't use".
  */
-export default function ProductList({ rows, locked, openId, onOpen, detail, editor, more = null, notice = null, onActive = null, suggested = false }) {
+export default function ProductList({ rows, locked, openId, onOpen, detail, editor, more = null, notice = null, onActive = null, suggested = false, footer = null }) {
   const editorId = useId();
   const isOpen = (row) => row.active !== false && row.productId === openId;
   const tap = (row) => {
@@ -73,7 +73,7 @@ export default function ProductList({ rows, locked, openId, onOpen, detail, edit
     if (row.active === false || off) onActive?.(row, !off);
     onOpen(isOpen(row) ? null : row.productId);
   };
-  if (!rows.length) return null;
+  if (!rows.length && !footer) return null;
   return (
     <div className={`tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines${suggested ? ' tech-product-lines--suggested' : ''}`}>
       {rows.map((row) => (
@@ -83,6 +83,7 @@ export default function ProductList({ rows, locked, openId, onOpen, detail, edit
           onRemove={onActive && !row.added && !row.toggles ? () => { onActive(row, false); onOpen(null); } : null}
         />
       ))}
+      {footer}
     </div>
   );
 }

@@ -86,7 +86,7 @@ const STEP_BUTTON = /^(Generate AI report|Back to the report)$/;
 async function openReport() {
   await waitFor(() => expect(screen.getByRole('button', { name: STEP_BUTTON }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: STEP_BUTTON }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
 }
 
 describe('one-tap: Generate writes the report without product voice fill or activity rating blockers', () => {
@@ -237,7 +237,7 @@ describe('one-tap: the trace is optional', () => {
     expect(feet.getAttribute('inputmode')).toBe('numeric');
     fireEvent.change(feet, { target: { value: '180' } });
     // typed feet are not what the writer reads: the report is still current
-    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
+    expect(screen.queryByText(/You changed the visit after this/)).toBeNull();
     expect(reportCalls(request)).toHaveLength(1);
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());

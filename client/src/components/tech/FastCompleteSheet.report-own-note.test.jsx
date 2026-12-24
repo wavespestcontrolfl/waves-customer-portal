@@ -125,12 +125,12 @@ describe('the note step answers', () => {
 describe('the note step off or failing writes the report the old way', () => {
   test('gate off (404): the writer report, no note on /complete, and the sheet does not ask again', async () => {
     const request = makeRequest({ reportNote: GATE_OFF() });
-    await writeReport(request, 'Report the customer will see');
+    await writeReport(request, 'Report');
     expect(request.bodies('/generate-report')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/report-note')).toHaveLength(1);
-    await screen.findByText('Report the customer will see');
+    await screen.findByText('Report');
     const body = await send(request);
     expect(body).not.toHaveProperty('reportNote');
     expect(body.reportDraftBase).toBe(REPORT);
@@ -139,8 +139,8 @@ describe('the note step off or failing writes the report the old way', () => {
 
   test('an outage (503) falls back to the writer, and the next write asks the note step again', async () => {
     const request = makeRequest({ reportNote: (n) => (n === 1 ? httpError(503) : { ok: true, source: 'cleaned', text: TIDIED }) });
-    await writeReport(request, 'Report the customer will see');
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    await writeReport(request, 'Report');
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await screen.findByText('Your note on the customer’s report', {}, { timeout: 10000 });
     expect(request.bodies('/report-note')).toHaveLength(2);
     const body = await send(request);
@@ -149,7 +149,7 @@ describe('the note step off or failing writes the report the old way', () => {
 
   test('an answer in no shape the sheet reads is no note', async () => {
     const request = makeRequest({ reportNote: { ok: true, source: 'other', text: TIDIED } });
-    await writeReport(request, 'Report the customer will see');
+    await writeReport(request, 'Report');
     const body = await send(request);
     expect(body).not.toHaveProperty('reportNote');
   });
@@ -178,7 +178,7 @@ describe('a visit the note step no longer gives this tech', () => {
 test('a rewrite that finds the visit reassigned drops the earlier draft: no Send and finish', async () => {
   const request = makeRequest({ reportNote: (n) => (n === 1 ? { ok: true, source: 'cleaned', text: TIDIED } : httpError(403, { code: 'service_not_assigned' })) });
   await writeReport(request, 'Your note on the customer’s report');
-  fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
   expect(await screen.findByText(NOTE_GONE_403, {}, { timeout: 10000 })).toBeTruthy();
   expect(screen.queryByText(TIDIED)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
@@ -195,7 +195,7 @@ test('the note step turned off between the preview and the send: the form stays,
   fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   expect(await screen.findByText('The report note is turned off. Write the report again, then send.', {}, { timeout: 10000 })).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
   expect(request.bodies('/report-note')).toHaveLength(1);
   const [first, second] = [await send(request), request.bodies('/complete')[1]];
   expect(first.reportNote).toEqual({ source: 'cleaned', text: TIDIED });

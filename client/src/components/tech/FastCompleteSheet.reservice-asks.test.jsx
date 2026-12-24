@@ -183,7 +183,7 @@ describe('the report flow', () => {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Ghost ants on the counter, light. Baited the counter edge.' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
   }
 
   test('flag absent: no read, no block, no extra body field', async () => {

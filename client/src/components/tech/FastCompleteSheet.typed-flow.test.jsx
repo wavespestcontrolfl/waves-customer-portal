@@ -129,7 +129,7 @@ async function generate(note = NOTE) {
   // read).
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-  await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+  await screen.findByText('Report', {}, { timeout: 10000 });
 }
 
 const recordCard = (label = 'Cockroach Treatment') => screen.getByRole('region', { name: `${label} details` });
@@ -409,7 +409,7 @@ describe('a form whose activity score the tech sets (rodent inspection)', () => 
       visit: { ...VISIT, serviceType: 'Rodent Inspection', serviceKey: 'rodent_inspection' }, typedType: 'rodent_inspection', typedFacts: RODENT_READ,
     });
     await open(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Home — spoke with them' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Home, spoke' }));
     await generate('Droppings in the attic, recommend trapping soon.');
     // Activity found makes the evidence required, so it leaves the drawer.
     expect(within(fieldRow('Evidence observed (required)', card())).getByText('Not said')).toBeTruthy();
@@ -748,8 +748,8 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Preview report' })).toBeNull();
     expect(screen.getByRole('note', { name: 'Same-driveway progress' }).textContent).toContain('Service 1 of 2');
-    expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(screen.getByRole('button', { name: 'Away, partial access' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Away, full access' }));
     expect(onCustomerHomeChange).toHaveBeenCalledWith('not_home_full_access');
     cleanup();
 

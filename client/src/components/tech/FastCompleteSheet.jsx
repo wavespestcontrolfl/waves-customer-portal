@@ -76,7 +76,7 @@ import { shownFeetByStop } from '../../lib/pest-tanks';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { mixFor, mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
-import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
+import { taurusLeftOutLine, taurusLeftOutStatus, HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
@@ -1764,7 +1764,7 @@ function writerSources({ productCount, photoCount, marked, rated }) {
 
 // Taurus SC's yearly label limit at this home: the line saying it was left off the house mix, or the warning when it
 // is on the sheet over the limit; then why Crosscheck is mixed weaker (pestBandNote). Warns only; null with nothing to say.
-function productNoteFor(ctx, active, sprayMethod) {
+function productNoteFor(ctx, active, sprayMethod, ownLine = false) {
   // A Taurus row mixed above the house mix (rate or amount, same rule as the ledger) is a 0.06% application:
   // judged on its own label scenario.
   const rows = active.map((row) => ({
@@ -1775,7 +1775,11 @@ function productNoteFor(ctx, active, sprayMethod) {
     amountUnit: row.amountUnit,
     ...rowRate(row, sprayMethod),
   }));
-  return [taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
+  const taurus = taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit });
+  // Left out of the mix: Taurus keeps its own line among the products, so nothing is said under them.
+  const leftOut = ownLine && taurus && taurus === taurusLeftOutLine(ctx?.taurusYearly);
+  const line = [leftOut ? null : taurus, pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
+  return ownLine ? { taurusNote: line, taurusStatus: leftOut ? taurusLeftOutStatus(ctx?.taurusYearly) : null } : line;
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
@@ -2771,7 +2775,7 @@ function VisitStepProducts({
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
-          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
+          {...productNoteFor(ctx, active, sprayMethod, true)} quickAmounts={phase1}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
@@ -2803,7 +2807,6 @@ function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locke
           serviceId={mic?.serviceId}
           search={blog.search}
           value={form.blogPost}
-          pairedFromTip={Boolean(tipBlog.pairedPostId && form.blogPost?.id === tipBlog.pairedPostId)}
           locked={locked}
           onChange={tipBlog.changeBlog}
         />
@@ -2961,7 +2964,7 @@ function suggestedDoseForRow(row, dosageCtx) {
 
 function ProductsSection({
   products, heardLines, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
-  stickyPicks = false, taurusNote, quickAmounts = false, dosageCtx = null, search, classic,
+  stickyPicks = false, taurusNote, taurusStatus = null, quickAmounts = false, dosageCtx = null, search, classic,
 }) {
   const { rows, editingId, setEditingId, updateRow, removeRow, addProtocolPickerProduct, scaleRows } = products;
   const editorId = useId();
@@ -3028,6 +3031,9 @@ function ProductsSection({
             const tank = tankOf(rows, row);
             return tank ? <TankGallons tank={tank} rows={rows} locked={locked} onScale={scaleRows} /> : amountRowFor(row);
           }}
+          footer={taurusStatus && (
+            <p className="tech-product-left-out" role="status"><span>Taurus SC</span><strong>{taurusStatus}</strong></p>
+          )}
           // A tank line shows only its gallons, and an added product only its amount: the exact amount and rate are here.
           more={(row) => (tankOf(rows, row) || (row.added && rowRate(row, method).rateUnit) ? amountRowFor(row) : null)}
         />

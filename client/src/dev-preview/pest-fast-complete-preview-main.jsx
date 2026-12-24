@@ -19,6 +19,12 @@ document.body.style.background = '#fafafa';
 const previewRole = new URLSearchParams(window.location.search).get('role') === 'admin' ? 'admin' : 'technician';
 localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'preview-op', role: previewRole }));
 
+// ?size=missing: a home with no linear feet on file. ?taurus=limit or ?taurus=unavailable: Taurus left out of the mix.
+const previewCase = new URLSearchParams(window.location.search);
+const HOME_SIZE = previewCase.get('size') === 'missing' ? { feetUnknown: true } : { homeSqft: 1850, homeSqftSource: 'lookup', linearFtPerimeter: 215, linearFtSource: 'county_walls' };
+const TAURUS_YEAR = { unavailable: null, limit: { high: 0, low: 2, count: 2, eligible: false, eligibleHigh: false, year: 2026 } }[previewCase.get('taurus')]
+  ?? (previewCase.get('taurus') === 'unavailable' ? null : { high: 0, low: 0, count: 0, eligible: true, eligibleHigh: true, year: 2026 });
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PEST_ID = 'svc-pest-preview';
 const LAWN_ID = 'svc-lawn-preview';
@@ -101,7 +107,7 @@ async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
-  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
+  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true, propertySizedAutofill: true, dosageHints: HOME_SIZE, taurusYearly: TAURUS_YEAR };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
   if (bare.endsWith('/promises')) return { available: false, promises: [] };

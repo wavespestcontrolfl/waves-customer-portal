@@ -732,11 +732,11 @@ describe('FastCompleteSheet added product method', () => {
     addProduct('Onslaught Fastcap');
     visitHow('Perimeter spray');
     expect(onslaught()).toContain('How much?');
-    expect(screen.getByText(/^No home size on file\./)).toBeTruthy();
+    expect(screen.getByText('Linear feet missing')).toBeTruthy();
     tapFeet('240 ft');
     expect(onslaught()).toContain('1 fl oz');
     expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
-    expect(screen.queryByText(/^No home size on file\./)).toBeNull();
+    expect(screen.queryByText('Linear feet missing')).toBeNull();
     expect(saved).toEqual([240]);
     visitHow('Spot treatment');
     visitHow('Perimeter spray');

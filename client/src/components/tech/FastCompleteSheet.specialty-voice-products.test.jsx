@@ -119,7 +119,7 @@ describe('a specialty visit, voice fill on', () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     // the products read comes first and only once; the lane's own read follows
     expect(request.order()).toEqual(['products', 'lane-facts', 'generate-report']);
     const written = request.bodies('generate-report')[0];
@@ -152,7 +152,7 @@ describe('a specialty visit, voice fill on', () => {
     const request = makeRequest({ fill: () => { throw Object.assign(new Error('down'), { status: 502 }); } });
     await openSheet(request);
     await generate();
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
   });
@@ -163,7 +163,7 @@ describe('a specialty visit, voice fill on', () => {
     pickProduct(/^Taurus SC\b/);
     fireEvent.change(within(screen.getByRole('group', { name: 'Taurus SC' })).getByLabelText('How much?'), { target: { value: '2' } });
     await generate();
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     // the note may name another product: it is not on the record unless the tech adds it
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
@@ -175,7 +175,7 @@ describe('a specialty visit, voice fill on', () => {
     const request = makeRequest({ fill: read([{ ...TEMPRID_ONE, method: 'broadcast_spray', heard: 'broadcast sprayed one ounce of Temprid' }]) });
     await openSheet(request);
     await generate();
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')[0].products[0].applicationMethod).toBe('broadcast_spray');
     expect(within(screen.getByRole('region', { name: 'Confirm what I filled' })).getByText(/Temprid FX — 1 fl oz · Broadcast spray/)).toBeTruthy();
   });
@@ -186,7 +186,7 @@ describe('a specialty visit, voice fill on', () => {
       ? Promise.resolve({ programKey: 'cockroach', source: 'none', products: [], pestBand: { status: 'tested', galPer1000: 4, crosscheckPerGal: 0.25, lowered: true, note: 'Crosscheck is mixed weaker.' } })
       : request(path, options)));
     await generate();
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: /back/i }));
     fireEvent.click(await screen.findByRole('button', { name: /^LESCO Crosscheck Plus\s*—/ }));
     const editor = screen.getByRole('group', { name: 'LESCO Crosscheck Plus' });
@@ -202,7 +202,7 @@ describe('a specialty visit, voice fill on', () => {
     pickProduct(/^Taurus SC\b/);
     fireEvent.change(within(screen.getByRole('group', { name: 'Taurus SC' })).getByLabelText('How much?'), { target: { value: '2' } });
     await generate();
-    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    await screen.findByText('Report', {}, { timeout: 10000 });
     expect(request.order()).toEqual(['lane-facts', 'products', 'generate-report']);
     expect(request.bodies('generate-report')[0].productsApplied).toBe('Taurus SC, Temprid FX');
   });
