@@ -782,7 +782,10 @@ router.get('/catch-up', requireAdmin, async (req, res, next) => {
 // requireAdmin: this returns full customer PII (name/phone/address/lifetime
 // revenue) and drives outbound SMS. The /incentives/* endpoints are already
 // admin-only; the PII-and-send surface must be at least as locked down.
-// `search` reaches every eligible customer, not only the 200 the page loads.
+// Every eligible customer is listed, so the page's counts are whole. The list stopped at 200 until 2026-12-24,
+// when 246 were eligible; `last_contact_date` is empty for most of them, so which 46 went missing was chance.
+// The limit only bounds a runaway list now, and `search` still reaches a customer past it.
+const OUTREACH_CANDIDATE_LIMIT = 1000;
 const OUTREACH_CANDIDATE_SEARCH = {
   nameGroups: [['customers.first_name', 'customers.last_name'], ['customers.service_contact_name']],
   textExprs: [
@@ -845,7 +848,7 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
         db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue`)
       )
       .modify(applyListSearch, req.query.search, OUTREACH_CANDIDATE_SEARCH)
-      .orderBy('customers.last_contact_date', 'desc').limit(200);
+      .orderBy('customers.last_contact_date', 'desc').limit(OUTREACH_CANDIDATE_LIMIT);
 
     // Get last completed service for each customer
     const customerIds = customers.map(c => c.id);
