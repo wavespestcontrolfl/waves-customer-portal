@@ -64,6 +64,7 @@ it("leaves the AI answers chart out when no answer was read, since that is not a
   expect(container).toBeEmptyDOMElement();
   rerender(<AiAnswersExhibit total={18} withAIO={6} wavesCited={4} />);
   expect(screen.getByText("of 6 AI answers name Waves")).toBeInTheDocument();
+  expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Names Waves4", "Leaves us out2", "No answer read12"]);
 });
 
 it("drops visits that arrive for a period no longer picked", async () => {

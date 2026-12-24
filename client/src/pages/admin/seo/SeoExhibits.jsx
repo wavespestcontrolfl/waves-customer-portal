@@ -18,7 +18,7 @@ export function AiAnswersExhibit({ total = 0, withAIO = 0, wavesCited = 0 }) {
   if (total === 0 || withAIO === 0) return null;
   return (
     <Exhibit className="mb-5" label="AI answers" headline={aiAnswersHeadline({ named: wavesCited, leftOut })}>
-      <BarRows rows={counted([["Names Waves", wavesCited], ["Leaves us out", leftOut, TONE.bad], ["No AI answer", Math.max(0, total - withAIO), TONE.soft]])} />
+      <BarRows rows={counted([["Names Waves", wavesCited], ["Leaves us out", leftOut, TONE.bad], ["No answer read", Math.max(0, total - withAIO), TONE.soft]])} />
     </Exhibit>
   );
 }
