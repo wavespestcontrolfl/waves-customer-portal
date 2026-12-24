@@ -15,6 +15,7 @@
 import { methodsForProduct, normalizeApplicationMethod } from "@application-method";
 import { TSP_PER_FL_OZ, isMlUnit } from "./measure-units";
 import { PEST_DEFAULT_MIX } from "./pest-default-mix";
+import { isNavigatorProduct } from "./taurus-yearly-limit";
 
 // A "/"-suffixed display unit is a label rate in the label's own basis — mix
 // concentration ("fl_oz/gal", "fl_oz/100gal"), spot placement ("g/spot"),
@@ -271,11 +272,12 @@ export function prefillRateCeiling(resolved, product = {}) {
 
 // The pest perimeter house default's rate: a product in the house mix starts at
 // that mix's own amount (Taurus 0.292, Crosscheck 1.25) so its rate and total agree;
-// every other liquid pest product starts at 4.
+// every other liquid pest product starts at 4. Navigator SC is Taurus under another label (fipronil 9.1%, 0.4 fl oz/gal
+// for the 0.03% band), so it starts at Taurus's amount: 4 fl oz would be far over that rate.
 const PEST_HOUSE_RATE_DEFAULT = 4;
 function pestHouseRate(product) {
   const name = String(product?.name || "").trim();
-  const entry = PEST_DEFAULT_MIX.find((e) => e.pattern.test(name));
+  const entry = PEST_DEFAULT_MIX.find((e) => (isNavigatorProduct(product) ? e.key === "taurus" : e.pattern.test(name)));
   return product?.houseAmount ?? entry?.totalAmount ?? PEST_HOUSE_RATE_DEFAULT;
 }
 
