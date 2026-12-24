@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { countText, expectedTrapVisit, readTrappingNote, trappingFindings, workFor } from './rodent-trapping-short-form';
+import { countText, readTrappingNote, trapVisitFor, trappingFindings, workFor } from './rodent-trapping-short-form';
 
 const read = (note) => { const { evidence, work } = readTrappingNote(note); return [...evidence, ...work]; };
 
@@ -23,6 +23,11 @@ describe('reading the trapping note', () => {
     ['Replaced the bait in the traps.', ['Bait/lure refreshed']],
     ['Walked the exterior. Nest in the insulation, bad smell.', ['Nesting material', 'Odor', 'Exterior inspection completed']],
     ['Insulation is torn and urine on the decking.', ['Urine staining', 'Damaged insulation / wiring / stored items']],
+    ['Pulled all 8 traps.', ['All traps removed (final check)']],
+    ['Took all the traps out.', ['All traps removed (final check)']],
+    ['All traps were removed.', ['All traps removed (final check)']],
+    ['Removed 2 traps.', []],
+    ['Will remove all traps next week.', []],
     // Denied, planned, only looked for, or from another day.
     ['No droppings, gnaw marks or nesting.', []],
     ['Did not find droppings.', []],
@@ -57,26 +62,35 @@ describe('reading the trapping note', () => {
 });
 
 describe('the trapping record', () => {
-  const heard = { evidence: ['Droppings'], work: ['Traps reset', 'Exterior inspection completed'], found: ['Droppings in the attic.'] };
+  const heard = { rodents: [], evidence: ['Droppings'], work: ['Traps reset', 'Exterior inspection completed'], found: ['Droppings in the attic.'] };
+  const species = (note, off) => trappingFindings({ visit: 'check', counts: {}, heard: readTrappingNote(note, off) }).species;
 
-  test('setting traps leaves out work on traps already out, and any count from another answer', () => {
-    expect(trappingFindings({ visit: 'set', counts: { set: '8', caught: '2', out: '1' }, rodent: 'Roof rat', heard })).toEqual({
-      species: 'Roof rat', evidence_observed: 'Droppings', trap_visit_type: 'Initial setup', traps_checked: '8',
+  test('setting traps leaves out work on traps already out, and any count from a check', () => {
+    expect(trappingFindings({ visit: 'set', counts: { set: '8', caught: '2' }, heard })).toEqual({
+      species: 'Unknown', evidence_observed: 'Droppings', trap_visit_type: 'Initial setup', traps_checked: '8',
       trap_actions: 'Exterior inspection completed', trap_activity_locations: 'Droppings in the attic.',
     });
     expect(workFor('check', heard.work)).toEqual(heard.work);
   });
 
-  test('taking traps out says all came out, unless some known to be there did not', () => {
-    const out = (counts, priorTraps) => trappingFindings({ visit: 'out', counts, rodent: 'Unknown', heard: { evidence: [], work: [], found: [] }, priorTraps });
-    expect(out({ out: '8', caught: '0' }, 8)).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', captures: '0', traps_removed: '8', trap_actions: 'All traps removed (final check)' });
-    expect(out({ out: '6' }, 8)).not.toHaveProperty('trap_actions');
-    expect(out({ out: '6' }, null).trap_actions).toBe('All traps removed (final check)');
-    expect(out({}, 8).trap_actions).toBe('All traps removed (final check)');
-  });
+  test.each([
+    ['Roof rats in the attic.', 'Roof rat'],
+    ['Caught a mouse in the garage.', 'House mouse'],
+    ['Roof rat in the attic, mice in the garage.', 'Mixed'],
+    ['Set 4 mouse traps.', 'Unknown'],
+    ['No mice. Rats in the attic.', 'Unknown'],
+    ['', 'Unknown'],
+  ])('the rodent in "%s" is %s', (note, name) => { expect(species(note)).toBe(name); });
 
-  test('a count keeps its digits; a check is expected when booked as one or traps are on the map', () => {
-    expect([countText('8 traps'), countText('123456'), countText('')]).toEqual(['8', '1234', '']);
-    expect([expectedTrapVisit('rodent_trapping', null), expectedTrapVisit('rodent_trapping', 3), expectedTrapVisit('rodent_trapping_followup', null)]).toEqual(['', 'check', 'check']);
-  });
+  test('a rodent tapped off is not known', () => { expect(species('Roof rats in the attic.', new Set(['Roof rat']))).toBe('Unknown'); });
+
+  test.each([
+    [{}, 'set'],
+    [{ priorTraps: 3 }, 'check'],
+    [{ trapsOut: true }, 'check'],
+    [{ serviceKey: 'rodent_trapping_followup' }, 'check'],
+    [{ inspectionOnly: true }, 'check'],
+  ])('the visit with %o is "%s"', (visit, kind) => { expect(trapVisitFor({ serviceKey: 'rodent_trapping', priorTraps: null, ...visit })).toBe(kind); });
+
+  test('a count keeps its digits', () => { expect([countText('8 traps'), countText('123456'), countText('')]).toEqual(['8', '1234', '']); });
 });

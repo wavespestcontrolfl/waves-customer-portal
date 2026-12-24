@@ -7,9 +7,8 @@ import { tabTimingSummary } from "../../hooks/useMobileTabTiming";
 import React, { useEffect, useMemo, useState } from "react";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { ADMIN_NAV_ITEMS } from "../../config/adminNavigation";
-import { Exhibit } from "../dashboard/exhibits";
-import { Lollipops } from "../dashboard/Lollipops";
-import { usageTitle } from "../../lib/teamHeadlines";
+import { BarRows, Exhibit } from "../dashboard/exhibits";
+import { usageHeadline } from "../../lib/teamHeadlines";
 import {
   ActionFeedback,
   Button,
@@ -216,8 +215,8 @@ export default function PortalUsageTab({ canAdmin }) {
               : null}
           </p>
 
-          <Exhibit title={usageTitle({ rows: mostUsed, days: data.windowDays, everyone: scope === "all" })}>
-            <Lollipops rows={mostUsed.map((row) => ({ key: row.key, label: row.label, value: row.days }))} max={data.windowDays} />
+          <Exhibit label="Most used pages" headline={usageHeadline({ rows: mostUsed, days: data.windowDays, everyone: scope === "all" })}>
+            <BarRows rows={mostUsed.map((row) => ({ key: row.key, label: row.label, amount: row.days, value: row.days === 1 ? "1 day" : `${row.days} days` }))} max={data.windowDays} />
           </Exhibit>
 
           {insights.length > 0 && (

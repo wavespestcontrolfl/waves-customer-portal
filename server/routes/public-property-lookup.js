@@ -153,7 +153,7 @@ function publicLookupMeta(meta) {
   if (!meta || typeof meta !== 'object') return meta;
   // Credential configuration and attempted-provider health are staff-only.
   // Strip at the public boundary for both fresh and cached lookup results.
-  const { providerStatus: _providerStatus, ...rest } = meta;
+  const { providerStatus: _providerStatus, attemptId: _attemptId, ...rest } = meta;
   return rest;
 }
 
@@ -191,7 +191,7 @@ function publicEnrichedProfile(enriched) {
   // evidence for a later price: stripped like permitBuildingFacts.
   // constructionTrusted / foundationTrusted (the lookup's trust verdicts the WDO price reads, owner 2026-11-26) are staff-side pricing
   // evidence: never part of the public payload or the lead snapshot.
-  const { subdivisionMedian, permitBuildingFacts, addressVerdict, suiteSize: _suiteSize, suiteBuildingTotalSqFt: _suiteBuildingTotalSqFt, unitScopedLookup: _unitScopedLookup, countyRoofRaw: _countyRoofRaw, roofStyleHint: _roofStyleHint, roofTileStyle: _roofTileStyle, constructionTrusted: _constructionTrusted, foundationTrusted: _foundationTrusted, pixelTurfDiag: _pixelTurfDiag, ...rest } = enriched;
+  const { subdivisionMedian, permitBuildingFacts, addressVerdict, suiteSize: _suiteSize, suiteBuildingTotalSqFt: _suiteBuildingTotalSqFt, unitScopedLookup: _unitScopedLookup, countyRoofRaw: _countyRoofRaw, roofStyleHint: _roofStyleHint, roofTileStyle: _roofTileStyle, constructionTrusted: _constructionTrusted, foundationTrusted: _foundationTrusted, pixelTurfDiag: _pixelTurfDiag, termiteBaitWalls: _termiteBaitWalls, ...rest } = enriched;
   const permitStories = rest.storiesSource === 'permit';
   if (permitStories) { rest.stories = 1; rest.storiesSource = 'default'; }
   if ((!subdivisionMedian && !permitBuildingFacts) || !Array.isArray(rest.fieldVerifyFlags)) return rest;
@@ -525,7 +525,7 @@ router.post('/property-lookup', lookupLimiter, async (req, res) => {
 
     // Scope decision: lookup-callers.js (public_property_lookup: customer surface, never suite sizing).
     const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-    const result = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_property_lookup'));
+    const result = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_property_lookup', { termiteBaitWalls: !normalizedAddress.line2 }));
     const propertyRecord = publicPropertySummary(result.propertyRecord || result.rentcast);
     const enriched = publicEnrichedProfile(result.enriched);
 

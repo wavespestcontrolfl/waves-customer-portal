@@ -146,7 +146,7 @@ describe("Analytics tab", () => {
     expect(await screen.findByText(/Analytics unavailable/)).toBeInTheDocument();
     expect(screen.queryByText("No analytics data yet")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByText("No social posts failed")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/sent, none failed$/)).toBeInTheDocument());
   });
 
   it("keeps the empty message for a successful empty response", async () => {
@@ -202,7 +202,7 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    expect(await screen.findByText("Google Business has all 2 failed posts")).toBeInTheDocument();
+    expect(await screen.findByText(/posts failed, all on Google Business$/)).toBeInTheDocument();
     expect(screen.getByText("5 posted, 2 failed, 1 scheduled, 1 draft")).toBeInTheDocument();
     expect(screen.getByText("11/2/2026, 1 like, 2 comments")).toBeInTheDocument();
     expect(screen.getByText("Score 7")).toBeInTheDocument();

@@ -2,12 +2,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
 import { BarRow, CHART_PRIMARY, ChartCard } from "../../../components/dashboard/chartPrimitives";
-import { Exhibit, TONE } from "../../../components/dashboard/exhibits";
-import { PartBars } from "../../../components/dashboard/PartBars";
+import { BarRows, Exhibit, TONE } from "../../../components/dashboard/exhibits";
 import YouTubeShortsCard from "../../../components/social/YouTubeShortsCard";
 import { ActionFeedback, UiSurface } from "../../../components/ui";
 import { MIN_BASE } from "../../../lib/chartHeadlines";
-import { socialTitle } from "../../../lib/teamHeadlines";
+import { socialHeadline } from "../../../lib/teamHeadlines";
 import { formatETDate, formatETDateOnly } from "../../../lib/timezone";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { platformLabel } from "./labels";
@@ -28,19 +27,19 @@ function outcomes({ total, success, failed = 0, scheduled, draft, skipped }) {
 
 function PlatformResults({ byPlatform }) {
   const rows = Object.entries(byPlatform)
-    .map(([key, counts]) => ({ key, counts, label: platformLabel(key), failed: counts.failed || 0 }))
+    .map(([key, counts]) => ({ key, counts, label: platformLabel(key), posted: counts.success || 0, failed: counts.failed || 0 }))
     .sort((a, b) => b.failed - a.failed || b.counts.total - a.counts.total);
   return (
-    <Exhibit title={socialTitle(rows)}>
-      <PartBars
-        rows={rows.map(({ key, counts, label, failed }) => ({
+    <Exhibit label="Social posts" headline={socialHeadline(rows)}>
+      <BarRows
+        rows={rows.map(({ key, counts, label, posted, failed }) => ({
           key,
           label: <SourceLabel kind={key}>{label}</SourceLabel>,
           value: outcomes(counts),
           parts: [
-            { key: "posted", amount: counts.success || 0, color: TONE.main },
+            { key: "posted", amount: posted, color: TONE.main },
             { key: "failed", amount: failed, color: TONE.bad },
-            { key: "other", amount: (counts.scheduled || 0) + (counts.draft || 0) + (counts.skipped || 0), color: TONE.rest },
+            { key: "other", amount: (counts.scheduled || 0) + (counts.draft || 0) + (counts.skipped || 0), color: TONE.soft },
           ],
         }))}
       />

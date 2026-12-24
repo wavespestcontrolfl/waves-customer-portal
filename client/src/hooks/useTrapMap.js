@@ -25,11 +25,11 @@ export default function useTrapMap({ serviceId, request, visitOutcome }) {
     priorTraps: atOpen.current || null,
     pinned: registry.stations.filter((trap) => trap.pinned),
     unpinned: registry.stations.filter((trap) => !trap.pinned).length,
-    map,
+    // The map is always on the form, so it is `open` only while it has changes to save.
+    map: { ...map, open: map.count > 0 || !!map.retiring },
     marks: marks.marks,
     statuses,
     inspectionOnly,
-    declined: visitOutcome === 'customer_declined',
     checkedCount: Object.keys(statuses).length,
     tap: marks.tap,
     checkAll: marks.checkAll,

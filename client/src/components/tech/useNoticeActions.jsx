@@ -7,7 +7,7 @@ import { blockOfflineEnRoute } from '../../pages/admin/dispatchOfflineSupport';
 import useWavesBridgeCall from '../../pages/tech/useWavesBridgeCall';
 import { useCustomerSms } from '../admin/customer360/CustomerSmsPanel';
 import { buildScheduleMessageTarget } from '../schedule/customerMessageHref';
-import { confirmEnRouteWithOpenOnSiteStop } from '../schedule/DispatchStagedHoldStrip';
+import { confirmEnRoute } from '../schedule/DispatchStagedHoldStrip';
 import RainOutSheet from '../schedule/RainOutSheet';
 import { appointmentUrl, canMarkEnRoute, canRescheduleVisit, finishVisitUrl, scheduleDayUrl } from '../schedule/visitActions';
 
@@ -69,7 +69,7 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
     const day = await readDay(request, visit.date);
     const service = inDay(day, visit.id);
     if (!canMarkEnRoute(service)) throw new Error('This visit changed. Open it to see where it stands.');
-    if (!(await confirmEnRouteWithOpenOnSiteStop(day, service, confirm))) return;
+    if (!(await confirmEnRoute(day, service, confirm))) return;
     // The feed holds only this person's own visits, so this is Today's route: it moves their other visits in that driveway too.
     await request(`/tech/services/${visit.id}/en-route`, { method: 'POST' });
     onVisitMoved?.();

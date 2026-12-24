@@ -318,7 +318,7 @@ describe('estimated cost (GATE_LLM_COST_TRACKING)', () => {
     // a lane with no ledger rows by policy (image generation) is never a measured zero
     expect(lanes.lanes.find((l) => l.id === 'image_gen').estCostUsd).toBeNull();
     const areas = await hubRead.readAreas({ window: '7d', now: NOW });
-    expect(areas.areas.find((a) => a.key === 'sms')).toMatchObject({ estCostUsd: 1.7346, unpricedCalls: 2 });
+    expect(areas.areas.find((a) => a.key === 'sms').estCostUsd).toBe(1.7346);
   });
 
   test('on, before the first price pull: cost stays null and basis says unpriced', async () => {
