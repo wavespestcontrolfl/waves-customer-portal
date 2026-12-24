@@ -20,7 +20,7 @@ describe('lawn how-to guides', () => {
     }
   });
 
-  test('the dial and gallon numbers stay in the live list above the steps, never in the text', () => {
+  test('the dial and gallon numbers stay in the live list below the steps, never in the text', () => {
     expect(spread.content).not.toMatch(/dial #?\d/i);
     expect(spray.content).not.toMatch(/\*\*(?:Tank \d|Backpacks?):\*\*/);
     const { swathFt } = spreader.rows.find((row) => row.basis === 'tested');

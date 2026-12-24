@@ -1,7 +1,7 @@
 /**
  * Two lawn how-to guides technicians read under Field Reference > Guides (owner 2026-12-22, "yes" to the spreader guide, the
  * spraying guide and the six points). One home for the text: these two knowledge_base rows. The paths are the ones the guide
- * reader (services/lawn-guides.js) looks for. That reader shows the live dial and gallon numbers above the steps, so neither
+ * reader (services/lawn-guides.js) looks for. That reader shows the live dial and gallon numbers below the steps, so neither
  * list is written here.
  *
  * Idempotent: a row that already exists is left as it is. No prices, vendor names or customer names.
@@ -17,7 +17,7 @@ const ARTICLES = [
     category: 'equipment',
     summary: 'Weigh, fill, edges first, passes 10 feet apart, one pass at the dial in the app, and what to do when it runs short.',
     tags: ['lawn', 'spreader', 'fertilizer', 'granules', 'how-to'],
-    content: `Use the dial numbers above. If a product isn't marked as field tested, do the weigh test with the owner first.
+    content: `Use the dial numbers below these steps. If a product isn't marked as field tested, do the weigh test with the owner first.
 
 ## Before you start
 
@@ -54,7 +54,7 @@ Weigh the product before and after on a lawn of at least 4,000 sq ft. If you are
     category: 'equipment',
     summary: 'Gallons for each sprayer, the plain-water pace test, edges first, half overlap, and spot spraying weeds.',
     tags: ['lawn', 'spraying', 'lawn gun', 'backpack', 'weeds', 'how-to'],
-    content: `Use the gallons above. An estimate has not been tested yet.
+    content: `Use the gallons below these steps. An estimate has not been tested yet.
 
 A new person does the water test below on each sprayer before putting any product in it. If the gallons are wrong, the dose is wrong.
 
