@@ -6314,6 +6314,10 @@ parcel lookup for the estimator — no auth, no token, 5 req/hour rate limit.
 REQUIRES and stores customer PII — first name, last name, email, phone, and
 address — into `leads`, and returns county parcel facts. Treat as a
 PII-accepting public endpoint: scope any change to what it stores or logs.
+With `GATE_TERMITE_COUNTY_WALLS` on (dark, 2026-12-23) a lookup of a detached
+Manatee home also reads the county's building drawing and a free roof outline;
+the lengths (`termiteBaitWalls`) stay on the server's cached lookup and are
+never in this response or the lead. Gate off: no request.
 Also accepts an OPTIONAL `prefill_lead_id` + `prefill_token` pair — the
 lead-prefill HMAC below — which, when valid, makes the lead capture UPDATE
 that existing open call-pipeline lead instead of inserting a new row; the
