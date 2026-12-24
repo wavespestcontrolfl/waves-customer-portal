@@ -755,7 +755,7 @@ function pestActivityRatingFact() {
     capture: ['prefill', 'voice', 'tap'],
     storage: 'service_records.client_pest_rating',
     writers: [COMPLETE_SERVICE, via(SCHEDULE_PAGE, 'clientPestRating'), via(FAST_COMPLETE_SHEET, 'clientPestRating')],
-    readers: [{ file: REPORT_DATA, section: 'Activity rating / pest pressure' }],
+    readers: [{ file: REPORT_DATA, section: 'Activity rating' }],
     whenMissing: 'hidden',
     notes: 'First visits prefill 5 unless the tech clears the picker (clientPestRatingPrefilled / clientPestRatingCleared).',
   };
@@ -1802,7 +1802,7 @@ const VISIT_FACTS_CONTRACT = {
     catalogKeys: ['bora_care'],
     voiceFill: true,
     // No pestActivityRatingFact: detectServiceLine reads "bora" as termite
-    // (service-line-configs.js), and the Pest Pressure rating is enabled
+    // (service-line-configs.js), and the technician's activity rating is enabled
     // only for its configured service lines (default pest + mosquito), so a
     // Bora-Care completion never captures one.
     facts: [

@@ -272,7 +272,6 @@ describe("isAdminNavItemActive", () => {
       "/admin/projects",
       "/admin/lawn-assessments",
       "/admin/settings",
-      "/admin/settings/pest-pressure",
       "/admin/_design-system/flags",
       "/admin/tool-health",
     ]) {
@@ -329,7 +328,6 @@ describe("role scoping (adminOnly)", () => {
     expect(isPathAdminOnly("/admin/revenue")).toBe(true);
     expect(isPathAdminOnly("/admin/not-a-page")).toBe(true);
     expect(isPathAdminOnly("/admin/customers/duplicates")).toBe(true);
-    expect(isPathAdminOnly("/admin/settings/pest-pressure")).toBe(true);
     expect(isPathAdminOnly("/admin/turf-height")).toBe(true);
     expect(isPathAdminOnly("/admin")).toBe(false);
     expect(isPathAdminOnly("/admin/dashboard")).toBe(true);

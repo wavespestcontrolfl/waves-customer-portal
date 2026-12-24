@@ -85,7 +85,6 @@ async function buildRecapPayload(scheduledServiceId, { knex = db } = {}) {
 
   const pestReportV2 = buildPestReportV2({
     premiumExperience: dynamicContext.premiumExperience,
-    pestPressure: data.pestPressure,
     activity: data.activity,
     forecast,
   });

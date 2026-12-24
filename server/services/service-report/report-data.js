@@ -17,10 +17,7 @@ const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApp
 const { isTermiteBaitServiceName, termiteBaitSnapshotOf, recordStage, isMonitoringServiceKey, TERMITE_BAIT_TYPED_TYPE } = require('./termite-report-v2');
 const { buildBoraCareSummary } = require('./boracare-report');
 const { cockroachSnapshotOf, resolveCockroachProgram, cockroachProgramSignature } = require('./cockroach-report-v2');
-const { customerVisiblePressureIndex } = require('../pest-pressure/display');
-const { loadActiveConfig, loadScoreForServiceRecord, loadHistoryForCustomer } = require('../pest-pressure/store');
-const { buildPestPressureCustomerView } = require('../pest-pressure/customer-view');
-const { isOneTimePressureExcludedRecord } = require('../pest-pressure/one-time-exclusion');
+const { isOneTimeVisit } = require('../visit-history/one-time-visits');
 const { buildNoActivityFinding } = require('./no-activity-finding');
 const { isCardCustomerSurfaceable } = require('../lawn-recommendation-visibility');
 const { COMPLETION_ACCESS_CODE_RE } = require('../completion-access-code');
@@ -106,9 +103,9 @@ const {
 // customer would call a re-service.
 const PLAN_CALLBACK_RESERVICE_KEYS = new Set(['pest_re_service', 'lawn_re_service']);
 const { isActivePlanCustomer } = require('../waveguard-existing-services');
-const { isPerformedVisitOutcome, NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+const { isPerformedVisitOutcome, NON_PERFORMED_VISIT_OUTCOMES } = require('../visit-history/performed-visits');
+const { serviceRecordSuppressesCustomerArtifacts, customerVisibleServiceRecordPredicate } = require('../visit-history/history-filter');
 const { CUSTOMER_DECLINED, DECLINED_VISIT_COPY } = require('../visit-outcomes');
-const { serviceRecordSuppressesCustomerArtifacts, customerVisibleServiceRecordPredicate } = require('../pest-pressure/history-filter');
 // "Near you" privacy floor: a lawn pest is named for a city only once this
 // many OTHER customers there had it in the window, so one household's
 // problem is never broadcast.
@@ -1297,7 +1294,6 @@ function metricValue(metric, context) {
   if (metric.aggregate === 'count_findings') {
     return context.findings.filter((finding) => finding?.category !== 'no_activity').length;
   }
-  if (metric.aggregate === 'pressure_index') return context.pressureIndex;
   if (metric.key === 'linear_ft') {
     if (context.linearFt != null) return context.linearFt;
     const total = Math.round(aggregateApplicationArea(context.applications, ['linear_ft']));
@@ -1312,13 +1308,12 @@ function metricValue(metric, context) {
 }
 
 function buildMetrics(config, context) {
-  const metricConfig = Array.isArray(config.metrics) && config.metrics.length === 4
+  const metricConfig = Array.isArray(config.metrics) && config.metrics.length === 3
     ? config.metrics
     : [
       { key: 'on_site_min', label: 'On-site', unit: 'min', format: 'integer' },
       { key: 'zones', label: 'Zones', format: 'ratio', aggregate: 'count_zones' },
       { key: 'applications', label: 'Applications', format: 'integer', aggregate: 'count_applications' },
-      { key: 'pressure_index', label: 'Pressure index', format: 'decimal_1', aggregate: 'pressure_index' },
     ];
   return metricConfig.map((metric) => ({
     key: metric.key,
@@ -2187,7 +2182,7 @@ function structuredCustomerConcern(structured = {}) {
 // report's own service city over the last 30 ET days, named only once
 // NEAR_YOU_MIN_CUSTOMERS distinct customers had it (the "Near you" line,
 // lawn only). Performed, customer-visible records only
-// (the Pest Pressure prior-visit rule). A visit's city is the one its own
+// (the shared prior-visit rule). A visit's city is the one its own
 // report shows: the frozen reportIdentitySnapshot city when the record has
 // one (applyReportIdentitySnapshot), else the stamped service address city,
 // else the customer's, so a customer who later moved never carries old
@@ -4753,9 +4748,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // read as IS NULL and pick up other rows). Never set by a customer-facing route.
   const preview = opts.preview === true;
   const propertyHistoryEnabled = opts.propertyHistoryEnabled ?? featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
-  const preloadedPestPressureConfig = Object.prototype.hasOwnProperty.call(opts, 'pestPressureConfig')
-    ? opts.pestPressureConfig
-    : undefined;
   const preloadedServiceCoverageConfig = Object.prototype.hasOwnProperty.call(opts, 'serviceCoverageConfig')
     ? opts.serviceCoverageConfig
     : undefined;
@@ -4787,8 +4779,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   };
   // Typed specialty completion snapshot (persisted at completion — the
   // immutable source for Today's Result + customer-labeled findings). Its
-  // presence suppresses Pest Pressure for this report and swaps in the
-  // activity gauge for trend types.
+  // presence brings in the activity gauge for trend types.
   const typedSnapshot = serviceData.typedReportSnapshot
     && typeof serviceData.typedReportSnapshot === 'object'
     && serviceData.typedReportSnapshot.type
@@ -4842,27 +4833,13 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     knex('termite_stations').where({ customer_id: service.customer_id }).orderBy('station_number').catch(() => []),
     knex('termite_station_checks').where({ service_record_id: service.id }).catch(() => []),
   ]));
-  const pressureAndConfigPromise = startSafe(() => Promise.all([
-    preloadedPestPressureConfig === undefined
-      ? loadActiveConfig(knex).catch(() => null)
-      : Promise.resolve(preloadedPestPressureConfig),
-    loadScoreForServiceRecord(knex, service.id).catch(() => null),
-    service.customer_id
-      ? loadHistoryForCustomer(knex, service.customer_id, {
-        serviceLine: serviceLine || null,
-        limit: 8,
-        beforeOrOnServiceDate: service.service_date || null,
-        currentServiceRecordId: service.id || null,
-        excludeCallbacks: reserviceReportCopyGateOn(),
-      }).catch(() => [])
-      : Promise.resolve([]),
+  const sectionConfigsPromise = startSafe(() => Promise.all([
     preloadedServiceCoverageConfig === undefined
       ? loadServiceCoverageConfig(knex).catch(() => null)
       : Promise.resolve(preloadedServiceCoverageConfig),
     preloadedVisitTimelineConfig === undefined
       ? loadVisitTimelineConfig(knex).catch(() => null)
       : Promise.resolve(preloadedVisitTimelineConfig),
-    typedSnapshot ? Promise.resolve(false) : isOneTimePressureExcludedRecord(service, knex),
   ]));
   const activityAndTimelinePromise = typedSnapshot
     ? startSafe(async () => {
@@ -5442,39 +5419,15 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     }
   }
 
-  // Pest Pressure is computed by the pest-pressure orchestrator on report
-  // completion and mirrored back to service_records.pressure_index. Legacy
-  // pre-v1 reports without a stored value have no Pest Pressure score.
   const [
-    [pestPressureConfig, pestPressureRow, pestPressureHistory, serviceCoverageConfig, visitTimelineConfig, pestPressureOneTimeExcluded],
+    [serviceCoverageConfig, visitTimelineConfig],
     { activity, typedVisitTimeline },
     companionReports,
   ] = await Promise.all([
-    pressureAndConfigPromise,
+    sectionConfigsPromise,
     activityAndTimelinePromise,
     companionReportsPromise,
   ]);
-  const pestPressure = typedSnapshot
-    ? null
-    : buildPestPressureCustomerView({
-      config: pestPressureConfig,
-      scoreRow: pestPressureRow,
-      serviceRecord: service,
-      historyRows: pestPressureHistory,
-      oneTimeExcluded: pestPressureOneTimeExcluded,
-    });
-
-  // buildPestPressureCustomerView returns null ONLY when Pest Pressure is
-  // hidden from the customer (feature off, showOnCustomerReport off, scope
-  // excludes the report). When that's the case, the legacy pressureIndex
-  // field must also stay hidden — otherwise PDF, email, and any other
-  // direct caller of buildReportV1Data would still leak the score even
-  // though reports-public.js scrubs its own JSON response. Gate here, at
-  // the source, so every caller benefits.
-  const pressureIndex = (pestPressure !== null && service.pressure_index != null)
-    ? customerVisiblePressureIndex(service.pressure_index)
-    : null;
-
   // GATE_LAWN_REPORT_FACTS: a spot product's frozen "where it was used" text. Read from the record only
   // (never a gate): a record without the frozen block, and every whole-lawn row, keep the card text they had.
   const frozenUseTexts = reportFacts.frozenUseTextsFor(serviceLine, service.structured_notes);
@@ -5897,32 +5850,20 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     zones,
     applications,
     findings,
-    pressureIndex,
     linearFt,
     serviceData,
-  // A lawn visit has no pressure reading, and its lawn score is never shown.
-  }).filter((metric) => !(lawnAssessment && metric.key === 'pressure_index')).map((metric) => {
-    // Typed gauge types replace the pressure metric with their activity
-    // level (worded, not numeric, in the client — value drives the band).
-    if (activity && metric.key === 'pressure_index') {
-      return {
-        ...metric,
-        key: 'activity_score',
-        label: activity.label,
-        value: activity.score,
-        unit: '',
-        format: 'integer',
-      };
-    }
-    return metric;
-  }).filter((metric) => {
-    // Drop the pressure_index metric when Pest Pressure is hidden from
-    // the customer (pestPressure === null). The lawn-health remap above
-    // already replaced the entry's key when a lawn assessment is present,
-    // so we only filter the raw pressure_index when it's still that key.
-    if (metric.key !== 'pressure_index') return true;
-    return pestPressure !== null;
   });
+  // Typed gauge types add their activity level (worded, not numeric, in the
+  // client: value drives the band). A lawn visit's score is never shown.
+  if (activity && !lawnAssessment) {
+    metrics.push({
+      key: 'activity_score',
+      label: activity.label,
+      value: activity.score,
+      unit: '',
+      format: 'integer',
+    });
+  }
   const technicianName = formatTechnicianForCustomer({
     name: service.technician_name,
     first_name: service.technician_first_name,
@@ -6628,18 +6569,16 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
 
   // Pest Visit Summary narrative (env-gated, additive): reweave the frozen
   // completion recap through the same grounded-narrative pattern the lawn
-  // report uses, folding in the Pest Pressure trend, the visit's findings,
+  // report uses, folding in the visit's findings
   // and the next appointment computed above.
   //  - LIVE VIEWS ONLY (opts.mode === 'live', set by the response wrapper —
   //    an explicit opt-in, never a default): queued PDFs, email copies,
   //    static renders, and helper callers like map.svg either fossilize a
   //    reschedulable appointment into a stored document or throw the summary
   //    away entirely — they all keep the plain recap and spend nothing.
-  //  - pestPressure non-null = the "recurring pest" gate the pressure card
-  //    already computes (showOnCustomerReport / line allow-list /
-  //    requireRecurringFrequency) — one-time treatments keep the plain recap.
+  //  - one-time treatments keep the plain recap (isOneTimeVisit).
   //  - typed specialty reports (cockroach cleanout etc.) keep the plain
-  //    recap, same as the pressure card.
+  //    recap.
   // Best-effort: never blocks the report.
   // A record that carries the technician's own note never falls back to the
   // recap: completion writes the recap from the raw note, and it can repeat a
@@ -6704,19 +6643,18 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   if (
     serviceLine === 'pest'
     && !typedSnapshot
-    && pestPressure
     && visitSummary
     // The AI report is already the rich, reviewed version of this visit —
     // reweaving it through the narrative would only risk distorting it.
     && visitSummarySource !== 'technician_report'
     && allowLiveNarrative
     && process.env.PEST_VISIT_SUMMARY_NARRATIVE === 'true'
+    && !(await isOneTimeVisit(service, knex))
   ) {
     visitSummary = await applyVisitSummaryNarrative({
       recap: visitSummary,
       serviceTypeDisplay: linkedServiceName,
       areasServiced: areaLabels,
-      pestPressure,
       findings,
       nextAppointment: sameLineNextAppointment,
     }).catch(() => structured.customerRecap || '');
@@ -6939,10 +6877,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const reserviceReportCardBlock = reserviceAsksReportBlock ? null : buildReserviceReportCard(service, {
     block: reserviceReportBlock,
     products,
-    // The gauge's own per-record visibility decision (switches, service
-    // lines, recurring-only, one-time exclusion, typed specialty): no gauge
-    // on this report, no pressure word on the card (Codex r12).
-    pestPressureScore: pestPressure !== null ? (pestPressureRow || null) : null,
   });
 
   // The four-section report's "What's next" visit: the next booking on this
@@ -7144,8 +7078,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       soilPh: service.soil_ph,
       moisture: service.soil_moisture,
     },
-    pressureIndex,
-    pestPressure,
     activity,
     typedReport: typedSnapshot
       ? {

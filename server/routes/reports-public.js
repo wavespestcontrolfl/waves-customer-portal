@@ -138,7 +138,7 @@ async function staffCanViewSuppressed(req) {
 // token-keyed 5/min action limiter as /events and enforces suppression
 // itself, post-limiter — without the bypass, this param gate's DB read runs
 // on every over-limit request and defeats the limiter's purpose.
-const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|agreement-sign-link|pest-pressure\/client-rating)\/?$/i;
+const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|agreement-sign-link)\/?$/i;
 router.param('token', async (req, res, next, token) => {
   try {
     if (!FULL_TOKEN_RE.test(String(token || ''))) return next();
@@ -163,18 +163,6 @@ router.param('token', async (req, res, next, token) => {
   }
 });
 const { detectServiceLine } = require('../services/service-report/service-line-configs');
-const {
-  runAndSwallowErrors: runPestPressureForServiceRecord,
-  calculateAndPersistForServiceRecord,
-} = require('../services/pest-pressure/orchestrate');
-const {
-  loadActiveConfig,
-  loadScoreForServiceRecord,
-  loadHistoryForCustomer,
-  pestPressureVisibilitySignature,
-} = require('../services/pest-pressure/store');
-const { buildPestPressureCustomerView } = require('../services/pest-pressure/customer-view');
-const { isOneTimePressureExcludedRecord } = require('../services/pest-pressure/one-time-exclusion');
 const { renderServiceReportV1Pdf, countUnreachableReportPhotos } = require('../services/service-report/pdf');
 const { stripFixedReentryTiming, sanitizeProductTargets, REENTRY_SAFE_COPY } = require('../services/social-media');
 const { publicOriginPdfSignature, configuredPublicPortalOrigin } = require('../utils/portal-url');
@@ -430,8 +418,6 @@ const ALLOWED_REPORT_EVENTS = new Set([
   'ai_summary_personality_viewed',
   'ai_summary_personality_changed',
   'unfiltered_summary_opened',
-  'pressure_trend_viewed',
-  'pressure_trend_expanded',
   'lawn_assessment_viewed',
   'service_report_linked_to_outline',
   'property_defense_status_viewed',
@@ -699,7 +685,6 @@ async function resolveCommercialPartnerForLiveReport({ service, data, dynamicCon
 
 async function buildServiceReportV1ResponseData(service, token, {
   mode = 'live',
-  pestPressureConfig,
   staffViewer = false,
   pinnedLawnAssessmentId = null,
   // The week-plan snapshot the cache signature saw (ISO available_at | null);
@@ -791,7 +776,7 @@ async function buildServiceReportV1ResponseData(service, token, {
     : null;
   const expectationFactsOut = {};
   const data = await buildReportV1Data(service, token, db, {
-    pestPressureConfig, staffViewer, mode, pinnedLawnAssessmentId, pinnedWeekPlanAvailableAt,
+    staffViewer, mode, pinnedLawnAssessmentId, pinnedWeekPlanAvailableAt,
     propertyHistoryEnabled, lawnHistory, pinnedLawnHistoryIdentity, expectationFactsOut, planSummary, upcomingVisitsCard,
     nearYou,
     lawnLighting,
@@ -848,14 +833,6 @@ async function buildServiceReportV1ResponseData(service, token, {
     if (data.advisory?.pet_advisory) data.advisory.pet_advisory = strip(data.advisory.pet_advisory);
   }
 
-  // buildPestPressureCustomerView returns null only when Pest Pressure
-  // is hidden from the customer (feature disabled, showOnCustomerReport
-  // off, service_line outside allow list, or requireRecurringFrequency
-  // excludes this report). buildServiceReportDynamicContext computes the
-  // same decision internally when omitPestPressureContext is undefined,
-  // but we pass the resolved value to avoid a redundant DB roundtrip
-  // (the visibility check loads config + score row).
-  const omitPestPressureContext = data.pestPressure === null;
   const { buildPestReportV2, buildCustomerConcernCard, isCockroachTypedReportType } = require('../services/service-report/pest-report-v2');
   const needsPestForecast = !preview
     && process.env.PEST_REPORT_V2 === 'true'
@@ -876,8 +853,6 @@ async function buildServiceReportV1ResponseData(service, token, {
       : buildServiceReportDynamicContext({
         recordId: service.id,
         mode,
-        omitPestPressureContext,
-        pestPressureConfig,
       }),
     forecastPromise,
     suppressedPromise,
@@ -910,7 +885,7 @@ async function buildServiceReportV1ResponseData(service, token, {
 
   // Pest Report V2 — protection-first dashboard (flag-gated). Surfaces the
   // already-built premium-experience intelligence (defense status, primary move,
-  // bug files, pressure receipt, AI summary) that was computed but never rendered,
+  // bug files, AI summary) that was computed but never rendered,
   // plus a seasonal "what to expect" forecast resolved from the property zip.
   // Pest service line only; best-effort so a forecast/network hiccup never blocks
   // the report. Flows to the client via the `...data` spread below.
@@ -928,7 +903,6 @@ async function buildServiceReportV1ResponseData(service, token, {
     try {
       const pestReportV2 = buildPestReportV2({
         premiumExperience: dynamicContext.premiumExperience,
-        pestPressure: data.pestPressure,
         // Typed pest reports render the FULL ActivityCard (gauge + score
         // history + progress chip) ALONGSIDE the dashboard (owner ruling
         // 2026-07-14 — the dashboard used to suppress the card, which
@@ -1020,7 +994,6 @@ async function buildServiceReportV1ResponseData(service, token, {
     try {
       const mosquitoReportV2 = buildMosquitoReportV2({
         premiumExperience: dynamicContext.premiumExperience,
-        pestPressure: data.pestPressure,
         activity: data.activity,
         findings: data.findings || [],
         applications: data.applications || [],
@@ -2114,170 +2087,6 @@ router.post('/:token/inspector-link', reportEventLimiter, crossSellActionLimiter
   }
 });
 
-// POST /api/reports/:token/pest-pressure/client-rating — customer-facing,
-// token-scoped capture of the "how much pest activity have you noticed?"
-// rating. Updates service_records.client_pest_rating (source='customer'),
-// re-runs the pest-pressure orchestrator to incorporate the new signal,
-// and returns the updated pestPressure object so the page can re-render
-// without a full reload.
-//
-// One rating per report (409 on re-submit). Feature flag is config.enabled;
-// 404 covers disabled / non-v1 / unknown-token uniformly so the existence
-// of any specific report token isn't leaked.
-router.post('/:token/pest-pressure/client-rating', reportEventLimiter, async (req, res, next) => {
-  if (!FULL_TOKEN_RE.test(req.params.token || '')) {
-    return res.status(404).json({ error: 'Report not found' });
-  }
-  try {
-    // Strict validation — one-shot write, no rounding. `Number.isInteger`
-    // covers all the typeof + finite checks AND rejects fractional inputs
-    // like 0.4 or 2.7 (those previously rounded silently, burning the
-    // customer's one rating on an unintended value). AGENTS.md requires
-    // strict pre-`Number()` validation for `/api/reports/:token/*` writes.
-    const rawRating = req.body && req.body.rating;
-    if (!Number.isInteger(rawRating) || rawRating < 0 || rawRating > 5) {
-      return res.status(400).json({ error: 'rating_out_of_range' });
-    }
-    const rounded = rawRating;
-
-    const service = await db('service_records')
-      .where({ report_view_token: req.params.token })
-      .first('id', 'customer_id', 'service_type', 'service_line', 'service_date', 'status', 'report_template_version', 'client_pest_rating', 'structured_notes', 'scheduled_service_id', 'is_callback');
-    if (!service || service.report_template_version !== 'service_report_v1') {
-      return res.status(404).json({ error: 'Report not found' });
-    }
-    // Suppressed/held reports take no rating writes from anyone — this route is
-    // skipped by the central param gate so its limiter runs before DB work.
-    if (await serviceReportSuppressedOrHeld(service)) {
-      return res.status(404).json({ error: 'Report not found' });
-    }
-
-    const config = await loadActiveConfig(db);
-    if (!config.enabled) {
-      return res.status(404).json({ error: 'Report not found' });
-    }
-
-    // Eligibility must mirror the customer view exactly — feature flag
-    // isn't enough. showOnCustomerReport, enabledServiceLines, and
-    // requireRecurringFrequency all gate visibility; a rating must not
-    // be storable for a report where the card doesn't render. Reusing
-    // buildPestPressureCustomerView keeps the gate logic in one place.
-    // Profile-resolved one-time exclusion (codex r6): the label heuristic
-    // inside the view misses one-time services whose names carry no cadence
-    // word — without this, an untyped Fire Ant / Tick Control report shows
-    // the rating picker and the submitted rating recreates the pressure
-    // history the completion write already refuses.
-    const oneTimeExcluded = await isOneTimePressureExcludedRecord(service, db);
-    const eligibilityView = buildPestPressureCustomerView({
-      config,
-      scoreRow: null,
-      serviceRecord: service,
-      oneTimeExcluded,
-    });
-    if (!eligibilityView || !eligibilityView.canCaptureClientRating) {
-      // canCaptureClientRating === false also covers the "already rated"
-      // case, but we surface the more specific 409 first so the customer
-      // UI can show "already submitted".
-      if (service.client_pest_rating !== null && service.client_pest_rating !== undefined) {
-        return res.status(409).json({ error: 'rating_already_submitted' });
-      }
-      return res.status(403).json({ error: 'rating_not_allowed' });
-    }
-
-    // Wrap the atomic UPDATE + score recalc in a transaction. If recalc
-    // throws (config load, component query, persist), the rating UPDATE
-    // rolls back too — the customer's one allowed rating isn't burned on
-    // a transient failure, future POSTs are still permitted, and the
-    // score row stays in a consistent state. Trade-off: an orchestrator
-    // hiccup returns 500 to the customer (who can retry) instead of
-    // silently leaving the rating set but the score stale.
-    //
-    // The atomic `whereNull('client_pest_rating').update(...)` also
-    // serves as the one-shot guard: if two concurrent POSTs both passed
-    // the eligibility check above, only one's UPDATE matches the predicate
-    // and the other transaction's rowsAffected===0 throws ALREADY_SUBMITTED.
-    try {
-      await db.transaction(async (trx) => {
-        const rowsAffected = await trx('service_records')
-          .where({ id: service.id })
-          .whereNull('client_pest_rating')
-          .update({
-            client_pest_rating: rounded,
-            client_pest_rating_source: 'customer',
-            client_pest_rating_at: trx.fn.now(),
-          });
-        if (rowsAffected === 0) {
-          const dupErr = new Error('rating_already_submitted');
-          dupErr.code = 'ALREADY_SUBMITTED';
-          throw dupErr;
-        }
-        // Non-swallowing recalc inside the transaction. If this throws
-        // the rating UPDATE rolls back via the surrounding transaction.
-        await calculateAndPersistForServiceRecord(service.id, trx);
-      });
-    } catch (txErr) {
-      if (txErr && txErr.code === 'ALREADY_SUBMITTED') {
-        return res.status(409).json({ error: 'rating_already_submitted' });
-      }
-      throw txErr;
-    }
-
-    // Build the response view from the original service row plus the new
-    // rating — re-querying with .first('id', 'customer_id', 'service_type',
-    // 'client_pest_rating') would drop service_line, and
-    // buildPestPressureCustomerView's isServiceLineEnabled relies on
-    // service_line before falling back to detectServiceLine(service_type).
-    // For generic service labels that fallback can fail and the view
-    // returns null — the client would re-show the picker even though the
-    // rating was consumed.
-    const updatedScore = await loadScoreForServiceRecord(db, service.id);
-    const updatedService = {
-      id: service.id,
-      customer_id: service.customer_id,
-      service_type: service.service_type,
-      service_line: service.service_line,
-      service_date: service.service_date,
-      client_pest_rating: rounded,
-    };
-
-    // Pull history with the same token-scoped service_date ceiling
-    // buildReportV1Data uses, so the rating-submit response preserves
-    // the chart + cadence the customer was just looking at instead of
-    // dropping them. Resolve service_line the same way buildReportV1Data
-    // does — for legacy rows where the column is null, falling back to
-    // detectServiceLine(service_type) keeps history scoped to one line
-    // instead of pulling mixed lawn+pest visits.
-    const resolvedServiceLine = service.service_line || detectServiceLine(service.service_type);
-    const historyRows = service.customer_id
-      ? await loadHistoryForCustomer(db, service.customer_id, {
-          serviceLine: resolvedServiceLine || null,
-          limit: 8,
-          beforeOrOnServiceDate: service.service_date || null,
-          // Same-day trim, same as buildReportV1Data: without it this
-          // response replaces the page's trimmed history client-side and
-          // leaks a later same-day sibling the moment a rating is submitted
-          // (codex P2 #2824 r2).
-          currentServiceRecordId: service.id || null,
-          // Same exclusion as buildReportV1Data: this response replaces the
-          // page's filtered history client-side, so without the flag the
-          // callback points reappear the moment a rating is submitted
-          // (codex #3623 r2 P1).
-          excludeCallbacks: reserviceReportCopyGateOn(),
-        }).catch(() => [])
-      : [];
-
-    const pestPressure = buildPestPressureCustomerView({
-      config,
-      scoreRow: updatedScore,
-      serviceRecord: updatedService,
-      historyRows,
-      oneTimeExcluded,
-    });
-
-    return res.json({ pestPressure, submittedRating: rounded });
-  } catch (err) { next(err); }
-});
-
 // POST /api/reports/:token/ask — customer-facing, token-scoped report Q&A.
 router.post('/:token/ask', async (req, res, next) => {
   if (!FULL_TOKEN_RE.test(req.params.token || '')) {
@@ -2522,14 +2331,9 @@ router.get('/:token', async (req, res, next) => {
     if (!(await serviceReportSuppressedOrHeld(service))) await trackServiceReportView(service);
 
     if (service.report_template_version === 'service_report_v1') {
-      // Embed a hash of Pest Pressure visibility-affecting config in the
-      // PDF storage key. When admin flips enabled / showOnCustomerReport /
-      // enabledServiceLines / requireRecurringFrequency, the signature
-      // changes, the expected key no longer matches the stored key, and
-      // the cached PDF is treated as a miss — forcing a re-render with
-      // the new visibility decision applied.
-      let pestPressureConfig = await loadActiveConfig(db).catch(() => null);
-      let visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig) + await loadReportSectionsVisibilitySignature(db);
+      // The Service Coverage and Visit Timeline section settings change what the
+      // PDF shows, so their signature is part of the storage key.
+      let visibilitySignature = await loadReportSectionsVisibilitySignature(db);
       // Summary-copy key component: when the technician-report copy drives
       // the rendered summary, the suffix changes the expected key so a PDF
       // cached before this feature (generic summary) re-renders instead of
@@ -2638,9 +2442,9 @@ router.get('/:token', async (req, res, next) => {
           // reads) taken before the payload and its signature are built; the
           // post-render fence compares against it (the browser fetches its own
           // /data, so a change anywhere in between skips the store).
-          cardFenceAtRender = await reserviceCardRenderFence(service, db);
+          cardFenceAtRender = reserviceCardRenderFence();
           const data = await buildServiceReportV1ResponseData(service, req.params.token, {
-            mode: 'pdf', pestPressureConfig, pinnedLawnAssessmentId: canonicalPin, pinnedWeekPlanAvailableAt: canonical.weekPlanAvailableAt,
+            mode: 'pdf', pinnedLawnAssessmentId: canonicalPin, pinnedWeekPlanAvailableAt: canonical.weekPlanAvailableAt,
             propertyHistoryEnabled, lawnHistory: canonical.lawnHistory, pinnedLawnHistoryIdentity: canonical.lawnHistory?.identity,
             lawnPhotoFindings: true,
             lawnWaterInRain: true,
@@ -2670,16 +2474,14 @@ router.get('/:token', async (req, res, next) => {
           pdf = rendered.pdf;
           renderImageFailures = rendered.imageFailures ?? null;
 
-          const latestPestPressureConfig = await loadActiveConfig(db).catch(() => null);
-          const latestVisibilitySignature = pestPressureVisibilitySignature(latestPestPressureConfig) + await loadReportSectionsVisibilitySignature(db);
+          const latestVisibilitySignature = await loadReportSectionsVisibilitySignature(db);
           if (latestVisibilitySignature === renderSignature) break;
 
           if (attempt === 1) {
-            const err = new Error('Pest Pressure config changed during PDF render');
-            err.code = 'pest_pressure_config_changed_during_pdf_render';
+            const err = new Error('Report section settings changed during PDF render');
+            err.code = 'report_sections_changed_during_pdf_render';
             throw err;
           }
-          pestPressureConfig = latestPestPressureConfig;
           visibilitySignature = latestVisibilitySignature;
         }
       } catch (renderErr) {
@@ -2702,7 +2504,7 @@ router.get('/:token', async (req, res, next) => {
         // match the pre-render value. The browser fetches its own data, so a
         // selection that moved mid-render would otherwise store the PDF of
         // assessment A under B's key, where it reads as current forever. Same
-        // shape as the Pest Pressure config re-check above: if it moved, skip
+        // shape as the section settings re-check above: if it moved, skip
         // the store and let the next view render cleanly.
         // Compare against what the render was PINNED to, not the cache-lookup
         // value — the object must be keyed by the assessment it contains.
@@ -2726,7 +2528,7 @@ router.get('/:token', async (req, res, next) => {
           logger.warn(`[reports-public] week weather unfrozen for ${service.id} — not caching this render`);
         } else if (laAfter !== laRenderSignature) {
           logger.warn(`[reports-public] lawn assessment changed during PDF render for ${service.id} — not caching this render`);
-        } else if (cardFenceAtRender === null || await reserviceCardRenderFence(service, db) !== cardFenceAtRender) {
+        } else if (reserviceCardRenderFence() !== cardFenceAtRender) {
           logger.warn(`[reports-public] re-service card gate or activity label changed during PDF render for ${service.id} — not caching this render`);
         } else if (await reserviceTrendsPdfSignature(service, db) !== reserviceTrendsSignature) {
           // Same fence as pdf-queue: a callback inserted/reclassified

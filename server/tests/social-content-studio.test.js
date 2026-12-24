@@ -14,9 +14,6 @@ describe('social content studio', () => {
         meta_description: 'Watch for discarded wings, mud tubes, and swarmers after humid evenings.',
       }],
       recentSocials: [],
-      pestPressure: {
-        explanation: 'Pest Pressure is a 0-5 score that estimates the current level of pest activity at your property.',
-      },
       reviews: [],
       competitorPatterns: Studio.DEFAULT_COMPETITOR_PATTERNS,
     };
@@ -49,7 +46,6 @@ describe('social content studio', () => {
         meta_description: 'Rain and humidity can increase turf disease pressure in Florida lawns.',
       }],
       recentSocials: [],
-      pestPressure: null,
       reviews: [],
       competitorPatterns: Studio.DEFAULT_COMPETITOR_PATTERNS,
     };
@@ -74,14 +70,12 @@ describe('social content studio', () => {
       services: [{ name: 'Mosquito Control', short_name: 'Mosquito', description: 'Targeted mosquito control treats shady, humid resting spots.' }],
       content: [{ title: 'Mosquitoes after rain', meta_description: 'Standing water breeds mosquitoes fast.' }],
       recentSocials: [],
-      pestPressure: { explanation: 'Pest Pressure estimates current activity (0-5).' },
       reviews: [],
       competitorPatterns: Studio.DEFAULT_COMPETITOR_PATTERNS,
     };
     const pack = Studio.campaignFactPack(context, { topic: 'mosquitoes after rain', service: 'mosquito', city: 'Sarasota' });
     expect(pack).toMatch(/^- /m);
     expect(pack).toContain('Targeted mosquito control treats shady, humid resting spots.');
-    expect(pack).toContain('Pest Pressure estimates current activity (0-5).');
   });
 
   test('buildCampaignDraftsAI falls back to the deterministic template when AI is unavailable', async () => {
@@ -92,7 +86,7 @@ describe('social content studio', () => {
         location: { city: 'Sarasota', id: 'sarasota', name: 'Sarasota' },
         services: [{ name: 'Cockroach Control', short_name: 'Cockroach', description: 'Two-treatment cockroach control program.' }],
         content: [{ title: 'Lawn fungus after rain in Sarasota', meta_description: 'Rain and humidity raise turf disease pressure.' }],
-        recentSocials: [], pestPressure: null, reviews: [],
+        recentSocials: [], reviews: [],
         competitorPatterns: Studio.DEFAULT_COMPETITOR_PATTERNS,
       };
       const input = { topic: 'lawn fungus after rain', city: 'Sarasota', service: 'lawn care', angle: 'signs to check', cta: 'read guide', channels: ['gbp', 'facebook'] };
@@ -938,7 +932,6 @@ describe('content bank refill (2026-09-06)', () => {
       services: [],
       content: [],
       recentSocials: [],
-      pestPressure: { explanation: 'Pest Pressure is a 0-5 score that estimates the current level of pest activity at your property.' },
       reviews: [],
       competitorPatterns: Studio.DEFAULT_COMPETITOR_PATTERNS,
     };

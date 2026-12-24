@@ -17,7 +17,6 @@ const {
   applicatorIdentityPdfSignature,
   applicatorRenderedPdfSignature,
 } = require('./pdf-storage');
-const { loadActiveConfig, pestPressureVisibilitySignature } = require('../pest-pressure/store');
 const { loadReportSectionsVisibilitySignature } = require('./report-sections-signature');
 const { summaryCopySignature, reportDependsOnWriterRules, reportNoteRenderState } = require('./technician-report-copy');
 const { mosquitoReportV2PdfSignature } = require('./mosquito-report-v2');
@@ -144,7 +143,6 @@ async function renderAndStoreServiceReportPdf(recordId, {
   req,
   knex = db,
   allowUnstoredPdf = false,
-  pestPressureConfig: providedPestPressureConfig,
   // #3168: pin which lawn assessment this render shows, so a send fence can
   // prove the attachment carries the copy it sealed. Rides to the page on the
   // URL; also pinned on this function's own data build so the storage-key
@@ -164,10 +162,7 @@ async function renderAndStoreServiceReportPdf(recordId, {
   const reportToken = token || await ensureReportToken(recordId, knex);
   if (!reportToken) throw new Error('Missing report token');
 
-  let pestPressureConfig = providedPestPressureConfig === undefined
-    ? await loadActiveConfig(knex).catch(() => null)
-    : providedPestPressureConfig;
-  let visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig) + await loadReportSectionsVisibilitySignature(knex);
+  let visibilitySignature = await loadReportSectionsVisibilitySignature(knex);
   // Summary-copy key component (see reports-public direct PDF route): a
   // technician-report-driven summary changes the storage key so stale
   // generic-summary PDFs re-render. Immutable per record — no race re-check.
@@ -269,9 +264,9 @@ async function renderAndStoreServiceReportPdf(recordId, {
     // taken before the payload and its signature are built; the post-render
     // fence compares against it (the browser fetches its own /data, so a
     // change anywhere in between skips the store).
-    cardFenceAtRender = await reserviceCardRenderFence(service, knex);
+    cardFenceAtRender = reserviceCardRenderFence();
     const data = await buildReportV1Data(service, reportToken, knex, {
-      pestPressureConfig, pinnedLawnAssessmentId: effectivePin, pinnedWeekPlanAvailableAt: canonical.weekPlanAvailableAt, propertyHistoryEnabled, lawnHistory, pinnedLawnHistoryIdentity, lawnPhotoFindings: true,
+      pinnedLawnAssessmentId: effectivePin, pinnedWeekPlanAvailableAt: canonical.weekPlanAvailableAt, propertyHistoryEnabled, lawnHistory, pinnedLawnHistoryIdentity, lawnPhotoFindings: true,
       lawnWaterInRain: true,
     });
     tnRenderedSignature = data?.treatmentNarrativeRenderedSignature || '-tn0';
@@ -291,7 +286,6 @@ async function renderAndStoreServiceReportPdf(recordId, {
     data.dynamicContext = await buildServiceReportDynamicContext({
       recordId,
       mode: 'static',
-      pestPressureConfig,
       knex,
     });
     // Same consistency pass the public route runs (rain figure, drought
@@ -320,16 +314,14 @@ async function renderAndStoreServiceReportPdf(recordId, {
     pdf = rendered.pdf;
     renderImageFailures = rendered.imageFailures ?? null;
 
-    const latestPestPressureConfig = await loadActiveConfig(knex).catch(() => null);
-    const latestVisibilitySignature = pestPressureVisibilitySignature(latestPestPressureConfig) + await loadReportSectionsVisibilitySignature(knex);
+    const latestVisibilitySignature = await loadReportSectionsVisibilitySignature(knex);
     if (latestVisibilitySignature === renderSignature) break;
 
     if (attempt === 1) {
-      const err = new Error('Pest Pressure config changed during PDF render');
-      err.code = 'pest_pressure_config_changed_during_pdf_render';
+      const err = new Error('Report section settings changed during PDF render');
+      err.code = 'report_sections_changed_during_pdf_render';
       throw err;
     }
-    pestPressureConfig = latestPestPressureConfig;
     visibilitySignature = latestVisibilitySignature;
   }
   // A PINNED render never joins the shared cache (#3168). The storage key is
@@ -417,7 +409,7 @@ async function renderAndStoreServiceReportPdf(recordId, {
       logger.warn(`[service-report-pdf] lawn assessment changed during render for ${recordId} — not caching this render`);
       return { key: null, pdf, rendered: true, token: reportToken, uncached: true };
     }
-    if (cardFenceAtRender === null || await reserviceCardRenderFence(service, knex) !== cardFenceAtRender) {
+    if (reserviceCardRenderFence() !== cardFenceAtRender) {
       logger.warn(`[service-report-pdf] re-service card gate or activity label changed during render for ${recordId} — not caching this render`);
       return { key: null, pdf, rendered: true, token: reportToken, uncached: true };
     }
@@ -625,8 +617,7 @@ async function getOrRenderServiceReportPdf(recordId, {
       logger.warn(`[pdf-queue] correction-fence pre-read failed for ${recordId} — marker retained: ${fenceErr.message}`);
     }
   }
-  const pestPressureConfig = await loadActiveConfig(knex).catch(() => null);
-  const visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig) + await loadReportSectionsVisibilitySignature(knex);
+  const visibilitySignature = await loadReportSectionsVisibilitySignature(knex);
   const expectedPdfStorageKey = service?.id
     ? reportPdfStorageKey(service.id, {
       // reportPhotoSetPdfSignature reuses this already-loaded `service` row
@@ -648,7 +639,6 @@ async function getOrRenderServiceReportPdf(recordId, {
     req,
     knex,
     allowUnstoredPdf: true,
-    pestPressureConfig,
     pinnedLawnAssessmentId,
     propertyHistoryEnabled,
   });

@@ -80,9 +80,10 @@ const MIN_EXPECTED_REPORT_BYTES = 50000;
 // text, so they re-render on next open. Supersedes p14, whose bust it
 // subsumes.
 // p16: pest and mosquito PDFs print no protection status row or "strong position"
-// line, and no report prints the generated next step (owner 2026-12-24). Cached
-// p15 objects carry them, so they re-render on next open. Supersedes p15, whose
-// bust it subsumes.
+// line, no report prints the generated next step, and no report prints a pest
+// pressure score, trend or meter (owner 2026-12-24). Cached
+// p15 objects carry them, so they re-render on next open. Supersedes p15,
+// whose bust it subsumes.
 const SERVICE_REPORT_PDF_STORAGE_VERSION = 'p16-no-status-or-next-step-20261224';
 
 const s3 = new S3Client({
@@ -98,19 +99,17 @@ function assertPdfStorageConfigured() {
 
 function reportPdfStorageKey(serviceRecordId, { visibilitySignature = '' } = {}) {
   if (!serviceRecordId) throw new Error('serviceRecordId is required');
-  // visibilitySignature embeds a hash of Pest Pressure visibility config so
-  // that flipping enabled / showOnCustomerReport / enabledServiceLines /
-  // requireRecurringFrequency invalidates cached PDFs automatically (the
-  // key changes → cache miss → re-render). When omitted (legacy / non-
-  // pest-pressure callers), the key keeps its pre-Pest-Pressure shape.
+  // visibilitySignature carries every setting and per-record part that changes
+  // what the PDF shows (the callers compose it), so a change misses the cache
+  // and re-renders.
   //
-  // INVARIANT: this key is content-INSENSITIVE apart from the pest-pressure
-  // signature. The cache hit check (pdf-queue.js / reports-public.js) only
-  // compares the stored key to the expected key, so any code path that edits
-  // content the report renders — technician notes, findings, products, areas,
-  // photos, scores — MUST call invalidateServiceReportPdfCache() after the
-  // edit, or the next view/email keeps serving the stale cached PDF.
-  const sigPart = visibilitySignature ? `-pp${visibilitySignature}` : '';
+  // INVARIANT: apart from those parts the key is content-INSENSITIVE. The cache
+  // hit check (pdf-queue.js / reports-public.js) only compares the stored key to
+  // the expected key, so any code path that edits content the report renders —
+  // technician notes, findings, products, areas, photos — MUST call
+  // invalidateServiceReportPdfCache() after the edit, or the next view/email
+  // keeps serving the stale cached PDF.
+  const sigPart = visibilitySignature ? `-v${visibilitySignature}` : '';
   return `reports/${serviceRecordId}/report-${SERVICE_REPORT_PDF_STORAGE_VERSION}${sigPart}.pdf`;
 }
 
