@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_LINKED_JOBS_ONE_INVOICE=true (owner 2026-12-24 "perfect", $0/mo, dark by default because it is the switch for billing a customer's back-to-back same-day jobs on one invoice. Step 1 only so far: it shows the Same-day jobs box, with the office's Link and Unlink, and the Linked tag. It changes NO invoice, charge or text yet, so do not turn it on before the billing step ships. Off = no box, no tag. Read at call time via linkedJobsOneInvoiceLive(), strict 'true'. Kill = unset.)
  *   GATE_EMAIL_DRAFT_CLEANUP=true (owner 2026-12-23 "Yes", $0/mo, dark by default because it deletes drafts from Gmail: the nightly retention run deletes a reply draft the email agent wrote once its email was answered or the draft is 30 days old, only when nobody edited it)
  *   GATE_EMAIL_FILE_CLEANUP=true (owner 2026-12-23 "both", $0/mo, dark by default because it deletes stored files: the nightly retention run deletes stored copies of email attachments 30 days after upload, except copies a scheduled email still needs)
  *   GATE_TECH_PRICE_CHANGES=true (owner 2026-12-23 "You might need to edit prices", $0/mo, dark by default because it changes what a customer is billed: a technician may change the price of an open visit on their own route, or add an item or discount at its checkout, with a short reason, and the admins get a Billing bell each time. One visit, never its series; no limit on the amount. Off = only the office changes a price. Read at call time via techPriceChangesLive(), strict 'true'. Owner-flip only. Kill = unset.)
@@ -10468,6 +10469,13 @@ function gasStationsLive(env = process.env) {
 }
 // GATE_GAS_STATIONS reader, on its own line so gate PRs never conflict.
 module.exports.gasStationsLive = gasStationsLive;
+
+// GATE_LINKED_JOBS_ONE_INVOICE read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`.
+function linkedJobsOneInvoiceLive(env = process.env) {
+  return env.GATE_LINKED_JOBS_ONE_INVOICE === 'true';
+}
+// GATE_LINKED_JOBS_ONE_INVOICE reader, on its own line so gate PRs never conflict.
+module.exports.linkedJobsOneInvoiceLive = linkedJobsOneInvoiceLive;
 
 // GATE_FINISH_PEST_AND_BAIT read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`. Changes customer texts and emails.
 function finishPestAndBaitLive(env = process.env) {

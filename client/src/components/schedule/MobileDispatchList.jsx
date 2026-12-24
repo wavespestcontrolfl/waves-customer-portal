@@ -459,6 +459,7 @@ export function VisitFactTags({ service, done, owesCompletion }) {
   return (
     <>
       <TierMark tier={service.tier} />
+      {service.linkedJobs && <Badge tone="accent">Linked</Badge>}
       {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
       {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}
       {hasPrepaid && (
