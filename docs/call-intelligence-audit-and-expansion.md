@@ -358,7 +358,8 @@ Built on top of the commitments slice, all behind the same
   untouched AI row does not count — `staleAiRowSql`), so a promised
   estimate is reported by exactly one lane and calls processed before the
   gate flip keep their old coverage until they resolve. The callbacks lane
-  of `unworked-comms-watcher` is NOT handed off: it pages the same evening,
+  of `unworked-comms-watcher` is NOT handed off (since 2026-12-24 it feeds the
+  owner's daily list of names, not a 6:17 PM count),
   and the watchdog only rings the next morning — the Owed queue tracks the
   callback row and the morning bell is the escalation. Deleting
   `promised-estimate-watcher.js` outright is proposed for after the flip
