@@ -4492,7 +4492,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     });
     const sharedRoachCalc = await jobCard.mixForProduct('tekko', 1, { serviceId: 'svc20', dbh: sharedRoachDb, deps: { buildPlan: jest.fn() }, now: new Date('2028-03-10T15:00:00Z') });
     expect(sharedRoachCalc.amount).toBe(2);
-    expect(sharedRoachCalc.warnings.join(' ')).toContain('German Cockroach Cleanout: Protocol use: Inside: cracks, crevices and spots');
+    expect(sharedRoachCalc.warnings.join(' ')).toContain('German Cockroach Cleanout: Protocol use: Backup, when there is no Gentrol — Inside: cracks, crevices and spots');
     expect(sharedRoachCalc.warnings.join(' ')).toContain('Vehicle Cockroach Cleanout: Protocol use: Vehicle: cracks and spots, light application — Do not wet carpet; keep off electrical parts');
 
     // March Mainspring preserves the field guide's visit-specific condition ("If you find: Whitefly") alongside its broader foliar line.

@@ -312,6 +312,124 @@ describe('CreateProjectModal queued-photo exits', () => {
   });
 });
 
+describe('the WDO form looks up its property by itself', () => {
+  const TREATED = { previousTreatment: 'yes', confidence: 'high', treatmentNotes: 'Tented for drywood termites in 2019.', permits: [{ type: 'Roof', date: '2020' }] };
+  const lookups = () => fetch.mock.calls.map(([url]) => String(url)).filter((url) => /wdo-(intelligence|history)$/.test(url));
+  const pressed = () => within(field('previous_treatment_evidence')).getByRole('button', { pressed: true }).textContent;
+
+  function open({ history = TREATED, wait, on = true, saved } = {}) {
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/types')) return jsonResponse({ types: PROJECT_TYPES, wdoAutoLookup: on });
+      if (u.endsWith('/wdo-intelligence')) return jsonResponse({ propertyProfile: { yearBuilt: 1999 }, suggestedFindings: { structure_type: 'Wood Frame', inspection_scope: 'Attic' } });
+      if (u.endsWith('/wdo-history')) return Promise.resolve(wait).then(() => (history ? jsonResponse({ history }) : { ok: false, json: async () => ({ error: 'x' }) }));
+      if (saved && u.endsWith('/admin/projects/p-1')) return jsonResponse({ project: saved, photos: [] });
+      return base(url, opts);
+    });
+    renderWdoSheet(saved ? { resumeProjectId: 'p-1' } : {});
+    return waitFor(() => expect(field('property_address').value).toContain('High Bell'));
+  }
+
+  it('fills the construction and a treatment on record, once, and leaves what only the licensee knows', async () => {
+    await open();
+    await screen.findByText('Records show a past treatment. Check it before you sign.');
+    expect(pressed()).toBe('Yes');
+    expect(field('previous_treatment_notes').value).toBe('Per property records: Tented for drywood termites in 2019.');
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    expect(field('inspection_scope').value).toBe('');
+    expect(field('comments').value).toBe('');
+    expect(pad.clear).toHaveBeenCalled();
+    expect(lookups()).toHaveLength(2);
+    expect(screen.queryByText('mock-load-profile')).toBeNull();
+  });
+
+  it('never changes an answer the licensee already tapped', async () => {
+    const gate = deferred();
+    await open({ wait: gate.promise });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    pad.clear.mockClear();
+    answer('previous_treatment_evidence', 'No');
+    gate.resolve();
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+    expect(pad.clear).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a guess', { ...TREATED, confidence: 'low' }, /^Records may show a past treatment/],
+    ['nothing found', { previousTreatment: 'no' }, /^No past treatment found/],
+    ['no clear answer', { previousTreatment: 'unknown' }, /^Records do not say/],
+    ['a failed lookup', null, /^Could not check records/],
+  ])('says so and keeps No after %s', async (_name, history, line) => {
+    await open({ history });
+    await screen.findByText(line);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+  });
+
+  it('drops an answer about an address that was changed meanwhile', async () => {
+    const gate = deferred();
+    await open({ wait: gate.promise });
+    await screen.findByText(/^Checking records/);
+    fireEvent.change(field('property_address'), { target: { value: '2 Other Road' } });
+    gate.resolve();
+    await waitFor(() => expect(screen.queryByText(/^Checking records/)).toBeNull());
+    expect(pressed()).toBe('No');
+    expect(lookups()).toHaveLength(2);
+  });
+
+  it('clears a signature drawn before the construction was filled in', async () => {
+    await open({ history: { previousTreatment: 'no' } });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    expect(pressed()).toBe('No');
+    expect(pad.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('still warns of a possible past treatment when the report is opened again', async () => {
+    const saved = {
+      id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 },
+      wdo_history: { ...TREATED, confidence: 'low' }, findings: { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' },
+    };
+    await open({ saved });
+    await screen.findByText(/^Records may show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+    expect(lookups()).toHaveLength(0);
+  });
+
+  it.each(['a saved report', 'a draft on this phone'])('keeps the No in %s that has no lookup yet, and says what the records show', async (kind) => {
+    const findings = { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' };
+    if (kind === 'a saved report') {
+      await open({ saved: { id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', findings } });
+    } else {
+      const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (
+        key.startsWith('waves_project_draft_') ? JSON.stringify({ projectType: 'wdo_inspection', customerId: '9', findings }) : null));
+      await open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+      read.mockRestore();
+    }
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+  });
+
+  it('does not pay again for a saved report, or run at all while switched off', async () => {
+    const saved = {
+      id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 }, wdo_history: TREATED,
+      findings: { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' },
+    };
+    await open({ saved });
+    expect(pressed()).toBe('No');
+    expect(lookups()).toHaveLength(0);
+    cleanup();
+    await open({ on: false });
+    expect(screen.getByText('mock-load-profile')).toBeTruthy();
+    expect(lookups()).toHaveLength(0);
+  });
+});
+
 describe('wdoFeeSeedFromVisit', () => {
   it('seeds the net visit price for a single-line WDO visit', () => {
     expect(wdoFeeSeedFromVisit({ estimatedPrice: 150, serviceAddons: [] })).toBe(150);

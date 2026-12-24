@@ -1,4 +1,4 @@
-// Rules for the headline over each report chart: { figure, line, bad }, one number and the rest of its sentence.
+// Rules for the words over each report chart: { say, sub, bad }. `say` is what the chart shows; `sub` is one gray line on what it is.
 // Every sentence is fixed (searchHeadlines.js, salesHeadlines.js, teamHeadlines.js) and filled with the chart's own
 // numbers, so it can never say something the chart does not show. No model writes these. Problems come first.
 

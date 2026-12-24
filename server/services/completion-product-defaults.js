@@ -91,6 +91,8 @@
  */
 
 const { matchServiceProtocol, followupVisitMatch } = require('./protocol-matcher');
+const { cardKeyFor, CARD_COLUMNS } = require('./reservice-pest-card');
+const { backupTakesOver, cardBackups } = require('../utils/protocol-backup-product');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
@@ -281,7 +283,7 @@ function cardSprayersFor(rows, catalogRows) {
 // resolves to source 'none' (a deliberate "nothing curated for a
 // follow-up yet", never the cleanout mix a fresh initial visit gets).
 function pickerNamesForVisit(programKey, visit) {
-  if (programKey !== 'bee_wasp' || !Array.isArray(visit?.mixRates)) return [];
+  if (!(programKey === 'bee_wasp' || visit?.reserviceCard) || !Array.isArray(visit?.mixRates)) return [];
   return dedupeEntries(visit.mixRates.map((r) => r?.product)).map((e) => e.name);
 }
 
@@ -311,17 +313,29 @@ function resolveCompletionDefaultProductNames({
 
   const entries = dedupeEntries(visit?.completionDefaultProducts);
   const protocolNames = entries.map(entry => entry.name);
+  const backups = cardBackups(visit);
   if (protocolNames.length) {
     return {
       programKey, matchedVisit, source: 'protocol_visit', entries, names: protocolNames,
-      pickerNames: [], ...lineFactsByName(visit, protocolNames), cardRateLines: cardRateLines(visit), sprayerRows: sprayerRows(visit),
+      backups,
+      pickerNames: [], ...lineFactsByName(visit, [...protocolNames, ...backups.map((backup) => backup.name)]), cardRateLines: cardRateLines(visit), sprayerRows: sprayerRows(visit),
     };
   }
 
   // Bee & Wasp keeps completionDefaultProducts empty (species ID/referral first),
-  // but exposes its mixRates products as 1-tap picker pills on Fast Complete.
+  // but exposes its mixRates products as 1-tap picker pills on Fast Complete. The Ant Re-Service card does the same: the
+  // tech taps the inside product, the outside one or both, so a product is never recorded where it was not used.
   const pickerNames = pickerNamesForVisit(programKey, visit);
   return { programKey, matchedVisit, source: 'none', entries: [], names: [], pickerNames, ...lineFactsByName(visit, pickerNames), cardRateLines: cardRateLines(visit), sprayerRows: sprayerRows(visit) };
+}
+
+// The list with a product that is out replaced by its card's backup (utils/protocol-backup-product.js).
+function entriesOnHand({ entries, backups = [] }, catalogRows) {
+  const row = (name) => resolveCatalogProductForName(name, catalogRows);
+  return entries.map((entry) => {
+    const backup = backups.find((item) => item.backupFor === entry.name);
+    return backup && backupTakesOver(row(entry.name), row(backup.name)) ? { ...entry, name: backup.name } : entry;
+  });
 }
 
 function resolvePickerProducts(pickerNames, resolved, catalogRows, cardRates) {
@@ -390,7 +404,7 @@ async function loadActiveCatalogWithAliases(db) {
     })
     .select(
       'id', 'name', 'category', 'formulation', 'application_method',
-      'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'epa_reg_number',
+      'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'epa_reg_number', 'inventory_on_hand',
     )
     .catch(() => []);
   if (!rows.length) return rows;
@@ -501,7 +515,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       .where({ id: serviceId })
       .first(
         'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
-        'scheduled_date', 'followup_source_service_id', 'recurring_parent_id', 'recurring_ongoing',
+        'scheduled_date', 'followup_source_service_id', 'recurring_parent_id', 'recurring_ongoing', ...CARD_COLUMNS,
       );
     if (!scheduled) return empty;
 
@@ -511,7 +525,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
     const resolved = confirmedNoCard(resolveCompletionDefaultProductNames({
       protocols: protocolSet,
       serviceType: scheduled.service_type,
-      serviceKey: keyRead === KEY_UNREAD ? null : keyRead,
+      serviceKey: keyRead === KEY_UNREAD ? null : cardKeyFor(scheduled, keyRead),
       month,
       isFollowup: !!scheduled.followup_source_service_id || await isLaterPackageVisit(db, scheduled, { protocols: protocolSet }),
     }), keyRead);
@@ -537,7 +551,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
     );
 
     const catalogRows = await loadActiveCatalogWithAliases(db);
-    const { products, unresolved } = resolveCatalogEntries(resolved.entries, resolved, catalogRows);
+    const { products, unresolved } = resolveCatalogEntries(entriesOnHand(resolved, catalogRows), resolved, catalogRows);
     const cardRates = cardRatesFor(rateLines, catalogRows, hints);
     const cardSprayers = cardSprayersFor(resolved.sprayerRows, catalogRows);
     const pickerProducts = resolvePickerProducts(pickerNames, resolved, catalogRows, cardRates);
