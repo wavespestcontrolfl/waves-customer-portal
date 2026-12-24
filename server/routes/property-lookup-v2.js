@@ -6615,7 +6615,7 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
       evidence = await resolveCalculateQualifyingEvidence(options || {});
       v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
       v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
-      await stampQuarterlyPestAtHome(v1Input, require('../models/db'), { customerId: options?.existingCustomerId, streetScope: evidence.perPropertyStreetScope });
+      await stampQuarterlyPestAtHome(v1Input, require('../models/db'), { customerId: options?.existingCustomerId, lead, address: options?.address });
       require('../services/estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, evidence);
       if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
         const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');

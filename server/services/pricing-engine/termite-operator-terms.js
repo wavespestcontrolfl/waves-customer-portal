@@ -42,13 +42,12 @@ function normalizeOperatorTermiteTerms(raw) {
 }
 
 // The terms as the pricer takes them, or null when this quote cannot carry them. The lower floor needs QUARTERLY pest
-// (owner 2026-12-24), on this quote or already active at this home: the server's own read is on the terms, and the
-// account's live services must still hold pest. Monthly, every-other-month and one-time pest do not count.
+// (owner 2026-12-24), on this quote or already active at this home (the server's own read, kept on the terms).
+// Monthly, every-other-month and one-time pest do not count.
 function termiteTermsForPricing(input, plan, quarterlyPestQuoted) {
   const terms = plan === 'annual_monitoring' ? normalizeOperatorTermiteTerms(input?.[OPERATOR_TERMITE_TERMS_KEY]) : null;
   if (!terms) return null;
-  const priors = Array.isArray(input.priorQualifyingServices) ? input.priorQualifyingServices : [];
-  const hasPestPlan = quarterlyPestQuoted || (terms.quarterlyPestAtHome === true && priors.includes('pest_control'));
+  const hasPestPlan = quarterlyPestQuoted || terms.quarterlyPestAtHome === true;
   // Worked out on every pricing, never replayed: a customer who drops pest leaves the withPest floor.
   const floors = terms.yearlyFloors || liveYearlyFloors();
   return { ...terms, yearlyFloor: hasPestPlan ? floors.withPest : floors.alone };
@@ -60,14 +59,19 @@ function matchedYearlyFee(ourFee, terms) {
   return Math.min(ourFee, Math.max(Math.floor(terms.otherYearlyPrice), terms.yearlyFloor));
 }
 
+// Does this saved quote's yearly fee change with quarterly pest?
+function savedFeeDependsOnPest(estimateData) {
+  const terms = normalizeOperatorTermiteTerms(estimateData?.[OPERATOR_TERMITE_TERMS_KEY]);
+  const ours = estimateData?.result?.results?.tmBait?.termiteTermsApplied?.ourAnnualFee;
+  if (!terms?.yearlyFloors || !ours) return false;
+  const feeAt = (yearlyFloor) => matchedYearlyFee(ours, { ...terms, yearlyFloor });
+  return feeAt(terms.yearlyFloors.withPest) !== feeAt(terms.yearlyFloors.alone);
+}
+
 // A saved quote's customer page swaps pest schedules without repricing termite. When the met price depends on the
 // schedule, only the quoted one is offered: another schedule is a new quote from the office.
 function pestTiersOffered(tiers, estimateData, quotedPestVisits) {
-  const terms = normalizeOperatorTermiteTerms(estimateData?.[OPERATOR_TERMITE_TERMS_KEY]);
-  const ours = estimateData?.result?.results?.tmBait?.termiteTermsApplied?.ourAnnualFee;
-  if (!terms?.yearlyFloors || !ours) return tiers;
-  const { withPest, alone } = terms.yearlyFloors;
-  if (matchedYearlyFee(ours, { ...terms, yearlyFloor: withPest }) === matchedYearlyFee(ours, { ...terms, yearlyFloor: alone })) return tiers;
+  if (!savedFeeDependsOnPest(estimateData)) return tiers;
   return tiers.filter((tier) => Number(tier?.apps || tier?.v) === Number(quotedPestVisits));
 }
 
@@ -83,15 +87,29 @@ function postedOperatorTermiteTerms(body) {
   return operatorTermiteTermsReplay({ [OPERATOR_TERMITE_TERMS_KEY]: posted });
 }
 
-// Before every preview and save: does this customer already have quarterly pest at the quoted home? An unreadable
-// address is no; a failed read throws, so the caller refuses instead of guessing a price.
-async function stampQuarterlyPestAtHome(carrier, database, { customerId, streetScope }) {
+// Before every preview and save: does this customer already have quarterly pest at the quoted home? A preview that holds
+// only a lead names it, and the save's own rule finds its customer. An unreadable address is no; a failed read throws,
+// so the caller refuses instead of guessing a price.
+async function stampQuarterlyPestAtHome(carrier, database, { customerId, lead, address }) {
   const terms = carrier?.[OPERATOR_TERMITE_TERMS_KEY];
   if (!terms) return;
   const { quarterlyPestAtHome, ...rest } = terms;
-  const known = Boolean(customerId && streetScope && rest.otherYearlyPrice !== null);
-  const found = known && await require('../waveguard-existing-services').hasQuarterlyPestAtStreet(database, customerId, streetScope);
-  carrier[OPERATOR_TERMITE_TERMS_KEY] = found ? { ...rest, quarterlyPestAtHome: true } : rest;
+  carrier[OPERATOR_TERMITE_TERMS_KEY] = rest;
+  if (rest.otherYearlyPrice === null) return;
+  const id = customerId || await require('../admin-estimate-persistence').leadCustomerIdForPreview(database, lead);
+  const found = await require('../waveguard-existing-services').hasQuarterlyPestAtAddress(database, id, address);
+  if (found) carrier[OPERATOR_TERMITE_TERMS_KEY] = { ...rest, quarterlyPestAtHome: true };
+}
+
+// An open quote whose fee leaned on that pest plan, each time it is shown or accepted: true once the plan is gone or
+// changed, or cannot be read. The caller then asks for a new quote; it never re-prices what was sent.
+async function quarterlyPestAtHomeLapsed(estimateData, database, { customer_id: customerId, address }) {
+  if (estimateData?.[OPERATOR_TERMITE_TERMS_KEY]?.quarterlyPestAtHome !== true || !savedFeeDependsOnPest(estimateData)) return false;
+  try {
+    return !(await require('../waveguard-existing-services').hasQuarterlyPestAtAddress(database, customerId, address));
+  } catch {
+    return true;
+  }
 }
 
 // Save time: only an admin sets or clears the terms; any other save keeps the row's. Runs after the save has read
@@ -123,5 +141,6 @@ module.exports = {
   operatorTermiteTermsReplay,
   postedOperatorTermiteTerms,
   stampQuarterlyPestAtHome,
+  quarterlyPestAtHomeLapsed,
   sanitizeClientOperatorTermiteTerms,
 };

@@ -416,19 +416,29 @@ async function loadExistingQualifyingServiceKeys(database, customerId, { streetS
   return qualifyingKeysFromRows(await filterRowsToStreet(database, rows, streetScope));
 }
 
-// Quarterly recurring pest at ONE street: the termite price match's lower floor (termite-operator-terms.js). It moves a
-// price, so the street must be proven: a visit no one can place is a no, and a failed read throws.
-async function hasQuarterlyPestAtStreet(database, customerId, streetScope) {
-  const rows = await loadExistingRecurringQualifyingRows(database, customerId, { strict: true });
+// Quarterly recurring pest at ONE address: the termite price match's lower floor (termite-operator-terms.js). It moves a
+// price, so only a live upcoming visit counts (planGate: false runs those checks whatever the tier rollout says) and its
+// street must be proven: a visit no one can place is skipped, and a failed read throws.
+async function hasQuarterlyPestAtAddress(database, customerId, address) {
+  const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
+  const estimateStreet = normalizedEstimateStreet(address);
+  if (!customerId || !estimateStreet) return false;
   const { normalizeRecurringPattern } = require('./recurring-appointment-seeder');
-  const quarterlyPest = rows.filter((row) => qualifyingKeysForRow(row).includes('pest_control')
-    && normalizeRecurringPattern(row.recurring_pattern) === 'quarterly');
-  try {
-    return (await filterRowsToStreet(database, quarterlyPest, { ...streetScope, requireSharedLocality: true })).length > 0;
-  } catch (err) {
-    if (err.code === 'STREET_UNPROVABLE') return false;
-    throw err;
+  const rows = (await loadExistingRecurringQualifyingRows(database, customerId, { strict: true, planGate: false }))
+    .filter((row) => qualifyingKeysForRow(row).includes('pest_control') && normalizeRecurringPattern(row.recurring_pattern) === 'quarterly');
+  const home = await database('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip');
+  const scope = {
+    estimateStreet, requireSharedLocality: true,
+    customerPrimaryStreet: normalizedStampedStreet(home?.address_line1, home?.address_line2, home?.city, home?.zip),
+  };
+  for (const row of rows) {
+    const here = await filterRowsToStreet(database, [row], scope).catch((err) => {
+      if (err.code === 'STREET_UNPROVABLE') return [];
+      throw err;
+    });
+    if (here.length) return true;
   }
+  return false;
 }
 
 // Existing-customer qualifying evidence for an estimate, split by PURPOSE
@@ -803,7 +813,7 @@ module.exports = {
   qualifyingKeysForRow,
   qualifyingKeysFromRows,
   loadExistingQualifyingServiceKeys,
-  hasQuarterlyPestAtStreet,
+  hasQuarterlyPestAtAddress,
   resolveCustomerQualifyingEvidence,
   loadOwnedRecurringServiceKeys,
   ownershipKeysForRow,

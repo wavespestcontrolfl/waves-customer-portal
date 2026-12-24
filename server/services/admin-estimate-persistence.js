@@ -3063,7 +3063,7 @@ async function resolveEstimateWritePayload({
       throw errorWithStatus('Could not confirm this customer\'s visit history. Retry the save.', 503);
     }
   }
-  await stampQuarterlyPestAtHome(trustedEstimateData, database, { customerId: body.customerId, streetScope: perPropertyStreetScope })
+  await stampQuarterlyPestAtHome(trustedEstimateData, database, { customerId: body.customerId, address: body.address })
     .catch((err) => {
       logger.warn(`[admin-estimate] quarterly pest lookup failed — refusing save: ${err.message}`);
       throw errorWithStatus('Could not confirm this customer\'s existing services. Retry the save.', 503);

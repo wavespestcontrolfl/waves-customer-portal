@@ -6495,6 +6495,8 @@ Free station setup (2026-12-24): GET `/api/estimates/:token/data` can carry a `t
 Its line in `proposal.buildings[].lineItems[]` carries `noCharge: true`, so the document page prints the words, not $0.00.
 When the termite price on such a quote depends on the pest schedule, `pricing.frequencies` holds the quoted schedule only, and an
 accept that names another gets the existing 400 (`selectedFrequency is not available for this estimate`).
+When that price leaned on quarterly pest already active at the home and the plan is gone, changed or unreadable, the open quote
+answers the existing `quoteRequired` with reason `membership_lapsed_requote`, and accept refuses.
 The staff fields behind it (`operatorTermiteTerms`, `termiteTermsApplied`) are stripped from every public payload, and a
 public, website, app or accept request that carries either one is ignored: pricing reads them from the estimate row only.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a

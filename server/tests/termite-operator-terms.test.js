@@ -14,7 +14,6 @@ const { NEW_TERMITE_BAIT_OFFER: OFFER } = require('../services/pricing-engine/ne
 const Terms = require('../services/pricing-engine/termite-operator-terms');
 const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
 const estimatePublic = require('../routes/estimate-public');
-const { normalizedEstimateStreet } = require('../services/estimate-property-linkage');
 
 // The live yearly price: $249 at 8 stations and $10 for each one over 8; setup $30, then $27 past 8.
 // The two lowest prices here are made up: the real ones are in Settings only.
@@ -72,12 +71,9 @@ describe('the yearly price we meet', () => {
     expect(bait(price(20, free(205), { services: { oneTimePest: {} } })).annualFee).toBe(235);
   });
 
-  test('pest already active counts only when the save found it quarterly at this home, and only while it is active', () => {
-    const here = { ...free(205), quarterlyPestAtHome: true };
-    expect(bait(price(20, here, { priorQualifyingServices: ['pest_control'] })).annualFee).toBe(205);
+  test('pest already active counts only when the server found it quarterly at this home', () => {
+    expect(bait(price(20, { ...free(205), quarterlyPestAtHome: true })).annualFee).toBe(205);
     expect(bait(price(20, free(205), { priorQualifyingServices: ['pest_control'] })).annualFee).toBe(235);
-    expect(bait(price(20, here, { priorQualifyingServices: ['lawn_care'] })).annualFee).toBe(235);
-    expect(bait(price(20, here)).annualFee).toBe(235);
   });
 
   test.each([[null], [undefined], [''], ['  '], ['$240'], ['abc'], [0], [-5], [NaN], [true], [[]], [{}], [99999]])(
@@ -175,7 +171,7 @@ describe('a saved quote', () => {
 
 describe('finding quarterly pest at the quoted home', () => {
   const HOME = { address_line1: '12 Example Way', city: 'Bradenton', zip: '34211' };
-  const scope = { estimateStreet: normalizedEstimateStreet('12 Example Way, Bradenton, FL 34211'), customerPrimaryStreet: normalizedEstimateStreet('12 Example Way, Bradenton, FL 34211') };
+  const ADDRESS = '12 Example Way, Bradenton, FL 34211';
   const visit = (more) => ({
     id: 'v1', service_type: 'Quarterly Pest Control', recurring_pattern: 'quarterly', scheduled_date: '2099-01-05', status: 'confirmed',
     service_address_line1: HOME.address_line1, service_address_city: HOME.city, service_address_zip: HOME.zip, ...more,
@@ -192,9 +188,9 @@ describe('finding quarterly pest at the quoted home', () => {
     };
     return q;
   };
-  const found = async (rows, { terms = free(205), streetScope = scope, customerId = 'c1', ...failing } = {}) => {
+  const found = async (rows, { terms = free(205), address = ADDRESS, customerId = 'c1', ...failing } = {}) => {
     const carrier = { operatorTermiteTerms: terms };
-    await Terms.stampQuarterlyPestAtHome(carrier, database(rows, failing), { customerId, streetScope });
+    await Terms.stampQuarterlyPestAtHome(carrier, database(rows, failing), { customerId, address });
     return carrier.operatorTermiteTerms.quarterlyPestAtHome === true;
   };
 
@@ -209,11 +205,40 @@ describe('finding quarterly pest at the quoted home', () => {
     const linked = visit({ service_address_line1: null, service_address_city: null, service_address_zip: null, property_id: 'p2' });
     await expect(found([linked], { propertyFail: true })).rejects.toThrow('property read failed');
     expect(await found([linked])).toBe(false);
+    expect(await found([linked, visit()])).toBe(true);
+  });
+
+  test('a past, cancelled-series, callback or one-time visit is not an active plan, with the tier rollout on or off', async () => {
+    const gates = require('../config/feature-gates');
+    for (const on of [true, false]) {
+      const gate = jest.spyOn(gates, 'isEnabled').mockReturnValue(on);
+      expect(await found([visit()])).toBe(true);
+      for (const stale of [{ scheduled_date: '2026-01-05' }, { is_callback: true }, { source: 'estimate-accept' }]) expect(await found([visit(stale)])).toBe(false);
+      gate.mockRestore();
+    }
+  });
+
+  test('a sent quote that leaned on it asks for a new quote once the plan is gone, changed or unreadable', async () => {
+    const db = require('../models/db');
+    const open = async (rows, { terms = { ...free(205), quarterlyPestAtHome: true, yearlyFloors: FLOORS }, status = 'sent', ...failing } = {}) => {
+      db.mockImplementation(database(rows, failing));
+      const saved = savedQuote(20, free(205), {});
+      const estimate = { id: 'e1', status, customer_id: 'c1', address: ADDRESS, estimate_data: { ...saved, operatorTermiteTerms: terms } };
+      await estimatePublic.reconcileFrozenMembershipSnapshot(estimate);
+      return estimate.estimate_data.membershipLapsedRequote === true;
+    };
+    expect(await open([visit()])).toBe(false);
+    expect(await open([])).toBe(true);
+    expect(await open([visit({ recurring_pattern: 'monthly' })])).toBe(true);
+    expect(await open([visit()], { fail: true })).toBe(true);
+    expect(await open([], { status: 'accepted' })).toBe(false);
+    expect(await open([], { terms: { ...free(260), quarterlyPestAtHome: true, yearlyFloors: FLOORS } })).toBe(false);
+    expect(await open([], { terms: { ...free(205), yearlyFloors: FLOORS } })).toBe(false);
   });
 
   test('an unknown home, no customer or no price to meet never counts, and an old answer on the row is cleared', async () => {
     const old = { ...free(205), quarterlyPestAtHome: true };
-    expect(await found([visit()], { streetScope: null, terms: old })).toBe(false);
+    expect(await found([visit()], { address: '', terms: old })).toBe(false);
     expect(await found([visit()], { customerId: null, terms: old })).toBe(false);
     expect(await found([visit()], { terms: { ...old, otherYearlyPrice: null } })).toBe(false);
   });
@@ -294,7 +319,7 @@ describe('who can set it', () => {
       const chain = new Proxy({ columnInfo: async () => ({}), first: async () => null, then: (ok, no) => Promise.resolve([]).then(ok, no) },
         { get: (known, key) => known[key] || (() => chain) });
       require('../models/db').mockImplementation(() => chain);
-      lookup = jest.spyOn(services, 'hasQuarterlyPestAtStreet').mockResolvedValue(true);
+      lookup = jest.spyOn(services, 'hasQuarterlyPestAtAddress').mockResolvedValue(true);
     });
     afterEach(() => lookup.mockRestore());
 
@@ -302,14 +327,23 @@ describe('who can set it', () => {
       const live = async () => true;
       const saved = await staffSave(free(150), live, { customerId: 'c1', address: HOME });
       expect(saved.operatorTermiteTerms.quarterlyPestAtHome).toBe(true);
-      expect(lookup).toHaveBeenCalledWith(expect.anything(), 'c1', expect.objectContaining({ estimateStreet: normalizedEstimateStreet(HOME) }));
+      expect(lookup).toHaveBeenCalledWith(expect.anything(), 'c1', HOME);
       lookup.mockRejectedValue(new Error('db down'));
       await expect(staffSave(free(150), live, { customerId: 'c1', address: HOME })).rejects.toMatchObject({ statusCode: 503 });
     });
 
+    test('the preview of a quote that holds only a lead reads the lead\'s customer, as its save does', async () => {
+      const lead = { id: 'lead', customer_id: 'c9', status: 'new', phone: '9415550100', email: null };
+      const table = (name) => { const q = { where: () => q, whereNull: () => q, first: async () => ({ leads: lead, customers: { id: 'c9' } }[name] || null) }; return q; };
+      const carrier = { operatorTermiteTerms: free(205) };
+      await Terms.stampQuarterlyPestAtHome(carrier, table, { lead: { leadId: '11111111-1111-4111-8111-111111111111', customerPhone: '9415550100' }, address: HOME });
+      expect(lookup).toHaveBeenCalledWith(table, 'c9', HOME);
+      expect(carrier.operatorTermiteTerms.quarterlyPestAtHome).toBe(true);
+    });
+
     test('the preview reads it the same way', async () => {
       expect((await preview(free(150), { existingCustomerId: 'c1', address: HOME })).status).toBe(200);
-      expect(lookup).toHaveBeenCalledWith(expect.anything(), 'c1', expect.objectContaining({ estimateStreet: normalizedEstimateStreet(HOME) }));
+      expect(lookup).toHaveBeenCalledWith(expect.anything(), 'c1', HOME);
       lookup.mockRejectedValue(new Error('db down'));
       expect((await preview(free(150), { existingCustomerId: 'c1', address: HOME })).status).toBe(503);
     });

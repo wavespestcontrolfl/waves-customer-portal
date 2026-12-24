@@ -9542,6 +9542,13 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
       ? JSON.parse(estimate.estimate_data)
       : (estimate.estimate_data || null);
     if (!estData) return;
+    if (await quarterlyPestAtHomeLapsed(estData, db, estimate)) {
+      estData.membershipLapsedRequote = true;
+      invalidateSendSnapshotPricingBundle(estData);
+      estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
+      clearEstimatePricingCache(estimate.id);
+      return { ok: false, error: 'membership_lapsed_requote' };
+    }
     const snapshot = estData.membershipSnapshot;
     const frozenSnapshot = !!(snapshot && snapshot.isExistingCustomer);
     // EVERY membership artifact the cleanup below removes must also arm the
@@ -31024,7 +31031,7 @@ function sanitizePublicOneTimeBreakdown(breakdown) {
 // a payload carries it, in a list or as a scalar (normalizeOneTimeBreakdown copies the first warning into the row's `reason`).
 const WDO_STAFF_NOTE_MARKER = require('../services/pricing-engine/constants').SPECIALTY.wdo.sizeTable.staffNoteMarker;
 const { INTERNAL_PRICE_OVERRIDE_KEYS } = require('../services/pricing-engine/line-price-raises');
-const { OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, operatorTermiteTermsReplay, pestTiersOffered } = require('../services/pricing-engine/termite-operator-terms');
+const { OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, operatorTermiteTermsReplay, pestTiersOffered, quarterlyPestAtHomeLapsed } = require('../services/pricing-engine/termite-operator-terms');
 const STRIPPED_INTERNAL_KEYS = new Set(['marginFloorMonthly', 'termiteTermsApplied', OPERATOR_TERMITE_TERMS_KEY, ...INTERNAL_PRICE_OVERRIDE_KEYS]);
 const isWdoStaffNote = (value) => typeof value === 'string' && value.startsWith(WDO_STAFF_NOTE_MARKER);
 function stripInternalMarginFieldsDeep(value, depth = 0) {
