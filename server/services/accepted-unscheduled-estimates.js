@@ -6,6 +6,7 @@
 // admin-alert-relevance.js (auto-closing doneWhen='visit_booked' alerts).
 
 const { excludeAssessmentBookings } = require('./assessment-booking');
+const { isReService } = require('./re-service');
 const { etDateString } = require('../utils/datetime-et');
 
 const TERMINAL_UNBOOKED_STATUSES = Object.freeze(['cancelled', 'rescheduled', 'skipped', 'no_show']);
@@ -61,7 +62,7 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
   const q = excludeAssessmentBookings(
     conn('scheduled_services as ss')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id)'))
+      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id, ss.followup_source_service_id)'))
       .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
       .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
     'ss',
@@ -74,11 +75,17 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
     'ss.id',
     'ss.customer_id',
     'ss.source_estimate_id',
+    'ss.is_callback',
+    'ss.service_type',
+    'sv.service_key',
+    'sv.name as service_name',
     conn.raw('COALESCE(origin.created_at, ss.created_at) as created_at'),
     conn.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as scheduled_date_et"),
   );
 
-  return (await q) || [];
+  // A free re-service sells nothing, so only a quote it names can count it: it goes by no customer.
+  const freeReturn = (v) => v.is_callback || isReService({ serviceKey: v.service_key, serviceName: v.service_name, serviceType: v.service_type });
+  return ((await q) || []).map((v) => (freeReturn(v) ? { ...v, customer_id: null } : v));
 }
 
 /**

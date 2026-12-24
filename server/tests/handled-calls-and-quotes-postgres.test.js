@@ -130,12 +130,16 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
 
   describe('a customer with other visits', () => {
     const rows = () => mockTrx('estimates').select('*');
-    // The customer's plan from before the quote, with an occurrence and an included follow-up added to the calendar after it.
+    // The customer's plan from before the quote, with an occurrence, included follow-ups and free re-services added to the calendar after it.
     async function olderSeries(id) {
       const parent = await visit(id, { created_at: hours(-2000), is_recurring: true, scheduled_date: etDateString(hours(-1900)), status: 'completed' });
       await visit(id, { created_at: hours(-2000), recurring_parent_id: parent, is_recurring: true, scheduled_date: etDateString(hours(100)) });
       await visit(id, { created_at: hours(1), recurring_parent_id: parent, is_recurring: true, scheduled_date: etDateString(hours(2000)) });
       await visit(id, { created_at: hours(-1), parent_service_id: parent, followup_included: true, scheduled_date: etDateString(hours(90)) });
+      await visit(id, { created_at: hours(-1), followup_source_service_id: parent, scheduled_date: etDateString(hours(91)) });
+      // Free re-services, with and without the callback flag.
+      await visit(id, { created_at: hours(-1), is_callback: true, scheduled_date: etDateString(hours(92)) });
+      await visit(id, { created_at: hours(-1), service_type: 'Pest Control Re-Service', scheduled_date: etDateString(hours(93)) });
     }
 
     test('an accepted quote still needs its visit while only their older plan is on the calendar', async () => {
