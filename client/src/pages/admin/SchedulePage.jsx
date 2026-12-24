@@ -15,6 +15,7 @@ import {
   findNearestPin,
   framedView,
   layoutPins,
+  tapHitsStation,
   nudgeStationPoint,
   overlapsOtherPin,
   svgPointFromClient,
@@ -11715,8 +11716,7 @@ export function StationMarkingStep({
 
   const applyCanvasTap = (pt) => {
     if (armedMoveKey) {
-      const occupied = nearestPin(pt);
-      if (occupied && occupied.key !== armedMoveKey) return;
+      if (tapHitsStation(pinned, pt, { ownKey: armedMoveKey, rect: svgRef.current?.getBoundingClientRect(), view })) return;
       const target = stations.find((s) => s.key === armedMoveKey);
       const origin = target?.shape ? { cx: target.shape.cx, cy: target.shape.cy } : null;
       commitMove(armedMoveKey, origin, pt, { selectAfter: true });
@@ -11724,7 +11724,7 @@ export function StationMarkingStep({
       return;
     }
     if (addMode) {
-      if (nearestPin(pt) || stations.length >= maxStations) return;
+      if (tapHitsStation(pinned, pt, { rect: svgRef.current?.getBoundingClientRect(), view }) || stations.length >= maxStations) return;
       setMoveHint("");
       onAddStation({ cx: pt.x, cy: pt.y });
       return;

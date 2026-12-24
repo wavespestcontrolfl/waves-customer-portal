@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STATION_FULL_VIEW, createStationPointerGesture, framedView, layoutPins, pictureSpots } from './stationPinGeometry';
+import { STATION_FULL_VIEW, createStationPointerGesture, framedView, layoutPins, pictureSpots, tapHitsStation } from './stationPinGeometry';
 
 const HOUSE = [{ cx: 0.4, cy: 0.35 }, { cx: 0.6, cy: 0.35 }, { cx: 0.6, cy: 0.65 }, { cx: 0.4, cy: 0.65 }];
 const stations = (spots) => spots.map((shape, key) => ({ key, shape }));
@@ -18,6 +18,26 @@ describe('pictureSpots', () => {
     expect(pictureSpots(HOUSE, 'trapping')).toEqual(HOUSE.map(spotOf));
     expect(pictureSpots(HOUSE.slice(0, 2), 'rodent')).toEqual(HOUSE.slice(0, 2).map(spotOf));
   });
+});
+
+it('keeps every picture whole inside the photo when a station is at its edge', () => {
+  const edge = [{ cx: 0.99, cy: 0.5 }, { cx: 0.4, cy: 0.4 }, { cx: 0.4, cy: 0.6 }, { cx: 0.7, cy: 0.01 }];
+  for (const shapes of [edge, edge.slice(0, 2)]) {
+    for (const spot of pictureSpots(shapes, 'rodent')) {
+      expect(spot.x + 53 / 2).toBeLessThanOrEqual(640);
+      expect(spot.y - 33 / 2).toBeGreaterThanOrEqual(0);
+    }
+  }
+});
+
+it('will not place a station on the saved spot or the picture of another', () => {
+  const pinned = layoutPins(stations([{ cx: 0.3, cy: 0.5 }, { cx: 0.5, cy: 0.5 }, { cx: 0.7, cy: 0.5 }]), 'rodent');
+  const where = { rect: { left: 0, top: 0, width: 1000, height: 531 }, view: STATION_FULL_VIEW };
+  const { at } = pinned.find((pin) => pin.key === 0);
+  expect(tapHitsStation(pinned, { x: 0.3, y: 0.5 }, where)).toBe(true);
+  expect(tapHitsStation(pinned, { x: at.x / 640, y: at.y / 340 }, where)).toBe(true);
+  expect(tapHitsStation(pinned, { x: 0.3, y: 0.5 }, { ...where, ownKey: 0 })).toBe(false);
+  expect(tapHitsStation(pinned, { x: 0.4, y: 0.8 }, where)).toBe(false);
 });
 
 describe('framedView', () => {

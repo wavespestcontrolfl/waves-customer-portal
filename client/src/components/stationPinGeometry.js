@@ -67,6 +67,15 @@ export function findNearestPin(pinned, pt, { byPicture = false, radiusPx = STATI
   return bestDist <= radiusPx * unitsPerClientPx ? best : null;
 }
 
+// Whether a tap to place a station lands on another one: on its picture, or on its
+// saved spot, which the picture stands beside.
+export function tapHitsStation(pinned, pt, { ownKey = null, ...where } = {}) {
+  return [true, false].some((byPicture) => {
+    const hit = findNearestPin(pinned, pt, { ...where, byPicture });
+    return Boolean(hit) && hit.key !== ownKey;
+  });
+}
+
 export function overlapsOtherPin(pinned, pt, { excludeKey = null, rect = null, view = STATION_FULL_VIEW } = {}) {
   if (!pt) return false;
   const exactHit = pinned.some((station) => (
@@ -136,6 +145,9 @@ const PRODUCTS = {
   rodent: { width: 53, height: 33, lap: 9 },
 };
 const PLAIN_PIN_RADIUS = 17;
+// Room around a picture for its outline and status mark.
+const PICTURE_MARGIN = 10;
+const within = (value, inset, size) => Math.min(size - inset, Math.max(inset, value));
 
 export const productOf = (program) => (Object.hasOwn(PRODUCTS, program) ? PRODUCTS[program] : null);
 
@@ -149,20 +161,26 @@ export function pinRingRadius(program) {
 // product picture is far bigger than the station, so it stands just outside its
 // spot, away from the middle of the group (the house): it never covers the wall
 // the station sits on. The saved spot itself does not change. Fewer than three
-// pins say nothing about where the house is, so those are drawn on the spot.
+// pins say nothing about where the house is, so those are drawn on the spot. A
+// picture always stays whole inside the photo, so no number is cut off at its edge.
 export function pictureSpots(shapes, program, scale = 1) {
   const spots = shapes.map(({ cx, cy }) => ({ x: cx * STATION_FRAME_W, y: cy * STATION_FRAME_H }));
   const product = productOf(program);
-  if (!product || spots.length < 3) return spots;
+  if (!product) return spots;
+  const inPhoto = ({ x, y }) => ({
+    x: within(x, (product.width / 2 + PICTURE_MARGIN) * scale, STATION_FRAME_W),
+    y: within(y, (product.height / 2 + PICTURE_MARGIN) * scale, STATION_FRAME_H),
+  });
+  if (spots.length < 3) return spots.map(inPhoto);
   const box = boxOf(spots);
   const middle = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
   return spots.map(({ x, y }) => {
     const away = Math.hypot(x - middle.x, y - middle.y);
-    if (away < 1) return { x, y };
+    if (away < 1) return inPhoto({ x, y });
     const nx = (x - middle.x) / away;
     const ny = (y - middle.y) / away;
     const push = Math.max(0, (Math.abs(nx) * product.width + Math.abs(ny) * product.height) / 2 - product.lap) * scale;
-    return { x: x + nx * push, y: y + ny * push };
+    return inPhoto({ x: x + nx * push, y: y + ny * push });
   });
 }
 
