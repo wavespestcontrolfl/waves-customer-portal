@@ -54,6 +54,9 @@ const priceToday = (line) => (line && !(line.last?.on > line.readOn) ? line.pric
 
 const only = (list) => (list.length === 1 ? list[0] : null);
 
+// The listing of a bought item at SiteOne: the one whose last purchase is the item's.
+const listingOf = (lines, { key, size, latest }) => only(lines.filter((line) => line.key === key && line.size === size && line.last?.on === latest.on && line.last.price === latest.price));
+
 // SiteOne Partners points, with the day the monthly check read them (null when it kept an earlier reading).
 const pointsOf = (snapshot) => (snapshot?.points?.available == null ? null
   : { available: snapshot.points.available, readOn: snapshot.takenAt && !snapshot.points.carriedForward ? etDateString(new Date(snapshot.takenAt)) : null });
@@ -77,10 +80,8 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const { top, rest, checkItems, savedByItem, familyOf, ...totals } = check;
   const decisions = rows.map(toRow);
   const since = addETDays(now, -SKIP_DAYS);
-  // The listing of a finding at SiteOne: the one whose last purchase is the finding's.
-  const listingOf = ({ key, size, latest }) => only(watch.lines.filter((line) => line.key === key && line.size === size && line.last?.on === latest.on && line.last.price === latest.price));
   const withListing = (finding) => {
-    const line = listingOf(finding);
+    const line = listingOf(watch.lines, finding);
     const priceNow = priceToday(line);
     return { ...finding, itemNumber: line?.itemNumber ?? null, priceNow, readOn: priceNow == null ? null : line.readOn, overQuote: priceNow != null && line.up.quote > 0 ? line.quote : null };
   };
@@ -105,6 +106,12 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
       wentUp: watch.wentUp.filter(isNews),
     },
   };
+}
+
+/** One bought item as the list names it, with SiteOne's number and the higher of its price now and the last one paid. */
+async function listEntry(item, items, { conn = dbModule, now = new Date() } = {}) {
+  const line = listingOf((await runPriceWatch({ conn, now, items })).lines, item);
+  return { key: item.key, size: item.size, itemNumber: line?.itemNumber ?? null, seenPrice: Math.max(item.latest.price, priceToday(line) ?? 0) };
 }
 
 const text = (value, max) => (value ? String(value).slice(0, max) : null);
@@ -194,4 +201,4 @@ async function mondayNote({ conn = dbModule, now = new Date() } = {}) {
   return noteLines(week, await clearMatched(week, { conn, now }));
 }
 
-module.exports = { loadWeek, decide, clearMatched, mondayNote, noteLines, STATUSES };
+module.exports = { loadWeek, listEntry, decide, clearMatched, mondayNote, noteLines, STATUSES };

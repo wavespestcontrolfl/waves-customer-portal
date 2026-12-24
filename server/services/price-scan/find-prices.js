@@ -15,9 +15,11 @@ const { quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
 const { newestByItem } = require('./price-watch');
 const { isUnavailable } = require('./compare');
+const { listEntry } = require('./my-list');
 
 const LISTED_FOR_DAYS = 730; // a price list row this old still names the listing a newer SiteOne reading is of
 const MAX_MATCHES = 8;
+const MIN_LESS = 0.5; // dollars: pennies less is the same price
 const SAME_START = 12; // letters two names of one listing share
 const plain = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const etDay = (value) => (value instanceof Date ? value.toISOString() : String(value)).slice(0, 10); // a DATE column
@@ -149,18 +151,42 @@ function newestOfEach(offers) {
 
 const canWin = (offer) => offer.rate != null && !offer.shipping?.estimated && !offer.seller && offer.action === 'buy';
 
-// How much less than the last price we paid for one container of the same size; null when we never bought that size.
-function lessThanPaid(offer, paid) {
+// The last time we paid for one container of an offer's size, and how much less the offer is; null when we never bought that size.
+function lastPaid(offer, paid) {
   const ounces = quantityToOz(offer.pack);
-  const [last] = paid.filter((line) => line.perOz && isSameSize(line.price / line.perOz, ounces)).sort((a, b) => b.on.localeCompare(a.on));
+  return paid.filter((line) => line.perOz && isSameSize(line.price / line.perOz, ounces)).sort((a, b) => b.on.localeCompare(a.on))[0] || null;
+}
+function lessThanPaid(offer, paid) {
+  const last = lastPaid(offer, paid);
   return last ? cents(last.price - offer.delivered) : null;
+}
+
+// A price Mark can be asked to match: the store's own, delivery known and not guessed, of the brand or a generic approved now,
+// less than we last paid SiteOne, and not SiteOne's own new price for the very thing we bought.
+function canAsk(offer, paid, namesOf) {
+  const known = offer.rate != null && offer.deliveryKnown && !offer.shipping?.estimated && !offer.seller;
+  const named = offer.generic ? Boolean(offer.approvedOn) : offer.action === 'buy';
+  return known && named && offer.lessThanPaid >= MIN_LESS && !(offer.store.toLowerCase() === 'siteone' && namesOf(lastPaid(offer, paid).item).includes(offer.name));
+}
+
+// What the owner's list for Mark would say of this product, from the cheapest price Mark can be asked for.
+async function askFor(offers, { paid, items, generics, byId, conn, now }) {
+  // What a bought item goes by as an offer: its title or its product's name does not say that a brand's row was a generic.
+  const namesOf = ({ generic, productId }) => (generic ? [generic]
+    : [byId.get(productId).name, ...generics.filter((g) => g.active && isGenericProduct(byId.get(productId), g)).map((g) => g.generic_name)]);
+  const offer = offers.find((one) => canAsk(one, paid, namesOf));
+  if (!offer) return null;
+  const { item, name, title } = lastPaid(offer, paid);
+  const entry = await listEntry(item, items, { conn, now });
+  return { ...entry, offerId: offer.id, name: name === title ? name : `${name}, ${offer.pack}`, wantedPrice: offer.delivered, wantedFrom: offer.store };
 }
 
 // What we pay SiteOne now, with its price per ounce when the invoice line is one container of a size it states.
 // A generic bought under the brand's own product goes by its own name.
-function paidFor({ name, title, uom, generic, latest }) {
+function paidFor(item) {
+  const { name, title, uom, generic, latest } = item;
   const ounces = ouncesIn(title);
-  return { name: name === title ? name : generic || name, title, ...latest, perOz: ounces > 0 && isOneContainer({ title, uom, ounces }) ? latest.price / ounces : null };
+  return { item, name: name === title ? name : generic || name, title, ...latest, perOz: ounces > 0 && isOneContainer({ title, uom, ounces }) ? latest.price / ounces : null };
 }
 
 async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
@@ -182,14 +208,15 @@ async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
     return ranked.map((scored) => offerOf(scored, { mode, advice, byId }));
   };
   const current = new Set(newestOfEach(offersOf(rows)).map((offer) => offer.id));
-  const offers = offersOf(rows.filter((row) => current.has(row.id))) // what is sold out has no say in how the rest is compared
+  const ranked = offersOf(rows.filter((row) => current.has(row.id))) // what is sold out has no say in how the rest is compared
     .sort((a, b) => (a.rate ?? Infinity) - (b.rate ?? Infinity) || a.price - b.price);
   const related = generics.filter((g) => g.active && !g.former_name && roots.some((root) => root.id === g.product_id));
   const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
   const paid = items.filter((item) => family.has(item.productId)).map(paidFor);
+  const offers = ranked.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid) }));
   return {
     product: { id: product.id, name: product.name, genericOf: brands.map((brand) => brand.name) },
-    offers: offers.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid) })), best: offers.find(canWin)?.id || null, paid,
+    offers, best: offers.find(canWin)?.id || null, paid: paid.map(({ item, ...line }) => line), ask: await askFor(offers, { paid, items, generics, byId, conn, now }),
   };
 }
 
