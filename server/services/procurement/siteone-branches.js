@@ -19,6 +19,8 @@ function siteoneBranches(env = process.env) {
 }
 
 const branchName = (id, env) => siteoneBranches(env).find((branch) => branch.id === String(id || ''))?.name || null;
+// Where an order will be picked up, said even when there is no list of branches to name it from.
+const branchLabel = (id, env) => branchName(id, env) || (id ? `branch #${id}` : null);
 
 /** The branch a technician's own supply store names ("SiteOne Sarasota", "#9"), else the usual one. */
 function usualBranch(supplyStore, env) {
@@ -46,4 +48,4 @@ function isOtherBranch(branchStoreId, env) {
   return branchStoreId ? String(branchStoreId) !== String(env.SITEONE_APPROVED_STORE_ID || '').trim() : env.SITEONE_BRANCH_PICKED === 'true';
 }
 
-module.exports = { siteoneBranches, branchName, usualBranch, branchEnvs, isOtherBranch };
+module.exports = { siteoneBranches, branchName, branchLabel, usualBranch, branchEnvs, isOtherBranch };

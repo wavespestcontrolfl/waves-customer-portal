@@ -30,7 +30,7 @@ export function completionAdvisoriesOf(response) {
 }
 
 // Went out, was not asked for, or goes out by itself later: nothing for anyone to do.
-const REPORT_SETTLED = new Set(['sent', 'sending', 'not_requested', 'deferred', 'skipped_recap_sms_already_sent', 'suppressed_delivery_mode']);
+const REPORT_SETTLED = new Set(['sent', 'sending', 'not_requested', 'deferred', 'skipped_recap_sms_already_sent', 'suppressed_delivery_mode', 'waiting_linked_jobs']);
 function reportNotSent(result) {
   const status = result?.completionSmsStatus;
   if (status) return !REPORT_SETTLED.has(status);

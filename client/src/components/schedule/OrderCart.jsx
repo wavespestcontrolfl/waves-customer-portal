@@ -30,7 +30,7 @@ function PortalOrder({ group, priced, saving, pickup, answer, buying, onOrder, o
   const quote = !branchId || !answer?.branchId || answer.branchId === branchId ? answer : null; // no choice of branch: nothing to compare
   return <>
     <BranchPick pickup={pickup} branchId={branchId} disabled={Boolean(buying)} onPick={setPicked} />
-    <StoreQuote quote={quote} store={store} buying={buying === `buy:${quote?.id}`} disabled={Boolean(buying) || saving} onBuy={onBuy} />
+    <StoreQuote quote={quote} store={store} branch={branchId ? null : quote?.branch} buying={buying === `buy:${quote?.id}`} disabled={Boolean(buying) || saving} onBuy={onBuy} />
     {(!quote || quote.state === 'stopped') && <Button variant="primary" className="mb-2 w-full" loading={buying === `order:${group.key}`} disabled={Boolean(buying) || saving} aria-label={`Order from ${store.name}, ${totalText(priced)}`} onClick={() => onOrder(group, priced, branchId)}>Order</Button>}
   </>;
 }

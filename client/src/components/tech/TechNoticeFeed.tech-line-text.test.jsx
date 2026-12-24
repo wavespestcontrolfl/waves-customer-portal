@@ -52,6 +52,79 @@ describe('TechNoticeFeed — tech line text card', () => {
     expect(cards[1]).toHaveTextContent('Gate code is 4412, dog is friendly');
   });
 
+  // Owner 2026-12-24: a card that went away says so, with Undo (useNoticeUndo.jsx).
+  const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+  it('the X says what was cleared, and Undo brings the card back', async () => {
+    const calls = stubFeed([TEXT]);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Cleared: Maria Ruiz');
+    expect(screen.queryByTestId('tech-line-text')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
+    expect(calls).toContainEqual({ url: expect.stringContaining('/api/tech/notifications/n-text/restore'), method: 'POST' });
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('a text somebody answered says so; one joined by the customer\'s next text does not', async () => {
+    const feed = [TEXT];
+    stubFeed(feed);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    await screen.findByTestId('tech-line-text');
+    feed.splice(0, 1, { ...TEXT, id: 'n-next' });
+    await poll();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    feed.length = 0;
+    await poll();
+    expect(await screen.findByText('Cleared: Maria Ruiz, answered')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('a text somebody answered says so even when another customer texts at the same moment', async () => {
+    const feed = [TEXT];
+    stubFeed(feed);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    await screen.findByTestId('tech-line-text');
+    feed.splice(0, 1, { ...TEXT, id: 'n-other', payload: { ...TEXT.payload, customer_name: 'Sam Ortiz', from: '+19415550177' } });
+    await poll();
+    expect(await screen.findByText('Cleared: Maria Ruiz, answered')).toBeInTheDocument();
+  });
+
+  it('Undo waits for the X to land, so the close cannot arrive after it', async () => {
+    const calls = stubFeed([TEXT]);
+    const served = global.fetch;
+    let land;
+    vi.stubGlobal('fetch', vi.fn((url, init) => (String(url).endsWith('/dismiss')
+      ? new Promise((resolve) => { land = () => resolve({ ok: true, json: async () => ({}) }); }) : served(url, init))));
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    const restores = () => calls.filter(({ url }) => url.endsWith('/restore'));
+    expect(restores()).toHaveLength(0);
+    await act(async () => { land(); });
+    expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
+    expect(restores()).toHaveLength(1);
+  });
+
+  it.each([[true, 'lands'], [false, 'fails']])('a card closed while another one\'s Undo is on its way keeps its own line when that Undo lands: %s (%s)', async (ok) => {
+    const second = { ...TEXT, id: 'n-other', payload: { ...TEXT.payload, customer_name: 'Sam Ortiz', from: '+19415550177' } };
+    stubFeed([TEXT, second]);
+    const served = global.fetch;
+    let answer;
+    vi.stubGlobal('fetch', vi.fn((url, init) => (String(url).endsWith('/restore')
+      ? new Promise((resolve) => { answer = () => resolve({ ok, status: ok ? 200 : 500, json: async () => ({}) }); }) : served(url, init))));
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Dismiss' }))[0]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    const line = screen.getByText(/^Cleared: /).textContent;
+    await act(async () => { answer(); });
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
   // Reply (C17): the server names the visit (reply_visit_id) only for the tech's own visit when
   // the phone on file texted; Reply sends from the tech's own line through POST /tech/line/sms.
   const LINE = { line: { number: '+19413529161', formatted: '(941) 352-9161', label: 'Tech line' } };

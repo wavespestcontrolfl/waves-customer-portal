@@ -111,7 +111,6 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/autonomous-content/ImpactTab.jsx',
   'pages/admin/autonomous-content/shared.jsx',
   'pages/admin/BlogPage.jsx',
-  'pages/admin/blog/PostAudit.jsx',
   'pages/admin/blog/PostByline.jsx',
   'pages/admin/blog/PostDetails.jsx',
   'pages/admin/blog/PostList.jsx',

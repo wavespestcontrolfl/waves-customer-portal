@@ -172,6 +172,20 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await row(id)).source).toBe('tech_order_ask');
   });
 
+  test("one product of a technician's ask is being bought already: no Buy that would be refused, the whole ask goes on by hand", async () => {
+    const ids = [await put('A-1', 60, { source: 'tech_cart', by: tech }), await put('B-2', 80, { source: 'tech_cart', by: tech })];
+    await techCart.orderCart({ requestIds: ids, techId: tech, techName: 'Jo Example' });
+    await answerQuotes(mockTrx, 15120);
+    const { product_id: productId } = await row(ids[0]);
+    await mockTrx('product_restock_requests').insert({ id: randomUUID(), product_id: productId, status: 'open', source: 'admin_order_screen', requested_quantity: 10, unit: 'fl_oz', created_by: admin, created_by_name: 'Sam Example' });
+    await expect(buy(ids[0], 15120)).rejects.toMatchObject({ code: 'on_order' });
+    const { asked, quotes } = await techCart.readOfficeApprovals();
+    expect([asked.map((line) => line.askKey), quotes]).toEqual([[null, null], {}]);
+    expect(new Set(asked.map((line) => line.askedAt)).size).toBe(1); // still one ask on the screen
+    expect(await techCart.decideCart({ requestIds: ids, approve: true, adminId: admin })).toEqual({ state: 'approved' });
+    expect((await Promise.all(ids.map(row))).map((r) => r.source)).toEqual(['tech_order_ask', 'tech_order_ask']);
+  });
+
   test('a total over a limit is shown without Buy, and refused when it is tapped anyway', async () => {
     const ids = await two();
     await answerQuotes(mockTrx, 35001);

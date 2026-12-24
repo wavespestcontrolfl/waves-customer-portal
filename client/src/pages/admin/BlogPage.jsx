@@ -10,7 +10,6 @@ import {
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import PostAudit from "./blog/PostAudit";
 import PostList from "./blog/PostList";
 import PostByline from "./blog/PostByline";
 import PostSuggestions from "./blog/PostSuggestions";
@@ -401,10 +400,8 @@ function PostEditor({ post, onClose }) {
 // =========================================================================
 const TABS = [
   { key: "posts", label: "Posts" },
-  { key: "audit", label: "Audit", hiddenFromNav: true },
   { key: "autopilot", label: "Autopilot" },
 ];
-const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 
 const AUTOPILOT_VIEWS = [
   { key: "content", label: "Content" },
@@ -606,16 +603,14 @@ function BlogPage() {
       <AdminCommandHeader
         title="Blog"
         icon={Newspaper}
-        sections={VISIBLE_TABS}
+        sections={TABS}
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Blog section"
         navGridClassName="grid-cols-2"
         {...subsections}
       />
-      {tab === "audit" ? (
-        <PostAudit />
-      ) : tab === "autopilot" ? (
+      {tab === "autopilot" ? (
         <Suspense fallback={AUTOPILOT_LOADING}>
           <AutonomousContentReviewPage view={autopilotView} />
         </Suspense>

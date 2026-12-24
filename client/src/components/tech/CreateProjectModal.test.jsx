@@ -46,6 +46,8 @@ vi.mock('../ui', async (importOriginal) => ({
   useConfirmDialog: () => [async (question) => confirm(question), null],
 }));
 
+import { etDateString } from '../../lib/timezone';
+import { warrantyRenewalDate } from '../../lib/pretreatWarrantyValues';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from './CreateProjectModal';
 import * as projectTypesModule from '../../../../server/services/project-types.js';
 
@@ -309,6 +311,124 @@ describe('CreateProjectModal queued-photo exits', () => {
     expect(confirmClose).toHaveBeenCalledWith('Discard unsaved report edits?');
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText('evidence.jpg')).toBeTruthy();
+  });
+});
+
+describe('the WDO form looks up its property by itself', () => {
+  const TREATED = { previousTreatment: 'yes', confidence: 'high', treatmentNotes: 'Tented for drywood termites in 2019.', permits: [{ type: 'Roof', date: '2020' }] };
+  const lookups = () => fetch.mock.calls.map(([url]) => String(url)).filter((url) => /wdo-(intelligence|history)$/.test(url));
+  const pressed = () => within(field('previous_treatment_evidence')).getByRole('button', { pressed: true }).textContent;
+
+  function open({ history = TREATED, wait, on = true, saved } = {}) {
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/types')) return jsonResponse({ types: PROJECT_TYPES, wdoAutoLookup: on });
+      if (u.endsWith('/wdo-intelligence')) return jsonResponse({ propertyProfile: { yearBuilt: 1999 }, suggestedFindings: { structure_type: 'Wood Frame', inspection_scope: 'Attic' } });
+      if (u.endsWith('/wdo-history')) return Promise.resolve(wait).then(() => (history ? jsonResponse({ history }) : { ok: false, json: async () => ({ error: 'x' }) }));
+      if (saved && u.endsWith('/admin/projects/p-1')) return jsonResponse({ project: saved, photos: [] });
+      return base(url, opts);
+    });
+    renderWdoSheet(saved ? { resumeProjectId: 'p-1' } : {});
+    return waitFor(() => expect(field('property_address').value).toContain('High Bell'));
+  }
+
+  it('fills the construction and a treatment on record, once, and leaves what only the licensee knows', async () => {
+    await open();
+    await screen.findByText('Records show a past treatment. Check it before you sign.');
+    expect(pressed()).toBe('Yes');
+    expect(field('previous_treatment_notes').value).toBe('Per property records: Tented for drywood termites in 2019.');
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    expect(field('inspection_scope').value).toBe('');
+    expect(field('comments').value).toBe('');
+    expect(pad.clear).toHaveBeenCalled();
+    expect(lookups()).toHaveLength(2);
+    expect(screen.queryByText('mock-load-profile')).toBeNull();
+  });
+
+  it('never changes an answer the licensee already tapped', async () => {
+    const gate = deferred();
+    await open({ wait: gate.promise });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    pad.clear.mockClear();
+    answer('previous_treatment_evidence', 'No');
+    gate.resolve();
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+    expect(pad.clear).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a guess', { ...TREATED, confidence: 'low' }, /^Records may show a past treatment/],
+    ['nothing found', { previousTreatment: 'no' }, /^No past treatment found/],
+    ['no clear answer', { previousTreatment: 'unknown' }, /^Records do not say/],
+    ['a failed lookup', null, /^Could not check records/],
+  ])('says so and keeps No after %s', async (_name, history, line) => {
+    await open({ history });
+    await screen.findByText(line);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+  });
+
+  it('drops an answer about an address that was changed meanwhile', async () => {
+    const gate = deferred();
+    await open({ wait: gate.promise });
+    await screen.findByText(/^Checking records/);
+    fireEvent.change(field('property_address'), { target: { value: '2 Other Road' } });
+    gate.resolve();
+    await waitFor(() => expect(screen.queryByText(/^Checking records/)).toBeNull());
+    expect(pressed()).toBe('No');
+    expect(lookups()).toHaveLength(2);
+  });
+
+  it('clears a signature drawn before the construction was filled in', async () => {
+    await open({ history: { previousTreatment: 'no' } });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    expect(pressed()).toBe('No');
+    expect(pad.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('still warns of a possible past treatment when the report is opened again', async () => {
+    const saved = {
+      id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 },
+      wdo_history: { ...TREATED, confidence: 'low' }, findings: { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' },
+    };
+    await open({ saved });
+    await screen.findByText(/^Records may show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+    expect(lookups()).toHaveLength(0);
+  });
+
+  it.each(['a saved report', 'a draft on this phone'])('keeps the No in %s that has no lookup yet, and says what the records show', async (kind) => {
+    const findings = { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' };
+    if (kind === 'a saved report') {
+      await open({ saved: { id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', findings } });
+    } else {
+      const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (
+        key.startsWith('waves_project_draft_') ? JSON.stringify({ projectType: 'wdo_inspection', customerId: '9', findings }) : null));
+      await open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+      read.mockRestore();
+    }
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+  });
+
+  it('does not pay again for a saved report, or run at all while switched off', async () => {
+    const saved = {
+      id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 }, wdo_history: TREATED,
+      findings: { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' },
+    };
+    await open({ saved });
+    expect(pressed()).toBe('No');
+    expect(lookups()).toHaveLength(0);
+    cleanup();
+    await open({ on: false });
+    expect(screen.getByText('mock-load-profile')).toBeTruthy();
+    expect(lookups()).toHaveLength(0);
   });
 });
 
@@ -1144,6 +1264,8 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
     // The primary application (the form's sync effect) and an additional row (the repeater) follow the same label chart.
     const base = 'create-project-pre_treatment_termite_certificate';
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    fireEvent.change(document.getElementById(`${base}-foundation_type`), { target: { value: '' } });
     for (const prefix of [base, `${base}-additional_applications-0`]) {
       const input = (key) => document.getElementById(`${prefix}-${key}`);
       fireEvent.change(input('linear_feet'), { target: { value: '200' } });
@@ -1201,9 +1323,91 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
     expect(await screen.findByDisplayValue('Termidor SC')).toBeTruthy();
     expect(screen.getByDisplayValue('Bora-Care')).toBeTruthy();
-    expect(screen.getByText(/2 planned applications found on the scheduled service/)).toBeTruthy();
     expect(screen.getByText(/Scheduled · Termite Pretreatment Service/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: '+ Add unplanned application' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '+ Add another product' })).toBeTruthy();
+  });
+
+  function openCertificate({ prefill, customer = {}, projects = {} } = {}) {
+    const baseFetch = fetch;
+    const saved = [];
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/application-prefill')) return jsonResponse(prefill || {
+        squareFootage: 2400,
+        warrantyType: 'Builder 1-year, renewable yearly to year 5',
+        applications: [{ treatment_method: 'Soil barrier (chemical)', product_name: 'Termidor SC', epa_registration: '7969-210', active_ingredient: 'fipronil' }],
+      });
+      if (u.includes('/estimates-summary')) return jsonResponse({ customer: { ...customerPayload, ...customer }, estimates: [] });
+      if (/\/admin\/projects(\/cert-1)?$/.test(u) && opts.method) saved.push(JSON.parse(opts.body).findings);
+      return baseFetch(url, opts);
+    }));
+    renderCertificateSheet(projects);
+    return { saved, input: (key) => document.getElementById(`create-project-pre_treatment_termite_certificate-${key}`) };
+  }
+
+  it('opens filled in from the estimate, and asks only what this job needs', async () => {
+    const { input } = openCertificate({ projects: { defaultProjectDate: etDateString() } });
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    expect(screen.getByText('EPA 7969-210 · fipronil · 0.060%')).toBeTruthy();
+    expect(input('warranty_type').value).toBe('Builder 1-year, renewable yearly to year 5');
+    await waitFor(() => expect(input('renewal_due').value).toBe(warrantyRenewalDate(etDateString(), 'Builder 1-year')));
+    expect(input('treatment_time').value).toMatch(/^\d{2}:\d{2}$/);
+    expect(screen.getByText('Subterranean termites')).toBeTruthy();
+    for (const key of ['epa_registration', 'treatment_method', 'linear_feet', 'foundation_type', 'framing_inspection_date', 'final_exterior_date']) {
+      expect(input(key)).toBeNull();
+    }
+    // The applicator's own statement is never ticked for them.
+    expect(screen.getByRole('checkbox').checked).toBe(false);
+  });
+
+  it('leaves the time blank for another day, and the renewal date for a builder’s lot', async () => {
+    const { input } = openCertificate({ customer: { company_name: 'Sample Homes LLC' }, projects: { defaultProjectDate: '2026-01-05' } });
+    await waitFor(() => expect(input('builder_contractor')?.value).toBe('Sample Homes LLC'));
+    await waitFor(() => expect(input('warranty_type').value).toBe('Builder 1-year, renewable yearly to year 5'));
+    expect(input('treatment_time').value).toBe('');
+    expect(input('renewal_due').value).toBe('');
+  });
+
+  it('adds the trench to the gallons, asks for its feet before sending, and clears it on No', async () => {
+    const { input, saved } = openCertificate();
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
+    expect(await screen.findByText(/Enter the feet around the slab/)).toBeTruthy();
+    expect(saved).toEqual([]);
+    fireEvent.change(input('linear_feet'), { target: { value: '215' } });
+    await waitFor(() => expect(input('gallons_applied').value).toBe('326'));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(input('gallons_applied').value).toBe('240'));
+    expect(input('linear_feet')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
+    await waitFor(() => expect(saved.length).toBe(1));
+    expect(saved[0]).toMatchObject({ linear_feet: '', trench_depth_ft: '', gallons_applied: '240', applicator_attestation: expect.stringContaining('I am the licensed Florida applicator') });
+  });
+
+  it('changes the method with the product, and asks the Bora-Care questions only for Bora-Care', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.change(input('product_name'), { target: { value: 'Bora-Care' } });
+    await waitFor(() => expect(input('framing_inspection_date')).toBeTruthy());
+    expect(input('treatment_method')).toBeNull();
+    expect(input('gallons_applied')).toBeNull();
+    fireEvent.change(input('product_name'), { target: { value: 'Something new' } });
+    await waitFor(() => expect(input('treatment_method')).toBeTruthy());
+    expect(input('epa_registration')).toBeTruthy();
+    // Clearing the answer keeps the question: the certificate cannot be sent without it.
+    fireEvent.change(input('treatment_method'), { target: { value: '' } });
+    expect(input('treatment_method')).toBeTruthy();
+  });
+
+  it('records a final exterior treatment when it is asked for', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a final exterior treatment' }));
+    fireEvent.change(input('final_exterior_date'), { target: { value: '2026-12-20' } });
+    expect(input('final_exterior_date').value).toBe('2026-12-20');
+    expect(input('final_exterior_applicator_name')).toBeTruthy();
   });
 
   it('uses the saved applicator attestation, sends the invoice with the certificate, and closes the service', async () => {

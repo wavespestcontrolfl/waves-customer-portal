@@ -2,6 +2,8 @@
 // shrink the commercial tax base or fold into discount reporting. The
 // category: 'deposit_credit' line is excluded from the discount machinery
 // and subtracted AFTER tax in InvoiceService.create.
+// No visit here waits with the customer's other linked jobs (linked-day-jobs.js).
+jest.mock('../services/linked-day-jobs', () => ({ ...jest.requireActual('../services/linked-day-jobs'), assertNotHeld: jest.fn(async () => {}) }));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({
   info: jest.fn(),

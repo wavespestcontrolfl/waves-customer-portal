@@ -1,5 +1,5 @@
 /**
- * /api/tech/answers — three instant answers for the technician, from the
+ * /api/tech/answers — instant answers for the technician, from the
  * Intelligence Bar chips. Deterministic and read-only: no model call, no write.
  *
  *   GET /        → { kinds: [{ kind, label }] }

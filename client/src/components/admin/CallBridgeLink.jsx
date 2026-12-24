@@ -17,13 +17,14 @@ const DEFAULT_FROM = "+19412975749";
 // it. The server links the call to them (and presents their home line under
 // GATE_HOME_LINE) only if the dialed number is one of their known numbers;
 // otherwise the call proceeds unlinked — a stale number is never refused.
-function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId, relatedCallId) {
+function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId, relatedCallId, ownCell) {
   return JSON.stringify({
     to: phone,
     fromNumber: fromNumber || DEFAULT_FROM,
     ...(customerIdHint ? { customerIdHint } : {}),
     ...(onSiteVisitId ? { onSiteVisitId } : {}),
     ...(relatedCallId ? { source: "call-log-callback", relatedCallId } : {}), // the call this one returns
+    ...(ownCell ? { ownCell: true } : {}), // never ring the office phone for a login with no cell
   });
 }
 
@@ -45,7 +46,7 @@ export function LogCallApproval({ phone, name, line, message, expanded, canCall 
   return null;
 }
 
-export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog, relatedCallId) {
+export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog, relatedCallId, ownCell) {
   if (!phone || bridgeCall.current) return;
   const href = window.location.href;
   const current = captureDialogSession();
@@ -68,7 +69,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
         Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
         "Content-Type": "application/json",
       },
-      body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId, relatedCallId),
+      body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId, relatedCallId, ownCell),
     }).then(async (response) => {
       const data = await response.json();
       if (response.ok && data?.success === true) return null;
@@ -103,6 +104,7 @@ export default function CallBridgeLink({
   fromNumber = DEFAULT_FROM,
   customerIdHint = null,
   onSiteVisitId,
+  ownCell,
   className,
   style,
   // Opt-in for callers that fully style the button via className (e.g. a
@@ -141,7 +143,7 @@ export default function CallBridgeLink({
       type="button"
       onClick={(e) => {
         if (stopPropagation) e.stopPropagation();
-        void callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask);
+        void callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask, undefined, ownCell);
       }}
       className={className}
       // Default: apply BASE_STYLE so link-style callers keep the inline-tel:

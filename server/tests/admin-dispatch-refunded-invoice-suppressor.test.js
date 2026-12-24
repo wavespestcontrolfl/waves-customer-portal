@@ -194,7 +194,7 @@ describe('completion route: terminal invoice → no mint, no pay link, manual-bi
     expect(idx).toBeLessThan(siblingAt);
     // Unconditional (not gated on the suppressors finding nothing) — an
     // older live row must not mask a newer refunded one.
-    expect(src.slice(idx - 200, idx)).toMatch(/if \(!packetEffects && \(!recapReviewOnly\)\) \{\s*let refundedOnVisit = null;\s*let newestLiveOnVisit = null;\s*try \{\s*$/);
+    expect(src.slice(idx - 200, idx)).toMatch(/if \(billsVisit\) \{\s*let refundedOnVisit = null;\s*let newestLiveOnVisit = null;\s*try \{\s*$/);
     expect(src.slice(idx, idx + 2500)).toContain('reconcileLiveVsRefunded(existingCompletionInvoice, refundedOnVisit, newestLiveOnVisit, {');
     expect(src.slice(idx, idx + 600)).toContain('newestLiveOnVisit = await completionNewestLiveInvoiceLookup(db, {');
     // Fail CLOSED: outside the non-blocking suppressor try (that catch sits
@@ -429,7 +429,7 @@ describe('completion route: terminal invoice → no mint, no pay link, manual-bi
     const at = src.indexOf("const dedupeKey = `terminal_invoice_manual_billing:${svc.id}`;");
     expect(at).toBeGreaterThan(-1);
     const block = src.slice(at - 1600, at + 18000);
-    expect(block).toContain('if (!packetEffects && (terminalCompletionInvoice && !shouldInvoice && !recapReviewOnly');
+    expect(block).toContain('if (billsVisit && (terminalCompletionInvoice && !shouldInvoice');
     expect(block).toContain('&& !alreadyPaid && !prepaidCovered && !autopayCoversVisit && !preMintedInvoice && !existingCompletionInvoice');
     expect(block).toContain("require('../services/notification-service').notifyAdmin(");
     expect(block).toContain("'billing',");
@@ -441,7 +441,7 @@ describe('completion route: terminal invoice → no mint, no pay link, manual-bi
   });
 
   test('the alert fires only when the refunded invoice is the DECIDING suppressor — the guard re-asks the same gate with the terminal flag cleared', () => {
-    const at = src.indexOf('if (!packetEffects && (terminalCompletionInvoice && !shouldInvoice && !recapReviewOnly');
+    const at = src.indexOf('if (billsVisit && (terminalCompletionInvoice && !shouldInvoice');
     expect(at).toBeGreaterThan(-1);
     const guard = src.slice(at, at + 500);
     expect(guard).toContain('&& shouldAutoInvoiceCompletion(completionGateWithoutHoldSuppressors))) {');
@@ -450,7 +450,7 @@ describe('completion route: terminal invoice → no mint, no pay link, manual-bi
     expect(src).toContain('unmintedSetupFeeHold: false,');
     // The re-ask reads the SAME hoisted input the route's decision read —
     // not a second hand-built derivation that could drift.
-    expect(src).toContain('const shouldInvoice = !packetEffects && shouldAutoInvoiceCompletion(completionInvoiceGateInput);');
+    expect(src).toContain('const shouldInvoice = !run.noBill && shouldAutoInvoiceCompletion(completionInvoiceGateInput);');
     // Semantics: a visit that would not invoice even WITHOUT the refunded
     // row (no scheduler flag, no tier/lane, gate off — nothing triggers
     // billing) owes nothing — no bell, no exposure to the alert-failure 503.
@@ -549,7 +549,7 @@ describe('completion route wiring (source contract)', () => {
   const completeRoute = source.slice(source.indexOf('async function completeScheduledService('));
 
   test('both suppressor lookups route through the helper — no bare whereNot(void) invoice filter in the completion route', () => {
-    expect(completeRoute).toMatch(/existingCompletionInvoice = await completionSuppressorInvoiceLookup\(db, \{ service_record_id: record\.id \}\)/);
+    expect(completeRoute).toMatch(/existingCompletionInvoice = await completionSuppressorInvoiceLookup\(db, issuedInvoiceCloseout\s*\n\s*\? \{ id: issuedInvoiceCloseout\.invoiceId, scheduled_service_id: svc\.id \} : \{ service_record_id: record\.id \}\)/);
     expect(completeRoute).toMatch(/existingCompletionInvoice = await completionSuppressorInvoiceLookup\(db, \{ scheduled_service_id: svc\.id \}\)/);
     expect(completeRoute).toMatch(/preMintedInvoice = issuedInvoiceCloseout\s*\n\s*\? existingCompletionInvoice\s*\n\s*: await completionSuppressorInvoiceLookup\(db, \{ scheduled_service_id: svc\.id \}\)/);
     expect(completeRoute).not.toMatch(/db\('invoices'\)[\s\S]{0,200}\.whereNot\('status', 'void'\)/);

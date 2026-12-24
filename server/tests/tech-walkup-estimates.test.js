@@ -497,6 +497,7 @@ describe('GUARD 2: prior STOP / opt-out falls back to email + office alert via s
       .mockResolvedValueOnce({ sent: true, channels: { email: { ok: true } } });
 
     const out = await walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-1' },
       intakeId: INTAKE_ID,
       technician: TECH,
       channel: 'sms',
@@ -537,6 +538,7 @@ describe('GUARD 2: prior STOP / opt-out falls back to email + office alert via s
       .mockResolvedValueOnce({ sent: true, channels: { email: { ok: true } } });
 
     const out = await walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-2' },
       intakeId: INTAKE_ID,
       technician: TECH,
       channel: 'sms',
@@ -593,16 +595,19 @@ describe('GUARD 3: typed_by_tech enforces email-only', () => {
     const sendMock = jest.fn().mockResolvedValue({ sent: true, channels: { email: { ok: true } } });
 
     await expect(walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-3' },
       intakeId: INTAKE_ID, technician: TECH, channel: 'sms', now: () => now, sendEstimate: sendMock,
     })).rejects.toMatchObject({ status: 403, code: 'EMAIL_ONLY_TYPED_BY_TECH' });
 
     await expect(walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-4' },
       intakeId: INTAKE_ID, technician: TECH, channel: 'both', now: () => now, sendEstimate: sendMock,
     })).rejects.toMatchObject({ status: 403, code: 'EMAIL_ONLY_TYPED_BY_TECH' });
 
     expect(sendMock).not.toHaveBeenCalled();
 
     const ok = await walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-5' },
       intakeId: INTAKE_ID, technician: TECH, channel: 'email', now: () => now, sendEstimate: sendMock,
     });
     expect(ok.sent).toBe(true);
@@ -1247,6 +1252,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
       observedStatusInsideSender = { rowStatus: mockState.estimates[0].status, argStatus: est.status };
       try {
         await walkup.sendWalkupEstimate({
+          body: { idempotencyKey: 'walkup-send-6' },
           intakeId: INTAKE_ID,
           technician: TECH,
           channel: 'sms',
@@ -1260,6 +1266,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
     });
 
     const failedOut = await walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-7' },
       intakeId: INTAKE_ID,
       technician: TECH,
       channel: 'sms',
@@ -1294,6 +1301,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
     mockState.estimates.push(makeSendableEstimateRow({ customer_phone: '+19415550133' }));
 
     await expect(walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-8' },
       intakeId: INTAKE_ID, technician: TECH, channel: 'sms', now: () => now,
     })).rejects.toMatchObject({ status: 429, code: 'SEND_CAP_REACHED' });
 
@@ -1451,6 +1459,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     expect(mockState.createEstimateCalls[0].body.customerId).toBeNull();
     mockState.estimates[0].id = savedConflict.id;
     await expect(walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-9' },
       intakeId: conflictIntake.intakeId,
       technician: TECH,
       channel: 'sms',
@@ -1482,6 +1491,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     expect(mockState.createEstimateCalls[1].body.customerId).toBe(CUST_ID);
     const sendOk = jest.fn(async () => ({ sent: true, channels: { sms: { ok: true } } }));
     const sent = await walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-10' },
       intakeId: corroboratedIntake.intakeId,
       technician: TECH,
       channel: 'sms',
@@ -1520,6 +1530,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     // Direct email send rejected with 409 INTAKE_RECIPIENT_MISMATCH.
     const sender = jest.fn();
     await expect(walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-11' },
       intakeId: INTAKE_ID,
       technician: TECH,
       channel: 'email',
@@ -1533,6 +1544,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       .mockResolvedValueOnce({ sent: false, channels: { sms: { ok: false, code: 'SUPPRESSED_OPT_OUT', error: 'STOP' } } })
       .mockResolvedValueOnce({ sent: true, channels: { email: { ok: true } } });
     const stopOut = await walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-12' },
       intakeId: INTAKE_ID,
       technician: TECH,
       channel: 'sms',
@@ -1750,6 +1762,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       technician: TECH,
       channel: 'sms',
       body: {
+        idempotencyKey: 'walkup-send-13',
         walkupIdentityResolvedByOffice: true,
         acknowledgeEngineReview: true,
       },
@@ -1776,6 +1789,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     });
     mockState.estimates[0].customer_id = resolvedCustomerId;
     const afterOfficeLink = await walkup.sendWalkupEstimate({
+      body: { idempotencyKey: 'walkup-send-14' },
       intakeId: conflictIntake.intakeId,
       technician: TECH,
       channel: 'sms',
@@ -2394,5 +2408,71 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       code: 'WALKUP_EMAIL_ONLY_LOOKUP_FAILED',
       retryable: true,
     });
+  });
+});
+
+describe('who a phone belongs to, undeliverable intakes, send keys and the STOP alert', () => {
+  const at = new Date('2026-12-21T15:00:00.000Z');
+  const intakeBody = (overrides = {}) => ({
+    firstName: 'Pat', lastName: 'Rivera', phone: '9415550123', email: 'pat@example.com', typedByTech: false,
+    address: '100 Palm Ave', unit: '4', city: 'Bradenton', state: 'FL', zip: '34205',
+    consentTextVersion: walkup.WALKUP_CONSENT_VERSION, idempotencyKey: 'intake-key-1', ...overrides,
+  });
+  const seedSendable = () => {
+    mockState.estimates.push(makeSendableEstimateRow());
+    return pushSeededIntake({
+      id: INTAKE_ID, technician_id: TECH_ID, customer_id: CUST_ID, estimate_id: EST_ID, submitted_first_name: 'Pat', submitted_last_name: 'Rivera',
+      submitted_email: 'prospect@example.com', consent_phone_normalized: '+19415550199', consent_at: at, typed_by_tech: false, send_count: 0,
+      expires_at: new Date(at.getTime() + 3600000), revoked_at: null,
+    });
+  };
+
+  describe('a phone two people share', () => {
+    const onFile = { id: CUST_ID, first_name: 'Pat', last_name: 'Rivera', email: null, address_line1: '100 Palm Ave', address_line2: 'Apt 4', city: 'Bradenton', zip: '34205' };
+    const typed = { firstName: 'Pat', lastName: 'Rivera', email: null, address: '100 Palm Ave Apt 4, Bradenton, FL 34205' };
+
+    test('the same person at the same unit is the customer', () => {
+      expect(walkup.isCustomerCorroboratedByContact(onFile, typed)).toBe(true);
+    });
+    test('another last name at that address is not', () => {
+      expect(walkup.isCustomerCorroboratedByContact(onFile, { ...typed, lastName: 'Okafor' })).toBe(false);
+    });
+    test('a missing unit does not match a known apartment', () => {
+      expect(walkup.isCustomerCorroboratedByContact(onFile, { ...typed, address: '100 Palm Ave, Bradenton, FL 34205' })).toBe(false);
+    });
+  });
+
+  test('a lead that already converted is not reused as an open one', async () => {
+    mockState.leads.push({ id: 'lead-won', phone: '+19415550123', status: 'contacted', converted_at: at, deleted_at: null });
+    await expect(walkup.findOpenLeadForWalkup(mockDb, '+19415550123', null, false)).resolves.toBeNull();
+    mockState.leads.push({ id: 'lead-open', phone: '(941) 555-0123', status: 'new', converted_at: null, deleted_at: null });
+    await expect(walkup.findOpenLeadForWalkup(mockDb, '+19415550123', null, false)).resolves.toMatchObject({ id: 'lead-open' });
+  });
+
+  test.each([['no', {}], ['a malformed', { idempotencyKey: 'has spaces in it' }]])('a send with %s key is refused before it uses a send', async (_label, body) => {
+    const intake = seedSendable();
+    const sendEstimate = jest.fn(async () => ({ sent: true, channels: { sms: { ok: true } } }));
+    await expect(walkup.sendWalkupEstimate({ intakeId: INTAKE_ID, technician: TECH, channel: 'sms', now: () => at, body, sendEstimate }))
+      .rejects.toMatchObject({ status: 400, code: 'INVALID_IDEMPOTENCY_KEY' });
+    expect(sendEstimate).not.toHaveBeenCalled();
+    expect(intake.send_count).toBe(0);
+  });
+
+  test('an intake we could never deliver a quote to is refused', () => {
+    expect(() => walkup.validateIntakeInput(intakeBody({ phone: '1115550123' }))).toThrow(expect.objectContaining({ code: 'INVALID_PHONE' }));
+    expect(() => walkup.validateIntakeInput(intakeBody({ phone: '+44 7700 900123', email: '' }))).toThrow(expect.objectContaining({ code: 'EMAIL_REQUIRED_NO_TEXTS' }));
+    expect(walkup.validateIntakeInput(intakeBody({ phone: '+44 7700 900123' })).email).toBe('pat@example.com');
+    expect(walkup.validateIntakeInput(intakeBody({ email: '' })).normalizedPhone.isSmsEligible).toBe(true);
+  });
+
+  test('sent both ways, text stopped, email delivered: the office is told it was emailed, not that it failed', async () => {
+    seedSendable();
+    const sendEstimate = jest.fn(async () => ({ sent: true, channels: { sms: { ok: false, code: 'SMS_OPTED_OUT', error: 'STOP' }, email: { ok: true } } }));
+    const out = await walkup.sendWalkupEstimate({
+      intakeId: INTAKE_ID, technician: TECH, channel: 'both', now: () => at, body: { idempotencyKey: 'both-1' }, sendEstimate,
+    });
+    expect(out).toMatchObject({ sent: true, stoppedSms: true });
+    expect(mockState.raiseAdminAlertCalls).toHaveLength(1);
+    expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('emailed instead');
   });
 });
