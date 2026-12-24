@@ -5,15 +5,20 @@
 const { CLAIMED, OFFICE_KEYS } = require('./alert-settings-catalog');
 
 const quoted = (values) => values.map((v) => `'${v}'`).join(', ');
-// The switch a bell row follows: its own alert's, the alert that claims its category, or its category's group.
+// The switch a bell row follows: its own alert's (`choiceKey` when its writer named one, notifyAdmin's bannerKind), the
+// alert that claims its category, or its category's group.
 // Every value is a literal from the catalog.
+const OWN_KEY_SQL = "COALESCE(notifications.metadata->>'choiceKey', notifications.metadata->>'triggerKey')";
 const SWITCH_KEY_SQL = `CASE
-  WHEN notifications.metadata->>'triggerKey' IN (${quoted(OFFICE_KEYS)}) THEN notifications.metadata->>'triggerKey'
+  WHEN ${OWN_KEY_SQL} IN (${quoted(OFFICE_KEYS)}) THEN ${OWN_KEY_SQL}
   ${[...CLAIMED].map(([category, key]) => `WHEN notifications.category = '${category}' THEN '${key}'`).join('\n  ')}
   ELSE 'category:' || notifications.category END`;
 // This person's pick, or what the alert does for someone who picked nothing. `usual` is on a row only when somebody
 // turned a quiet alert up: it was written for them, and stays quiet for the rest.
-const LEVEL_SQL = `COALESCE((SELECT choice.level FROM notification_preferences choice WHERE choice.admin_user_id = ?
+// An alert switched down on the old page has no level: its flags say so, read the way alert-choices.js levelOf does.
+const PICK_SQL = `COALESCE(choice.level, CASE WHEN choice.push_enabled = false AND choice.trigger_key NOT LIKE 'category:%'
+  AND notifications.metadata->>'usual' IS DISTINCT FROM 'off' THEN CASE WHEN choice.bell_enabled = false THEN 'off' ELSE 'list' END END)`;
+const LEVEL_SQL = `COALESCE((SELECT ${PICK_SQL} FROM notification_preferences choice WHERE choice.admin_user_id = ?
   AND choice.trigger_key = ${SWITCH_KEY_SQL}), notifications.metadata->>'usual', '')`;
 
 /** Leaves out what is off for this person; for a count, what waits on their list too. No person = no change. */

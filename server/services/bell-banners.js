@@ -8,10 +8,10 @@
  *      (the 8 AM summary banner covers them).
  *   B. new_lead_email (a lead created from an email, or an email that completed a quote request) pushes at any hour, like
  *      a text (owner 2026-11-04, "ring new"). Its
- *      writer names the kind with notifyAdmin's `bannerKind` option, which is never stored on the row.
+ *      writer names the kind with notifyAdmin's `bannerKind` option, kept on the row as `choiceKey` for that alert's own setting.
  *   C. new_lead_quote (a website quote: the public quote wizard's new-lead bell) pushes at any hour, like a web form
  *      lead (owner 2026-11-19, "do phase 1 first": the lead plan's "missing push for website quotes"). Its writer
- *      (routes/public-quote.js) names the kind with `bannerKind`; the bell row is written exactly as before.
+ *      (routes/public-quote.js) names the kind with `bannerKind` too.
  *
  * NotificationService.notifyAdmin calls bannerAfterWrite(result, { metadata, trx }) once per write. The banner goes
  * out only after the bell row is durable: a write on the caller's transaction waits for the OUTERMOST commit (a
