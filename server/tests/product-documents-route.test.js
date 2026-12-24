@@ -77,3 +77,17 @@ test('the memory it keeps is bounded: the oldest file goes first', async () => {
   await (await get(`${id(10)}/documents/label`)).arrayBuffer();
   expect(readProductDocument).toHaveBeenCalledTimes(1);
 });
+
+test('the SiteOne label its site will not hand a server comes from the copy the portal carries', async () => {
+  const siteOne = 'https://www.siteone.com/medias/sys_master/PimProductImages/assets/ProductAssets/US/LESCO/labelAsset/d00001542-label/d00001542-label.pdf';
+  mockCatalog.set(id(20), { label_url: siteOne });
+  expect((await get(`${id(20)}/documents/label`)).status).toBe(200);
+  const [[address]] = readProductDocument.mock.calls;
+  expect(address).toMatch(/^\/labels\//);
+  const bytes = await jest.requireActual('../services/estimate-product-docs').readProductDocument(address);
+  // The pages on file (dilution chart, perimeter, lawn rates) were read from exactly this file.
+  expect(require('crypto').createHash('sha256').update(bytes).digest('hex')).toBe('bb8c457a02cbc140caf4b82f0973a485e61b1a8f25eaf81da77e0fcd006dd50b');
+  const { labelSections } = require('../services/protocol-product-documents');
+  expect(labelSections({ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', formulation: 'flowable', label_url: siteOne }))
+    .toContainEqual({ title: 'Outside and perimeter', page: 18 });
+});

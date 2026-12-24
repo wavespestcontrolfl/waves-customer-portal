@@ -53,6 +53,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'charge_saved_card',
   // apply_account_credit previews name the customer and their credit balance.
   'apply_account_credit',
+  // change_invoice_amounts previews name the customer and their invoice lines.
+  'change_invoice_amounts',
   // switch_visit_to_annual_prepay previews name the customer, the visit and the invoices.
   'switch_visit_to_annual_prepay',
   // schedule_sms previews name the customer, the last four digits of the number and the exact text.

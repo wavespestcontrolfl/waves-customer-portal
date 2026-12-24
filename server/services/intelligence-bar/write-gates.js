@@ -62,6 +62,7 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'refund_payment',
   'charge_saved_card',
   'apply_account_credit',
+  'change_invoice_amounts',
   'send_payout',
   'cancel_payout',
 ]);
@@ -131,6 +132,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'charge_saved_card',
   // apply_account_credit (owner ruling 2026-12-24): the Invoices Apply account credit handler, behind a card; owner login only.
   'apply_account_credit',
+  // change_invoice_amounts (owner ruling 2026-12-24): the Invoices page's save for line amounts, behind a card; owner login only.
+  'change_invoice_amounts',
   // send_payout / cancel_payout (owner ruling 2026-12-24): the Banking page's payout, and cancelling one, behind a card; owner login only.
   'send_payout',
   'cancel_payout',

@@ -9,7 +9,12 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
   apply: (_target, _this, args) => mockTrx(...args),
   get: (_target, key) => mockTrx[key],
 }));
-const { buildOrderCart, buildCartSuggestions } = require('../services/procurement/order-cart');
+const { buildOrderCart, currentCartSuggestions } = require('../services/procurement/order-cart');
+
+const { etDateString } = require('../utils/datetime-et');
+
+// Until the rebuild behind the reader has landed.
+const settled = async () => { while ((await currentCartSuggestions()).refreshing) await new Promise((resolve) => { setTimeout(resolve, 20); }); };
 
 jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
@@ -58,12 +63,28 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('what else is low, empty first, with enough containers, and what is on the list already says so', async () => {
-    const { low } = await buildCartSuggestions();
+    const { low } = await currentCartSuggestions();
     expect(mine(low).Priced.order).toMatchObject({ onList: 'On the list', request: { count: 2 } });
     const found = mine(low.filter((item) => !item.order.onList));
     expect(Object.keys(found)).toEqual(['Empty', 'Low']);
     expect(found.Empty).toMatchObject({ note: 'Out of stock', count: 3 });
     expect(found.Low).toMatchObject({ note: '1 oz left', count: 3, order: { orderSize: { key: 'pack:10:oz' } } });
+  });
+
+  test('a second read is served at once from the last list, a moved visit refreshes it, and orders stay live', async () => {
+    const visit = { id: randomUUID(), service_type: 'Synthetic', scheduled_date: etDateString(), status: 'confirmed' };
+    expect((await currentCartSuggestions()).refreshing).toBe(false);
+    await mockTrx('scheduled_services').insert(visit);
+    expect((await currentCartSuggestions()).refreshing).toBe(true);
+    await settled();
+    await mockTrx('scheduled_services').where({ id: visit.id }).update({ status: 'cancelled' });
+    expect((await currentCartSuggestions()).refreshing).toBe(true);
+    await settled();
+    await ask('Low');
+    const { refreshing, low } = await currentCartSuggestions();
+    expect(refreshing).toBe(true);
+    expect(mine(low).Low.order.onList).toBe('On the list');
+    await settled();
   });
 
   test('the spare container the weekly list plans is in the count, with or without a shortage', () => {

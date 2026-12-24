@@ -9,7 +9,8 @@ const logger = require('../logger');
 // vendor_email_domains, or anyone whose earlier mail carried a vendor
 // classification or an expense/invoice action. The SiteOne maker list is
 // guarded separately by isDealSenderDomain (siteone-deals-digest.js, #7956).
-const KEEP_PROMO_DOMAINS = ['anthropic.com', 'claude.com', 'openai.com', 'siteone.com'];
+// turfsigns.com: we joined its promo list 2026-12-23, before a first order.
+const KEEP_PROMO_DOMAINS = ['anthropic.com', 'claude.com', 'openai.com', 'siteone.com', 'turfsigns.com'];
 
 // Billing platforms send for many merchants from one domain (invoice
 // processor: siteoneus@billtrust.com, Stripe invoice+statements+acct_…

@@ -66,10 +66,10 @@ function withLiveSwitches(adapter, { readLive = readLiveRailwayVars, launch = pr
     ...adapter,
     place: (args, opts) => adapter.place({
       ...args,
-      beforeSubmit: async (cents) => {
+      beforeSubmit: async (cents, what) => {
         const reason = liveStopReason(await readLive(), launch);
-        if (reason) { const e = new Error(`${JOB}: stopped — ${reason}`); e.runLevel = true; throw e; }
-        return args.beforeSubmit(cents);
+        if (reason) { const e = new Error(`${JOB}: stopped — ${reason}`); e.runLevel = true; e.switchChanged = true; throw e; }
+        return args.beforeSubmit(cents, what);
       },
     }, { env, ...opts }),
   };

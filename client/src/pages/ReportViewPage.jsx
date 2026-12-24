@@ -833,6 +833,7 @@ function visitSummaryCopy(data = {}, { skipPromotedBody = false } = {}) {
   // repeating the paragraph (codex r69 #3420).
   const cleaned = skipPromotedBody ? '' : printedVisitSummary(data);
   if (cleaned) return cleaned;
+  if (visitDeclined(data)) return 'Service was not completed at this visit.';
   // V2 reports carry the full findings below — the summary line should frame
   // the professional record, not shrug (owner 2026-07-21). Treatment wording
   // only when products were actually applied: an inspection-only visit must
@@ -1017,13 +1018,29 @@ export function visitWorkSummary(data = {}, fallback = '') {
   return parts.length ? parts.join(' · ') : fallback;
 }
 
+const visitDeclined = (data) => data?.visitOutcome === 'customer_declined';
+
+// The banner of a visit the customer declined (server words: visit-outcomes.js DECLINED_VISIT_COPY).
+// A re-service has its own copy for this outcome (reservice-report.js).
+function declinedVisitStatus(data) {
+  if (!visitDeclined(data) || data.reserviceReport) return null;
+  return {
+    heading: 'about your visit',
+    status: 'Not completed',
+    statusTone: 'neutral',
+    result: 'Service was not completed today.',
+    completedLine: 'No service was performed today.',
+    detail: 'Please contact us if you would like to reschedule.',
+  };
+}
+
 // Every status branch — high-priority findings, re-entry, the honest V2
 // statuses, the callback branch itself — flows through the billing-line
 // wrapper below, so an eligible member callback keeps its "$0 — included
 // with WaveGuard" line no matter which summary wins (codex r5 P1: the
 // earlier branches silently dropped it while the PDF printed it).
 export function smartStatusSummary(data = {}, mode = 'live', nowMs = Date.now()) {
-  const summary = statusSummaryCore(data, mode, nowMs);
+  const summary = declinedVisitStatus(data) || statusSummaryCore(data, mode, nowMs);
   const billingLine = data.reserviceReport && typeof data.reserviceReport === 'object'
     ? data.reserviceReport.billingLine : null;
   if (typeof billingLine === 'string' && billingLine && !String(summary.detail || '').includes(billingLine)) {
@@ -2385,6 +2402,7 @@ function RecommendationsSection({ data }) {
 // lead's status headline instead of the walk-on rule that "Your part" states) the keep-off line has no condition
 // above it, so it is left off the card. The layout hero is changed only when the lead has a headline to print.
 function polishStatusProps(data, mode, override, layout) {
+  if (visitDeclined(data)) return { data, override: null };
   const condition = data.lawnPolish === true ? reentryCondition(data.dynamicContext?.reentry) : null;
   if (!condition) return { data, override };
   // The page's own result line over the condition drops the keep-off line in every mode (live, PDF, static). Only the

@@ -4,6 +4,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
+import ClockLine from "../../components/tech/ClockLine";
 import TechNoticeFeed from "../../components/tech/TechNoticeFeed";
 import TechTruckCheckCard from "../../components/tech/TechTruckCheckCard";
 import TimecardSignoffCard from "../../components/tech/TimecardSignoffCard";
@@ -58,15 +59,17 @@ function NoticeLine({ total, late, open, onToggle }) {
   );
 }
 
-// A technician's score and what waits for them, above their route (owner 2026-12-23). Each card is absent until it has
+// A technician's time clock, score and what waits for them, above their route (owner 2026-12-23). Each card is absent until it has
 // something to say.
-export default function FieldNotices({ hasScoreboard, onVisitMoved }) {
+export default function FieldNotices({ hasScoreboard, onVisitMoved, today, onToday }) {
   const { user } = useOutletContext() || {};
   // A reply in flight holds the page, as on Today: leaving would lose whether it was sent.
   const lock = useTechNavigationLock();
   const busy = Boolean(lock?.navigationBusy);
   const holdLinks = (event) => { if (busy && event.target.closest("a")) { event.preventDefault(); event.stopPropagation(); } };
   const truck = useTruckKit();
+  // The clock follows this person's own stops, as on Today.
+  const mine = today?.filter((visit) => String(visit.technicianId) === String(user?.id));
   const techLine = useTechLine();
   const documentsAvailable = useStaffDocumentsAvailable(true);
   const [open, setOpen] = useState(false);
@@ -74,10 +77,11 @@ export default function FieldNotices({ hasScoreboard, onVisitMoved }) {
   const [unfinished, setUnfinished] = useState(0);
   return (
     <div className="tech-field tf-page tf-landing-notices" onClickCapture={holdLinks}>
+      <ClockLine services={mine} />
       {hasScoreboard && <ScoreLine />}
       <NoticeLine total={notices.total + unfinished} late={notices.late} open={open} onToggle={() => setOpen(!open)} />
       <TechNoticeFeed collapsed={!open} onCount={setNotices} techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
-      <UnfinishedVisits collapsed={!open} onCount={setUnfinished} busy={busy} />
+      <UnfinishedVisits collapsed={!open} onCount={setUnfinished} onDay={onToday} busy={busy} />
       <OnboardingCard available={documentsAvailable === true} base={BASE} />
       <TechTruckCheckCard kit={truck.data} base={BASE} />
       <TimecardSignoffCard techName={user?.name} />

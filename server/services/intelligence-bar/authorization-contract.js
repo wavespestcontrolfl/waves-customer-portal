@@ -180,6 +180,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('refund_payment');
 CURATED_PREVIEW_TOOL_NAMES.add('charge_saved_card');
 // apply_account_credit: its card lines come from its own preview (apply-credit-tools.js cardLines). It uses the customer's credit.
 CURATED_PREVIEW_TOOL_NAMES.add('apply_account_credit');
+// change_invoice_amounts: its card lines come from its own preview (invoice-amounts-tools.js cardLines). It sends nothing.
+CURATED_PREVIEW_TOOL_NAMES.add('change_invoice_amounts');
 // send_payout / cancel_payout: their card lines come from their own preview (payout-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('send_payout');
 CURATED_PREVIEW_TOOL_NAMES.add('cancel_payout');
@@ -251,6 +253,7 @@ const BILLING_TOOL_NAMES = new Set([
   'refund_payment',
   'charge_saved_card',
   'apply_account_credit',
+  'change_invoice_amounts',
   'send_payout',
   'cancel_payout',
 ]);
@@ -293,6 +296,7 @@ const ACTION_LABELS = {
   refund_payment: 'Refund a payment to the customer',
   charge_saved_card: 'Charge a saved card or bank account',
   apply_account_credit: 'Pay an invoice with account credit',
+  change_invoice_amounts: 'Change the amounts on an invoice (sends nothing)',
   send_payout: 'Send Stripe money to the bank',
   cancel_payout: 'Cancel a pending payout',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
@@ -380,6 +384,8 @@ const OWN_CARD_LINES = {
   charge_saved_card: (p) => require('./charge-card-tools').cardLines(p),
   // The credit used and left, the invoice, and everything that follows it becoming prepaid.
   apply_account_credit: (p) => require('./apply-credit-tools').cardLines(p),
+  // Every line that changes, the old and new total, tax, and what follows.
+  change_invoice_amounts: (p) => require('./invoice-amounts-tools').cardLines(p),
   // The amount, speed, fee, what stays, and any payout already on its way.
   send_payout: (p) => require('./payout-tools').cardLines(p),
   cancel_payout: (p) => require('./payout-tools').cardLines(p),

@@ -26,6 +26,7 @@
 //     attempt's own ledger row; covers alerts raised before the stamp fix).
 const db = require('../models/db');
 const logger = require('./logger');
+const { KEY_PREFIX: PARKED_PREFIX } = require('./autopay-sca-parked');
 const { isUuid, parseJson, validBilledMonth, loadAttemptLedgerRows, extractAllocationInvoiceIds, classifySettledFailedAttempt } = require('./payment-failed-allocation');
 
 const RESOLUTION = 'The invoice was paid';
@@ -33,12 +34,20 @@ const MONTHLY_RESOLUTION = 'Monthly dues were paid';
 const SUPERSEDE_RESOLUTION = 'Superseded by a newer failed payment alert on the same invoice';
 const TRIGGER_KEYS = ['payment_failed', 'bill_payment_error'];
 const TRIGGER_KEYS_SQL = "metadata->>'triggerKey' IN (?, ?)";
+// The repair sweep also closes the parked Auto Pay alert (autopay-sca-parked.js, owner 2026-12-24) once its month is
+// paid, only when its stuck charge was cancelled at Stripe. While that charge could still go through, another payment
+// for the month means the customer can be charged twice, so the alert stays a person's to close.
+const PARKED_SQL = `category = 'billing' AND left(COALESCE(metadata->>'dedupeKey', ''), ${PARKED_PREFIX.length}) = '${PARKED_PREFIX}'
+  AND metadata->>'intent_outcome' = 'cancelled'`;
 
 function attemptFromBell(row) {
   const meta = parseJson(row?.metadata);
   const payload = meta.payload || {};
   if (meta.triggerKey === 'bill_payment_error') {
     return { invoiceId: payload.invoiceId };
+  }
+  if (String(meta.dedupeKey || '').startsWith(PARKED_PREFIX)) {
+    return { paymentIntentId: meta.stripe_payment_intent_id, customerId: meta.customer_id };
   }
   return {
     paymentIntentId: payload.paymentIntentId,
@@ -168,8 +177,8 @@ async function sweepSettledPaymentFailedAlerts({ conn = db, page = SWEEP_PAGE } 
     const cursorRow = await conn('system_settings').where({ key: SWEEP_CURSOR_KEY }).first('value');
     const afterId = /^[0-9a-f-]{36}$/i.test(cursorRow?.value || '') ? cursorRow.value : null;
     const candidates = await openToCloser(conn('notifications')
-      .where({ recipient_type: 'admin', category: 'payment' })
-      .whereRaw(TRIGGER_KEYS_SQL, TRIGGER_KEYS), 'payments')
+      .where({ recipient_type: 'admin' })
+      .whereRaw(`((category = 'payment' AND ${TRIGGER_KEYS_SQL}) OR (${PARKED_SQL}))`, TRIGGER_KEYS), 'payments')
       .modify((q) => { if (afterId) q.where('id', '>', afterId); })
       .orderBy('id', 'asc')
       .limit(page)

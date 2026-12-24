@@ -3281,7 +3281,7 @@ router.get('/order-cart', requireAdmin, async (req, res, next) => {
 });
 router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
   try {
-    res.json(await require('../services/procurement/order-cart').buildCartSuggestions());
+    res.json(await require('../services/procurement/order-cart').currentCartSuggestions());
   } catch (err) { next(err); }
 });
 

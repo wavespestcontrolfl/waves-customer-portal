@@ -8,7 +8,7 @@
  *
  * A missed notification is not lost: every minute it looks for cart lines still waiting. A line that is still waiting after
  * a run (Chrome closed, signed out, another order in the way) is tried again after 1, 5, 15, then 60 minutes. A test run or
- * a stopped order has a ledger row, so it is not waiting and never starts another run.
+ * a stopped order is back in the cart, so it is not waiting and never starts another run.
  *
  * Each minute it also stamps job_health (`siteone-mac-listener`), which the office's cart reads to say the Mac is not
  * running. Any database trouble ends the process, and the Mac's LaunchAgent (KeepAlive) starts it again.

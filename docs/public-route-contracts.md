@@ -227,6 +227,15 @@ Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
   and stale calculated `trend` / `trendDelta` / `summary` are withheld (`null`)
   so the report never contradicts the overridden score. Manual override PUT
   refuses blank/null/non-numeric values with 400 (never coercing blank to 0).
+- **A visit the customer declined (`/api/reports/:token/data`, `/ask` + PDF, ungated,
+  2026-12-24):** when `visitOutcome` is `customer_declined`, every typed card
+  (primary and companion) returns the "Service was not completed today." result
+  (the technician's reviewed report text, when there is one, stays as its body),
+  `findings: []` and a `null` activity gauge and trend; `termiteReportV2` is
+  absent; the closing event in `visitTimeline` and `workflowEvents` reads "Visit
+  ended"; no live narrative is written over `summary`; and `/ask` answers
+  about findings, results, next steps or the visit itself say the service was not
+  completed. The stored record is unchanged.
 - **Service Coverage map privacy & internal notes (`/api/reports/:token/data` + PDF):**
   `technicianNote` and `internalDescription` are always `null` and
   `showTechnicianNoteToCustomer` is always `false` (owner ruling 2026-07-16);
@@ -11726,5 +11735,7 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar saved-card charge (`GATE_IB_CHARGE_SAVED_CARD`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/charge-card` keeps its guards, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar apply account credit (`GATE_IB_APPLY_CREDIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/apply-credit` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar change invoice amounts (`GATE_IB_INVOICE_AMOUNTS`, owner 2026-12-24): no public route changes.** `PUT /api/admin/invoices/:id` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar payouts (`GATE_IB_PAYOUTS`, owner 2026-12-24): no public route changes.** `POST /api/admin/banking/payouts/standard` and `/instant` keep their guards, bodies, responses and status codes; the Intelligence Bar runs the same registered handlers in process for the owner login. The new gate is read only by the Intelligence Bar.

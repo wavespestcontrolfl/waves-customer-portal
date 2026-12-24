@@ -226,10 +226,10 @@ describe("AdminLayoutV2", () => {
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
-    for (const name of ["Schedule", "Messages", "Customers", "Time clock", "Field", "Company"]) {
+    for (const name of ["Schedule", "Messages", "Customers", "Field", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
-    for (const name of ["Today", "Dashboard", "Quotes", "Money", "Growth"]) {
+    for (const name of ["Today", "Time clock", "Dashboard", "Quotes", "Money", "Growth"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(false);
     }
   });
