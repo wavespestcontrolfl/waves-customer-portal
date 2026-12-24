@@ -2721,7 +2721,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   //     (less water). With no rig named, `tank` is whichever calibration is on file and says nothing of the sprayer in the
   //     tech's hand, so it is not judged.
   const lineCarrier = lineCarrierOf(lineBand, protocolLine);
-  const rigCtx = buildMixRigCtx({ pickedRig, rigSys, svc, tank, line: protocolLine });
+  const rigCtx = rigCtxOnPestBand(buildMixRigCtx({ pickedRig, rigSys, svc, tank }), protocolLine, rigSys);
   // Plan-wide blocks first; then THIS product through the same guards the
   // closeout applies (manager approvals: off-protocol, unselected
   // conditional, PGR on stressed turf, label max rate, rotation) plus the
@@ -3100,17 +3100,12 @@ function disallowedSprayerWarning(allowedSprayers, rigCtx, productName) {
   return `${rigCtx.rigName} is not allowed for ${productName}.`;
 }
 
-function buildMixRigCtx({ pickedRig, rigSys = null, svc, tank, line = null }) {
+function buildMixRigCtx({ pickedRig, rigSys = null, svc, tank }) {
   const assigned = rigAssignment(svc);
   const namedRig = Boolean(pickedRig || assigned.equipmentSystemId || assigned.calibrationId);
   const rigCarrier = namedRig && tank.source === 'rig' && Number(tank.carrierGalPer1000) > 0 ? Number(tank.carrierGalPer1000) : null;
   const rigName = pickedRig?.name || rigSys?.name || tank.systemName || 'This rig';
   const rigKey = namedRig ? rigSprayerKey(tank, rigSys, rigName) : null;
-  // This sprayer's own test on the pest band is what it puts down there, not its general calibration.
-  const band = line?.conflictLines ? null : line?.pestBand;
-  if (band?.equipmentSystemId && String(band.equipmentSystemId) === String(rigSys?.id)) {
-    return { namedRig, rigCarrier: band.galPer1000, rigKey, uncalibratedReason: null, rigName, rigGalPer1000: band.galPer1000 };
-  }
   return {
     namedRig,
     rigCarrier,
@@ -3119,6 +3114,14 @@ function buildMixRigCtx({ pickedRig, rigSys = null, svc, tank, line = null }) {
     rigName,
     rigGalPer1000: tank.carrierGalPer1000,
   };
+}
+
+// On the pest band the named sprayer puts down what its own test there says, not its general calibration. Two services that mix the
+// product differently keep the general one.
+function rigCtxOnPestBand(rigCtx, line, rigSys) {
+  const { pestBand, conflictLines } = line || {};
+  if (!pestBand?.equipmentSystemId || conflictLines || String(pestBand.equipmentSystemId) !== String(rigSys?.id)) return rigCtx;
+  return { ...rigCtx, rigCarrier: pestBand.galPer1000, rigGalPer1000: pestBand.galPer1000, uncalibratedReason: null };
 }
 
 function uncalibratedRigBoundWarning({ lineCarrier, line, rigCtx }) {
@@ -3709,7 +3712,7 @@ function protocolHitRate(h) {
   return { rate: fromRaw, declared: false };
 }
 
-async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDate, deps = {}, pickedSystemId = null) {
+async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDate, deps = {}, pickedSystemId) {
   const protocols = deps.protocols || require('../config/protocols.json');
   const primaryKey = primaryProgramKey(svc, protocols);
   const treatment = primaryKey !== null;
@@ -3736,7 +3739,7 @@ async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDat
   // Every candidate whose lines name the product owns its rain rule (`owners`); the
   // first selected line governs the dose, else the first "if needed" one.
   const resolvedLines = candidates.map((c) => resolveProtocolLines(c.name, scheduledDate, protocols, catalog, { programKey: c.programKey || null, serviceKey: c.serviceKey || null, isFollowup: c.isFollowup === true }));
-  const pestBand = await applyPestBand(resolvedLines, { ...svc, id: serviceId, assigned_equipment_system_id: pickedSystemId || svc.assigned_equipment_system_id }, dbh);
+  const pestBand = await applyPestBand(resolvedLines, { ...svc, id: serviceId, picked_system_id: pickedSystemId }, dbh);
   const candidateMatches = candidates.map((c, i) => ({ c, entries: candidateProtocolHits(c, resolvedLines[i], product) }));
   const owners = candidateMatches.filter(({ entries }) => entries.length).map(({ c }) => ({ name: c.name, serviceKey: c.serviceKey || null }));
   const hits = candidateMatches.flatMap(({ entries }) => entries);

@@ -69,6 +69,7 @@ describe('the visit card and the close-out', () => {
     expect(bandMixRow(taurus, band)).toBe(taurus);
     expect(bandMixRow(crosscheckRow, { status: 'target' })).toBe(crosscheckRow);
     expect(bandMixRow(crosscheckRow, undefined)).toBe(crosscheckRow);
+    expect(bandMixRow(crosscheckRow, { status: 'unread', note: 'why' })).toEqual({ ...crosscheckRow, note: 'why' });
   });
 
   test('the close-out gets the band only when its card sprays Crosscheck there', async () => {

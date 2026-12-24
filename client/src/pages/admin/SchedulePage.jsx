@@ -103,6 +103,7 @@ import VisitProtocol from "../../components/admin/VisitProtocol";
 import StopLookFor from "../../components/admin/StopLookFor";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { shownTanks } from "../../lib/pest-tanks";
+import { pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -19861,6 +19862,7 @@ export function CompletionPanel({
     countChecked: protocolCompletionDefaultsSettled,
     service,
   });
+  const mixNoteText = pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults });
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -21308,7 +21310,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+              {[taurusNoteText, mixNoteText].filter(Boolean).map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -23715,7 +23717,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+          {[taurusNoteText, mixNoteText].filter(Boolean).map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
           {quickComplete ? (
             <div
               style={{

@@ -114,7 +114,6 @@ export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
       {dosageCtx?.houseMix && (
         <PestHomeSizeSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} />
       )}
-      {dosageCtx?.houseMix && dosageCtx.dosageHints?.pestBand?.lowered && <p className="tech-visit-muted">{dosageCtx.dosageHints.pestBand.note}</p>}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
   );

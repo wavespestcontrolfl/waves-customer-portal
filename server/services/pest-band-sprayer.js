@@ -46,12 +46,12 @@ function bandFromTest(test) {
   };
 }
 
-// The tests that speak for this visit: its assigned sprayer's when it has any, then the technician's own when they have any,
+// The tests that speak for this visit: the picked (Tank search) or assigned sprayer's when it has any, then the technician's own when they have any,
 // else the ones for every technician. Another technician's test never sets the mix.
 function testsForVisit(tests, visit) {
   const prefer = (rows, test) => (rows.some(test) ? rows.filter(test) : rows);
   const usable = tests.filter((row) => !row.technician_id || row.technician_id === visit.technician_id);
-  const sprayer = prefer(usable, (row) => row.equipment_system_id === visit.assigned_equipment_system_id);
+  const sprayer = prefer(usable, (row) => row.equipment_system_id === (visit.picked_system_id || visit.assigned_equipment_system_id));
   return prefer(sprayer, (row) => row.technician_id);
 }
 
@@ -87,13 +87,15 @@ const bandWarning = (band) => (band?.lowered || band?.status === 'unread' ? band
 
 /** A visit card's mix row at the tested output. A row for another job (ticks, wasps, mosquitoes) mixes at its own rate: unchanged. */
 function bandMixRow(row, band) {
-  if (band?.status !== 'tested' || !isBandRow(row)) return row;
+  if (!isBandRow(row)) return row;
+  const note = [row.note, bandWarning(band)].filter(Boolean).join(' ');
+  if (band?.status !== 'tested') return note ? { ...row, note } : row;
   const { calibrationWarnings: _general, ...rest } = row; // the sprayer's general number is not what goes on this band
   return {
     ...rest,
     perGallon: { ...row.perGallon, amount: band.crosscheckPerGal },
     sprayVolume: `${plain(band.galPer1000)} gal per 1,000 sq ft (tested)`,
-    ...(band.lowered && { note: [row.note, band.note].filter(Boolean).join(' ') }),
+    ...(note && { note }),
   };
 }
 

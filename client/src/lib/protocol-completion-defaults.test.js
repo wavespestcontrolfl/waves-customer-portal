@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cardRateRow, labelUseItemFor, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates } from './protocol-completion-defaults';
 import { resolveRatePrefill } from './product-rate-prefill';
 import { applyPropertySizedPestRows } from './fast-complete-dosage';
-import { gallonsPatch, mixRateFor, perGallonOf } from './spray-gallons';
+import { gallonsPatch, mixRateFor, perGallonOf, pestBandNote } from './spray-gallons';
 
 // The home cockroach card mixes Tekko Pro at its label's cockroach rate, 2 fl oz per gallon, while the catalog row keeps the
 // label's flea rate, 1 (server/utils/protocol-label-rate.js). The server marks the card's rate with labelUseRate; the seeded row
@@ -142,6 +142,14 @@ describe("Crosscheck at a tested sprayer's output", () => {
     expect(mixRateFor({ id: 't', name: 'Taurus SC' }, { cardDefaults: tested })).toBe(0.4);
     // The defaults read failed: the close-out's own hints carry the same band.
     expect(mixRateFor(crosscheck, { houseMix: true, dosageHints: { pestBand: tested.pestBand } })).toBe(0.5);
+  });
+
+  it('says why beside the products: a weaker mix, or a test that could not be read, only with Crosscheck on the list', () => {
+    const said = (status, lowered, rows = [crosscheck]) => pestBandNote(rows, { cardDefaults: pest({ status, lowered, note: 'why' }) });
+    expect([said('tested', true), said('unread', false)]).toEqual(['why', 'why']);
+    expect([said('tested', false), said('target', false), said('tested', true, [{ name: 'Taurus SC' }]), pestBandNote([crosscheck], null)]).toEqual([null, null, null, null]);
+    // A plain pest visit's own hints carry the band when the card's defaults did not load.
+    expect(pestBandNote([crosscheck], { houseMix: true, dosageHints: { pestBand: { status: 'unread', note: 'why' } } })).toBe('why');
   });
 
   it('stays at the lowered strength when the gallons change on Fast Complete', () => {

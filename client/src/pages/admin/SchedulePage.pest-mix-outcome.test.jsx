@@ -213,7 +213,7 @@ it('applies the same mix and the same outcome gating to a one-time pest visit sc
 });
 
 it("works Crosscheck out from a tested sprayer's weaker mix, also when the gallons are typed", async () => {
-  stubFetch({ pestBand: { status: 'tested', galPer1000: 2, crosscheckPerGal: 0.5, lowered: true } });
+  stubFetch({ pestBand: { status: 'tested', galPer1000: 2, crosscheckPerGal: 0.5, lowered: true, note: 'Crosscheck is mixed weaker.' } });
   const products = pestCatalog.map((row) => (row.id === 'p2' ? { ...row, default_rate: '0.33-1', default_unit: 'fl_oz/gal', application_method: 'spot_treatment' } : row));
   await act(async () => { render(<CompletionPanel service={pestService()} products={products} onClose={() => {}} onSubmit={vi.fn()} />); });
   await screen.findByText('LESCO Crosscheck Plus');
@@ -223,4 +223,5 @@ it("works Crosscheck out from a tested sprayer's weaker mix, also when the gallo
   const [gallons] = screen.getAllByPlaceholderText('Gal');
   fireEvent.change(gallons, { target: { value: '4' } });
   await waitFor(() => expect(screen.getByDisplayValue('2')).toBeTruthy());
+  expect(screen.getByText('Crosscheck is mixed weaker.')).toBeTruthy();
 });

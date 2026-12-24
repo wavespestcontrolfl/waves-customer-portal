@@ -185,7 +185,7 @@ describe('a specialty visit, voice fill on', () => {
   test('Crosscheck said in the note works out from the tested sprayer strength when the gallons are picked', async () => {
     const request = makeRequest({ fill: read([{ productId: 'cc', amount: 1, unit: 'fl_oz', sameAsLast: false, method: 'perimeter_spray', heard: 'one ounce of Crosscheck' }]) });
     await openSheet((path, options) => (path.endsWith('/default-products')
-      ? Promise.resolve({ programKey: 'cockroach', source: 'none', products: [], pestBand: { status: 'tested', galPer1000: 4, crosscheckPerGal: 0.25 } })
+      ? Promise.resolve({ programKey: 'cockroach', source: 'none', products: [], pestBand: { status: 'tested', galPer1000: 4, crosscheckPerGal: 0.25, lowered: true, note: 'Crosscheck is mixed weaker.' } })
       : request(path, options)));
     await generate();
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
@@ -194,6 +194,7 @@ describe('a specialty visit, voice fill on', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^LESCO Crosscheck Plus\s*—/ }));
     const editor = screen.getByRole('group', { name: 'LESCO Crosscheck Plus' });
     fireEvent.click(within(editor).getByRole('button', { name: '4' }));
+    expect(screen.getByText('Crosscheck is mixed weaker.')).toBeTruthy();
     // The label allows 1 fl oz; the catalog's 0.33 would make it 1.32.
     expect(within(editor).getByLabelText('How much?').value).toBe('1');
   });
