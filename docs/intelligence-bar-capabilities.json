@@ -5412,29 +5412,6 @@
       "status": "unmapped"
     },
     {
-      "id": "1fa3727afd75d0135141c2ca",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 226,
-        "handler": "saveSettings"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/ads/gap-rule/settings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "z4_VYmgkZbqyo4v7qNi-T4Z0hvEhMmE2RhBLkCIeRvs",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner edit of the six gap-rule day limits via PUT /admin/ads/gap-rule/settings (admin only, server validates and answers 400 with a message). Changes the rule inputs only; no customer send and no direct Google Ads call from the click. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "1fbf5c85b1958c833fd416e4",
       "module": "PendingDraftsTab.jsx",
       "ui": {
@@ -36986,29 +36963,6 @@
       },
       "baselineFingerprint": "Dlft_5Wbo5lyDZ0iKu5V3dFZxazqVrp1iGjyXwVR5ig",
       "status": "unmapped"
-    },
-    {
-      "id": "dba10612d8d3f00486b24867",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 76,
-        "handler": "confirmHold"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/ads/campaigns/:param/hold",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "l9nGKy6ERlE1ibTAVjEpOqFdZHwCGerKyYQdPtqvG7E",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner sets \"keep ads on/off until <date>\" on one campaign via POST /admin/ads/campaigns/:id/hold after an in-page confirm step that states the Google Ads daily budget the hold sets. Admin only; server validates mode and date. No customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "dba4f7fcce369bdb8e2a4cd0",
