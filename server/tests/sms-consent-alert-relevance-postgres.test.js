@@ -76,16 +76,17 @@ maybeDescribe('texting-consent alerts close by themselves (live Postgres)', () =
   test('the same text delivered twice raises one alert, even after a person closed it', async () => {
     const { sid } = newText();
     const { raiseWrongNumberCheck } = require('../services/messaging/unclear-wrong-number');
-    const text = { unclearWrongNumber: true, customer: { id: randomUUID(), first_name: 'Casey', last_name: 'Fixture' }, body: 'Sorry wrong number', messageSid: sid };
+    const customer = { id: randomUUID(), first_name: 'Casey', last_name: 'Fixture' };
+    const text = { unclearWrongNumber: customer, customer, body: 'Sorry wrong number', messageSid: sid };
     const rows = () => db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`sms-wrong-number:${sid}`]).select('id', 'body');
 
-    expect(await raiseWrongNumberCheck(text)).toBe(true);
+    expect((await raiseWrongNumberCheck(text)).alreadyAlerted).toBe(true);
     const [row] = await rows();
     made.alerts.push(row.id);
     expect(row.body).toContain('Sorry wrong number');
     await db('notifications').where({ id: row.id }).update({ done_at: new Date(), done_by: randomUUID() });
 
-    expect(await raiseWrongNumberCheck(text)).toBe(true);
+    expect((await raiseWrongNumberCheck(text)).alreadyAlerted).toBe(true);
     expect((await rows()).map((r) => r.id)).toEqual([row.id]);
   });
 

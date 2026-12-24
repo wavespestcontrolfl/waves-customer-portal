@@ -569,7 +569,7 @@ router.post('/sms', async (req, res) => {
     // opt-in keywords are unchanged.
     // unclearWrongNumber: "sorry wrong number" from a customer on file. Not an opt-out: their texts stay on, the text
     // gets ordinary handling and one office alert asks a person to check the number (owner 2026-12-24).
-    const { command: rawOptCommand, unclearWrongNumber, logMetadata: optLogMetadata } = await decideOptCommand({ body: Body, from: From, customer, isReaction: smsReaction });
+    const { command: rawOptCommand, unclearWrongNumber, logMetadata: optLogMetadata } = await decideOptCommand({ body: Body, from: From, customer, isReaction: smsReaction, standaloneReply });
     const bareYesReply = rawOptCommand.action === 'opt_in' && rawOptCommand.sourceKeyword === 'YES'
       && require('../config/feature-gates').smsBareYesReplyLive?.() === true
       && await require('../services/messaging/bare-yes-reply').bareYesIsReply({ phone: normalizeE164(From) || From, customerId: customer?.id || null });
@@ -733,7 +733,7 @@ router.post('/sms', async (req, res) => {
     // On failure only STOP suppression may precede the retryable response.
     if (optCommand.action !== 'opt_out') requireInboxMessage();
     // Raised before any branch can consume the text. Its row carries the text, so no second row is written for it.
-    const alreadyAlerted = await raiseWrongNumberCheck({ unclearWrongNumber, customer, body: Body, messageSid: MessageSid });
+    const { alreadyAlerted, bellCustomer } = await raiseWrongNumberCheck({ unclearWrongNumber, customer, body: Body, messageSid: MessageSid });
     let solicitation = null;
     let verdictMessage = null;
     try {
@@ -1325,7 +1325,7 @@ router.post('/sms', async (req, res) => {
           await fireContactCorrection(smsLogEntry.id);
           res.type('text/xml').send('<Response></Response>');
           void ringInboundNotifications({
-            customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+            customer: bellCustomer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
             To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, alreadyAlerted, skipAiLine: true,
           });
           return;
@@ -1357,7 +1357,7 @@ router.post('/sms', async (req, res) => {
         // (a slow push must not hold the webhook open: Twilio retries a late ack). The bell never throws.
         res.type('text/xml').send('<Response></Response>');
         void ringInboundNotifications({
-          customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+          customer: bellCustomer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
           To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, alreadyAlerted,
         });
         return;
@@ -1493,7 +1493,7 @@ router.post('/sms', async (req, res) => {
     res.type('text/xml').send('<Response></Response>');
     setImmediate(() => { void (async () => {
      try {
-    await ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, leadPreference: intakeLeadPreference, alreadyAlerted });
+    await ringInboundNotifications({ customer: bellCustomer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, leadPreference: intakeLeadPreference, alreadyAlerted });
     void require('../services/cold-text-auto-reply').maybeSendColdTextAutoReply({ from: From, to: To, body: Body, customer, complianceEligible, knownCallerRecord, knownCallerLookupFailed, staffSender, smsReaction, courtesyOnly, complianceCommand, solicitation, solicitationEnforced, recruitingReply, recruitingLedgerEvidence, recruitingLedgerLookupFailed, mediaCount: inboundMedia.length, smsLogEntry });
 
     // Van wrap tracking — new lead flow

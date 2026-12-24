@@ -82,6 +82,7 @@ jest.mock('../utils/known-caller-phone', () => ({
   knownCallerPhoneExists: jest.fn(async () => true),
   findKnownCallerCustomer: jest.fn(async () => mockState.customers[0]),
   findOnlyKnownCallerCustomer: jest.fn(async () => mockState.customers[0]),
+  findOnlyVoiceKnownCallerCustomer: jest.fn(async () => mockState.customers[0]),
 }));
 jest.mock('../services/staff-sender-phones', () => ({
   isStaffTechSender: jest.fn(async () => false),
@@ -109,7 +110,7 @@ const logger = require('../services/logger');
 const NotificationService = require('../services/notification-service');
 const { applyInboundOptout } = require('../services/messaging/inbound-optout');
 const { nameOnFileForPhone } = require('../services/admin-alert-names');
-const { findOnlyKnownCallerCustomer } = require('../utils/known-caller-phone');
+const { findOnlyKnownCallerCustomer, findOnlyVoiceKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { isRecruitingPhone } = require('../utils/recruiting-thread-scope');
 const { rescoreOnInboundMessage } = require('../services/customer-intelligence/event-rescore');
 const { ringSmsReplyBell } = require('../services/sms-reply-alert-delivery');
@@ -139,6 +140,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   Object.assign(mockState, { inserts: [], tables: {} });
   findOnlyKnownCallerCustomer.mockResolvedValue(mockState.customers[0]);
+  findOnlyVoiceKnownCallerCustomer.mockResolvedValue(mockState.customers[0]);
   isRecruitingPhone.mockResolvedValue(false);
   applyInboundOptout.mockResolvedValue({ applied: true, appliedAt: new Date('2026-12-01T12:00:00Z') });
   nameOnFileForPhone.mockResolvedValue('Jane Doe');
@@ -219,6 +221,17 @@ describe('an unclear wrong-number text (owner 2026-12-24)', () => {
     expect(ringSmsReplyBell).toHaveBeenCalledWith(expect.objectContaining({ pushOnly: true }));
   });
 
+  test('a second phone saved on one customer keeps its texts on too, and the alert opens that message', async () => {
+    mockState.tables = { customers: [] };
+    await runSmsWebhook({ body: SLIPS[1] });
+    expect(applyInboundOptout).not.toHaveBeenCalled();
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    const [, title, , opts] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(title).toBe('Comms — check the second phone for Jane Doe');
+    expect(opts).toMatchObject({ link: '/admin/communications?message=SM1234567890abcdef1234567890abcdef', metadata: { customerId: 'cust-1' } });
+    expect(ringSmsReplyBell).toHaveBeenCalledWith(expect.objectContaining({ customer: expect.objectContaining({ id: 'cust-1' }), pushOnly: true }));
+  });
+
   test('when the alert cannot be written, the ordinary text alert carries the message', async () => {
     NotificationService.notifyAdmin.mockResolvedValue(null);
     await runSmsWebhook({ body: SLIPS[1] });
@@ -231,7 +244,8 @@ describe('an unclear wrong-number text (owner 2026-12-24)', () => {
     ['more than one customer has the phone', () => findOnlyKnownCallerCustomer.mockResolvedValue(null)],
     ['the phone names another customer', () => findOnlyKnownCallerCustomer.mockResolvedValue({ id: 'cust-2' })],
     ['the phone is an applicant’s', () => isRecruitingPhone.mockResolvedValue(true)],
-    ['the sender is not on file', () => { mockState.tables = { customers: [] }; }],
+    ['the sender is not on file', () => { mockState.tables = { customers: [] }; findOnlyKnownCallerCustomer.mockResolvedValue(null); }],
+    ['a text linked the phone by itself and no one confirmed it', () => { mockState.tables = { customers: [] }; findOnlyVoiceKnownCallerCustomer.mockResolvedValue(null); }],
     ['texts are already off (suppressed)', () => { mockState.tables = { messaging_suppression: [{ phone: '+19415550101' }] }; }],
     ['texts are already off (preference)', () => { mockState.tables = { notification_prefs: [{ sms_enabled: false }] }; }],
   ])('unsubscribes as before when %s', async (_label, arrange) => {

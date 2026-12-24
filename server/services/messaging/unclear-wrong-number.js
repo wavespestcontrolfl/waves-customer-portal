@@ -44,29 +44,31 @@ function isUnclearWrongNumber(body) {
   return !ANY_DOUBT.test(rest.join(' . ')) && detectSmsOptCommand(rest.join('. ')).action !== 'opt_out';
 }
 
-// The one live customer this phone names, and Waves is texting them now. A shared phone, an applicant's phone or
-// texts that are already off is not.
-async function isSoleCustomerWithTextsOn(customer, from) {
-  if (customer.sharedPhoneLinked) return false;
-  const { toE164 } = require('../../utils/phone');
-  const only = await require('../../utils/known-caller-phone').findOnlyKnownCallerCustomer(db, from);
-  if (String(only?.id || '') !== String(customer.id)) return false;
-  if (await require('../../utils/recruiting-thread-scope').isRecruitingPhone(from)) return false;
-  const suppressed = await db('messaging_suppression').where({ phone: toE164(from), active: true }).first('phone');
-  if (suppressed) return false;
-  const prefs = await db('notification_prefs').where({ customer_id: customer.id }).first('sms_enabled');
-  return prefs?.sms_enabled !== false;
+// The one live customer this phone names, in any of their phone fields, when Waves is texting them now; else null. A
+// shared phone, an applicant's phone, a number a text linked by itself that no one confirmed, or texts already off is null.
+async function customerWithTextsOn(customer, from) {
+  if (customer?.sharedPhoneLinked) return null;
+  const knownCaller = require('../../utils/known-caller-phone');
+  const onFile = await knownCaller.findOnlyKnownCallerCustomer(db, from, ['id', 'first_name', 'last_name']);
+  if (!onFile || (customer && String(onFile.id) !== String(customer.id))) return null;
+  if (!customer && !(await knownCaller.findOnlyVoiceKnownCallerCustomer(db, from))) return null;
+  if (await require('../../utils/recruiting-thread-scope').isRecruitingPhone(from)) return null;
+  const suppressed = await db('messaging_suppression').where({ phone: require('../../utils/phone').toE164(from), active: true }).first('phone');
+  if (suppressed) return null;
+  const prefs = await db('notification_prefs').where({ customer_id: onFile.id }).first('sms_enabled');
+  return prefs?.sms_enabled === false ? null : onFile;
 }
 
 /**
- * The webhook's one opt-command decision: the command, whether the text was let through as an unclear wrong number, and
- * what its sms_log row must carry so later readers agree. A failed lookup reads as today (opt out).
+ * The webhook's one opt-command decision: the command, the customer to check when the text was let through as an
+ * unclear wrong number, and what its sms_log row must carry so later readers agree. A failed lookup reads as today (opt out).
  */
-async function decideOptCommand({ body, from, customer, isReaction }) {
-  const asBefore = { command: detectSmsOptCommand(body), unclearWrongNumber: false, logMetadata: {} };
-  if (!customer?.id || isReaction || !isUnclearWrongNumber(body)) return asBefore;
+async function decideOptCommand({ body, from, customer, isReaction, standaloneReply }) {
+  const asBefore = { command: detectSmsOptCommand(body), unclearWrongNumber: null, logMetadata: {} };
+  if (isReaction || standaloneReply || !isUnclearWrongNumber(body)) return asBefore;
   try {
-    if (await isSoleCustomerWithTextsOn(customer, from)) return { command: NONE, unclearWrongNumber: true, logMetadata: { wrong_number_unclear: true } };
+    const onFile = await customerWithTextsOn(customer, from);
+    if (onFile) return { command: NONE, unclearWrongNumber: onFile, logMetadata: { wrong_number_unclear: true } };
   } catch (err) {
     logger.warn(`[sms-compliance] unclear wrong-number lookup failed (${err?.code || err?.name || 'error'}); keeping the opt-out`);
   }
@@ -92,22 +94,25 @@ function buildWhy(body) {
 
 /**
  * The office alert for a text decideOptCommand let through. One per message, so a webhook replay adds none. It stays
- * open until a person closes it or the number is suppressed (admin-alert-sms-consent-relevance.js). True when it
- * stands, so the caller can skip the ordinary text alert for the same message; never throws.
+ * open until a person closes it or the number is suppressed (admin-alert-sms-consent-relevance.js). `alreadyAlerted`:
+ * it stands, so the ordinary text alert only rings the phones, as `bellCustomer`. Never throws.
  */
-async function raiseWrongNumberCheck({ unclearWrongNumber, customer, body, messageSid }) {
-  if (!unclearWrongNumber) return false;
+async function raiseWrongNumberCheck({ unclearWrongNumber: onFile, customer, body, messageSid }) {
+  if (!onFile) return { alreadyAlerted: false, bellCustomer: customer };
   try {
     const { raiseAdminAlert, breaksAlertRules } = require('../admin-alert-compose');
     const { fitAction, fullName, redactedWords } = require('../admin-alert-names');
-    const named = fitAction('Comms', fullName(customer) || 'a customer', [(n) => `check if ${n} changed numbers`, (n) => `check ${n} number`]);
+    const named = fitAction('Comms', fullName(onFile) || 'a customer', customer
+      ? [(n) => `check if ${n} changed numbers`, (n) => `check ${n} number`]
+      : [(n) => `check the second phone for ${n}`, (n) => `check ${n} second phone`]);
     const written = await raiseAdminAlert('inbound_sms', {
       area: 'Comms',
       action: breaksAlertRules(named) ? 'check if a customer changed numbers' : named,
       why: buildWhy(body),
       severity: 'needs-you',
-      link: `/admin/communications?thread=${customer.id}&message=${encodeURIComponent(messageSid)}`,
-      subject: { type: 'customer', id: String(customer.id) },
+      // A second phone's texts are not in the customer's own thread.
+      link: `/admin/communications?${customer ? `thread=${customer.id}&` : ''}message=${encodeURIComponent(messageSid)}`,
+      subject: { type: 'customer', id: String(onFile.id) },
       doneWhen: 'wrong_number_checked',
       who: 'person',
       contact: true,
@@ -116,13 +121,13 @@ async function raiseWrongNumberCheck({ unclearWrongNumber, customer, body, messa
       bell: true,
       dedupeKey: `sms-wrong-number:${messageSid}`,
       detail: `Message: "${redactedWords(body).slice(0, 500)}"\nTheir texts are still on. If someone else has this number now, change it on the customer's record.`,
-      metadata: { customerId: customer.id, messageSid },
+      metadata: { customerId: onFile.id, messageSid },
     });
-    return Boolean(written?.id || written?.suppressed || written?.deduped);
+    if (written?.id || written?.suppressed || written?.deduped) return { alreadyAlerted: true, bellCustomer: onFile };
   } catch (err) {
-    logger.warn(`[twilio-webhook] wrong-number check alert failed (${err?.code || err?.name || 'error'})`);
-    return false;
+    logger.warn(`[twilio-webhook] wrong-number check alert failed (${err.code || err.name})`);
   }
+  return { alreadyAlerted: false, bellCustomer: customer };
 }
 
 module.exports = { isUnclearWrongNumber, decideOptCommand, loggedOptCommand, raiseWrongNumberCheck };

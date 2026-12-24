@@ -5096,7 +5096,7 @@ auto-replies. A compliance-eligible sender's genuine consent command
 enforcement — decided before the classifier ever runs — and retains
 suppression and its existing responses. One wrong-number text is not a command
 (owner 2026-12-24): "sorry wrong number" alone, or the sender's own slip ("I texted the
-wrong number"), from the ONE live customer the phone names, whose texts are on. It writes no
+wrong number"), from the ONE live customer the phone names in any phone field, whose texts are on. It writes no
 suppression, preference change or TwiML message; it is logged as ordinary inbound with
 `sms_log.metadata.wrong_number_unclear: true` and raises one office alert
 (`services/messaging/unclear-wrong-number.js`). Wording addressed to us ("you have the wrong
