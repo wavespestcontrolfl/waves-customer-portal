@@ -106,9 +106,11 @@ const inState = {
 };
 
 // Every model a lane uses once the drafted changes apply: the ones that do its work and the ones that stand behind them.
+// A leg skipped for being on the same model as another is dropped here as a duplicate, and comes back when a draft
+// splits them.
 function modelsOf(lane, setup, changes) {
   if (!setup) return { does: [lane.modelNow].filter(Boolean), behind: [lane.backup].filter(Boolean) };
-  const ids = (legs) => [...new Set(legs.filter((leg) => leg && !leg.skipped).map(changes.effectiveLeg).filter(Boolean))];
+  const ids = (legs) => [...new Set(legs.filter(Boolean).map(changes.effectiveLeg).filter(Boolean))];
   const does = ids([setup.primary, setup.fanout && setup.fallback, ...(setup.also || [])]);
   return { does, behind: ids([!setup.fanout && setup.fallback, setup.retry]).filter((id) => !does.includes(id)) };
 }
@@ -174,10 +176,10 @@ function ModelPage({ ctx, id }) {
 }
 
 function ModelsHome({ ctx, start = "tokens", named = () => true }) {
-  const { usage, costed, lanes, changes, go, openLane } = ctx;
+  const { usage, costed, lanes, changes, openModel, openLane } = ctx;
   return (
     <ModelFigures usage={usage} costed={costed} pick={(r) => named(r.model)} start={start} catalog={changes.catalog} models={modelsOnLanes(lanes).filter((m) => named(m.id))}
-      laneName={(id) => lanes.find((l) => l.id === id).name} onModel={(id) => go({ tab: "models", model: id })} onLane={openLane} />
+      laneName={(id) => lanes.find((l) => l.id === id).name} onModel={openModel} onLane={openLane} />
   );
 }
 
@@ -206,7 +208,16 @@ function View({ ctx, ask, view, area, model }) {
   }
   // Keyed by the question, so a new one starts its charts from the measure asked for.
   if (ask.measure) return <UsageAnswer key={`${ask.measure} ${ask.words}`} ctx={ctx} ask={ask} />;
-  if (view === "models") return model ? <ModelPage ctx={ctx} id={model} /> : <ModelsHome ctx={ctx} />;
+  if (view === "models" && model) return <ModelPage ctx={ctx} id={model} />;
+  if (view === "models") {
+    return (
+      <>
+        {area && <Back onBack={() => go({ area: null })} />}
+        {area && <h2 className="m-0 text-18 font-semibold text-zinc-900">{area.label}</h2>}
+        <ModelsHome ctx={ctx} />
+      </>
+    );
+  }
   if (!area) return <AreasHome ctx={ctx} />;
   return (
     <>
@@ -228,12 +239,19 @@ function useLanes(read, changes) {
   }, [read, changes.data, changes.effectiveLeg]);
 }
 
+// The period typed, else the one the open page was reached from (so it shows the numbers that were tapped, and ends
+// with that page), else the link's.
+function usePeriod(ask, page, windowKey) {
+  const [opened, setOpened] = useState(null);
+  return [ask.period || (page && opened) || WINDOW_PERIODS[windowKey], () => setOpened(ask.period)];
+}
+
 export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
   const { area: areaKey, model, window: windowKey, set: setHubParams } = useHubParams();
   const [query, setQuery] = useState("");
   const [openLaneId, setOpenLaneId] = useState(null);
   const ask = useMemo(() => readSearch(query), [query]);
-  const period = ask.period || WINDOW_PERIODS[windowKey];
+  const [period, keepPeriod] = usePeriod(ask, areaKey || model, windowKey);
   const { read, loading, error, load } = useOverviewRead(period.days === 0);
   const changes = useModelChanges();
   const lanes = useLanes(read, changes);
@@ -257,10 +275,17 @@ export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
   const nameOf = (id) => changes.catalog[id]?.label || id;
   const areaName = (key) => areas.find((a) => a.key === key)?.label;
   const matches = wordsMatcher(ask.words);
+  const go = (patch) => { keepPeriod(); setQuery(""); setHubParams(patch); toTop(); };
+  const area = areas.find((a) => a.key === areaKey);
+  // A Models link with ?area= counts that area alone.
+  const scoped = view === "models" && area;
   const ctx = {
-    usage, costed: read.month.costed, lanes, areas, areaOf, areaName, changes, nameOf, openLane: setOpenLaneId,
+    usage: scoped ? { ...usage, rows: usage.rows.filter((r) => areaOf.get(r.lane) === area.key) } : usage,
+    lanes: scoped ? lanes.filter((l) => l.area === area.key) : lanes,
+    costed: read.month.costed, areas, areaOf, areaName, changes, nameOf, openLane: setOpenLaneId,
     laneFits: (l) => matches([l.name, l.describe, areaName(l.area), ...[...l.does, ...l.behind].map(nameOf)]) && ask.states.every((s) => inState[s](l, l.setup, changes)),
-    go: (patch) => { setQuery(""); setHubParams(patch); toTop(); },
+    go,
+    openModel: (id) => go({ tab: "models", model: id, ...(scoped ? {} : { area: null }) }),
   };
   const openLane = openLaneId && lanes.find((l) => l.id === openLaneId);
   return (
@@ -268,7 +293,7 @@ export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
       <ReadError error={error || changes.error} loading={loading || changes.loading} onRetry={() => { load(); changes.load(); }} />
       {search}
       {!read.month.recording && <p className="m-0 text-14 text-ink-secondary">New calls are not being counted.</p>}
-      <View ctx={ctx} ask={ask} view={view} area={areas.find((a) => a.key === areaKey)} model={model} />
+      <View ctx={ctx} ask={ask} view={view} area={area} model={model} />
       {changes.overlays}
       {openLane && <LaneDetailSheet lane={openLane} usage={usage} costed={ctx.costed} areaOf={areaOf} changes={changes} onClose={() => setOpenLaneId(null)} />}
     </UiSurface>

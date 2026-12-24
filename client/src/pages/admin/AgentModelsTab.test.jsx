@@ -193,6 +193,10 @@ describe("useModelChanges, from the Overview", () => {
     sheet = await openLane("SMS intent");
     expect(within(sheet).getByText("Backup").closest("li")).toHaveTextContent("Claude Opus 4.8");
     expect(within(sheet).getByText("Second backup").closest("li")).toHaveTextContent("GPT-5.6 Terra");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    // The backup the draft brings back counts everywhere, not only in the sheet.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search lanes, models and usage" }), { target: { value: "opus 4.8 intent" } });
+    expect(within(screen.getByRole("region", { name: "Results" })).getByRole("button", { name: /^SMS intent/ })).toBeInTheDocument();
   });
 
   it("a failed registry read offers Retry and keeps the lanes; a background recovery clears the error", async () => {

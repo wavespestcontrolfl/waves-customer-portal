@@ -120,7 +120,35 @@ describe("Models", () => {
   });
 });
 
+describe("Models, by area", () => {
+  it("a ?area= link counts that area's lanes alone, says which, and Back shows them all", async () => {
+    await renderTab("/admin/agents?tab=models&area=sms", "models");
+    expect(await screen.findByRole("heading", { name: "SMS & messaging" })).toBeInTheDocument();
+    expect(await fig("Tokens")).toHaveTextContent("1.5K");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await fig("Tokens")).toHaveTextContent("5.5K");
+  });
+
+  it("with nothing recorded every configured model can still be opened and moved", async () => {
+    serve({ month: { ...MONTH, rows: [] } });
+    await renderTab("/admin/agents?tab=models", "models");
+    fireEvent.click(await screen.findByRole("button", { name: /^Claude Opus 4.8/ }));
+    expect(await screen.findByRole("button", { name: "Move" })).toBeInTheDocument();
+  });
+});
+
 describe("Search", () => {
+  it("a page opened from a search keeps its period, and Back returns to 7 days", async () => {
+    await renderTab("/admin/agents?tab=models", "models");
+    await fig("Tokens");
+    ask("tokens 30 days");
+    fireEvent.click(within(await fig("Tokens by model")).getByRole("button", { name: /^Claude Opus 4.8/ }));
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(await fig("Tokens")).toHaveTextContent("14Ktokens in 30 days");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await fig("Tokens")).toHaveTextContent("5.5Ktokens in 7 days");
+  });
+
   it("answers a measure over a period, and reads today's hours only when asked", async () => {
     await renderTab();
     await fig("Cost by area");
