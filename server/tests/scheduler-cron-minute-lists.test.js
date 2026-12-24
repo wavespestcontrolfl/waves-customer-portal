@@ -84,6 +84,11 @@ test('the 5 AM event normalizer is retired and no longer registered', () => {
   expect(matches).toEqual([]);
 });
 
+test('the Sunday blog content audit is retired with the Blog Audit tab and no longer registered', () => {
+  const matches = cron.schedule.mock.calls.filter(([, callback]) => /blog-auditor|ai_audits/.test(callback.toString()));
+  expect(matches).toEqual([]);
+});
+
 test('paid DataForSEO rank, AI Overview, and link-indexer sweeps run weekly on DST-safe Sunday morning slots alongside daily free GSC/GBP syncs', () => {
   const rankExpr = registrationFor('RankTracker.trackRanks')[0];
   const aioExpr = registrationFor('AIOverviewTracker.trackDaily')[0];

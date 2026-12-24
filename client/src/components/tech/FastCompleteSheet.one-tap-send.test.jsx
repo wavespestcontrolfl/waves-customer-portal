@@ -85,7 +85,6 @@ function mockRequest({ undoSend, lane = null, stagedResponse = null, wrapUp = fa
       };
     }
     if (cleanPath.endsWith('/tech-tips') || cleanPath.endsWith('/tips')) return { available: false, tips: [] };
-    if (cleanPath.endsWith('/promises')) return { available: false, promises: [] };
     if (cleanPath.endsWith('/photos')) return { photos: [] };
     if (cleanPath.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
     if (cleanPath.endsWith('/reentry-defaults')) return { exteriorMinutes: 30, interiorMinutes: 60 };
@@ -427,7 +426,6 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       tipsAvailable: false,
       wrapUp: { fields: () => ({}), needsCheck: () => false, check: async () => true },
       isReservice: false,
-      promiseMarks: [],
       visitPhotos: { loaded: true, failed: false, photos: [] },
       summary: () => 'Taurus SC',
       action: { label: 'Preview report', fresh: false },

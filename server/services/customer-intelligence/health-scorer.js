@@ -100,12 +100,10 @@ class HealthScorer {
       const top = riskFactors[0];
       if (top?.signal === 'COMPETITOR_MENTIONED') return `CALL: Retention save — ${customer.first_name} mentioned competitor`;
       if (top?.signal === 'PAYMENT_FAILED_TWICE') return `CALL: Payment issue — offer card update or payment plan`;
-      if (top?.signal === 'COMPLAINT_FILED') return `CALL: Resolve complaint for ${customer.first_name}`;
       return `CALL: Urgent retention check-in with ${customer.first_name}`;
     }
 
     if (riskLevel === 'high') {
-      if (riskFactors.some(f => f.signal.includes('SERVICE_GAP'))) return `SMS: Re-engage — hasn't had service in 60+ days`;
       if (riskFactors.some(f => f.signal === 'PRICE_COMPLAINT')) return `SMS: Value reminder — highlight plan perks + savings`;
       return `SMS: Check-in — ask if everything is going well`;
     }

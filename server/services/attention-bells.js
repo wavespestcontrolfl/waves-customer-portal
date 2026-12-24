@@ -18,6 +18,7 @@ const episodes = require('./admin-alert-episodes');
 const bellPolicy = require('./notification-bell-policy');
 const { composeAdminAlert } = require('./admin-alert-compose');
 const { attentionBellsLive } = require('../config/feature-gates');
+const { etDateString } = require('../utils/datetime-et');
 const { KINDS, WORK_THE_LIST } = require('./attention-bell-kinds');
 
 const BACKLOG_KEY = 'attention_bells_backlog';
@@ -119,15 +120,30 @@ const ringOnNewWork = (kind, ids) => (row, meta) => {
   return ids.some((id) => !counted.has(id)) && (Boolean(row.done_at) || !kind.groupOnly);
 };
 
+// Kinds that share a daily limit count every bell they ring, a counted bell that rings again included, in one tally per
+// Eastern day beside the backlog. A record left out is still waiting tomorrow, so it rings then.
+const TALLY_KEY = 'rings_today';
+function ringsLeftToday({ dailyLimit }, backlog) {
+  if (!dailyLimit) return Infinity;
+  const { day, count } = backlog[TALLY_KEY] || {};
+  return Math.max(0, dailyLimit.rings - (day === etDateString() ? count : 0));
+}
+async function countRing({ dailyLimit }, backlog, raised) {
+  if (!raised?.rang || !dailyLimit) return;
+  const { day, count } = backlog[TALLY_KEY] || {};
+  backlog[TALLY_KEY] = { day: etDateString(), count: (day === etDateString() ? count : 0) + 1 };
+  await writeBacklog(backlog);
+}
+
 async function syncGroup(kind, ids) {
-  if (!kind.group) return;
+  if (!kind.group) return null;
   const key = groupKey(kind);
   if (!ids.length) {
     await episodes.closeAdminAlertKeys(db, [key], 'settled', { resolution: kind.group.done || 'All of them are done' });
-    return;
+    return null;
   }
   const { area, action, link, countOf = (list) => list.length } = kind.group;
-  await raiseBell(kind.category, key, {
+  return raiseBell(kind.category, key, {
     area, action: action(countOf(ids)), why: WORK_THE_LIST, link, severity: 'needs-you', who: 'person',
     subject: { type: 'check', id: key }, doneWhen: 'list_empty',
   }, { refreshOnDedupe: true, ringOnRefresh: ringOnNewWork(kind, ids), metadata: { itemKeys: [...ids].sort() } });
@@ -149,12 +165,14 @@ async function reconcileKind(kind, backlog) {
     await writeBacklog(backlog);
   }
   if (!(await groupIsOn(kind))) return result;
-  await syncGroup(kind, grouped);
+  // Out of rings, a counted bell may still close; a new or bigger count waits for tomorrow.
+  if (!grouped.length || ringsLeftToday(kind, backlog)) await countRing(kind, backlog, await syncGroup(kind, grouped));
   const fresh = unrung.filter(({ id }) => !grouped.includes(id));
   const covered = await alreadyCovered(kind, fresh);
-  for (const { id, spec, metadata } of fresh.filter((row) => !covered.has(row.id))) {
+  for (const { id, spec, metadata } of fresh.filter((row) => !covered.has(row.id)).slice(0, ringsLeftToday(kind, backlog))) {
     const raised = await raiseBell(kind.category, `${kind.prefix}${id}`, spec, { metadata });
     if (raised?.rang) result.raised += 1;
+    await countRing(kind, backlog, raised);
   }
   return result;
 }

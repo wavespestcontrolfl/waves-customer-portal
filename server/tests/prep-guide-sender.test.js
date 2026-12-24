@@ -1017,7 +1017,7 @@ describe('which guide a visit gets (prepConfigMatches, prepFamilyForServiceType,
     'Pest Control', 'Quarterly Pest Control', 'Lawn Pest Control', 'Lawn Care', 'Lawn Dethatching', 'Lawn Plugging', 'Lawn Top Dressing', 'Lawn Health Inspection',
     'Lawn Inspection & Treatment', 'Lawn Assessment', 'Termite Inspection', 'Termite Liquid Treatment & Inspection', 'Termite Bond Renewal', 'Termite Monitoring',
     'Termite Foam Treatment', 'WDO Inspection', 'Rodent Control', 'Pest Control & Rodent Exclusion', 'Pest Rodent Control', 'Rodent Sanitation Service',
-    'Rodent Trapping & Sanitation', 'Dead Rodent Removal & Odor Treatment', 'Dead Rodent Removal & Bait Station', 'Waves Pest Control Appointment', 'Mosquito Control',
+    'Rodent Trapping & Sanitation', 'Dead Rodent Removal & Odor Treatment', 'Dead Rodent Removal', 'Dead Rodent Removal & Bait Station', 'Waves Pest Control Appointment', 'Mosquito Control',
     'Flea Treatment', 'Flea & Tick Pest Control', 'Bed Bug Treatment', 'Bed Bug Heat Treatment', 'Roach Treatment', 'Roach Vehicle Treatment', 'Pest Inspection',
     'Pest Inspection & Spot Treatment', 'Pest Assessment', 'Tree & Shrub Care', 'One-Time Pest Control', 'Sprinkler Timer Guide', '',
   ];

@@ -1,7 +1,7 @@
-// POST /admin/inventory/:id/photo: the office only, one image.
+// GET /admin/inventory/photos: the stock pictures, for both roles. Nobody uploads a product photo.
 jest.mock('../models/db', () => Object.assign(jest.fn(), { schema: { hasTable: jest.fn().mockResolvedValue(true) } }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/product-photos', () => ({ allProductPhotos: jest.fn(), setProductPhoto: jest.fn(), productPhotoUrl: jest.fn() }));
+jest.mock('../services/product-photos', () => ({ allProductPhotos: jest.fn() }));
 let mockRole = 'admin';
 jest.mock('../middleware/admin-auth', () => {
   const actual = jest.requireActual('../middleware/admin-auth');
@@ -9,7 +9,7 @@ jest.mock('../middleware/admin-auth', () => {
 });
 
 const express = require('express');
-const { allProductPhotos, setProductPhoto } = require('../services/product-photos');
+const { allProductPhotos } = require('../services/product-photos');
 const router = require('../routes/admin-inventory');
 
 const PRODUCT = '11111111-2222-4333-8444-555555555555';
@@ -26,32 +26,15 @@ async function call(path, options) {
   }
 }
 
-function post(field = 'photo', id = PRODUCT) {
-  const form = new FormData();
-  form.append(field, new Blob(['synthetic']), 'jug.jpg');
-  return call(`/${id}/photo`, { method: 'POST', body: form });
-}
-
-beforeEach(() => { mockRole = 'admin'; setProductPhoto.mockReset().mockResolvedValue({ photoUrl: 'https://signed.example/a' }); });
-
-test('the office saves a photo and gets its link', async () => {
-  expect(await post()).toEqual({ status: 200, body: { success: true, photoUrl: 'https://signed.example/a' } });
-  expect(setProductPhoto).toHaveBeenCalledWith(PRODUCT, expect.objectContaining({ originalname: 'jug.jpg', buffer: Buffer.from('synthetic') }));
-});
-
-test('a technician, a bad id, another field and a refused picture save nothing', async () => {
-  expect((await post('photo', 'nope')).status).toBe(400);
-  expect((await post('other')).status).toBe(400);
-  mockRole = 'technician';
-  expect((await post()).status).toBe(403);
-  expect(setProductPhoto).not.toHaveBeenCalled();
-  mockRole = 'admin';
-  setProductPhoto.mockRejectedValue(Object.assign(new Error('Product not found'), { statusCode: 404 }));
-  expect(await post()).toEqual({ status: 404, body: { error: 'Product not found' } });
-});
-
 test('a technician reads the pictures, and only pictures', async () => {
   mockRole = 'technician';
   allProductPhotos.mockResolvedValue({ [PRODUCT]: 'https://signed.example/a' });
   expect(await call('/photos')).toEqual({ status: 200, body: { photos: { [PRODUCT]: 'https://signed.example/a' } } });
+});
+
+test('a technician reads one large picture by its name', async () => {
+  mockRole = 'technician';
+  const { body } = await call('/photos?large=acelepryn');
+  expect(body.photo).toMatch(/^data:image\/webp;base64,/);
+  expect(await call('/photos?large=nope')).toEqual({ status: 200, body: { photo: null } });
 });

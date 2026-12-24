@@ -1010,6 +1010,16 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(oneTimeLawnGuideOffered(null)).toBe(false);
   });
 
+  it('names a free station setup in words and never prints $0', () => {
+    const setup = { service: 'termite_bait_installation', label: 'Station Setup', kind: 'setup', amount: 0, detail: '20 stations · Waves-owned' };
+    const { rerender } = render(<OneTimeBreakdownCard breakdown={{ total: 0, items: [{ ...setup, waived: true }] }} />);
+    expect(screen.getByText('Station setup')).toBeInTheDocument();
+    expect(screen.getByText('No charge')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\$0|Included/);
+    rerender(<OneTimeBreakdownCard breakdown={{ total: 564, items: [{ ...setup, amount: 564 }] }} />);
+    expect(screen.queryByText('No charge')).toBeNull();
+  });
+
   it('renders specialty guide buttons (bora_care, termite_trenching, rodent with/without reentry) and excludes wdo/palm', () => {
     const { rerender } = render(<OneTimeBreakdownCard
       breakdown={{ total: 2400, items: [{ service: 'bora_care', label: 'Bora-Care', amount: 1200 }, { service: 'termite_trenching', label: 'Termite Trenching', amount: 1200 }] }}

@@ -73,7 +73,9 @@ const FOLLOWUP_CHILD_INACTIVE_STATUSES = ['cancelled', 'skipped', 'no_show'];
 
 // Sealing with traps left in owes one final check about a week later (owner 2026-12-24). Only the sealing visit itself earns it:
 // the check is booked at $0, and any check after it is billed separately.
-const SEALING_KEYS = new Set(['rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_trapping_exclusion']);
+const SEALING_KEYS = new Set([
+  'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_trapping_exclusion', 'rodent_trapping_exclusion_sanitation',
+]);
 const picked = (value, choice) => String(value || '').split(',').some((part) => part.trim() === choice);
 const NOT_LEFT_IN = ['Inspection only', 'All traps removed (final check)'];
 // Entry points and materials are the sealing record on both report forms. Traps all counted out are not left in.

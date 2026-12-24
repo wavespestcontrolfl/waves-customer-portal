@@ -1,5 +1,4 @@
 // admin-ui-standard: v1
-import { forgetProductPhotos } from "../../lib/productPhotos";
 import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import {
   useLocation,
@@ -52,7 +51,6 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
-import PhotoEditor from "../../components/admin/PhotoEditor";
 import ProductStockPanel from "./ProductStockPanel";
 import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
 import { readStock } from "../../lib/dry-ounces";
@@ -2672,11 +2670,7 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
-      {canAuthor
-        // The schedule's low-stock tiles show this photo too.
-        ? <PhotoEditor url={product.photoUrl} name={product.name} path={`/admin/inventory/${product.id}/photo`} showToast={showToast}
-          onSaved={() => { forgetProductPhotos(); onInventoryChanged?.(); }} />
-        : <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />}
+      <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />

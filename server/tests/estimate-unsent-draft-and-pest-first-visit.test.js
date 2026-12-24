@@ -29,6 +29,7 @@ const {
 } = require('../services/lead-recurring-intent');
 const {
   runUnsentDraftAgingAlert,
+  settleUnsentDraftDigest,
   _private: { filterActionableUnsentDrafts },
 } = require('../services/estimate-stuck-alert');
 
@@ -262,7 +263,9 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
     const qDelivered = makeQuery([]);
     const qBooked = makeQuery([]);
     const qOpenKeys = makeQuery([]);
+    const qEvening = makeQuery([]);
     const conn = jest.fn()
+      .mockReturnValueOnce(qEvening)
       .mockReturnValueOnce(qDrafts)
       .mockReturnValueOnce(qDelivered)
       .mockReturnValueOnce(qBooked)
@@ -292,6 +295,30 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       why: notifyAdmin.mock.calls[0][2], link: '/admin/estimates?filter=drafts',
       subject: { type: 'check', id: 'unsent-estimate-drafts' }, doneWhen: 'reviewed', who: 'person',
     })).not.toThrow();
+  });
+
+  test('a draft with an open reminder of its own is not counted again in the morning', async () => {
+    notifyAdmin.mockClear();
+    const draft = (id) => ({ id, customer_name: `Casey ${id}`, customer_phone: `94155599${id}`, service_interest: 'Lawn Care', monthly_total: 40, created_at: '2026-12-14T12:00:00Z' });
+    const conn = jest.fn()
+      .mockReturnValueOnce(makeQuery([{ metadata: { dedupeKey: 'estimate-unsent:11' } }]))
+      .mockReturnValueOnce(makeQuery([draft('11'), draft('12')]))
+      .mockReturnValue(makeQuery([]));
+    conn.raw = jest.fn((sql) => sql);
+    expect(await runUnsentDraftAgingAlert({ now, conn })).toMatchObject({ count: 1, outcome: 'raised' });
+    expect(notifyAdmin.mock.calls[0][3].metadata.unsent_draft_ids).toEqual(['12']);
+  });
+
+  test.each([['still waiting', ['12'], []], ['sent, another one waiting', ['13'], ['unsent-estimate-drafts:2026-12-18']]])('the morning bell, its draft %s', async (_state, waiting, closed) => {
+    const close = jest.spyOn(require('../services/admin-alert-episodes'), 'closeAdminAlertKeys').mockResolvedValue(1);
+    const conn = jest.fn()
+      .mockReturnValueOnce(makeQuery([{ metadata: { dedupeKey: 'unsent-estimate-drafts:2026-12-18', unsent_draft_ids: ['12'] } }]))
+      .mockReturnValueOnce(makeQuery(waiting.map((id) => ({ id, customer_name: `Casey ${id}`, customer_phone: `94155599${id}`, created_at: '2026-12-14T12:00:00Z' }))))
+      .mockReturnValue(makeQuery([]));
+    conn.raw = jest.fn((sql) => sql);
+    await settleUnsentDraftDigest({ now, conn });
+    expect(close.mock.calls[0][1]).toEqual(closed);
+    close.mockRestore();
   });
 });
 

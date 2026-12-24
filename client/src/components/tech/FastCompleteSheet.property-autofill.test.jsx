@@ -60,7 +60,6 @@ function mockSheetRequest({
     if (clean.endsWith('/default-products')) return defaultProducts;
     if (clean.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false };
     if (clean.endsWith('/tech-tips')) return { available: false };
-    if (clean.endsWith('/promises')) return { available: false, promises: [] };
     if (clean.endsWith('/blog-posts')) return { available: false, posts: [] };
     if (clean.endsWith('/photos')) return { photos: [] };
     if (clean.endsWith('/treatment-zone')) return { enabled: false, treatmentZone: null };

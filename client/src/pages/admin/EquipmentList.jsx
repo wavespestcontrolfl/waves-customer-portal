@@ -4,7 +4,6 @@ import { ChevronRight } from "lucide-react";
 import { BrandLogo } from "../../components/admin/BrandLogo";
 import { makerLogo } from "../../lib/makerBrands";
 import ProductPhoto from "../../components/ProductPhoto";
-import PhotoEditor from "../../components/admin/PhotoEditor";
 import { Button, Card, Field, Select, cn } from "../../components/ui";
 import EquipmentListFilters, { matchesEquipmentSearch, vehicleLabel } from "./EquipmentListFilters";
 import { CountTab } from "./inventoryCompactHelpers";
@@ -100,13 +99,13 @@ function usageText(e) {
 }
 
 // One line per item, laid out as on Inventory; a tap opens the rest of what is stored, and Edit for the office.
-// The item's own picture; until it has one, its maker's logo in the same space.
+// The item's stock picture; until it has one, its maker's logo in the same space.
 function EquipmentPicture({ item: e }) {
   return <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-zinc-200 bg-white">
       {e.photoUrl ? <ProductPhoto url={e.photoUrl} size={64} /> : <BrandLogo name={e.make || e.name} logo={makerLogo(e.make || e.name)} size="lg" />}
     </span>;
 }
-function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit, onPhoto, showToast }) {
+function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) {
   const attention = attentionText(e);
   const usage = usageText(e);
   const maker = [e.make, e.model].filter(Boolean).join(" ");
@@ -130,7 +129,7 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit, on
         <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", expanded && "rotate-90")} />
       </button>
       {expanded && <div className="px-3 pb-3">
-          {canEdit ? <PhotoEditor size={160} url={e.photoUrl} name={e.name} path={`/admin/equipment/equipment/${e.id}/photo`} showToast={showToast} onSaved={onPhoto} /> : <ProductPhoto url={e.photoUrl} size={160} enlarge={e.name} />}
+          <ProductPhoto url={e.photoUrl} size={160} enlarge={e.name} />
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
             {facts.map(([label, value], index) => <Fragment key={index}><dt className="text-ink-secondary">{label}</dt><dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
           </dl>
@@ -140,7 +139,7 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit, on
 }
 
 // The Assets list, laid out like Inventory's products. The row being edited holds its form.
-export default function EquipmentList({ items, vehicles, canEdit, saving, editingId, form, onEdit, onPhoto, showToast }) {
+export default function EquipmentList({ items, vehicles, canEdit, saving, editingId, form, onEdit }) {
   const [search, setSearch] = useState("");
   const [place, setPlace] = useState("all");
   const [vehicleFilter, setVehicleFilter] = useState("");
@@ -174,7 +173,7 @@ export default function EquipmentList({ items, vehicles, canEdit, saving, editin
           <ul className="m-0 list-none p-0">
             {rows.map(e => e.id === editingId
               ? <li key={e.id} className="border-t border-zinc-200 first:border-t-0">{form}</li>
-              : <EquipmentRow key={e.id} item={e} canEdit={canEdit} saving={saving} onPhoto={onPhoto} showToast={showToast} expanded={expanded === e.id} onToggle={() => setExpanded(expanded === e.id ? null : e.id)} onEdit={() => onEdit(e)} />)}
+              : <EquipmentRow key={e.id} item={e} canEdit={canEdit} saving={saving} expanded={expanded === e.id} onToggle={() => setExpanded(expanded === e.id ? null : e.id)} onEdit={() => onEdit(e)} />)}
           </ul>
         </Card>}
     </>;

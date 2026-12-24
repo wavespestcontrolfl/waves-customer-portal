@@ -148,7 +148,7 @@ describe('typedFollowupVerdict — the shared override chain', () => {
     const SEALED = { entry_points_addressed: 'Roof return gap', exclusion_work_completed: 'Sealed entry point', exclusion_materials: 'Hardware cloth' };
     const LEFT_IN = { ...SEALED, remaining_concerns: 'Area inaccessible, Trapping still active' };
 
-    test.each(['rodent_exclusion_only', 'rodent_wire_mesh'])('%s', (key) => {
+    test.each(['rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh'])('%s', (key) => {
       expect(verdict(key, LEFT_IN)).toMatchObject({ required: true, days: 7, reason: 'tech_marked_needed' });
       expect(verdict(key, SEALED).required).toBe(false);
       expect(verdict(key, { exclusion_work_completed: 'Inspection only', remaining_concerns: 'Trapping still active' }).required).toBe(false);
@@ -166,7 +166,12 @@ describe('typedFollowupVerdict — the shared override chain', () => {
         species: 'Roof rat', trap_visit_type: 'Initial setup', traps_checked: '4',
         entry_points_addressed: 'Roof return gap', exclusion_materials: 'Hardware cloth',
       };
-      const on = (values) => verdict('rodent_trapping_exclusion', values, { type: 'rodent_trapping' }).required;
+      const on = (values) => {
+        const [plain, withCleanup] = ['rodent_trapping_exclusion', 'rodent_trapping_exclusion_sanitation']
+          .map((key) => verdict(key, values, { type: 'rodent_trapping' }).required);
+        expect(withCleanup).toBe(plain);
+        return plain;
+      };
       expect(on(setup)).toBe(true);
       expect(on({ ...setup, exclusion_materials: '' })).toBe(true);
       expect(on({ ...setup, exclusion_materials: '', entry_points_addressed: '' })).toBe(false);

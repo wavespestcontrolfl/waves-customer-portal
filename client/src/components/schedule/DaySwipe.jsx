@@ -30,7 +30,7 @@ function previewOf(list, day, { date, stopScope, verifiedRole, staffId }) {
     routeFocus: selectRouteFocus({ viewMode: 'day', activeTab: 'board', date, dataDate: day.date, loading: false,
       verifiedRole, isMobile: true, services: scoped.services }),
     onlyTechId: scoped.onlyTechId, technicians: day.technicians || [], bookingHours: day.bookingHours || null,
-    dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), showRevenue: isAdminRole },
+    dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), strip: isAdminRole },
     dayWeather: dayWeatherOf(day), scheduleBlocks: day.scheduleBlocks || [], dayDriveMinutes: day.dayDriveMinutes ?? null,
     reminders: mergeScheduleFeedReminders([], day.calendarReminders),
   });

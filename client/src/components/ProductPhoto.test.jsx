@@ -47,3 +47,20 @@ test('without a name to show it stays a plain picture, safe inside a button', ()
   render(<ProductPhoto url="https://signed.example/a" size={40} />);
   expect(screen.queryByRole('button')).toBeNull();
 });
+
+test('enlarging asks for the large picture and shows the small one until it comes, or if it never does', async () => {
+  const small = 'data:image/webp;base64,c21hbGw=#acelepryn';
+  const shown = () => screen.getByRole('img', { name: 'Acelepryn' }).getAttribute('src');
+  fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ photo: 'data:image/webp;base64,bGFyZ2U=' }) });
+  render(<ProductPhoto url={small} size={40} enlarge="Acelepryn" />);
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Enlarge picture of Acelepryn' }));
+  expect(shown()).toBe(small);
+  await waitFor(() => expect(shown()).toBe('data:image/webp;base64,bGFyZ2U='));
+  expect(String(fetch.mock.calls[0][0])).toContain('/admin/inventory/photos?large=acelepryn');
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  fetch.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(screen.getByRole('button', { name: 'Enlarge picture of Acelepryn' }));
+  await act(async () => {});
+  expect(shown()).toBe(small);
+});

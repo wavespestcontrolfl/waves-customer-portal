@@ -162,24 +162,11 @@ it("never folds a leave-now or no-arrival alert away", async () => {
   expect(screen.queryByRole("button", { name: /^Later/ })).toBeNull();
 });
 
-it("shows this month's score and reviews in one line that opens the scoreboard", async () => {
-  answers["/tech/rewards-scoreboard"] = { scoreboard: { monthLabel: "Dec 2026", monthly: { score: 86 }, reviews: { countedCount: 2 } } };
-  show({ hasScoreboard: true });
-  // The line is there before its numbers, so the route under it does not move.
-  expect(screen.getByRole("link", { name: "Scoreboard" })).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("link", { name: "Dec score 86 2 reviews" }));
-  expect(await screen.findByText("/admin/dispatch?tab=scoreboard")).toBeInTheDocument();
-});
-
-it("still opens the scoreboard while the month has no score, or when it does not load", async () => {
-  answers["/tech/rewards-scoreboard"] = { scoreboard: { monthLabel: "Dec 2026", monthly: { score: null }, reviews: { countedCount: 1 } } };
-  show({ hasScoreboard: true });
-  expect(await screen.findByRole("link", { name: "Scoreboard 1 review" })).toHaveAttribute("href", "/admin/dispatch?tab=scoreboard");
-  cleanup();
-  fetch.mockImplementation(async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/json" } }));
-  show({ hasScoreboard: true });
-  await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).includes("rewards-scoreboard"))).toHaveLength(2));
-  expect(screen.getByRole("link", { name: "Scoreboard" })).toBeInTheDocument();
+it("has no score line: the Scoreboard tab has the score", async () => {
+  show();
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(screen.queryByRole("link", { name: /score/i })).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("rewards-scoreboard"))).toBe(false);
 });
 
 it.each([["a technician", FieldNotices], ["an admin", AlertCards]])("opens the cards for %s who tapped a phone alert, and uses the link once", async (_who, Cards) => {

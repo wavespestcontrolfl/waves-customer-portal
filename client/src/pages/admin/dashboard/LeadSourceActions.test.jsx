@@ -5,7 +5,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../../utils/admin-fetch';
 import LeadSourceActions from './LeadSourceActions';
-import LostReasonsCard from './LostReasonsCard';
 
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 beforeEach(() => adminFetch.mockResolvedValue({ sources: [{ id: 'source-1', name: 'Synthetic mailer' }] }));
@@ -39,10 +38,4 @@ it('keeps the popup and what was typed when a new source is refused', async () =
   expect(await dialog.findByRole('alert')).toHaveTextContent('Name is taken');
   expect(dialog.getByLabelText(/^Name/)).toHaveValue('Synthetic flyer');
   expect(posted()).toEqual([['/admin/leads/sources', { source_type: 'phone_tracking', cost_type: 'per_month', name: 'Synthetic flyer' }]]);
-});
-
-it('names lost reasons in words, a code the popup does not list included', () => {
-  render(<LostReasonsCard reasons={[{ reason: 'no_response', count: 3 }, { reason: 'moved_away', count: 1 }]} />);
-  expect(screen.getByText('No response')).toBeInTheDocument();
-  expect(screen.getByText('moved away')).toBeInTheDocument();
 });

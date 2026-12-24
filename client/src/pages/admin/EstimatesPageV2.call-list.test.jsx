@@ -37,8 +37,6 @@ vi.mock("../../hooks/useFeatureFlag", () => ({
 vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
   default: () => null,
 }));
-vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
-vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -103,6 +101,9 @@ const ROWS = [
     serviceLines: [],
   },
 ];
+
+const none = { count: 0, value: 0 };
+const NO_RESULTS = { months: [{ month: "2026-09-01", accepted: none, expired: none, declined: none }], recentDays: 30, steps: { sent: 0, viewed: 0, accepted: 0 } };
 
 function response(body) {
   return { ok: true, status: 200, json: async () => body, clone() { return this; } };
@@ -183,7 +184,8 @@ beforeEach(() => {
           : listRows.map((r) => (savedOutcomes.has(r.id) ? { ...r, lastCallOutcome: savedOutcomes.get(r.id) } : r));
         return response({ estimates: rows, truncated: false });
       }
-      return response({ resolved: 0, drafted: 0, sources: [] });
+      if (parsed.pathname === "/api/admin/estimates/results") return response(NO_RESULTS);
+      return response({});
     }),
   );
 });
@@ -204,16 +206,10 @@ const settle = () => act(async () => { await new Promise((resolve) => setTimeout
 const rowIds = (container) =>
   Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id"));
 
-const openTotals = async () => {
-  fireEvent.click(await screen.findByRole("button", { name: "Quote totals" }));
-  await screen.findByText("Pipeline value");
-};
-
-it("(desktop) the Call today card counts only the 2h-48h, uncalled viewed offers and filters oldest first", async () => {
+it("(desktop) the Call today row of the Open chart counts only the 2h-48h, uncalled viewed offers and filters oldest first", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
-  await openTotals();
-  const card = screen.getByText("Call today").closest("button");
+  const card = (await screen.findByText("Call today")).closest("button");
   expect(within(card).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
   fireEvent.click(card);
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
@@ -335,8 +331,7 @@ it.each([
 it("(desktop) Pick reason lists recently expired opened offers and saves a reason without a status", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
-  await openTotals();
-  const card = screen.getByText("Pick reason", { selector: "div" }).closest("button");
+  const card = (await screen.findByText("Needs reason")).closest("button");
   expect(within(card).getByText("1")).toBeInTheDocument(); // not the 60-day-old one
   fireEvent.click(card);
   await waitFor(() => expect(rowIds(container)).toEqual(["x-1"]));
@@ -383,13 +378,13 @@ it.each([
   expect(rowIds(phone.container).includes("ss-1")).toBe(!flagged);
 });
 
-// The Sent tile counts the rows its drilldown lists (codex pre-push P1): a self-serve quote nobody
+// The Open chart counts the rows typing "sent" lists (codex pre-push P1): a self-serve quote nobody
 // delivered is no send, so both leave it out; the same row unflagged is the control. One staff
 // scheduled to send (ss-2) counts either way, as scheduled.
 it.each([
   ["a staff quote (control)", false],
   ["a self-serve quote nobody delivered", true],
-])("%s viewed 3 days ago: the Sent tile counts the rows its drilldown lists", async (_label, flagged) => {
+])("%s viewed 3 days ago: the Open chart counts the rows typing sent lists", async (_label, flagged) => {
   const scheduled = {
     ...viewed("ss-2", "Portal Scheduled", 4 * DAY, { source: "plan_start", undeliveredSelfServe: true }),
     status: "scheduled",
@@ -397,11 +392,9 @@ it.each([
   listRows = [...ROWS, viewed("ss-1", "Portal Quote", 3 * DAY, { source: "plan_start", undeliveredSelfServe: flagged }), scheduled];
   const { container } = renderPage();
   await screen.findByText("Portal Quote");
-  await openTotals();
   const sentRows = ["v-1h", "v-5h", "v-30h", "v-called", "v-cold", "ss-2", ...(flagged ? [] : ["ss-1"])];
-  const tile = screen.getByRole("button", { name: /^Sent/ });
-  expect(tile.querySelector(".font-medium").textContent).toBe(String(sentRows.length));
-  fireEvent.click(tile);
+  expect(await screen.findByText(new RegExp(`^${sentRows.length} open, `))).toBeInTheDocument();
+  type("sent");
   await waitFor(() => expect([...rowIds(container)].sort()).toEqual([...sentRows].sort()));
 });
 

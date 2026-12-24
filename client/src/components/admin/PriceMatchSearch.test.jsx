@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
+vi.mock("../../utils/admin-fetch", () => ({ adminFetch }));
+
+import PriceMatchSearch from "./PriceMatchSearch";
+
+const offer = (extra = {}) => ({
+  id: "o1", name: "Zorvex SC", generic: false, action: "buy", store: "SiteOne", branch: null, seller: null, price: 99, delivered: 99, deliveryKnown: true, lessThanPaid: null, pack: "78 oz",
+  shipping: { amount: 0, estimated: false }, rate: 99 / 78, per: "oz", url: "https://store.example/z", checkedOn: "2026-12-20", found: false, ...extra,
+});
+const result = (extra = {}) => ({ product: { id: "p1", name: "Zorvex SC", genericOf: [] }, offers: [offer()], best: "o1", paid: [], ...extra });
+const ask = async (text) => {
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find a better price" }), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Find" }));
+  await screen.findByRole("button", { name: "Find" });
+};
+const lines = () => within(screen.getByRole("list", { name: "Prices" })).getAllByRole("listitem");
+
+beforeEach(() => { adminFetch.mockReset(); render(<PriceMatchSearch />); });
+afterEach(cleanup);
+
+it("shows what we pay, each price per ounce, and marks only the best one", async () => {
+  adminFetch.mockResolvedValue({ matches: [], result: result({
+    offers: [offer({ id: "o2", name: "Quillmark SC", generic: true, brand: "Zorvex SC", approvedOn: "2026-12-02", price: 86, delivered: 86, lessThanPaid: 13, rate: 86 / 78 }), offer({ branch: "Sarasota" })], best: "o2",
+    paid: [{ name: "Zorvex SC", title: "Zorvex", price: 99, on: "2026-12-23", perOz: 99 / 78 }],
+  }) });
+  await ask(" zorvex sc ");
+  expect(adminFetch).toHaveBeenCalledWith("/admin/price-match/search?q=zorvex+sc");
+  expect(screen.getByText("We last paid SiteOne $99.00 ($1.27 an oz) for Zorvex SC on Dec 23")).toBeInTheDocument();
+  const [first, second] = lines();
+  expect(first).toHaveTextContent("Quillmark SC");
+  expect(first).toHaveTextContent("$86.00 delivered for 78 oz, $1.10 an oz$13.00 less than we last paid");
+  expect(first).toHaveTextContent("Generic, same ingredient as Zorvex SC. You approved it Dec 2.");
+  expect(within(first).getByText("Best price")).toBeInTheDocument();
+  expect(within(second).queryByText("Best price")).toBeNull();
+  expect(second).toHaveTextContent("SiteOne, Sarasota · no delivery cost · checked Dec 20");
+});
+
+it("says why a cheap price is not the best: a guessed delivery, another seller, a generic we may not buy yet", async () => {
+  adminFetch.mockResolvedValue({ matches: [], result: result({ best: null, offers: [
+    offer({ shipping: { amount: 15, estimated: true }, delivered: 114, rate: 114 / 78, lessThanPaid: -15, found: true }), offer({ id: "o3", seller: "Somebody LLC", shipping: { amount: 0, estimated: true } }), offer({ id: "o4", generic: true, action: "ask_match", brand: "Zorvex SC", approvedOn: "2026-12-02", url: "javascript:alert(1)" }),
+    offer({ id: "o5", generic: true, action: "ask_match", approvedOn: null }), offer({ id: "o6", action: "ask_match", deliveryKnown: false, shipping: null, rate: null, pack: null }),
+  ] }) });
+  await ask("zorvex");
+  const [guess, seller, generic, takenBack, unnamed] = lines();
+  expect(guess).toHaveTextContent("$114.00 delivered for 78 oz, $1.46 an oz$15.00 more than we last paid");
+  expect(guess).toHaveTextContent("$99.00 plus about $15.00 delivery, our guess · checked Dec 20 by the weekly check");
+  expect(seller).toHaveTextContent("delivery probably free, our guess");
+  expect(seller).toHaveTextContent("Sold by Somebody LLC, not by the store");
+  expect(generic).toHaveTextContent("Not ready to buy yet. Ask Mark to match it");
+  expect(takenBack).toHaveTextContent("Not an approved generic now. Do not buy it.");
+  expect(takenBack).not.toHaveTextContent("same ingredient");
+  expect(unnamed).toHaveTextContent("$99.00 before delivery");
+  expect(unnamed).toHaveTextContent("delivery cost not known");
+  expect(unnamed).toHaveTextContent("does not say if it is the brand or a generic");
+  expect(within(generic).queryByRole("link")).toBeNull();
+  expect(screen.getByText(/No clear best price yet/)).toBeInTheDocument();
+});
+
+it("asks which one when the words fit several, and searches the one tapped", async () => {
+  adminFetch.mockResolvedValueOnce({ matches: [{ id: "a", name: "Zorvex SC" }, { id: "b", name: "Zorvex Plus" }], result: null });
+  await ask("zorvex");
+  expect(screen.getByText("Which one?")).toBeInTheDocument();
+  adminFetch.mockResolvedValueOnce({ matches: [], result: result({ product: { id: "b", name: "Zorvex Plus", genericOf: [] }, offers: [], best: null }) });
+  fireEvent.click(screen.getByRole("button", { name: "Zorvex Plus" }));
+  expect(await screen.findByText(/We have no price for Zorvex Plus from the last 90 days/)).toBeInTheDocument();
+  expect(adminFetch).toHaveBeenLastCalledWith("/admin/price-match/search?id=b");
+});
+
+it("says when nothing has that name, and shows a failed search as failed, not as nothing found", async () => {
+  adminFetch.mockResolvedValueOnce({ matches: [], result: null });
+  await ask("no such thing");
+  expect(screen.getByText("Nothing in inventory has that name or number.")).toBeInTheDocument();
+  adminFetch.mockRejectedValueOnce(new Error("Server is down"));
+  await ask("zorvex");
+  expect(screen.getByText("Server is down")).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing in inventory/)).toBeNull();
+});

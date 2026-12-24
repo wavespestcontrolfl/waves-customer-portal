@@ -372,6 +372,22 @@ describe('impact at a glance', () => {
     expect(screen.queryByText(/Newest/)).toBeNull();
   });
 
+  // Live, a page with no stored title was named by its whole address, cut off
+  // on a phone at "https://www.wavespestco…": every such row began the same way.
+  it('a page with no stored title is named by its path, or by site and path when it is on another site', async () => {
+    impact({ items: [
+      { ...page('a', 'improved'), title: null, page_url: 'https://www.wavespestcontrol.com/pest-control/example-guide/' },
+      { ...page('b', 'improved'), title: '', page_url: 'https://www.example-spoke.test/example-service/' },
+      { ...page('c', 'improved'), title: null, page_url: 'https://www.wavespestcontrol.com/' },
+    ], totals: { tracked: 3, verdicts: { improved: 3 } } });
+    await open();
+    const main = await screen.findByRole('link', { name: '/pest-control/example-guide' });
+    expect(main.getAttribute('href')).toBe('https://www.wavespestcontrol.com/pest-control/example-guide/');
+    expect(screen.getByRole('link', { name: 'example-spoke.test/example-service' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'wavespestcontrol.com' }).getAttribute('href')).toBe('https://www.wavespestcontrol.com/');
+    expect(screen.queryByText(/^https?:\/\//)).toBeNull();
+  });
+
   it('a list that stops at the newest pages says how many of the total it shows; no pages, no words', async () => {
     impact({ items: [page('a', 'improved')], totals: { tracked: 170, verdicts: { improved: 100 } } });
     const first = await open();

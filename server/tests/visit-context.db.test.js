@@ -1,4 +1,4 @@
-// Why we are here and the open promises on the stop brief, read through the real queries on the migrated database.
+// Why we are here and what the customer waits for on the stop brief, read through the real queries on the migrated database.
 // Made-up customers, removed afterwards; self-skips without DATABASE_URL.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
@@ -106,14 +106,12 @@ suite('visitContextFacts on the real schema', () => {
     expect((await visitContextFacts(svc, db)).why).toMatchObject({ source: 'lead', text: 'Lawn care' });
   });
 
-  it('lists an open promise from a call, and not one about money', async () => {
+  it('does not list what we promised on a call', async () => {
     const svc = await visit();
     const callId = await call(svc, null, daysAgo(2));
-    const row = (description, key) => ({ call_log_id: callId, party: 'waves', kind: 'other', description, status: 'open', source: 'ai', commitment_key: key });
-    await db('call_commitments').insert([row('Check the lanai for ants', 'a'), row('Refund the $40 fee', 'b')]);
-    const facts = await visitContextFacts(svc, db);
-    expect(facts.we_owe).toEqual([{ text: 'Check the lanai for ants', since: etDateString(daysAgo(2)), source: 'call' }]);
-    expect(facts.waiting).toEqual([]);
+    const row = { call_log_id: callId, party: 'waves', kind: 'other', description: 'Check the lanai for ants', status: 'open', source: 'ai', commitment_key: 'a' };
+    await db('call_commitments').insert(row);
+    expect(await visitContextFacts(svc, db)).toBeNull();
   });
 
   async function email(svc, summary, at, over = {}) {

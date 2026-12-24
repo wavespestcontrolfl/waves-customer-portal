@@ -41,9 +41,6 @@ export default function PostSuggestions({ suggestions, onApply }) {
               <Suggestion label="Estimated SEO score">{suggestions.estimated_new_score} of 100</Suggestion>
             )}
           </dl>
-          <p className="m-0 text-14 text-ink-secondary">
-            Apply copies the description and keyword into this draft. Save to keep them.
-          </p>
           <Button
             className="justify-self-start"
             onClick={() => {
@@ -53,7 +50,7 @@ export default function PostSuggestions({ suggestions, onApply }) {
           >
             Apply
           </Button>
-          {applied && <ActionFeedback>Applied</ActionFeedback>}
+          {applied && <ActionFeedback>Description and keyword filled in. Save to keep them.</ActionFeedback>}
         </CardBody>
       </Card>
     </UiSurface>

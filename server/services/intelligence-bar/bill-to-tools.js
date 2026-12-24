@@ -51,7 +51,7 @@ const BILL_TO_TOOLS = [
     description: `Set the Bill-To payer on ONE customer account who pays for themselves today: the customer page "Bill-To" select, for future billing. A payer is a third party (property manager, HOA, landlord, company AP) that receives the customer's invoices. The first call returns a PREVIEW and writes nothing. The operator approves on the confirmation card; the confirmed run re-checks it and refuses if anything changed.
 Effects: future invoices for this customer bill to the payer (except a visit that has its own Bill-To or is pinned to the customer). Offered only when the customer has no unpaid invoice billed to them and no open checkout, so no existing invoice moves and nothing is cancelled. Nothing is sent to anyone (no text, email or call).
 Refused with the reason: customer not found, payer not found or inactive, the customer already has a payer, or the customer has unpaid invoices or an open checkout (use the customer page Bill-To select: it moves those invoices to the payer). Admin only.
-Give exactly one of: payer_id; payer_name (matched against active payers; it must match exactly one); or new_payer_name when the payer is not set up yet. With new_payer_name, also pass new_payer_company, new_payer_email (where its invoices are emailed) and new_payer_phone when known; ask for the invoice email if the operator did not give one, because without it the payer's invoices cannot be delivered. The confirmed card adds the payer (terms: due on receipt), as the customer page's "New payer" form does, then sets it. An invoice email that an active payer already has uses that payer instead; a same-named payer is refused so you can pass its payer_id. Find a customer with query_customers first.
+Give exactly one of: payer_id; payer_name (matched against active payers; it must match exactly one); or new_payer_name when the payer is not set up yet. With new_payer_name, also pass new_payer_company, new_payer_email (where its invoices are emailed) and new_payer_phone when known; ask for the invoice email if the operator did not give one, because without it the payer's invoices cannot be delivered. The confirmed card adds the payer (terms: due on receipt), as the customer page's "New payer" form does, then sets it. A payer holds ONE invoice email: if the operator gives two, say so and ask which one. An invoice email that an active payer already has uses that payer instead; a same-named payer is refused so you can pass its payer_id. Find a customer with query_customers first.
 Use for: "bill this customer to <payer>", "set the Bill-To to <payer>", "invoices for this account go to <property manager>", "make <payer> the payer on this account and future appointments", "bill <person> instead, they are not a payer yet", "add <property manager> as the payer".`,
     input_schema: {
       type: 'object',
@@ -98,6 +98,9 @@ const NEW_PAYER_FIELDS = ['new_payer_company', 'new_payer_email', 'new_payer_pho
 // email an active payer already holds resolves to that payer (the form's dedupeByEmail); a deactivated one, or an
 // active payer with the same name or company, refuses rather than adding a second row for the same party.
 async function resolveNewPayer(input) {
+  if ((String(input.new_payer_email || '').match(/@/g) || []).length > 1) {
+    return refusal('A payer holds one invoice email, so its invoices cannot go to two addresses. Tell the operator that and ask which one to use.', 'one_invoice_email');
+  }
   const Payers = require('../payer');
   const { dbUpdates, error } = Payers.buildPayerWrite({
     display_name: input.new_payer_name,

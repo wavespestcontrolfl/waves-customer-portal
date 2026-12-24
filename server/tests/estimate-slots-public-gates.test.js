@@ -28,6 +28,7 @@ jest.mock('../services/slot-reservation', () => ({
   reserveSlot: jest.fn(),
   extendReservation: jest.fn(),
   releaseReservation: jest.fn(),
+  heldFirstVisitServiceForRow: (row) => jest.requireActual('../services/slot-reservation').heldFirstVisitServiceForRow(row),
 }));
 // The office's stuck-booking alert: the routes hand it each answer (its own suite covers what it does with them).
 jest.mock('../services/estimate-stuck-alert', () => ({
@@ -104,6 +105,13 @@ let server;
 let base;
 let currentEstimate;
 let currentHoldRow = null;
+// The service's own order: a hold that is not live on this quote is not found; the held visit is judged on the locked row.
+const extendLockedHold = async ({ revalidateHold }, hold = currentHoldRow) => {
+  if (!hold) throw Object.assign(new Error('reservation not found'), { code: 'RESERVATION_NOT_FOUND' });
+  const response = revalidateHold(currentEstimate, hold);
+  if (response) throw Object.assign(new Error('estimate cannot be self-booked'), { code: 'ESTIMATE_NO_BOOKING', response });
+  return { scheduledServiceId: hold.id, expiresAt: null };
+};
 // customers row the texting AI's phone-fallback ownership reads (by id).
 let customersById = {};
 let lastFirstArgs;
@@ -117,15 +125,6 @@ beforeAll((done) => {
         where: jest.fn((w) => { id = w?.id; return q; }),
         whereNull: jest.fn(() => q),
         first: jest.fn(async () => customersById[id]),
-      };
-      return q;
-    }
-    if (table === 'scheduled_services') {
-      const q = {
-        where: jest.fn(() => q),
-        whereNull: jest.fn(() => q),
-        whereNotNull: jest.fn(() => q),
-        first: jest.fn(async () => currentHoldRow),
       };
       return q;
     }
@@ -2008,13 +2007,13 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
     });
     expect(slotReservation.reserveSlot).not.toHaveBeenCalled();
 
+    slotReservation.extendReservation.mockImplementationOnce((args) => extendLockedHold(args, { id: HOLD, service_type: 'Bora-Care' }));
     const extended = await post(`reserve/${HOLD}/extend`, {});
     expect(extended.status).toBe(409);
     expect(await extended.json()).toMatchObject({
       multiHourManualScheduling: true,
       estimatedMinutes: 180,
     });
-    expect(slotReservation.extendReservation).not.toHaveBeenCalled();
 
     const cardHold = await post('card-hold-intent', { serviceMode: 'one_time' });
     expect(cardHold.status).toBe(409);
@@ -2137,11 +2136,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       notes: 'Accepted service mix: One-Time Pest Control.',
       reservation_service_mix: null,
     };
-    slotReservation.extendReservation.mockImplementationOnce(async ({ revalidateEstimate }) => {
-      const refusal = await revalidateEstimate(mixedRow, undefined, { holdRow: currentHoldRow });
-      expect(refusal).toBeNull();
-      return { scheduledServiceId: HOLD, expiresAt: '2030-01-01T10:00:00.000Z' };
-    });
+    slotReservation.extendReservation.mockImplementation(extendLockedHold);
     try {
       const ok = await post(`reserve/${HOLD}/extend`, {});
       expect(ok.status).toBe(200);
@@ -2159,9 +2154,64 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       expect(refused.status).toBe(409);
       expect(await refused.json()).toMatchObject({ multiHourManualScheduling: true });
     } finally {
+      slotReservation.extendReservation.mockReset();
       currentHoldRow = null;
       if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
       else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
     }
+  });
+});
+
+describe('extending a held time in a bundle whose default first service needs the office', () => {
+  const HOLD = '22222222-2222-4222-8222-222222222222';
+  // The lawn is a half day (the office books it) and leads the plan; tree and shrub can be booked online.
+  const BUNDLE = {
+    id: 'est-bundle', status: 'sent', expires_at: null, archived_at: null,
+    estimate_data: { engineResult: { lineItems: [
+      { service: 'lawn_care', name: 'Lawn Care', annual: 2400, visitsPerYear: 9, lawnSqFt: 160000 },
+      { service: 'tree_shrub', name: 'Tree & Shrub', annual: 600, visitsPerYear: 6 },
+    ] } },
+  };
+  const TREE_HOLD = { id: HOLD, service_type: 'Tree & Shrub Care', service_key_snapshot: 'tree_shrub_6week', notes: null, reservation_service_mix: null };
+  const LAWN_HOLD = { ...TREE_HOLD, service_type: 'Lawn Care', service_key_snapshot: 'lawn_care_enhanced' };
+  const extend = () => fetch(`${base}/${TOKEN}/reserve/${HOLD}/extend`, { method: 'POST' });
+  const prevCombined = process.env.GATE_VISIT_COMBINED_CAPACITY;
+  beforeEach(() => {
+    process.env.GATE_VISIT_COMBINED_CAPACITY = 'false';
+    currentEstimate = BUNDLE;
+    slotReservation.extendReservation.mockReset();
+    slotReservation.extendReservation.mockImplementation(extendLockedHold);
+  });
+  afterEach(() => {
+    currentHoldRow = null;
+    if (prevCombined === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+    else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombined;
+  });
+
+  test('a held tree and shrub visit extends', async () => {
+    currentHoldRow = TREE_HOLD;
+    expect((await extend()).status).toBe(200);
+  });
+
+  test('a hold saved without a catalog key is judged by its service name', async () => {
+    currentHoldRow = { ...TREE_HOLD, service_key_snapshot: null };
+    expect((await extend()).status).toBe(200);
+    currentHoldRow = { ...LAWN_HOLD, service_key_snapshot: null };
+    expect((await extend()).status).toBe(409);
+  });
+
+  test('a one-time hold on a quote that no longer offers one-time is judged on the plan, whatever the request says', async () => {
+    currentHoldRow = { ...LAWN_HOLD, notes: 'one-time' };
+    const res = await fetch(`${base}/${TOKEN}/reserve/${HOLD}/extend`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serviceMode: 'one_time' }) });
+    expect(res.status).toBe(409);
+  });
+
+  test('a held lawn visit is still refused; a hold that is not on this quote gets the generic 404', async () => {
+    currentHoldRow = LAWN_HOLD;
+    const lawn = await extend();
+    expect(lawn.status).toBe(409);
+    expect((await lawn.json()).multiHourManualScheduling).toBe(true);
+    currentHoldRow = null;
+    expect((await extend()).status).toBe(404);
   });
 });

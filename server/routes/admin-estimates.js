@@ -2076,6 +2076,19 @@ function operatorFirstVisitDiscountForEditSource(estData, techRole) {
   return { amount: fvd.amount, label: fvd.label, internalReason: fvd.internalReason || '' };
 }
 
+const { operatorTermiteTermsReplay, distinctHomes } = require('../services/pricing-engine/termite-operator-terms');
+// Homes that took a free termite station setup, one per property, for the count staff see beside the choice
+// (owner 2026-12-24: he reviews after the first five).
+router.get('/termite-terms-accepted-count', async (req, res, next) => {
+  try {
+    const rows = await db('estimates')
+      .where({ status: 'accepted' })
+      .whereRaw("estimate_data #> '{result,results,tmBait,termiteTermsApplied}' IS NOT NULL")
+      .select('address');
+    res.json({ homes: distinctHomes(rows) });
+  } catch (err) { next(err); }
+});
+
 function operatorSetupFeeWaiverForEditSource(estData, techRole) {
   if (techRole !== 'admin') return null;
   if (estData?.move && typeof estData.move === 'object') return null;
@@ -2187,7 +2200,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
       moveEstimate: estData.move && typeof estData.move === 'object'
         ? { moveId: estData.move.moveId || null, moveOutDate: estData.move.moveOutDate || null, moveInDate: estData.move.moveInDate || null }
         : null,
-      operatorFirstVisitDiscount: operatorFirstVisitDiscountForEditSource(estData, req.techRole),
+      operatorFirstVisitDiscount: operatorFirstVisitDiscountForEditSource(estData, req.techRole), ...operatorTermiteTermsReplay(estData),
       // Admin manual $99 setup-fee waiver (distinct from move & returning-customer
       // automatic waivers), so the builder reopens with its checkbox and reason seeded.
       operatorSetupFeeWaiver: operatorSetupFeeWaiverForEditSource(estData, req.techRole),
@@ -4945,8 +4958,8 @@ router.get('/actuals-variance', async (req, res, next) => {
 // flagged, per flag field, per priority) and by price band, plus the
 // recurring-band × flag cross, plus (estimator audit 2026-08-29) loss
 // dispositions, service-line / lead-source / WaveGuard-tier win rates and
-// the sent-cohort funnel. Won = accepted; lost = declined/expired — same
-// semantics as the client's PipelineAnalytics. Read-only analytics.
+// the sent-cohort funnel. Won = accepted; lost = declined/expired.
+// Read-only analytics.
 router.get('/win-loss-slices', async (req, res, next) => {
   try {
     const days = Math.min(365, Math.max(7, parseInt(req.query.days, 10) || 90));

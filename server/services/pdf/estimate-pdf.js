@@ -186,8 +186,9 @@ function buildingBlock(ctx, building, y, taxRate) {
     doc.fillColor(BODY).fontSize(9).text(item.frequencyLabel, COL.freq, y + 1, { width: COL_W.freq });
     doc.fontSize(10).fillColor(INK);
     doc.text(formatQuantity(item), COL.qty, y, { width: COL_W.qty, align: 'right' });
-    doc.text(formatUnitPrice(item.unitPrice), COL.rate, y, { width: COL_W.rate, align: 'right' });
-    const amountLabel = currency(item.amount) + (item.taxable ? ' *' : '');
+    const [rate, amount] = item.noCharge ? ['', 'No charge'] : [formatUnitPrice(item.unitPrice), currency(item.amount)];
+    doc.text(rate, COL.rate, y, { width: COL_W.rate, align: 'right' });
+    const amountLabel = amount + (item.taxable ? ' *' : '');
     doc.text(amountLabel, COL.amount, y, { width: COL_W.amount, align: 'right' });
     y += rowH;
 

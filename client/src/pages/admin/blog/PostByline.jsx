@@ -96,9 +96,6 @@ export default function PostByline({ post, authors, serviceAreas, serviceAreaTag
           </div>
           <ServiceAreas areas={serviceAreas} selected={serviceAreaTags}
             onChange={(value) => onChange({ service_areas_tag: value })} />
-          <p className="m-0 text-14 text-ink-secondary">
-            Publishes to wavespestcontrol.com only. Use service or location pages for the other sites.
-          </p>
         </CardBody>
       </Card>
     </UiSurface>

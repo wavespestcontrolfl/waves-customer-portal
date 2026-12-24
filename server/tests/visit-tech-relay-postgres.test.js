@@ -16,6 +16,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn(async () => ({ sent: 1 })) }));
 
 const { randomUUID } = require('node:crypto');
+const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 
 jest.setTimeout(60000);
 
@@ -51,6 +52,18 @@ postgres('visit tech relay (real Postgres)', () => {
     });
     made.visitIds.push(id);
     return id;
+  }
+
+  // Other suites leave customers on 202-555 numbers. Two customers on one number get no copy, so a number that somebody
+  // already has would fail these cases by chance.
+  async function freshPhone() {
+    for (;;) {
+      const digits = `202555${Math.floor(1000 + Math.random() * 9000)}`;
+      const held = await db('customers').where((q) => KNOWN_CALLER_PHONE_COLS.forEach((col) => {
+        q.orWhereRaw("regexp_replace(COALESCE(??, ''), '[^0-9]', '', 'g') LIKE ?", [col, `%${digits}`]);
+      })).first('id');
+      if (!held) return `+1${digits}`;
+    }
   }
 
   const idsOf = (techs) => techs.map((t) => String(t.id)).sort();
@@ -251,7 +264,7 @@ postgres('visit tech relay (real Postgres)', () => {
   test('a saved service-contact number held by ONE customer resolves to that customer; a shared one resolves to nobody (Codex #6760 r1)', async () => {
     const hire = await makeTech('Synthetic Hire');
     const customer = await makeCustomer('Household');
-    const contactPhone = `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const contactPhone = await freshPhone();
     await db('customers').where({ id: customer.id }).update({ service_contact_phone: contactPhone });
     await visit(customer, hire, 'en_route', '09:00');
 
@@ -274,7 +287,7 @@ postgres('visit tech relay (real Postgres)', () => {
     const hire = await makeTech('Synthetic Hire');
     const owner = await makeCustomer('Primaryholder');
     const other = await makeCustomer('Contactholder');
-    const phone = `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const phone = await freshPhone();
     await db('customers').where({ id: owner.id }).update({ phone });
     await db('customers').where({ id: other.id }).update({ service_contact2_phone: phone });
     await visit(owner, hire, 'en_route', '09:00');
@@ -286,7 +299,7 @@ postgres('visit tech relay (real Postgres)', () => {
   test('the relay writes one tech-home text card and one push for the visit\'s technician', async () => {
     const hire = await makeTech('Synthetic Hire');
     const customer = await makeCustomer('Gate');
-    const phone = `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const phone = await freshPhone();
     await db('customers').where({ id: customer.id }).update({ phone });
     const visitId = await visit(customer, hire, 'en_route', '09:00');
     const { sendToAdminUser } = require('../services/push-notifications');

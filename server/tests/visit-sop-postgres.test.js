@@ -113,6 +113,28 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     } finally { if (gate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = gate; }
   });
 
+  test('a one-time lawn visit never gets, or saves, a step of the lawn program', async () => {
+    const id = await visit('lawn_care_one_time', { grass: 'st_augustine' });
+    const none = { available: false, unavailableReason: 'A one-time lawn visit is not a visit of the lawn program. Use the job card.' };
+    expect(await loadVisitSop(id)).toEqual(none);
+    await markComplete(id);
+    expect(await savedFor(id)).toMatchObject({ revision: null, reason: none.unavailableReason });
+  });
+
+  test('a visit closed out for an earlier day does not save the SOP of today', async () => {
+    const id = await visit('pest_general_quarterly');
+    await markComplete(id, { completedAt: new Date(Date.now() - 3 * 86400000) });
+    expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'This visit was finished on a later day, so the SOP of that day is not known.' });
+  });
+
+  test('a form sent the day after the visit does not save the SOP of today', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const before = (days) => new Date(Date.now() - days * 86400000);
+    const id = await visit('pest_general_quarterly', { scheduled_date: etDateString(before(1)), arrived_at: before(1) });
+    await markComplete(id);
+    expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'This visit was finished on a later day, so the SOP of that day is not known.' });
+  });
+
   test('the stage in the booked name picks the SOP, and a stage with no SOP of its own never shows another one', async () => {
     const booked = async (key, serviceType, fields = {}) => loadVisitSop(await visit(key, { service_type: serviceType, ...fields }));
     expect(await booked('flea_tick', 'Flea Control Service')).toMatchObject({ available: true, service: { programKey: 'flea', visitNumber: 1 } });

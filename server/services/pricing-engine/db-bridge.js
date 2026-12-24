@@ -39,7 +39,7 @@ const RODENT_BRACKET_DEFAULTS = JSON.parse(JSON.stringify({
   tierQualifier: constants.RODENT.tierQualifier,
   excludeFromPctDiscount: constants.RODENT.excludeFromPctDiscount,
 }));
-// Dead Rodent Removal & Odor Treatment: the pristine prices and minutes, so a deleted or
+// Dead Rodent Removal: the pristine prices and minutes, so a deleted or
 // malformed pricing_config row restores them on the next sync instead of pinning an old edit.
 const DEAD_ANIMAL_REMOVAL_DEFAULTS = JSON.parse(JSON.stringify(constants.RODENT.deadAnimalRemoval));
 const DEFAULT_BORACARE_ATTIC_V2 = Object.freeze({ ...constants.SPECIALTY.boraCare.atticV2 });
@@ -2032,15 +2032,14 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       if (tb5) constants.TERMITE.bond['5yr'].quarterly = tb5;
       if (tb10) constants.TERMITE.bond['10yr'].quarterly = tb10;
     }
-    // Annual protection plan (ruling A-1 = P1). Reset to the in-code defaults every
-    // sync, then apply the row: a removed key never keeps a stale prior value.
+    // Annual protection plan (ruling A-1 = P1): code defaults, then the row, so a removed key never keeps its old value.
     resetTermiteAnnualPlanDefaults();
     if (config.termite_annual_plan) {
       const ap = config.termite_annual_plan;
       const plan = constants.TERMITE.annualPlan;
       setNumber(plan, 'setupPerStation', ap.setup_per_station ?? ap.setupPerStation, money);
       setNumber(plan, 'setupFirstStations', ap.setup_first_stations);
-      setNumber(plan, 'setupPerStationAfter', ap.setup_per_station_after, money);
+      Object.entries({ setupPerStationAfter: ap.setup_per_station_after, matchMinWithPest: ap.match_min_with_pest, matchMinAlone: ap.match_min_alone }).forEach(([knob, value]) => setNumber(plan, knob, value, money));
       setNumber(plan, 'annualBase', ap.annual_base ?? ap.annualBase, money);
       // A ZERO step is valid (one annual fee at any station count); only a
       // negative or non-finite step falls back to the default.
@@ -2232,7 +2231,7 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       }
     }
 
-    // Dead Rodent Removal & Odor Treatment: four prices and two durations. The
+    // Dead Rodent Removal: four prices and two durations. The
     // whole row or nothing (a malformed row leaves the code defaults; the
     // constants were already restored to the defaults at the start of this sync).
     for (const tier of ['reachable', 'attic']) {

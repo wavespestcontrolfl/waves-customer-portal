@@ -139,23 +139,23 @@ const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null
   && !isUnavailable({ availability: mapAvailability(row.availability) })
   && !/by[\s_-]*request|not[\s_-]*stocked|removed/i.test(row.availability || '');
 
-function isCurrent(row, newest) {
-  if (!row.vendor_sku) return true;
-  const { price, stock } = newest.get(itemOf(row)) || { price: amountOf(row), stock: row }; // approved between the two reads
-  return price === amountOf(row) && canOrder(stock);
-}
+// The newest saved price and stock of the row's item number; the row's own without a number, or when approved between the two reads.
+const newestOf = (row, newest) => (row.vendor_sku && newest.get(itemOf(row))) || { price: amountOf(row), stock: row };
 
-// Prices we could buy at today.
-async function loadPrices(conn, now) {
+// Prices we could buy at today. `withSoldOut`: also what is sold out, marked so as of the day its stock was checked.
+async function loadPrices(conn, now, { maxAgeDays = PRICE_MAX_AGE_DAYS, withSoldOut = false } = {}) {
   const newest = await loadNewestByItem(conn);
   const rows = (await eligibleVendorPricing(conn('vendor_pricing'), now)
     .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
     .leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
-    .whereRaw(`${READ_AT_SQL} >= ?`, [addETDays(now, -PRICE_MAX_AGE_DAYS)])
+    .whereRaw(`${READ_AT_SQL} >= ?`, [addETDays(now, -maxAgeDays)])
     .whereRaw('vendors.active IS NOT FALSE')
     .select('vendor_pricing.*', 'vendors.name as vendor_name')
     .select(conn.raw(`${READ_AT_SQL} as price_read_at`)))
-    .filter((row) => canOrder(row) && isCurrent(row, newest));
+    .filter((row) => newestOf(row, newest).price === amountOf(row))
+    .map((row) => [row, [row, newestOf(row, newest).stock].find((state) => !canOrder(state))])
+    .filter(([, soldOut]) => withSoldOut || !soldOut)
+    .map(([row, soldOut]) => (soldOut ? { ...row, availability_status: 'out_of_stock', price_read_at: soldOut.last_checked_at || row.price_read_at } : row));
   const byProduct = new Map();
   for (const row of rows) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) || []), row]);
   return byProduct;
@@ -211,7 +211,7 @@ function whatToDo(row, product, generics) {
   const buyable = (g) => g.active && g.buy_ok;
   const generic = known.find((g) => g.generic_name === row.generic_name || isGenericProduct(product, g)
     || compact(row.vendor_product_url).includes(compact(g.generic_name)));
-  if (generic) return { generic: generic.generic_name, action: buyable(generic) ? 'buy' : 'ask_match' };
+  if (generic) return { generic: generic.generic_name, approvedOn: generic.active ? generic.approved_on : null, action: buyable(generic) ? 'buy' : 'ask_match' };
   return { generic: null, action: known.every(buyable) || namesBrand(row, product) ? 'buy' : 'ask_match' };
 }
 
@@ -313,7 +313,7 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
   const paid = (l) => (l ? { price: cents(l.unitPrice), on: l.paidOn } : null);
   const bestPrice = bestUnitPrice(latest, best);
   return {
-    key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
+    key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title, generic: latest.generic,
     titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null, size: sizeKey(latest),
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(history.find(isAlike)),
     boughtInYear: sumOf(alike, (l) => l.quantity),
@@ -378,7 +378,7 @@ function bySizes(lines, keyOf) {
 
 async function loadGenerics(conn) {
   return conn('approved_product_generics')
-    .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active').orderBy('product_name');
+    .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active', 'approved_on').orderBy('product_name');
 }
 
 /** Every item bought in the last year against the best and the past, with the lines behind it: one item a size.
@@ -448,4 +448,7 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
   }
 }
 
-module.exports = { runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey };
+module.exports = {
+  runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey,
+  PRICE_MAX_AGE_DAYS, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, // find-prices.js reads prices by the same rules
+};

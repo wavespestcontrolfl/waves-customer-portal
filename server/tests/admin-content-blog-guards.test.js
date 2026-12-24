@@ -1,8 +1,7 @@
 /**
  * Destructive-endpoint guards on /api/admin/content/blog/* (2026-07-15 audit):
  * - The manual create routes stay unmounted (owner 2026-10-30).
- * - DELETE /blog/:id refuses astro-active posts (orphans an open PR /
- *   strands a live page) and 404s on missing ids.
+ * - No route hard-deletes a post; four other unused routes stay unmounted too.
  * - PUT /blog/:id validates status and blocks the direct →published jump.
  * - GET /blog allowlists sort and bounds limit.
  * Handlers are invoked directly off the router stack (no supertest at root).
@@ -19,7 +18,7 @@ jest.mock('../config/models', () => ({}));
 jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: () => [] }));
 jest.mock('../services/content/autonomous-review-queue', () => ({}));
 jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));
-jest.mock('../services/content-astro/astro-publisher', () => ({ publishAstro: jest.fn(), generatePlannedImage: jest.fn(), mergeAstro: jest.fn(), unpublishAstro: jest.fn() }));
+jest.mock('../services/content-astro/astro-publisher', () => ({ publishAstro: jest.fn(), mergeAstro: jest.fn(), unpublishAstro: jest.fn() }));
 
 const db = require('../models/db');
 const router = require('../routes/admin-content-v2');
@@ -28,15 +27,8 @@ const POST_ID = '3f2a9c34-1111-2222-3333-444455556666';
 
 let tableState;
 
-const ACTIVE_STATES = ['pr_open', 'build_failed', 'merged', 'live', 'unpublish_pending'];
-const isActive = (p) => Boolean(p && (ACTIVE_STATES.includes(p.astro_status) || p.astro_pr_number || p.astro_branch_name));
-// Fake delete mirrors the route's full predicate (astro-active, published,
-// or mid-publish claim)
-const claimLive = (p) => Boolean(p && p.publish_claimed_at && (Date.now() - new Date(p.publish_claimed_at).getTime()) < 30 * 60 * 1000);
-const isDeletable = (p) => Boolean(p && !isActive(p) && p.status !== 'published' && p.publish_status !== 'publishing' && !claimLive(p));
-
 function setupDb() {
-  const calls = { updates: [], deletes: 0 };
+  const calls = { updates: [] };
   db.mockImplementation((table) => {
     const q = {
       _filters: {},
@@ -59,17 +51,7 @@ function setupDb() {
       select: jest.fn(() => q),
       count: jest.fn(() => q),
       first: jest.fn(() => Promise.resolve(tableState.post ?? null)),
-      columnInfo: jest.fn(() => Promise.resolve(tableState.heroColumn ?? { type: 'text', maxLength: null })),
       update: jest.fn((u) => { calls.updates.push({ table, filters: { ...q._filters }, updates: u }); return { returning: () => Promise.resolve([{ ...tableState.post, ...u }]) }; }),
-      // Mirrors the atomic guarded delete: only a non-astro-active existing
-      // row deletes; anything else reports 0 rows like Postgres would.
-      del: jest.fn(() => {
-        if (isDeletable(tableState.post)) {
-          calls.deletes += 1;
-          return Promise.resolve(1);
-        }
-        return Promise.resolve(0);
-      }),
     };
     return q;
   });
@@ -117,28 +99,7 @@ describe('manual blog creation is retired (owner 2026-10-30)', () => {
   });
 });
 
-describe('DELETE /blog/:id guard', () => {
-  test('refuses astro-active posts and 404s missing rows', async () => {
-    const calls = setupDb();
-    tableState.post = { id: POST_ID, status: 'published', astro_status: 'live' };
-    const live = await invoke('delete', '/blog/:id', { params: { id: POST_ID } });
-    expect(live.statusCode).toBe(409);
-    expect(calls.deletes).toBe(0);
-
-    tableState.post = null;
-    const missing = await invoke('delete', '/blog/:id', { params: { id: POST_ID } });
-    expect(missing.statusCode).toBe(404);
-  });
-
-  test('legacy published row (no astro markers) still refuses delete — un-publish first (codex r2)', async () => {
-    const calls = setupDb();
-    tableState.post = { id: POST_ID, status: 'published', astro_status: 'draft', astro_pr_number: null, astro_branch_name: null };
-    const r = await invoke('delete', '/blog/:id', { params: { id: POST_ID } });
-    expect(r.statusCode).toBe(409);
-    expect(r.payload.error).toContain('un-publish');
-    expect(calls.deletes).toBe(0);
-  });
-
+describe('PUT /blog/:id status validation', () => {
   test('legacy/archive statuses (wp_draft/scheduled/archived) still save through PUT (codex r2+r9)', async () => {
     setupDb();
     for (const status of ['wp_draft', 'scheduled', 'archived']) {
@@ -148,34 +109,6 @@ describe('DELETE /blog/:id guard', () => {
     }
   });
 
-  test('deletes a plain draft', async () => {
-    const calls = setupDb();
-    tableState.post = { id: POST_ID, status: 'draft', astro_status: 'draft' };
-    const r = await invoke('delete', '/blog/:id', { params: { id: POST_ID } });
-    expect(r.statusCode).toBe(200);
-    expect(calls.deletes).toBe(1);
-  });
-
-  test('refuses build_failed and PR-bearing rows (guard is in the DELETE WHERE, not a separate read)', async () => {
-    const calls = setupDb();
-    tableState.post = { id: POST_ID, status: 'draft', astro_status: 'build_failed' };
-    expect((await invoke('delete', '/blog/:id', { params: { id: POST_ID } })).statusCode).toBe(409);
-
-    tableState.post = { id: POST_ID, status: 'draft', astro_status: 'publish_failed', astro_pr_number: 88 };
-    const r = await invoke('delete', '/blog/:id', { params: { id: POST_ID } });
-    expect(r.statusCode).toBe(409);
-    expect(r.payload.error).toContain('PR #88');
-    expect(calls.deletes).toBe(0);
-
-    // branch-only marker (no PR): deleting would lose the only DB reference
-    // to the surviving branch the scheduler reclaims (codex r1)
-    tableState.post = { id: POST_ID, status: 'draft', astro_status: 'publish_failed', astro_pr_number: null, astro_branch_name: 'content/blog-x' };
-    expect((await invoke('delete', '/blog/:id', { params: { id: POST_ID } })).statusCode).toBe(409);
-    expect(calls.deletes).toBe(0);
-  });
-});
-
-describe('PUT /blog/:id status validation', () => {
   test('rejects unknown status values and the direct →published jump', async () => {
     setupDb();
     tableState.post = { id: POST_ID, status: 'draft', astro_status: 'draft' };
@@ -226,9 +159,10 @@ describe('GET /blog sort/limit hardening', () => {
   });
 });
 
-// The tab counts and the Audit tab are retired with their endpoints. Each path now
-// reaches the single-post route, which must answer "not found" and never query with it.
-test.each(['analytics', 'audit'])('GET /blog/%s is gone: a plain 404, no database read', async (name) => {
+// The tab counts, the Audit tab and the overlap check are retired with their endpoints.
+// Each path now reaches the single-post route, which must answer "not found" and never
+// query with it.
+test.each(['analytics', 'audit', 'overlap-check'])('GET /blog/%s is gone: a plain 404, no database read', async (name) => {
   setupDb();
   const res = await invoke('get', '/blog/:id', { params: { id: name } });
   expect(res.nextErr?.statusCode).toBe(404);
@@ -243,124 +177,27 @@ test('the Links review queue is gone: no /internal-links route is mounted', () =
   expect(paths.filter((path) => path.includes('internal-links'))).toEqual([]);
 });
 
-// codex r4 (P0): the manual publish lane must own the row while publishAstro
-// runs its long external workflow — DELETE/generate reject the claim, and
-// the route restores the prior publish_status afterwards.
-describe('regenerate-image publish guard (codex r10)', () => {
-  test('refuses while a publisher owns the row; allowed on a plain open-PR row (edit->refresh lane)', async () => {
-    setupDb();
-    tableState.post = { id: POST_ID, status: 'queued', publish_status: 'publishing' };
-    expect((await invoke('post', '/blog/:id/regenerate-image', { params: { id: POST_ID } })).statusCode).toBe(409);
-
-    tableState.post = { id: POST_ID, status: 'draft', publish_claimed_at: new Date() };
-    expect((await invoke('post', '/blog/:id/regenerate-image', { params: { id: POST_ID } })).statusCode).toBe(409);
-  });
-
-  test('an admin hero is planned + screened like an autonomous one — seeded by the row slug — and the row stores its data URL (Codex r4 P2 on #3964)', async () => {
-    const calls = setupDb();
-    const AstroPublisher = require('../services/content-astro/astro-publisher');
-    AstroPublisher.generatePlannedImage.mockResolvedValue({ dataUrl: 'data:image/png;base64,QUJD', model: 'gpt-image-2', plan: { style: 'cartoon', setting: 'in a backyard, dew on the grass' }, screen: { checked: true, ok: true, reasons: [] } });
-    tableState.post = { id: POST_ID, status: 'draft', title: 'Ghost Ants In Sarasota', slug: 'pest-control/ghost-ants-sarasota', keyword: 'ghost ants', meta_description: 'm' };
-    const r = await invoke('post', '/blog/:id/regenerate-image', { params: { id: POST_ID } });
-    expect(r.statusCode).toBe(200);
-    expect(AstroPublisher.generatePlannedImage).toHaveBeenCalledWith(expect.objectContaining({ mode: 'blog-hero', index: 0, slug: 'pest-control/ghost-ants-sarasota', title: 'Ghost Ants In Sarasota', keyword: 'ghost ants' }));
-    expect(calls.updates.at(-1).updates.featured_image_url).toBe('data:image/png;base64,QUJD');
-    // Production's featured_image_url is varchar(255): the multi-MB data URL
-    // cannot be saved there, so the route refuses BEFORE the paid image call
-    // (pre-push audit P1 on 4e35f451be); an unreadable column counts as too short.
-    AstroPublisher.generatePlannedImage.mockClear();
-    const writes = calls.updates.length;
-    for (const column of [{ type: 'character varying', maxLength: 255 }, {}]) {
-      tableState.heroColumn = column;
-      const refused = await invoke('post', '/blog/:id/regenerate-image', { params: { id: POST_ID } });
-      expect(refused.statusCode).toBe(409);
-      expect(refused.payload.error).toMatch(/cannot save a generated picture yet/);
-    }
-    expect(AstroPublisher.generatePlannedImage).not.toHaveBeenCalled();
-    expect(calls.updates).toHaveLength(writes);
-  });
-
-  test('a post that becomes an identification post while the picture is made refuses the save, and an unsaved selection that would make it one is refused before the image call; both checks are null-safe (pre-push audit P1s on 5608d79a6a and 9395fddc43)', async () => {
-    const AstroPublisher = require('../services/content-astro/astro-publisher');
-    AstroPublisher.generatePlannedImage.mockResolvedValue({ dataUrl: 'data:image/png;base64,QUJD', model: 'gpt-image-2', plan: { style: 'cartoon', setting: 'in a backyard, dew on the grass' }, screen: { checked: true, ok: true, reasons: [] } });
-    // The fake reads `readRow` and evaluates the save's post_type group (if
-    // the route adds one) against `writeRow`, the row as an editor left it
-    // during the slow picture call: null, free of 'diagnostic' (the exact raw
-    // SQL is checked), or the type as read.
-    const fakeDb = (readRow, writeRow) => {
-      db.mockImplementation(() => {
-        let typeGroup = false;
-        let rawSql = null;
-        let sameType;
-        const sub = {
-          whereNull: (col) => { if (col === 'post_type') typeGroup = true; return sub; },
-          where: () => sub,
-          orWhere: (col, v) => { if (col === 'post_type') sameType = v; return sub; },
-          orWhereNot: () => sub,
-          orWhereRaw: (sql) => { rawSql = sql; return sub; },
-        };
-        const q = {
-          where: jest.fn((a) => { if (typeof a === 'function') a(sub); return q; }),
-          columnInfo: jest.fn(() => Promise.resolve({ type: 'text', maxLength: null })),
-          first: jest.fn(() => Promise.resolve(readRow)),
-          update: jest.fn((u) => ({
-            returning: () => {
-              const t = writeRow.post_type ?? null;
-              if (typeGroup) expect(rawSql).toBe("strpos(post_type, 'diagnostic') = 0");
-              const ok = !typeGroup || t == null || !String(t).includes('diagnostic') || t === sameType;
-              return Promise.resolve(ok ? [{ ...writeRow, ...u }] : []);
-            },
-          })),
-        };
-        return q;
-      });
-    };
-    const send = async () => (await invoke('post', '/blog/:id/regenerate-image', { params: { id: POST_ID } })).statusCode;
-    const typed = { id: POST_ID, status: 'draft', title: 'Ghost Ants In Sarasota', slug: 'pest-control/ghost-ants-sarasota', keyword: 'ghost ants', post_type: 'how-to' };
-    fakeDb(typed, { ...typed, post_type: 'diagnostic' });
-    expect(await send()).toBe(409);
-    expect(AstroPublisher.generatePlannedImage).toHaveBeenLastCalledWith(expect.objectContaining({ identification: false }));
-    fakeDb(typed, typed);
-    expect(await send()).toBe(200);
-    const untyped = { ...typed, post_type: null };
-    fakeDb(untyped, untyped);
-    expect(await send()).toBe(200);
-    fakeDb(untyped, { ...untyped, post_type: 'diagnostic' });
-    expect(await send()).toBe(409);
-    // A change between two other post types keeps the paid picture (pre-push
-    // audit P1 on 13fcac98f5); a change away from diagnostic does not.
-    fakeDb(typed, { ...typed, post_type: 'location' });
-    expect(await send()).toBe(200);
-    // A hero planned for an identification post is safe on any row, so its
-    // save has no post-type condition (pre-push audit P1 on 5585d13f4c: a
-    // padded 'diagnostic\t' row is planned as identification and saves).
-    const diag = { ...typed, post_type: 'diagnostic' };
-    fakeDb(diag, { ...diag, post_type: 'how-to' });
-    expect(await send()).toBe(200);
-    const padded = { ...typed, post_type: 'diagnostic\t' };
-    fakeDb(padded, padded);
-    expect(await send()).toBe(200);
-    // ...and a row that became one, padded, is refused.
-    fakeDb(typed, { ...typed, post_type: '\tdiagnostic' });
-    expect(await send()).toBe(409);
-    // The editor's unsaved selection (pre-push audit P1 on 9395fddc43): one that
-    // would make the post an identification post is refused BEFORE the paid
-    // image call; any other selection, or the saved type, goes on.
-    const sendWith = async (row, postType) => { fakeDb(row, row); return (await invoke('post', '/blog/:id/regenerate-image', { params: { id: POST_ID }, body: { post_type: postType } })); };
-    AstroPublisher.generatePlannedImage.mockClear();
-    const refused = await sendWith(typed, 'diagnostic');
-    expect(refused.statusCode).toBe(409);
-    expect(refused.payload.error).toMatch(/Save the post type change first/);
-    expect(AstroPublisher.generatePlannedImage).not.toHaveBeenCalled();
-    expect((await sendWith(typed, 'location')).statusCode).toBe(200);
-    expect((await sendWith(diag, 'diagnostic')).statusCode).toBe(200);
-    // Away from diagnostic, unsaved: the hero is planned for an identification
-    // post, which is safe on any post, so the call goes on.
-    expect((await sendWith(diag, '')).statusCode).toBe(200);
-    expect(AstroPublisher.generatePlannedImage).toHaveBeenCalledTimes(3);
-  });
+// Five routes no screen, job or script used are retired. The buttons for two of
+// them (the paid AI Optimize and Regenerate image) went on the owner's 2026-11-28
+// "lock down" ruling (#8867); the routes had stayed mounted.
+test('the unused blog routes are gone: overlap check, optimize, regenerate image, the legacy publish stub and post delete', () => {
+  const mounted = router.stack
+    .filter((layer) => layer.route)
+    .flatMap((layer) => Object.keys(layer.route.methods).map((method) => `${method.toUpperCase()} ${layer.route.path}`));
+  for (const gone of [
+    'GET /blog/overlap-check', 'POST /blog/:id/optimize', 'POST /blog/:id/regenerate-image',
+    'POST /blog/:id/publish', 'DELETE /blog/:id',
+  ]) expect(mounted).not.toContain(gone);
+  // What staff use instead stays mounted.
+  expect(mounted).toEqual(expect.arrayContaining([
+    'PUT /blog/:id', 'POST /blog/:id/publish-astro', 'POST /blog/:id/unpublish-astro', 'DELETE /schedule/:id',
+  ]));
+  expect(router._internals).toBeUndefined();
 });
 
+// codex r4 (P0): the manual publish lane must own the row while publishAstro
+// runs its long external workflow, and the route restores the prior
+// publish_status afterwards.
 describe('publish-astro atomic claim (publish_claimed_at — lane-neutral, invisible to pages-poll)', () => {
   const AstroPublisher = require('../services/content-astro/astro-publisher');
 
@@ -423,18 +260,6 @@ describe('publish-astro atomic claim (publish_claimed_at — lane-neutral, invis
     AstroPublisher.publishAstro.mockRejectedValue(Object.assign(new Error('final text fails the comparison gate: P0 COMPARISON_DISPARAGEMENT'), { code: 'BLOG_OWNER_LIST_BLOCKED' }));
     const r = await invoke('post', '/blog/:id/publish-astro', { params: { id: POST_ID } });
     expect(r.statusCode).toBe(400);
-  });
-
-  test('DELETE refuses a mid-publish claimed row (scheduler marker or manual claim)', async () => {
-    const calls = setupDb();
-    tableState.post = { id: POST_ID, status: 'queued', astro_status: null, publish_status: 'publishing' };
-    expect((await invoke('delete', '/blog/:id', { params: { id: POST_ID } })).statusCode).toBe(409);
-
-    tableState.post = { id: POST_ID, status: 'queued', astro_status: null, publish_status: null, publish_claimed_at: new Date() };
-    const r = await invoke('delete', '/blog/:id', { params: { id: POST_ID } });
-    expect(r.statusCode).toBe(409);
-    expect(r.payload.error).toContain('being published');
-    expect(calls.deletes).toBe(0);
   });
 
   test('the lease renews while publishAstro runs and releases the RENEWED stamp (heartbeat, codex r8)', async () => {

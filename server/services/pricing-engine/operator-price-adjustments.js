@@ -22,6 +22,7 @@ const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
     'firstVisitDiscount',
     'operatorFirstVisitDiscount',
     'operatorSetupFeeWaiver',
+    'operatorTermiteTerms',
     'setupFeeQuote',
     'proposal',
   ]),
@@ -304,7 +305,7 @@ const PRICER_OVERRIDE_KEYS_BY_KIND = Object.freeze({
     'labTestPalmCountReplay', 'legacyNutritionReplay', 'appsPerYearReplay',
   ]),
   mosquito: Object.freeze([]),
-  termiteBait: Object.freeze(['knobs']),
+  termiteBait: Object.freeze(['knobs', 'operatorTerms']),
   trenching: Object.freeze([
     'customProductCost', 'customProductOzPerFinishedGallon', 'customContainerOz',
     'customContainerCost', 'customPriceOverride', 'allowWarrantyOverride',

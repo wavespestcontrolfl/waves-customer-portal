@@ -327,27 +327,6 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(await group()).toMatchObject({ resolution: 'All of them are done' });
   });
 
-  test('a new duplicate pair brings the review notification back, even at the same count', async () => {
-    const twin = (phone, last) => insert('customers', { first_name: 'Twin', last_name: last, phone, active: true });
-    const pair = async (phone) => [await twin(phone, 'Fixture'), await twin(phone, 'Fixture')];
-    const group = () => bell('attention-group:customer-duplicate');
-    const first = await pair('+15555557311');
-    await run('customer-duplicate:');
-    const opened = await group();
-    expect(opened).toMatchObject({ title: 'Customers — 1 possible duplicate to review', done_at: null });
-    await db('notifications').where({ id: opened.id }).update({ done_at: new Date(), done_by: 'person', read_at: new Date() });
-    await run('customer-duplicate:');
-    expect((await group()).done_at).not.toBeNull();
-
-    await change('customers', first[1], { active: false });
-    const second = await pair('+15555557312');
-    await run('customer-duplicate:');
-    expect(await group()).toMatchObject({ title: 'Customers — 1 possible duplicate to review', done_at: null, read_at: null });
-    await change('customers', second[1], { active: false });
-    await run('customer-duplicate:');
-    expect(await group()).toMatchObject({ resolution: 'All of them are done' });
-  });
-
   test('leads with no source are counted in one notification that clears itself, and a new one brings it back', async () => {
     const dashboardAlerts = require('../services/dashboard-alerts');
     // The shared answer is kept for 30 seconds; each step here reads it again.

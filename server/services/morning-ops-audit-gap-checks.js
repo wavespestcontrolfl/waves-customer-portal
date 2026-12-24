@@ -12,7 +12,7 @@ const { invoicePayerOwnership } = require('./invoice-payer-ownership');
 const { OPEN_SELF_PAY_SQL } = require('./open-balance');
 const { isInvoiceCardChargeSkippedAtCloseout } = require('./closeout-card-skip');
 const { githubGet, repoPath } = require('./intelligence-bar/github-ops-tools');
-const { num, usd, plural, hashIds, didNotReport } = require('./morning-ops-audit-list-checks');
+const { num, usd, plural, groupOf, didNotReport } = require('./morning-ops-audit-list-checks');
 
 const HOUR_MS = 3600 * 1000;
 const BOOKING_WAIT_HOURS = 24;
@@ -66,7 +66,7 @@ async function checkAutopayNeverTried(conn, nowDate) {
   const total = rows.reduce((sum, r) => sum + num(r.open_total), 0);
   return {
     items: [{
-      key: `autopay-never-tried:${hashIds(rows.map((r) => r.id))}`,
+      ...groupOf('autopay-never-tried', rows.map((r) => r.id)),
       bucket: 'office',
       title: `AutoPay is on but never tried ${plural(rows.length, 'late bill')} (${usd(total)})`,
       detail: 'Over 7 days late, with a working card or bank account saved',
@@ -90,7 +90,7 @@ async function checkAgreedNotBooked(conn, nowDate) {
   if (!calls.length) return { items: [] };
   return {
     items: [{
-      key: `agreed-not-booked:${hashIds(calls)}`,
+      ...groupOf('agreed-not-booked', calls),
       bucket: 'office',
       title: `${plural(calls.length, 'caller')} agreed to a visit that is not booked`,
       detail: `Waiting over ${BOOKING_WAIT_HOURS} hours. Open the Schedule alert, then book it or close it`,

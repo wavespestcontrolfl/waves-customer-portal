@@ -19,11 +19,11 @@ it('shows nothing when the stored codes cannot be read', async () => {
   expect(mockOpen).not.toHaveBeenCalled();
 });
 
-it('keeps the promises when the calls and the lead cannot be read, says the home is unproven, and logs no words', async () => {
+it('keeps what the customer waits for, and never lists our promises, when the calls and the lead cannot be read, says the home is unproven, and logs no words', async () => {
   mockCodes.mockResolvedValue(null);
-  mockOpen.mockResolvedValue({ weOwe: [{ description: 'Check the lanai', since: '2026-12-20', source: 'call' }], customerWaiting: [] });
+  mockOpen.mockResolvedValue({ weOwe: [{ description: 'Check the lanai', since: '2026-12-20', source: 'call' }], customerWaiting: [{ description: 'Wants the lawn report', since: '2026-12-21', source: 'email' }] });
   expect(await visitContextFacts(SVC, down)).toEqual({
-    why: null, we_owe: [{ text: 'Check the lanai', since: '2026-12-20', source: 'call' }], waiting: [], emails: [], account_wide: true,
+    why: null, waiting: [{ text: 'Wants the lawn report', since: '2026-12-21', source: 'email' }], emails: [], account_wide: true,
   });
   expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('customer words');
 });

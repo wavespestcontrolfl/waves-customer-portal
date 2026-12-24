@@ -15,7 +15,7 @@
  * tests import, and an unprimed cache simply falls back to the regex map.
  */
 
-const { CADENCE_CONVENTION_RENAMES, counterpartServiceName, legacyCatalogName } = require('../config/service-name-aliases');
+const { ALL_RENAMES, counterpartServiceName, legacyCatalogName } = require('../config/service-name-aliases');
 
 // Migration-owned rename history is always resolvable, primed or not: an
 // unlinked terminal visit (service_id null, completed/cancelled) keeps its
@@ -24,7 +24,7 @@ const { CADENCE_CONVENTION_RENAMES, counterpartServiceName, legacyCatalogName } 
 // collapse to a family label after the catalog rename (codex #3579 r1 P1).
 function renameSeed() {
   const m = new Map();
-  for (const [from, to] of CADENCE_CONVENTION_RENAMES) {
+  for (const [from, to] of ALL_RENAMES) {
     m.set(from.toLowerCase(), from);
     m.set(to.toLowerCase(), to);
   }

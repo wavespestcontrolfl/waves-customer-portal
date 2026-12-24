@@ -8,10 +8,13 @@ jest.mock('../models/db', () => {
     const query = mockPg(...args);
     const update = query.update;
     query.update = function(patch, ...rest) {
-      const result = update.call(this, patch, ...rest);
-      if (mockDelayRingResult && String(patch.metadata).includes("jsonb_build_object('relay_transfer_ring_at'")) {
-        return Promise.resolve(result).then((rows) => new Promise((resolve) => setTimeout(() => resolve(rows), 1600)));
+      let result = update.call(this, patch, ...rest);
+      if (!mockDelayRingResult) return result;
+      result = Promise.resolve(result);
+      if (String(patch.metadata).includes("jsonb_build_object('relay_transfer_ring_at'")) {
+        result = result.then((rows) => new Promise((resolve) => setTimeout(() => resolve(rows), 1600)));
       }
+      mockWrites.push(result);
       return result;
     };
     return query;
@@ -45,6 +48,7 @@ const connection = process.env.VOICE_RECOVERY_TEST_DATABASE_URL;
 const postgres = connection ? describe : describe.skip;
 let mockPg;
 let mockDelayRingResult = false;
+const mockWrites = []; // the route's updates while the ring answer is delayed
 let admin;
 const schema = `relay_recovery_${randomUUID().replaceAll('-', '')}`;
 const callSid = 'CA-fixture';
@@ -559,10 +563,16 @@ postgres('PostgreSQL capture transaction versus reconnect takeover', () => {
       const res = { status: jest.fn().mockReturnThis(), type: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis() };
       await handler({ body: { CallSid: callSid, ErrorCode: '64105' }, query: { gen: '777' } }, res);
       expect(res.send.mock.calls[0][0]).toContain('<Record');
+      // The late ring answer stamps voicemail once more, after the caller is served. Wait for the writes themselves: after
+      // a fixed time that one can still be due, and it then loads a file when this suite is over (the run exits 1).
+      for (let seen = 0; seen < mockWrites.length;) {
+        seen = mockWrites.length;
+        await Promise.all(mockWrites);
+        await new Promise(setImmediate);
+      }
       const row = await mockPg('call_log').where('twilio_call_sid', callSid).first();
       expect(row.call_outcome).toBe('voicemail');
       expect(row.metadata.relay_transfer_ring_at).toBeTruthy();
-      if (lateResult) await new Promise((resolve) => setTimeout(resolve, 200));
     } finally {
       mockDelayRingResult = false;
       if (savedNumbers === undefined) delete process.env.WAVES_FALLBACK_FORWARD_NUMBERS; else process.env.WAVES_FALLBACK_FORWARD_NUMBERS = savedNumbers;

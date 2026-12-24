@@ -101,6 +101,7 @@ function forModel({ tools, messages, model }) {
  * One /query request's additions. `enabled` = toolAdditionsWanted() for it;
  * `messages` = the history it starts from (a resumed one may hold additions).
  *   offers(name)          the tool was added (sent or still waiting)
+ *   names()               every added name
  *   queue(defs, tools)    on: keeps the definitions `tools` and the earlier
  *                         additions do not hold, for the next round, and returns
  *                         true; off: false (the caller merges into `tools`)
@@ -130,6 +131,7 @@ function createRequestState({ enabled, messages }) {
   }
   return {
     offers: name => added.has(name),
+    names: () => [...added],
     queue,
     restore(definitions, tools) {
       if (queue(definitions, tools)) return tools;

@@ -55,7 +55,7 @@ Single source of truth for what this engine prices, how, and with what constants
 | Termite Bait | ✅ quarterly monitoring billed per application | install only | ✅ |
 | Rodent | ✅ quarterly bait program + one-time trapping | — | ✅ bait program; trapping is separate |
 | WDO Inspection | — | ✅ ($250 flat code default) | — |
-| Dead Rodent Removal & Odor Treatment (`GATE_DEAD_ANIMAL_REMOVAL`; see §9) | — | ✅ one fixed price per tier: easy reach $199, attic search $299, inside a wall or ceiling = custom quote; other rodent work does not lower it | — (no tier credit; takes the one-time recurring-customer perk like other rodent one-time lines) |
+| Dead Rodent Removal (`GATE_DEAD_ANIMAL_REMOVAL`; see §9) | — | ✅ one fixed price per tier: easy reach $199, attic search $299, inside a wall or ceiling = custom quote; other rodent work does not lower it | — (no tier credit; takes the one-time recurring-customer perk like other rodent one-time lines) |
 | Specialty (plugging, top-dressing, dethatching, trenching, BoraCare, pre-slab Termidor, foam-drill, German roach, bed bug, flea, wasp, exclusion) | varies | mostly one-time | varies |
 
 ---
@@ -347,7 +347,7 @@ bundle-discounted). Jobs sold before 2026-09-27 keep unlimited included checks.
 An emergency request adds the greater of 20% or $75.
 The active pricer does not apply the legacy footprint/lot adjustment arrays.
 
-**Dead Rodent Removal & Odor Treatment** (owner approved 2026-10-26, prices 2026-10-29; behind
+**Dead Rodent Removal** (owner approved 2026-10-26, prices 2026-10-29; behind
 `GATE_DEAD_ANIMAL_REMOVAL`, on since 2026-10-29; one-time; line key `rodent_dead_animal_removal`;
 `generateEstimate({ services: { deadAnimalRemoval: { tier } } })`).
 `tier` is `reachable` (easy reach: garage, crawl-space opening, under a cabinet,

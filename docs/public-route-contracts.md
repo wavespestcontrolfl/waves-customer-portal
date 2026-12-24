@@ -6498,6 +6498,15 @@ Home termite bait (owner 2026-12-23): a `termite` service is always priced as th
 `bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
 `visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
 `termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
+Free station setup (2026-12-24): GET `/api/estimates/:token/data` can carry a `termite_bait_installation` one-time row with
+`amount: 0`, `kind: "included"` and the existing `waived: true`; the page, website flow and PDF print it as "No charge".
+Its line in `proposal.buildings[].lineItems[]` carries `noCharge: true`, so the document page prints the words, not $0.00.
+When the termite price on such a quote depends on the pest schedule, `pricing.frequencies` holds the quoted schedule only, and an
+accept that names another gets the existing 400 (`selectedFrequency is not available for this estimate`).
+When that price leaned on quarterly pest already active at the home and the plan is gone or changed, the open quote
+answers the existing `quoteRequired` with reason `membership_lapsed_requote`, and accept refuses.
+The staff fields behind it (`operatorTermiteTerms`, `termiteTermsApplied`) are stripped from every public payload, and a
+public, website, app or accept request that carries either one is ignored: pricing reads them from the estimate row only.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
@@ -7207,6 +7216,8 @@ table `SPECIALTY.wdo.sizeTable` (`server/services/pricing-engine/constants.js`),
 table's floor and ceiling ($150-$275, the sweep widens them if a value ever falls outside) and `notes` ends "Price by home size and
 construction." The row's shape and key are unchanged; only its numbers moved (it read $150-$350). The staff-only notes on a
 WDO estimate line (construction, foundation, an unconfirmed home size) are never part of this payload. The lawn row publishes no 6x column (that tier is retired for new sales).
+The `termite_bait_monitoring` row's `unit` is `per year` (was `per application`): that plan is billed once a year. It is the only
+row that may say so. `termite_bait_install` sweeps the same homes as the yearly fee, complex ones included, so its `high` rises.
 The `tree_shrub_care` row contracted with the Light tier's retirement
 (2026-09-24): the sweep is now `standard`/`enhanced` only (`light` dropped
 from the tier sweep the same way the lawn row above dropped its retired
@@ -7905,7 +7916,9 @@ never a callback visit, dated today or later, and in an adoptable status.
 The estimate's OWN uncommitted reservation hold IS offered through this
 shape (a customer who picked a slot and then reloaded), and the payload
 says so: `isHold` is true and `reservationExpiresAt` carries the hold's
-expiry as an ISO instant. Both fields are ABSENT for a genuinely
+expiry as an ISO instant, and `firstVisitService` the service the hold is
+for (null for a combined visit), which the page sends back on accept. All
+three fields are ABSENT for a genuinely
 committed visit — not `false`/`null`, so a client that distinguishes an
 absent property keeps the exact pre-2026-09 payload — including one carrying a stray
 `reservation_expires_at`, which `releaseExpiredReservations` exists to
@@ -8192,7 +8205,7 @@ they were quoted after the gate goes off. Only
 `includesReentryGuarantee === true` makes the row's copy state the guarantee: its bullet stays in
 the `'satisfaction'` and `'none'` guarantee scopes (as a purchased trenching warranty does) and its terms
 line names the renewal price; a row without the flag never states it.
-Dead Rodent Removal & Odor Treatment rows (`rodent_dead_animal_removal`, dark behind
+Dead Rodent Removal rows (`rodent_dead_animal_removal`, dark behind
 `GATE_DEAD_ANIMAL_REMOVAL`) never carry `deadAnimalTier` or `onSiteMinutes`: the sold access
 tier and its on-site minutes stay in the unsanitized breakdown the booking path reads
 (`sanitizePublicOneTimeBreakdown` strips both), and the row shows its label, price and copy like
@@ -8873,6 +8886,19 @@ client can render the right empty/full state); gate off, the key is absent
 and the GET payload is byte-identical to before this lane. A prepPhotos
 lookup failure on GET fails soft — the key is omitted and a warning is
 logged, never a 500).
+
+Under `GATE_DAY_REMINDER_FIRST_STOP` `GET /api/public/appointment/:token?day=<key>` also carries an additive top-level
+`dayVisits`, in every page state, until the day is over: one entry per live visit of the same customer that ET day, in order,
+with exactly `address` (street line), `service`, `arrivalWindow` (null when only the day is promised or no window is set), `dayOnly` (true: the window comes the day before; judged at the day's earliest visit, so one 24-hour text releases them all), `state` (`scheduled`,
+`en_route`, `on_property`, `complete`, from `customerTrackState`; `past` when it is still open after its time) and `thisVisit`; no ids, tokens, notes, access codes, city or
+coordinates. `day` is an HMAC over this visit, the customer and the visit's date (`services/appointment-link.js`
+`dayListKeyValid`, `JWT_SECRET`); only the link in that day's one reminder text carries it, under its own short code
+(`appointment_day`), because the visit's token may have been given to a tenant or buyer who has since left the account. A
+missing, wrong or old key (another visit, another date) leaves `dayVisits` out and changes nothing else. It is also absent on an
+account with a service contact or a third-party payer (`linkReachesOnlyAccountHolder`, re-read on every load, this visit's own
+payer included when it is cancelled), on a day with a grouped stop (`visit_id`), on a failed read,
+and when no other visit is left that day. When a later visit that day is a lawn treatment, `lawnPrep` (below) comes from that
+visit. Read-only; no new route.
 
 `GET /api/public/appointment/:token` also gains an additive top-level `lawnPrep: { petsOnFile: boolean, wateringLine?: string }` (owner 2026-11-14,
 no gate: a page card with no write, no new route and no new token). The key is present only when the page state is
@@ -11558,9 +11584,9 @@ Estimator big-job durations, whole-hour rounding & 2-hour self-book hold (2026-1
 - **Routine visits (`<= 60 min`):** unchanged across every route (`60 min` arrival window and existing `planning-minutes.js` table).
 - **Whole-hour rounding for multi-hour (`> 60 min`) booked blocks:** calibrated `> 60 min` on-site durations round to the nearest whole hour (`:01–:29` rounds down, `:30–:59` rounds up, min `60 min`, e.g. `75m -> 60m`, `90m -> 120m`, `149m -> 120m`, `150m -> 180m`) across `GET /api/public/estimates/:token/available-slots`, `POST /api/public/estimates/:token/find-slots`, `POST /api/public/estimates/:token/reserve`, and admin schedule conversion in both `GATE_SCHEDULING_CAPACITY=plan` and `GATE_SCHEDULING_CAPACITY=true` modes. No new route, header, or PII.
 - **Multi-hour jobs (rounded block `> 120 min`, i.e., `>= 150 min` raw) & Termite Bait installs:** when no higher-precedence state (`quote_required`, `existing_appointment`, `invoice_only`, `contact_office`, `commercial_site_confirmation`, `termite_trenching_review`, or area-addon appointment requirement) applies, jobs whose rounded block exceeds `120 min` — and all termite bait station installations (owned or rented; excluding `monitoringOnly: true` renewals, `reason: 'termite_bait_install_office_schedule'`) — let the customer approve online without picking a self-book slot while the office calls to confirm station stock / schedule a dedicated block:
-  - `GET /api/estimates/:token/data`: returns `estimate.acceptance = { mode: 'multi_hour_office_schedule', ctaLabel: 'Approve estimate', reason: 'termite_bait_install_office_schedule' | null, estimatedMinutes?, multiDay?, preferredTime?, multiHourByMode? }` (attaching `preferredTime: { offered: true }` when `GATE_ESTIMATE_APPROVE_PREFERRED_TIME` is live and eligible, and `multiHourByMode` when recurring and one-time cross the hold boundary differently so mode toggles stay in sync), closes `annualPrepayEligible` on non-sign-before-pay recurring bundles when recurring holds, and exempts `cardHoldPolicy` / `recurringCardPolicy` (`exemptReason: 'multi_hour_office_schedule'`).
+  - `GET /api/estimates/:token/data`: returns `estimate.acceptance = { mode: 'multi_hour_office_schedule', ctaLabel: 'Approve estimate', reason: 'termite_bait_install_office_schedule' | null, estimatedMinutes?, multiDay?, preferredTime?, multiHourByMode? }` (attaching `preferredTime: { offered: true }` when `GATE_ESTIMATE_APPROVE_PREFERRED_TIME` is live and eligible, and `multiHourByMode` when recurring and one-time cross the hold boundary differently so mode toggles stay in sync), closes `annualPrepayEligible` on non-sign-before-pay recurring bundles when recurring holds, and exempts `cardHoldPolicy` / `recurringCardPolicy` (`exemptReason: 'multi_hour_office_schedule'`). `recurringCardPolicy` keeps its normal answer when another first service in the plan can be booked online: the page drops the card step while the picked first service needs the office and shows it for one the customer can book.
   - `GET /api/public/estimates/:token/available-slots` and `POST /api/public/estimates/:token/find-slots`: return `200 { primary: [], expander: [], availableSlots: [], summary: null, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, reason?, metadata?, message }`; `offerableEstimateSlots` withholds times via `pageSlotPicker`. On multi-service bundles, `metadata.serviceProfile.firstVisitChoices` stays attached so the customer can switch to a self-bookable sibling service first.
-  - `POST /api/public/estimates/:token/reserve` (pre-txn + locked `revalidateEstimate`) and `POST /api/public/estimates/:token/reserve/:scheduledServiceId/extend` (pre-txn + locked): refuse with `409 { error, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, reason? }`.
+  - `POST /api/public/estimates/:token/reserve` (pre-txn + locked `revalidateEstimate`) and `POST /api/public/estimates/:token/reserve/:scheduledServiceId/extend` (locked, once the hold is known to be this quote's and within the grace; before that the generic 404): refuse with `409 { error, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, reason? }`. `extend` judges the visit the hold is for (its service mode and, in a bundle, its own first service), not the plan's default service.
   - `POST /api/public/estimates/:token/card-hold-intent` and `POST /api/public/estimates/:token/recurring-card-intent`: return `409 { error, exemptReason: 'multi_hour_office_schedule' }`.
   - `PUT /api/estimates/:token/accept`: refuses a submitted `slotId` or uncommitted adopted hold with the same `409 { error, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, reason? }` via shared `buildMultiHourHoldRefusalBody`; accepts slotless with `skipAutoSchedule: true`, skips `/book` self-book link generation/SMS, and for one-time acceptances (`treatAsOneTime`) sends the honest office-call confirmation notice via `estimate-multihour-sms.js` (honoring customer SMS/email prefs and SendGrid ledger idempotency, never sending "booked for your selected date"), raises a `needs-you` (`visit_booked`) admin bell with estimated hours (and station-stock hold note for termite bait installs), and answers `{ success: true, nextStep: 'office_schedule', multiHourOfficeSchedule: true, estimatedMinutes?, multiDay?, ... }` (including on already-accepted retries). No new public route, no new gate, no customer prices changed, and no internal cost/margin data exposed.
 
@@ -11816,6 +11842,8 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar staff logins (`GATE_IB_STAFF_LOGINS`, owner 2026-12-24): no public route changes.** `POST`, `PUT` and `DELETE /api/admin/timetracking/technicians` keep their guards, bodies, responses and status codes; the Intelligence Bar runs the same handlers in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar store orders (`GATE_IB_STORE_ORDERS`, owner 2026-12-24): no public route changes.** `POST /api/admin/inventory/order-cart/order` and `/order-cart/buy` keep their guards, bodies, responses and status codes; the Intelligence Bar calls the same functions in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar newsletter hold (`GATE_IB_NEWSLETTER_HOLD`, owner 2026-12-24): no public route changes.** `POST /api/admin/newsletter/sends/:id/cancel-schedule` keeps its guards, body, responses and status codes; the Intelligence Bar calls the same function in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar blog publishing (`GATE_IB_BLOG_PUBLISH`, owner 2026-12-24): no public route changes.** `POST /api/admin/content/blog/:id/publish-astro` and `/merge-astro` keep their guards, bodies, responses and status codes; the Intelligence Bar calls the same functions in process for the owner login. The new gate is read only by the Intelligence Bar.
 

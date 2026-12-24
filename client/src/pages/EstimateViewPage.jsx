@@ -2246,7 +2246,13 @@ function OneTimeRowCopy({ copy, item, noGuarantee = false, guaranteeScope: scope
 
 // A row priced per application (an area add-on carries priceUnit 'application')
 // reads "$X per application" wherever a customer sees its price (AGENTS.md).
+// Station setup we do not charge for (server row flag `waived`): named and priced in words, never "$0".
+const isNoChargeStationSetup = (item) => item?.service === 'termite_bait_installation' && item.waived === true;
+
+const includedAmountText = (item) => (isNoChargeStationSetup(item) ? 'No charge' : 'Included');
+
 export function oneTimeAmountText(item, amountText) {
+  if (isNoChargeStationSetup(item)) return 'No charge';
   return item?.priceUnit === 'application' ? `${amountText} per application` : amountText;
 }
 
@@ -2363,7 +2369,7 @@ export function OneTimeBreakdownCard({ breakdown, excludeServices = [], prepayWa
                   color: isQuoteRequired ? W.red : (isDiscount || isIncluded ? W.green : COLORS.navy),
                   whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums',
                 }}>
-                  {isQuoteRequired ? 'Quote Required' : (isIncluded ? 'Included' : (isDiscount ? fmtMoneySigned(-Math.abs(amount)) : oneTimeAmountText(item, fmtMoney(Math.abs(amount)))))}
+                  {isQuoteRequired ? 'Quote Required' : (isIncluded ? includedAmountText(item) : (isDiscount ? fmtMoneySigned(-Math.abs(amount)) : oneTimeAmountText(item, fmtMoney(Math.abs(amount)))))}
                   {showPrepayWaiverNote ? '*' : ''}
                 </div>
               )}
@@ -5633,6 +5639,7 @@ export function ProposalGuideRows({ proposal, token, terminalState, preview, ena
 // "Advance Installation" / "Trelona Installation" render as "Termite Bait
 // Installation" (owner 2026-07-10); the detail line keeps stations/LF.
 function customerOneTimeLabel(item = {}) {
+  if (isNoChargeStationSetup(item)) return 'Station setup';
   const label = String(item.label || '').trim();
   const isTermiteInstall = item.service === 'termite_bait_installation'
     || /\b(advance|trelona)\s+installation\b/i.test(label);
@@ -5668,7 +5675,7 @@ export function SectionOneTimeBlock({ contribution, variant = 'trailing', noGuar
           const visibleDetail = copyAllowedInScope(item.detail, rowScope)
             ? item.detail
             : withoutClaimsOutsideScope(item.detail, rowScope, preSlabSelectedWarrantyPart(item));
-          if (lead && isTermiteInstall(item)) {
+          if (lead && isTermiteInstall(item) && !isNoChargeStationSetup(item)) {
             return (
               <div key={`${item.service || item.label || 'item'}-${i}`}>
                 <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.navy }}>{customerOneTimeLabel(item)}</div>
@@ -6620,12 +6627,13 @@ function recurringCardIntentBody(serviceMode, paymentMethodPreference, firstVisi
   });
 }
 
-function resolveEffectiveRecurringCardPolicy(basePolicy, multiHourManualScheduleAccept) {
-  if (!basePolicy || !multiHourManualScheduleAccept || !basePolicy.required) return basePolicy;
+export function resolveEffectiveRecurringCardPolicy(basePolicy, multiHourManualScheduleAccept) {
+  if (!multiHourManualScheduleAccept || !(basePolicy?.required || basePolicy?.afterVisitExisting)) return basePolicy;
   return {
     ...basePolicy,
     required: false,
     exemptReason: 'multi_hour_office_schedule',
+    afterVisitExisting: false,
     afterVisitConsent: false,
     afterVisitPaused: false,
     afterVisitAutopayOff: false,
@@ -7904,11 +7912,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setReservation((prev) => (prev?.adoptedHold ? null : prev));
       return;
     }
+    // The one picked before a reload: accept is judged on it. A newer reservation keeps its own.
+    setFirstVisitService((picked) => ((reservation?.scheduledServiceId || held.id) === held.id && held.firstVisitService) || picked);
     setReservation((prev) => {
-      // Never clobber a live reservation the customer just created, and never
-      // re-seed the same hold+expiry (that would re-run the countdown).
-      if (prev && prev.scheduledServiceId === held.id && prev.expiresAt === held.reservationExpiresAt) return prev;
-      if (prev && prev.scheduledServiceId && prev.scheduledServiceId !== held.id) return prev;
+      // Never clobber a live reservation the customer just created, nor re-seed the same hold+expiry (re-runs the countdown).
+      if (prev?.scheduledServiceId && (prev.scheduledServiceId !== held.id || prev.expiresAt === held.reservationExpiresAt)) return prev;
       return {
         existingAppointmentId: held.id,
         scheduledServiceId: held.id,

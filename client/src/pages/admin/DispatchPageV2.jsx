@@ -306,6 +306,18 @@ function shouldOpenMobileCompletion(service) {
   );
 }
 
+// The address box changed the address of the visit that is open: read it again, on whichever day it is. Details
+// shows the fresh row (or closes, if the visit is gone); the editor keeps what is typed and takes the new address.
+async function showChangedAddress(visit, { date, fetchSchedule, setScheduleRefreshKey, setDetailService, setEditingService }) {
+  setScheduleRefreshKey((k) => k + 1);
+  const page = await fetchSchedule(date, { silent: true });
+  const day = visit.scheduledDate === date ? page : await fetchSchedule(visit.scheduledDate, { silent: true, updateState: false });
+  const row = (day?.services || []).find((service) => service.id === visit.id) || null;
+  setDetailService((open) => (open?.id === visit.id ? row : open));
+  // homesReadAt: the editor's list of saved homes is read again too.
+  setEditingService((open) => (open?.id === visit.id ? { ...open, ...(row && { address: row.address, city: row.city }), homesReadAt: Date.now() } : open));
+}
+
 function openMobileRouteStop(service, handleComplete, setDetailService) {
   if (shouldOpenMobileCompletion(service)) handleComplete(service);
   else setDetailService(service);
@@ -951,7 +963,7 @@ export default function DispatchPageV2({
     return () => { active = false; };
   }, [continueProjectId, projectTypesRegistry, projectTypesRetry]);
   const [rescheduleService, setRescheduleService] = useState(null);
-  const [editingService, setEditingService] = useState(null);
+  const [editingService, setEditingService] = useState(null); const onAddressChanged = (visit) => showChangedAddress(visit, { date, fetchSchedule, setScheduleRefreshKey, setDetailService, setEditingService });
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
@@ -2069,7 +2081,7 @@ export default function DispatchPageV2({
           <DaySwipe date={date} fresh={fresh} onSelect={setDate} warmDay={warmDay} stopScope={stopScope} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}>
           <MobileDispatchList
             mode="day" date={date} compactDay={compactDay} routeFocus={routeFocus} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
-            dayPlan={{ range, finishTime: isToday(date) && estFinishTime, showRevenue: isAdminRole }}
+            dayPlan={{ range, finishTime: isToday(date) && estFinishTime, strip: isAdminRole }}
             dayWeather={dayWeather}
             outlet={outlet} place={place} dayReady={dayReady} held={held} offlineSnapshotAt={offlineSnapshotAt}
             onReschedule={setRescheduleService}
@@ -2477,7 +2489,7 @@ export default function DispatchPageV2({
       )}
       {editingService && (
         <EditServiceModal
-          service={editingService}
+          service={editingService} onAddressChanged={() => onAddressChanged(editingService)}
           technicians={technicians}
           onComplete={(svc) => { setEditingService(null); handleComplete(svc); }} onClose={() => setEditingService(null)}
           onSaved={async () => {
@@ -2545,7 +2557,7 @@ export default function DispatchPageV2({
       {missingVisit}
       {detailService && (
         <MobileAppointmentDetailSheet
-          service={detailService} arrival={arrival} onArrivalClosed={closeArrival} dayServices={safeData.services} offlineSnapshotAt={offlineSnapshotAt} onEnRoute={handleEnRoute}
+          service={detailService} onAddressChanged={() => onAddressChanged(detailService)} arrival={arrival} onArrivalClosed={closeArrival} dayServices={safeData.services} offlineSnapshotAt={offlineSnapshotAt} onEnRoute={handleEnRoute}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}

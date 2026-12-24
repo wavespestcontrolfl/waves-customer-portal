@@ -1378,6 +1378,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
             orWhereRaw: jest.fn((sql, bindings) => { whereRawCalls.push({ sql, bindings }); return q; }),
             orderBy: jest.fn(() => q),
             limit: jest.fn(() => q),
+            modify: jest.fn((fn) => { fn(q); return q; }),
             first: jest.fn(async () => null), // source_call_log_id lookup returns null
             select: jest.fn(async () => (qIdx === 1 ? noteCandidates : [])),
           };

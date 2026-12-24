@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { etDateString, etDatetimeLocalValue } from '../lib/timezone';
-import { has } from '../lib/certificateAnswers';
+import { followingAnswers, has, trenchAnswers } from '../lib/certificateAnswers';
 import { warrantyRenewalDate } from '../lib/pretreatWarrantyValues';
 
 const blankFill = (findings, values) => {
@@ -11,9 +11,12 @@ const blankFill = (findings, values) => {
 /**
  * Fills the slab certificate's time, builder and renewal date. Only a blank box, or the renewal date it wrote itself.
  * `active` is false for any other form and while a draft is being restored.
+ * Returns `following(key, value)`, what changes along with an answer, and `answerTrench(findings, answer)`.
  */
 export default function useCertificateAnswers({ active, resumed, customer, projectDate, warrantyType, setFindings }) {
   const renewalRef = useRef('');
+  // True while the feet around the slab are the form's own guess. A number somebody picked, typed or saved stays.
+  const feetGuessedRef = useRef(false);
   const builder = customer?.companyName || customer?.company_name || '';
 
   useEffect(() => {
@@ -36,4 +39,19 @@ export default function useCertificateAnswers({ active, resumed, customer, proje
       return current === renewal ? prev : { ...prev, renewal_due: renewal };
     });
   }, [active, renewal, setFindings]);
+
+  useEffect(() => {
+    if (!active) feetGuessedRef.current = false;
+  }, [active]);
+
+  return {
+    following(key, value) {
+      if (key === 'linear_feet') feetGuessedRef.current = false;
+      return followingAnswers(key, value, feetGuessedRef.current);
+    },
+    answerTrench(findings, answer) {
+      feetGuessedRef.current = answer === 'Yes' && !has(findings.linear_feet);
+      setFindings((prev) => ({ ...prev, ...trenchAnswers(prev, answer) }));
+    },
+  };
 }

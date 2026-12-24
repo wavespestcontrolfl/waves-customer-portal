@@ -160,42 +160,141 @@ describe('Newsletter subscriber dialogs', () => {
     expect(JSON.parse(second.body)).toEqual({ email: 'other@example.com' });
   });
 
-  it('confirms a CSV import with the selected consent mode and does not import on cancel', async () => {
+  // Picks a CSV and returns the question it opens.
+  const pickCsv = (container, text = 'email,first_name,last_name\nimport@example.com,Import,Reader') => {
+    fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [{ text: vi.fn(async () => text) }] } });
+    return screen.findByRole('dialog', { name: 'Import subscribers?' });
+  };
+  const importPosts = (fetchMock) => fetchMock.mock.calls
+    .filter(([url, options = {}]) => options.method === 'POST' && String(url).endsWith('/subscribers/import'))
+    .map(([, options]) => JSON.parse(options.body));
+
+  it('asks about consent inside the import question, and says who gets a confirmation email', async () => {
     const fetchMock = vi.fn((url, options = {}) => {
-      if (options.method === 'POST') return Promise.resolve(response({ inserted: 1, skipped: 0 }));
+      if (options.method === 'POST') return Promise.resolve(response({ inserted: 2, skipped: 1, total: 3, confirmationsQueued: 3 }));
+      return Promise.resolve(subscriberList());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+    // The choice is made where its effect is spelled out, not in the toolbar.
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+    let dialog = await pickCsv(container);
+    expect(dialog).toHaveTextContent('1 row in this file.');
+    expect(within(dialog).getByRole('checkbox', { name: 'They already agreed to get our emails' })).not.toBeChecked();
+    expect(dialog).toHaveTextContent('Each address that is new, or never got its confirmation email, gets one now and joins the list after they click it.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(importPosts(fetchMock)).toEqual([]);
+
+    dialog = await pickCsv(container);
+    const importButton = within(dialog).getByRole('button', { name: 'Import and email' });
+    expect(importButton).toHaveAttribute('type', 'submit');
+    expect(importButton).toHaveFocus();
+    fireEvent.submit(importButton.closest('form'));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Added 2 as pending. 3 confirmation emails are going out. Skipped 1: already on the list, repeated or not valid.',
+    );
+    expect(importPosts(fetchMock)).toEqual([{
+      subscribers: [{ email: 'import@example.com', firstName: 'Import', lastName: 'Reader' }],
+      source: 'admin_import',
+      preConsented: false,
+    }]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('imports as already agreed only when that box is ticked, and never carries the tick to the next file', async () => {
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (options.method === 'POST') return Promise.resolve(response({ inserted: 1, skipped: 0, total: 1, confirmationsQueued: 0 }));
       return Promise.resolve(subscriberList());
     });
     vi.stubGlobal('fetch', fetchMock);
     const { container } = render(<SubscribersView />);
     await screen.findByText('reader@example.com');
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Existing opt-in consent' }));
-    const fileInput = container.querySelector('input[type="file"]');
-    const csv = { text: vi.fn(async () => 'email,first_name,last_name\nimport@example.com,Import,Reader') };
-    fireEvent.change(fileInput, { target: { files: [csv] } });
-    let dialog = await screen.findByRole('dialog', { name: 'Import subscribers?' });
-    expect(dialog).toHaveTextContent('1 subscriber rows as active and immediately mailable');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(fetchMock.mock.calls.some(([, options = {}]) => options.method === 'POST')).toBe(false);
+    let dialog = await pickCsv(container);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'They already agreed to get our emails' }));
+    expect(dialog).toHaveTextContent('Each new address is subscribed right away. No confirmation email goes out.');
+    expect(dialog).not.toHaveTextContent('gets one now');
+    fireEvent.submit(within(dialog).getByRole('button', { name: 'Import' }).closest('form'));
+    expect(await screen.findByRole('status')).toHaveTextContent('Added 1 subscriber.');
+    expect(importPosts(fetchMock).map((body) => body.preConsented)).toEqual([true]);
 
-    fireEvent.change(fileInput, { target: { files: [csv] } });
-    dialog = await screen.findByRole('dialog', { name: 'Import subscribers?' });
-    const importButton = within(dialog).getByRole('button', { name: 'Import subscribers' });
-    expect(importButton).toHaveAttribute('type', 'submit');
-    expect(importButton).toHaveFocus();
-    fireEvent.submit(importButton.closest('form'));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      '/api/admin/newsletter/subscribers/import',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({
-          subscribers: [{ email: 'import@example.com', firstName: 'Import', lastName: 'Reader' }],
-          source: 'admin_import',
-          preConsented: true,
-        }),
-      }),
-    ));
-    expect(confirm).not.toHaveBeenCalled();
+    dialog = await pickCsv(container);
+    expect(within(dialog).getByRole('checkbox', { name: 'They already agreed to get our emails' })).not.toBeChecked();
+    expect(within(dialog).getByRole('button', { name: 'Import and email' })).toBeInTheDocument();
+  });
+
+  it('says in plain words why a file was not imported, and keeps a failed import in its question', async () => {
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (options.method === 'POST') return Promise.resolve(response({ error: 'Synthetic failure' }, false, 500));
+      return Promise.resolve(subscriberList());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+    const fileInput = container.querySelector('input[type="file"]');
+
+    fireEvent.change(fileInput, { target: { files: [{ text: vi.fn(async () => 'name,phone\nReader,555-0100') }] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('This file needs an email column.');
+    fireEvent.change(fileInput, { target: { files: [{ text: vi.fn(async () => 'email\n') }] } });
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('No addresses were found in this file.'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    const dialog = await pickCsv(container);
+    fireEvent.submit(within(dialog).getByRole('button', { name: 'Import and email' }).closest('form'));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not import this file. Try again.');
+    expect(document.body).not.toHaveTextContent('Synthetic failure');
+  });
+
+  it('unsubscribes the address the row showed, and says what happened', async () => {
+    let answer = { success: true, alreadyUnsubscribed: false };
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (options.method === 'DELETE') return Promise.resolve(response(answer));
+      return Promise.resolve(subscriberList());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SubscribersView />);
+    const confirmUnsubscribe = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Unsubscribe' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Unsubscribe subscriber?' });
+      fireEvent.submit(within(dialog).getByRole('button', { name: 'Unsubscribe' }).closest('form'));
+    };
+
+    await confirmUnsubscribe();
+    expect(await screen.findByRole('status')).toHaveTextContent('reader@example.com is unsubscribed.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const [url, options] = fetchMock.mock.calls.find(([, o = {}]) => o.method === 'DELETE');
+    expect(url).toBe('/api/admin/newsletter/subscribers/subscriber-1');
+    expect(JSON.parse(options.body)).toEqual({ email: 'reader@example.com' });
+
+    answer = { success: true, alreadyUnsubscribed: true };
+    await confirmUnsubscribe();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('reader@example.com was already unsubscribed.'));
+  });
+
+  it('does nothing and reads the list again when the row changed since it was shown', async () => {
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (options.method === 'DELETE') {
+        return Promise.resolve(response({ error: 'This subscriber changed. Reload the list.', code: 'SUBSCRIBER_CHANGED' }, false, 409));
+      }
+      return Promise.resolve(subscriberList());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SubscribersView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Unsubscribe' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Unsubscribe subscriber?' });
+    const listReads = () => fetchMock.mock.calls.filter(([, o = {}]) => !o.method).length;
+    const before = listReads();
+    fireEvent.submit(within(dialog).getByRole('button', { name: 'Unsubscribe' }).closest('form'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This subscriber changed. Nothing was done.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before));
+
+    // The line belongs to that action: a new search starts without it.
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'reader' } });
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
   it('keeps unsubscribe failures in the dialog for a safe retry', async () => {
@@ -215,7 +314,8 @@ describe('Newsletter subscriber dialogs', () => {
     expect(unsubscribeButton).toHaveAttribute('type', 'submit');
     expect(unsubscribeButton).toHaveFocus();
     fireEvent.submit(unsubscribeButton.closest('form'));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Failed: Synthetic failure');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not unsubscribe this address. Try again.');
+    expect(dialog).not.toHaveTextContent('Synthetic failure');
     expect(screen.getByRole('dialog', { name: 'Unsubscribe subscriber?' })).toBeInTheDocument();
     expect(alert).not.toHaveBeenCalled();
   });
@@ -285,10 +385,38 @@ describe('Newsletter subscriber list reads', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<SubscribersView />);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Subscribers could not be loaded: Synthetic outage');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Subscribers could not be loaded.');
+    expect(document.body).not.toHaveTextContent('Synthetic outage');
     expect(screen.queryByText('No subscribers in this filter.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('reader@example.com');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the rows on screen while a search is read, then shows the rows that match', async () => {
+    let finishSearch;
+    const fetchMock = vi.fn((url) => {
+      const qs = new URL(String(url), 'http://portal.invalid').searchParams;
+      if (qs.get('q') === 'smith') return new Promise((resolve) => { finishSearch = resolve; });
+      return Promise.resolve(response({ subscribers: fullActivePage, counts: { active: 101 } }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SubscribersView />);
+    await screen.findByText('active-0@example.invalid');
+    expect(screen.getByRole('button', { name: 'Load 100 more' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'smith' } });
+    await waitFor(() => expect(finishSearch).toBeTypeOf('function'));
+    expect(screen.getByText('active-0@example.invalid')).toBeInTheDocument();
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    // A page of the old list must not be added while the new one is on its way.
+    expect(screen.queryByRole('button', { name: 'Load 100 more' })).not.toBeInTheDocument();
+
+    finishSearch(response({
+      subscribers: [{ ...subscriber, id: 'smith-1', email: 'smith@example.invalid' }],
+      counts: { active: 101 },
+    }));
+    expect(await screen.findByText('smith@example.invalid')).toBeInTheDocument();
+    expect(screen.queryByText('active-0@example.invalid')).not.toBeInTheDocument();
   });
 });
