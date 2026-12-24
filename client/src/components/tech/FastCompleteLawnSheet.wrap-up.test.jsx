@@ -180,7 +180,7 @@ describe('wrapUp key in the context', () => {
   test('the plan\'s spray row asks for the re-entry seeds with its products and applicationsRecorded=1', async () => {
     await openSheet();
     await screen.findByRole('heading', { name: 'Wrap-up' });
-    await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual([expect.stringMatching(/^applicationsRecorded=1&productIds=.+/)]));
+    await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual([expect.stringMatching(/^applicationsRecorded=1&products=[^&]+%3A[a-z_]+/)]));
   });
 
   test('Phase 1 on (fastCompletePhase1: true): renders inline Send an estimate chips above always-open Wrap-up with zero reveal clicks', async () => {

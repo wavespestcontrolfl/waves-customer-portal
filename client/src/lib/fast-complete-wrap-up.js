@@ -326,3 +326,6 @@ export function wrapUpFooterStatus(wrapUp) {
     notes: footerNotesOf(wrapUp.view),
   };
 }
+
+// The lawn sheets' picked products with the method each row records (`<id>:<method>`), as the re-entry read takes them.
+export const reentryProductsOf = (rows) => rows.filter((row) => row.productId).map((row) => `${row.productId}${row.method ? `:${row.method}` : ''}`).sort().join(',');

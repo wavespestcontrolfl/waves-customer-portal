@@ -1,7 +1,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { parseProductIds, reentryLabelSeed } = require('../services/reentry-label-seed');
+const { parseReentryProducts, reentryLabelSeed } = require('../services/reentry-label-seed');
 
 const ID = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 const approved = { approved_for_service_report: true, epa_reg_number: '432-1507', category: 'herbicide' };
@@ -23,7 +23,7 @@ function knexWith(rows) {
   knex.transaction = (fn) => fn(knex);
   return knex;
 }
-const seed = (...rows) => reentryLabelSeed(rows.map((row) => row.id), 30, knexWith(rows));
+const seed = (...rows) => reentryLabelSeed(rows.map((row) => ({ productId: row.id, applicationMethod: row.method })), 30, knexWith(rows));
 
 describe('the re-entry time from the picked products', () => {
   test.each([
@@ -39,11 +39,19 @@ describe('the re-entry time from the picked products', () => {
 
   test('no products, or none that resolve: no label seed', async () => {
     expect(await reentryLabelSeed([], 30, knexWith([]))).toBeNull();
-    expect(await reentryLabelSeed([ID(9)], 30, knexWith([]))).toBeNull();
+    expect(await reentryLabelSeed([{ productId: ID(9) }], 30, knexWith([]))).toBeNull();
   });
 
-  test('product ids are uuids only, each once', () => {
-    expect(parseProductIds(`${ID(1)}, ${ID(1)},x' OR 1=1,${ID(2)}`)).toEqual([ID(1), ID(2)]);
-    expect(parseProductIds(undefined)).toEqual([]);
+  // The report does not call a granule "once dry" when nothing says whether it is watered in; neither does the line.
+  test('a granule with no watering rule is not "once dry"; the same label sprayed is', async () => {
+    const granule = { ...SPRAY, formulation: 'granular', irrigation_required: false };
+    expect((await seed({ ...granule, method: 'granular_broadcast' })).time).toBe('30 minutes');
+    expect((await seed({ ...SPRAY, method: 'spot_treatment' })).time).toBe('Once dry');
+  });
+
+  test('products are uuids with their method, each pair once', () => {
+    expect(parseReentryProducts(`${ID(1)}:spot_treatment, ${ID(1)}:spot_treatment,x' OR 1=1,${ID(2)}`))
+      .toEqual([{ productId: ID(1), applicationMethod: 'spot_treatment' }, { productId: ID(2) }]);
+    expect(parseReentryProducts(undefined)).toEqual([]);
   });
 });

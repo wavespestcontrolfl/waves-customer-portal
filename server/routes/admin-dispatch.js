@@ -2300,10 +2300,10 @@ router.get('/:serviceId/reentry-defaults', async (req, res, next) => {
     // steppers reappear and the tech can adjust (codex inline r6).
     const applicationsRecorded = ['1', 'true'].includes(String(req.query.applicationsRecorded || '').toLowerCase());
     const lineAdvisoryDefaults = getAdvisoryDefaults(svc.service_type, { applicationsRecorded });
-    // `productIds` (the lawn sheets) = the picked products: their labels set the time, never under the line default.
-    const { parseProductIds, reentryLabelSeed } = require('../services/reentry-label-seed');
+    // `products` (the lawn sheets) = the picked products with their methods: their labels set the time, never under the line default.
+    const { parseReentryProducts, reentryLabelSeed } = require('../services/reentry-label-seed');
     const lineExterior = Number(lineAdvisoryDefaults?.exterior_reentry_min) || 0;
-    const label = await reentryLabelSeed(parseProductIds(req.query.productIds), lineExterior);
+    const label = await reentryLabelSeed(parseReentryProducts(req.query.products), lineExterior);
     res.json({
       exteriorMinutes: label?.minutes ?? lineExterior,
       interiorMinutes: Number(lineAdvisoryDefaults?.interior_reentry_min) || 0,
