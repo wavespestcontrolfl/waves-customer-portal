@@ -332,20 +332,20 @@ async function main() {
       assert.notEqual(await pipelineBadge.evaluate((node) => getComputedStyle(node).color), "rgb(255, 255, 255)");
 
       await page.getByRole("button", { name: "Requests", exact: true }).click();
-      await page.getByText("Review Routing", { exact: true }).waitFor();
+      await page.getByText("Offices", { exact: true }).waitFor();
       await capture("outreach-dashboard");
       await page.getByRole("button", { name: "Texts", exact: true }).click();
       await page.getByText("Held for payment", { exact: true }).waitFor();
       await page.getByText(/from the record: "Moisture under the kitchen sink"/).waitFor();
       await capture("tech-voice-texts");
       await page.getByRole("button", { name: "Requests", exact: true }).click();
-      await page.getByText("Review Routing", { exact: true }).waitFor();
+      await page.getByText("Offices", { exact: true }).waitFor();
       await page
         .getByRole("button", { name: /Pipeline/ })
         .last()
         .click();
       await page.getByText("Taylor Example", { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByRole("button", { name: "Open", exact: true }).click();
       const sheet = page.getByRole("dialog", {
         name: "Review outreach for Taylor Example",
       });
