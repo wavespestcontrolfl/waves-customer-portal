@@ -15,9 +15,9 @@ vi.mock('../components/brand', async (importOriginal) => ({
 }));
 
 const VISITS = [
-  { address: '1 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '8:00 AM - 10:00 AM', state: 'scheduled', thisVisit: true },
-  { address: '2 Example Court', service: 'Lawn Care', arrivalWindow: null, state: 'scheduled', thisVisit: false },
-  { address: null, service: 'Lawn Care', arrivalWindow: '1:00 PM - 3:00 PM', state: 'complete', thisVisit: false },
+  { address: '1 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '8:00 AM - 10:00 AM', dayOnly: false, state: 'scheduled', thisVisit: true },
+  { address: '2 Example Court', service: 'Lawn Care', arrivalWindow: null, dayOnly: true, state: 'scheduled', thisVisit: false },
+  { address: null, service: 'Lawn Care', arrivalWindow: '1:00 PM - 3:00 PM', dayOnly: false, state: 'complete', thisVisit: false },
 ];
 const renderPage = (over) => {
   const body = {
@@ -40,20 +40,27 @@ it('lists every visit in order, with the hour only where the server sent one', a
   ]);
   expect(screen.getByText('At 1 Example Court').parentElement).toHaveTextContent('This is 1 of your 3 visits tomorrow. They are all listed below.');
   expect(screen.getByTestId('appointment-confirmed')).toHaveTextContent("This visit is confirmed. We'll see you then.");
-  expect(screen.getByText(/This moves only your Quarterly Pest Control at 1 Example Court\./)).toBeInTheDocument();
+  expect(screen.getByText(/This moves your Quarterly Pest Control at 1 Example Court\./)).toBeInTheDocument();
 });
 
 it('three days out: the date is in the heading and the missing hours are said once', async () => {
-  renderPage({ isTomorrow: false, dayVisits: VISITS.slice(0, 2).map((v) => ({ ...v, arrivalWindow: null })) });
+  renderPage({ isTomorrow: false, dayVisits: VISITS.slice(0, 2).map((v) => ({ ...v, arrivalWindow: null, dayOnly: true })) });
   expect(await screen.findByRole('heading', { name: 'Your visits Sunday, December 27' })).toBeInTheDocument();
   expect(screen.getAllByText(/Arrival windows? comes? the day before/)).toHaveLength(1);
 });
 
 it('the first visit is cancelled: the page still lists the rest of the day', async () => {
-  renderPage({ state: 'cancelled', dayVisits: VISITS.slice(1, 2) });
+  renderPage({ state: 'cancelled', dayVisits: VISITS.slice(1, 2), lawnPrep: { petsOnFile: false } });
   expect(await screen.findByRole('heading', { name: 'Your other visit is still on' })).toBeInTheDocument();
   expect(screen.getByText('2 Example Court')).toBeInTheDocument();
   expect(screen.getByText('Arrival windows come the day before.')).toBeInTheDocument();
+  expect(screen.getByTestId('lawn-prep-card')).toBeInTheDocument();
+});
+
+it('a visit with no window set never promises one', async () => {
+  renderPage({ dayVisits: VISITS.slice(0, 2).map((v) => ({ ...v, arrivalWindow: null, dayOnly: false })) });
+  await screen.findByRole('heading', { name: 'Your visits tomorrow' });
+  expect(within(screen.getByTestId('day-visits')).queryByText(/Arrival window/)).toBeNull();
 });
 
 it('passes the signed day key of the text\'s link to the server, and nothing without one', async () => {

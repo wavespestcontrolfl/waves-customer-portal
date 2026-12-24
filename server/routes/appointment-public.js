@@ -754,11 +754,13 @@ function dayVisitState(v) {
 }
 
 // "Before your lawn visit" for a lawn visit later in the day: its own reminder, which carries this, was not sent.
-// lawnPrepField compares the visit's stamped address with the customer's home, so it gets the home's address columns.
+// lawnPrepField compares the visit's stamped address with the customer's home, so it gets the home's address columns. A
+// visit with no stamp stands at its own property (v.address_line1), which may be a rental.
 async function dayLawnPrep(svc, { customer, visits }) {
+  const { address_line1, address_line2, city, state, zip } = customer;
   for (const v of visits.filter((x) => x.id !== svc.id && dayVisitState(x) === 'scheduled')) {
-    const { address_line1, address_line2, city, state, zip } = customer;
-    const field = await lawnPrepField({ ...v, address_line1, address_line2, city, state, zip }, 'upcoming');
+    const place = v.service_address_line1 ? v : { service_address_line1: v.address_line1, service_address_line2: v.address_line2 };
+    const field = await lawnPrepField({ ...v, ...place, address_line1, address_line2, city, state, zip }, 'upcoming');
     if (field.lawnPrep) return field;
   }
   return {};
@@ -774,6 +776,7 @@ async function dayVisitsField(svc, dayKey) {
         address: propertyStreetLine(v) || require('../services/same-day-reminder-digest').formatDigestAddress(v, listed.customer) || null,
         service: await memberServiceLabel(v),
         arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(v.window_start)),
+        dayOnly: dayOnly.has(String(v.id)),
         state: dayVisitState(v),
         thisVisit: String(v.id) === String(svc.id),
       }))),

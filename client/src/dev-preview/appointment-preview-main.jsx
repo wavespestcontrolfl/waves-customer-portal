@@ -30,9 +30,9 @@ const payload = {
   calendarEligible: true,
   ...(params.get('day') ? {
     dayVisits: [
-      { address: '1200 Sample Lane', service: 'Quarterly Pest Control', arrivalWindow: hour('8:00 AM - 10:00 AM'), state: 'scheduled', thisVisit: true },
-      { address: '48 Example Court Unit 2', service: 'Quarterly Pest Control', arrivalWindow: hour('9:00 AM - 11:00 AM'), state: 'scheduled', thisVisit: false },
-      { address: '315 Placeholder Avenue Northeast', service: 'Lawn Care', arrivalWindow: hour('2:00 PM - 4:00 PM'), state: 'scheduled', thisVisit: false },
+      { address: '1200 Sample Lane', service: 'Quarterly Pest Control', arrivalWindow: hour('8:00 AM - 10:00 AM'), dayOnly: early, state: 'scheduled', thisVisit: true },
+      { address: '48 Example Court Unit 2', service: 'Quarterly Pest Control', arrivalWindow: hour('9:00 AM - 11:00 AM'), dayOnly: early, state: 'scheduled', thisVisit: false },
+      { address: '315 Placeholder Avenue Northeast', service: 'Lawn Care', arrivalWindow: hour('2:00 PM - 4:00 PM'), dayOnly: early, state: 'scheduled', thisVisit: false },
     ].filter((v) => params.get('state') !== 'cancelled' || !v.thisVisit),
   } : {}),
 };

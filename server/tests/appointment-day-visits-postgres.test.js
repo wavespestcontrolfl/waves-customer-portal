@@ -90,9 +90,9 @@ postgres('the appointment page lists a customer\'s day', () => {
     const a = await visit(c, 1, '08:00', { status: 'completed', track_state: 'complete' });
     await visit(c, 2, '15:00', { status: 'cancelled' });
     expect(await list(a, await keyOf(a))).toEqual([
-      { address: '2 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '8:00 AM - 10:00 AM', state: 'complete', thisVisit: true },
-      { address: '1 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '9:00 AM - 11:00 AM', state: 'on_property', thisVisit: false },
-      { address: '3 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '2:00 PM - 4:00 PM', state: 'en_route', thisVisit: false },
+      { address: '2 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '8:00 AM - 10:00 AM', dayOnly: false, state: 'complete', thisVisit: true },
+      { address: '1 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '9:00 AM - 11:00 AM', dayOnly: false, state: 'on_property', thisVisit: false },
+      { address: '3 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '2:00 PM - 4:00 PM', dayOnly: false, state: 'en_route', thisVisit: false },
     ]);
   });
 
@@ -137,5 +137,16 @@ postgres('the appointment page lists a customer\'s day', () => {
     expect((await dayVisitsField(a, key)).lawnPrep).toMatchObject({ petsOnFile: false });
     await mockPg('scheduled_services').where({ id: a.id }).update({ status: 'cancelled' });
     expect((await list(a, key)).map((v) => [v.service, v.thisVisit])).toEqual([['Lawn Care', false]]);
+  });
+
+  test('a lawn visit at a rental never brings the home\'s prep card, stamped or not; a visit with no window says so', async () => {
+    const c = await makeCustomer();
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { service_type: 'Lawn Care', service_address_line1: null })];
+    const key = await keyOf(a);
+    expect((await dayVisitsField(a, key)).lawnPrep).toBeUndefined();
+    await mockPg('scheduled_services').where({ id: b.id }).update({ service_address_line1: '2 Example Court' });
+    expect((await dayVisitsField(a, key)).lawnPrep).toBeUndefined();
+    await mockPg('scheduled_services').where({ id: b.id }).update({ window_start: null, window_end: null });
+    expect((await list(a, key)).find((v) => !v.thisVisit)).toMatchObject({ arrivalWindow: null, dayOnly: false });
   });
 });

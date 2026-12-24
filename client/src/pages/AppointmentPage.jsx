@@ -78,7 +78,9 @@ const PRIMARY_CTA = {
 // says whether pets are on file, plus `wateringLine` (one server-chosen, owner-approved sentence that follows the live
 // watering rule; the key is absent when there is none, and the page never builds hour words itself). The pets ask and its link (the portal's Pets section; sign-in happens
 // there) show only while no pet is on file: once pets are added, the card carries no pets link (owner 2026-11-14).
-function LawnPrepCard({ petsOnFile, wateringLine }) {
+function LawnPrepCard({ prep }) {
+  if (!prep) return null;
+  const { petsOnFile, wateringLine } = prep;
   return (
     <Card data-testid="lawn-prep-card">
       <div data-gt="h3x" style={{ fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3, marginBottom: 8 }}>
@@ -88,7 +90,7 @@ function LawnPrepCard({ petsOnFile, wateringLine }) {
         {LAWN_PREP_COPY.lines.map((line) => <li key={line} style={{ marginBottom: 6 }}>{line}</li>)}
         {typeof wateringLine === 'string' && wateringLine ? <li data-testid="lawn-prep-watering-line" style={{ marginBottom: 6 }}>{wateringLine}</li> : null}
       </ul>
-      {petsOnFile ? null : (
+      {petsOnFile === true ? null : (
         <div style={{ borderTop: `1px solid ${S.border}`, marginTop: 16, paddingTop: 16 }}>
           <div style={{ fontSize: 16, fontWeight: 600, color: S.text, marginBottom: 4 }}>{LAWN_PREP_COPY.petsHeading}</div>
           <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>{LAWN_PREP_COPY.noPets.text}</div>
@@ -311,7 +313,9 @@ function dayVisitsHeading(visits, when) {
 function DayVisitsCard({ data, when }) {
   const visits = data?.dayVisits;
   if (!Array.isArray(visits) || !visits.length) return null;
-  const windowsLater = visits.every((v) => !DAY_VISIT_STATE[v.state] && !v.arrivalWindow);
+  const windowsLater = visits.every((v) => !DAY_VISIT_STATE[v.state] && v.dayOnly);
+  // No line for a visit whose window the office has not set: only a day-only promise has a window that comes later.
+  const whenLine = (v) => DAY_VISIT_STATE[v.state] || v.arrivalWindow || (v.dayOnly ? 'Arrival window comes the day before' : null);
   return (
     <Card data-testid="day-visits">
       <h2 data-gt="h3x" style={{ margin: 0, fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3 }}>
@@ -323,11 +327,7 @@ function DayVisitsCard({ data, when }) {
           <li key={i} style={{ padding: '12px 0', borderTop: i ? `1px solid ${S.border}` : 'none' }}>
             {v.address ? <div style={{ fontSize: 16, fontWeight: 600, color: S.text, lineHeight: 1.4 }}>{v.address}</div> : null}
             {v.service ? <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>{v.service}</div> : null}
-            {windowsLater ? null : (
-              <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>
-                {DAY_VISIT_STATE[v.state] || v.arrivalWindow || 'Arrival window comes the day before'}
-              </div>
-            )}
+            {!windowsLater && whenLine(v) ? <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>{whenLine(v)}</div> : null}
           </li>
         ))}
       </ul>
@@ -362,7 +362,7 @@ function moveNote(visits) {
   const own = ownDayVisit(visits);
   if (!own) return 'Open times near your route, one tap to move — no call needed.';
   const name = [own.service, own.address].filter(Boolean).join(' at ');
-  return `This moves only your ${name}. To move another visit that day, text or call us.`;
+  return `This moves your ${name}. To move another visit that day, text or call us.`;
 }
 
 export default function AppointmentPage() {
@@ -521,6 +521,7 @@ function AppointmentPageInner({ token }) {
       <Page>
         <MessageCard title={copy.title} body={copy.body} action={action} />
         <DayVisitsCard data={data} />
+        <LawnPrepCard prep={data?.lawnPrep} />
       </Page>
     );
   }
@@ -674,7 +675,7 @@ function AppointmentPageInner({ token }) {
         </Card>
       ) : null}
 
-      {data.lawnPrep ? <LawnPrepCard petsOnFile={data.lawnPrep.petsOnFile === true} wateringLine={data.lawnPrep.wateringLine} /> : null}
+      <LawnPrepCard prep={data.lawnPrep} />
 
       {canPickOnline ? (
         <Card>
