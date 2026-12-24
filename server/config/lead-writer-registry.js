@@ -245,6 +245,13 @@ const DYNAMIC_TABLE_INSERTS = [
     callerContract: { kind: 'positional-call', helper: 'upsertChunked', argIndex: 1, minCallers: 3 },
   },
   {
+    file: 'models/migrations/20261224230000_dead_rodent_sanitation_catalog.js',
+    anchor: 'await knex(table).insert(Object.fromEntries(Object.entries(row).filter(([column]) => column in columns)));',
+    expr: 'table',
+    reason: 'catalog seed for one service: its services, completion profile and taxability rows, never leads',
+    callerContract: { kind: 'positional-call', helper: 'insertMissing', argIndex: 1, minCallers: 3 },
+  },
+  {
     file: 'utils/funnel-photos.js',
     anchor: 'await db(table).insert({',
     expr: 'table',
