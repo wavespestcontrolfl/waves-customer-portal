@@ -138,7 +138,7 @@ const PLAN_NOTHING = 'Inspection and source assessment only';
 const EVENT_WORK = { barrier: 'Barrier treatment', water: 'Larvicide applied' };
 const joined = (values) => values.join(', ');
 
-function productRecords({ rows, gallons, dunks, yardSqft, places, sourceArea }) {
+function productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places, sourceArea }) {
   return rows.map((row) => {
     const work = workOf(row);
     return {
@@ -146,6 +146,8 @@ function productRecords({ rows, gallons, dunks, yardSqft, places, sourceArea }) 
       applicationMethod: METHOD[work],
       ...rowAmount(row, { gallons, dunks }),
       ...(row.kind === 'tank' ? { rate: row.ozPerGal, rateUnit: 'fl_oz/gal' } : {}),
+      // Gallons worked out from the yard are a plan; only the ones the technician typed were measured.
+      ...(row.kind === 'tank' && gallonsTyped ? { sprayedGallons: Number(gallons) } : {}),
       applicationArea: work === 'water' ? sourceArea : joined(places),
       targets: TARGETS,
       // The yard's size only while the tank is the one worked out from it.
@@ -159,10 +161,10 @@ function productRecords({ rows, gallons, dunks, yardSqft, places, sourceArea }) 
  * records the mosquito lane's own findings, work and places, as the full form does.
  * `yardSqft` is null once the tech typed the gallons. Nothing the tech did not say is added.
  */
-export function mosquitoRecord({ typed, water, rows, gallons, dunks, yardSqft, heard }) {
+export function mosquitoRecord({ typed, water, rows, gallons, gallonsTyped = false, dunks, yardSqft, heard }) {
   const work = [...new Set(rows.map(workOf))];
   const dumped = water === 'dumped';
-  const products = productRecords({ rows, gallons, dunks, yardSqft, places: typed ? heard.zones : heard.areas, sourceArea: typed ? '' : SOURCE_AREA });
+  const products = productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places: typed ? heard.zones : heard.areas, sourceArea: typed ? '' : SOURCE_AREA });
   if (typed) {
     const treated = [...work.map((key) => EVENT_WORK[key]).filter(Boolean), ...(dumped ? ['Source reduction'] : [])];
     const values = {
