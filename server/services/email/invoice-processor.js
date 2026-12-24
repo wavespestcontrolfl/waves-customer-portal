@@ -362,7 +362,13 @@ async function findClosedPeriod(trx, invoiceDate) {
 async function findExactDuplicateMatch(trx, { email, vendorName, invoiceNumber, amount, invoiceDate, key }) {
   const fits = fullExpenseDescription(vendorName, invoiceNumber).length <= 300 && String(vendorName).length <= 200;
   const copy = fits ? await findSameNoticeExpense(trx, email.id, amount, expenseDescription(vendorName, invoiceNumber), invoiceNumber) : null;
-  if (copy) return copy;
+  if (copy) {
+    // The first copy that prints its invoice number names the expense, so a third one is held to that number.
+    if (invoiceNumber && String(copy.description).endsWith(NO_NUMBER)) {
+      await trx('expenses').where({ id: copy.id, description: copy.description }).update({ description: expenseDescription(vendorName, invoiceNumber), updated_at: trx.fn.now() });
+    }
+    return copy;
+  }
   if (!key) return null;
   await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [key]);
   return findDuplicateExpense(trx, vendorName, invoiceNumber, amount, invoiceDate);
@@ -419,11 +425,11 @@ const PAID = 'paid';
 // in each HTML copy, the copies can land a second apart, and the classifier can read the number in one and miss it in
 // the other. Two real payments print two numbers, so their texts differ and both are booked. The number must look like
 // one ("CLOUD K7Q2ZD", "ch_...", or six digits): "unknown" or "0000" proves nothing. Two copies whose own invoice
-// numbers were both read and differ are never one expense: a copy with a number joins an expense without one only while
-// that expense has a single email.
+// numbers were both read and differ are never one expense: an expense without one takes
+// the first number a copy brings.
 const PAYMENT_NUMBER = '\\m(payment|transaction|receipt) (id|number|no|no[.]|#) *[:#] *'
   + '(cloud [a-z0-9]{6}\\M|ch_[a-z0-9]{10,}|(?=(\\S*[0-9]){6})\\S*[1-9])';
-const NO_NUMBER_DESCRIPTION = '%Invoice — via email';
+const NO_NUMBER = ' Invoice — via email';
 async function findSameNoticeExpense(conn, emailId, amount, description, invoiceNumber) {
   const me = await conn('emails').where({ id: emailId }).first('from_address', 'received_at', 'subject', 'has_attachments');
   if (!me?.from_address || !me?.received_at || !me?.subject || me.has_attachments) return null;
@@ -438,14 +444,14 @@ async function findSameNoticeExpense(conn, emailId, amount, description, invoice
     .whereRaw("md5(coalesce(e.body_text, '')) = (select md5(coalesce(body_text, '')) from emails where id = ?)", [emailId])
     // Same second, not the same instant: Gmail keeps milliseconds.
     .whereRaw(`((e.body_text ~* ? AND e.received_at BETWEEN ?::timestamptz - interval '10 minutes' AND ?::timestamptz + interval '10 minutes'
-        AND (?::boolean OR x.description = ? OR (x.description LIKE ? AND (SELECT count(*) FROM emails o WHERE o.expense_id = x.id) = 1)))
+        AND (?::boolean OR x.description = ? OR x.description LIKE ?))
       OR (date_trunc('second', e.received_at) = date_trunc('second', ?::timestamptz) AND x.description = ?
         AND md5(coalesce(e.body_html, '')) = (select md5(coalesce(body_html, '')) from emails where id = ?)))`,
-    [PAYMENT_NUMBER, me.received_at, me.received_at, !invoiceNumber, description, NO_NUMBER_DESCRIPTION, me.received_at, description, emailId])
+    [PAYMENT_NUMBER, me.received_at, me.received_at, !invoiceNumber, description, `%${NO_NUMBER}`, me.received_at, description, emailId])
     // The snippet too: with both bodies empty it is what the classifier read.
     .whereRaw("md5(coalesce(e.snippet, '')) = (select md5(coalesce(snippet, '')) from emails where id = ?)", [emailId])
     .whereRaw('x.amount = round(?::numeric, 2)', [String(amount)])
-    .first('x.id');
+    .first('x.id', 'x.description');
 }
 
 // expenses.amount is decimal(12,2). The value is returned as given, so

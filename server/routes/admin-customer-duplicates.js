@@ -114,7 +114,7 @@ router.get('/', async (req, res) => {
 
 // The merge refusals a person can act on: answered 409, not 500.
 const CONFLICT_CODES = new Set(['inactive_primary_property_conflict', 'duplicate_series_conflict', 'billing_delivery_channels_conflict',
-  'running_automation_conflict']);
+  'automation_enrollment_conflict']);
 
 async function handleMerge(req, res, { linkAsProperty }) {
   const { winnerId, loserId } = req.body || {};

@@ -3350,8 +3350,8 @@ async function dbLevelMergeConflict(database, winner, loser) {
     }
     throw err;
   }
-  const runningAutomation = await AutomationMerge.automationMergeConflict(database, winner.id, loser.id);
-  if (runningAutomation) return runningAutomation;
+  const automationConflict = await AutomationMerge.automationMergeConflict(database, winner.id, loser.id);
+  if (automationConflict) return automationConflict;
   // An incompatible winner address must be anchored before the property sweep.
   // ensurePrimaryProperty deliberately preserves an existing inactive primary,
   // so this state can never satisfy the executor's active-primary invariant.
