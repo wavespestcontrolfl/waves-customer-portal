@@ -850,6 +850,10 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       const leadEmail = `newlead-${Date.now()}@example.invalid`;
       const lead = await insert('leads', { first_name: 'Lead', phone: '+15555558190', email: leadEmail, status: 'new', customer_id: null });
       const leadBell = await bell({ category: 'new_lead', link: `/admin/leads?lead=${lead.id}`, created_at: t0, metadata: { triggerKey: 'new_lead', payload: { leadId: lead.id } } });
+      // A lead with an email address and no phone.
+      const emailOnly = await insert('leads', { first_name: 'Lead', phone: null, email: `only-${leadEmail}`, status: 'new', customer_id: null });
+      const emailOnlyBell = await bell({ category: 'new_lead', link: `/admin/leads?lead=${emailOnly.id}`, created_at: t0, metadata: { triggerKey: 'new_lead', payload: { leadId: emailOnly.id } } });
+      await emailTo(`only-${leadEmail}`, mins(t0, 20));
 
       await emailTo(emailed.c.email, mins(t0, 20));
       await emailTo(earlier.c.email, mins(t0, -20));
@@ -868,6 +872,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await get(estimated.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
       expect(await get(voicemail.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by email' });
       expect(await get(leadBell.id)).toMatchObject({ done_by: 'relevance', resolution: 'Lead was contacted' });
+      expect(await get(emailOnlyBell.id)).toMatchObject({ done_by: 'relevance', resolution: 'Lead was contacted' });
       for (const open of [earlier, elsewhere, byAgent]) expect((await get(open.row.id)).done_at).toBeNull();
     });
 
