@@ -86,8 +86,9 @@ function promptForRow(row, hasAmountFn, needsMethodFn) {
       dimension,
       measure: dimension,
       units,
-      prompt: `How much ${row.name} did you apply?`,
-      hint: 'Say the amount and unit (e.g. "1.5 gallons" or "4 oz")',
+      ...(dimension === 'block'
+        ? { prompt: `How many blocks of ${row.name} in all?`, hint: 'Say the count, like "eight blocks"' }
+        : { prompt: `How much ${row.name} did you apply?`, hint: 'Say the amount and unit (e.g. "1.5 gallons" or "4 oz")' }),
     };
   }
   if (typeof needsMethodFn === 'function' && needsMethodFn(row)) {
@@ -184,6 +185,8 @@ function extractLeadingQuantityPhrase(raw, unitIndex) {
 
 function parseAmountGapAnswer(promptItem, raw) {
   if (GAP_NEGATION_RE.test(raw)) return { matched: false };
+  // bait is answered "eight blocks" and no more: "four stations" is where they went, "two blocks a box" is a rate
+  if (promptItem.dimension === 'block' ? !/\bblocks?\W*$/i.test(raw) : /\bblocks?\b/i.test(raw)) return { matched: false };
   const unitHit = findUnitMatch(raw);
   if (!unitHit || hasAmbiguousTrailingUnit(raw, unitHit.end)) return { matched: false };
   const unit = resolveUnitForSlot(unitHit.code, promptItem);

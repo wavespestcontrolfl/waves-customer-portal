@@ -26,6 +26,7 @@ function whereActiveRestock(query, hasOrders) {
     .orWhereRaw(`(prr.status = 'cancelled' AND NULLIF(vo.evidence->>'revokedAt', '') IS NULL AND ${maybePlacedSql('vo')})`));
 }
 
+const { productRateUnit } = require('./inventory-units');
 const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
 const { loadVendorListings, orderLinkFields } = require('./vendor-order-links');
 const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./procurement/live-restock-request');
@@ -204,7 +205,7 @@ function restockOrderView(row, showSpend, officeDetail = true) {
 function orderProducts(isAdmin) {
   const query = db('products_catalog as pc')
     .where(function activeProducts() { this.where('pc.active', true).orWhereNull('pc.active'); })
-    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size', 'pc.photo_s3_key');
+    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.unit_weight_oz', 'pc.rate_unit', 'pc.default_unit', 'pc.container_size', 'pc.photo_s3_key');
   return isAdmin ? query : query.where('pc.tech_selectable', true);
 }
 
@@ -269,6 +270,8 @@ async function decorateOrderProducts(products, viewer) {
       name: product.display_name || product.name,
       inventoryOnHand: onHand,
       inventoryUnit: product.inventory_unit || null,
+      unitWeightOz: product.unit_weight_oz != null ? Number(product.unit_weight_oz) : null,
+      rateUnit: productRateUnit(product),
       low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
       orderSize,
       onList: onListLabel(requests, viewer),

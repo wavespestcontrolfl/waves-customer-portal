@@ -344,7 +344,6 @@
  *   GATE_SMS_SHADOW_DRAFTS=true (silent house-voice shadow drafts of inbound SMS)
  *   GATE_SMS_UNANSWERED_REPLY=shadow|true (a suggested house-voice reply nobody acted on goes out on its own after 2 open hours, ordinary questions only; modes: off | shadow [log-only, zero sends] | true [live]; read at call time via smsUnansweredReplyLive() / unansweredReplyShadow(), dark by default; customer-facing when true)
  *   GATE_VOICE_CORPUS_MINER=true (nightly brand-voice corpus mining)
- *   GATE_CALL_RESEARCH_MINER=true (nightly voice-of-customer call-research mining)
  *   GATE_SHADOW_JUDGE=true      (nightly shadow-draft vs human-reply scoring)
  *   GATE_SMS_AUTO_SEND=true     (autonomously send verified house-voice drafts for graduated intents)
  *   GATE_SMS_GRATITUDE_REPLIES=true (allow the delayed gratitude-only auto-reply lane; independent of GATE_SMS_AUTO_SEND)
@@ -1616,13 +1615,6 @@ const gates = {
   // voice_corpus_examples (redacted text only, reader-not-ingestor).
   // No sends, no customer-visible effect; prod opt-in per house pattern.
   voiceCorpusMiner: isProd ? process.env.GATE_VOICE_CORPUS_MINER === 'true' : true,
-
-  // Call-Research Miner (voice-of-customer corpus) — nightly extraction of
-  // verbatim double-redacted quote chunks from call transcripts into
-  // call_research_chunks (research taxonomy, reader-not-ingestor). Paid
-  // Gemini extraction per new call (pennies nightly). No sends, no
-  // customer-visible effect; prod opt-in per house pattern.
-  callResearchMiner: isProd ? process.env.GATE_CALL_RESEARCH_MINER === 'true' : true,
 
   // Call re-transcription backfill (voice-corpus training) — hourly, batched
   // upgrade of consented legacy call recordings to diarized transcripts via

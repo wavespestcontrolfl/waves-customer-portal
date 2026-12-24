@@ -782,9 +782,8 @@ function anthropicRequest({ model, system, text, images, documents, tools, jsonM
 // (`For 'array' type, property 'maxItems' is not supported`, a 400 on EVERY
 // call — the SMS operational-actions lane failed 36/36 on 2026-09-24 before
 // its gate was ever on). String length bounds passed a live probe the same
-// day, but prompts/call-research-v1.js already strips all four bounds for
-// its provider copy, so this leg follows that precedent rather than betting
-// on one model's grammar. OpenAI strict mode accepts every bound (probed),
+// day, but this leg strips all four bounds rather than betting on one
+// model's grammar. OpenAI strict mode accepts every bound (probed),
 // and the lanes' own Ajv validators still enforce the full schema on the
 // answer, so only the wire copy sent to Anthropic drops them. Deep copy; the
 // caller's schema object is never mutated.

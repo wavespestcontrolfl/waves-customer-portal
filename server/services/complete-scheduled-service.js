@@ -1851,10 +1851,10 @@ function isBoraCareLimitProduct(product) {
 // What one line counts for against a visit limit, from its SUBMITTED unit alone (the catalog's stock unit is irrelevant, so a
 // blank or odd stock unit cannot split one product into groups): the amount converted to its dimension's base unit (fl oz,
 // lb, each) against that dimension's limit, or, for a unit with no known dimension, the submitted number against the cap
-// (its bucket is the unit string). Pure.
+// (its bucket is the unit string). A bait block counts by its catalog weight: 56 one-ounce blocks are 3.5 lb. Pure.
 function visitLimitShare({ amount, amountUnit, product = null }) {
   for (const floor of VISIT_LIMITS.floors) {
-    const value = convertInventoryQuantity(amount, amountUnit, floor.unit);
+    const value = convertInventoryQuantity(amount, amountUnit, floor.unit, { unitWeightOz: product?.unit_weight_oz });
     if (value != null) {
       const limit = floor.unit === 'fl_oz' && isBoraCareLimitProduct(product)
         ? BORA_CARE_VISIT_LIMIT_FL_OZ
@@ -1968,7 +1968,7 @@ async function vetProductAmounts(database, { products, skip = false, rowIdentity
   if (skip || !Array.isArray(products)) return null;
   const lines = products.filter((p) => p?.productId && p.totalAmount != null && p.totalAmount !== '');
   const ids = [...new Set(lines.map((p) => p.productId).filter((id) => UUID_SHAPE.test(id)))];
-  const rows = ids.length ? await database('products_catalog').whereIn('id', ids).select('id', 'name', 'inventory_unit', 'epa_reg_number') : [];
+  const rows = ids.length ? await database('products_catalog').whereIn('id', ids).select('id', 'name', 'inventory_unit', 'unit_weight_oz', 'epa_reg_number') : [];
   const rowById = new Map(rows.map((row) => [canonicalProductId(row.id), row]));
   const nameOf = (line) => rowById.get(line.productId)?.name || line.name || line.product_name || 'a product';
   const invalid = normalizeProductAmounts(lines, nameOf);
