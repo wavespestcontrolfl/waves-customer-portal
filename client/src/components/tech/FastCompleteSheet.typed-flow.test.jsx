@@ -67,14 +67,14 @@ const REPORT = 'WHAT WE FOUND\nGerman roaches behind the refrigerator.\n\nWHAT W
 function makeRequest({
   visit = VISIT, typedType = 'cockroach', typedFacts = READ, trace = { enabled: true, treatmentZone: null }, complete = { success: true },
   traceOnReport, followupBooking, scheduleFollowup = () => ({ appointment: { scheduledDate: '2026-10-15' } }),
-  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend,
+  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend, products = CATALOG,
 } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options, body: options?.body ? JSON.parse(options.body) : null });
     if (path.split('?')[0].endsWith('/pest-recap/context')) {
       return {
-        ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products: CATALOG,
+        ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products,
         ...(traceOnReport === undefined ? {} : { traceOnReport }),
         ...(followupBooking === undefined ? {} : { followupBooking }),
         ...(dosageHints === undefined ? {} : { dosageHints }),
@@ -115,9 +115,10 @@ async function openSheet(request, service = SERVICE, props = {}) {
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
 }
 
-function addProduct(name, amount) {
+function addProduct(name, amount, { more = false } = {}) {
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
+  if (more) fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: 'More' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: new RegExp(`^${name}\\b`) }));
   fireEvent.change(within(screen.getByRole('group', { name })).getByLabelText('How much?'), { target: { value: amount } });
 }
@@ -891,5 +892,59 @@ describe('a typed visit already invoiced from the payment flow', () => {
     await screen.findByTestId('fast-complete-sent');
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
+  }, 20000);
+});
+
+// Owner 2026-12-24: palm injections left the Full form for this sheet.
+describe('a palm injection visit', () => {
+  const PALM_PRODUCTS = [
+    { id: 'jet', name: 'Example Palm-Jet', category: 'Micronutrient', application_method: 'trunk_injection', default_rate: '5-30', default_unit: 'ml/palm' },
+    { id: 'drench', name: 'Example Merit 2F', category: 'Insecticide' },
+  ];
+  const PALM_SCHEMA = {
+    type: 'palm_injection',
+    label: 'Palm Injection',
+    fields: [
+      { key: 'palm_species', label: 'Palm species', type: 'text', detail: true },
+      { key: 'palms_serviced', label: 'Palms serviced', type: 'count', detail: true },
+      { key: 'areas_treated', label: 'Palms treated', type: 'chips', options: ['Front landscape palms', 'Pool / lanai palms'] },
+      { key: 'palm_condition', label: 'Overall palm condition', type: 'select', required: true, options: ['Good', 'Fair', 'Poor', 'Declining'] },
+    ],
+    activity: null,
+  };
+  const PALM_VALUES = { palms_serviced: '3', areas_treated: 'Front landscape palms', palm_condition: 'Fair' };
+  const PALM = { ...SERVICE, serviceType: 'Palm Injection', typedType: 'palm_injection', typedSchema: PALM_SCHEMA };
+  const palmRequest = () => makeRequest({
+    visit: { ...VISIT, serviceType: 'Palm Injection', serviceKey: 'palm_injection_semiannual' },
+    typedType: 'palm_injection',
+    products: PALM_PRODUCTS,
+    typedFacts: { available: true, status: 'read', type: 'palm_injection', values: PALM_VALUES, heard: {}, unclearFields: [] },
+  });
+
+  test('sends the palm record, and an injected product as a trunk injection, never a spray', async () => {
+    const request = palmRequest();
+    await openSheet(request, PALM);
+    addProduct('Example Palm-Jet', '15', { more: true });
+    const ways = within(screen.getByRole('group', { name: 'Example Palm-Jet' })).getByRole('group', { name: 'How' });
+    expect(within(ways).getAllByRole('button').map((way) => way.textContent)).toEqual([
+      'Trunk injection', 'Soil drench', 'Foliar spray', 'Granular', 'Spot treatment', 'Broadcast spray',
+    ]);
+    await generate('Injected the three front palms. They look fair.');
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    fireEvent.click(sendButton());
+    await screen.findByTestId('fast-complete-sent');
+    const body = request.bodies('/complete')[0];
+    expect(body.structuredFindings).toEqual({ type: 'palm_injection', values: PALM_VALUES });
+    expect(body.areasServiced).toEqual(['Front landscape palms']);
+    expect(body.products).toEqual([expect.objectContaining({ productId: 'jet', applicationMethod: 'trunk_injection' })]);
+  }, 20000);
+
+  test('offers the ways palm products go down, not a perimeter spray', async () => {
+    await openSheet(palmRequest(), PALM);
+    addProduct('Example Merit 2F', '2');
+    const ways = within(screen.getByRole('group', { name: 'Example Merit 2F' })).getByRole('group', { name: 'How' });
+    expect(within(ways).getByRole('button', { name: 'Soil drench' })).toBeTruthy();
+    expect(within(ways).getByRole('button', { name: 'Foliar spray' })).toBeTruthy();
+    expect(within(ways).queryByRole('button', { name: 'Perimeter spray' })).toBeNull();
   }, 20000);
 });

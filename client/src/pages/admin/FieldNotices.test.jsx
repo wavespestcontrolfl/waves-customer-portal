@@ -12,17 +12,17 @@ vi.mock("../../components/schedule/RainOutSheet", () => ({ default: ({ service, 
     <button onClick={onClose}>Close move</button></div>) }));
 const lock = vi.hoisted(() => ({ navigationBusy: false, setNavigationBusy: () => {} }));
 vi.mock("../../components/tech/TechNavigationLock", async (original) => ({ ...(await original()), useTechNavigationLock: () => lock }));
-import FieldNotices from "./FieldNotices";
+import FieldNotices, { AlertCards } from "./FieldNotices";
 
 const answers = {};
 const VISIT = { id: "visit-9", date: "2026-12-22", status: "confirmed", customerName: "Jordan Example" };
 const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
 const moved = vi.fn();
 const openNotices = async () => fireEvent.click(await screen.findByRole("button", { name: /^\d+ notices?/ }));
-const show = (props) => render(
-  <MemoryRouter initialEntries={["/admin/dispatch"]}><Routes>
+const show = (props, at = "/admin/dispatch", Cards = FieldNotices) => render(
+  <MemoryRouter initialEntries={[at]}><Routes>
     <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
-      <Route path="/admin/dispatch" element={<FieldNotices onVisitMoved={moved} {...props} />} /><Route path="*" element={null} />
+      <Route path="/admin/dispatch" element={<Cards onVisitMoved={moved} {...props} />} /><Route path="*" element={null} />
     </Route>
   </Routes></MemoryRouter>,
 );
@@ -171,4 +171,15 @@ it("still opens the scoreboard while the month has no score, or when it does not
   show({ hasScoreboard: true });
   await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).includes("rewards-scoreboard"))).toHaveLength(2));
   expect(screen.getByRole("link", { name: "Scoreboard" })).toBeInTheDocument();
+});
+
+it.each([["a technician", FieldNotices], ["an admin", AlertCards]])("opens the cards for %s who tapped a phone alert, and uses the link once", async (_who, Cards) => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n9", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
+    payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100" } }] };
+  const intoView = vi.fn(); Element.prototype.scrollIntoView = intoView;
+  show({}, "/admin/dispatch?tab=schedule&notices=1", Cards);
+  expect(await screen.findByText("Gate is open")).toBeInTheDocument();
+  expect(screen.getByText("/admin/dispatch?tab=schedule")).toBeInTheDocument();
+  expect(intoView).toHaveBeenCalledTimes(1);
+  delete Element.prototype.scrollIntoView;
 });
