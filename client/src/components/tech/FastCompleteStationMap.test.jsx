@@ -106,6 +106,16 @@ describe('the station map on the sheet', () => {
     expect(view.checks.rosterEpoch).toBe(0);
   });
 
+  test('the only station on a map can be retired', async () => {
+    const view = await mount([mapOf([row(1)]), mapOf([row(1)])]);
+    await openMap();
+    tap('remove 1');
+    tap('Retire');
+    tap('Save map');
+    await waitFor(() => expect(view.saved).toHaveLength(1));
+    expect(view.saved[0].body.stations).toEqual([{ id: 'st-1', retire: true }]);
+  });
+
   test('retiring asks first: Keep it changes nothing, Retire sends only the retire even after a move', async () => {
     const view = await mount([mapOf([row(1), row(2)]), mapOf([row(1)])]);
     await openMap();

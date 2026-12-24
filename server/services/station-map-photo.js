@@ -8,6 +8,7 @@
 const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
 const config = require('../config');
 const R = require('./roof-imagery-geometry');
+const { haversineMeters } = require('./bouncie-payload');
 const { latLngToWebMercatorPoint } = require('./service-report/map-projection');
 
 const FRAME = Object.freeze({ zoom: 20, width: 640, height: 340 });
@@ -49,6 +50,15 @@ async function photoBehind(shapes) {
   return { ...FRAME, photo: name, url, center: { lat: Number(lat), lng: Number(lng) }, attributionText: `Photo © ${source.label}` };
 }
 
+// A photo is the picture of one home. The map asked for has to be that home's (its centre can sit a little off the house), or
+// the pins of a former address would show as this one's.
+const SAME_HOME_M = 40;
+function photoHere(photo, map) {
+  if (!photo) return null;
+  const metres = haversineMeters(photo.center.lat, photo.center.lng, Number(map?.center?.lat), Number(map?.center?.lng));
+  return metres <= SAME_HOME_M ? photo : null;
+}
+
 /** The same for a customer's station rows, one per program: { termite, rodent }. A photo that can't be signed is left out. */
 async function photosByProgram(rows) {
   const shapeOf = (row) => { try { return typeof row.geometry_image === 'string' ? JSON.parse(row.geometry_image) : row.geometry_image; } catch { return null; } };
@@ -57,4 +67,4 @@ async function photosByProgram(rows) {
   return Object.fromEntries(programs.map((program, i) => [program, photos[i]]));
 }
 
-module.exports = { photoRef, photoBehind, photosByProgram, FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };
+module.exports = { photoRef, photoBehind, photoHere, photosByProgram, FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };

@@ -38,6 +38,7 @@ const sharp = require('sharp');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { runStationPlacement } = require('../services/station-placement');
 
+const SHEET_GATES = ['GATE_STATION_FAST_COMPLETE', 'GATE_FAST_COMPLETE_REPORT', 'GATE_TYPED_VOICE_FILL'];
 const NOON = parseETDateTime(`${etDateString(new Date())}T12:00`);
 const day = (n) => etDateString(addETDays(NOON, n));
 const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
@@ -58,7 +59,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     const roof = await sharp({ create: { width: 260, height: 173, channels: 3, background: '#c8b8a8' } }).png().toBuffer();
     photo = await sharp({ create: { width: 866, height: 866, channels: 3, background: '#3c6e3c' } }).composite([{ input: roof, gravity: 'centre' }]).jpeg().toBuffer();
   });
-  afterAll(async () => { global.fetch = realFetch; if (database) await database.destroy(); });
+  afterAll(async () => { SHEET_GATES.forEach((gate) => { delete process.env[gate]; }); global.fetch = realFetch; if (database) await database.destroy(); });
 
   beforeEach(async () => {
     trx = await database.transaction();
@@ -68,6 +69,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     mockLedger.mockClear();
     mockSaved.mockReset().mockResolvedValue();
     process.env.GEMINI_API_KEY = 'test-key';
+    SHEET_GATES.forEach((gate) => { process.env[gate] = 'true'; });
     // Only this suite's own visits may be picked up.
     await trx('scheduled_services').whereIn('status', ['pending', 'confirmed']).update({ status: 'cancelled' });
     Object.assign(google, { posts: [], reply: null, postStatus: 200, readStatus: 200, photoStatus: 200 });
@@ -430,6 +432,27 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     mockConnection = trx;
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(2);
+  });
+
+  test('nothing is paid for while the sheet that shows the plan is off', async () => {
+    await visit(await home());
+    delete process.env.GATE_STATION_FAST_COMPLETE;
+    await runStationPlacement(NOON);
+    expect(google.posts).toEqual([]);
+  });
+
+  test('an install the customer declined put nothing in: the next visit is the install', async () => {
+    const customerId = await home();
+    const declined = await visit(customerId, { status: 'completed', scheduled_date: day(-7) });
+    const record = (await trx('service_records').insert({ customer_id: customerId, scheduled_service_id: declined, service_date: day(-7), service_type: 'x', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }) }).returning('id'))[0].id;
+    await visit(customerId);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    // Done, it was the install.
+    await trx('station_placement_plans').del();
+    await trx('service_records').where({ id: record }).update({ structured_notes: JSON.stringify({ visitOutcome: 'completed' }) });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
   });
 
   test('a wide paved stretch with no soil is flagged to the office', async () => {

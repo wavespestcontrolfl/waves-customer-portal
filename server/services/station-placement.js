@@ -16,7 +16,7 @@ const { extractUsage } = require('./llm-dispatch-metrics');
 const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
-const { stationSheetProgramFor } = require('./visit-station-facts');
+const { stationSheetProgramFor, stationFastCompleteEnabled } = require('./visit-station-facts');
 const { stationProgramForProfile } = require('./termite-stations');
 const { stampedDivergesSql } = require('./stamped-address');
 const { excludeHeld, rowIsHeld } = require('./visit-hold');
@@ -108,6 +108,8 @@ async function isInstall(visit, program, now) {
     .whereNot('ss.id', visit.id)
     .where((q) => q.whereIn('ss.status', DONE_OR_UNDERWAY)
       .orWhere((ahead) => ahead.whereIn('ss.status', ['pending', 'confirmed']).where('ss.scheduled_date', '>=', etDateString(now))))
+    // A visit closed without the work put nothing in.
+    .whereNotExists(db('service_records as r').whereRaw("r.scheduled_service_id = ss.id AND r.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined')"))
     .modify(stationWork)
     .select('ss.*');
   for (const other of others.filter((row) => !rowIsHeld(row) || DONE_OR_UNDERWAY.includes(row.status))) {
@@ -353,7 +355,9 @@ async function runStationPlacement(now = new Date()) {
   let asked = 0;
   await each(await upcomingVisits(now), async (visit) => {
     if (asked >= PER_RUN) return;
-    const program = stationSheetProgramFor(await profileOf(visit));
+    const profile = await profileOf(visit);
+    // Nothing is paid for while the sheet that shows a plan is off.
+    const program = stationFastCompleteEnabled(profile) && stationSheetProgramFor(profile);
     if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
     if (await askAbout(visit, program, now)) asked += 1;
   });

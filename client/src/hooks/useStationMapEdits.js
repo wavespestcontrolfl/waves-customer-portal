@@ -121,7 +121,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   return {
     // A plan is always on show; it holds the sheet only while it has edits to save.
     open: planned ? count > 0 : open,
-    planned, canSave: count > 0 && stations.length > 0,
+    planned, canSave: count > 0 && (!planned || stations.length > 0),
     saving, error, retiring, count, program,
     image: registry.image,
     cap: registry.cap,

@@ -5,7 +5,7 @@
 // inside a visit completed as Completed, in the same transaction as the visit's record.
 const { stationAiPlacementLive } = require('../config/feature-gates');
 const { resolveZoneRowsImageDrift } = require('./service-report/zone-drift');
-const { photoBehind } = require('./station-map-photo');
+const { photoBehind, photoHere } = require('./station-map-photo');
 const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 
@@ -33,7 +33,7 @@ async function planForMap(conn, { visitId, payload }) {
   const program = await sheetProgramOf(conn, visitId);
   const saved = payload.stations.filter((station) => station.program === program);
   if (saved.length) {
-    const photo = await photoBehind(saved.map((station) => station.geometryImage));
+    const photo = photoHere(await photoBehind(saved.map((station) => station.geometryImage)), payload.image);
     const pins = photo && Object.fromEntries(saved.map((station) => [station.id, station.geometryImage && onFrame(station.geometryImage, photo)]));
     return { ...payload, stationPlan: null, stationPhoto: photo && { ...photo, pins } };
   }
@@ -59,10 +59,12 @@ async function savePlan(conn, { visitId, entries }) {
 const isPlanCompletion = ({ visitOutcome, entries, stationRosterSeen }) => visitOutcome === 'completed' && Array.isArray(stationRosterSeen) && !stationRosterSeen.length
   && entries.length > 0 && entries.every((entry) => entry?.id == null && entry?.shape != null && entry.retire !== true);
 
-/** Whether the visit's open plan is the one these entries came from, read under the visit's row lock. */
+const placeOf = (shape) => [shape?.cx, shape?.cy].map((n) => Number(n).toFixed(5)).concat(shape?.ref?.photo || '').join();
+
+/** Whether the visit's open plan is the one these entries came from, pin for pin, read under the visit's row lock: a sheet loaded before another device moved a pin is refused. */
 async function planCovers(trx, { visitId, program, entries }) {
   const plan = await planned(trx, visitId, program).forUpdate().first('spots');
-  return plan?.spots?.length === entries.length;
+  return !!plan && plan.spots.map(placeOf).join('|') === entries.map((entry) => placeOf(entry.shape)).join('|');
 }
 
 const markRecorded = (trx, { visitId, program }) => planned(trx, visitId, program).update({ status: 'recorded', updated_at: trx.fn.now() });
@@ -76,4 +78,7 @@ async function plannedCount(conn, { visitId, program }) {
   return plan?.spots?.length || 0;
 }
 
-module.exports = { planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+/** Whether the visit put its stations in from its plan: the report's map then says installed, not inspected. */
+const installedOn = async (conn, visitId) => !!visitId && !!(await conn(TABLE).where({ scheduled_service_id: visitId, status: 'recorded' }).first('id').catch(() => null));
+
+module.exports = { installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };

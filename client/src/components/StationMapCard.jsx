@@ -82,6 +82,8 @@ function stationStatusMeta(status, programMeta, plan = false, initialSetup = fal
   }
   if (plan && PLAN_STATUS_LABELS[status]) return { ...base, label: PLAN_STATUS_LABELS[status] };
   if (status === 'activity') return { ...base, label: programMeta.activityLegend };
+  // Bait stations put in on this visit were not checked on it.
+  if (status === 'ok' && initialSetup && programMeta !== STATION_CARD_PROGRAM_META.trapping) return { ...base, label: 'Installed this visit' };
   if (status === 'ok' && programMeta === STATION_CARD_PROGRAM_META.rodent) {
     return { ...base, label: 'Checked — no consumption' };
   }
@@ -110,7 +112,8 @@ function stationSummaryLine(summary, programMeta, initialSetup = false, countVer
   // "Traps set: 7" (codex P2 on #3159).
   if (initialSetup) {
     const set = summary.checked;
-    parts.push(`${set} trap${set === 1 ? '' : 's'} set this visit`);
+    const [noun, done] = programMeta === STATION_CARD_PROGRAM_META.trapping ? ['trap', 'set'] : ['station', 'installed'];
+    parts.push(`${set} ${noun}${set === 1 ? '' : 's'} ${done} this visit`);
   } else if (summary.checked > 0) {
     parts.push(`${summary.checked} of ${summary.total} station${summary.total === 1 ? '' : 's'} inspected`);
   } else {
@@ -506,16 +509,23 @@ function handlePinActivateKey(event, key, onToggle) {
   }
 }
 
+// The visit that put the traps out, or the bait stations in: nothing on it was inspected.
+const isSetupMap = (stationMap, variant) => variant !== 'plan' && [stationMap?.initialSetup, stationMap?.installed].includes(true);
+const SETUP_INTRO = {
+  set: 'Numbered pins show where the traps went out on this visit. We check them and adjust placements from here.',
+  installed: 'Numbered pins show where your bait stations were installed on this visit.',
+};
+
 function deriveStationCardView(stationMap, variant, sectionId, selectedKey, useTrapPins) {
   const plan = variant === 'plan';
-  const initialSetup = !plan && stationMap.initialSetup === true;
+  const initialSetup = isSetupMap(stationMap, variant);
   const programMeta = STATION_CARD_PROGRAM_META[stationMap.program] || STATION_CARD_PROGRAM_META.termite;
   const onFileMeta = plan ? PLAN_ON_FILE_META : STATION_ON_FILE_META;
   const setupCountVerified = stationMap.setupCountVerified !== false;
   const intro = plan
     ? programMeta.intro.replace('Colors reflect this visit.', PLAN_INTRO_SUFFIX)
     : (initialSetup
-      ? 'Numbered pins show where the traps went out on this visit. We check them and adjust placements from here.'
+      ? SETUP_INTRO[stationMap.installed === true ? 'installed' : 'set']
       : programMeta.intro);
   const stations = stationMap.stations;
   const selectedStation = stations.find((station, index) => stationPinKey(station, index) === selectedKey) || null;
@@ -549,7 +559,7 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
   }, [stationMap?.image?.url, stationMap?.program]);
   const useTrapPins = trapPins && stationMap?.program === 'trapping' && variant !== 'plan';
   const useStationPinAnim = stationPins && stationMap?.program === 'termite' && variant !== 'plan' && !useTrapPins;
-  const initialSetup = variant !== 'plan' && stationMap?.initialSetup === true;
+  const initialSetup = isSetupMap(stationMap, variant);
   const ratRun = useAmbientRatCycle(
     useTrapPins && animate && !initialSetup && !!stationMap?.available && !!stationMap?.image?.url,
     eligibleTrapIndices(stations),

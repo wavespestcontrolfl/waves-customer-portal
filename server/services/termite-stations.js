@@ -33,6 +33,7 @@ const { stampedDivergesSql } = require('./stamped-address');
 const { resolveZoneRowsImageDrift } = require('./service-report/zone-drift');
 const { parseETDateTime } = require('../utils/datetime-et');
 const { savepointRead } = require('../utils/savepoint-read');
+const { photoHere } = require('./station-map-photo');
 
 const STATION_STATUSES = ['ok', 'activity', 'serviced', 'inaccessible'];
 // Who owns a station. Matches the termite_stations.owned_by CHECK exactly —
@@ -753,6 +754,8 @@ function buildStationMapReportContext({
   // to confirm the map and the typed finding agree before the map restates
   // that count in setup wording.
   typedTrapCount = null,
+  // The visit put these bait stations in from its plan (station-plan.js): they are new, so nothing was inspected.
+  installed = false,
 } = {}) {
   if (!isStationMapReportEnabled()) return { available: false, reason: 'disabled' };
   // The visit's typed flow picks the PROGRAM: a rodent bait report renders
@@ -805,7 +808,8 @@ function buildStationMapReportContext({
     return { available: false, reason: satelliteMap?.fallbackReason || 'satellite_unavailable', program, checkSummary: summary };
   }
 
-  const resolved = resolveZoneRowsImageDrift(visitRows, photos[program] || imageContext);
+  const photo = photoHere(photos[program], imageContext);
+  const resolved = resolveZoneRowsImageDrift(visitRows, photo || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
@@ -877,7 +881,8 @@ function buildStationMapReportContext({
         setupCountVerified: typedTrapCount == null || typedTrapCount === summary.checked,
       }
       : {}),
-    ...mapPicture(satelliteMap, photos[program]),
+    ...(installed && program !== 'trapping' && visitStatuses.every(Boolean) ? { installed: true } : {}),
+    ...mapPicture(satelliteMap, photo),
     stations: pins,
     summary,
   };
@@ -915,7 +920,8 @@ function buildStationMapCurrentContext({
     return { available: false, reason: satelliteMap?.fallbackReason || 'satellite_unavailable' };
   }
 
-  const resolved = resolveZoneRowsImageDrift(programRows, photos[program] || imageContext);
+  const photo = photoHere(photos[program], imageContext);
+  const resolved = resolveZoneRowsImageDrift(programRows, photo || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
@@ -950,7 +956,7 @@ function buildStationMapCurrentContext({
   return {
     available: true,
     program: normalizedProgram,
-    ...mapPicture(satelliteMap, photos[program]),
+    ...mapPicture(satelliteMap, photo),
     stations: pins,
     summary,
   };

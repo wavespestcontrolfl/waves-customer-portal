@@ -13,7 +13,7 @@ const { etDateString } = require('../utils/datetime-et');
 const StationPlan = require('../services/station-plan');
 const Facts = require('../services/visit-station-facts');
 const { photosByProgram } = require('../services/station-map-photo');
-const { buildStationMapCurrentContext } = require('../services/termite-stations');
+const { buildStationMapCurrentContext, buildStationMapReportContext } = require('../services/termite-stations');
 
 const ref = { lat: 27.44, lng: -82.46, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb/27.44000,-82.46000' };
 const spot = (cx, over = {}) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref: { ...ref, ...over } });
@@ -89,6 +89,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect((await stations()).map((s) => [s.station_number, s.program, s.is_active, s.geometry_image.cx])).toEqual([[1, 'rodent', true, 0.3], [2, 'rodent', true, 0.6]]);
     expect(await trx('termite_station_checks').whereIn('station_id', (await stations()).map((s) => s.id))).toHaveLength(2);
     expect((await plan()).status).toBe('recorded');
+    expect(await StationPlan.installedOn(trx, visitId)).toBe(true);
     await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
   });
 
@@ -96,6 +97,8 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     await expect(finish(entries(0.3, 0.6), { visitOutcome: 'inspection_only' })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
     await expect(finish(entries(0.3, 0.6), { visitOutcome: 'customer_declined' })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
     await expect(finish(entries(0.3))).rejects.toMatchObject({ code: 'station_roster_changed' });
+    // The same number of pins, but one was moved on another device after this sheet loaded.
+    await expect(finish(entries(0.3, 0.7))).rejects.toMatchObject({ code: 'station_roster_changed' });
     await expect(finish(entries(0.3, 0.6), { seen: [randomUUID()] })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
     expect(await stations()).toEqual([]);
     await trx('termite_stations').insert({ customer_id: customerId, program: 'rodent', station_number: 1, geometry_image: JSON.stringify(spot(0.1)) });
@@ -125,4 +128,23 @@ test('a customer map shows our photo only when the stations were placed on it', 
   for (const photo of [undefined, '../other/27.44000,-82.46000']) {
     expect(await context(spot(0.4, { photo }))).toMatchObject({ image: { url: 'live.png' }, attributionText: 'Google' });
   }
+});
+
+test('after an address change the old home\'s photo and pins are not shown as the new one\'s', async () => {
+  const stationRows = [{ id: 1, program: 'rodent', station_number: 1, is_active: true, geometry_image: spot(0.4) }];
+  const context = buildStationMapCurrentContext({
+    stationRows, satelliteMap: { available: true, live: { url: 'live.png' } }, imageContext: { ...image, center: { lat: 27.5, lng: -82.46 } }, photos: await photosByProgram(stationRows), program: 'rodent',
+  });
+  expect(context.available).toBe(false);
+});
+
+test('the report of the visit that installed the stations says installed', () => {
+  const day = etDateString(new Date());
+  const build = (installed) => buildStationMapReportContext({
+    stationRows: [{ id: 1, program: 'rodent', station_number: 1, is_active: true, created_at: `${day}T15:00:00Z`, geometry_image: spot(0.4, { photo: undefined }) }],
+    checkRows: [{ station_id: 1, status: 'ok' }], satelliteMap: { available: true, live: { url: 'live.png' } }, imageContext: image,
+    typedTypes: ['rodent_bait_station'], serviceDate: day, installed,
+  });
+  expect(build(true)).toMatchObject({ available: true, installed: true });
+  expect(build(false)).not.toHaveProperty('installed');
 });
