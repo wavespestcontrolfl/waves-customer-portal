@@ -790,7 +790,8 @@ describe('the audits derive the commercial context the way the processor does (c
       build({ ...inbound, direction: 'Outbound' }),
     ]) {
       expect(options).toEqual(expect.objectContaining(base));
-      expect(Object.keys(options).sort()).toEqual(Object.keys(base).sort());
+      // staffOnCall and transcript are the renter rule's facts (call-renter-booking.js), on every staff call.
+      expect(Object.keys(options).sort()).toEqual([...Object.keys(base), 'staffOnCall', 'transcript'].sort());
     }
   });
 

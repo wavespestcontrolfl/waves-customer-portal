@@ -520,7 +520,8 @@ describe('GATE_CALL_COMMERCIAL_ASSESSMENT_BOOKING: the processor predicate, the 
       build(outbound, gatesOf({ agentCommit: false })),
     ]) {
       expect(options).toEqual(expect.objectContaining(base));
-      expect(Object.keys(options).sort()).toEqual(Object.keys(base).sort());
+      // staffOnCall and transcript are the renter rule's facts (call-renter-booking.js), on every staff call.
+      expect(Object.keys(options).sort()).toEqual([...Object.keys(base), 'staffOnCall', 'transcript'].sort());
     }
   });
 

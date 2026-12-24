@@ -529,7 +529,7 @@ describe('the advisory card is PROVEN before the Assessment books (codex #5371 r
     const at = src.indexOf('const demoted = await demoteOpenTriageCards(');
     const call = src.slice(at, at + 500);
     expect(call).toMatch(/routingResult\.gateDemotedFlags, procToken,/);
-    expect(call).toMatch(/buildTriageItem\(\{\s*callLogId: call\.id, flag: f, extraction: v2Extraction, severity: 'advisory'/);
+    expect(call).toMatch(/buildTriageItem\(\{\s*callLogId: call\.id, flag: f, extraction: renterCardExtraction\(f, routingResult, v2Extraction\), severity: 'advisory'/);
     expect(src.slice(at - 150, at)).not.toMatch(/try \{\s*$/);
   });
 });
