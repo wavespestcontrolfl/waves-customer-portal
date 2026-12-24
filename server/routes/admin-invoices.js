@@ -2300,6 +2300,7 @@ async function chargeCardHandler(req, res) {
         : {
           expectedTotal,
           operatorOverride: true,
+          assertBeforeMoneyMoves: req.ibAssertBeforeMoneyMoves,
           overrideTrail: {
             actorId: req.technicianId || null, ip: req.ip, userAgent: req.get('user-agent') || null,
             route: 'admin_invoice_charge_card', invoiceId: req.params.id,
@@ -4434,8 +4435,9 @@ function recordPaymentFromBar({ invoiceId, body, actor, approvedPayment }) {
 }
 
 // charge_saved_card: the body the Card on file sheet posts, the quoted total bound in. The bar offers it to the owner login only.
-function chargeSavedCardFromBar({ invoiceId, paymentMethodId, expectedTotal, actor }) {
-  return runInvoiceHandler(chargeCardHandler, barRequest(invoiceId, { paymentMethodId, expectedTotal }, actor, { techRole: 'admin' }));
+// assertBeforeMoneyMoves re-checks what the card showed inside the charge's transaction; the page passes none.
+function chargeSavedCardFromBar({ invoiceId, paymentMethodId, expectedTotal, actor, assertBeforeMoneyMoves }) {
+  return runInvoiceHandler(chargeCardHandler, barRequest(invoiceId, { paymentMethodId, expectedTotal }, actor, { techRole: 'admin', ibAssertBeforeMoneyMoves: assertBeforeMoneyMoves }));
 }
 
 // expected: the invoice version the void_invoice card showed (voidInvoice's `expected` option).

@@ -144,6 +144,18 @@ function chargedNote(plan, json) {
   return `${dollars(json.amount)} was charged to ${plan.method}. Invoice ${plan.invoice_number} is paid.`;
 }
 
+// Runs inside the charge's own transaction, right before money moves: a billing dispute or payment plan the card did not
+// show stops the charge instead of being overridden unseen.
+const chargeGuard = (version) => async (trx) => {
+  const { activeDisputeHolds } = require('../collections/collection-hold');
+  const holds = await activeDisputeHolds(trx('collections_flags').where({ customer_id: version.customer_id })).select('id');
+  const plan = await trx('payment_plans').where({ invoice_id: version.invoice_id, status: 'active' }).first('id');
+  const live = { holds: holds.map((h) => String(h.id)).sort(), payment_plan: plan?.id || null };
+  if (JSON.stringify(live) !== JSON.stringify({ holds: version.holds, payment_plan: version.payment_plan })) {
+    throw Object.assign(new Error('A billing dispute or payment plan on this account changed after the card was shown. Ask again for a fresh card.'), { statusCode: 409, isOperational: true });
+  }
+};
+
 async function commitCharge(input, actor) {
   const pinned = input._verified_charge_version;
   if (!pinned) return refusal('Use the confirmation card to approve this charge.', 'approval_required');
@@ -156,6 +168,7 @@ async function commitCharge(input, actor) {
   try {
     result = await require('../../routes/admin-invoices').chargeSavedCardFromBar({
       invoiceId: plan.invoice_id, paymentMethodId: plan._method_id, expectedTotal: plan._expected_total, actor,
+      assertBeforeMoneyMoves: chargeGuard(plan._version),
     });
   } catch {
     return afterRefusal(plan, 409, null);

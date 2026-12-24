@@ -154,7 +154,37 @@ describe('confirm', () => {
     expect(await confirm(await preview())).toMatchObject({ success: true, status: 'paid', note: expect.stringMatching(/\$102\.90 was charged to Visa ending 4242/) });
     expect(mockCharge.mock.calls).toEqual([[INV, CARD, {
       expectedTotal: 102.9, operatorOverride: true, overrideTrail: expect.objectContaining({ actorId: 'staff-1', invoiceId: INV }),
+      assertBeforeMoneyMoves: expect.any(Function),
     }]]);
+  });
+
+  // The charge calls this guard inside its own transaction, right before money moves (services/stripe.js).
+  test.each([
+    ['a dispute hold was added', [{ id: 'h1' }], undefined, false],
+    ['a payment plan started', [], { id: 'p1' }, false],
+    ['nothing changed', [], undefined, true],
+  ])('%s after the final re-check: the charge goes ahead only if the card showed it', async (_name, holds, plan, charged) => {
+    const query = (table) => {
+      const b = { where: () => b, whereNull: () => b, whereRaw: () => b, select: async () => holds, first: async () => (table === 'payment_plans' ? plan : undefined) };
+      return b;
+    };
+    mockCharge.mockImplementationOnce(async (_id, _method, opts) => {
+      await opts.assertBeforeMoneyMoves(query);
+      return { status: 'paid', amount: 102.9 };
+    });
+    const result = await confirm(await preview());
+    expect(Boolean(result.success)).toBe(charged);
+    if (!charged) expect(result).toMatchObject({ failed: true, error: expect.stringMatching(/Nothing was charged: A billing dispute or payment plan/) });
+  });
+
+  test('a hold the card did show does not stop the charge', async () => {
+    mockHolds.mockResolvedValue([{ id: 'h1', stops_charges: true }]);
+    mockCharge.mockImplementationOnce(async (_id, _method, opts) => {
+      const b = { where: () => b, whereNull: () => b, whereRaw: () => b, select: async () => [{ id: 'h1' }], first: async () => undefined };
+      await opts.assertBeforeMoneyMoves(() => b);
+      return { status: 'paid', amount: 102.9 };
+    });
+    expect(await confirm(await preview())).toMatchObject({ success: true });
   });
 
   test('says processing for a bank account and no charge when credit covered it', async () => {
