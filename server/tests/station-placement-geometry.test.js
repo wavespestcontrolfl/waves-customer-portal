@@ -40,6 +40,14 @@ test('nothing goes inside a pool cage, on the driveway or by the water', () => {
   }
 });
 
+test('termite: two walks close together never leave neighbours over the label\'s 20 ft', () => {
+  const spots = G.placeTermite(...(() => {
+    const route = G.routeAround(HOUSE, [], G.TERMITE_OFFSET_FT);
+    return [route, HOUSE, [box(-18, -40, -12, -20), box(-4, -40, 2, -20)]];
+  })());
+  spots.slice(1).forEach((d, i) => expect(d - spots[i]).toBeLessThanOrEqual(20));
+});
+
 test('rodent: the quoted number, on the house walls, 15 ft apart and 5 ft clear of the front door', () => {
   const cage = box(-15, -45, 15, -20);
   const spots = place('rodent', { cage }, { quoted: 6 });
@@ -56,6 +64,10 @@ test('no guess: a shared or hidden roof, a bad answer, no room or a home off the
   expect(place('termite', {}, { answer: { home: 'hidden' } })).toEqual({ blank: 'roof_hidden' });
   expect(place('termite', {}, { answer: { hidden_tenths: 5 } })).toEqual({ blank: 'roof_hidden' });
   expect(place('termite', {}, { answer: { roof: model(HOUSE).slice(0, 3) } })).toEqual({ blank: 'bad_answer' });
+  for (const program of ['termite', 'rodent']) {
+    expect(place(program, {}, { answer: { roof: Array(4).fill({ x: 500, y: 500 }) } })).toEqual({ blank: 'bad_answer' });
+    expect(place(program, {}, { answer: { roof: model([HOUSE[0], HOUSE[2], HOUSE[1], HOUSE[3]]) } })).toEqual({ blank: 'bad_answer' });
+  }
   expect(readSpots(null, { frame, program: 'termite' })).toEqual({ blank: 'bad_answer' });
   expect(place('rodent', {}, { quoted: 60 })).toEqual({ blank: 'no_room' });
   expect(place('termite', {}, { answer: { roof: model(box(-30, -70, 30, 70)) } })).toEqual({ blank: 'off_the_map' });

@@ -18,6 +18,7 @@ const MAP = Object.freeze({ width: 640, height: 340, zoom: 20 });
 const PIN_RADIUS = 0.035;
 const HIDDEN_TENTHS = 5;
 const EDGE = 0.02;
+const MIN_HOUSE_SQFT = 300;
 // The roof-read's Sarasota source covers only the city; the county's own covers all of it.
 const SARASOTA_COUNTY = Object.freeze({ source: 'sarasota_county_2025_3in', resolutionM: 0.0762, exportUrl: 'https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2025/ImageServer/exportImage' });
 const OUTLINES = Object.freeze({
@@ -176,6 +177,8 @@ function readSpots(answer, { frame, program, quoted = null }) {
   if (answer.home === 'hidden' || answer.hidden_tenths >= HIDDEN_TENTHS) return { blank: 'roof_hidden' };
   const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
   const house = answer.roof.map(feet);
+  // Crossed walls or a sliver is not a house: spots around it would be nonsense.
+  if (G.polygonArea(house) < MIN_HOUSE_SQFT || !G.isSimplePolygon(house)) return { blank: 'bad_answer' };
   const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
   const spots = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) }).map((spot) => pinAt(frame, spot));

@@ -17,6 +17,7 @@ const CELL_FT = 0.5;
 const HALF_FT = 110;
 const SIZE = Math.round((HALF_FT * 2) / CELL_FT);
 const TERMITE_SPACING_FT = 15;
+const TERMITE_LABEL_FT = 20;
 const TERMITE_OFFSET_FT = 1.5;
 const RODENT_OFFSET_FT = 1;
 const WIDE_PAVING_FT = 10;
@@ -47,6 +48,17 @@ function pointInPolygon(p, polygon) {
     if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
+}
+
+/** True when no two walls of the outline cross or lie on each other. */
+function isSimplePolygon(points) {
+  const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  const n = points.length;
+  return points.every((a, i) => points.every((c, j) => {
+    if (j <= i + 1 || (i === 0 && j === n - 1)) return true;
+    const [b, d] = [points[i + 1], points[(j + 1) % n]];
+    return !(side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b));
+  }));
 }
 
 function distanceToPolygonEdge(p, polygon) {
@@ -292,7 +304,23 @@ function placeTermite(route, house, paved, spacing = TERMITE_SPACING_FT) {
     const soil = nearestSoil(route, d, paved);
     if (soil != null && !spots.some((s) => around(route, s, soil) < 3)) spots.push(soil);
   });
-  return spots.sort((a, b) => a - b);
+  return fillGaps(route, spots.sort((a, b) => a - b), paved);
+}
+
+// Moving stations off a walk can leave neighbours over the label's 20 ft: the soil closest to the middle of such a gap gets
+// one more, unless all of it is within 3 ft of a neighbour (a wide drive).
+function fillGaps(route, spots, paved) {
+  for (let i = 0; i < spots.length; i += 1) {
+    const feet = (i + 1 < spots.length ? spots[i + 1] : spots[0] + route.total) - spots[i];
+    if (feet <= TERMITE_LABEL_FT) continue;
+    for (let off = 0; off < feet / 2 - 3; off += 0.5) {
+      const d = [spots[i] + feet / 2 + off, spots[i] + feet / 2 - off].find((at) => isSoil(route, at, paved));
+      if (d === undefined) continue;
+      // The wider half is looked at again.
+      return fillGaps(route, [...spots, d % route.total].sort((a, b) => a - b), paved);
+    }
+  }
+  return spots;
 }
 
 // The four outer corners in the house's own direction (its longest wall).
@@ -368,7 +396,7 @@ function placeRodent(route, house, count, { outside = route, blocked = [], paved
 
 module.exports = {
   TERMITE_SPACING_FT, TERMITE_OFFSET_FT, RODENT_OFFSET_FT,
-  polygonArea, pointInPolygon, distanceToPolygonEdge,
+  polygonArea, isSimplePolygon, pointInPolygon, distanceToPolygonEdge,
   edgeField, alignRings, slide,
   routeAround, pointAt, placeTermite, placeRodent,
 };
