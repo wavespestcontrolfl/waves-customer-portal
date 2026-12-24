@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 // A card of charts you swipe between, or pick by tab. Each slide opens with what its chart shows (`say`) and one gray line
-// on what it is (`sub`), then draws when it comes into view. A slide is { name, say, sub, tone, floor, note, legend, columns | rows }.
+// on what it is (`sub`), then draws when it comes into view. A slide is { name, say, sub, tone, floor, note, legend, columns | rows, whole }.
+// `whole` is what a full row bar stands for; without it the longest row fills the width.
 import { useEffect, useRef, useState } from "react";
 import { Card, CardTitle, Tab, TabList, Tabs, UiSurface, cn } from "../ui";
 import { BarRow, CHART_BAR } from "./chartPrimitives";
@@ -26,8 +27,8 @@ function useDraw(active) {
   return [ref, draw];
 }
 
-function Rows({ rows, label }) {
-  const top = Math.max(...rows.map((row) => row.amount));
+function Rows({ rows, label, whole }) {
+  const top = whole ?? Math.max(...rows.map((row) => row.amount));
   return (
     <ul className="m-0 list-none space-y-3 p-0" aria-label={label}>
       {rows.map((row) => (
@@ -49,7 +50,7 @@ function Slide({ slide, active }) {
         <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>
       </div>
       {slide.columns?.length > 0 && <RoundedColumns columns={slide.columns} floor={slide.floor} label={slide.sub} picked={column ? picked : null} onPick={setPicked} />}
-      {slide.rows?.length > 0 && <Rows rows={slide.rows} label={slide.sub} />}
+      {slide.rows?.length > 0 && <Rows rows={slide.rows} label={slide.sub} whole={slide.whole} />}
       {(slide.legend || slide.note) && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-14 text-ink-secondary">
           {slide.legend?.map(([words, color]) => (

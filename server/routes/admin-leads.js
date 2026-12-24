@@ -437,6 +437,13 @@ router.get('/analytics/overview', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/leads/analytics/speed: the Speed to lead card in Quotes, Leads
+router.get('/analytics/speed', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/quote-charts').speedToLead());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/leads/analytics/by-source — ROI per source
 router.get('/analytics/by-source', async (req, res, next) => {
   try {

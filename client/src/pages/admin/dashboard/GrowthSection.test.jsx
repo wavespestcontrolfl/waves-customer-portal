@@ -10,7 +10,6 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve(
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const data = { kpis: { revenueMTD: 123, activeCustomers: 10, newCustomersThisMonth: 1 }, mrr: 456, revenueChart: { daily: [] } };
 const props = {
-  funnel: { funnel: {}, rates: {} },
   capAlloc: { channels: [] },
   serviceLines: { lines: [], caveats: [] },
   revenueByCity: { cities: [], total: 0 },
@@ -20,7 +19,6 @@ const props = {
   leadReports: { lostReasons: { reasons: [] }, quotePaths: { rows: [] }, consultations: { booked: 0 },
     callsThisMonth: { start: '2026-12-01', total: 0, sources: [] }, callPipeline: { processing: 0 }, routeCalibration: { total: 0, byAction: [] } },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
-  salesCapture: { captured: 100, missed: 100, captureRate: 50, wonCount: 1, lostCount: 1 },
 };
 const mount = (extra) => render(<MemoryRouter><GrowthSection {...props} {...extra} /></MemoryRouter>);
 
@@ -28,7 +26,7 @@ it('keeps independent growth panels usable when the main feed fails', () => {
   const retry = vi.fn();
   mount({ data: null, errors: { data: new Error('offline') }, onRetry: retry });
   expect(screen.getByRole('alert')).toHaveTextContent('Growth data could not be loaded');
-  for (const label of ['Sales capture', 'Lead → Booked', 'Marketing attribution', 'Estimate funnel', 'By service line']) {
+  for (const label of ['Revenue by city', 'Lead → Booked', 'Marketing attribution', 'By service line']) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
   expect(screen.queryByText('Active Customers')).not.toBeInTheDocument();
@@ -51,9 +49,9 @@ it('labels retained growth and channel data as stale without removing it', () =>
   expect(retry).toHaveBeenCalledTimes(2);
 });
 
-it('counts wins and losses when no quote amount gives a capture rate', () => {
-  mount({ data, salesCapture: { captured: 0, missed: 0, captureRate: null, wonCount: 1, lostCount: 0 } });
-  expect(screen.getByText('1 won · 0 lost')).toBeInTheDocument();
+it('leaves speed to lead and estimate results to Quotes', () => {
+  mount({ data });
+  for (const label of ['Response Speed', 'Sales capture', 'Estimate funnel']) expect(screen.queryByText(label)).not.toBeInTheDocument();
 });
 
 it('says a marketing card is unavailable, with a retry, instead of showing an empty one', () => {
