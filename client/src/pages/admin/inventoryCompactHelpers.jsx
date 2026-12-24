@@ -70,8 +70,8 @@ const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoVie
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
 export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const longIngredient = (form.activeIngredient || "").length > INGREDIENT_MAX; // said, never cut: a pasted list may lose its end
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
+  const longIngredient = (form.activeIngredient || "").length > INGREDIENT_MAX; // said, never cut: a pasted list may lose its end
   return (
     <div ref={showForm} tabIndex={-1} className="inv-product-form">
       <h2 className="inv-detail-title">{title}</h2>
