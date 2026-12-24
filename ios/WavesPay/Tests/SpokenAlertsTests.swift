@@ -84,6 +84,21 @@ final class SpokenAlertsTests: XCTestCase {
         XCTAssertEqual(outcomes(elsewhere), [.driving])
     }
 
+    func testTheTrucksWordCountsOnlyWhileItIsFreshAndUntilTheSensorCaughtUp() async {
+        let two: [[String: Any]] = [["ids": ["text:1"], "say": "Jane texted."], ["ids": ["text:2"], "say": "Bob texted."]]
+        let old = rig(motion: .driving)
+        old.voice.sentenceSeconds = 5
+        await old.alerts.received(push(items: two, atStop: true, offAgo: 20), appStarted: false)
+        XCTAssertEqual(old.voice.said, ["Jane texted."])
+        let caughtUp = rig(motion: .still)
+        caughtUp.voice.duringSentence = { _ in caughtUp.motion.answer = .driving }
+        await caughtUp.alerts.received(push(items: two, atStop: true, offAgo: 6), appStarted: false)
+        XCTAssertEqual(caughtUp.voice.said, ["Jane texted."])
+        let lagging = rig(motion: .driving)
+        await lagging.alerts.received(push(items: two, atStop: true, offAgo: 6), appStarted: false)
+        XCTAssertEqual(lagging.voice.said, ["Jane texted.", "Bob texted."])
+    }
+
     func testDrivingOffEndsTheMessageAndOnlyWhatWasSaidIsHeard() async {
         let rig = rig()
         rig.voice.duringSentence = { if $0 == 1 { rig.bridge.applySpeed(12) } }

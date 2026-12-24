@@ -254,7 +254,7 @@ final class SpokenAlerts {
             // Trying for the sound lowers the truck's music, so after the first try only when the glasses have it.
             if !triedSound || bridge.glassesHaveSound() {
                 triedSound = true
-                let truckSaidParked = ParkedCheck.isFresh(engineOffAt, maxAge: ParkedCheck.truckTrust, now: Date())
+                let lags = sensorLags(while: { ParkedCheck.isFresh(engineOffAt, maxAge: ParkedCheck.truckTrust, now: Date()) })
                 var startedAt: Date?
                 var refused: Outcome?
                 let said = await bridge.sayToGlasses(sentences) { [self] in
@@ -262,11 +262,11 @@ final class SpokenAlerts {
                         guard Date() < deadline else { refused = .expired; return false }
                     }
                     guard asked == signOuts else { return false }
-                    refused = stopReason(truckSaidParked: truckSaidParked)
+                    refused = stopReason(sensorLags: lags())
                     if refused == nil, startedAt == nil { startedAt = Date() }
                     return refused == nil
                 }
-                if let said { return (said, startedAt, refused ?? stopReason(truckSaidParked: truckSaidParked) ?? .busy) }
+                if let said { return (said, startedAt, refused ?? stopReason(sensorLags: lags()) ?? .busy) }
             }
             reason = .no_glasses
             await nap(0.5)
@@ -274,11 +274,21 @@ final class SpokenAlerts {
         return (0, nil, reason)
     }
 
-    // Between two sentences only a sign of driving stops it. The motion sensor can lag behind the truck's own word.
-    private func stopReason(truckSaidParked: Bool) -> Outcome? {
+    // Asked before every sentence: may the sensor still be reporting the drive that just ended? Only as long as something
+    // better says he is parked, and not after it has said anything else.
+    private func sensorLags(while parked: @escaping @MainActor () -> Bool) -> @MainActor () -> Bool {
+        var lags = true
+        return { [self] in
+            lags = lags && parked() && (motion.latest ?? .driving) == .driving
+            return lags
+        }
+    }
+
+    // Between two sentences only a sign of driving stops it.
+    private func stopReason(sensorLags: Bool) -> Outcome? {
         if isBusy { return .busy }
         let moving = ParkedCheck.decide(
-            speed: bridge.lastValidSpeedMps, speedAt: bridge.lastSpeedAt, engineOffAt: nil, motion: truckSaidParked ? nil : motion.latest
+            speed: bridge.lastValidSpeedMps, speedAt: bridge.lastSpeedAt, engineOffAt: nil, motion: sensorLags ? nil : motion.latest
         ) == .driving
         if moving { return .driving }
         return bridge.glassesHaveSound() ? nil : .no_glasses
@@ -297,16 +307,14 @@ final class SpokenAlerts {
         guard isSignedIn, !isBusy else { return }
         // The same trust, counted from the last words he heard.
         let heardAt = last.map(\.at), asked = signOuts
-        var trusted: Bool { ParkedCheck.isFresh(heardAt, maxAge: Self.pressTrust, now: Date()) }
+        let trusted = { ParkedCheck.isFresh(heardAt, maxAge: Self.pressTrust, now: Date()) }
         motion.start()
         defer { motion.stop() }
-        guard await mayReadLast(trusted: trusted), asked == signOuts else { return }
+        guard await mayReadLast(trusted: trusted()), asked == signOuts else { return }
         let words = last.map { $0.item.more ?? $0.item.say } ?? WavesLine.nothingToRead
-        // The sensor can still report the drive that just ended. Once it has said anything else, driving means driving.
-        var lagging = true
+        let lags = sensorLags(while: trusted)
         _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
-            lagging = lagging && trusted && motion.latest.map { $0 == .driving } ?? true
-            return asked == signOuts && stopReason(truckSaidParked: lagging) == nil
+            asked == signOuts && stopReason(sensorLags: lags()) == nil
         }
         if asked == signOuts { last?.at = Date() }
     }
