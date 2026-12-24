@@ -8589,6 +8589,14 @@ customer's prior completed visit had a different technician and the assigned
 technician has no prior completed visit at that account). It uses the newest linked project's token
 among projects with both `prep_token` and `prep_sent_at`; otherwise it uses
 the visit's `prep_token` only when the visit has `prep_sent_at`, or null.
+Under
+`GATE_FIRST_STOP_RUN_TEXT` (with `GATE_ONE_TEXT_PER_CUSTOMER_DAY`), only on the visit's own ET day, the holder payload also
+carries `runHomes` when the visit is in a run of the same customer's homes back to back
+(`services/first-stop-run.js`): one entry per visit still on the day, in order, with exactly `address` (street line),
+`service`, `windowStart` (null when the hour is not promised) and `state`; no ids, tokens, notes, access codes, city or
+coordinates. The link opens with no sign-in and is also sent to an account's service contacts, so the key is absent on
+any account with a service contact or a third-party payer (`linkReachesOnlyAccountHolder`, the add-a-service cards' rule),
+on a failed read, and always for `scope: 'visit_recipient'`. The page polls every 60 s while a listed home is still ahead.
 A non-null token fans out to `/prep/:token`. `en_route` additionally returns live tech coords + ETA
 from Bouncie. The `complete` summary additionally hands out secondary bearer
 tokens — `serviceReportToken` (`report_view_token`), `invoiceToken`, a

@@ -1135,7 +1135,9 @@ async function finalizeVisitNotification(visitId, kind, smsOutcome, at = new Dat
   }
 }
 
-const NOTIFICATION_ATTEMPT_OUTCOMES = new Set(['sent', 'suppressed', 'retry', 'gate_off', 'unknown_delivery']);
+// 'covered' from the claim's OWNER: a text from another home of the same run already told the customer (first-stop-run.js),
+// so the claim settles as suppressed. A member covered by its own stop's text is never the owner.
+const NOTIFICATION_ATTEMPT_OUTCOMES = new Set(['sent', 'suppressed', 'retry', 'gate_off', 'unknown_delivery', 'covered']);
 // A claim is a lease: a `claimed` row older than this is reclaimable (its
 // owner's finalize failed or its process died). Sized well above any
 // plausible send (a multi-contact Twilio loop takes seconds, not minutes);
