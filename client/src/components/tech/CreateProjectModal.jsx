@@ -12,6 +12,8 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import ProjectSignStep, { heldInvoiceOffered, canEditSignStep, signStepActions } from './ProjectSignStep';
 import WdoSignaturePad from './WdoSignaturePad';
+import { OFFICIAL_FORMS, PRE_TREATMENT_CERTIFICATE_TYPE, WDO_PROJECT_TYPE } from '../../lib/officialForms';
+import useSavedReport from '../../hooks/useSavedReport';
 import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
@@ -26,7 +28,7 @@ import PhotoPickButton from './PhotoPickButton';
 import useDictationPending from '../../hooks/dictationPending';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import {
-  ActionFeedback, Button, Checkbox, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
+  ActionFeedback, Button, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
 } from '../ui';
 import {
   useCustomerCards,
@@ -35,8 +37,8 @@ import {
   isCardExpired,
 } from '../../hooks/useCustomerCards';
 
-const WDO_PROJECT_TYPE = 'wdo_inspection';
-const PRE_TREATMENT_CERTIFICATE_TYPE = 'pre_treatment_termite_certificate';
+// Tells the page behind this form to stay where it is: tapping the visit again opens the saved form here.
+const SAVED_FOR_LATER = { savedForLater: true };
 const BANK_PAYMENT_METHOD_TYPES = new Set(['ach', 'us_bank_account', 'bank', 'bank_account']);
 // project_photos.caption is varchar(200) — a longer description (typed or
 // seeded by the prior-treatment extractor) fails the INSERT after the image
@@ -55,7 +57,6 @@ const RESULTS = 'overflow-hidden rounded-[10px] border border-solid border-zinc-
  *   onClose, onCreated         modal callbacks
  *   defaultCustomerId          pre-fill customer (e.g. from a scheduled service)
  *   defaultScheduledServiceId  link back to the scheduled visit
- *   allowAiDraft               admin-only report writer helper
  *
  * Audit focus:
  * - Photo upload pipeline: photos are attached client-side before save.
@@ -302,6 +303,23 @@ function assertDelivered(sent, documentLabel, withInvoice = false) {
   throw new Error(`${noun} not delivered. Please retry.`);
 }
 
+// In the order fieldsSnapshot writes them, so an untouched report is not called unsaved.
+function savedReportFields(project) {
+  const findings = typeof project.findings === 'string' ? JSON.parse(project.findings) : project.findings;
+  return {
+    projectDate: dateInputValueFrom(project.project_date),
+    title: project.title || '',
+    findings: findings || {},
+    recommendations: project.recommendations || '',
+  };
+}
+
+function SavedReportNotice({ status, photos, retry }) {
+  if (status === 'failed') return <ActionFeedback error onRetry={retry}>Could not load the saved report.</ActionFeedback>;
+  if (status === 'loading') return <ActionFeedback>Loading the saved report…</ActionFeedback>;
+  return photos > 0 && <p className="m-0">{photos} photo{photos === 1 ? '' : 's'} already saved with this report.</p>;
+}
+
 // The licensee signing is the person on this phone; the server withholds an expired license number.
 function signerFrom({ applicators, sessionTechnicianId }) {
   const technician = applicators?.find(({ id }) => id === sessionTechnicianId);
@@ -395,6 +413,7 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
   defaultCustomerId, defaultScheduledServiceId,
+  resumeProjectId = null, // an official form saved for later: it opens here again
   defaultCustomerLabel,
   defaultProjectDate,
   // The linked visit's NET price (estimated_price = final price after line
@@ -406,7 +425,6 @@ export default function CreateProjectModal({
   defaultInspectionFee = '',
   defaultProjectType = '',
   allowedProjectTypes = null,
-  allowAiDraft = false,
   // Invoice delivery + project close endpoints are admin-only, so only the office
   // gets them. A technician sends the signed report alone; the office bills and closes.
   allowInvoiceCompletion = false,
@@ -490,11 +508,9 @@ export default function CreateProjectModal({
   const [findings, setFindings] = useState({});
   const [recommendations, setRecommendations] = useState('');
   const [saving, setSaving] = useState(false);
-  const [aiWriting, setAiWriting] = useState(false);
   // A mic (the recommendations box or a finding field) is recording or transcribing: its words
-  // are still on the way, so Save and AI draft wait instead of reading the fields without them.
+  // are still on the way, so Save waits instead of reading the fields without them.
   const dictationPending = useDictationPending();
-  const [aiUseComms, setAiUseComms] = useState(true);
   const [error, setError] = useState(null);
   const [createdProject, setCreatedProject] = useState(null);
   // The fields as the server last stored them; null until the first save.
@@ -526,9 +542,12 @@ export default function CreateProjectModal({
   const [completionBusy, setCompletionBusy] = useState(false);
   const [completionAction, setCompletionAction] = useState(null);
 
+  // What the page behind is told about a saved report that was not finished here.
+  const savedOutcome = OFFICIAL_FORMS.includes(projectType) ? SAVED_FOR_LATER : undefined;
+
   async function requestClose() {
     if (hasUnsavedEdits && !(await confirm('Discard unsaved report edits?', { confirmLabel: 'Discard' }))) return;
-    if (createdProject && onCreated) onCreated(createdProject);
+    if (createdProject && onCreated) onCreated(createdProject, savedOutcome);
     onClose?.();
   }
 
@@ -759,6 +778,22 @@ export default function CreateProjectModal({
     setShowDraftPrompt(false);
   }
 
+  const savedReport = useSavedReport(resumeProjectId, {
+    onDraft: (project) => {
+      const saved = savedReportFields(project);
+      setFindings(saved.findings);
+      setProjectDate(saved.projectDate);
+      setTitle(saved.title);
+      setRecommendations(saved.recommendations);
+      setWdoPropertyProfile(project.property_profile || null);
+      setWdoHistory(project.wdo_history || null);
+      setSavedFields(JSON.stringify(saved));
+      setCreatedProject(project);
+    },
+    // It went out since the list loaded: the page behind opens it in the report editor.
+    onSent: (project) => { onCreated?.(project); onClose?.(); },
+  });
+
   const loadTypes = useCallback(async () => {
     setTypesFailed(false);
     try {
@@ -817,7 +852,8 @@ export default function CreateProjectModal({
     return () => { active = false; clearTimeout(t); };
   }, [serviceSearch]);
 
-  const typeCfg = typesRegistry && projectType ? typesRegistry[projectType] : null;
+  // The fields wait for a saved report: the fills below only ever write blanks, and must not run ahead of it.
+  const typeCfg = savedReport.status === 'ready' && typesRegistry && projectType ? typesRegistry[projectType] : null;
   const addressFieldKey = getProjectAddressFieldKey(typeCfg?.findingsFields);
   const typeFieldKeys = useMemo(
     () => new Set((typeCfg?.findingsFields || []).map((f) => f.key)),
@@ -1343,40 +1379,6 @@ export default function CreateProjectModal({
     setFindings(prev => applyHistoryToWdoFindings(prev, history, { overwrite: true }));
   }
 
-  async function handleAiDraft() {
-    if (dictationPending) return setError('Finish dictating first. The words are still being typed in.');
-    if (!projectType) return setError('Pick a project type first');
-    const hasFindings = Object.values(findings).some(v => String(v || '').trim());
-    if (!hasFindings && !recommendations.trim()) return setError('Add at least one finding or quick note before drafting');
-    if (recommendations.trim() && recommendations.includes('WHAT WE INSPECTED')
-      && !(await confirm('Replace the current AI draft?', { confirmLabel: 'Replace' }))) return;
-    setAiWriting(true);
-    setError(null);
-    try {
-      const d = await adminFetch('/admin/projects/ai-write-preview', {
-        method: 'POST',
-        body: {
-          customer_id: customerId || null,
-          project_type: projectType,
-          project_date: projectDate || null,
-          findings,
-          recommendations,
-          include_communications: aiUseComms,
-        },
-      });
-      const data = await d.json();
-      if (!d.ok) throw new Error(data?.error || 'AI draft failed');
-      if (data.report) {
-        userDirtyRef.current = true;
-        setRecommendations(data.report.trim());
-      }
-    } catch (e) {
-      setError(e.message || 'AI draft failed');
-    } finally {
-      setAiWriting(false);
-    }
-  }
-
   // When a tech looks up and picks a client, pull their most recent scheduled
   // service and pre-fill the report's service title + date so they don't
   // re-type what's already on the schedule. Title only fills when still blank
@@ -1455,7 +1457,7 @@ export default function CreateProjectModal({
   }
 
   async function handleTreatmentPhotoExtract(file) {
-    if (!file || saving || aiWriting) return;
+    if (!file || saving) return;
     const seq = ++treatmentExtractSeqRef.current;
     const started = {
       customer: customerIdRef.current,
@@ -1649,7 +1651,7 @@ export default function CreateProjectModal({
   const handleSave = () => runSave(async () => {
     const project = await persistReport();
     if (!project) return;
-    onCreated?.(project);
+    onCreated?.(project, savedOutcome);
     onClose?.();
   });
 
@@ -2011,7 +2013,7 @@ export default function CreateProjectModal({
       if (options?.completed) {
         onCreated(project, { completed: true, invoice: options.invoice || null });
       } else {
-        onCreated(project);
+        onCreated(project, savedOutcome);
       }
     }
     onClose?.();
@@ -2020,7 +2022,7 @@ export default function CreateProjectModal({
   // The button beside a field's label.
   function fieldAction(key) {
     if (projectType === WDO_PROJECT_TYPE && key === 'previous_treatment_notes') {
-      const shared = { disabled: saving || aiWriting || readingPhoto, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
+      const shared = { disabled: saving || readingPhoto, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
       return (
         <div className="flex gap-2">
           <PhotoPickButton {...shared} label="Previous treatment photo, camera" camera data-wdo-prior-treatment-source="camera">{readingPhoto ? 'Reading…' : 'Camera'}</PhotoPickButton>
@@ -2037,7 +2039,7 @@ export default function CreateProjectModal({
 
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
-  const cannotSave = saving || dictationPending || readingPhoto || !projectType || !customerId;
+  const cannotSave = saving || savedReport.status !== 'ready' || dictationPending || readingPhoto || !projectType || !customerId;
   const sendActions = { card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish };
 
   return (
@@ -2054,7 +2056,8 @@ export default function CreateProjectModal({
         <SheetBody onInput={() => { userDirtyRef.current = true; }}>
           {/* Locked from the first tap, so what is signed, saved and sent is what the form shows. */}
           <fieldset disabled={saving || Boolean(signStep)} className="m-0 grid min-w-0 grid-cols-1 content-start gap-4 border-0 p-0 disabled:pointer-events-none">
-          {showDraftPrompt && !createdProject && (
+          <SavedReportNotice {...savedReport} />
+          {showDraftPrompt && !createdProject && !resumeProjectId && (
             <div className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
               <h3 className="m-0 text-16 font-semibold">Restore saved draft?</h3>
               <p className="m-0 text-ink-secondary">
@@ -2157,7 +2160,7 @@ export default function CreateProjectModal({
                   onApplyProfile={applyWdoProfile}
                   onApplyHistory={applyWdoHistory}
                   onEvidencePhotoSelected={(file) => queuePhoto(file, 'previous_treatment')}
-                  disabled={saving || aiWriting}
+                  disabled={saving}
                 />
               )}
               {typeCfg.findingsFields
@@ -2185,33 +2188,15 @@ export default function CreateProjectModal({
                   );
                 })}
               <div className="grid gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="ui-label" htmlFor="create-project-notes">Recommendations / notes</label>
-                  {allowAiDraft && (
-                    <Button className="shrink-0" onClick={handleAiDraft} disabled={aiWriting || saving || !projectType || dictationPending}>
-                      {aiWriting ? 'Drafting...' : 'AI draft'}
-                    </Button>
-                  )}
-                </div>
-                {allowAiDraft && (
-                  <Checkbox
-                    id="create-project-ai-comms"
-                    name="ai_include_communications"
-                    label="Include recent customer calls/texts/emails in AI draft"
-                    checked={aiUseComms}
-                    onChange={(e) => setAiUseComms(e.target.checked)}
-                  />
-                )}
-                {/* The AI draft replaces this text, so the microphone stops while it runs and a late chunk is dropped. */}
+                <label className="ui-label" htmlFor="create-project-notes">Recommendations / notes</label>
                 <DictationTextarea
                   id="create-project-notes"
                   rows={6}
                   value={recommendations}
                   onChange={(e) => setRecommendations(e.target.value)}
                   dictationContext={{ customerId }}
-                  micDisabled={aiWriting || saving}
+                  micDisabled={saving}
                   onDictate={(text) => {
-                    if (aiWriting) return;
                     userDirtyRef.current = true;
                     setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
                   }}
