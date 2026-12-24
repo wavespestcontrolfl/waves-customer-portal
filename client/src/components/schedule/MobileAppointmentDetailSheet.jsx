@@ -44,6 +44,7 @@ import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
 import PrepaidYearBox from './PrepaidYearBox';
+import SameDayJobs from './SameDayJobs';
 import VisitAgreementBanner from './VisitAgreementBanner';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
@@ -1076,6 +1077,8 @@ export default function MobileAppointmentDetailSheet({
             </div>
           )}
         </section>
+
+        <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} />
 
         {/* Estimate provenance — quoted vs current, plus the exact payment
             posture (annual prepay / setup fee / deposit) from the estimate.

@@ -1155,6 +1155,7 @@ app.use('/api/admin/schedule/reminders', require('./routes/admin-calendar-remind
 app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'));
 app.use('/api/admin/schedule/:visitId/visit-notes', require('./routes/admin-visit-notes'));
 app.use('/api/admin/schedule/:visitId/prepaid-year', require('./routes/admin-prepaid-year'));
+app.use('/api/admin/schedule/:visitId/same-day-jobs', require('./routes/admin-same-day-jobs'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
