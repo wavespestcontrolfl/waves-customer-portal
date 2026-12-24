@@ -969,7 +969,7 @@ async function neighborhoodGateEntriesForVisits(conn, visits) {
   for (const [visitId, n] of visitNeighborhood) {
     const list = byNeighborhood.get(n);
     // Said from this very stop, so the stop has answered; another stop's report leaves this one free to say the same.
-    if (list?.length) out.set(visitId, list.map((e) => ({ ...e, failed_here: failed.has(`${visitId}:${e.id}`) })));
+    if (list?.length) out.set(visitId, list.map((e) => ({ ...e, failed_here: failed.has(`${visitId}:${e.id}`) || undefined })));
   }
   return out;
 }
