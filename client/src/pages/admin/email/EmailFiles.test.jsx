@@ -282,3 +282,8 @@ it("a scheduled email carries its files and brings them back", async () => {
   await edit(() => editor.handleComposeSchedule("2027-01-05T09:00"));
   expect(sent("schedule")).toMatchObject({ fileIds: ["f1"], draftText: "Here" });
 });
+
+it("offers every kind of file, not only photos", () => {
+  render(<Screen replyId="e1" />);
+  expect(document.querySelector("input[type=file]").accept).toBe("");
+});

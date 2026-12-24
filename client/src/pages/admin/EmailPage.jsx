@@ -130,6 +130,6 @@ export default function EmailPage({ navigation, active }) {
         <EmailActivityDisclosure mailbox={mailbox} pane={pane} />
       </>}
     <EmailComposer active={active && connected} editor={mailEditor} onSent={mailbox.loadStats} />
-    <UndoSend editor={editor} nameFor={(slot) => slot === `reply:${mailbox.selectedEmail?.id}` && mailbox.selectedEmail.from_name} />
+    <UndoSend editor={editor} nameFor={(to) => to === mailbox.selectedEmail?.from_address && mailbox.selectedEmail.from_name} />
   </UiSurface>;
 }

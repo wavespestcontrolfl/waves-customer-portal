@@ -202,3 +202,15 @@ it("shows the box's buttons only once it is tapped, even over words already in i
   fireEvent.focus(back.getByRole("textbox", { name: "Reply" }));
   for (const name of names) expect(back.getByRole("button", { name })).toBeInTheDocument();
 });
+
+it("names the address an email goes to while it waits, not the service that relayed it", async () => {
+  a.reply_to = "customer@example.invalid";
+  try {
+    await openEmail(390);
+    fireEvent.click(screen.getByRole("button", { name: "Reply", exact: true }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply" }), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByText("Sending to customer@example.invalid")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  } finally { delete a.reply_to; }
+});

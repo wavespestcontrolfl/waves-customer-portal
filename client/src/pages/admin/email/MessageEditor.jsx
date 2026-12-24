@@ -32,7 +32,7 @@ export default function MessageEditor({ active, busy, text, setText, customerId,
         <Textarea {...field} ref={inputRef} rows={1} value={text} onChange={(event) => setText(event.target.value)}
           placeholder={inUse ? placeholder : undefined} className="ask-bar__input" />
       </div>
-      <AskBarTools shown={inUse} attaching={busy} accept={undefined} addLabel="Attach"
+      <AskBarTools shown={inUse} attaching={busy} accept="" addLabel="Attach"
         addAttachments={(picked) => editor.attachFiles(replyId, [...picked])}
         extra={<>{tools}<EmailQuickLinks active={active} recipient={recipient} disabled={busy} onInsert={onInsertLink} /></>}>
         <DictationButton title="Talk to text" size={38} disabled={busy || !active} dictationContext={{ customerId }} onActiveChange={setHearing}

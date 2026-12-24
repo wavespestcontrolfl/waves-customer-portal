@@ -19,7 +19,7 @@ export default function UndoSend({ editor, nameFor }) {
   if (!held && !sendingNow) return null;
   return <div className="tech-field fixed inset-x-4 z-[1001] mx-auto max-w-xl" style={{ top: "calc(env(safe-area-inset-top, 0px) + 56px)" }}>
     <div className="tf-open-row tf-hold-pill tf-hold-pill--finished">
-      <strong role="status" className="min-w-0 truncate">{held ? `Sending to ${nameFor?.(held.slot) || held.to}` : "Sending…"}</strong>
+      <strong role="status" className="min-w-0 truncate">{held ? `Sending to ${nameFor?.(held.to) || held.to}` : "Sending…"}</strong>
       {held && <span className="flex shrink-0 items-center"><SecondsLeft key={held.until} until={held.until} />
         <button type="button" className="tf-hold-pill-undo" onClick={undoSend}>Undo</button></span>}
     </div>
