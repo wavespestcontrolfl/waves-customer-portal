@@ -440,6 +440,142 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     });
   });
 
+  // A web lead's lawn quote was refused at accept as an old lawn price: its priced request is saved under the
+  // automation record, where the page did not look, so the page had no current lawn schedule to offer.
+  describe('a quote made from a web lead that includes lawn care', () => {
+    const leadDraft = async (serviceInterest, edit = () => {}, turf = 4500) => {
+      const { buildAutomatedLeadDraftEstimate, evaluateLeadEstimateAutomationReadiness } = require('../services/lead-estimate-automation');
+      const address = '100 Example Lane, Sarasota, FL 34232';
+      const intake = { serviceInterest, fullAddress: address, normalizedAddress: { line1: '100 Example Lane', city: 'Sarasota', state: 'FL', zip: '34232' }, email: 'jordan@example.com' };
+      const customer = { service_interest: serviceInterest, address, email: 'jordan@example.com' };
+      const body = { propertyType: 'Single Family', stories: 1 };
+      const readiness = evaluateLeadEstimateAutomationReadiness({ intake, customer, body, phone: '+19415550101', serviceInterest });
+      const draft = await buildAutomatedLeadDraftEstimate({
+        intake, customer, body, readiness,
+        measurements: { homeSqFt: 2000, lotSqFt: 8000, stories: 1, source: 'county_assessed', turf: { estimatedTurfSf: turf, turfSource: 'satellite', turfCappedToParcel: false } },
+      });
+      expect(draft.automation.status).toBe('generated');
+      edit(draft.estimateData, draft);
+      return draft;
+    };
+    const openAndAccept = async (draft) => {
+      const { estimateId, token } = await estimateFixture(mockTransaction, {
+        monthly: draft.monthly, annual: draft.annual, onetime: draft.oneTimeTotal, estimateData: draft.estimateData,
+      });
+      const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+      const res = await putAccept(token);
+      return { estimateId, pricing, status: res.status, body: await res.json() };
+    };
+    const firstBill = async (estimateId) => {
+      const customer = await customerForEstimate(estimateId);
+      const [invoice] = await mockTransaction('invoices').where({ customer_id: customer.id });
+      return Number(invoice ? invoice.total : customer.per_application_fee);
+    };
+    const lawnLine = (data) => data.engineResult.lineItems.find((line) => line.service === 'lawn_care');
+
+    test.each([
+      ['lawn alone', 'Lawn Care', 576, 64],
+      ['lawn with pest', 'Lawn Care + Pest Control', 921.6, 158.4],
+    ])('%s: the saved price is the one on the page and the first bill', async (_name, interest, annual, bill) => {
+      const draft = await leadDraft(interest);
+      expect(draft.annual).toBe(annual);
+      const { estimateId, pricing, status } = await openAndAccept(draft);
+      expect(status).toBe(200);
+      expect(pricing.quoteRequired).not.toBe(true);
+      const sections = pricing.services.map((s) => s.frequencies.find((f) => f.key === s.defaultFrequencyKey) || s.frequencies[0]);
+      expect(sections.reduce((cents, f) => cents + Math.round(f.annual * 100), 0) / 100).toBe(annual);
+      expect(sections.reduce((cents, f) => cents + Math.round(f.perTreatment * 100), 0) / 100).toBe(bill);
+      const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
+      expect(Number(saved.annual_total)).toBe(annual);
+      expect(await firstBill(estimateId)).toBe(bill);
+    });
+
+    test('one already sent, with the refused page frozen on it, can be accepted too', async () => {
+      const draft = await leadDraft('Lawn Care', (data) => {
+        data.sendSnapshot = { pricingBundle: { quoteRequired: true, quoteRequiredReason: 'legacy_lawn_pricing_requote', fallback: 'no_engine_inputs', frequencies: [{ key: 'quarterly', label: 'Quarterly', monthly: 48, annual: 576 }] } };
+      });
+      const { estimateId, status } = await openAndAccept(draft);
+      expect(status).toBe(200);
+      expect(await firstBill(estimateId)).toBe(64);
+    });
+
+    test('one saved before the minimum was stamped offers no schedule below it', async () => {
+      const draft = await leadDraft('Lawn Care', (data) => { delete data.engineResult.pricingMetadata.lawnMinimumPerVisitAfterDiscount; }, 2500);
+      const { pricing, status } = await openAndAccept(draft);
+      expect(status).toBe(200);
+      const [{ frequencies }] = pricing.services;
+      expect(frequencies.length).toBeGreaterThan(1);
+      for (const f of frequencies) expect(f.perTreatment).toBeGreaterThanOrEqual(55);
+    });
+
+    test('accepted on another schedule, it still opens as an accepted quote', async () => {
+      const draft = await leadDraft('Lawn Care', (data) => {
+        data.sendSnapshot = { pricingBundle: { quoteRequired: true, quoteRequiredReason: 'legacy_lawn_pricing_requote', fallback: 'no_engine_inputs', frequencies: [{ key: 'quarterly', label: 'Quarterly', monthly: 48, annual: 576 }] } };
+      });
+      const { estimateId, token } = await estimateFixture(mockTransaction, {
+        monthly: draft.monthly, annual: draft.annual, onetime: draft.oneTimeTotal, estimateData: draft.estimateData,
+      });
+      expect((await putAccept(token, { selectedFrequency: 'premium' })).status).toBe(200);
+      const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
+      expect([Number(saved.annual_total), saved.accepted_frequency_key]).toEqual([768, 'premium']);
+      require('../services/estimate-pricing-cache').clearEstimatePricingCache(estimateId); // as after ten minutes
+      const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+      expect(pricing.quoteRequired).not.toBe(true);
+      expect(pricing.services[0].frequencies.find((f) => f.key === 'premium').annual).toBe(768);
+    });
+
+    test('a retired lawn schedule is still refused', async () => {
+      const draft = await leadDraft('Lawn Care', (data) => {
+        data.automation.draftEstimateAutomation.engineInput.services.lawn.tier = 'basic';
+        Object.assign(lawnLine(data), { tier: 'basic', program: 'basic', frequency: 4, visitsPerYear: 4 });
+      });
+      const { status, body } = await openAndAccept(draft);
+      expect([status, body.reason]).toEqual([409, 'legacy_lawn_pricing_requote']);
+    });
+
+    test.each([
+      ['a new one', (data) => { expect(data.engineResult.pricingMetadata.lawnMinimumPerVisitAfterDiscount).toBe(55); }],
+      ['one saved before the minimum was stamped', (data) => { delete data.engineResult.pricingMetadata.lawnMinimumPerVisitAfterDiscount; }],
+    ])('a lawn small enough for the minimum price, %s, can be accepted at it', async (_name, edit) => {
+      const draft = await leadDraft('Lawn Care', edit, 1500);
+      expect(draft.annual).toBe(495);
+      const { estimateId, status } = await openAndAccept(draft);
+      expect(status).toBe(200);
+      expect(Number((await mockTransaction('estimates').where({ id: estimateId }).first()).annual_total)).toBe(495);
+      expect(await firstBill(estimateId)).toBe(55);
+    });
+
+    // The page is not proven to open these at the price that was sent, so they stay with the office as before.
+    test.each([
+      ['a price edited since', 'Lawn Care', (data, draft) => { Object.assign(lawnLine(data), { annual: 540, monthly: 45 }); Object.assign(draft, { annual: 540, monthly: 45 }); }],
+      ['a price edited by one cent', 'Lawn Care', (data, draft) => { lawnLine(data).annual = 575.99; Object.assign(draft, { annual: 575.99 }); }],
+      ['a lawn schedule edited at the same price', 'Lawn Care + Pest Control', (data) => { Object.assign(lawnLine(data), { frequency: 12, visitsPerYear: 12 }); }],
+      ['a price per application edited by one cent', 'Lawn Care', (data) => { lawnLine(data).perApp = 63.99; }],
+      ['one held for manual review', 'Lawn Care', (data) => { Object.assign(data.automation.draftEstimateAutomation, { status: 'manual_review_required', generated: false }); }],
+      ['one marked for the office to price', 'Lawn Care', (data) => { Object.assign(data, { quoteRequired: true, quoteRequiredReason: 'property_type_unresolved' }); }],
+      ['a one-time charge added since', 'Lawn Care', (data, draft) => { Object.assign(draft, { oneTimeTotal: 50 }); }],
+      ['lawn with monthly pest', 'Lawn Care + Monthly Pest Control', () => {}],
+      ['lawn with every-other-month pest', 'Lawn Care + Bi-Monthly Pest Control', () => {}],
+      ['lawn with another service', 'Lawn Care + Mosquito', () => {}],
+    ])('%s stays with the office', async (_name, interest, edit) => {
+      const { status, body } = await openAndAccept(await leadDraft(interest, edit));
+      expect([status, body.reason]).toEqual([409, 'legacy_lawn_pricing_requote']);
+    });
+
+    test('a saved request the engine no longer takes stays with the office', () => {
+      const { replayLeadLawnDraft } = require('../services/lead-lawn-draft-inputs');
+      const estData = { automation: { draftEstimateAutomation: { engineInput: { services: { lawn: {} } } } }, engineResult: { lineItems: [{ service: 'lawn_care' }] } };
+      expect(replayLeadLawnDraft(estData, {}, () => { throw new Error('old value'); })).toBeNull();
+    });
+
+    test('pest alone is as it was', async () => {
+      const { estimateId, pricing, status } = await openAndAccept(await leadDraft('Pest Control'));
+      expect(status).toBe(200);
+      expect(pricing.services[0].frequencies.map((f) => [f.key, f.annual])).toEqual([['quarterly', 448], ['bi_monthly', 591.36], ['monthly', 1048.32]]);
+      expect(await firstBill(estimateId)).toBe(211);
+    });
+  });
+
   // ---------------------------------------------------------------------
   // Round 1 (#5311): identity-scoped exemption + parked minted customer.
   // ---------------------------------------------------------------------

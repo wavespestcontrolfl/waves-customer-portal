@@ -703,6 +703,11 @@ function compactLineItem(item = {}) {
   };
 }
 
+// The lawn minimum this quote was priced under. Without it a later read takes the quote as older than the minimum.
+function lawnMinimumMetadataStamp({ lawnMinimumPerVisitAfterDiscount: minimum }) {
+  return Number.isFinite(minimum) ? { lawnMinimumPerVisitAfterDiscount: minimum } : {};
+}
+
 function year1PrepayMetadataStamp(meta) {
   return meta && meta.year1PrepayNoPercent === true ? { year1PrepayNoPercent: true } : {};
 }
@@ -795,6 +800,7 @@ function compactLeadPricingMetadata(estimate) {
       ...compactLeadPricingExtraFlags(estimate),
       ...pestFloorMetadataStamps(estimate.pricingMetadata),
       ...year1PrepayMetadataStamp(estimate.pricingMetadata),
+      ...lawnMinimumMetadataStamp(estimate.pricingMetadata),
     },
   };
 }
