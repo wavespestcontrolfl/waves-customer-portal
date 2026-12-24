@@ -5,55 +5,24 @@
  *
  * Aggregates the EXISTING per-domain engines — nothing here computes a new
  * judgment about a property:
- *   - Pest: the pest-pressure engine's stored score (0–5, lower is better),
- *     shown in its native scale; for the composite it is linearly rescaled
- *     (0→100, 5→0) — a unit change, not a new score. All customer-visibility
- *     gates of `buildPestPressureCustomerView` are honored.
- *   - Termite / Mosquito: protection PRESENCE only (bond, stations, program)
- *     — never folded into the composite number as an invented value.
+ *   - Pest / Termite / Mosquito: protection PRESENCE only (program, bond,
+ *     stations). No visit is scored for the customer (owner 2026-12-24).
  *   - Lawn and Trees & Shrubs are not scored (owner 2026-12-22), so they are
  *     not on this card; the visit reports show their photos and findings.
  *   - Irrigation: latest `lawn_water_intake_snapshots` status — surfaced as
  *     a status chip with the snapshot's own interpretation, never a number.
- *
- * The composite `overall` is the plain mean of the CONDITION components that
- * actually have a score (today only pest) — equal weights, no
- * invented weighting. `delta` compares only components that have BOTH a
- * current and a previous value, so movement always reflects real data.
  *
  * Every reader fails soft: a broken domain query degrades that component to
  * `not_monitored`/`pending` rather than breaking the endpoint.
  */
 
 const db = require('../models/db');
-const {
-  loadActiveConfig,
-  loadHistoryForCustomer,
-} = require('./pest-pressure/store');
-const { buildPestPressureCustomerView } = require('./pest-pressure/customer-view');
-const { isOneTimePressureExcludedRecord } = require('./pest-pressure/one-time-exclusion');
-const { isComparable } = require('./pest-pressure/score-scale');
 const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
 const { getAreaRainfall } = require('./lawn-water-area');
 const { dateOnlyString } = require('../utils/date-only');
 // ET calendar discipline: elapsed-millisecond day math drifts across DST
 // seams, so windows come from the shared ET helpers.
 const { etDateString, addETDays } = require('../utils/datetime-et');
-
-// Pest pressure (0–5, lower is better) → 0–100 health orientation for the
-// composite. Pure linear rescale of the engine's own output.
-function pressureToHealth(pressure) {
-  if (pressure == null || !Number.isFinite(Number(pressure))) return null;
-  const clamped = Math.max(0, Math.min(5, Number(pressure)));
-  return Math.round(((5 - clamped) / 5) * 100);
-}
-
-function movementReason(delta) {
-  if (delta == null) return null;
-  if (delta > 0) return `Up ${delta} point${delta === 1 ? '' : 's'} since your last assessment.`;
-  if (delta < 0) return `Down ${Math.abs(delta)} point${delta === -1 ? '' : 's'} since your last assessment.`;
-  return 'Holding steady since your last assessment.';
-}
 
 // Active recurring coverage — the canonical OWNERSHIP mechanism end to
 // end: loadOwnedRecurringServiceKeys applies the WaveGuard lane's full
@@ -81,114 +50,9 @@ async function loadActiveLineSet(customerId, knex) {
   return lines;
 }
 
-async function pestComponent(customerId, knex, activeLines) {
-  const base = { key: 'pest', label: 'Pest Pressure' };
-  const config = await loadActiveConfig(knex).catch(() => null);
-  // One PAGE → three bulk loads (full score rows, service records, and the
-  // rows' scheduled services live behind a lazy memo), then visibility is
-  // evaluated in memory — per-row lookups made one dashboard request cost
-  // hundreds of sequential queries on hidden-row runs.
-  const walkPage = async (limit, startIndex) => {
-    const history = await loadHistoryForCustomer(knex, customerId, { serviceLine: 'pest', limit }).catch(() => []);
-    const rows = Array.isArray(history) ? history : [];
-    const ids = rows.map((r) => r?.service_record_id).filter(Boolean);
-    // Bulk equivalent of store.loadScoreForServiceRecord — same table, one
-    // whereIn instead of N lookups.
-    const [scoreRows, serviceRecords] = ids.length
-      ? await Promise.all([
-        knex('pest_pressure_scores').whereIn('service_record_id', ids).catch(() => []),
-        knex('service_records').whereIn('id', ids).catch(() => []),
-      ])
-      : [[], []];
-    const scoreByRecord = new Map(scoreRows.map((r) => [r.service_record_id, r]));
-    const recordById = new Map(serviceRecords.map((r) => [r.id, r]));
-    // Catalog-resolved one-time exclusion, memoized per scheduled service —
-    // resolved lazily so the common stop-at-first-row case pays one call.
-    // failClosed: on THIS surface a lookup error hides the score rather
-    // than risking a one-time score presented as recurring pressure.
-    const exclusionMemo = new Map();
-    const excludedFor = async (serviceRecord) => {
-      const key = serviceRecord.scheduled_service_id || serviceRecord.id;
-      if (!exclusionMemo.has(key)) {
-        exclusionMemo.set(
-          key,
-          await isOneTimePressureExcludedRecord(serviceRecord, knex, { failClosed: true }).catch(() => true),
-        );
-      }
-      return exclusionMemo.get(key);
-    };
-    const viewFor = async (rowRef) => {
-      if (!rowRef || !rowRef.service_record_id) return null;
-      const serviceRecord = recordById.get(rowRef.service_record_id) || null;
-      const oneTimeExcluded = serviceRecord ? await excludedFor(serviceRecord) : false;
-      return buildPestPressureCustomerView({
-        config,
-        scoreRow: scoreByRecord.get(rowRef.service_record_id) || rowRef,
-        serviceRecord,
-        historyRows: rows,
-        oneTimeExcluded,
-      });
-    };
-    // Walk newest → oldest: a row the customer must not see (one-time visit,
-    // opted-out service line) skips to the next VISIBLE score instead of
-    // hiding an older valid one. A visible-but-insufficient view stops the
-    // walk — surfacing an older score behind a newer insufficient one would
-    // be stale.
-    for (let i = startIndex; i < rows.length; i += 1) {
-      const view = await viewFor(rows[i]);
-      if (!view) continue;
-      if (view.score != null) {
-        const score = pressureToHealth(view.score);
-        // Previous point: the next OLDER row that passes the same visibility
-        // path and carries a displayed score — the same basis as the current
-        // value. (trend_delta reconstruction breaks after a manual override;
-        // raw displayed_score would leak rows the customer can't see.)
-        let previousScore = null;
-        for (let j = i + 1; j < rows.length; j += 1) {
-          // #4741: never diff a score against one recorded on the other scale
-          // (technician tap vs. pre-09-24 blended) - that is not a change.
-          if (!isComparable(rows[i].pressure_scale, rows[j].pressure_scale)) continue;
-          const olderView = await viewFor(rows[j]).catch(() => null);
-          if (olderView && olderView.score != null) {
-            previousScore = pressureToHealth(olderView.score);
-            break;
-          }
-        }
-        return {
-          outcome: {
-            ...base,
-            status: 'scored',
-            pressure: view.score,
-            maxPressure: view.maxScore,
-            pressureLabel: view.label,
-            score,
-            previousScore,
-            delta: score != null && previousScore != null ? score - previousScore : null,
-            reason: view.summary || null,
-            asOf: view.date,
-          },
-          count: rows.length,
-        };
-      }
-      return {
-        outcome: { ...base, status: 'pending', reason: view.summary || 'Pest Pressure will appear once enough service data is available.' },
-        count: rows.length,
-      };
-    }
-    return { outcome: null, count: rows.length };
-  };
-  // Small page covers the common case; when a FULL small page is entirely
-  // hidden (a run of one-time visits), re-walk a deeper page starting past
-  // the rows already examined. 60 rows ≈ 5 years of monthly visits — beyond
-  // that the fallback states are honest.
-  let result = await walkPage(6, 0);
-  if (!result.outcome && result.count === 6) {
-    result = await walkPage(60, 6);
-  }
-  if (result.outcome) return result.outcome;
-
-  const monitored = activeLines.has('pest');
-  if (monitored) {
+async function pestComponent(activeLines) {
+  const base = { key: 'pest', label: 'Pest' };
+  if (activeLines.has('pest')) {
     return { ...base, status: 'active', reason: 'Your pest protection program is active.' };
   }
   return { ...base, status: 'not_monitored', reason: 'No pest protection program on this property.' };
@@ -313,31 +177,12 @@ async function rainSummary(customerId, knex) {
   };
 }
 
-function composeOverall(components) {
-  const scoredNow = components.filter((c) => c.status === 'scored' && c.score != null);
-  if (!scoredNow.length) return { score: null, delta: null, componentCount: 0 };
-  const mean = (vals) => vals.reduce((a, b) => a + b, 0) / vals.length;
-  const score = Math.round(mean(scoredNow.map((c) => c.score)));
-  // Honest movement only: the delta must describe the SAME cohort as the
-  // displayed score. If any scored component lacks a previous value (a
-  // newly appearing component), showing a delta would attribute one
-  // component's movement to the whole composite — suppress it instead.
-  const paired = scoredNow.filter((c) => c.previousScore != null);
-  // Symmetric signed rounding: Math.round(-0.5) is -0 (serializes as 0),
-  // which would erase a half-point decline while +0.5 reports +1.
-  const roundSigned = (v) => Math.sign(v) * Math.round(Math.abs(v));
-  const delta = paired.length && paired.length === scoredNow.length
-    ? roundSigned(mean(paired.map((c) => c.score)) - mean(paired.map((c) => c.previousScore)))
-    : null;
-  return { score, delta, componentCount: scoredNow.length };
-}
-
 // PROPERTY SCOPING: customer_id IS the property scope on this surface. In
 // the portal's multi-property model each service property is its own
 // `customers` row under a shared account — POST /api/auth/select-property
 // (routes/auth.js) re-issues the session token for the TARGET property's
 // own customer id, so req.customerId always denotes exactly one property.
-// Assessments, pest history, bonds/stations, snapshots, rainfall area, and
+// Bonds/stations, snapshots, rainfall area, and
 // ownership rows are all keyed to that per-property row; nothing here can
 // mix sibling properties. (loadOwnedRecurringServiceKeys' streetScope
 // exists for the estimate flow's same-row multi-street edge and stays
@@ -346,7 +191,7 @@ async function buildPropertyScore(customerId, knex = db) {
   const settle = (promise, fallback) => promise.catch(() => fallback);
   const activeLines = await loadActiveLineSet(customerId, knex);
   const [pest, termite, mosquito, irrigation, rain] = await Promise.all([
-    settle(pestComponent(customerId, knex, activeLines), { key: 'pest', label: 'Pest Pressure', status: 'not_monitored', reason: null }),
+    settle(pestComponent(activeLines), { key: 'pest', label: 'Pest', status: 'not_monitored', reason: null }),
     settle(termiteComponent(customerId, knex, activeLines), { key: 'termite', label: 'Termite', status: 'not_monitored', reason: null }),
     settle(mosquitoComponent(customerId, knex, activeLines), { key: 'mosquito', label: 'Mosquito', status: 'not_monitored', reason: null }),
     settle(irrigationComponent(customerId, knex), { key: 'irrigation', label: 'Irrigation', status: 'not_monitored', reason: null }),
@@ -355,7 +200,6 @@ async function buildPropertyScore(customerId, knex = db) {
 
   const components = [pest, termite, mosquito, irrigation];
   return {
-    overall: composeOverall(components),
     components,
     rain,
     generatedAt: new Date().toISOString(),
@@ -365,5 +209,5 @@ async function buildPropertyScore(customerId, knex = db) {
 module.exports = {
   buildPropertyScore,
   // exported for tests
-  _test: { composeOverall, pressureToHealth, movementReason, loadActiveLineSet, pestComponent },
+  _test: { loadActiveLineSet, pestComponent },
 };

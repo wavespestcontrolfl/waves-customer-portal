@@ -1282,7 +1282,6 @@ app.use('/api/admin/prospects', require('./routes/admin-prospects'));
 // Trip link summary (staff only, read only).
 app.use('/api/admin/trip-link', require('./routes/admin-trip-link'));
 app.use('/api/admin/pricing-config', require('./routes/admin-pricing-config'));
-app.use('/api/admin/pest-pressure', require('./routes/admin-pest-pressure'));
 app.use('/api/admin/pricing-proposals', require('./routes/admin-pricing-proposals'));
 app.use('/api/admin/pricing-reality-check', require('./routes/admin-pricing-reality-check'));
 app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));

@@ -1,11 +1,12 @@
-// The trap map on the rodent trapping form (owner 2026-12-24): how many traps are on the
-// map, a chip for each to mark a capture, service or no access, and the full form's map
-// tool to add, move or retire one (FastCompleteStationMap.jsx). Nothing here has to be
-// answered.
+// The trap map on the rodent trapping form (owner 2026-12-24): the map itself, always shown,
+// to add, move or retire a trap (FastCompleteStationMap.jsx), how many traps are on it, and
+// on a check a chip for each to mark a capture, service or no access. A map that will not
+// load never holds the visit.
 import React, { useId } from 'react';
 import { Chip } from './FastCompleteParts';
 import { InspectedStations, inspectionSummary, pinLabel } from './FastCompleteStationInspection';
-import { LoadAgain, StationMapPart } from './FastCompleteStations';
+import { LoadAgain } from './FastCompleteStations';
+import StationMapEditor from './FastCompleteStationMap';
 
 function summaryOf(traps) {
   if (traps.state === 'loading') return 'Loading the traps…';
@@ -29,8 +30,8 @@ function TrapChips({ traps, locked }) {
   );
 }
 
-// `marking`: the traps are being checked today, so each can be marked.
-export default function TrapMapCard({ traps, marking, locked = false }) {
+// `marking`: the traps are being checked today, so each can be marked. `children`: the counts, when the map has none.
+export default function TrapMapCard({ traps, marking, locked = false, children }) {
   const titleId = useId();
   const Marks = traps.inspectionOnly ? InspectedStations : TrapChips;
   return (
@@ -38,8 +39,9 @@ export default function TrapMapCard({ traps, marking, locked = false }) {
       <h3 id={titleId} className="tech-visit-section-title">Trap map</h3>
       {!traps.map.open && <p className="tech-visit-muted" role="status">{summaryOf(traps)}</p>}
       <LoadAgain checks={traps} locked={locked} />
+      {traps.state === 'ready' && traps.map.image && <StationMapEditor map={traps.map} locked={locked} inPage />}
       {marking && !traps.map.open && traps.pinned.length > 0 && <Marks checks={traps} traps={traps} locked={locked} />}
-      <StationMapPart checks={traps} locked={locked} />
+      {!traps.map.open && children}
     </section>
   );
 }

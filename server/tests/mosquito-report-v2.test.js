@@ -24,24 +24,19 @@ function premium(overrides = {}) {
 }
 
 const FOG_APP = { id: 'app-1', method: 'fog_ulv', methodLabel: 'Yard misting' };
-const PRESSURE = { displayScore: '1.2', score: 1.2, maxScore: 5, label: 'Low', trend: 'down', showOnCustomerReport: true, enabled: true };
 
 function finding({ title = 'Observation', detail = '', severity = 'low', recommendation = '', category = 'observation' } = {}) {
   return { id: `f-${title}`, title, detail, severity, recommendation, category, zoneId: null };
 }
 
 describe('resolveStatusKey — honest status ladder', () => {
-  it('treated + nothing documented + low pressure → protected', () => {
-    expect(resolveStatusKey({ findings: [], treatedToday: true, pressureScore: 1.2 })).toBe('protected');
-  });
-
-  it('treated + nothing documented + untracked pressure → protected', () => {
-    expect(resolveStatusKey({ findings: [], treatedToday: true, pressureScore: null })).toBe('protected');
+  it('treated + nothing documented → protected', () => {
+    expect(resolveStatusKey({ findings: [], treatedToday: true })).toBe('protected');
   });
 
   it('documented activity without a recommendation is never protected', () => {
     const findings = [finding({ title: 'Mosquito activity near shrubs' })];
-    expect(resolveStatusKey({ findings, treatedToday: true, pressureScore: 1.0 })).toBe('watching');
+    expect(resolveStatusKey({ findings, treatedToday: true })).toBe('watching');
   });
 
   it('a recommendation → recommended; high severity + recommendation → action', () => {
@@ -59,13 +54,9 @@ describe('resolveStatusKey — honest status ladder', () => {
     expect(resolveStatusKey({
       findings: [finding({ title: 'No activity', category: 'no_activity' })],
       treatedToday: true,
-      pressureScore: null,
     })).toBe('protected');
   });
 
-  it('elevated pressure blocks protected even when treated', () => {
-    expect(resolveStatusKey({ findings: [], treatedToday: true, pressureScore: 3.8 })).toBe('watching');
-  });
 });
 
 describe('buildHabitat — watch items derive from finding text', () => {
@@ -189,13 +180,12 @@ describe('buildMosquitoReportV2 — assembly and guards', () => {
   it('assembles the payload for a treated, clean visit', () => {
     const out = buildMosquitoReportV2({
       premiumExperience: premium(),
-      pestPressure: PRESSURE,
       findings: [],
       applications: [FOG_APP],
     });
     expect(out.status.key).toBe('protected');
     expect(out.status.label).toBe('Yard protected');
-    expect(out.supportingMetric).toMatchObject({ kind: 'pressure', score: '1.2', caption: 'Mosquito pressure' });
+    expect(out.supportingMetric).toBeNull();
     expect(out.habitat.items).toHaveLength(5);
     expect(out.aiSummary.body).toBe('Yard treatment was completed today.');
   });
@@ -244,33 +234,6 @@ describe('buildMosquitoReportV2 — assembly and guards', () => {
       technicianReport: 'Your mosquito infestation is eliminated — the yard is guaranteed bite-free.',
     });
     expect(out.aiSummary.body).toBe('Yard treatment was completed today.');
-  });
-
-  it('keeps a rating-only metric when pressure is visible but still insufficient', () => {
-    const out = buildMosquitoReportV2({
-      premiumExperience: premium(),
-      pestPressure: {
-        displayScore: null, score: null, maxScore: 5,
-        showOnCustomerReport: true, enabled: true,
-        canCaptureClientRating: true,
-      },
-      findings: [],
-      applications: [FOG_APP],
-    });
-    expect(out.supportingMetric.kind).toBe('pressure');
-    expect(out.supportingMetric.score).toBeNull();
-    expect(out.supportingMetric.rating).not.toBeNull();
-  });
-
-  it('insufficient pressure with no rating capture falls through to activity', () => {
-    const out = buildMosquitoReportV2({
-      premiumExperience: premium(),
-      pestPressure: { displayScore: null, score: null, showOnCustomerReport: true, enabled: true },
-      activity: { levelWord: 'Light', score: 1, maxScore: 5, label: 'Mosquito Activity' },
-      findings: [],
-      applications: [FOG_APP],
-    });
-    expect(out.supportingMetric.kind).toBe('activity');
   });
 
   it('prefers safe technician copy in the hero summary slot', () => {

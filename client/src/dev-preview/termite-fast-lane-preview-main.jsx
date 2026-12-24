@@ -1,5 +1,5 @@
 /**
- * DEV HARNESS — the termite and trapping short forms (?visit=inspection, ?visit=trapping), the REAL components
+ * DEV HARNESS — the termite and trapping short forms (?visit=inspection, ?visit=trapping, with &traps=3 for a check), the REAL components
  * full-screen over synthetic data and a fake `request` (no network, no API,
  * no database). Served by `npx vite` at /preview-termite-fast-lane.html.
  * NOT part of the app build (no rollup input) — never a public route.
@@ -66,9 +66,19 @@ const TIPS = {
   }],
 };
 
+// A plain picture for the trap map, with `?traps=` pins on it.
+const TRAP_COUNT = Number(new URLSearchParams(window.location.search).get('traps')) || 0;
+const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="340"><rect width="640" height="340" fill="#5d7a4c"/><rect x="200" y="90" width="240" height="150" fill="#b8b2a6"/></svg>')}`;
+const TRAP_MAP = {
+  available: true, stationsLoaded: true, nextStationNumberByProgram: { trapping: TRAP_COUNT + 1 },
+  stations: Array.from({ length: TRAP_COUNT }, (_, i) => ({ id: `t${i + 1}`, number: i + 1, program: 'trapping', geometryImage: { type: 'circle', cx: 0.35 + i * 0.12, cy: 0.4, r: 0.035 } })),
+  image: { url: PICTURE, width: 640, height: 340, center: { lat: 27.4, lng: -82.5 }, zoom: 20 },
+};
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function request(path, options) {
   if (path.endsWith('/fast-context')) return CONTEXT;
+  if (path.endsWith('/property-map')) return TRAP_MAP;
   if (path.endsWith('/tech-tips')) return TIPS;
   if (path.endsWith('/complete')) { await wait(500); return { success: true }; }
   return {};

@@ -56,21 +56,44 @@ it("shows review code scans by office and badge once the counting rows exist", a
   expect(screen.getByText("in last 90d · Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
 });
 
-it("shows the Never asked list to the owner's login only", async () => {
+it("tells the page whose login it is, and the Never asked list refuses any login but the owner's", async () => {
   let catchUpList = false;
-  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
-    String(input).includes("catch-up") ? { days: 180, more: false, customers: [] } : { customers: [], items: [], catchUpList },
-  ))));
-  const { unmount } = render(<ReviewVelocityEngine />);
-  expect(await screen.findByRole("button", { name: /^Pipeline/ })).toBeInTheDocument();
-  await waitFor(() => expect(screen.queryByText(/Loading outreach/)).toBeNull());
-  expect(screen.queryByRole("button", { name: "Never asked" })).toBeNull();
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(
+    String(input).includes("catch-up")
+      ? (catchUpList ? response({ days: 180, more: false, customers: [] }) : response({ error: "This list is limited to the owner account." }, 403))
+      : response({ customers: [], items: [], catchUpList }),
+  )));
+  const onOwnerList = vi.fn();
+  const { unmount } = render(<ReviewVelocityEngine view="never-asked" onOwnerList={onOwnerList} />);
+  expect(await screen.findByText(/This list is limited to the owner account/)).toBeInTheDocument();
+  expect(onOwnerList).toHaveBeenLastCalledWith(false);
   unmount();
 
   catchUpList = true;
-  render(<ReviewVelocityEngine />);
-  fireEvent.click(await screen.findByRole("button", { name: "Never asked" }));
+  render(<ReviewVelocityEngine view="never-asked" onOwnerList={onOwnerList} />);
   expect(await screen.findByText("Never asked for a review: 0")).toBeInTheDocument();
+  expect(onOwnerList).toHaveBeenLastCalledWith(true);
+});
+
+it("shows the last service on its own calendar day, and only filters a row can match", async () => {
+  // The office works in Eastern time; a visit day arrives as that day's first moment in UTC.
+  vi.stubEnv("TZ", "America/New_York");
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("outreach-candidates")
+      ? { customers: [{ ...customer, lastServiceDate: "2026-12-20T00:00:00.000Z" }] }
+      : { items: [] },
+  ))));
+  try {
+    render(<ReviewVelocityEngine view="pipeline" />);
+    const row = (await screen.findByText("Taylor Example")).closest("tr");
+    expect(within(row).getByText(/^12\/20\/2026 · /)).toBeInTheDocument();
+    // No row is ever marked reviewed or as an issue, so neither is offered as a filter.
+    expect(screen.getByRole("button", { name: "Reminded" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reviewed" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Issues" })).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("Outreach dashboard when only the analytics read fails", () => {
@@ -140,7 +163,7 @@ describe("Review outreach interactions", () => {
     });
     vi.stubGlobal("fetch", fetch);
 
-    render(<ReviewVelocityEngine />);
+    render(<ReviewVelocityEngine view="pipeline" />);
     await waitFor(() =>
       expect(
         fetch.mock.calls.some(([url]) =>
@@ -148,7 +171,6 @@ describe("Review outreach interactions", () => {
         ),
       ).toBe(true),
     );
-    fireEvent.click(screen.getByRole("button", { name: /Pipeline/ }));
     const row = (await screen.findByText("Taylor Example")).closest("tr");
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
 
@@ -272,8 +294,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       return Promise.resolve(response({ items: [] }));
     }));
 
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     const row = (await screen.findByText("Taylor Example")).closest("tr");
 
     // Clicking Send opens confirm dialog — no POST yet.
@@ -320,8 +341,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       return response({ items: [] });
     }));
 
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     const row = (await screen.findByText("Taylor Example")).closest("tr");
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
 
@@ -362,7 +382,12 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     });
     vi.stubGlobal("fetch", fetchSpy);
 
-    render(<ReviewVelocityEngine />);
+    // The Reviews page holds the open view; this stands in for it.
+    function Engine() {
+      const [view, setView] = React.useState("dashboard");
+      return <ReviewVelocityEngine view={view} onOpenPipeline={() => setView("pipeline")} />;
+    }
+    render(<Engine />);
     await screen.findByText("Review Routing");
 
     // Clicking Venice GBP card navigates to Pipeline filtered to Venice only.
@@ -430,8 +455,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
       return response({ items: [] });
     }));
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     await screen.findByText("Taylor Example");
     const search = screen.getByRole("searchbox", { name: "Search customers" });
 
@@ -459,8 +483,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
       return response({ items: [] });
     }));
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     await screen.findByText("Taylor Example");
     const search = screen.getByRole("searchbox", { name: "Search customers" });
     fireEvent.change(search, { target: { value: "harper" } });

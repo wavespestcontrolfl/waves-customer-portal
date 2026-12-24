@@ -1025,15 +1025,6 @@ export default function ServiceReportDocument({ data, token }) {
     .filter((item) => item && item.areaName);
   const coverageSummary = data.serviceCoverage?.summary || null;
 
-  // Pest Pressure honours the admin visibility config the PDF cache key is
-  // hashed on (pestPressureVisibilitySignature) — rendering it past those
-  // flags would defeat that control.
-  const pressure = data.pestPressure
-    && data.pestPressure.enabled !== false
-    && data.pestPressure.showOnCustomerReport !== false
-    && data.pestPressure.label
-    ? data.pestPressure : null;
-
   // COMPLIANCE: never let a computed ready-at clock time through, whatever
   // field carries it (see reentryTargetLine).
   const rawReentrySummary = String(reentry?.customerSummary || '').trim();
@@ -1318,16 +1309,9 @@ export default function ServiceReportDocument({ data, token }) {
             cleanly across pages instead of clipping or leaving blank pages. */}
         {(findingsForStandardList(typed, findings).length > 0 || recordFindings.length > 0 || activity || lawnObservations
           || mowing?.heightIn != null || v2StatusLine || v2Insights.length > 0 || pestBugFiles.length > 0
-          || defenseItems.length > 0 || termiteStatusLine || termiteDefenseItems.length > 0 || pressure || legacyLawnSummary) && (
+          || defenseItems.length > 0 || termiteStatusLine || termiteDefenseItems.length > 0 || legacyLawnSummary) && (
           <div>
             <SectionHeader>What we found</SectionHeader>
-            {pressure && (
-              <Bullet>
-                <strong>Pest Pressure:</strong> {pressure.label}
-                {pressure.displayScore != null ? ` (${pressure.displayScore} of ${pressure.maxScore})` : ''}
-                {pressure.summary ? ` — ${pressure.summary}` : ''}
-              </Bullet>
-            )}
             {v2StatusLine && (
               <Bullet>
                 <strong>{v2StatusLine.label}:</strong> {v2StatusLine.value}

@@ -15,16 +15,7 @@
       "tone": "good"
     },
     "statusSummary": "Your property is in a strong position after this visit.",
-    "supportingMetric": {
-      "kind": "pressure",
-      "score": "1.4",
-      "max": 5,
-      "label": "Low",
-      "trend": "down",
-      "caption": "Pest pressure",
-      "rating": null,
-      "submittedRating": null
-    },
+    "supportingMetric": null,
     "defense": {
       "summary": "Your property is in a strong position after this visit.",
       "items": [
@@ -65,19 +56,6 @@
         "yourMove": "Pull mulch back from the slab"
       }
     ],
-    "pressureReceipt": {
-      "headline": "Since starting WaveGuard",
-      "stats": [
-        {
-          "label": "Visits completed",
-          "value": "6"
-        },
-        {
-          "label": "Interior findings",
-          "value": "0"
-        }
-      ]
-    },
     "weatherCall": {
       "headline": "Good treatment window.",
       "body": "Low rainfall in the next 24 hours."
@@ -145,8 +123,8 @@
       },
       "whatToExpect": {
         "lines": [
-          "Non-repellent products (like what we used) work by transfer \u2014 ants may show up more for a few days as they carry it back to the colony, then drop off over about 1\u20132 weeks.",
-          "The barrier treatment keeps working after it's applied, but a few insects can still wander in and die near doors and windows for about 10\u201314 days."
+          "Non-repellent products (like what we used) work by transfer \u2014 ants may show up more for a few days as they carry it back to the colony, then drop off over about 1–2 weeks.",
+          "The barrier treatment keeps working after it's applied, but a few insects can still wander in and die near doors and windows for about 10–14 days."
         ]
       }
     }

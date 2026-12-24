@@ -529,7 +529,7 @@ async function loadReturningVisitHistory(database, { customerId, now = new Date(
   const {
     isCommercialServiceRow, isNonBaitRodentServiceRow, isOneTimeBookingSource, catalogBillingTypeIsOneTime,
   } = require('./self-booking-plan-sync');
-  const { isPerformedVisitOutcome } = require('./pest-pressure/first-visit');
+  const { isPerformedVisitOutcome } = require('./visit-history/performed-visits');
   const isPlanEvidence = (row) => row.plan_visit && isPerformedVisitOutcome(row.visit_outcome)
     && !isCommercialServiceRow(row) && !isNonBaitRodentServiceRow(row)
     && !catalogBillingTypeIsOneTime(row) && !isOneTimeBookingSource(row.source);

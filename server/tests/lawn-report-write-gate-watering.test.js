@@ -298,6 +298,18 @@ describe('why no instruction froze', () => {
       return {};
     });
     expect((await run(fakeKnex({}).knex)).wateringNoClaim).toEqual({ reason: 'no_lawn_read', products: [] });
+    // The product-only steps say why they made no claim: that is the reason the office reads.
+    const clash = { reason: 'unruled_product', products: ['Fixture product'] };
+    const productOnly = async (_r, _t, _k, opts) => {
+      Object.assign(opts.wateringInstructionOut, { lateClose: false, noLawnRead: true, fallbackInstruction: { state: null, noClaim: clash } });
+      return {};
+    };
+    buildReportV1Data.mockImplementationOnce(productOnly);
+    expect((await run(fakeKnex({}).knex)).wateringNoClaim).toEqual({ reason: 'no_lawn_read', products: [] });
+    process.env.GATE_LAWN_WATERING_NO_PHOTOS = 'true';
+    buildReportV1Data.mockImplementationOnce(productOnly);
+    expect((await run(fakeKnex({}).knex)).wateringNoClaim).toEqual(clash);
+    delete process.env.GATE_LAWN_WATERING_NO_PHOTOS;
     // A build that threw before saying anything stays the generic failure.
     buildReportV1Data.mockImplementationOnce(async () => { throw new Error('boom'); });
     expect((await run(fakeKnex({}).knex)).wateringNoClaim).toEqual({ reason: 'report_not_built', products: [] });

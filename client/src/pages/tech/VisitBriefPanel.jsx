@@ -53,12 +53,14 @@ import {
   telHref,
   visitMoneySummary,
 } from './visitBrief';
+import { VISIT_PREP_LOCATION_LABELS } from '../../lib/visitPrepLabels';
 import { useVisitPrepPhotoUrls } from '../../hooks/useVisitPrepPhotoUrls';
 import PropertyFertilizerMap from '../../components/tech/PropertyFertilizerMap';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
 import HomeNoteSection, { GOLD_FILL } from './HomeNoteSection';
+import { HOME_NOTE_SAVED_EVENT } from '../../lib/home-note';
 import PastVisitsSection from './PastVisitsSection';
 import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
 import CustomerInfoCard from '../../components/visit/CustomerInfoCard';
@@ -585,19 +587,6 @@ const VISIT_PREP_TOPIC_LABELS = {
   lawn: 'Lawn',
   tree_shrub: 'Tree & shrub',
   other: 'Something else',
-};
-
-// Same VALID_LOCATIONS set the customer service-request form's picker
-// uses (PortalPage.jsx's ReportIssueOverlay locationOptions) — kept as a
-// small local map rather than importing that component-local array.
-const VISIT_PREP_LOCATION_LABELS = {
-  front_yard: 'Front yard',
-  back_yard: 'Back yard',
-  side_yard: 'Side yard',
-  inside_home: 'Inside home',
-  garage_lanai: 'Garage / lanai',
-  garden_beds: 'Garden beds',
-  other: 'Other',
 };
 
 // PR 5 (GATE_VISIT_PREP_PEST_READ) — the automatic pest read on a customer
@@ -1426,6 +1415,14 @@ function HomeSections({ stop, byService, request, onSaved, onInfoChanged }) {
     if (!homes[key] || (TERMINAL_STATUSES.has(homes[key].status) && !TERMINAL_STATUSES.has(member.status))) homes[key] = member;
   }
   const members = Object.values(homes);
+  // A note from the glasses was saved, or undone, while this visit is open.
+  const isHere = useRef(null);
+  isHere.current = (id) => stop.services.some((m) => String(m.id) === String(id));
+  useEffect(() => {
+    const onNote = (event) => { if (isHere.current(event.detail?.serviceId)) onSaved?.(); };
+    window.addEventListener(HOME_NOTE_SAVED_EVENT, onNote);
+    return () => window.removeEventListener(HOME_NOTE_SAVED_EVENT, onNote);
+  }, [onSaved]);
   return (
     <>
       <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onSaved} />

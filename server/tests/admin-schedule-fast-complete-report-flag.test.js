@@ -69,7 +69,7 @@ describe('fastCompleteReportEnabled', () => {
     }
   });
 
-  test('an area add-on (the web sweep is pest control by family) keeps the generic form, never the report flow or the lawn sheet', async () => {
+  test('an area add-on takes the report flow (its own lane), never the lawn sheet', async () => {
     process.env.GATE_FAST_COMPLETE_REPORT = 'true';
     const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
     resolveCompletionProfileForScheduledService.mockImplementation(async (svc) => (svc.id === 'svc-1'
@@ -78,7 +78,7 @@ describe('fastCompleteReportEnabled', () => {
     const saved = process.env.GATE_LAWN_FAST_COMPLETE;
     process.env.GATE_LAWN_FAST_COMPLETE = 'true';
     try {
-      expect(await flags()).toEqual([false, true]);
+      expect(await flags()).toEqual([true, true]);
       resolveCompletionProfileForScheduledService.mockImplementation(async (svc) => (svc.id === 'svc-1'
         ? { serviceKey: 'area_addon_lawn_insect_spot', category: 'lawn_care', companions: [] }
         : { serviceKey: 'lawn_care_recurring', category: 'lawn_care', companions: [] }));

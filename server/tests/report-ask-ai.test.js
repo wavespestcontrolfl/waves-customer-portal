@@ -25,15 +25,6 @@ jest.mock('@aws-sdk/client-s3', () => ({
   GetObjectCommand: jest.fn(),
 }));
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));
-jest.mock('../services/pest-pressure/orchestrate', () => ({
-  runAndSwallowErrors: jest.fn().mockResolvedValue(null),
-  calculateAndPersistForServiceRecord: jest.fn().mockResolvedValue(null),
-}));
-jest.mock('../services/pest-pressure/store', () => ({
-  loadActiveConfig: jest.fn(),
-  loadScoreForServiceRecord: jest.fn(),
-  loadHistoryForCustomer: jest.fn().mockResolvedValue([]),
-}));
 jest.mock('../services/service-report/report-data', () => ({
   buildReportV1Data: jest.fn(),
 }));
@@ -106,7 +97,6 @@ function reportData(overrides = {}) {
       { key: 'did', title: 'What we did and why', paragraphs: ['We treated the outside of the home and the kitchen cracks.'] },
     ],
     conditions: { temp_f: 86.4, wind_mph: 6, rain_24h_in: 0 },
-    pestPressure: { label: 'Low', trend: 'improving' },
     applications: [
       app('1', 'Alpine WSG', {
         active: 'Dinotefuran',
@@ -141,17 +131,6 @@ function withPetData() {
 describe('buildReportAskFacts', () => {
   const facts = buildReportAskFacts({ data: reportData(), nextAppointment, now: NOW });
   const sheet = JSON.stringify(facts);
-
-  test('carries the pressure trend summary and bare index when there is no labeled gauge', () => {
-    const facts = buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], pressureIndex: 2.4, dynamicContext: { pressureTrend: { customerSummary: 'Pressure is down from your last visit.' } } } });
-    expect(facts.pest_pressure).toEqual({ label: null, trend: null, score_out_of_5: 2.4, what_it_means: null, trend_summary: 'Pressure is down from your last visit.', scale: '0 to 5, lower is better' });
-  });
-
-  test('a missing pressure reading stays missing, never zero', () => {
-    const facts = buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], pressureIndex: null, pestPressure: { label: 'Low', score: null } } });
-    expect(facts.pest_pressure.score_out_of_5).toBeNull();
-    expect(buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], pressureIndex: null } }).pest_pressure).toBeUndefined();
-  });
 
   test('scrubs contact details and digit runs from the customer concern', () => {
     const facts = buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], customerConcern: 'Call Pat at 941-555-0100 or pat@example.com, gate 4821, roaches in kitchen' } });
@@ -231,7 +210,7 @@ describe('buildReportAskFacts', () => {
     expect(facts.customer_concern).toMatch(/cockroach/);
     expect(facts.report_sections).toHaveLength(2);
     expect(facts.weather_during_visit).toBe('about 86°F, wind about 6 mph, no rain in the last 24 hours');
-    expect(facts.pest_pressure).toEqual({ label: 'Low', trend: 'improving', score_out_of_5: null, what_it_means: null, trend_summary: null });
+    expect(facts).not.toHaveProperty('pest_pressure');
     // No appointment reaches the model: next-visit questions keep the rule answer.
     expect(facts.next_visit).toBeUndefined();
     expect(facts.reentry).toEqual([{ area: 'outside', status: 'dry time has passed' }]);
@@ -825,13 +804,6 @@ describe('prompt and facts, review round 5', () => {
   test('the prompt bans the friendly claims and result promises it screens', () => {
     expect(SYSTEM_PROMPT).toMatch(/child-, family- or people-friendly/);
     expect(SYSTEM_PROMPT).toMatch(/you will not see any more/);
-  });
-
-  test('a bare pressure index carries its scale; a labeled gauge does not need one', () => {
-    const bare = buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], pressureIndex: 1.5 } });
-    expect(bare.pest_pressure).toMatchObject({ score_out_of_5: 1.5, scale: '0 to 5, lower is better' });
-    const gauge = buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], pestPressure: { label: 'Low', score: 1 } } });
-    expect(gauge.pest_pressure.scale).toBeUndefined();
   });
 
   test.each([

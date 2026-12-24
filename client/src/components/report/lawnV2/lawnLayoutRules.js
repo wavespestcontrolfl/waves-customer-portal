@@ -27,9 +27,6 @@ export const LAYOUT_DECLINES = Object.freeze({
   typedReport: (data) => Boolean(data.typedReport),
   typedVisitTimeline: (data) => Boolean(data.typedVisitTimeline),
   activity: (data) => Boolean(data.activity),
-  // the Pest Pressure card renders under the same test the standard page uses for its gauge
-  pestPressure: (data) => Boolean(data.pestPressure) && data.pestPressure.enabled !== false && data.pestPressure.showOnCustomerReport !== false,
-  pressureTrend: (data) => Boolean(data.dynamicContext?.pressureTrend),
   companionReports: (data) => Array.isArray(data.companionReports) && data.companionReports.length > 0,
   stationMap: (data) => Array.isArray(data.stationMap?.stations) && data.stationMap.stations.length > 0,
   specialtyVisualV2: (data) => Boolean(data.specialtyVisualV2?.family),

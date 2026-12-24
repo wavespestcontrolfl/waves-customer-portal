@@ -152,7 +152,6 @@ const BOOKING_CONFIG = {
   customers_only: false,
   ai_search: false,
   multi_service: true,
-  van_scene: true,
   advance_days_min: 1,
   advance_days_max: 14,
   slot_duration_minutes: 60,
@@ -439,7 +438,7 @@ module.exports = [
   {
     id: 'booking', family: 'booking', surface: 'customer', role: 'public', route: '/book',
     url: '/book?service=pest_control', ready: 'Find a date & time that works for you', handle: bookingHandle, extraWidths: true, settle: 900,
-    notes: 'Google Places autocomplete is an external origin (blocked); the street is typed as plain text, so city/zip stay blank and only the availability echo supplies lat/lng. Interactions run in order on one page: step-2 (times), step-3 (contact), step-4 (confirmation with van scene + secure-card block).',
+    notes: 'Google Places autocomplete is an external origin (blocked); the street is typed as plain text, so city/zip stay blank and only the availability echo supplies lat/lng. Interactions run in order on one page: step-2 (times), step-3 (contact), step-4 (confirmation with the secure-card block).',
     states: [{ name: 'step-1' }],
     interactions: bookingInteractions,
   },

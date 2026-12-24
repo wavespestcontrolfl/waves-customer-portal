@@ -104,9 +104,14 @@ describe('resolveRatePrefill for every other product', () => {
     });
   });
 
-  it('starts Navigator SC at the Taurus amount, not the 4 oz of other sprays', () => {
+  it('starts Navigator SC and Termidor SC at the Taurus amount, not the 4 oz of other sprays', () => {
     const start = (name) => resolveRatePrefill({ name, category: 'termiticide / insecticide', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate;
-    expect([start('Taurus SC'), start('Navigator SC'), start('Example Spray')]).toEqual([0.292, 0.292, 4]);
+    expect(['Taurus SC', 'Navigator SC', 'Termidor SC'].map(start)).toEqual([0.292, 0.292, 0.292]);
+    expect(['Termidor Foam', 'Termidor HE', 'Example Spray'].map(start)).toEqual([4, 4, 4]);
+    const termidor = { name: 'Termidor SC', default_rate: '0.8', default_unit: 'fl_oz/gal' };
+    for (const applicationMethod of ['spot_treatment', 'crack_crevice']) {
+      expect(resolveRatePrefill(termidor, { applicationMethod, serviceLine: 'pest' })).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal' });
+    }
     expect(resolveRatePrefill({ name: 'Gharda fipronil', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate).toBe(0.292);
   });
 

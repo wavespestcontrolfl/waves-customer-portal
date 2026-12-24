@@ -29,7 +29,7 @@ const values = {
   buyerView: { series: [{ month: "2026-10-01", ownerProfitPct: 15, ownerPayCounted: true }, { month: "2026-11-01", revenue: 10000, ownerProfitPct: 14, ownerPayCounted: true, spend: profit }] },
   today: { date: etDateString(), completed: 8, total: 10 },
   staleVisits: { visits: [], total: 75 },
-  aging: { total_overdue: 5255 },
+  aging: { aging: { current: 300, days_30: 5255 }, total_outstanding: 5555, total_overdue: 5255 },
   alerts: { alerts: [{ id: "leads_awaiting_contact", count: 2 }], failures: [] },
 };
 const byId = (feeds, errors) => Object.fromEntries(buildKeyNumbers(feeds, errors).map((item) => [item.id, item]));
@@ -38,7 +38,6 @@ const show = (props) => render(<MemoryRouter><KeyNumbers values={values} errors=
 describe("buildKeyNumbers", () => {
   it("states each number with its plain-word basis", () => {
     const n = byId(values);
-    expect(n.growth).toMatchObject({ value: "−$147", sub: "6 added, 4 lost", tone: "bad" });
     expect(n.route).toMatchObject({ value: "$428", sub: "3.6 stops a day" });
     expect(n.cost).toMatchObject({ value: "$63", sub: "48 plans won" });
     expect(n.kept).toMatchObject({ value: "88.4%", sub: "$9,901 of $11,200 a month" });
@@ -68,7 +67,7 @@ describe("buildKeyNumbers", () => {
   });
 
   it("tells loading, failed and empty apart, never a zero", () => {
-    expect(byId({}).growth).toMatchObject({ value: "—", sub: "Loading" });
+    expect(byId({}).route).toMatchObject({ value: "—", sub: "Loading" });
     expect(byId({}, { capAlloc: new Error("x") }).cost).toMatchObject({ value: "—", sub: "Unavailable" });
     expect(byId({ ...values, opsMetrics: { errors: { routeDays: "routeDays could not be read" }, routeDays: null } }).route.sub).toBe("Unavailable");
     expect(byId({ ...values, buyerView: { series: [] } }).profit.sub).toBe("No data yet");
@@ -97,7 +96,7 @@ describe("KeyNumbers", () => {
 
   it("fills the chart with the number picked, and swaps it for a table", async () => {
     show({ phone: false });
-    expect(await screen.findByTestId("chart")).toHaveTextContent("Gained and lost: 3");
+    expect(await screen.findByTestId("chart")).toHaveTextContent("By day: 1");
     const list = screen.getByRole("list", { name: "Key numbers" });
     fireEvent.click(within(list).getByRole("button", { name: /Cost to win/ }));
     expect(await screen.findByTestId("chart")).toHaveTextContent("Cost: 2");
@@ -108,7 +107,7 @@ describe("KeyNumbers", () => {
 
   it("opens and closes the chart under its row on a phone", async () => {
     show({ phone: true });
-    const row = screen.getByRole("button", { name: /Recurring revenue/ });
+    const row = screen.getByRole("button", { name: /Revenue per route day/ });
     expect(row).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(row);
     expect(screen.queryByTestId("chart")).not.toBeInTheDocument();

@@ -40,7 +40,7 @@ const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 const db = require('../models/db');
-const { isEnabled, visitPrepPhotosLive } = require('../config/feature-gates');
+const { visitPrepPhotosLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { noStore } = require('../middleware/no-store');
 const { parseETDateTime, etDateString, addETDays, formatETDate } = require('../utils/datetime-et');
@@ -790,8 +790,6 @@ router.get('/:token', async (req, res, next) => {
       // until end of day but has no DTSTART to file. Same verdict the ICS
       // route applies (calendarEligible over the raw visit snapshot).
       calendarEligible: visitUnknown ? false : calendarEligible(svc, visitInfoRaw),
-      // "Look for this van" scene under the header card (GATE_VAN_SCENE).
-      vanScene: isEnabled('vanScene'),
       // GATE_VISIT_PREP_PHOTOS (dark): additive only. Gate off = key absent,
       // payload byte-identical to before this lane. Fails soft on any
       // lookup error — never turns a summary read into a 500'd page.

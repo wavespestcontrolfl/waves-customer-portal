@@ -33,8 +33,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { classifyProduct, PRODUCT_FAMILIES } = require('./email-division/visit-products');
-const { NON_PERFORMED_VISIT_OUTCOMES } = require('./pest-pressure/first-visit');
-const { serviceRecordSuppressesCustomerArtifacts } = require('./pest-pressure/history-filter');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-history/performed-visits');
+const { serviceRecordSuppressesCustomerArtifacts } = require('./visit-history/history-filter');
 const { readReportIdentitySnapshot, canonicalProductId } = require('./service-report/report-identity-snapshot');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
