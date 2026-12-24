@@ -23,7 +23,7 @@ const { dateOnlyString } = require('../../utils/date-only');
 
 const INSTANT_FEE_RATE = 0.015;
 const UNRESOLVED_MS = 24 * 60 * 60 * 1000;
-// As the Banking page: only these answers prove Stripe made no payout.
+// Stripe answers that prove a cancel did nothing.
 const REFUSED = new Set([400, 401, 402, 403, 404]);
 
 const PAYOUT_TOOLS = [
@@ -118,11 +118,12 @@ const sent = (plan, payoutId, day) => ({
   note: `${plan.amount} is on its way to the bank${day ? `, due ${day}` : ''}.`,
 });
 
-// Any answer but success. The recorded try says whether Stripe was asked at all, and whether it made the payout.
-async function afterFailedSend(plan, status, reason) {
+// Any answer but success. The recorded try says whether Stripe was asked at all, and whether it made or refused
+// the payout (stripe-banking.js createOnStripe).
+async function afterFailedSend(plan, reason) {
   const row = await attempts().where({ idempotency_key: plan._version.key }).first('status', 'stripe_payout_id').catch(() => ({ status: 'unreadable' }));
   if (row?.status === 'succeeded') return sent(plan, row.stripe_payout_id, null);
-  if (!row || (row.status === 'attempted' && REFUSED.has(status))) {
+  if (!row || row.status === 'refused') {
     return { failed: true, code: 'payout_refused', error: `No money was sent: ${reason || 'the payout could not be started'}` };
   }
   return { outcome_unknown: true, code: 'execution_interrupted', error: 'The payout may or may not have gone through. Check Stripe payouts before trying again.' };
@@ -136,9 +137,9 @@ async function commitSend(plan, actor) {
     });
   } catch (err) {
     logger.error(`[intelligence-bar:payout] payout threw (${err.code || err.name || 'error'})`);
-    return afterFailedSend(plan, null, null);
+    return afterFailedSend(plan, null);
   }
-  if (result.status !== 200) return afterFailedSend(plan, result.status, result.json?.error);
+  if (result.status !== 200) return afterFailedSend(plan, result.json?.error);
   logger.info(`[intelligence-bar:payout] sent payout ${result.json.payout_id}`);
   return sent(plan, result.json.payout_id, arrivalDay(result.json.arrival_date));
 }

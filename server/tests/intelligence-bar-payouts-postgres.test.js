@@ -65,6 +65,24 @@ postgres('send_payout on real Postgres', () => {
     expect(await tool('send_payout', SEND, OWNER)).toMatchObject({ code: 'payout_unresolved' });
   });
 
+  test('a payout Stripe refused reads as not sent, and the same payout can be asked for again', async () => {
+    const card = await tool('send_payout', SEND, OWNER);
+    mockStripe.payouts.create.mockRejectedValueOnce(Object.assign(new Error('No bank account'), { statusCode: 400 }));
+    expect(await confirm(card)).toMatchObject({ failed: true, code: 'payout_refused', error: expect.stringMatching(/No money was sent: No bank account/) });
+    const again = await tool('send_payout', SEND, OWNER);
+    // A new key: Stripe replays its first answer to the old one.
+    expect(again._version.key).not.toBe(card._version.key);
+    expect(await confirm(again)).toMatchObject({ success: true });
+    expect(made.size).toBe(1);
+  });
+
+  test('a rate limit proves nothing, so the same payout stays blocked', async () => {
+    const card = await tool('send_payout', SEND, OWNER);
+    mockStripe.payouts.create.mockRejectedValueOnce(Object.assign(new Error('Too many requests'), { statusCode: 429 }));
+    expect(await confirm(card)).toMatchObject({ outcome_unknown: true });
+    expect(await tool('send_payout', SEND, OWNER)).toMatchObject({ code: 'payout_unresolved' });
+  });
+
   test('a balance that dropped before the send is refused with nothing sent', async () => {
     const card = await tool('send_payout', SEND, OWNER);
     const full = await mockStripe.balance.retrieve();

@@ -116,7 +116,7 @@ test('an earlier try at the same payout that was never confirmed stops a second 
   const open = { id: 't1', idempotency_key: 'k', method: 'standard', amount_cents: 50000, status: 'attempted', created_at: new Date() };
   tries = [open];
   expect(await run('send_payout', SEND)).toMatchObject({ code: 'payout_unresolved' });
-  tries = [{ ...open, amount_cents: 1 }, { ...open, method: 'instant' }, { ...open, status: 'succeeded' }, { ...open, created_at: '2020-01-01T00:00:00Z' }];
+  tries = [{ ...open, amount_cents: 1 }, { ...open, method: 'instant' }, { ...open, status: 'succeeded' }, { ...open, status: 'refused' }, { ...open, created_at: '2020-01-01T00:00:00Z' }];
   expect(await run('send_payout', SEND)).toMatchObject({ preview: true });
 });
 
@@ -149,7 +149,7 @@ test.each([
 
 test.each([
   ['refused before Stripe was asked', { status: 400 }, null, { failed: true, code: 'payout_refused' }],
-  ['refused by Stripe', { status: 402 }, 'attempted', { failed: true, code: 'payout_refused' }],
+  ['refused by Stripe', { status: 402 }, 'refused', { failed: true, code: 'payout_refused' }],
   ['a server error after Stripe was asked', { status: 500 }, 'attempted', { outcome_unknown: true }],
   ['a rate limit after Stripe was asked', { status: 429 }, 'attempted', { outcome_unknown: true }],
   ['made, then an error saving it here', { status: 500 }, 'succeeded', { success: true, payout_id: 'po_made' }],
