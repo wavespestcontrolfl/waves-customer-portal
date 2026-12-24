@@ -737,6 +737,7 @@ async function createCatalogProduct(fields, options = {}) {
     labelUrl, leaveEpaBlank,
   } = fields;
   const initialStock = numberOrNull(inventoryOnHand);
+  const stockUnit = normalizeInventoryUnit(inventoryUnit);
   const run = async (trx) => {
     await lockCatalogCreate(trx);
     // Under the lock, for every caller: an active product with the same
@@ -752,7 +753,7 @@ async function createCatalogProduct(fields, options = {}) {
       epa_reg_number: catalogEpaNumber(epaRegNumber, leaveEpaBlank),
       ...(labelUrl ? { label_url: labelUrl } : {}),
       moa_group: moaGroup || null,
-      default_unit: defaultUnit || [VISIT_UNIT[inventoryUnit], inventoryUnit, 'oz'].find(isValidRateUnit),
+      default_unit: defaultUnit || [VISIT_UNIT[stockUnit], stockUnit, 'oz'].find(isValidRateUnit),
       container_size: unitSize || null,
       formulation: formulation || 'unspecified',
       inventory_on_hand: initialStock,
