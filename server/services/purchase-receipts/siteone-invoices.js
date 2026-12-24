@@ -191,7 +191,7 @@ async function invoiceExtraction(emailId, conn) {
  */
 async function readSiteOneInvoice(email, now = Date.now(), conn = db, wanted = null) {
   const named = emailInvoices(email);
-  const own = wanted ? named.find((invoice) => invoice.number === wanted) : named[0];
+  const own = named.find((invoice) => !wanted || invoice.number === wanted);
   if (!own) return null;
   const { number } = own;
   const stored = await invoiceExtraction(email.id, conn);
