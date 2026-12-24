@@ -24,6 +24,8 @@ describe("search headlines follow the numbers", () => {
     expect(aiAnswersHeadline({ named: 16, leftOut: 23 })).toEqual({ say: "Most AI answers leave us out", sub: "AI answers in Google, 23 of the 39 we read", bad: true });
     expect(aiAnswersHeadline({ named: 23, leftOut: 16 })).toEqual({ say: "Most AI answers name Waves", sub: "AI answers in Google, 23 of the 39 we read" });
     expect(aiAnswersHeadline({ named: 8, leftOut: 8 }).say).toBe("Half of AI answers name Waves");
+    expect(aiAnswersHeadline({ named: 0, leftOut: 1 })).toEqual({ say: "1 of 1 AI answers leave us out", sub: "AI answers in Google", bad: true });
+    expect(aiAnswersHeadline({ named: 3, leftOut: 1 }).say).toBe("3 of 4 AI answers name Waves");
     // With no answer's sources read, how many searches show an answer is the one known fact.
     expect(aiAnswersHeadline({ named: 0, leftOut: 0, shown: 12, checked: 18 })).toEqual({ say: "12 of 18 searches show an AI answer", sub: "AI answers in Google" });
     expect(rankingsHeadline({ firstPage: 39, total: 60, up: 18, down: 9 })).toEqual({ say: "39 of 60 searches are on page one", sub: "Google rankings by search" });

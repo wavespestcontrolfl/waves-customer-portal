@@ -188,7 +188,7 @@ it("says who is named instead of Waves where the sources were read", async () =>
       quickWins: [{ keyword: "termite control venice", city: "Venice", sources: [{ domain: "orkin.com" }] }],
     },
   });
-  expect(chartParts("Most AI answers leave us out")).toEqual([
+  expect(chartParts("3 of 4 AI answers leave us out")).toEqual([
     "Names Waves1", "Leaves us out3", "Not read6", "No AI answer1", "Not checked1",
   ]);
   const card = screen.getByRole("heading", { name: "Leaves us out" }).closest('[data-qa="seo-left-out"]');

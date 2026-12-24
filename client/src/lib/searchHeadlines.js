@@ -16,12 +16,19 @@ export function clicksHeadline({ first, last, since }) {
   return { say: movedWords("Google clicks", change), sub: `${sub}, latest ${count(last)}` };
 }
 
+// Fewer answers than this is too few to say "most".
+const FEW_ANSWERS = 5;
+
 // `named` and `leftOut` count the answers whose sources were read. With none read, the one fact known is
 // how many of the searches that were checked show an answer at all.
 export function aiAnswersHeadline({ named, leftOut, shown = 0, checked = 0 }) {
   const about = "AI answers in Google";
   const read = named + leftOut;
   if (read === 0) return { say: `${count(shown)} of ${count(checked)} searches show an AI answer`, sub: about };
+  if (read < FEW_ANSWERS) {
+    const bad = leftOut > named;
+    return { say: `${bad ? leftOut : named} of ${read} AI answers ${bad ? "leave us out" : "name Waves"}`, sub: about, bad };
+  }
   if (leftOut > named) return { say: "Most AI answers leave us out", sub: `${about}, ${count(leftOut)} of the ${count(read)} we read`, bad: true };
   return { say: named === leftOut ? "Half of AI answers name Waves" : "Most AI answers name Waves", sub: `${about}, ${count(named)} of the ${count(read)} we read` };
 }

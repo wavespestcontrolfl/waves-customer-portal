@@ -161,6 +161,8 @@ async function main() {
       const unsharedControls = [...rootElement.querySelectorAll('button, input, select, textarea')]
         .filter(visible)
         .filter((node) => !node.closest('nav[aria-label="SEO section"], nav[aria-label="Links section"]'))
+        // A point on a chart's line is a tap area over the drawing, not a form control.
+        .filter((node) => !node.closest('figure ol'))
         .filter((node) => !node.classList.contains('ui-control') && !node.classList.contains('u-touch-hit'))
         .map((node) => ({ tag: node.tagName, type: node.getAttribute('type'), name: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 60) }));
       const nonSquareGridCells = [...rootElement.querySelectorAll('[data-geo-grid-cell]')]
@@ -192,8 +194,8 @@ async function main() {
     await desktop.getByRole('heading', { name: 'SEO', level: 1 }).waitFor();
     // The Dashboard: the report charts, every keyword under one search box, and who an AI answer names instead of Waves.
     await desktop.getByText('1 of 2 searches are on page one', { exact: true }).waitFor();
-    await desktop.getByText('in the week to Dec 20, up 43% since Dec 6', { exact: true }).waitFor();
-    await desktop.getByText('of 1 AI answers leave us out', { exact: true }).waitFor();
+    await desktop.getByText('Google clicks are up 43%', { exact: true }).waitFor();
+    await desktop.getByText('1 of 1 AI answers leave us out', { exact: true }).waitFor();
     await desktop.getByRole('heading', { name: 'Leaves us out', level: 2 }).waitFor();
     const keywords = desktop.getByRole('list', { name: 'Keywords' }).getByRole('listitem');
     assert.equal(await keywords.count(), 3, 'every tracked keyword is listed');
