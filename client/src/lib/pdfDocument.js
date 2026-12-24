@@ -56,13 +56,18 @@ export async function marksOnPage(pdf, number, words) {
 // iPhones show a canvas over about 16 million pixels blank.
 const MAX_PIXELS = 12e6;
 
-/** Draws one page `cssWidth` wide. Returns the render task: `.promise`, `.cancel()`. */
-export async function drawPage(pdf, number, canvas, cssWidth) {
+/** One page as its own new canvas, `cssWidth` wide: PDF.js refuses two drawings on one canvas. `signal` stops it. */
+export async function drawPage(pdf, number, cssWidth, signal) {
   const page = await pdf.getPage(number);
+  signal.throwIfAborted();
   const { width, height } = page.getViewport({ scale: 1 });
   const wanted = (cssWidth * (window.devicePixelRatio || 1)) / width;
   const viewport = page.getViewport({ scale: Math.min(wanted, Math.sqrt(MAX_PIXELS / (width * height))) });
+  const canvas = document.createElement('canvas');
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
-  return page.render({ canvas, viewport });
+  const task = page.render({ canvas, viewport });
+  signal.addEventListener('abort', () => task.cancel(), { once: true });
+  await task.promise;
+  return canvas;
 }

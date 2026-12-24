@@ -25,37 +25,47 @@ function useProductDocument(productId, type) {
   return { ...state, retry: () => setAttempt((count) => count + 1) };
 }
 
+// The page on screen gives its memory back before the next takes its place: phones run out of it.
+function putCanvas(holder, canvas) {
+  for (const old of holder.querySelectorAll('canvas')) old.width = 0;
+  holder.replaceChildren(...(canvas ? [canvas] : []));
+}
+
 // One page, drawn to the sheet's width times `zoom`, with the searched words marked. A larger page scrolls inside its frame.
+// Until it is drawn the page before stays, dimmed, so the sheet does not jump.
 function DocumentPage({ pdf, page, zoom, words, D }) {
   const frameRef = useRef(null);
-  const canvasRef = useRef(null);
-  const [marks, setMarks] = useState([]);
-  const [failed, setFailed] = useState(false);
+  const holderRef = useRef(null);
+  const [state, setState] = useState({ marks: [], status: 'drawing' });
   useEffect(() => {
-    let task = null;
-    let live = true;
-    setMarks([]);
-    setFailed(false);
+    const controller = new AbortController();
+    const { signal } = controller;
+    setState({ marks: [], status: 'drawing' });
     (async () => {
       try {
-        const [drawing, found] = await Promise.all([drawPage(pdf, page, canvasRef.current, frameRef.current.clientWidth * zoom), marksOnPage(pdf, page, words).catch(() => [])]); // a page without its marks still reads
-        task = drawing;
-        if (!live) { task.cancel(); return; }
-        await task.promise;
-        if (live) setMarks(found);
+        const [canvas, marks] = await Promise.all([
+          drawPage(pdf, page, frameRef.current.clientWidth * zoom, signal),
+          marksOnPage(pdf, page, words).catch(() => []), // a page without its marks still reads
+        ]);
+        if (signal.aborted) return;
+        Object.assign(canvas.style, { display: 'block', width: '100%' });
+        putCanvas(holderRef.current, canvas);
+        setState({ marks, status: 'drawn' });
       } catch {
-        if (live) setFailed(true);
+        if (signal.aborted) return;
+        putCanvas(holderRef.current, null);
+        setState({ marks: [], status: 'failed' });
       }
     })();
-    return () => { live = false; task?.cancel(); };
+    return () => controller.abort();
   }, [pdf, page, zoom, words]);
   const showFirst = useCallback((mark) => mark?.scrollIntoView?.({ block: 'center', inline: 'center' }), []);
   return <>
-    {failed && <p role="alert">This page did not draw.</p>}
-    <div ref={frameRef} tabIndex={0} role="group" aria-label={`Page ${page}`} style={{ overflowX: 'auto', border: `1px solid ${D.border}` }}>
-      <div style={{ position: 'relative', width: `${zoom * 100}%` }}>
-        <canvas ref={canvasRef} style={{ display: 'block', width: '100%' }} />
-        {marks.map((mark, index) => <span key={index} ref={index === 0 ? showFirst : undefined} data-testid="found-words" style={{ position: 'absolute', ...mark, background: D.action.background, opacity: 0.4 }} />)}
+    {state.status === 'failed' && <p role="alert">This page did not draw.</p>}
+    <div ref={frameRef} tabIndex={0} role="group" aria-label={`Page ${page}`} aria-busy={state.status === 'drawing'} style={{ overflowX: 'auto', border: `1px solid ${D.border}` }}>
+      <div style={{ position: 'relative', width: `${zoom * 100}%`, opacity: state.status === 'drawing' ? 0.2 : 1 }}>
+        <div ref={holderRef} />
+        {state.marks.map((mark, index) => <span key={index} ref={index === 0 ? showFirst : undefined} data-testid="found-words" style={{ position: 'absolute', ...mark, background: D.action.background, opacity: 0.4 }} />)}
       </div>
     </div>
   </>;
