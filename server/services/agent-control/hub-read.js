@@ -481,6 +481,8 @@ function buildAreas({ areas, laneRows, window, ledger }) {
       tokensUnknownRows: rows.reduce((n, l) => n + l.tokens.unknownRows, 0),
       p95LatencyMs: p95.has(area.key) ? p95.get(area.key) : null,
       estCostUsd: rows.some((l) => l.estCostUsd != null) ? round(rows.reduce((n, l) => n + (l.estCostUsd || 0), 0), 4) : null,
+      // Present only with a cost: how many calls that total leaves out.
+      ...(rows.some((l) => l.unpricedCalls != null) && { unpricedCalls: rows.reduce((n, l) => n + (l.unpricedCalls || 0), 0) }),
       deltaVsPrior: window.priorAvailable ? { calls: calls - priorCalls } : null,
       spark: sumSparks(rows.map((l) => l.spark), window),
     };

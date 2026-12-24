@@ -10,18 +10,19 @@ export function socialTitle(rows) {
   return `${worst.label} has ${worst.failed} of our ${failed} failed posts`;
 }
 
+// A cost or `perCall` of null means some calls have no known price, so nothing is said about cost.
 export function agentsTitle({ rows, costed }) {
   const calls = rows.reduce((sum, row) => sum + row.calls, 0);
   const judged = rows.filter((row) => row.calls >= MIN_BASE);
   const worst = soleLeader(judged, (row) => row.errorPct || 0);
   if (worst && worst.errorPct >= STEADY_PCT) {
-    const dearest = costed && soleLeader(judged, (row) => row.perCall || 0);
+    const dearest = costed && judged.every((row) => row.perCall != null) && soleLeader(judged, (row) => row.perCall);
     return dearest === worst
-      ? `${worst.label} costs the most per call and makes the most errors`
-      : `${worst.label} makes the most errors, ${worst.errorPct}% of its calls`;
+      ? `${worst.label} costs the most per call and has the highest error rate`
+      : `${worst.label} has the highest error rate, ${worst.errorPct}% of its calls`;
   }
-  const cost = rows.reduce((sum, row) => sum + (row.cost || 0), 0);
-  return `AI agents handled ${plural(calls, "call")}${costed && cost >= 1 ? ` for ${dollars(cost)}` : ""}`;
+  const cost = costed && rows.every((row) => row.cost != null) ? rows.reduce((sum, row) => sum + row.cost, 0) : 0;
+  return `AI agents handled ${plural(calls, "call")}${cost >= 1 ? ` for ${dollars(cost)}` : ""}`;
 }
 
 export function usageTitle({ rows, days, everyone }) {

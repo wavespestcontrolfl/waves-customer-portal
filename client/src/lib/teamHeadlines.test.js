@@ -15,9 +15,16 @@ describe("chart titles follow the numbers", () => {
   it("ignores an agent with too few calls to judge", () => {
     const content = { label: "Content", calls: 410, cost: 22, perCall: 0.054, errorPct: 6 };
     const phone = { label: "Phone", calls: 1840, cost: 41, perCall: 0.022, errorPct: 2 };
-    expect(agentsTitle({ costed: true, rows: [content, phone] })).toBe("Content costs the most per call and makes the most errors");
-    expect(agentsTitle({ costed: false, rows: [content, phone] })).toBe("Content makes the most errors, 6% of its calls");
+    expect(agentsTitle({ costed: true, rows: [content, phone] })).toBe("Content costs the most per call and has the highest error rate");
+    expect(agentsTitle({ costed: false, rows: [content, phone] })).toBe("Content has the highest error rate, 6% of its calls");
     expect(agentsTitle({ costed: true, rows: [{ ...content, calls: 3 }, phone] })).toBe("AI agents handled 1,843 calls for $63");
+  });
+
+  it("says nothing about cost while some calls have no price", () => {
+    const content = { label: "Content", calls: 410, cost: 22, perCall: 0.054, errorPct: 6 };
+    const phone = { label: "Phone", calls: 1840, cost: null, perCall: null, errorPct: 2 };
+    expect(agentsTitle({ costed: true, rows: [content, phone] })).toBe("Content has the highest error rate, 6% of its calls");
+    expect(agentsTitle({ costed: true, rows: [{ ...content, errorPct: 1 }, phone] })).toBe("AI agents handled 2,250 calls");
   });
 
   it("names the page used most", () => {

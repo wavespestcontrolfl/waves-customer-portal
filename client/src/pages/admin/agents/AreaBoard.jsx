@@ -8,7 +8,7 @@ import { nf, pct, usd } from "./Metric";
 // The Overview's first screen: one row per product area with the window's
 // numbers, as GET /admin/agents/control/areas sends them. A row opens that
 // area's lanes. The lane count and the change against the prior window join
-// at desktop width. The only red is the badge on an area the server says
+// at desktop width. Red is for errors and for the badge on an area the server says
 // needs attention.
 
 const WIDE = "hidden md:table-cell";
@@ -16,7 +16,9 @@ const WIDE = "hidden md:table-cell";
 const NUMBER = "px-1.5 md:px-3";
 
 const errorRate = (area) => (area.okRate == null ? null : 1 - area.okRate);
-const perCall = (area) => (area.calls > 0 && area.estCostUsd != null ? area.estCostUsd / area.calls : null);
+// Null while any call has no known price: the total leaves that call out, so dividing by every call would read as cheap.
+const fullCost = (area) => (area.unpricedCalls > 0 ? null : area.estCostUsd);
+const perCall = (area) => (area.calls > 0 && fullCost(area) != null ? fullCost(area) / area.calls : null);
 const cents = (amount) => (amount == null || amount >= 1 ? usd(amount) : `${(amount * 100).toFixed(1)}¢`);
 
 function change(delta) {
@@ -24,13 +26,13 @@ function change(delta) {
   return `${delta.calls > 0 ? "+" : ""}${nf.format(delta.calls)}`;
 }
 
-// A shaded cell is darker the higher its number is among the areas; red shades cost per call and errors.
+// A shaded cell is darker the higher its number is among the areas; only errors are red.
 const COLUMNS = [
   { key: "lanes", label: "Lanes", className: WIDE, value: (a) => nf.format(a.lanes) },
   { key: "calls", label: "Calls", shade: "var(--waves-sky)", amount: (a) => a.calls, value: (a) => nf.format(a.calls) },
   { key: "change", label: "Change", className: WIDE, value: (a) => change(a.deltaVsPrior) },
   { key: "cost", label: "Cost", costed: true, shade: "var(--waves-sky)", amount: (a) => a.estCostUsd, value: (a) => usd(a.estCostUsd) },
-  { key: "each", label: "Per call", costed: true, shade: "var(--waves-ring-alert)", amount: perCall, value: (a) => cents(perCall(a)) },
+  { key: "each", label: "Per call", costed: true, shade: "var(--waves-sky)", amount: perCall, value: (a) => cents(perCall(a)) },
   { key: "errors", label: "Errors", shade: "var(--waves-ring-alert)", amount: errorRate, value: (a) => pct(errorRate(a)) },
 ];
 
@@ -68,7 +70,7 @@ function AreaRow({ area, columns, onOpen }) {
 const headline = (areas, costed) => agentsTitle({
   costed,
   rows: areas.map((a) => ({
-    label: a.label, calls: a.calls, cost: a.estCostUsd || 0, perCall: perCall(a),
+    label: a.label, calls: a.calls, cost: fullCost(a), perCall: perCall(a),
     errorPct: Math.round((errorRate(a) || 0) * 100),
   })),
 });
