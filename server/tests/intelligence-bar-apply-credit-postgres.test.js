@@ -66,9 +66,11 @@ postgres('apply_account_credit on real Postgres', () => {
     ['amount due', { dueCents: 9000 }],
     ['credit balance', { balanceCents: 20000 }],
     ['payment plan', { paymentPlanId: 'ended-plan' }],
+    ['review follow-up', { facts: { mayAskReview: true, paySession: null } }],
+    ['pay page', { facts: { mayAskReview: false, paySession: 'pi_gone' } }],
   ])('a different %s under the lock moves nothing', async (_name, change) => {
     const f = await seed();
-    const approvedCredit = { dueCents: 10000, balanceCents: 15000, paymentPlanId: null, closeout: null, ...change };
+    const approvedCredit = { dueCents: 10000, balanceCents: 15000, paymentPlanId: null, closeout: null, facts: { mayAskReview: false, paySession: null }, ...change };
     const result = await invoices.applyCreditFromBar({ invoiceId: f.invoiceId, actor: null, approvedCredit });
     expect(result).toMatchObject({ status: 409, json: { error: expect.stringMatching(/changed after the card/) } });
     expect(await read(f)).toMatchObject({ balance: 150, ledger: [], invoice: { status: 'sent' } });

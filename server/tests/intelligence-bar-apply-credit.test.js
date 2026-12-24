@@ -131,13 +131,15 @@ test('confirm runs the page’s handler once with the approved amount and visit,
   expect(await confirm(await preview())).toMatchObject({ success: true, credit_left: '$50.00' });
   expect(mockApply.mock.calls).toEqual([[{
     invoiceId: INV, actor: { technicianId: 'staff-1', name: 'Pat Owner', email: 'pat@example.com' },
-    approvedCredit: { dueCents: 10000, balanceCents: 15000, paymentPlanId: null, closeout: expect.objectContaining({ visitId: 'v1', status: 'confirmed' }) },
+    approvedCredit: { dueCents: 10000, balanceCents: 15000, paymentPlanId: null, facts: { mayAskReview: false, paySession: null }, closeout: expect.objectContaining({ visitId: 'v1', status: 'confirmed' }) },
   }]]);
 });
 
 test.each([
   ['the amount due', () => { state.invoices[0].total = '110.00'; }],
   ['the credit balance', () => mockBalance.mockResolvedValue(140)],
+  ['a completed visit, so a review request may follow,', () => { state.invoices[0].service_record_id = 'r1'; }],
+  ['the open pay page', () => { state.invoices[0].stripe_payment_intent_id = 'pi_2'; }],
   ['the visit it closes', () => mockCloseout.mockResolvedValue(visit)],
 ])('refuses when %s changed after the card', async (_name, change) => {
   const card = await preview();

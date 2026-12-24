@@ -3301,9 +3301,11 @@ async function assertCardStillHolds(approved, trx, locked) {
   const customer = await trx('customers').where({ id: locked.customer_id }).first('account_credits');
   const plan = await trx('payment_plans').where({ invoice_id: locked.id, status: 'active' }).first('id');
   const annualTerm = await require('../services/invoice-prepay').resolveInvoiceTermId(locked, trx, { strict: true });
+  const { cardFactsOf } = require('../services/intelligence-bar/apply-credit-tools');
   const cents = (value) => Math.round(Number(value) * 100);
   const same = cents(invoiceAmountDue(locked)) === approved.dueCents && cents(customer.account_credits) === approved.balanceCents
-    && (plan?.id || null) === approved.paymentPlanId && !annualTerm;
+    && (plan?.id || null) === approved.paymentPlanId && !annualTerm
+    && JSON.stringify(cardFactsOf(locked)) === JSON.stringify(approved.facts);
   if (!same) throw Object.assign(new Error('The invoice or the credit changed after the card was shown'), { statusCode: 409, isOperational: true });
 }
 
@@ -4467,7 +4469,7 @@ function chargeSavedCardFromBar({ invoiceId, paymentMethodId, expectedTotal, act
   return runInvoiceHandler(chargeCardHandler, barRequest(invoiceId, { paymentMethodId, expectedTotal }, actor, { techRole: 'admin', ibAssertBeforeMoneyMoves: assertBeforeMoneyMoves }));
 }
 
-// apply_account_credit: approvedCredit is { dueCents, balanceCents, paymentPlanId, closeout } as the card showed them. The bar offers it to the owner login only.
+// apply_account_credit: approvedCredit is { dueCents, balanceCents, paymentPlanId, closeout, facts } as the card showed them. The bar offers it to the owner login only.
 function applyCreditFromBar({ invoiceId, actor, approvedCredit }) {
   // The page's own handler, as registered above.
   const { route } = router.stack.find((layer) => layer.route?.path === '/:id/apply-credit');
