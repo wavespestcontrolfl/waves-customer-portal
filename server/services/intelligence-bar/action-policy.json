@@ -2490,6 +2490,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "hold_newsletter": {
+    "module": "newsletter-hold-tools.js",
+    "domain": "comms",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",
