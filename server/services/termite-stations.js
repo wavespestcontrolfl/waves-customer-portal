@@ -33,7 +33,7 @@ const { stampedDivergesSql } = require('./stamped-address');
 const { resolveZoneRowsImageDrift } = require('./service-report/zone-drift');
 const { parseETDateTime } = require('../utils/datetime-et');
 const { savepointRead } = require('../utils/savepoint-read');
-const { photoHere } = require('./station-map-photo');
+const { photoHere, rowsShownOn } = require('./station-map-photo');
 
 const STATION_STATUSES = ['ok', 'activity', 'serviced', 'inaccessible'];
 // Who owns a station. Matches the termite_stations.owned_by CHECK exactly —
@@ -814,7 +814,7 @@ function buildStationMapReportContext({
   }
 
   const photo = photoHere(photos[program], imageContext);
-  const resolved = resolveZoneRowsImageDrift(visitRows, photo || imageContext);
+  const resolved = resolveZoneRowsImageDrift(rowsShownOn(photo, visitRows), photo || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
@@ -925,7 +925,7 @@ function buildStationMapCurrentContext({
   }
 
   const photo = photoHere(photos[program], imageContext);
-  const resolved = resolveZoneRowsImageDrift(programRows, photo || imageContext);
+  const resolved = resolveZoneRowsImageDrift(rowsShownOn(photo, programRows), photo || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
