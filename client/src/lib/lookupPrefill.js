@@ -26,6 +26,41 @@ export function palmPrefillAllowed(enrichedProfile) {
 }
 
 /**
+ * The palm count a property profile prices when the palm box is blank: the
+ * saved count, else the saved inventory count, else the vision estimate, which
+ * backstops only when the server-stamped verdict trusts it.
+ */
+export function profilePalmCount(profile) {
+  const candidates = [
+    profile?.palmCount,
+    profile?.palmInventory?.palmCount,
+    palmPrefillAllowed(profile) ? profile.estimatedPalmCount : null,
+  ];
+  return candidates.map(Number).find((n) => Number.isInteger(n) && n > 0);
+}
+
+/**
+ * The palm fields a price request sends: the typed count, else the profile's
+ * own. Nothing when neither has one.
+ */
+export function pricedPalmFields(profile, typedCount) {
+  const palmCount = typedCount ?? profilePalmCount(profile);
+  if (!palmCount) return {};
+  return { palmCount, estimatedPalmCount: palmCount, palmInventory: { ...(profile?.palmInventory || {}), palmCount } };
+}
+
+/**
+ * A saved estimate can carry palms on its profile with a blank palm box (a
+ * draft made outside the builder). Those palms are priced, so the box shows
+ * them. A box the operator cleared (`_palmCountAuto === false`) stays blank.
+ */
+export function withProfilePalmCount(form, profile) {
+  if (form._palmCountAuto === false || String(form.palmCount ?? "").trim() !== "") return form;
+  const count = profilePalmCount(profile);
+  return count ? { ...form, palmCount: String(count), _palmCountAuto: true } : form;
+}
+
+/**
  * Plat-median home-size prefill for an unassessed vacant parcel (new
  * construction the county roll hasn't posted yet). The server exposes
  * `subdivisionMedian` ONLY while the parcel carries no building fact, so a
