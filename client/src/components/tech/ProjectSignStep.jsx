@@ -1,8 +1,6 @@
 // admin-ui-standard: v1
-// The last step of completing an official termite document: sign it, then bill, send and finish.
-import { ActionFeedback, Button, SheetBody, SheetFooter, UiSurface } from '../ui';
-import { wdoSectionTwoIssueClient } from '../../lib/wdoReportFields';
-import WdoSignaturePad from './WdoSignaturePad';
+// The bottom of an official termite form once it is signed and saved: bill, send and finish.
+import { ActionFeedback, Button, SheetFooter } from '../ui';
 
 // A certificate carries its applicator's typed attestation; a WDO report needs the drawn signature.
 const isCertificate = (signStep) => signStep.requiresSignature === false;
@@ -82,7 +80,7 @@ function signStepSummary(signStep, { reportOnly, officeCompletes }) {
     [card?.charged, `Card payment received. Deliver the customer’s ${noun} and finish—this retry will not charge the card again.`],
     [reportOnly, `This visit is already paid or has no invoice balance. Send the ${noun} and finish the service.`],
     [!officeCompletes && isReady(signStep), isCertificate(signStep)
-      ? 'Applicator attestation saved. Send the certificate now; the office bills and finishes the visit.'
+      ? 'Saved. Send the certificate now; the office bills and finishes the visit.'
       : 'Signed. Send the report now; the office bills and finishes the visit.'],
   ];
   return lines.find(([applies]) => applies)?.[1];
@@ -95,77 +93,27 @@ function invoiceSentLine(delivery, noun) {
     : `Invoice ${number} and the customer’s ${noun} were delivered; finish the service without sending anything again.`;
 }
 
-// What stops the licensee from signing yet.
-function SigningWarnings({ signStep, findings }) {
-  if (signStep.signature?.signed) return null;
-  const issue = wdoSectionTwoIssueClient(findings);
-  const { licenseExpired, licenseExpiry } = signStep.applicator || {};
-  return (
-    <>
-      {issue && (
-        <p className="m-0 text-alert-fg">{issue} Tap <strong>Edit findings</strong> below to finish Section 2 before signing.</p>
-      )}
-      {licenseExpired && licenseExpiry && (
-        <p className="m-0 text-alert-fg">
-          Inspector’s FDACS license expired on {licenseExpiry} — renew and update the license expiration date in Staff settings before signing.
-        </p>
-      )}
-    </>
-  );
-}
-
-// The licensee's part: what still stops the signature, a look at the filled form, and the box to sign in.
-function LicenseeSigning({ signStep, findings, busy, previewBusy, onPreview, onEditFindings, onSigned, onSignBusy }) {
-  const { name, idCardNo } = signStep.applicator || {};
-  return (
-    <>
-      <SigningWarnings signStep={signStep} findings={findings} />
-      <div className="grid grid-cols-2 gap-2">
-        <Button className="!px-2" onClick={onPreview} disabled={previewBusy || busy}>{previewBusy ? 'Opening PDF…' : 'Preview filled PDF'}</Button>
-        <Button className="!px-2" onClick={onEditFindings} disabled={busy}>Edit findings</Button>
-      </div>
-      <WdoSignaturePad
-        projectId={signStep.project.id}
-        signature={signStep.signature}
-        defaultSignerName={name || ''}
-        defaultSignerIdCard={idCardNo || ''}
-        onChanged={onSigned}
-        onBusyChange={onSignBusy}
-      />
-    </>
-  );
-}
-
-// `running` names the action under way. Every way out waits for it, and for the pad's own save.
-export default function ProjectSignStep({
-  signStep, findings, officeCompletes, reportOnly, savedCardLabel, error, signBusy, running, previewBusy,
-  actions, onPreview, onEditFindings, onSigned, onSignBusy, onLeave,
-}) {
-  const busy = signBusy || Boolean(running);
-  const ready = isReady(signStep);
+// Under the locked form: what happened, what is left, and the ways to send. `running` names the action under way.
+export default function ProjectSignStep({ signStep, officeCompletes, reportOnly, savedCardLabel, error, running, actions, onEdit, onLeave }) {
+  const busy = Boolean(running);
   const summary = signStepSummary(signStep, { reportOnly, officeCompletes });
   const offered = signStepActions(signStep, { officeCompletes, reportOnly, savedCardLabel });
   const sentByTechnician = !officeCompletes && signStep.reportOnlyDelivery;
-  const leaveLabel = signBusy ? 'Saving…' : sentByTechnician ? 'Done' : ready ? 'Save for later' : 'Sign later';
   const holdReason = officeCompletes && !reportOnly && holdUnavailableReason(signStep);
+  // Nothing went out yet, so the form can still change.
+  const canEdit = !isSettled(signStep) && !signStep.cardCompletion;
   return (
-    <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col text-14">
-      <SheetBody className="grid grid-cols-1 content-start gap-4">
-        <h3 className="m-0 text-16 font-semibold">{isCertificate(signStep) ? '✓ Certificate saved' : '✓ Report draft saved'}</h3>
-        {summary && <p className="m-0">{summary}</p>}
-        {!isCertificate(signStep) && !isSettled(signStep) && (
-          <LicenseeSigning {...{ signStep, findings, busy, previewBusy, onPreview, onEditFindings, onSigned, onSignBusy }} />
-        )}
-      </SheetBody>
-      <SheetFooter className="!grid grid-cols-1">
-        {error && <ActionFeedback error>{error}</ActionFeedback>}
-        {!ready && <p className="m-0 text-ink-secondary">Unsigned reports can’t be sent yet.</p>}
-        {offered.map(([key, label, runningLabel]) => (
-          <Button key={key} onClick={actions[key]} disabled={busy || !runningLabel}>{running === key ? runningLabel : label}</Button>
-        ))}
-        {holdReason && <p className="m-0 text-ink-secondary">{holdReason}</p>}
-        <Button variant="ghost" onClick={onLeave} disabled={busy}>{leaveLabel}</Button>
-      </SheetFooter>
-    </UiSurface>
+    <SheetFooter className="!grid grid-cols-1">
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      {summary && <p className="m-0">{summary}</p>}
+      {offered.map(([key, label, runningLabel]) => (
+        <Button key={key} onClick={actions[key]} disabled={busy || !runningLabel}>{running === key ? runningLabel : label}</Button>
+      ))}
+      {holdReason && <p className="m-0 text-ink-secondary">{holdReason}</p>}
+      <div className="grid grid-cols-2 gap-2 [&>:only-child]:col-span-2">
+        {canEdit && <Button variant="ghost" onClick={onEdit} disabled={busy}>Edit</Button>}
+        <Button variant="ghost" onClick={onLeave} disabled={busy}>{sentByTechnician ? 'Done' : 'Save for later'}</Button>
+      </div>
+    </SheetFooter>
   );
 }

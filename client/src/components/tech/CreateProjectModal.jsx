@@ -10,12 +10,15 @@ import { formatPhone } from '../../lib/formatPhone';
 import { readCollectionHold } from '../../hooks/useCollectionHold';
 import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
-import ProjectSignStep, { heldInvoiceOffered } from './ProjectSignStep';
+import ProjectSignStep, { heldInvoiceOffered, signStepActions } from './ProjectSignStep';
+import WdoSignaturePad from './WdoSignaturePad';
+import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
   wdoSectionTwoContradictionClient,
+  wdoSectionTwoIssueClient,
 } from '../../lib/wdoReportFields';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
 import { DictationTextarea, ProjectFindingRow, hasCatalogBackedProjectFields, productFacts } from './ProjectFindingFieldInput';
@@ -299,6 +302,34 @@ function assertDelivered(sent, documentLabel, withInvoice = false) {
   throw new Error(`${noun} not delivered. Please retry.`);
 }
 
+// The licensee signing is the person on this phone; the server withholds an expired license number.
+function signerFrom({ applicators, sessionTechnicianId }) {
+  const technician = applicators?.find(({ id }) => id === sessionTechnicianId);
+  return { name: technician?.name || '', idCard: technician?.fdacsId || '' };
+}
+
+const SAVE_LABELS = { [WDO_PROJECT_TYPE]: 'Sign and send report', [PRE_TREATMENT_CERTIFICATE_TYPE]: 'Save and send certificate' };
+
+// The form's own buttons. The two official forms save for later or send; the others only save.
+function SaveFooter({ projectType, isSheet, error, saving, uploadProgress, readingPhoto, blocked, onSave, onSend, onLeave }) {
+  const sendLabel = SAVE_LABELS[projectType];
+  const saveLabel = sendLabel || (isSheet ? 'Save Report' : 'Save');
+  return (
+    <SheetFooter className="!grid grid-cols-2">
+      {error && <ActionFeedback error className="col-span-2">{error}</ActionFeedback>}
+      {saving && uploadProgress.total > 0 && (
+        <ActionFeedback className="col-span-2">Uploading photos… {uploadProgress.done} / {uploadProgress.total}</ActionFeedback>
+      )}
+      {sendLabel
+        ? <Button variant="ghost" onClick={onSave} disabled={blocked}>Save for later</Button>
+        : <Button variant="ghost" onClick={onLeave} disabled={saving}>Cancel</Button>}
+      <Button onClick={sendLabel ? onSend : onSave} disabled={blocked}>
+        {(saving && 'Saving…') || (readingPhoto && 'Reading photo…') || saveLabel}
+      </Button>
+    </SheetFooter>
+  );
+}
+
 // Populate the WDO contact/address fields from the selected customer. With
 // overwrite=false (on selection) only blank fields are filled so typed values
 // are preserved; the explicit "Fill from customer" button passes overwrite=true.
@@ -438,6 +469,7 @@ export default function CreateProjectModal({
   // whose fields include applicator_name + applicator_fdacs_id).
   const [applicators, setApplicators] = useState([]);
   const [defaultApplicatorTechId, setDefaultApplicatorTechId] = useState(null);
+  const [signer, setSigner] = useState({ name: '', idCard: '' });
   // The chemistry values this form last auto-calculated. A field is only
   // rewritten while blank or still holding what we wrote, so a hand-typed
   // concentration/gallons override always survives recalculation.
@@ -486,10 +518,8 @@ export default function CreateProjectModal({
     || (signStep?.billingReason === 'invoice_exists'
       && ['paid', 'prepaid'].includes(String(signStep?.invoiceStatus || '').toLowerCase())),
   );
-  // True while the pad's signature POST/DELETE is in flight — every sign-step
-  // exit holds until it settles, or the modal could unmount mid-mutation and
-  // hand the parent stale signed/unsigned state (Codex P2).
-  const [signBusy, setSignBusy] = useState(false);
+  const signaturePadRef = useRef(null);
+  const sendNowRef = useRef(false);
   // Invoice-first official-document completion is two durable server actions:
   // deliver the invoice with the report, then close the service.
   // Keep its own lock so no sign-step exit can unmount either request.
@@ -573,7 +603,6 @@ export default function CreateProjectModal({
   // changes so cross-property specs can never attach to another customer.
   const [wdoPropertyProfile, setWdoPropertyProfile] = useState(null);
   const [wdoHistory, setWdoHistory] = useState(null);
-  const [pdfPreviewBusy, setPdfPreviewBusy] = useState(false);
   useEffect(() => {
     setWdoPropertyProfile(null);
     setWdoHistory(null);
@@ -1077,15 +1106,16 @@ export default function CreateProjectModal({
   // picked. The tech timetracking endpoints sanitize license numbers away,
   // so the certificate form has its own projects-scoped source.
   useEffect(() => {
-    if (!hasApplicatorFields || applicators.length) return;
+    if (!(hasApplicatorFields || projectType === WDO_PROJECT_TYPE) || applicators.length) return;
     adminFetch('/admin/projects/applicators')
       .then((r) => r.json())
       .then((d) => {
         setApplicators(Array.isArray(d.applicators) ? d.applicators : []);
         setDefaultApplicatorTechId(d.defaultTechnicianId || null);
+        setSigner(signerFrom(d));
       })
       .catch(() => { /* applicator fields still accept free text */ });
-  }, [hasApplicatorFields, applicators.length]);
+  }, [hasApplicatorFields, projectType, applicators.length]);
 
   // Default the applicator to the logged-in tech (the server sends
   // defaultTechnicianId only for a tech's own session, not admins). Fills
@@ -1522,200 +1552,159 @@ export default function CreateProjectModal({
     }
   }
 
-  async function handleSave() {
-    if (dictationPending) return setError('Finish dictating first. The words are still being typed in.');
-    if (!projectType) return setError('Pick a project type');
-    if (!customerId) return setError('Pick a customer');
+  // Why the report cannot be saved yet, or ''.
+  function saveProblem() {
+    if (dictationPending) return 'Finish dictating first. The words are still being typed in.';
+    if (!projectType) return 'Pick a project type';
+    if (!customerId) return 'Pick a customer';
     // Saving mid-extraction would persist the pre-extraction findings and
     // close the modal, silently discarding the AI-read treatment details
     // (Codex P2 on #2748) — the save is a moment behind the photo anyway.
     if (treatmentExtract.status === 'working') {
-      return setError('Photo extraction is still running — it fills the Previous Treatment fields when it finishes.');
+      return 'Photo extraction is still running — it fills the Previous Treatment fields when it finishes.';
     }
     if (projectType === WDO_PROJECT_TYPE) {
       const contradiction = wdoSectionTwoContradictionClient(findings);
-      if (contradiction) return setError(contradiction);
+      if (contradiction) return contradiction;
     }
+    return '';
+  }
+
+  // Photos that did not upload stay queued, and the error line says why.
+  async function uploadQueue(projectId) {
+    if (!photoQueue.length) return true;
+    const failed = await uploadPhotos(projectId, photoQueue, setUploadProgress);
+    const uploaded = new Set(photoQueue.map((item) => item.id));
+    failed.forEach(({ id }) => uploaded.delete(id));
+    // Read from the ref: a photo picked during the upload is in the queue too.
+    const remainingQueue = photoQueueRef.current.filter((item) => !uploaded.has(item.id));
+    photoQueueRef.current = remainingQueue;
+    setPhotoQueue(remainingQueue);
+    if (!failed.length) return true;
+    setError(`Project draft was saved, but some photos did not upload. Save again to upload them. ${failed.map(({ reason }) => reason).join('; ')}`);
+    return false;
+  }
+
+  // Saves the fields and uploads the waiting photos. The saved report, or null when photos are still
+  // waiting; a failed save throws.
+  async function persistReport() {
+    const fieldsSent = fieldsSnapshot();
+    const project = await saveReportFields(createdProject, {
+      project_date: projectDate || null,
+      title: title || null,
+      findings,
+      recommendations: recommendations || null,
+    }, {
+      customer_id: customerId,
+      project_type: projectType,
+      scheduled_service_id: (customerId === defaultCustomerId && defaultScheduledServiceId) || null,
+      ...(wdoPropertyProfile && { property_profile: wdoPropertyProfile }),
+      ...(wdoHistory && { wdo_history: wdoHistory }),
+    });
+    setCreatedProject(project);
+    // The report now lives on the server. Drop the local draft so a later restore can't POST a duplicate, and
+    // null its flush ref too: a parent that unmounts this form from onCreated would write the draft back.
+    draftFlushRef.current = null;
+    try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+    setSavedFields(fieldsSent);
+    // A picker opened before Save can add a photo during any of these requests.
+    return await uploadQueue(project.id) && !holdSaveForQueuedPhotos() ? project : null;
+  }
+
+  // The billing choices and saved signature for a report that was just saved, or null when the
+  // office's billing did not load: without it a paid visit would be offered a second invoice.
+  async function loadSendStep(project) {
+    const payload = await adminFetch(`/admin/projects/${project.id}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+    if (allowInvoiceCompletion && (!payload || payload.closeoutPreview === null)) {
+      setError('Saved, but the billing for this visit did not load. Tap send again to continue.');
+      return null;
+    }
+    const billing = payload?.closeoutPreview?.billing;
+    const isWdo = projectType === WDO_PROJECT_TYPE;
+    return {
+      project,
+      requiresSignature: isWdo,
+      signature: null,
+      billingReason: billing?.reason || null,
+      invoiceStatus: billing?.invoiceStatus || null,
+      noCharge: isWdo && wdoFeeIsExplicitZero(findings.inspection_fee),
+      // "Invoice now, report after payment" (GATE_WDO_REPORT_HOLD) reads the detail's
+      // report_payment_hold_available, the key the Reports page drawer reads (WDO only, server side).
+      projectDetail: payload?.project || null,
+    };
+  }
+
+  async function runSave(work) {
+    const problem = saveProblem();
+    if (problem) return setError(problem);
     setSaving(true);
     setError(null);
-    const fieldsSent = fieldsSnapshot();
     try {
-      const usingDefaultCustomerLink = defaultCustomerId && customerId === defaultCustomerId;
-      const scheduledServiceId = usingDefaultCustomerLink ? defaultScheduledServiceId || null : null;
-      let data = createdProject ? { project: createdProject } : null;
-      if (!data) {
-        const r = await adminFetch('/admin/projects', {
-          method: 'POST',
-          body: {
-            customer_id: customerId,
-            project_type: projectType,
-            project_date: projectDate || null,
-            title: title || null,
-            findings,
-            recommendations: recommendations || null,
-            scheduled_service_id: scheduledServiceId,
-            ...(projectType === WDO_PROJECT_TYPE && wdoPropertyProfile ? { property_profile: wdoPropertyProfile } : {}),
-            ...(projectType === WDO_PROJECT_TYPE && wdoHistory ? { wdo_history: wdoHistory } : {}),
-          },
-        });
-        data = await r.json();
-        if (!r.ok) throw new Error(data?.error || 'Save failed');
-        setCreatedProject(data.project);
-        // The project now lives server-side as a draft — it's the source of
-        // truth. Drop the local draft so a later restore can't re-POST a
-        // duplicate (e.g. if photo uploads below fail and the tech reopens).
-        // Null the flush ref imperatively too: if the parent unmounts this
-        // modal in the same render batch as onCreated, the effect that
-        // normally nulls it never re-runs, and the unmount flush would
-        // resurrect the draft we just deleted.
-        draftFlushRef.current = null;
-        try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
-      } else {
-        const r = await adminFetch(`/admin/projects/${data.project.id}`, {
-          method: 'PUT',
-          body: {
-            project_date: projectDate || null,
-            title: title || null,
-            findings,
-            recommendations: recommendations || null,
-          },
-        });
-        const updated = await r.json();
-        if (!r.ok) throw new Error(updated?.error || 'Save failed');
-        if (updated.project) {
-          data = { project: updated.project };
-          setCreatedProject(updated.project);
-        }
-      }
-      const projectId = data.project.id;
-      setSavedFields(fieldsSent);
-
-      // Upload queued photos one by one. Kept serial so a mid-upload failure
-      // reports accurate progress; volume is typically small (5–30 photos).
-      if (photoQueue.length) {
-        const queuedForUpload = photoQueue;
-        const attemptedIds = new Set(queuedForUpload.map((item) => item.id));
-        setUploadProgress({ done: 0, total: queuedForUpload.length });
-        const failedUploads = [];
-        const failedIds = new Set();
-        for (let i = 0; i < queuedForUpload.length; i++) {
-          const ph = queuedForUpload[i];
-          const fd = new FormData();
-          fd.append('photo', ph.file);
-          if (ph.category) fd.append('category', ph.category);
-          if (ph.caption) fd.append('caption', ph.caption);
-          try {
-            const uploadRes = await adminFetch(`/admin/projects/${projectId}/photos`, { method: 'POST', body: fd, headers: {} });
-            if (!uploadRes.ok) {
-              const body = await uploadRes.json().catch(() => null);
-              throw new Error(body?.error || 'upload failed');
-            }
-          } catch (err) {
-            failedUploads.push(`${ph.file.name}: ${err.message || 'upload failed'}`);
-            failedIds.add(ph.id);
-          }
-          setUploadProgress({ done: i + 1, total: queuedForUpload.length });
-        }
-        const remainingQueue = photoQueueRef.current.filter((item) => (
-          !attemptedIds.has(item.id) || failedIds.has(item.id)
-        ));
-        photoQueueRef.current = remainingQueue;
-        setPhotoQueue(remainingQueue);
-        if (failedUploads.length) {
-          setError(`Project draft was saved, but some photos did not upload. Retry Save Draft to upload the remaining photo${failedUploads.length === 1 ? '' : 's'}. ${failedUploads.join('; ')}`);
-          return;
-        }
-      }
-
-      // A picker may have opened before Save and resolve during the project
-      // POST even when the queue was empty at click time.
-      if (holdSaveForQueuedPhotos()) return;
-
-      try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
-      if ([WDO_PROJECT_TYPE, PRE_TREATMENT_CERTIFICATE_TYPE].includes(projectType) && !signStep) {
-        // Fetch the detail payload for the same signer prefill the report
-        // page uses (findings applicator → creating tech's name + FDACS
-        // license) plus the stripped signature metadata. Prefill-only: if
-        // the fetch fails, the pad still works with blank fields.
-        let detailPayload = null;
-        if (projectType === WDO_PROJECT_TYPE || allowInvoiceCompletion) {
-          try {
-            const dr = await adminFetch(`/admin/projects/${data.project.id}`);
-            if (dr.ok) detailPayload = await dr.json();
-          } catch { /* prefill only */ }
-        }
-        // The signer-prefill request is another await boundary where a native
-        // picker can finish. Keep that File on the editable step for retry.
-        if (holdSaveForQueuedPhotos()) return;
-        // The next step's buttons follow this visit's billing. Without it, a visit that is
-        // already paid would be offered a second invoice.
-        if (allowInvoiceCompletion && (!detailPayload || detailPayload.closeoutPreview === null)) {
-          setError('Saved, but the billing for this visit did not load. Save again to continue.');
-          return;
-        }
-        const detail = detailPayload?.project || null;
-        setSignStep({
-          project: data.project,
-          requiresSignature: projectType === WDO_PROJECT_TYPE,
-          applicator: detail?.wdo_applicator || { name: '', idCardNo: '' },
-          signature: detail?.wdo_signature || null,
-          billingReason: detailPayload?.closeoutPreview?.billing?.reason || null,
-          invoiceStatus: detailPayload?.closeoutPreview?.billing?.invoiceStatus || null,
-          noCharge: projectType === WDO_PROJECT_TYPE && wdoFeeIsExplicitZero(findings.inspection_fee),
-          // "Invoice now, report after payment" (GATE_WDO_REPORT_HOLD) reads the detail's
-          // report_payment_hold_available, the key the Reports page drawer reads (WDO only, server side).
-          projectDetail: detail,
-        });
-        return;
-      }
-      if (holdSaveForQueuedPhotos()) return;
-      if (onCreated) onCreated(data.project);
-      onClose?.();
+      return await work();
     } catch (e) {
-      setError(e.message);
+      return setError(e.message);
     } finally {
       setSaving(false);
     }
   }
 
-  // The pad reports the authoritative outcome of its own mutation (signed
-  // metadata from the POST response, or null after a clear) — applied
-  // directly, no refetch: a slow or failed detail GET must never leave the
-  // step claiming unsigned after a successful save (Codex P2). The pad
-  // AWAITS this inside its busy window, so exits can't race it either.
-  function applySignatureOutcome(meta) {
-    setSignStep(prev => (prev ? { ...prev, signature: meta } : prev));
-  }
+  const handleSave = () => runSave(async () => {
+    const project = await persistReport();
+    if (!project) return;
+    onCreated?.(project);
+    onClose?.();
+  });
+
+  // One tap signs, saves and sends. The ink is read first, so nothing is saved under a missing signature.
+  const handleSignAndSend = () => runSave(async () => {
+    const isWdo = projectType === WDO_PROJECT_TYPE;
+    const issue = isWdo ? wdoSectionTwoIssueClient(findings) : '';
+    if (issue) throw new Error(issue);
+    const ink = isWdo ? signaturePadRef.current.read() : null;
+    const project = await persistReport();
+    const step = project && await loadSendStep(project);
+    // The billing request is another moment a native photo picker can finish in.
+    if (!step || holdSaveForQueuedPhotos()) return;
+    if (ink) step.signature = await saveWdoSignature(project.id, ink);
+    sendNowRef.current = true;
+    setSignStep(step);
+  });
+
+  // One way to send: the tap on "send" already asked for it. Several: the footer shows them.
+  useEffect(() => {
+    if (!signStep || !sendNowRef.current) return;
+    // A ref, cleared before anything starts: a second render must never start a second send.
+    sendNowRef.current = false;
+    const offered = signStepActions(signStep, { officeCompletes: allowInvoiceCompletion, reportOnly: reportOnlyCompletion, savedCardLabel });
+    // Saved cards still loading: a card may be one more way, so the choice is shown instead of starting an invoice.
+    const allKnown = offered[0]?.[0] === 'report' || Array.isArray(customerCards);
+    if (offered.length === 1 && allKnown) sendActions[offered[0][0]]();
+  });
 
   // Open the filled FDACS-13645 PDF before signing so the inspector can verify
   // every section, continuation page, and photo addendum they are attesting to.
-  async function previewSignStepFdacsPdf() {
-    if (!signStep?.project?.id || pdfPreviewBusy) return;
-    setPdfPreviewBusy(true);
-    setError(null);
+  // The server fills the form from the saved report, so the preview saves first.
+  const previewFdacsPdf = () => runSave(async () => {
     const win = window.open('', '_blank');
     try {
-      const r = await adminFetch(`/admin/projects/${signStep.project.id}/fdacs-pdf`);
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        throw new Error(d?.error || 'Could not generate the filled FDACS-13645 PDF');
-      }
-      const blob = await r.blob();
-      const url = URL.createObjectURL(blob);
+      const project = await persistReport();
+      if (!project) { win?.close(); return; }
+      const url = await fdacsFormUrl(project.id);
       if (win) win.location = url;
       else window.open(url, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) {
-      if (win) win.close();
-      setError(e.message || 'Could not open the filled FDACS-13645 PDF');
-    } finally {
-      setPdfPreviewBusy(false);
+      win?.close();
+      throw e;
     }
-  }
+  });
 
-  function editSignStepFindings() {
-    if (signBusy || completionBusy) return;
+  // A signature covers what was on the form when it was given, so an edit needs a new one.
+  function editReport() {
+    if (completionBusy) return;
     setError(null);
+    signaturePadRef.current?.clear();
     setSignStep(null);
   }
 
@@ -2016,7 +2005,7 @@ export default function CreateProjectModal({
   function finishSignStep(options = {}) {
     // The invoice workflow calls this from inside its own busy window after
     // both server actions have succeeded; user-driven exits remain locked.
-    if (signBusy || (completionBusy && !options?.completed)) return;
+    if (completionBusy && !options?.completed) return;
     const project = options?.project || signStep?.project;
     setSignStep(null);
     if (onCreated && project) {
@@ -2049,7 +2038,8 @@ export default function CreateProjectModal({
 
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
-  const saveLabel = projectType === PRE_TREATMENT_CERTIFICATE_TYPE ? 'Save Certificate' : 'Save Report';
+  const cannotSave = saving || dictationPending || readingPhoto || !projectType || !customerId;
+  const sendActions = { card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish };
 
   return (
     <Sheet open onClose={leave} layer={200} width="lg" ariaLabel={heading}>
@@ -2061,28 +2051,10 @@ export default function CreateProjectModal({
             <Button variant="ghost" className="!px-3" aria-label="Close" onClick={leave}><X size={20} aria-hidden="true" /></Button>
           </div>
         </SheetHeader>
-        {signStep ? (
-          <ProjectSignStep
-            signStep={signStep}
-            findings={findings}
-            officeCompletes={allowInvoiceCompletion}
-            reportOnly={reportOnlyCompletion}
-            savedCardLabel={savedCardLabel}
-            error={error}
-            signBusy={signBusy}
-            running={completionAction}
-            previewBusy={pdfPreviewBusy}
-            actions={{ card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish }}
-            onPreview={previewSignStepFdacsPdf}
-            onEditFindings={editSignStepFindings}
-            onSigned={applySignatureOutcome}
-            onSignBusy={setSignBusy}
-            onLeave={() => finishSignStep()}
-          />
-        ) : (
-        <>
         {/* Typing bubbles to onInput and marks the draft as the user's; the autofill effects fire no input event. */}
-        <SheetBody className="grid grid-cols-1 content-start gap-4" onInput={() => { userDirtyRef.current = true; }}>
+        <SheetBody onInput={() => { userDirtyRef.current = true; }}>
+          {/* Signed and saved: the form stays in view, locked, while it is billed and sent. */}
+          <fieldset disabled={Boolean(signStep)} className="m-0 grid min-w-0 grid-cols-1 content-start gap-4 border-0 p-0 disabled:pointer-events-none">
           {showDraftPrompt && !createdProject && (
             <div className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
               <h3 className="m-0 text-16 font-semibold">Restore saved draft?</h3>
@@ -2256,21 +2228,41 @@ export default function CreateProjectModal({
                 confirm={confirm}
                 disabled={saving}
               />
+              {projectType === WDO_PROJECT_TYPE && (
+                <>
+                  <Button onClick={previewFdacsPdf} disabled={saving || readingPhoto || dictationPending}>Preview form</Button>
+                  <WdoSignaturePad
+                    projectId="new"
+                    captureRef={signaturePadRef}
+                    defaultSignerName={signer.name}
+                    defaultSignerIdCard={signer.idCard}
+                  />
+                </>
+              )}
             </>
           )}
-
+          </fieldset>
         </SheetBody>
-        <SheetFooter className="!grid grid-cols-2">
-          {error && <ActionFeedback error className="col-span-2">{error}</ActionFeedback>}
-          {saving && uploadProgress.total > 0 && (
-            <ActionFeedback className="col-span-2">Uploading photos… {uploadProgress.done} / {uploadProgress.total}</ActionFeedback>
-          )}
-          <Button variant="ghost" onClick={leave} disabled={saving}>Cancel</Button>
-          <Button onClick={handleSave} disabled={saving || dictationPending || readingPhoto || !projectType || !customerId}>
-            {(saving && 'Saving…') || (readingPhoto && 'Reading photo…') || (isSheet ? saveLabel : 'Save')}
-          </Button>
-        </SheetFooter>
-        </>
+        {signStep ? (
+          <ProjectSignStep
+            signStep={signStep}
+            officeCompletes={allowInvoiceCompletion}
+            reportOnly={reportOnlyCompletion}
+            savedCardLabel={savedCardLabel}
+            error={error}
+            running={completionAction}
+            actions={sendActions}
+            onEdit={editReport}
+            onLeave={() => finishSignStep()}
+          />
+        ) : (
+          <SaveFooter
+            {...{ projectType, isSheet, error, saving, uploadProgress, readingPhoto }}
+            blocked={cannotSave}
+            onSave={handleSave}
+            onSend={handleSignAndSend}
+            onLeave={leave}
+          />
         )}
       </UiSurface>
       {confirmDialog}
