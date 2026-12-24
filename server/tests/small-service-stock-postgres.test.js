@@ -112,6 +112,7 @@ const setup = (count, extra) => trapping({ trap_visit_type: 'Initial setup', tra
 const BY_HAND = {
   [TRAP]: { category: 'rodent_trap', default_unit: 'each' },
   'Tomcat Bait Chunx with Bromethalin': { category: 'rodenticide', unit_weight_oz: 1, epa_reg_number: '12455-132' },
+  'Advion Ant Bait Gel': { category: 'bait', formulation: 'gel bait', epa_reg_number: '100-1498' },
   'Trelona Compressed Termite Bait Cartridges': { category: 'termite bait', default_unit: 'each/station' },
 };
 const made = [];
@@ -218,6 +219,7 @@ postgres('what a small service takes off stock', () => {
     ['termite foam', 'foam_drill', 'Termidor Foam', 60, 'fl_oz', line('foam', 20, 'fl_oz'), { structuredFindings: { type: 'termite_treatment', values: FOAM } }, 40],
     ['the mosquito barrier spray', 'mosquito_monthly', 'Suspend Polyzone', 64, 'fl_oz', line('foliar_spray', 4.7, 'fl_oz', { applicationArea: 'Shrubs / landscape beds', areaValue: 6500, areaUnit: 'sqft' }), mosquitoPlan, 59.3],
     ['mosquito dunks', 'mosquito_monthly', 'Summit Mosquito Dunk Tablets', 20, 'each', line('spot_treatment', 3, 'each', { applicationArea: 'Standing-water source' }), mosquitoPlan, 17],
+    ['ant gel stocked in grams', 'pest_general_quarterly', 'Advion Ant Bait Gel', 30, 'g', line('bait_placement', 5, 'g', { targets: ['ants'] }), {}, 25],
     ['In2Care refills', 'mosquito_monthly', 'In2Care In2Mix Refill Sachets', 25, 'each', line('station_check', 4, 'each', { applicationArea: 'Shrubs / landscape beds' }), { ...mosquitoPlan, protocolActionsCompleted: ['Mosquito stations installed or serviced'] }, 21],
   ])('%s: stock goes down by what the visit logs', async (_what, serviceKey, name, stock, unit, products, extra, left) => {
     const visit = await stockAfterVisit({ serviceKey, product: name, stock, unit, body: (product) => ({ ...extra, products: products(product) }) });

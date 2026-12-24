@@ -9,6 +9,7 @@ const SKIP = !process.env.DATABASE_URL;
   const TITLE = 'In2Care Mosquito Station In2Mix Refill Sachet (contains 25 refills) (QGCY)';
   const TRELONA = 'Trelona ATBS Bait Station';
   const HEXPRO = 'HexPro Termite Monitoring Baiting System';
+  const GEL = 'Advion Ant Bait Gel';
   let db;
   beforeAll(() => { db = require('../models/db'); });
   afterAll(async () => { if (db) await db.destroy(); });
@@ -17,7 +18,7 @@ const SKIP = !process.env.DATABASE_URL;
     const rollback = new Error('rollback');
     await expect(db.transaction(async (trx) => {
       await trx('product_aliases').where({ alias_name: TITLE }).del();
-      await trx('products_catalog').whereRaw('name ILIKE ?', ['%in2mix%']).orWhereIn('name', [TRELONA, HEXPRO]).update({ name: 'Renamed for this test' });
+      await trx('products_catalog').whereRaw('name ILIKE ?', ['%in2mix%']).orWhereRaw('name ILIKE ?', ['%inspection cartridge%']).orWhereIn('name', [TRELONA, HEXPRO, GEL]).update({ name: 'Renamed for this test' });
       await work(trx);
       throw rollback;
     })).rejects.toBe(rollback);
@@ -69,5 +70,15 @@ const SKIP = !process.env.DATABASE_URL;
     await counts.up(trx);
     const stock = await trx('products_catalog').whereIn('id', [trelona, hexpro]).orderBy('name', 'desc').pluck('inventory_on_hand');
     expect(stock.map(Number)).toEqual([9, 3]);
+  }));
+
+  test('counts the ant gel tube as 30 g and adds the monitoring cartridge once, with a count of 1', () => rolledBack(async (trx) => {
+    const gel = await add(trx, { name: GEL, container_size: '4 x 30g tubes' });
+    await counts.up(trx);
+    await counts.up(trx);
+    const row = await trx('products_catalog').where({ id: gel }).first();
+    expect([Number(row.inventory_on_hand), row.inventory_unit]).toEqual([30, 'g']);
+    const cartridges = await trx('products_catalog').whereRaw('name ILIKE ?', ['%inspection cartridge%']);
+    expect(cartridges.map((c) => [Number(c.inventory_on_hand), c.inventory_unit, c.epa_reg_number])).toEqual([[1, 'each', null]]);
   }));
 });
