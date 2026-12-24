@@ -436,6 +436,10 @@ describe('modeled van departure', () => {
       try {
         verdict.mockResolvedValue({ office: true, fits: true });
         expect(await listed()).toBe(0);
+        const pair = [row('v1', 'tech1'), { ...row('v2', 'tech1'), lat: 27.2, lng: -82.2 }];
+        dayStopsQuery.mockImplementation(() => ({ whereRaw: () => Promise.resolve([...pair, row('u1', null)]) }));
+        expect(await listed()).toBe(1); // an unassigned visit in the same hour
+        dayStopsQuery.mockImplementation(() => ({ whereRaw: () => Promise.resolve(pair) }));
         verdict.mockResolvedValue({ office: false, fits: false });
         expect(await listed()).toBe(1);
         verdict.mockRejectedValue(new Error('connection reset'));

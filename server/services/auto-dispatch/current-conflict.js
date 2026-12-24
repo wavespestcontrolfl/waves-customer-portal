@@ -146,12 +146,12 @@ async function samePlaceIdsAt(db, place, rows) {
 
 // A pair in one hour more than the distance cap apart. One a person made is never moved (eligibility.js
 // sharesOfficeMadeHour), so it only alerts, and it is no fault at all while the technician's day still keeps every
-// arrival (owner 2026-12-24).
+// arrival and ends on time (owner 2026-12-24).
 async function farPairVerdict(db, service, dateStr) {
   const office = await require('./eligibility').sharesOfficeMadeHour(db, { ...service, scheduled_date: dateStr }, { ownHomes: true });
   if (!office) return { office, fits: false };
   const day = await require('../scheduling/shared-arrival-windows').verifyTechDaySharedHours(db, {
-    dateStr, techId: service.technician_id, maxPairMiles: null,
+    dateStr, techId: service.technician_id, maxPairMiles: null, enforceReturnBySix: true,
   });
   // The route pass merges one customer's properties at one address; the nightly check tells them apart.
   const fits = day.fits === true && await require('./nightly-audit-overlaps').hourKeepsAllButDistance(db, {

@@ -347,17 +347,20 @@ function dayStopSelect(conn) {
 }
 
 // A pair the office put in one hour is no double booking while the technician's day fits, even over the distance cap
-// (owner 2026-12-24). A pair whose history cannot be read stays listed.
+// (owner 2026-12-24). A pair whose history cannot be read stays listed, and so does one an unassigned visit runs into.
 async function dropFittingOfficePairs(conn, date, stops, byTech) {
   if (!sharedArrivalWindowsLive()) return;
   const { farPairVerdict } = require('../auto-dispatch/current-conflict');
   const byId = new Map(stops.map((s) => [String(s.id), s]));
+  const endOf = (s) => parseHHMM(s.window_end) ?? parseHHMM(s.window_start) + 60;
+  const meetsUnassigned = (pair) => stops.some((s) => !s.technician_id && parseHHMM(s.window_start) != null
+    && pair.some((m) => parseHHMM(s.window_start) < endOf(m) && endOf(s) > parseHHMM(m.window_start)));
   for (const tech of byTech) {
     const kept = [];
     for (const pair of tech.doubleBookedVisits) {
       const members = pair.ids.map((id) => byId.get(String(id)));
       const sameStart = new Set(members.map((s) => parseHHMM(s.window_start))).size === 1;
-      const verdict = sameStart ? await farPairVerdict(conn, members[0], date).catch(() => null) : null;
+      const verdict = sameStart && !meetsUnassigned(members) ? await farPairVerdict(conn, members[0], date).catch(() => null) : null;
       if (!verdict?.fits) kept.push(pair);
     }
     tech.doubleBookedVisits = kept;

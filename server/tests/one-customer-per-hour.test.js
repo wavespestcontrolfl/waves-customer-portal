@@ -213,6 +213,22 @@ describe('a far pair in one hour', () => {
     expect(await faults([...pair, visit('long', 8, { window_end: '10:00:00', estimated_duration_minutes: 120, ...place('3 Test Ln') })])).toBeGreaterThan(2);
   });
 
+  test('the office made still alerts when the technician would be back after the day\'s end', async () => {
+    const day = (h) => [visit('a', h), visit('b', h, FAR)];
+    const fits = async (h) => {
+      const stops = day(h);
+      const verify = jest.spyOn(shared, 'verifyTechDaySharedHours').mockImplementation(async (_db, cfg) => shared.routeFitsSharedHour({
+        stops, maxPairMiles: cfg.maxPairMiles, allowEqualHourPermutations: true, returnByMin: cfg.enforceReturnBySix ? H(18) : null,
+      }));
+      jest.spyOn(shared, 'loadTechDayForSharedCheck').mockResolvedValue({ stops, blockedIntervals: [] });
+      const out = await farPairVerdict(fakeDb({ visits: stops, log: [move('a', h, 'admin')] }), stops[0], DAY);
+      verify.mockRestore();
+      return out;
+    };
+    expect(await fits(9)).toEqual({ office: true, fits: true });
+    expect(await fits(17)).toEqual({ office: true, fits: false });
+  });
+
   test('the night tools made is a conflict they may clear', async () => {
     const conflict = await conflictOf({ log: [move('a', 9, 'auto_dispatch'), move('b', 9, 'day_replan')], fits: true });
     expect(conflict).toMatchObject({ kind: 'overlap', with: ['b'] });
