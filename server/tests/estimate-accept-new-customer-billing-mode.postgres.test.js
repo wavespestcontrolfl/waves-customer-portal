@@ -474,11 +474,9 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     };
     const lawnLine = (data) => data.engineResult.lineItems.find((line) => line.service === 'lawn_care');
 
-    test.each([
-      ['lawn alone', 'Lawn Care', 576, 64],
-      ['lawn with pest', 'Lawn Care + Pest Control', 921.6, 158.4],
-    ])('%s: the saved price is the one on the page and the first bill', async (_name, interest, annual, bill) => {
-      const draft = await leadDraft(interest);
+    test('lawn alone: the saved price is the one on the page and the first bill', async () => {
+      const [annual, bill] = [576, 64];
+      const draft = await leadDraft('Lawn Care');
       expect(draft.annual).toBe(annual);
       const { estimateId, pricing, status } = await openAndAccept(draft);
       expect(status).toBe(200);
@@ -551,12 +549,13 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     test.each([
       ['a price edited since', 'Lawn Care', (data, draft) => { Object.assign(lawnLine(data), { annual: 540, monthly: 45 }); Object.assign(draft, { annual: 540, monthly: 45 }); }],
       ['a price edited by one cent', 'Lawn Care', (data, draft) => { lawnLine(data).annual = 575.99; Object.assign(draft, { annual: 575.99 }); }],
-      ['a lawn schedule edited at the same price', 'Lawn Care + Pest Control', (data) => { Object.assign(lawnLine(data), { frequency: 12, visitsPerYear: 12 }); }],
+      ['a lawn schedule edited at the same price', 'Lawn Care', (data) => { Object.assign(lawnLine(data), { frequency: 12, visitsPerYear: 12 }); }],
       ['a price per application edited by one cent', 'Lawn Care', (data) => { lawnLine(data).perApp = 63.99; }],
       ['one held for manual review', 'Lawn Care', (data) => { Object.assign(data.automation.draftEstimateAutomation, { status: 'manual_review_required', generated: false }); }],
       ['one marked for the office to price', 'Lawn Care', (data) => { Object.assign(data, { quoteRequired: true, quoteRequiredReason: 'property_type_unresolved' }); }],
-      ['a lawn schedule named differently from its visits', 'Lawn Care + Pest Control', (data) => { lawnLine(data).cadence = 'monthly'; }],
+      ['a lawn schedule named differently from its visits', 'Lawn Care', (data) => { lawnLine(data).cadence = 'monthly'; }],
       ['a one-time charge added since', 'Lawn Care', (data, draft) => { Object.assign(draft, { oneTimeTotal: 50 }); }],
+      ['lawn with quarterly pest', 'Lawn Care + Pest Control', () => {}],
       ['lawn with monthly pest', 'Lawn Care + Monthly Pest Control', () => {}],
       ['lawn with every-other-month pest', 'Lawn Care + Bi-Monthly Pest Control', () => {}],
       ['lawn with another service', 'Lawn Care + Mosquito', () => {}],
