@@ -6,7 +6,8 @@
  *   - POST /api/admin/estimates/:id/extend (admin-estimates.js) — Adam
  *     extends by any 1–180 days, optional silent mode.
  *   - POST /api/estimates/:token/extension-request (estimate-public.js) —
- *     the public expired-screen button's ONE automatic 7-day grant.
+ *     the public expired-screen button: each tap on an expired estimate
+ *     reopens it for 7 days (`onlyIfExpired`).
  *
  * Extracted from the admin route so the public auto-grant can't drift from
  * the reviewed admin behavior (expiry anchoring, status revival, expiring-
@@ -92,6 +93,8 @@ function extensionStatusUpdate(estimate = {}, now = new Date()) {
  * @param {string} opts.entryPoint  sendCustomerMessage entry point label
  * @param {string} opts.workflow    template-audit workflow label
  * @param {object} [opts.smsMetadata] extra metadata for the outbound message
+ * @param {boolean} [opts.onlyIfExpired] refuse (409 ESTIMATE_NOT_EXPIRED) a row
+ *   that is no longer expired once locked — the public reopen's atomic claim
  * @returns {{ newExpiry: Date, status: string, smsResult: object }}
  *   smsResult: { sent, reason } — reason 'silent' | 'no_phone' |
  *   'template_missing' | provider/consent block reasons from
@@ -275,6 +278,22 @@ function applyAnchorDispositionGuard(anchor, revivedStatus, updates, refuseStaff
   if (revivedStatus && isSystemBookedRow(anchor)) Object.assign(updates, SYSTEM_BOOKED_CLEARED_UPDATES);
 }
 
+// The customer's own reopen (`onlyIfExpired`): only a row still expired under
+// its lock may be reopened, so of two taps at once the second stops before any
+// write or message. extension_auto_granted_at records when a customer last
+// reopened it (the page's "expiration date was extended" line reads it).
+function claimExpiredAnchor(anchor, updates, onlyIfExpired) {
+  if (!onlyIfExpired) return;
+  const timeRanOut = anchor.status === 'expired' || (anchor.expires_at && new Date(anchor.expires_at) < new Date());
+  if (!timeRanOut || anchor.archived_at || !EXTENDABLE_STATUSES.includes(anchor.status)) {
+    const err = new Error('Estimate is no longer an expired one.');
+    err.statusCode = 409;
+    err.code = 'ESTIMATE_NOT_EXPIRED';
+    throw err;
+  }
+  updates.extension_auto_granted_at = db.fn.now();
+}
+
 // B-41: extending an estimate past a returning customer's gap window (e.g. > 121 days)
 // must not carry forward a stale returning-customer setup-fee waiver. Re-evaluates and
 // strips stale waivers on the locked anchor (and any locked grouped siblings) inside the tx.
@@ -367,6 +386,24 @@ async function stripExtendedSiblingReturningWaiversInTx(trx, { estimate, lockedG
   }
 }
 
+// Engine-authoritative pricing gate (#3750, GH codex P1 r14 / uncapped
+// P0 r17 + r20): an extension revives the token — the price becomes
+// viewable and acceptable again and its refreshed link is redelivered —
+// and a grouped one revives siblings too, so a delivered row the engine
+// never verified, or a group whose link would show (or whose revive would
+// resurrect) such a sibling, is refused here, in the shared service, for
+// the public and admin callers alike. The operator re-saves it through
+// the engine first. Customer-safe copy: the admin route returns it
+// verbatim. Judged on the caller's row first and again on the locked one: a
+// save can change the price's standing while the extension waits for its lock.
+async function assertExtensionDeliverable(database, estimate) {
+  if (await extensionDeliverableUnderGate(database, estimate)) return;
+  const err = new Error('This estimate can\'t be extended online right now — please call the office and we\'ll refresh it for you.');
+  err.statusCode = 409;
+  err.code = 'PRICING_AUTHORITY_NOT_SERVER';
+  throw err;
+}
+
 function clearPricingCachesForIds(ids) {
   if (!ids.length) return;
   const { clearEstimatePricingCache } = require('./estimate-pricing-cache');
@@ -374,7 +411,10 @@ function clearPricingCachesForIds(ids) {
 }
 
 function lockedAnchorColumns(refuseStaffLoss, refusePriceIncrease) {
-  const cols = ['estimate_data', 'disposition', 'disposition_source'];
+  const cols = [
+    'status', 'expires_at', 'archived_at', 'price_locked_at', 'pricing_authority',
+    'estimate_data', 'disposition', 'disposition_source',
+  ];
   if (refuseStaffLoss || refusePriceIncrease) {
     cols.push(
       'decline_reason', 'competitor_name', 'competitor_price',
@@ -394,8 +434,7 @@ async function extendEstimate({
   preserveExpiringSent,
   refusePriceIncrease,
   refuseStaffLoss,
-  anchorFromNow,
-  now,
+  anchorFromNow, onlyIfExpired, now,
 }) {
   if (!estimate || !estimate.id) throw validationError('Estimate not found');
   if (await fixedBidBlocksExtension(db, estimate)) {
@@ -403,23 +442,7 @@ async function extendEstimate({
     err.code = 'FIXED_BID_VALIDITY';
     throw err;
   }
-  // Engine-authoritative pricing gate (#3750, GH codex P1 r14 / uncapped
-  // P0 r17 + r20): an extension revives the token — the price becomes
-  // viewable and acceptable again and its refreshed link is redelivered —
-  // and a grouped one revives siblings too, so a delivered row the engine
-  // never verified, or a group whose link would show (or whose revive would
-  // resurrect) such a sibling, is refused here, in the shared service, for
-  // the public and admin callers alike. The operator re-saves it through
-  // the engine first. Customer-safe copy: the public route returns it
-  // verbatim (it preflights the same verdict to answer a generic 404 first).
-  {
-    if (!(await extensionDeliverableUnderGate(db, estimate))) {
-      const err = new Error('This estimate can\'t be extended online right now — please call the office and we\'ll refresh it for you.');
-      err.statusCode = 409;
-      err.code = 'PRICING_AUTHORITY_NOT_SERVER';
-      throw err;
-    }
-  }
+  await assertExtensionDeliverable(db, estimate);
 
   // estimate_data.noEngagementAutomation — the durable zero-comms opt-out
   // stamped by publish-without-delivery mints (report click-to-estimate).
@@ -517,7 +540,7 @@ async function extendEstimate({
         ['estimate-group-send', String(estimate.estimate_group_id)]);
       lockedGroup = await trx('estimates').where({ estimate_group_id: estimate.estimate_group_id })
         .orderBy('id').forUpdate().select(
-          'id', 'status', 'archived_at', 'price_locked_at', 'customer_id', 'address', 'property_id',
+          'id', 'status', 'expires_at', 'archived_at', 'price_locked_at', 'pricing_authority', 'customer_id', 'address', 'property_id',
           'onetime_total', 'monthly_total', 'annual_total', 'estimate_data',
           'disposition', 'disposition_source', 'decline_reason', 'competitor_name', 'competitor_price',
         );
@@ -559,6 +582,8 @@ async function extendEstimate({
       err.code = 'FIXED_BID_VALIDITY';
       throw err;
     }
+    await assertExtensionDeliverable(trx, { ...estimate, ...anchor });
+    claimExpiredAnchor(anchor, updates, onlyIfExpired);
     await stripAnchorReturningWaiverInTx(trx, {
       estimate, anchor, updates, strippedIds: strippedReturningIds, refusePriceIncrease,
     });
@@ -572,7 +597,7 @@ async function extendEstimate({
       // #3804): the renderer refuses it, so the extension's SMS would carry
       // a dead link — and the public auto-grant's eligibility read could
       // have preceded the hold. Zero rows → the same 409 as any other
-      // concurrent change; the public route releases its burn on it.
+      // concurrent change.
       .whereRaw(REPRICE_PENDING_ABSENT_SQL)
       .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
       .update(updates);
@@ -634,11 +659,8 @@ async function extendEstimate({
           // per-sibling re-arm would send one expiry reminder per property
           // (codex #3244 r5).
           followup_expiring_sent: true,
-          // Burn the public auto-extension grant across the group: without
-          // this each sibling token could farm its own seven-day grant
-          // after every expiry (codex #3244 r5). Admin extensions burning
-          // it too is deliberate — admins can always extend again.
-          extension_auto_granted_at: db.raw('COALESCE(extension_auto_granted_at, NOW())'),
+          // Its date moves too: the sibling's own page says so on the next visit.
+          extension_auto_granted_at: db.fn.now(),
           // A NEVER-SENT sibling stays expired with its expired_unsent
           // classification — reviving it would mint a phantom courtship
           // (GH codex P2, same rule as the anchor's never-sent guard).
@@ -673,10 +695,8 @@ async function extendEstimate({
   //
   // POST-WRITE INVARIANT: nothing after the guarded UPDATE above may throw
   // out of this function. The extension is already persisted, and callers
-  // treat a service throw as "nothing happened" — the public route releases
-  // its lifetime auto-grant burn on that signal, which would let the same
-  // token self-serve another "first" grant after this one lapses (codex P2,
-  // 2026-07-11). Plumbing failures (URL shortener, lead lookup, provider)
+  // treat a service throw as "nothing happened" (codex P2, 2026-07-11).
+  // Plumbing failures (URL shortener, lead lookup, provider)
   // degrade to an unsent-SMS result instead; the admin notification/response
   // carry the reason.
   // The notification legs run under the DELIVERY CLAIM (codex #4667 r41

@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 // Expired estimate card: when the /data 404 body is the eligible-expired one
 // (extensionRequestEligible + expiresAt), the card says plainly that the
-// estimate expired, shows the sent and expiry dates in ET, and words the
-// button for a self-serve reopen vs an office request. Any other 404 keeps the
-// old "Estimate unavailable" copy.
+// estimate expired, shows the sent and expiry dates in ET, and offers the
+// self-serve reopen. Any other 404 keeps the old "Estimate unavailable" copy.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import EstimateViewPage from './EstimateViewPage';
 
@@ -47,17 +46,16 @@ describe('EstimateViewPage expired card', () => {
     expect(screen.queryByText(/Estimate unavailable/)).not.toBeInTheDocument();
   });
 
-  it('asks the office for more time once the self-serve reopen is used', async () => {
-    stub404({
-      error: 'Estimate not found',
-      extensionRequestEligible: true,
-      expiresAt: '2026-11-05T03:00:00.000Z',
-      sentAt: '2026-10-29T01:30:00.000Z',
-    });
+  it('shows the call-us line, never "Request sent", when the server did not reopen it', async () => {
+    const body = { error: 'Estimate not found', extensionRequestEligible: true, expiresAt: '2026-11-05T03:00:00.000Z', extensionSelfServe: true };
+    vi.stubGlobal('fetch', vi.fn(async (_url, opts) => (opts?.method === 'POST'
+      ? { ok: true, status: 200, json: async () => ({ success: true }) }
+      : { ok: false, status: 404, json: async () => body })));
     render(<EstimateViewPage />);
-    expect(await screen.findByText(/Tap below to ask our office for more time\./)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ask for more time' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reopen my estimate' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reopen my estimate' }));
+    expect(await screen.findByText(/We couldn't extend that just now/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen my estimate' })).toBeEnabled();
+    expect(screen.queryByText(/Request sent/)).not.toBeInTheDocument();
   });
 
   it('drops "from {date}" when the send date is missing', async () => {

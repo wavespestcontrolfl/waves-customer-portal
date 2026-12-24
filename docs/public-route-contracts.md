@@ -6057,7 +6057,7 @@ not-found screen. Estimate token format gate (same slug-or-64-hex regex as
 the slots router), generic 404 — unknown token, malformed token, ineligible
 row, gate-off, (while GATE_SEND_REQUIRES_SERVER_PRICING is on) a row or
 group link that fails the engine-pricing-authority verdict (#3750; judged
-before the auto-grant claim, nothing burned), and — gate on or off — a row
+before any write), and — gate on or off — a row
 under the legacy autofill hold (#4941; gate off the row alone, its revivable
 siblings only while the gate is on) are indistinguishable — 5
 req/hr per-IP limit, dark
@@ -6073,31 +6073,31 @@ customer's way back is the office; both the POST and the expired `/data` respons
 answer the generic 404 without the extension-offer bit. Fixed-validity bids and groups containing any live
 fixed-validity sibling (draft, scheduled, mid-send, published or expired —
 not only the rows an extension would revive) are ineligible before
-any claim: both the POST and the expired `/data` response use generic 404
+any write: both the POST and the expired `/data` response use generic 404
 without the extension-offer bit. Admin extensions refuse the whole group
-before changing any expiry. Concurrency: the 24h dedupe stamp and the
-lifetime auto-grant burn live in DEDICATED estimates columns
-(`extension_requested_at` / `extension_auto_granted_at`, migration
-20260711000001 — never estimate_data, whose full-blob writers could erase
-jsonb stamps and un-burn the cap), claimed by one atomic conditional
-UPDATE so concurrent POSTs can't fan out duplicates. First request per
-estimate AUTO-GRANTS a 7-day extension via the shared
-services/estimate-extension.js core (same expiry anchoring, status
-revival, `estimate_extended` SMS, and `estimate.extended` email as the
-admin extend route — consent/opt-out/Twilio-gate enforcement inside
-sendCustomerMessage, suppression/dedupe inside the email template
-library; post-write SMS/email plumbing never throws; the write is guarded on the
-snapshot's status/archived_at and never moves an expiry backwards, 409 on
-conflict; LIVE 'sending' claims are refused — only date-expired stale
-ones extend), burned ATOMICALLY in the same claim UPDATE before any
-mutation. Failure handling is fail-closed: provably pre-write errors
-(400/409) release both stamps; ambiguous errors keep the BURN but release
-the dedupe stamp so a retry reaches the notify-office path instead of a
-false alreadyRequested. Repeat requests fall back to notify-office-only.
-Every path raises an in-app admin notification (the auto-grant alert
-retries once and error-logs on double failure; the notify-only path
-treats the notification as the deliverable and releases its claim + 500s
-when it can't persist); response carries only
+before changing any expiry. EVERY request on an expired eligible estimate
+reopens it for 7 days (owner 2026-12-24: no once-per-estimate cap, no 24-hour
+wait) via the shared services/estimate-extension.js core (same expiry
+anchoring, status revival, `estimate_extended` SMS, and `estimate.extended`
+email as the admin extend route — consent/opt-out/Twilio-gate enforcement
+inside sendCustomerMessage, suppression/dedupe inside the email template
+library; post-write SMS/email plumbing never throws; the write is guarded on
+the snapshot's status/archived_at and never moves an expiry backwards, 409 on
+conflict; LIVE 'sending' claims are refused — only date-expired stale ones
+extend). Concurrency: the POST passes `onlyIfExpired`, so the row must still
+be expired once the extension holds its lock (the group's lock for a grouped
+estimate). Of two POSTs at once the first extends, sends and tells the office
+(201); the second writes and sends nothing and answers 200
+`{success, autoExtended: true, expiresAt, smsSent: false, emailSent: false}`
+with the date the first one set, read back from a row that is live for the
+customer. A hold, fixed date or pricing refusal (all judged again on the
+locked row), or a row that was accepted, declined, archived or unpublished
+since the preflight, is the generic 404; any other failure is a 500 and
+the card says to call. `extension_auto_granted_at` is when the estimate was
+last reopened (the returning-visitor strip reads it) and limits nothing;
+`extension_requested_at` is no longer written. Every reopen raises an in-app
+admin notification (retried once, error-logged on double failure); response
+carries only
 success/autoExtended/expiresAt/smsSent/emailSent — no PII),
 `/api/public/lawn-diagnostic/:token` (read-only prospect lawn report;
 32-hex token format gate, 60 req/min rate limit, privacy headers
@@ -7827,12 +7827,12 @@ pricing mutations (`/select-tier`, `/bond`, `/interior-service`,
 row as not accept-active / not answerable at the pre-read, and the five
 mutations predicate their whole-blob writes on the marker's absence, so
 none of them can overwrite the hold off the row; `/extension-request`
-treats a held row as ineligible (the generic 404), and the auto-grant
-claim, the notify-only claim, the guarded expiry write, and the sibling
-revive all carry the marker predicate — a hold that lands after the
-eligibility read never burns the grant, texts a link the renderer
-refuses, or pages the office with a 201 (the zero-row claim re-reads and
-answers the generic 404); `/bundle-inquiry` judges the locked row with
+treats a held row as ineligible (the generic 404), the extension judges
+the marker again on the locked row, and the guarded expiry write and the
+sibling revive carry the marker predicate — a hold that lands after the
+eligibility read never reopens the row, texts a link the renderer
+refuses, or tells the office of a reopen (the locked check's refusal is
+the generic 404); `/bundle-inquiry` judges the locked row with
 the same verdict (409 "no longer active", the route's existing shape for
 an inactive row); the slots `/reserve` write re-judges the LOCKED row
 with the same verdict before minting a hold (generic 404, no
@@ -11488,7 +11488,7 @@ Lawn protocol card, December potassium bag (GATE_LAWN_DEC_LARGE_PATCH_K, dark, o
 Misting system card (GATE_MOSQUITO_MISTING, dark, owner 2026-10-30): `GET /api/misting-system` feeds the small card on the app's Home tab for a customer with an automatic mosquito misting system. It is behind the customer JWT (`authenticate`), not public, and it is listed here because it is a new customer-facing read. With the gate off (read at call time via `mosquitoMistingLive()`) the answer is `{ system: null }` and nothing is read from the database. A household-contact login (`req.contactSession`) also gets `{ system: null }` with no read: v1 shows the card to the account holder only. Otherwise the answer is `{ propertyScope, system }`. `propertyScope` is the resolved saved-property scope, echoed like `/api/schedule/next` so Home drops a card served under another house than it shows. `system` is `null` when the selected house has no current calibration or no upcoming misting service-plan visit (a cancelled plan has none, so the card disappears by itself); otherwise it is `{ installedOn, lastRefillOn, nextCheckOn, nextMistAt, mistTimes }`: `installedOn`, `lastRefillOn` (or `null`) and `nextCheckOn` are ET calendar dates (`YYYY-MM-DD`), `nextMistAt` is an ISO instant built from the calibration's ET wall-clock mist times (later today, else the first time tomorrow), and `mistTimes` is the stored sorted list of `HH:MM` strings. `nextCheckOn` is the next plan visit (catalog key `mosquito_misting_service`, never the service label) under the same rules as `/api/schedule/next`: pending or confirmed, today or later, the same saved-property predicate, and no unreviewed dispatch-owned follow-up. The payload holds no ids, no product or chemistry data, no prices and no staff names. No new token, public surface, write or rate-limit change.
 `/api/public/email-resubscribe/:token` (GET, and `POST /:token`; the "Turn Waves emails back on?" page an account holder reaches from the email the app's **Turn emails back on** button sends to their own address on file). The privacy headers and undecodable-path 404 check run in `preParserGuard`, which `server/index.js` mounts BEFORE the global `/api/` limiter and the body parsers (the router runs it again), so every answer, 429s, parser 400s, and invalid percent-encoded segments included, carries the privacy headers and undecodable paths return the generic 404 expired response before Express param decoding. The token is 32 random bytes as base64url (43 characters, `^[A-Za-z0-9_-]{43}$`, checked before any query) and only its sha256 is stored (`email_resubscribe_requests.token_hash`); the token exists only in the emailed link and the request log redacts it (40+ base64url characters). A malformed, unknown, never-sent or expired (7 days) token is the same 404 page ("This link has expired or was already used."). Privacy headers (`Cache-Control: no-store`, `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`) on every answer. Router limit 20 req/min per IP. **GET is read-only** (mail scanners fetch every link; a test asserts no insert or update): an open link whose address still has a customer unsubscribe renders the address (HTML-escaped) and a POST form button; a used link, or an address with nothing left to release, renders "You're all set."; nothing is written. **POST is the state change.** It re-validates the token, then in one transaction takes the request row `FOR UPDATE` (a concurrent or late second POST waits, then finds `used_at` set and answers "You're all set." with no SendGrid call and no release; a request that expired meanwhile is the expired page), takes the address lock and re-checks hard blocks (a bounce, spam complaint or do-not-email on the address, added after the link was issued, means no SendGrid call, no release, the request invalidated with `outcome {refused:'hard_block'}`, and the generic 404 expired page / JSON `expired`; GET renders that same expired page and never the button), then clears SendGrid's own unsubscribe list for the address's releasable rows FIRST while holding both locks (request row, then address key) (8 s bound; 2xx or 404 counts as cleared; error codes only are logged), then in one transaction under the per-address email lock releases only the rows SendGrid confirmed (row version `xmin` unchanged since the pre-read; consent source `email_confirm_link`) and marks the request `used_at` only when no releasable row is left. A failed clear or a row that changed leaves the link usable and answers 503 "We couldn't finish that." Responses: an HTML page for a form submit, JSON `{ success, state }` (`done` | `already` | `retry` | `expired`) otherwise. Releasable rows are active, customer-made `unsubscribe` rows only (global or `service_operational`; never newsletter, bounce, spam complaint, do-not-email or staff-made rows). The payload shows only the address the holder already owns; it never reveals why an address is blocked. The page and the email are the only customer-visible surface, and sending the email is a customer click in the app (`POST /api/notifications/email-resubscribe`, customer JWT, holder sessions only, at most one email per address per 24 hours: a still-usable link answers `sent`, a used or expired one answers `wait` with `nextAt`; 6 requests per 10 minutes per customer), not a staff or cron send.
 
-Expired-estimate card details (2026-11-05, estimate page audit): GET `/api/estimates/:token/data` on the eligible-expired 404 (a real, published estimate that died of expiry, `GATE_ESTIMATE_EXTENSION_REQUEST` on, not blocked by a fixed-bid validity window, and, new here, deliverable under the pricing-authority verdict the POST `/:token/extension-request` checks first, since that POST answers the generic 404 for any other row; the same case that carries `extensionRequestEligible: true`) now also carries `expiresAt` (the stored `expires_at`), `sentAt` (only when the row has a `sent_at`) and `extensionSelfServe: true` (only while a tap would win the POST `/:token/extension-request` auto-claim: `extension_auto_granted_at` unset and no `extension_requested_at` in the last 24 hours, so the tap is the self-serve 7-day reopen; never an explicit `false`). The not-found card uses them to say "Your estimate from Oct 28 expired on Nov 4" and to word its button. Every other 404 (unknown token, draft, archived, `plan_restart`, a plan offer quote, send_failed, gate off, fixed-bid window) stays the bare `{ error: 'Estimate not found' }`, byte-identical to before. Side effect: when a customer request (sent estimate, not a bot user agent, no admin marker cookie, not an admin IP, not a verified staff preview, not the page's own `refresh=1` re-read, not a PDF render pass) reaches that branch for an eligible row, the route writes one `audit_log` row (`actor_type` `customer`, `action` `estimate_expired_open`, `resource_type` `estimate`, `metadata` `{ expires_at, extension_offered }`) whether or not the button shows. It never writes `estimate_views` or `estimate_checkout_events`, which customer follow-up jobs read without a kind filter.
+Expired-estimate card details (2026-11-05, estimate page audit): GET `/api/estimates/:token/data` on the eligible-expired 404 (a real, published estimate that died of expiry, `GATE_ESTIMATE_EXTENSION_REQUEST` on, not blocked by a fixed-bid validity window, and, new here, deliverable under the pricing-authority verdict the POST `/:token/extension-request` checks first, since that POST answers the generic 404 for any other row; the same case that carries `extensionRequestEligible: true`) now also carries `expiresAt` (the stored `expires_at`), `sentAt` (only when the row has a `sent_at`) and `extensionSelfServe: true` (always, since 2026-12-24: a tap on any row that gets this body is the self-serve 7-day reopen; the page no longer reads it, but bundles loaded before that date do; never an explicit `false`). The not-found card uses them to say "Your estimate from Oct 28 expired on Nov 4" and to offer "Reopen my estimate". Every other 404 (unknown token, draft, archived, `plan_restart`, a plan offer quote, send_failed, gate off, fixed-bid window) stays the bare `{ error: 'Estimate not found' }`, byte-identical to before. Side effect: when a customer request (sent estimate, not a bot user agent, no admin marker cookie, not an admin IP, not a verified staff preview, not the page's own `refresh=1` re-read, not a PDF render pass) reaches that branch for an eligible row, the route writes one `audit_log` row (`actor_type` `customer`, `action` `estimate_expired_open`, `resource_type` `estimate`, `metadata` `{ expires_at, extension_offered }`) whether or not the button shows. It never writes `estimate_views` or `estimate_checkout_events`, which customer follow-up jobs read without a kind filter.
 
 `/api/webhooks/sendgrid/events` (POST; SendGrid signed-event webhook, ECDSA signature + timestamp headers, fail-closed without `SENDGRID_WEBHOOK_PUBLIC_KEY`; contract otherwise unchanged): **Body cap 1 MB** (the route's own `express.raw({ type: '*/*', limit: '1mb' })`, raised from body-parser's 100 KB default in sweep #7765 B6; SendGrid's docs say a batch posts when it reaches about 768 KB; 1 MB is the same pre-auth bound as the global `express.json` limit in `server/index.js`): a larger body answers 413 before the signature check. A body within the cap is verified and processed as below. The response is 200 once the batch is processed, with one documented rule on retries. A non-2xx (500) is returned when any event in the batch failed AND that event is a `bounce`, `dropped` or `blocked` event, carries `err.retryWebhook` (rate review letters, and the retry delivery below), or is retry-critical; SendGrid then redelivers the batch and the event-ledger row (`sendgrid_webhook_events`, unique `event_id`) makes every redelivery idempotent. Other-spelling retry (`GATE_CALL_BOUNCE_OTHER_SPELLING`, dark, strict `'true'`, read per event): when the gate is on, a `delivered` event whose send (named by its `sg_message_id`, or, when it beats the runner's save of that id, by the bound retry send's own SendGrid custom arg `automation_step_send_id`, trusted only while the event's recipient is the send's recipient and the claim's retry address and the row is unbound or bound to the event's message id) is bound by `retry_send_id` to a `call_email_spelling_retries` claim still `resending` (the delivery that commits the customer's email to the address that worked), or for which that pre-check cannot be answered, is retry-critical, decided BEFORE the event's lookups and transaction: ANY failure while processing it (message lookups, event-ledger insert, delivery update, the retry commit with its fanout and audit row, the COMMIT itself) answers 500, nothing is half-written (the ledger row rolls back with the transaction), and the redelivery commits once (a later delivery of the same event is a no-op through the ledger; a different delivery finds no `resending` claim). Gate off, any other event, and any send not bound to a pending claim keep the previous contract (200 even when processing failed, except the bounce / dropped / blocked and rate-review cases above). A hard bounce, a blocked dead-domain event or a delivery of a bound retry send never changes the response code on success, which stays 200. No new route, auth, rate limit or header change.
 
