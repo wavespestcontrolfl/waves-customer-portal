@@ -261,6 +261,11 @@ final class SpokenAlertsTests: XCTestCase {
         await rig.alerts.readLast()
         XCTAssertEqual(rig.voice.said, ["Jane wrote: The gate is open."], "He drives off while it is read out.")
         rig.voice.duringSentence = nil
+        rig.motion.answer = .still
+        await rig.alerts.received(push("row-2", items: [["ids": ["text:2"], "say": "Bob texted.", "more": "Bob wrote: Hello."], ["ids": ["text:3"], "say": "Ann texted.", "more": "Ann wrote: Bye."]]), appStarted: false)
+        rig.voice.said = []
+        await rig.alerts.readLast()
+        XCTAssertEqual(rig.voice.said, ["Bob wrote: Hello.", "Ann wrote: Bye."], "Both, in order.")
         rig.voice.said = []
         rig.bridge.applySpeed(12)
         await rig.alerts.readLast()

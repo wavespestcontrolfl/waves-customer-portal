@@ -148,7 +148,7 @@ final class SpokenAlerts {
     // Grows at every sign-out. What was asked for before it neither starts nor goes on, also when somebody signs in again.
     private var signOuts = 0
     // What pressing twice reads out. In memory only: it holds a customer's words.
-    private var last: (item: SpokenMessage.Item, at: Date)?
+    private var last: (words: String, at: Date)?
 
     init(bridge: GlassesBridge? = nil, motion: (any MotionSensing)? = nil, store: UserDefaults = .standard) {
         self.bridge = bridge ?? .shared
@@ -210,7 +210,9 @@ final class SpokenAlerts {
             // Signed out in the middle of it: nothing is kept.
             guard asked == signOuts else { return }
             markHeard(heard.flatMap(\.ids))
-            if let item = heard.last(where: { $0.more != nil }) ?? heard.last { last = (item, Date()) }
+            // Every text he heard about, in the same order: each one said that pressing twice reads it.
+            let whole = heard.compactMap(\.more)
+            if let said = heard.last?.say { last = (whole.isEmpty ? said : whole.joined(separator: " "), Date()) }
         }
         let known = heardToday
         receipts.append(Receipt(
@@ -311,7 +313,7 @@ final class SpokenAlerts {
         motion.start()
         defer { motion.stop() }
         guard await mayReadLast(trusted: trusted()), asked == signOuts else { return }
-        let words = last.map { $0.item.more ?? $0.item.say } ?? WavesLine.nothingToRead
+        let words = last?.words ?? WavesLine.nothingToRead
         let lags = sensorLags(while: trusted)
         _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
             asked == signOuts && stopReason(sensorLags: lags()) == nil
