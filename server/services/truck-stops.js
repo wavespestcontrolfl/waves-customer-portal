@@ -59,11 +59,19 @@ async function gasFor({ technicianId, date, now = new Date(), conn = db }) {
   return gasStations.findStations(await loadRouteDay({ technicianId, date, now, conn }), { now, conn });
 }
 
+// An order is collected once: the first technician to add the store has it. Locked, so two asking at the same moment take turns.
+async function claimStore(trx, { technicianId, date, stopKey }) {
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['truck-stop', `${stopKey}:${date}`]);
+  const taken = (await addedStops({ date, conn: trx })).find((stop) => stop.stopKey === stopKey && stop.technicianId !== technicianId);
+  if (taken) throw stopError(`${taken.technicianName || 'Someone else'} has it.`);
+}
+
 /** Adds a stop where it costs the least driving and makes no visit late. `stopKey`: 'gas' with `station`, or 'siteone:<branch>'. */
 async function addStop({ technicianId, date, stopKey, station, actor, now = new Date(), conn = db }) {
   const place = stopKey === 'gas' ? gasPlace(station) : await siteOnePlace(String(stopKey || ''), date);
   // Read, checked and saved under the day's own lock, so two stops added at once, or a visit booked meanwhile, cannot take the same time.
   return conn.transaction(async (trx) => {
+    if (stopKey !== 'gas') await claimStore(trx, { technicianId, date, stopKey });
     await lockTechDays(trx, [{ techId: technicianId, date }]);
     return saveInDay({ trx, place, stopKey, technicianId, date, actor, now });
   });

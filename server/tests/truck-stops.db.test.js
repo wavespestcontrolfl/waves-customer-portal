@@ -142,7 +142,7 @@ postgres('stops added to a day', () => {
   test('a second stop is placed around the first, under the day\'s lock', async () => {
     await visit(sam, EAST, '10:00');
     const queries = [];
-    trx.on('query', ({ sql, bindings }) => { if (/pg_advisory_xact_lock/.test(sql)) queries.push(bindings); });
+    trx.on('query', ({ sql, bindings }) => { if (/pg_advisory_xact_lock/.test(sql) && bindings[0] === 'slot-reserve') queries.push(bindings); });
     const first = await add();
     const second = await add({ stopKey: 'siteone:9' });
     expect(Math.abs(minutes(second.time) - minutes(first.time))).toBeGreaterThanOrEqual(15);
@@ -158,6 +158,24 @@ postgres('stops added to a day', () => {
     expect(await stopAhead({ technicianId: alex, now: at(-30), conn: trx })).toBe(false);
     await trx('calendar_reminders').where({ id }).update({ status: 'completed' });
     expect(await stopAhead({ technicianId: sam, now: at(-30), conn: trx })).toBe(false);
+  });
+
+  test('one technician collects a store\'s order: a second is refused until the first gives it up; gas is each one\'s own', async () => {
+    await visit(sam, EAST, '10:00');
+    await visit(alex, EAST, '10:00');
+    const theirs = (more) => add({ technicianId: alex, ...more });
+    const locks = [];
+    trx.on('query', ({ sql, bindings }) => { if (/pg_advisory_xact_lock/.test(sql)) locks.push(bindings); });
+    const { id } = await add();
+    // The store's lock comes first, so two technicians asking at once are taken one after the other.
+    expect(locks).toEqual([['truck-stop', `siteone:238:${date}`], ['slot-reserve', `${sam}:${date}`]]);
+    await expect(theirs()).rejects.toMatchObject({ message: 'Sam has it.', status: 409 });
+    await theirs({ stopKey: 'siteone:9' });
+    const near = { placeId: 'synthetic-nearby-one', ...EAST };
+    await add({ stopKey: 'gas', station: near });
+    await theirs({ stopKey: 'gas', station: near });
+    await trx('calendar_reminders').where({ id }).update({ status: 'dismissed' });
+    expect((await theirs()).time).toBeTruthy();
   });
 
   test('an order names the branch it waits at, else the usual one', () => {
