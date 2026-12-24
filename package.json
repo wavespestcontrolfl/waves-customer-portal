@@ -27,7 +27,6 @@
     "start": "node server/index.js",
     "db:migrate": "npx knex migrate:latest --knexfile server/knexfile.js",
     "db:rollback": "npx knex migrate:rollback --knexfile server/knexfile.js",
-    "db:seed": "npx knex seed:run --knexfile server/knexfile.js",
     "test": "cd server && npm test",
     "test:contracts": "node server/contract-tests/index.js",
     "test:contracts:list": "node server/contract-tests/index.js --list",
