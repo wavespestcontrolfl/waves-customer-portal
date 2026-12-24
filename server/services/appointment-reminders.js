@@ -968,6 +968,11 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
 
 async function deliverAppointmentNotice(args) {
   const reached = await deliverHolderNotice(args);
+  // A quiet home that speaks for the holder's day: its on-site people keep the quiet home's own path.
+  if (args.lentHome) {
+    await dispatchAdminOnSiteOnlyLeg({ ...args, dayOnly: args.dayState?.dayOnly, seenPhones: new Set(args.smsOutcome?.servedPhones) });
+    return reached;
+  }
   await dispatchVisitOnlyLeg({
     kind: args.kind,
     customerId: args.customerId,
@@ -1407,10 +1412,10 @@ const optedOutHolderFallbackArg = (skip, allowSkip = true) => (skip && allowSkip
 // Revalidate a promoted or App-routed 24h channel inside withReminderSendFence
 // after acquiring customer-comms so a concurrent portal opt-out (selecting Text
 // or turning email/SMS/reminder off) is honored before either send path runs.
-async function recheckFenced24hChannel(r, prefs, channel24, { nightSkip = false } = {}) {
+async function recheckFenced24hChannel(r, prefs, channel24, { nightSkip = false, lend = null } = {}) {
   const promoted = prefs.reminder24hChannel === 'sms' && channel24 === 'both';
   if (!promoted && !(nightSkip && channel24 === 'push')) return { channel: channel24, rawPrefs: prefs.raw, promoted: false };
-  const livePrefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
+  const livePrefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id, lend });
   if (livePrefs.unavailable) return { held: true, reason: 'preferences_unavailable' };
   const liveChannel = resolve24hChannelForPrefs(livePrefs);
   const livePromoted = livePrefs.reminder24hChannel === 'sms' && liveChannel === 'both';
@@ -1682,8 +1687,8 @@ async function renderDayRow(templateKey, vars, context) {
 
 // The day version of the 72h reminder: the no-pick row first when it applies, then the base day row. null = both
 // failed, so the caller sends today's window rows.
-async function renderDay72hReminder({ noPick, vars, rescheduleUrl, context }) {
-  const dayVars = { ...vars, reschedule_line: require('./reschedule-link').dayOnlyLineFor(rescheduleUrl) };
+async function renderDay72hReminder({ noPick, vars, rescheduleUrl, context, pageLine }) {
+  const dayVars = { ...vars, reschedule_line: pageLine || require('./reschedule-link').dayOnlyLineFor(rescheduleUrl) };
   for (const key of noPick ? [DAY_72H_NO_PICK_KEY, DAY_72H_KEY] : [DAY_72H_KEY]) {
     const body = await renderDayRow(key, dayVars, context);
     if (body) return { body, templateKey: key, dayOnly: true };
@@ -1697,9 +1702,12 @@ async function renderDay72hReminder({ noPick, vars, rescheduleUrl, context }) {
 // Returns { body, templateKey } - body is null when even the base row fails.
 // dayOnly (GATE_DAY_ONLY_PROMISE): the day rows first (see above), then today's window rows if both day rows fail;
 // a day result also carries dayOnly: true so the caller records the day marker.
-async function render72hReminder({ noPick = false, vars, rescheduleUrl = null, context = {}, dayOnly = false }) {
+// pageLine (reminder-day.js): the appointment-page link, in the reschedule link's place, when the text speaks for the
+// customer's whole day (the page lists it and has its own "See open times").
+async function render72hReminder({ noPick = false, vars: baseVars, rescheduleUrl = null, context = {}, dayOnly = false, pageLine = null }) {
+  const vars = pageLine ? { ...baseVars, reschedule_line: pageLine } : baseVars;
   if (dayOnly) {
-    const day = await renderDay72hReminder({ noPick, vars, rescheduleUrl, context });
+    const day = await renderDay72hReminder({ noPick, vars, rescheduleUrl, context, pageLine });
     if (day) return day;
   }
   if (noPick) {
@@ -3073,13 +3081,14 @@ async function resolveChannelPrefsRow(customerId, prefs = null, customerRow = nu
 // by getReminderPrefs and the direct reschedule / cancellation / no-show /
 // series-cancellation notices, whose recipient list (appointment_notify_
 // primary) must follow the property too (GitHub codex r0 P1).
-async function visitPrefsRow(customerId, scheduledServiceId = null, conn = db) {
+// `lend`: only the sender of a day's one reminder passes it (reminder-day.js).
+async function visitPrefsRow(customerId, scheduledServiceId = null, conn = db, lend = null) {
   const prefs = await conn('notification_prefs').where({ customer_id: customerId }).first().catch(() => PREFS_UNAVAILABLE);
   // Sentinel read inline: partial test doubles of customer-contact carry
   // PREFS_UNAVAILABLE but not the prefsUnavailable() helper.
   if (prefs === PREFS_UNAVAILABLE || prefs?.__prefsUnavailable === true || !scheduledServiceId) return prefs;
   try {
-    return await require('./property-notification-prefs').prefsForVisit(prefs, customerId, scheduledServiceId, 'reminders', conn);
+    return await require('./property-notification-prefs').prefsForVisit(prefs, customerId, scheduledServiceId, 'reminders', conn, ...(lend ? [{ lend }] : []));
   } catch (err) {
     logger.warn(`[appt-remind] property toggles unreadable for visit ${scheduledServiceId}: ${err.message}`);
     return PREFS_UNAVAILABLE;
@@ -3198,8 +3207,8 @@ async function loadBookingReminder24hAnswers(conn, customerId) {
 }
 
 // `conn`: the caller's transaction (the make-room proof reads inside a reserve or extend); default the pool.
-async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = db } = {}) {
-  const prefs = await visitPrefsRow(customerId, scheduledServiceId, conn);
+async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = db, lend = null } = {}) {
+  const prefs = await visitPrefsRow(customerId, scheduledServiceId, conn, lend);
   const channelPrefs = (await resolveChannelPrefsRow(customerId, prefs, null, conn)) || {};
   const reminder24hInputs = reminder24hInputsFromRows(prefs, channelPrefs, {
     hasAccountEmail: channelPrefs.__hasAccountEmail !== false,
@@ -4341,10 +4350,33 @@ async function sendCancellationNotice({ record, scheduledServiceId, options, not
 }
 
 
-function applySameDayDigest(reminders, now, results) {
-  return require('./same-day-reminder-digest').applySameDayDigestPass({
-    reminders, now, results, helpers: sameDayDigestHelpers(),
+// One reminder for a customer's whole day first (reminder-day.js), then the list text for what that leaves.
+async function planSameDayReminders(rows, now, results) {
+  const helpers = sameDayDigestHelpers();
+  const dayPlans = await require('./reminder-day').planReminderDays(rows, now, helpers);
+  const own = await require('./same-day-reminder-digest').applySameDayDigestPass({
+    reminders: rows.filter((r) => !dayPlans.byRow.has(r.id) && !dayPlans.closed.has(r.id)), now, results, helpers,
   });
+  return { dayPlans, reminders: [...dayPlans.order(rows.filter((r) => dayPlans.byRow.has(r.id))), ...own] };
+}
+
+// The page link in a 24-hour text: the day's own link when this text speaks for the customer's whole day.
+const appointmentLinkFor = (r, day) => day.link || buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id });
+
+// The lawn sentence for a 24-hour text: this visit's, else that of the first lawn visit the text also stands for.
+async function lawnLineForDay(r, day, apptTime) {
+  for (const scheduledServiceId of [r.scheduled_service_id, ...day.coveredIds]) {
+    const line = await require('./lawn-previsit-line').lawnPrevisitLineForVisit({ scheduledServiceId, customerId: r.customer_id, apptTime });
+    if (line) return line;
+  }
+  return '';
+}
+
+// At the send, under the customer's lock: did the day change since it was planned? Then the row waits for the next scan.
+async function dayPlanGone(day, smsOutcome) {
+  if (await day.stillHolds()) return false;
+  smsOutcome.blockedCode = 'REMINDER_PREFERENCES_HOLD';
+  return true;
 }
 
 function sameDayDigestHelpers() {
@@ -4353,7 +4385,7 @@ function sameDayDigestHelpers() {
     getReminderPrefs, resolve72hChannel, resolve24hChannelForPrefs, reminder24hWillSend, callbackNumberHoldActiveForVisit,
     resolveNoticeContacts, lastTenDigits, reminderSendWindowHold, liveReminderServiceLabel,
     formatArrivalWindow, dayOnlyForSend, getCustomerAndTech, safeSendAppointment,
-    firstNameFrom, dispatchVisitOnlyLeg, handOffToOffice,
+    firstNameFrom, dispatchVisitOnlyLeg, handOffToOffice, buildAppointmentLink,
     heldColumn: () => require('./visit-hold').heldColumn(),
     rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
     appointmentSendHeld: (sid, slotMs) => require('./visit-groups').appointmentSendHeld(sid, slotMs),
@@ -5215,8 +5247,9 @@ const AppointmentReminders = {
       logger.error(`[appt-remind] Deferred confirmation recovery sweep failed: ${e.message}`);
     }
 
+    await require('./reminder-day').reopenLostDays(now);
     try {
-      const reminders = await db('appointment_reminders')
+      const { dayPlans, reminders } = await db('appointment_reminders')
         .where({ cancelled: false, confirmation_sent: true })
         // Belt-and-braces marker exclusion: a windowless pre-closed
         // placeholder is normally hidden from this scan by its closed flags
@@ -5241,9 +5274,11 @@ const AppointmentReminders = {
             .whereRaw('customers.id = appointment_reminders.customer_id')
             .whereNotNull('customers.deleted_at');
         })
-        .select('*').then((rows) => applySameDayDigest(rows, now, results));
+        .select('*').then((rows) => planSameDayReminders(rows, now, results));
 
       for (const r of reminders) {
+        // One reminder for the customer's whole day: this row waits, or the day's first stop spoke for it.
+        if (dayPlans.skips(r)) continue;
         // Live-status guard. The reminder row carries its own cancelled flag, but
         // that flag is only as good as the cancel path that should have set it.
         // Re-read the source-of-truth service status here so a job that moved to
@@ -5321,7 +5356,8 @@ const AppointmentReminders = {
         // inside the upper bound as due, while leaving the 24h reminder to own
         // the final day.
         if (!r.reminder_72h_sent && hoursUntil > 24.25 && hoursUntil <= 72.25) {
-          const prefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
+          const day72 = dayPlans.leadOf(r, '72h');
+          const prefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id, lend: day72.lend });
           // Unreadable (a failed read, or the visit's saved property unreadable
           // under enforcement): every value below is a fail-open default —
           // hold this tier now, row unmarked, next tick re-decides (GitHub
@@ -5454,8 +5490,9 @@ const AppointmentReminders = {
             const smsOutcome72 = {};
             // Filled at the render below; defaults to the base row's key.
             const reminder72Meta = { templateKey: 'reminder_72h' };
-            const reached72 = await withReminderSendFence(r, '72h', () => deliverAppointmentNotice({
+            const reached72 = await withReminderSendFence(r, '72h', async () => (await dayPlanGone(day72, smsOutcome72)) ? false : deliverAppointmentNotice({
               channel: channel72,
+              lentHome: Boolean(day72.lend),
               kind: '72h',
               customerId: r.customer_id,
               scheduledServiceId: r.scheduled_service_id,
@@ -5492,15 +5529,18 @@ const AppointmentReminders = {
                   rescheduleUrl: reschedule.url,
                   context: { workflow: 'appointment_reminder_72h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
                   dayOnly: day72State.dayOnly,
+                  pageLine: day72.pageLine,
                 });
                 // Read by safeSendAppointment after this render (24h twin):
                 // the row that actually rendered, base or no-pick.
                 reminder72Meta.templateKey = rendered72.templateKey;
                 noteDayRender(reminder72Meta, day72State, rendered72);
+                day72.stamp(reminder72Meta, rendered72.body);
                 return rendered72.body;
               }, 'reminder_72h', 'appointment_reminder_72h', Object.assign(reminder72Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy72 ? apptCopy72.getTime() : undefined, notificationEventKey: ownsVisit72 ? claim72.dedupeKey : undefined }), { sendOutcome: smsOutcome72, expectedChannel: channel72 }),
             }));
             if (reached72 === null) smsOutcome72.blockedCode = 'MOVE_HOLD';
+            await day72.settle(smsOutcome72, reached72);
 
             // Boundary hold — leave the row UNMARKED, same as the pre-check
             // defer: the 15-minute cron re-selects it and the reminder goes
@@ -5571,7 +5611,8 @@ const AppointmentReminders = {
         // While the gate is on, the 24-hour pass leaves a call-booked reminder row alone for its first 10 minutes, so it cannot
         // send while the booking text is in flight (holdFreshCallBookedRow). Text and email legs share this branch.
         if (!r.reminder_24h_sent && hoursUntil > 0 && hoursUntil <= 24.25 && !holdFreshCallBookedRow(r, now)) {
-          const prefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
+          const day24 = dayPlans.leadOf(r, '24h');
+          const prefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id, lend: day24.lend });
           if (prefs.unavailable) {
             logger.warn(`[appt-remind] 24h reminder for ${r.scheduled_service_id} held: notification preferences unreadable`);
             continue;
@@ -5755,10 +5796,12 @@ const AppointmentReminders = {
             // GATE_LAWN_PREVISIT_LINE: the lawn sentence, read once for the visit and only when an SMS actually renders.
             let lawnLine24;
             const reached24 = await withReminderSendFence(r, '24h', async () => {
-              const check = await recheckFenced24hChannel(r, prefs, channel24);
+              if (await dayPlanGone(day24, smsOutcome24)) return false;
+              const check = await recheckFenced24hChannel(r, prefs, channel24, { lend: day24.lend });
               if (check.held) { smsOutcome24.blockedCode = 'REMINDER_PREFERENCES_HOLD'; return false; }
               return deliverAppointmentNotice({
                 channel: check.channel,
+                lentHome: Boolean(day24.lend),
                 kind: '24h',
                 customerId: r.customer_id,
                 scheduledServiceId: r.scheduled_service_id,
@@ -5777,11 +5820,12 @@ const AppointmentReminders = {
                   const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
                   const ladder = {};
                   if (lawnLine24 === undefined) {
-                    lawnLine24 = await require('./lawn-previsit-line').lawnPrevisitLineForVisit({ scheduledServiceId: r.scheduled_service_id, customerId: r.customer_id, apptTime: apptCopy24 });
+                    lawnLine24 = await lawnLineForDay(r, day24, apptCopy24);
                   }
-                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id }), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
+                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => appointmentLinkFor(r, day24), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
                   if (lawnBody24) {
                     reminder24Meta.templateKey = ladder.templateKey;
+                    day24.stamp(reminder24Meta, lawnBody24);
                     return lawnBody24;
                   }
                   const rendered24 = await renderAppointmentPageTemplate(
@@ -5793,7 +5837,7 @@ const AppointmentReminders = {
                     // and this render must survive either body shape (v2 or
                     // legacy) plus an admin edit that reintroduces {time}.
                     async () => {
-                      const appointment24 = await buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id });
+                      const appointment24 = await appointmentLinkFor(r, day24);
                       return { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
                     },
                     { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
@@ -5803,12 +5847,14 @@ const AppointmentReminders = {
                   // Read by safeSendAppointment after this render (see the
                   // confirmation twin): the row that rendered, v2 or base.
                   if (ladder.templateKey) reminder24Meta.templateKey = ladder.templateKey;
+                  day24.stamp(reminder24Meta, rendered24);
                   return rendered24;
                 }, 'appointment_reminder', 'appointment_reminder_24h', Object.assign(reminder24Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy24 ? apptCopy24.getTime() : undefined, notificationEventKey: ownsVisit24 ? claim24.dedupeKey : undefined }), { sendOutcome: smsOutcome24, expectedChannel: check.channel }),
                 smsOutcome: smsOutcome24,
               });
             }, { extraLockCustomerId: prefs.primaryCustomerId });
             if (reached24 === null) smsOutcome24.blockedCode = 'MOVE_HOLD';
+            await day24.settle(smsOutcome24, reached24);
 
             // Boundary hold — leave the row UNMARKED and let the next
             // 15-minute tick re-decide: its pre-check above applies the
@@ -7572,6 +7618,7 @@ AppointmentReminders._test = {
   isOneTimeVisit,
   deliverAppointmentNotice,
   withReminderSendFence,
+  sameDayDigestHelpers,
   deliverConfirmation,
   reminder24hWillSend,
   dayOnlyNow,

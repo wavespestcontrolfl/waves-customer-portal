@@ -588,4 +588,6 @@ module.exports = {
   MAX_DIGEST_BODY_CHARS, isDigestGateLive, normalizeGsmPunctuation, isPureGsm7,
   formatDigestAddress, buildDigestBody, buildDigestAuditMeta, runSameDayReminderDigests,
   applySameDayDigestPass, recoverBouncedDigestSms, hasDeliveredDigestReminder,
+  // Shared with the one-reminder-per-day plan (reminder-day.js).
+  groupCandidatesByCustomerDay, loadLiveServiceForDigest, reconcilePriorDeliveredDigests,
 };

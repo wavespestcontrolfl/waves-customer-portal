@@ -349,12 +349,17 @@ async function checkConsentForPurpose(input, policy, contactState) {
 // A customer with NO prefs row keeps that state (the no-record branches of
 // checkConsentForPurpose stay fail-closed); the property decision lands in
 // state.propertyToggles, which the per-purpose gate reads first.
+// A day's one reminder from a home that is quiet by default (reminder-day.js stamps `reminder_lent`): only for the very
+// reminder it was lent for. The home's and the customer's own saved "off" are still read here and still win.
+const lentReminderOf = (input) => (input.metadata?.reminder_lent && input.purpose === `appointment_reminder_${input.metadata.reminder_lent}`
+  ? input.metadata.reminder_lent : null);
+
 async function applyVisitPropertyToggles(state, input, dbh) {
   if (!state.customer || !input.appointmentId || state.lookupFailed) return;
   try {
     const resolved = await require('../../property-notification-prefs')
       .resolveAppointmentPrefs({ customerId: state.customer.id, scheduledServiceId: input.appointmentId, prefs: state.prefs || {}, source: 'consent',
-        trackText: require('../../property-notification-prefs').trackTextOf(input.purpose) }, dbh);
+        trackText: require('../../property-notification-prefs').trackTextOf(input.purpose), lend: lentReminderOf(input) }, dbh);
     if (resolved.propertyDecided) state.propertyToggles = resolved.prefs;
   } catch (err) {
     if (dbh.isTransaction) throw err;

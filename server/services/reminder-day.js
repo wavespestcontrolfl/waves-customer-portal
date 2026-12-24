@@ -1,0 +1,290 @@
+'use strict';
+
+/**
+ * One 72-hour and one 24-hour reminder for a customer's whole DAY (GATE_DAY_REMINDER_FIRST_STOP, owner 2026-12-24
+ * "yes, build it"): one customer_id with 2+ visits on one ET day, at several homes or at one, whoever the technicians
+ * are, gets the standard reminder about the FIRST stop. The appointment page it links to lists the day
+ * (day-visits.js). Never across customer_id.
+ *
+ *  - The first stop goes through the ordinary per-visit send (same templates, text and email legs, fences). This module
+ *    only decides which visit speaks, which ones wait for it, and what is closed after its TEXT was accepted.
+ *  - A home that is quiet only by default may speak first when another visit that day has the reminder on. A toggle the
+ *    customer turned off (on the home or on their own row) always wins, and a day where every home is quiet stays silent.
+ *  - Quiet homes that do not speak keep their own rules everywhere: nothing is sent about them, nothing is closed for
+ *    them, and every other reader of "will the 24-hour reminder go out" gets the same answer as before.
+ *  - A visit that must speak for itself is never covered: a card-on-file fee notice, "we booked it for you", a number the
+ *    caller disowned, a visit now at another hour than the customer was told, a grouped stop, an email or app reminder.
+ *  - Only an account whose links reach the holder alone (linkReachesOnlyAccountHolder): the page opens with no sign-in.
+ *    Everyone else keeps today's texts, the list text (same-day-reminder-digest.js) included.
+ *  - Anything unreadable, a page link that is not in the rendered text, or a text that was not accepted: each visit is
+ *    judged alone, as before. Over-notify, never silence.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
+const { live, loadDayVisits, dayMayBeListed } = require('./day-visits');
+
+const HOUR = 3600000;
+// dueHours: the scan's own bands. releaseHours: a first stop still held this close to its visit no longer holds the others.
+const TIERS = {
+  '24h': { purpose: 'appointment_reminder_24h', sent: 'reminder_24h_sent', dueHours: 24.25, releaseHours: 22.25 },
+  '72h': { purpose: 'appointment_reminder_72h', sent: 'reminder_72h_sent', dueHours: 72.25, releaseHours: 70.25 },
+};
+const TEXT_CHANNELS = ['sms', 'both'];
+const HOLD_CODES = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER_PREFERENCES_HOLD'];
+
+const digest = () => require('./same-day-reminder-digest');
+const hoursUntil = (m, now) => (m.apptTime.getTime() - now.getTime()) / HOUR;
+const planKey = (plan) => plan && [plan.lead, ...plan.covered].map((m) => `${m.r.id}@${m.apptTime.getTime()}`).join('|');
+
+// The visit's reminder settings, when a text would really carry this tier's reminder; else null.
+async function textPrefs(r, tier, helpers, lend = null) {
+  const prefs = await helpers.getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id, lend });
+  if (prefs.unavailable) throw new Error('notification preferences unreadable');
+  if (!(tier === '72h' ? prefs.serviceReminder72h : helpers.reminder24hWillSend(prefs))) return null;
+  const channel = tier === '72h'
+    ? await helpers.resolve72hChannel(prefs.reminder72hChannel, r.scheduled_service_id, { explicitChoice: prefs.reminder72hChannelExplicit, emailEnabled: prefs.emailEnabled })
+    : helpers.resolve24hChannelForPrefs(prefs);
+  return prefs.smsEnabled && TEXT_CHANNELS.includes(channel) && prefs.raw?.appointment_notify_primary !== false ? prefs : null;
+}
+
+// One visit's part in the day, or null when it keeps its own path. `on`: its own rules send this reminder.
+async function memberOf({ r, apptTime }, tier, helpers) {
+  if (tier === '72h' && apptTime.getTime() - new Date(r.created_at).getTime() < 72 * HOUR) return null;
+  if (!(await digest().loadLiveServiceForDigest(r.scheduled_service_id, r.customer_id, tier, helpers))) return null;
+  if (await helpers.callbackNumberHoldActiveForVisit({ scheduledServiceId: r.scheduled_service_id })) return null;
+  const own = await textPrefs(r, tier, helpers);
+  const prefs = own || await textPrefs(r, tier, helpers, tier);
+  return prefs && { r, apptTime, prefs, on: Boolean(own) };
+}
+
+// The visits the first stop's text may stand for: on by their own rules, no notice of their own, still at the hour told.
+async function coveredBy(lead, members, tier, now, helpers) {
+  const others = members.filter((m) => m !== lead && m.on);
+  if (!others.length) return [];
+  const told = await require('./auto-dispatch/told-visits').resolvePromises(db, others.map((m) => m.r.scheduled_service_id), now);
+  const covered = [];
+  for (const m of others) {
+    const start = told.get(m.r.scheduled_service_id)?.start_at;
+    if (start && new Date(start).getTime() !== m.apptTime.getTime()) continue;
+    if (await helpers.heldCardForScheduledService(m.r.scheduled_service_id)) continue;
+    m.dayOnly = tier === '72h' && await helpers.dayOnlyForSend({ id: m.r.scheduled_service_id, startAt: m.apptTime, reminder24hEnabled: helpers.reminder24hWillSend(m.prefs) });
+    covered.push(m);
+  }
+  return covered;
+}
+
+// 'send' | 'wait' (the text window opens before the visit day) | null (not due, or too late in the evening: own rules).
+function timing(tier, lead, now, helpers) {
+  if (hoursUntil(lead, now) > TIERS[tier].dueHours) return null;
+  if (!helpers.reminderSendWindowHold('sms', { smsEnabled: true })) return 'send';
+  const opens = etDateString(require('./messaging/send-window').nextSendWindowOpenET(now));
+  return tier === '72h' || opens < etDateString(lead.apptTime) ? 'wait' : null;
+}
+
+/** One customer's day for one tier: { tier, day, lead, covered, state, link }, or null when each visit is judged alone. */
+async function planDay({ tier, entries, now, helpers }) {
+  if (entries.length < 2) return null;
+  const { r: { customer_id: customerId }, apptTime } = entries[0];
+  const { customer } = await helpers.getCustomerAndTech(customerId, null);
+  if (!customer || String(customer.line_type || '').toLowerCase() === 'landline') return null;
+  const day = etDateString(apptTime);
+  const visits = await loadDayVisits(db, customerId, day);
+  if (!dayMayBeListed(customer, visits)) return null;
+  // The page's order: two visits at one hour go by the route, so the text and the page name the same first stop.
+  const place = (e) => visits.findIndex((v) => String(v.id) === String(e.r.scheduled_service_id));
+  const members = [];
+  for (const entry of [...entries].sort((a, b) => a.apptTime - b.apptTime || place(a) - place(b))) {
+    const member = await memberOf(entry, tier, helpers);
+    if (member) members.push(member);
+  }
+  const [lead] = members;
+  if (members.length < 2) return null;
+  const covered = await coveredBy(lead, members, tier, now, helpers);
+  if (!lead.on && !covered.length) return null;
+  const state = timing(tier, lead, now, helpers);
+  if (!state) return null;
+  const link = state === 'send' ? await helpers.buildAppointmentLink(lead.r.scheduled_service_id, { customerId, day }) : null;
+  if (link && !link.url) return null;
+  return { tier, day, customerId, lead, covered, state, link };
+}
+
+// Is the plan still true, read fresh at the send? Same first stop, same covered visits, same hours.
+async function stillHolds(plan, now, helpers) {
+  try {
+    const rows = await db('appointment_reminders').where({ customer_id: plan.customerId, cancelled: false, confirmation_sent: true, windows_preclosed: false })
+      .whereIn('id', plan.rowIds)
+      .where((q) => q.whereNull('move_hold_until').orWhere('move_hold_until', '<', now));
+    const entries = digest().groupCandidatesByCustomerDay(rows, plan.tier, now, etDateString(addETDays(now, 1)), helpers.holdFreshCallBookedRow)
+      .get(`${plan.customerId}|${plan.day}`) || [];
+    return planKey(await planDay({ tier: plan.tier, entries, now, helpers })) === planKey(plan);
+  } catch (err) {
+    logger.warn(`[reminder-day] ${plan.tier} plan recheck failed for customer ${plan.customerId}: ${err.message}`);
+    return false;
+  }
+}
+
+// Closes the covered rows at their unchanged hour. `coveredAt` is on the message's audit row too: reopenLostDays undoes
+// exactly these closes. A 24-hour text about tomorrow also ends a 72-hour reminder still owed for tomorrow.
+async function closeCovered(plan, helpers, servedPhones) {
+  const { sent } = TIERS[plan.tier];
+  for (const m of plan.covered) {
+    await db('appointment_reminders').where({ id: m.r.id, customer_id: plan.customerId, [sent]: false })
+      .where('appointment_time', m.r.appointment_time)
+      .update({ [sent]: true, [`${sent}_at`]: plan.coveredAt, ...(plan.tier === '24h' ? { reminder_72h_sent: true } : {}) });
+    // People named for that one visit still hear about it, as they do after the list text.
+    await helpers.dispatchVisitOnlyLeg({ kind: plan.tier, customerId: plan.customerId, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...servedPhones] });
+  }
+}
+
+// What a visit that speaks for itself alone gets from leadOf: nothing lent, nothing stamped, nothing to close.
+const ALONE = { lend: null, link: null, pageLine: null, coveredIds: [], stillHolds: async () => true, stamp: () => {}, settle: async () => {} };
+
+async function auditRowExists(plan) {
+  try {
+    return Boolean(await db('messaging_audit_log').where({ appointment_id: String(plan.lead.r.scheduled_service_id), purpose: TIERS[plan.tier].purpose })
+      .whereNotNull('sent_at').whereRaw("metadata->'day_reminder'->>'covered_at' = ?", [plan.coveredAt.toISOString()]).first('id'));
+  } catch (err) {
+    logger.error(`[reminder-day] ${plan.tier} audit row unreadable for customer ${plan.customerId}: ${err.message}`);
+    return false;
+  }
+}
+
+// A crash between a day's text and its closes left covered rows open: close them from the text's audit row, with that
+// text's own close time, so reopenLostDays still finds them.
+async function repairDelivered(tier, groups, now) {
+  const { sent, purpose } = TIERS[tier];
+  const repaired = new Set();
+  await digest().reconcilePriorDeliveredDigests({ groups, tier, now, handledSet: repaired });
+  if (repaired.size) {
+    await db.raw(`UPDATE appointment_reminders r SET ${sent}_at = (a.metadata->'day_reminder'->>'covered_at')::timestamptz${tier === '24h' ? ', reminder_72h_sent = true' : ''}
+      FROM messaging_audit_log a WHERE r.id = ANY(?) AND a.customer_id = r.customer_id AND a.purpose = ? AND a.sent_at >= ?
+        AND jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata->'digest_service_ids', r.scheduled_service_id::text)`,
+    [[...repaired], purpose, new Date(now.getTime() - 5 * 24 * HOUR)]);
+  }
+  return repaired;
+}
+
+/** What the scan asks about one reminder row. A row with no plan answers as if this module did not exist. */
+class DayPlans {
+  constructor(now, helpers) {
+    // closed: rows a day text already covered, left open by a crash and closed at the start of this pass.
+    Object.assign(this, { now, helpers, plans: [], byRow: new Map(), closed: new Set() });
+  }
+
+  add(plan, rowIds) {
+    Object.assign(plan, { rowIds, coveredAt: new Date(), outcome: null });
+    this.plans.push(plan);
+    for (const m of [plan.lead, ...plan.covered]) this.byRow.set(m.r.id, plan);
+  }
+
+  /** The scan's rows with each first stop ahead of the visits it speaks for. */
+  order(rows) {
+    const isLead = (r) => this.byRow.get(r.id)?.lead.r.id === r.id;
+    return this.plans.length ? [...rows.filter(isLead), ...rows.filter((r) => !isLead(r))] : rows;
+  }
+
+  /** Leave this row alone in this pass: the day waits for the text window, or its first stop was sent or is held. */
+  skips(r) {
+    if (this.closed.has(r.id)) return true;
+    const plan = this.byRow.get(r.id);
+    if (!plan) return false;
+    return plan.state === 'wait' || (plan.lead.r.id !== r.id && ['sent', 'held'].includes(plan.outcome));
+  }
+
+  /** The plan this row speaks for in this tier, or ALONE. */
+  leadOf(r, tier) {
+    const plan = this.byRow.get(r.id);
+    if (plan?.lead.r.id !== r.id || plan.tier !== tier) return ALONE;
+    return {
+      lend: plan.lead.on ? null : tier,
+      link: plan.link,
+      pageLine: plan.link.line,
+      coveredIds: plan.covered.map((m) => m.r.scheduled_service_id),
+      stillHolds: () => stillHolds(plan, this.now, this.helpers),
+      stamp: (meta, body) => this.stamp(plan, meta, body),
+      settle: (smsOutcome, reached) => this.settle(plan, smsOutcome, reached),
+    };
+  }
+
+  // Adds the audit fields of the rendered text to its message metadata. Nothing when an edited template dropped the page
+  // link: then it covers nothing. The rendered text has no "https://" on its links (messaging/sms-link-policy.js).
+  // `meta` already says whether the text promised only the day (noteDayRender): the first stop's member row says the same.
+  stamp(plan, meta, body) {
+    if (!body?.includes(plan.link.url.replace(/^https?:\/\//i, ''))) return;
+    Object.assign(meta, { day_reminder: { day: plan.day, covered_at: plan.coveredAt.toISOString() } }, plan.lead.on ? {} : { reminder_lent: plan.tier });
+    if (!plan.covered.length) return;
+    const lead = { ...plan.lead, dayOnly: meta.promise_level === 'day' };
+    const { digest_members: members, digest_service_ids: ids } = digest().buildDigestAuditMeta(plan.tier, [lead, ...plan.covered]);
+    Object.assign(meta, { digest_members: members, digest_service_ids: ids, linked_scheduled_service_ids: ids });
+  }
+
+  // The covered visits are closed only on an accepted text whose stamped audit row was really written: repair, bounce recovery and
+  // the give-back below all work from that row. Without it each visit gets its own reminder.
+  async settle(plan, smsOutcome, reached) {
+    const served = smsOutcome.servedPhones || [];
+    if (served.length && await auditRowExists(plan)) {
+      plan.outcome = 'sent';
+      try { await closeCovered(plan, this.helpers, served); } catch (err) {
+        // The text is out. The next scan closes the rest from its audit row (repairDelivered).
+        logger.error(`[reminder-day] ${plan.tier} covered rows not all closed for customer ${plan.customerId}: ${err.message}`);
+      }
+      return;
+    }
+    const held = !reached && HOLD_CODES.includes(smsOutcome.blockedCode);
+    plan.outcome = held && hoursUntil(plan.lead, this.now) > TIERS[plan.tier].releaseHours ? 'held' : 'alone';
+  }
+}
+
+/** The scan's pre-pass. Gate off: no read, no plan. */
+async function planReminderDays(rows, now, helpers) {
+  const plans = new DayPlans(now, helpers);
+  if (!live() || !rows.length) return plans;
+  const tomorrow = etDateString(addETDays(now, 1));
+  for (const tier of Object.keys(TIERS)) {
+    const groups = digest().groupCandidatesByCustomerDay(rows.filter((r) => !plans.byRow.has(r.id)), tier, now, tomorrow, helpers.holdFreshCallBookedRow);
+    const repaired = await repairDelivered(tier, groups, now)
+      .catch((err) => { logger.warn(`[reminder-day] ${tier} repair of already delivered days skipped: ${err.message}`); return []; });
+    repaired.forEach((id) => plans.closed.add(id));
+    for (const [key, entries] of groups) {
+      const plan = await planDay({ tier, entries, now, helpers }).catch((err) => {
+        logger.warn(`[reminder-day] ${tier} day ${key} not planned, each visit is judged alone: ${err.message}`);
+      });
+      if (plan) plans.add(plan, entries.map((e) => e.r.id));
+    }
+  }
+  return plans;
+}
+
+/**
+ * Before the scan reads its rows: a first stop that left the day after its text gives the visits it stood for their
+ * reminder back, once (only closes stamped by that text). Never throws. Gate off: nothing.
+ */
+async function reopenLostDays(now) {
+  if (!live()) return;
+  try {
+    const lost = await db('messaging_audit_log as a').join('scheduled_services as s', db.raw('s.id::text'), 'a.appointment_id')
+      .whereIn('a.purpose', Object.values(TIERS).map((t) => t.purpose))
+      .where('a.sent_at', '>=', new Date(now.getTime() - 5 * 24 * HOUR))
+      .whereRaw("jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata, 'digest_members')")
+      .where((q) => q.whereIn('s.status', RETAINED_HISTORY_STATUSES)
+        .orWhereRaw("to_char(s.scheduled_date, 'YYYY-MM-DD') <> a.metadata->'day_reminder'->>'day'"))
+      .select('a.purpose', 'a.appointment_id', 'a.metadata');
+    for (const row of lost) {
+      const [tier, { sent }] = Object.entries(TIERS).find(([, t]) => t.purpose === row.purpose);
+      const query = db('appointment_reminders').where({ cancelled: false, [sent]: true })
+        .whereIn('scheduled_service_id', row.metadata.digest_service_ids.filter((id) => id !== row.appointment_id))
+        .where(`${sent}_at`, new Date(row.metadata.day_reminder.covered_at));
+      if (tier === '72h') query.where('appointment_time', '>', new Date(now.getTime() + 24.25 * HOUR));
+      else query.whereRaw("(appointment_time AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(addETDays(now, 1))]);
+      // updated_at moves past the text's sent_at, so the crash repair does not close them again.
+      const reopened = await query.update({ [sent]: false, [`${sent}_at`]: null, updated_at: new Date() });
+      if (reopened) logger.info(`[reminder-day] ${tier}: the first stop left the day, ${reopened} reminder(s) reopened`);
+    }
+  } catch (err) {
+    logger.warn(`[reminder-day] reopen pass skipped: ${err.message}`);
+  }
+}
+
+module.exports = { planReminderDays, reopenLostDays };

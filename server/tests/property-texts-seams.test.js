@@ -212,7 +212,7 @@ describe('en-route no-channel alert', () => {
 describe('reminder cron tiers on unreadable preferences', () => {
   test('both tiers hold right after the prefs read (source guard)', () => {
     const src = require('fs').readFileSync(require.resolve('../services/appointment-reminders'), 'utf8');
-    const reads = [...src.matchAll(/const prefs = await getReminderPrefs\(r\.customer_id, \{ scheduledServiceId: r\.scheduled_service_id \}\);/g)];
+    const reads = [...src.matchAll(/const prefs = await getReminderPrefs\(r\.customer_id, \{ scheduledServiceId: r\.scheduled_service_id, lend: day(?:72|24)\.lend \}\);/g)];
     expect(reads.length).toBe(2);
     for (const m of reads) {
       const after = src.slice(m.index, m.index + 700);
