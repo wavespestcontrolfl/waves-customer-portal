@@ -403,9 +403,11 @@ const SCOPE_SNAPSHOT = {
     // reads: a customer or record selector confines the rows to one customer
     'check_customer_status', 'compute_estimate', 'draft_review_reply', 'list_agent_review_drafts', 'draft_sms', 'draft_sms_reply', 'find_available_slots', 'find_schedule_gaps',
     'get_call_log', 'get_closeout_bill_preview', 'get_closeout_status', 'get_conversation_thread', 'get_customer_detail', 'get_customer_estimate_context', 'get_customer_text_status', 'get_customer_visit_gps_proof', 'get_estimate_detail',
-    'get_open_commitments', 'get_service_history', 'trace_message',
+    'get_open_commitments', 'get_service_history',
     // billing readers (W9): one customer's invoices / one invoice, by customer or invoice selector
     'get_customer_invoices', 'get_invoice_detail',
+    // one customer's messages, by customer selector
+    'trace_message',
     'get_stop_details', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
     // writes: specific customer records proven by validateRecordTarget
     // block_sender carries no record id; validateSenderBlock binds it to the task customer's own address.
@@ -463,6 +465,8 @@ const SCOPE_SNAPSHOT = {
     'schedule_sms',
     // mark_en_route carries appointment_id: the visit is that customer's own.
     'mark_en_route',
+    // split_visit carries appointment_id: the visit is that customer's own.
+    'split_visit',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).
     'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft',
     // resolve_dispatch_alert carries alert_id or job_id: inside a customer-specific task validateRecordTarget binds it to the alert's own visit (alertVisitBinding), so only that customer's alert passes.
