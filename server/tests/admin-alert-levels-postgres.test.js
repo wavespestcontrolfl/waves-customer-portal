@@ -2,7 +2,8 @@
  * Quiet and off admin alerts on real PostgreSQL (owner 2026-12-24, admin-alert-levels.js). DB-gated: skips without
  * DATABASE_URL. Rows are synthetic and removed afterwards; Apple is mocked, so nothing is sent.
  */
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/push-notifications', () => ({ ...jest.requireActual('../services/push-notifications'), sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
