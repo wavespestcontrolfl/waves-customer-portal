@@ -276,10 +276,10 @@ postgres('address box buttons (real routes and queries)', () => {
       expect([await streetOf(finished), await streetOf(barePlan), await nextAddress(barePlan)]).toEqual(['412 Oak St', '412 Oak St', '481 Oak St']);
     });
 
-    test('a visit someone moves to another home during the save stays where they put it', async () => {
+    test('a visit moved to another home or finished during the save stays as it is', async () => {
       const rental = randomUUID();
       await db('customer_properties').insert({ id: rental, customer_id: customerId, active: true, is_primary: false, state: 'FL', address_line1: '9 Pine Ct', city: 'Bradenton', zip: '34205', address_key: '9pinecourt34205' });
-      const [moving, staying] = [await visit(), await visit()];
+      const [moving, finishing, staying] = [await visit(), await visit(), await visit()];
       await call({ address_unverified: heard('412 Oak St') });
       const notice = await ask({ property_id: homeId });
       const { from } = await preview(notice);
@@ -287,12 +287,14 @@ postgres('address box buttons (real routes and queries)', () => {
       const plan = appointmentAddress.planAppointmentAddress;
       const spy = jest.spyOn(appointmentAddress, 'planAppointmentAddress').mockImplementation(async (conn, id, ...rest) => {
         if (id === moving) await db('scheduled_services').where({ id }).update({ property_id: rental, service_address_line1: '9 Pine Ct' });
+        if (id === finishing) await db('scheduled_services').where({ id }).update({ status: 'completed' });
         return plan(conn, id, ...rest);
       });
       const saved = await pick(notice, 'change', { property_id: homeId, address: to, from });
       spy.mockRestore();
-      expect(saved).toMatchObject({ ok: true, moved: [{ id: staying }], left: [{ id: moving }] });
-      expect([await streetOf(moving), await streetOf(staying)]).toEqual(['9 Pine Ct', '412 Oak St']);
+      expect(saved).toMatchObject({ ok: true, moved: [{ id: staying }] });
+      expect(saved.left.map((v) => v.id).sort()).toEqual([moving, finishing].sort());
+      expect(await Promise.all([moving, finishing, staying].map(streetOf))).toEqual(['9 Pine Ct', '418 Oak St', '412 Oak St']);
     });
 
     test('saves nothing when incomplete, unchanged, or the address on file moved meanwhile', async () => {

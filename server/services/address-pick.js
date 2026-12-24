@@ -24,6 +24,7 @@ const { openAddressCards, stampSettled } = require('./address-ask-confirm');
 
 const HOUSE_CARD = 'on_file_house_number_conflict';
 const UNIT_CARD = 'missing_unit_number';
+const UPCOMING = ['pending', 'confirmed'];
 const VISIT_PLACE = ['property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'];
 const FILE_FIELDS = { line1: 'address_line1', line2: 'address_line2', city: 'city', zip: 'zip' };
 
@@ -118,7 +119,7 @@ async function visitsAtSavedAddress(conn, customerId) {
   const [customer, primary, rows] = await Promise.all([
     conn('customers').where({ id: customerId }).first(),
     conn('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first(),
-    conn('scheduled_services').where({ customer_id: customerId }).whereIn('status', ['pending', 'confirmed'])
+    conn('scheduled_services').where({ customer_id: customerId }).whereIn('status', UPCOMING)
       .where('scheduled_date', '>=', etDateString()).orderBy('scheduled_date').orderBy('id'),
   ]);
   return { customer, primary, visits: rows.filter((row) => visitMatchesPrimary(row, customer, primary || { id: null })) };
@@ -142,8 +143,8 @@ async function restampVisit({ anchor, propertyId, listed, actorId }) {
   const { planAppointmentAddress, lockAppointmentAddress, applyAppointmentAddress } = require('./appointment-address');
   const { dateOnly } = require('./visit-groups');
   const live = (row) => !require('./visit-context/statuses').JOIN_INELIGIBLE_STATUSES.includes(row.status);
-  // Still where the confirm card listed it: a visit someone moved meanwhile stays where they put it.
-  const asListed = (row) => listed.has(row.id) && VISIT_PLACE.every((key) => text(row[key]) === text(listed.get(row.id)[key]));
+  // Still upcoming, and where the confirm card listed it: a visit finished, cancelled or moved meanwhile stays as it is.
+  const asListed = (row) => listed.has(row.id) && UPCOMING.includes(row.status) && VISIT_PLACE.every((key) => text(row[key]) === text(listed.get(row.id)[key]));
   let plan = await planAppointmentAddress(db, anchor.id, propertyId, 'series');
   // One visit of the series was moved to another home on purpose: leave it there.
   const wholeSeries = plan.rows.every((row) => !live(row) || asListed(row) || dateOnly(row.scheduled_date) < etDateString());
@@ -188,13 +189,13 @@ async function restampVisits({ visits, propertyId, actorId }) {
 
 /** No saved home to copy from: a visit with no address of its own follows the customer; one with its own copy does not. */
 async function withoutSavedHome(visits, actorId) {
-  const own = (row) => Boolean(text(row.service_address_line1));
-  const following = visits.filter((row) => !own(row)).map((row) => row.id);
   // The old house's pin and route place would outrank the customer's new address.
-  await db('scheduled_services').whereIn('id', following).whereNull('service_address_line1')
-    .update({ lat: null, lng: null, zone: null, route_order: null, updated_at: new Date() });
-  await announceMoved(following, actorId);
-  return { moved: visits.filter((row) => !own(row)).map(visitLine), left: visits.filter(own).map(visitLine) };
+  const cleared = await db('scheduled_services').whereIn('id', visits.map((row) => row.id)).whereIn('status', UPCOMING)
+    .whereRaw("COALESCE(TRIM(service_address_line1), '') = ''")
+    .update({ lat: null, lng: null, zone: null, route_order: null, updated_at: new Date() }).returning('id');
+  const following = new Set(cleared.map((row) => row.id));
+  await announceMoved([...following], actorId);
+  return { moved: visits.filter((row) => following.has(row.id)).map(visitLine), left: visits.filter((row) => !following.has(row.id)).map(visitLine) };
 }
 
 /** An ongoing plan copies its address into every visit it makes, with or without one booked today: it follows the customer too. */
