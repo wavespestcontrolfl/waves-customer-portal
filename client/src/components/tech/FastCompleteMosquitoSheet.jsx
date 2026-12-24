@@ -9,10 +9,11 @@
 // Every visit completes through the full /admin/dispatch/:id/complete, so every
 // server rule still runs. The mosquito level is not asked, and what is read from
 // the note (lib/mosquito-short-form.js) is not shown (both owner 2026-12-23).
-import React, { useCallback, useId, useState } from 'react';
+import React, { useCallback, useId, useMemo, useState } from 'react';
 import { amountText, categoryLabel, productUnits } from '../../lib/fast-complete-products';
 import { MOSQUITO_SHORT_FORM, WATER_CHOICES, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons } from '../../lib/mosquito-short-form';
-import { AmountEntry, OtherProductButton, ProductTileButton, useProductPicker } from './FastCompleteParts';
+import { AmountEntry, OtherProductButton, useProductPicker } from './FastCompleteParts';
+import ProductList, { useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { ProductPhotoById } from '../ProductPhoto';
@@ -78,7 +79,7 @@ function MosquitoForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      placeholder="What you sprayed, any water you found, what you recommend"
+      placeholder="What you sprayed and saw"
       slots={PHOTO_SLOTS}
       state={state}
       missing={missingAnswer(water, active, form)}
@@ -89,7 +90,7 @@ function MosquitoForm(props) {
       picker={picker}
     >
       <ChoiceChips title="Standing water?" columns={1} choices={WATER_CHOICES} value={water} locked={locked} onPick={(value) => setField('water', value)} />
-      <ProductsSection products={products} form={form} fromYard={fromYard} yardSqft={yardSqft} locked={locked} picker={picker} setField={setField} />
+      <ProductsSection products={products} form={form} locked={locked} picker={picker} setField={setField} />
     </TermiteVisitForm>
   );
 }
@@ -101,34 +102,22 @@ function tileDetail(row, amounts) {
   return row.kind === 'dunk' ? `${amount.totalAmount} dunk${amount.totalAmount === 1 ? '' : 's'}` : amountText(amount.totalAmount, amount.amountUnit);
 }
 
-function ProductsSection({ products, form, fromYard, yardSqft, locked, picker, setField }) {
-  const { rows, active, updateRow, removeRow } = products;
-  const [editing, setEditing] = useState(false);
-  const has = (kind) => active.some((row) => row.kind === kind);
-  // With no size for the property the tech types the gallons.
-  const boxes = [
-    has('tank') && (editing || !fromYard) && { key: 'gallons', label: 'Gallons sprayed', mode: 'decimal' },
-    has('dunk') && editing && { key: 'dunks', label: 'Dunks', mode: 'numeric' },
-  ].filter(Boolean);
-  const offersEdit = !editing && ((has('tank') && fromYard) || has('dunk'));
+function ProductsSection({ products, form, locked, picker, setField }) {
+  const { rows, updateRow, removeRow } = products;
+  const shown = useMemo(() => rows.map((row) => ({ ...row, added: row.kind === 'other' })), [rows]);
+  const [openId, setOpenId] = useOpenProduct(shown);
+  const editor = (row) => {
+    if (row.kind === 'dunk') return <AmountBox label="Dunks" mode="numeric" value={form.dunks} locked={locked} onChange={(value) => setField('dunks', value)} />;
+    if (row.kind === 'tank') return <AmountBox label="Gallons sprayed" mode="decimal" value={form.gallons} locked={locked} onChange={(value) => { setField('gallons', value); setField('gallonsTyped', true); }} />;
+    return <OtherProduct row={row} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />;
+  };
   return (
     <section className="tech-visit-choice-section">
-      <ProductsHead search={picker.inlineSearch} note={rows.some((row) => row.kind !== 'other') && 'Mosquito protocol'} />
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
-        {rows.map((row) => (
-          <ProductTileButton key={row.productId} row={row} detail={tileDetail(row, form)} off={!row.active} added={row.kind === 'other' && row.active} ariaProps={{ 'aria-pressed': row.active }} disabled={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />
-        ))}
-      </div>
-      {has('tank') && yardSqft && <p className="tech-visit-muted">{`From the property: ${yardSqft.toLocaleString('en-US')} sq ft of yard, ${form.gallons} gallons`}</p>}
-      {boxes.length > 0 && (
-        <div className="tech-visit-tile-grid">
-          {boxes.map((box) => <AmountBox key={box.key} label={box.label} mode={box.mode} value={form[box.key]} locked={locked} onChange={(value) => { setField(box.key, value); if (box.key === 'gallons') setField('gallonsTyped', true); }} />)}
-        </div>
-      )}
-      {offersEdit && <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={() => setEditing(true)}>Used a different amount</Button>}
-      {active.filter((row) => row.kind === 'other').map((row) => (
-        <OtherProduct key={row.productId} row={row} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />
-      ))}
+      <ProductsHead search={picker.inlineSearch} />
+      <ProductList
+        suggested rows={shown} locked={locked} openId={openId} onOpen={setOpenId}
+        detail={(row) => tileDetail(row, form)} onActive={(row, active) => updateRow(row.productId, { active })} editor={editor}
+      />
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}
     </section>
   );

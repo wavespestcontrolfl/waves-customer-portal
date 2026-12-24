@@ -1,16 +1,15 @@
 // client/src/components/tech/ProductsHead.jsx
 //
 // The top of every Products section on the completion sheets (owner 2026-12-24): the search bar itself says
-// "Products" and holds the section's buttons (Edit or Done, Hide) and its short note, with no title row above it.
+// "Products", with no title row above it. A termite pretreatment keeps its own Edit and Hide buttons (`children`).
 // With no search bar (no catalog loaded, or the product picker is open) the title row carries them instead.
 import React, { cloneElement } from 'react';
 
 const TITLE = 'Products';
 
-export default function ProductsHead({ search, note = null, children = null }) {
-  const tools = note || children ? (
+export default function ProductsHead({ search, children = null }) {
+  const tools = children ? (
     <span className="tech-visit-head-actions">
-      {note && <span className="tech-visit-muted tech-product-bar-note">{note}</span>}
       {children}
     </span>
   ) : null;

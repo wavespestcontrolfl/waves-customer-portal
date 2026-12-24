@@ -25,7 +25,8 @@ import {
   FOUNDATIONS, PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
-import { AmountEntry, OtherProductButton, ProductTileButton, useProductPicker } from './FastCompleteParts';
+import { AmountEntry, OtherProductButton, useProductPicker } from './FastCompleteParts';
+import ProductList, { useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Button, Input } from '../ui';
@@ -184,18 +185,16 @@ function SoilSection({ form, traced, locked, setField }) {
 }
 
 function ProductsSection({ products, work, locked, picker }) {
-  const { rows, active, updateRow, removeRow } = products;
+  const { rows, updateRow, removeRow } = products;
+  const [openId, setOpenId] = useOpenProduct(rows);
   return (
     <section className="tech-visit-choice-section">
-      <ProductsHead search={picker.inlineSearch} note={rows.some((row) => !row.added) && 'Termite protocol'} />
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
-        {rows.map((row) => (
-          <ProductTileButton key={row.productId} row={row} detail={tileDetail(row)} off={!row.active} added={row.added && row.active} ariaProps={{ 'aria-pressed': row.active }} disabled={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />
-        ))}
-      </div>
-      {active.map((row) => (
-        <ProductEditor key={row.productId} row={row} soilMixes={hasSoilMixes(row, work)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />
-      ))}
+      <ProductsHead search={picker.inlineSearch} />
+      <ProductList
+        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
+        onActive={(row, active) => updateRow(row.productId, { active })}
+        editor={(row) => <ProductEditor row={row} soilMixes={hasSoilMixes(row, work)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />}
+      />
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}
     </section>
   );

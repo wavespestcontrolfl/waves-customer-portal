@@ -94,7 +94,6 @@ function initialWrapUpChoice(service) {
     : (typeof draft.nextVisitNote === 'string' ? draft.nextVisitNote : null);
   return {
     ...base,
-    ...(typeof draft.sendCompletionSms === 'boolean' ? { sendSms: draft.sendCompletionSms } : {}),
     ...(typeof draft.includePayLink === 'boolean' ? { includePayLink: draft.includePayLink } : {}),
     ...(typeof draft.skipCardCharge === 'string' ? { skipCardCharge: draft.skipCardCharge } : {}),
     ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
@@ -329,14 +328,7 @@ function ReentryBlock({ stepper }) {
 }
 
 function PayLinkRow({ checked, onChange }) {
-  return (
-    <Toggle indent checked={checked} onChange={onChange}>
-      Include payment link in the text
-      <span className="tech-visit-muted tech-wrapup-hint">
-        {checked ? 'Texts the service report and the pay link.' : 'Report only — no pay link. Card: tap Take payment now after you complete. Cash or check: the office records it.'}
-      </span>
-    </Toggle>
-  );
+  return <Toggle checked={checked} onChange={onChange}>Include payment link</Toggle>;
 }
 
 export function SkipCardChargeBlock({ value, isAdmin, onChange }) {
@@ -483,6 +475,7 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
         isAdmin={wrapUp.isAdmin}
         onChange={set('skipCardCharge')}
       />
+      {showPayLink && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
       <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
         {reviewLabel}
       </Toggle>

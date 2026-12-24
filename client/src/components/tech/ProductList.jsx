@@ -1,46 +1,64 @@
 // client/src/components/tech/ProductList.jsx
 //
-// The pest sheet's products (owner 2026-12-24): one line each, already filled in from the home's size. A tap highlights
-// the line and opens its gallons (or amount) under it; "Didn't use" takes it off the visit. A tap on one taken off puts it back.
-import React, { useId, useState } from 'react';
+// The products on every completion sheet (owner 2026-12-24): one line each with its amount. A tap highlights the line and
+// opens its amount under it, one at a time; "Didn't use" takes it off the visit, and a tap on one taken off puts it back.
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../ui';
 import { ProductTileButton } from './FastCompleteParts';
-import { TankGallons, plannedAmountText, tankOf } from './FastCompleteProductSizing';
 
-function LineEditor({ id, row, rows, locked, onScale, onRemove, children }) {
-  const tank = tankOf(rows, row);
+/** Which line is open. One the technician adds opens itself: its amount is the next thing to enter. */
+export function useOpenProduct(rows) {
+  const [openId, setOpenId] = useState(null);
+  const known = useRef(null);
+  useEffect(() => {
+    const added = known.current ? rows.filter((row) => row.added && row.active !== false && !known.current.has(row.productId)) : [];
+    known.current = new Set(rows.map((row) => row.productId));
+    if (added.length === 1) setOpenId(added[0].productId);
+  }, [rows]);
+  return [openId, setOpenId];
+}
+
+function ProductLine({ row, id, open, locked, detail, notice, suggested, editor, onTap, onRemove }) {
+  const active = row.active !== false;
   return (
-    <div id={id} role="group" aria-label={row.name} className="tech-product-line-editor">
-      {tank ? <TankGallons tank={tank} rows={rows} locked={locked} onScale={onScale} /> : children}
-      <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>
+    <div className="tech-product-line">
+      <ProductTileButton
+        row={row} detail={detail} off={!active} added={!!row.added && active} editing={open} disabled={locked}
+        ariaProps={{ 'aria-expanded': open, 'aria-controls': open ? id : undefined, 'aria-label': active ? undefined : `${row.name} — ${suggested ? detail : 'not used'}` }}
+        onClick={onTap}
+      />
+      {active && notice}
+      {open && (
+        <div id={id} className="tech-product-line-editor">
+          {editor}
+          {onRemove && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>}
+        </div>
+      )}
     </div>
   );
 }
 
-/** `renderAmount(row)`: the amount fields of a product not mixed in a tank. `renderAdded(row, id)`: an added product's own editor. */
-export default function ProductList({ rows, locked, addedId, onAdded, onScale, onActive, renderAmount, renderAdded }) {
+/**
+ * `detail(row)`: the line's right side. `editor(row)`: its amount fields. `notice(row)`: what must stay in sight (a label
+ * limit). `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
+ * start off, waiting for a tap, so they are not struck through.
+ */
+export default function ProductList({ rows, locked, openId, onOpen, detail, editor, notice = null, onActive = null, suggested = false }) {
   const editorId = useId();
-  const [openId, setOpenId] = useState(null);
-  const isOpen = (row) => (row.added ? row.productId === addedId : row.active && row.productId === openId);
+  const isOpen = (row) => row.active !== false && row.productId === openId;
   const tap = (row) => {
-    if (row.added) { onAdded(isOpen(row) ? null : row.productId); return; }
-    if (!row.active) onActive(row, true);
-    setOpenId(isOpen(row) ? null : row.productId);
+    if (row.active === false) onActive?.(row, true);
+    onOpen(isOpen(row) ? null : row.productId);
   };
+  if (!rows.length) return null;
   return (
-    <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines">
+    <div className={`tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines${suggested ? ' tech-product-lines--suggested' : ''}`}>
       {rows.map((row) => (
-        <React.Fragment key={row.productId}>
-          <ProductTileButton
-            row={row} detail={plannedAmountText(row)} off={!row.active} added={row.added} editing={isOpen(row)} disabled={locked}
-            ariaProps={{ 'aria-expanded': isOpen(row), 'aria-controls': isOpen(row) ? editorId : undefined }} onClick={() => tap(row)}
-          />
-          {isOpen(row) && (row.added ? renderAdded(row, editorId) : (
-            <LineEditor id={editorId} row={row} rows={rows} locked={locked} onScale={onScale} onRemove={() => { onActive(row, false); setOpenId(null); }}>
-              {renderAmount(row)}
-            </LineEditor>
-          ))}
-        </React.Fragment>
+        <ProductLine
+          key={row.productId} row={row} id={editorId} open={isOpen(row)} locked={locked} suggested={suggested}
+          detail={detail(row)} notice={notice?.(row)} editor={isOpen(row) ? editor(row) : null} onTap={() => tap(row)}
+          onRemove={onActive && !row.added ? () => { onActive(row, false); onOpen(null); } : null}
+        />
       ))}
     </div>
   );

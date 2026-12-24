@@ -87,7 +87,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, tankOf, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -1076,7 +1076,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
     onPick: (product) => addProduct(product, form.method),
   });
 
-  const { reason: sheetReason, stockRow, stockNotices } = missingRequirement(form, rows, ctx.rating.allowed, busy, voice.checks.length, { confirms: voice.confirms.length, officeNoteTooLong: voice.officeNoteTooLong }, ctx.stockAdvisory, ctx.noCard === true);
+  const { reason: sheetReason, stockRow } = missingRequirement(form, rows, ctx.rating.allowed, busy, voice.checks.length, { confirms: voice.confirms.length, officeNoteTooLong: voice.officeNoteTooLong }, ctx.stockAdvisory, ctx.noCard === true);
   const previewGuard = usePreviewGuardCheck(ctx, formLocked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(withAsksHold(sheetReason, asks)));
@@ -1730,7 +1730,7 @@ function productNoteFor(ctx, active, sprayMethod) {
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
-// pretreatment only (lib/classic-complete-sheet.js). Every other visit gets ProductsSummary.
+// pretreatment only (lib/classic-complete-sheet.js). Every other visit gets ProductList.
 function ProductsLine({ active, locked, onOpen, taurusNote = null, sizing = null }) {
   const listed = active.map((row) => (hasAmount(row) ? `${row.name} ${amountText(row.totalAmount, row.amountUnit)}` : row.name));
   return (
@@ -2971,8 +2971,13 @@ function ProductsSection({
       </div>
       ) : (
         <ProductList
-          rows={rows} locked={locked} addedId={editing?.productId || null} onAdded={setEditingId} onScale={scaleRows}
-          onActive={(row, active) => updateRow(row.productId, { active })} renderAmount={amountRowFor} renderAdded={addedEditorFor}
+          rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
+          onActive={(row, active) => updateRow(row.productId, { active })}
+          editor={(row) => {
+            if (row.added) return addedEditorFor(row);
+            const tank = tankOf(rows, row);
+            return tank ? <TankGallons tank={tank} rows={rows} locked={locked} onScale={scaleRows} /> : amountRowFor(row);
+          }}
         />
       )}
       {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}

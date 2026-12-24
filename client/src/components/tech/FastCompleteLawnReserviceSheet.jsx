@@ -66,6 +66,7 @@ import {
   VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
+import ProductList, { useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import {
   NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
@@ -761,6 +762,12 @@ function CustomerRequest({ request }) {
 // The last lawn visit's products as suggestions, then anything the tech adds.
 function ProductsSection({ ctx, form, products, locked, fullForm, other, popover, search, heardLines = null }) {
   const { rows, updateRow, activate, removeRow } = products;
+  const plain = useMemo(() => rows.filter((row) => !row.weedGroup), [rows]);
+  const [openId, setOpenId] = useOpenProduct(plain);
+  const noticeOf = (row) => {
+    const text = grassWarningsForProduct(ctx.grassProductWarnings, row.name).join(' ');
+    return text ? <p className="tech-visit-muted" role="status">{text}</p> : null;
+  };
   const editor = (row) => (
     <ProductEditor
       key={row.productId}
@@ -769,7 +776,6 @@ function ProductsSection({ ctx, form, products, locked, fullForm, other, popover
       sqft={needsSqft(ctx, row)}
       targetIssues={isPesticideRow(row) ? targetIssuesOf(form) : null}
       rate={rateOf(row)}
-      note={(!isMixRow(row) && grassWarningsForProduct(ctx.grassProductWarnings, row.name).join(' ')) || null}
       locked={locked}
       quickAmounts={ctx.fastCompletePhase1 === true}
       onChange={(patch) => updateRow(row.productId, inShownUnit(row, patch))}
@@ -788,21 +794,22 @@ function ProductsSection({ ctx, form, products, locked, fullForm, other, popover
       </WeedMixCard>
     );
   };
-  const hint = ctx.lastVisit ? 'Tap what you applied' : 'Add what you applied';
   return (
     <section className="tech-visit-choice-section">
-      <ProductsHead search={search} note={hint} />
+      <ProductsHead search={search} />
       {!rows.length && !ctx.weedMixes.length && <p className="tech-visit-muted">No earlier lawn visit products on record. Add what you applied.</p>}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
-        {ctx.weedMixes.map((mix) => <WeedMixTile key={mixKeyOf(mix.items)} mix={mix} rows={rows} locked={locked} onAdd={() => products.addMix(mix)} onRemove={removeRow} />)}
-        {rows.filter((row) => !row.weedGroup).map((row) => (
-          <ProductTile key={row.productId} row={row} locked={locked} onClick={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))} />
-        ))}
-      </div>
+      {ctx.weedMixes.length > 0 && (
+        <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
+          {ctx.weedMixes.map((mix) => <WeedMixTile key={mixKeyOf(mix.items)} mix={mix} rows={rows} locked={locked} onAdd={() => products.addMix(mix)} onRemove={removeRow} />)}
+        </div>
+      )}
       {mixesOf(rows.filter(isMixRow)).map(mixCard)}
-      {rows.filter((row) => row.active && !isMixRow(row)).map(editor)}
+      <ProductList
+        suggested rows={plain} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail} editor={editor} notice={noticeOf}
+        onActive={(row, on) => (on ? activate(row.productId) : updateRow(row.productId, { active: false }))}
+      />
       {heardLines}
-      <OtherProductButton {...other} popover={popover} />
+      {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
 }
@@ -828,27 +835,16 @@ function WeedMixTile({ mix, rows, locked, onAdd, onRemove }) {
 }
 
 // A product tile names what goes on the record. A suggestion starts off.
-function ProductTile({ row, locked, onClick }) {
-  let detail = 'Tap if applied';
-  if (row.active) detail = hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-  return (
-    <ProductTileButton
-      row={row}
-      detail={detail}
-      off={!row.active}
-      added={row.added && row.active}
-      ariaProps={{ 'aria-pressed': row.active }}
-      disabled={locked}
-      onClick={onClick}
-    />
-  );
+function tileDetail(row) {
+  if (!row.active) return 'Tap if applied';
+  return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
 }
 
 // `fullForm` ({ open, disabled }): leaving drops a dictated note still being taken, so the link waits for it.
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), then one section per fact the record needs: how it
 // went down, the rate, what it was for, the area and where.
-function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, quickAmounts = false, onChange, onRemove, fullForm }) {
+function ProductEditor({ row, methods, sqft, targetIssues, rate, locked, quickAmounts = false, onChange, onRemove, fullForm }) {
   const nameId = useId();
   const amountId = useId();
   const part = { row, locked, onChange };
@@ -867,7 +863,6 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, lo
       {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
       {sqft && <SqftSection {...part} />}
       <WhereSection {...part} />
-      {note && <p className="tech-visit-muted" role="status">{note}</p>}
       {row.added && (
         <div className="tech-product-editor-actions">
           <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

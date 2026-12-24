@@ -62,11 +62,12 @@ import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
   SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, fittingChoices, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
   visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
+import ProductList, { useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
@@ -680,7 +681,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const advisoryWarnings = closeoutWarnings({ skipPhotos, rows, photos: photoList, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
-  const { hold: stockRow, notices: stockNotices } = stockState(rows, ctx);
+  const { hold: stockRow } = stockState(rows, ctx);
   const [checkingStock, setCheckingStock] = useState(false);
   const checkStock = async () => {
     setCheckingStock(true);
@@ -895,14 +896,9 @@ function mixRowSummary(row) {
   return hasAmount(row) ? `${row.name} (${amountText(row.totalAmount, row.amountUnit)})` : row.name;
 }
 
-// "December protocol": the visit month whose products are suggested.
-function protocolLabel(day) {
-  const month = Number(/^\d{4}-(\d{2})-/.exec(String(day || ''))?.[1]);
-  return month ? `${new Date(Date.UTC(2000, month - 1, 1)).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })} protocol` : 'This month’s protocol';
-}
-
 function ProductsSection({ ctx, products, form, setField, neonicLines, locked, other, popover, inlineSearch }) {
   const { rows, updateRow, removeRow } = products;
+  const [openId, setOpenId] = useOpenProduct(rows);
   const phase1 = ctx.fastCompletePhase1 === true;
   const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
   const eligibleMonthRows = phase1 ? rows.filter((row) => !row.added && !row.active && !row.npBlackout && !row.heldReason) : [];
@@ -911,7 +907,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
   };
   return (
     <section className="tech-visit-choice-section">
-      <ProductsHead search={inlineSearch} note={rows.some((row) => !row.added) && protocolLabel(ctx.visit?.scheduledDate)} />
+      <ProductsHead search={inlineSearch} />
       {sectionWarnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
@@ -926,33 +922,26 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
           {`Apply this month’s mix: ${eligibleMonthRows.map(mixRowSummary).join(', ')}`}
         </Button>
       )}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
-        {rows.map((row) => (
-          <ProductTile key={row.productId} row={row} locked={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />
-        ))}
-      </div>
-      {rows.filter((row) => row.active).map((row) => (
-        <ProductEditor
-          key={row.productId}
-          row={row}
-          suggestedDose={suggestedTreeShrubDose(row, {
-            bedSqft: ctx.bedSqft,
-            palmCount: form?.palmCount,
-            palmLarge: form?.palmLarge,
-            lastPalms: ctx.lastPalms,
-            palmSizes: ctx.palmSizes,
-          })}
-          form={form}
-          setField={setField}
-          warnings={ctx.warnings.filter((warning) => warning.productId != null && String(warning.productId) === String(row.productId))}
-          neonicLine={neonicLines[row.productId]}
-          heldLine={heldLine(row, ctx.monthProductHolds)}
-          locked={locked}
-          quickAmounts={phase1}
-          onChange={(patch) => updateRow(row.productId, patch)}
-          onRemove={() => removeRow(row.productId)}
-        />
-      ))}
+      <ProductList
+        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
+        onActive={(row, active) => updateRow(row.productId, { active })}
+        notice={(row) => (
+          <ProductNotices
+            row={row} neonicLine={neonicLines[row.productId]} heldLine={heldLine(row, ctx.monthProductHolds)}
+            warnings={ctx.warnings.filter((warning) => warning.productId != null && String(warning.productId) === String(row.productId))}
+          />
+        )}
+        editor={(row) => (
+          <ProductEditor
+            row={row}
+            suggestedDose={suggestedTreeShrubDose(row, {
+              bedSqft: ctx.bedSqft, palmCount: form?.palmCount, palmLarge: form?.palmLarge, lastPalms: ctx.lastPalms, palmSizes: ctx.palmSizes,
+            })}
+            form={form} setField={setField} locked={locked} quickAmounts={phase1}
+            onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)}
+          />
+        )}
+      />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
@@ -961,21 +950,23 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
 // A product tile names what goes on the record. A suggestion starts off; a
 // product in the N/P summer blackout displays its warning and can still be
 // selected so the technician is never blocked from recording what was applied.
-function ProductTile({ row, locked, onClick }) {
-  let detail = 'Tap if applied';
-  if (row.active) detail = hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-  else if (row.npBlackout) detail = NP_BLACKOUT_TEXT;
-  else if (row.heldReason) detail = `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}`;
+function tileDetail(row) {
+  if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
+  if (row.npBlackout) return NP_BLACKOUT_TEXT;
+  return row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
+}
+
+// The label, county and held lines for a product on the visit: in sight whether or not its line is open.
+function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
   return (
-    <ProductTileButton
-      row={row}
-      detail={detail}
-      off={!row.active}
-      added={row.added && row.active}
-      ariaProps={{ 'aria-pressed': row.active }}
-      disabled={locked}
-      onClick={onClick}
-    />
+    <>
+      {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
+      {held && <p className="tech-visit-muted" role="status">{held}</p>}
+      {row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
+      {warnings.map((warning) => (
+        <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
+      ))}
+    </>
   );
 }
 
@@ -1020,7 +1011,7 @@ function PalmDoseHelper({ row, form, setField, locked }) {
 
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.
-function ProductEditor({ row, suggestedDose = null, form = null, setField = null, warnings, neonicLine, heldLine, locked, quickAmounts = false, onChange, onRemove }) {
+function ProductEditor({ row, suggestedDose = null, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
   const nameId = useId();
   const amountId = useId();
   const areaId = useId();
@@ -1054,8 +1045,6 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
           {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}
         </div>
       )}
-      {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
-      {heldLine && <p className="tech-visit-muted" role="status">{heldLine}</p>}
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       {row.added ? (
         <div>
@@ -1069,12 +1058,6 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
       ) : (
         <p className="tech-visit-muted">{`How: ${methodLabel(row.method)}`}</p>
       )}
-      {row.npBlackout && (
-        <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>
-      )}
-      {warnings.map((warning) => (
-        <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
-      ))}
       {row.added && (
         <div className="tech-product-editor-actions">
           <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
