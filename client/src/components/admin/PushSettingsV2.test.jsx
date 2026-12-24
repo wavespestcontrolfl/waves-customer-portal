@@ -12,6 +12,9 @@ vi.mock('../../lib/push-subscribe.js', () => ({
   sendTestPush: vi.fn(),
 }));
 
+// Its own request and its own tests (SpokenAlertsCard.test.jsx).
+vi.mock('./SpokenAlertsCard', () => ({ default: () => null }));
+
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it('blocks saving after a failed preference read, then preserves saved opt-outs after retry', async () => {
