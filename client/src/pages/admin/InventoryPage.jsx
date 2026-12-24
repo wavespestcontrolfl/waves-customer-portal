@@ -51,10 +51,10 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
-import { readStock } from "../../lib/dry-ounces";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
+import { readStock } from "../../lib/dry-ounces";
 import {
   ActionFeedback,
   Badge,
@@ -2705,7 +2705,7 @@ function PhotoEditor({ product, showToast, onInventoryChanged }) {
   };
   return (
     <div className="flex items-center gap-3 pb-3">
-      <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />
+      <ProductPhoto url={product.photoUrl} size={72} />
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
       <Button onClick={() => input.current?.click()} disabled={saving}>
         {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
@@ -2738,7 +2738,7 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
-      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />}
+      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
