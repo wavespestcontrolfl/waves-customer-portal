@@ -54,6 +54,9 @@ describe("profit", () => {
 
   it("never passes off a profit that leaves out the owner's pay, and marks a loss", () => {
     expect(profit([month(11, 49, false)]).Month).toMatchObject({ say: "49% before your pay", legend: [["After your pay", expect.any(String)], ["Before your pay", expect.any(String)]] });
+    const { Costs } = profit([month(11, 49, false)]);
+    expect(Costs.note).toBe("Your pay is not fully counted yet");
+    expect(rows(Costs).at(-1)[0]).toBe("Profit before your pay");
     expect(profit([month(11, -4)]).Month).toMatchObject({ say: "You lost 4% after your pay", tone: "bad" });
     expect(profit([]).Month.say).toBe("No data yet");
   });
