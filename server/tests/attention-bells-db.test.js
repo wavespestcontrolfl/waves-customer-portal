@@ -29,7 +29,7 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
   // suite's bells may stand in it.
   const kindOf = (prefix) => {
     const kind = KINDS.find((entry) => entry.prefix === prefix);
-    const isOurs = (id) => made.some(([, madeId]) => String(madeId) === id);
+    const isOurs = (id) => id.split(':').every((part) => made.some(([, madeId]) => String(madeId) === part));
     const settled = kind.settled || (async (_conn, ids) => new Map(ids.map((id) => [id, kind.done])));
     return {
       ...kind,
@@ -316,6 +316,27 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(await group()).toMatchObject({ title: 'Inventory — 11 more products are running low', done_at: null, read_at: null });
     await restock([...first, ...second]);
     await run('stock-low:');
+    expect(await group()).toMatchObject({ resolution: 'All of them are done' });
+  });
+
+  test('a new duplicate pair brings the review notification back, even at the same count', async () => {
+    const twin = (phone, last) => insert('customers', { first_name: 'Twin', last_name: last, phone, active: true });
+    const pair = async (phone) => [await twin(phone, 'Fixture'), await twin(phone, 'Fixture')];
+    const group = () => bell('attention-group:customer-duplicate');
+    const first = await pair('+15555557311');
+    await run('customer-duplicate:');
+    const opened = await group();
+    expect(opened).toMatchObject({ title: 'Customers — 1 possible duplicate to review', done_at: null });
+    await db('notifications').where({ id: opened.id }).update({ done_at: new Date(), done_by: 'person', read_at: new Date() });
+    await run('customer-duplicate:');
+    expect((await group()).done_at).not.toBeNull();
+
+    await change('customers', first[1], { active: false });
+    const second = await pair('+15555557312');
+    await run('customer-duplicate:');
+    expect(await group()).toMatchObject({ title: 'Customers — 1 possible duplicate to review', done_at: null, read_at: null });
+    await change('customers', second[1], { active: false });
+    await run('customer-duplicate:');
     expect(await group()).toMatchObject({ resolution: 'All of them are done' });
   });
 

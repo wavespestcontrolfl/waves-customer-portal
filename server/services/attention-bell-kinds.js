@@ -268,10 +268,11 @@ async function cardsDone(_conn, ids) {
   return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'Card was updated or is no longer used']));
 }
 
-// The dashboard check already counts these every few minutes; a count of zero (or no row) is none.
+// The review page's own pairs, each by its two customers: a new pair is new work even when the count is the same.
+// If the "not a duplicate" answers cannot be read this throws, and the notification stays as it is.
 async function loadDuplicates() {
-  const row = await db('dashboard_alert_state').where({ alert_id: 'customer_duplicates_review' }).first('current_count');
-  return Array.from({ length: Number(row?.current_count) || 0 }, (_, i) => ({ id: String(i) }));
+  const groups = await require('./customer-dedupe').findDuplicateGroups(db, { failClosedOnDismissals: true });
+  return groups.flatMap(({ winner, candidates }) => candidates.map(({ loser }) => ({ id: [winner.id, loser.id].sort().join(':') })));
 }
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
