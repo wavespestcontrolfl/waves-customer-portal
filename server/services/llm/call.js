@@ -1299,7 +1299,7 @@ function recordDispatchOutcome(policy, outcome) {
   const nobodyAsked = !outcome.ok && failures.length < outcome.failures.length && failures.every(({ reason }) => reason === 'circuit_open');
   if (nobodyAsked) return;
   try {
-    metrics.recordDispatch(policy, { ...outcome, failures });
+    metrics.recordDispatch(policy, { ...outcome, failures, fallbackUsed: Boolean(outcome.fallbackUsed && failures.length) });
   } catch (err) {
     logger.debug(`[llm] dispatch metrics skipped: ${err.message}`);
   }

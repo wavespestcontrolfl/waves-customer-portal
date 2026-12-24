@@ -12,11 +12,12 @@ const { AsyncLocalStorage } = require('async_hooks');
 const PAID_AHEAD_USD = 1;
 const ATTEMPTS = { anthropic: 3 }; // its SDK tries twice more by itself, unless the call has its own time limit, and each try can be billed
 const PAY_FOR_THEMSELVES = new Set(['ib_admin', 'ib_tools']);
+const SHORT_PATH = new Set(['ib_voice_fast']); // reserves for itself, before there is a wallet to open
 
 const store = new AsyncLocalStorage();
 const within = (wallet, work) => store.run(wallet, work);
-// Its state is 'opening', 'open', then 'closed'; only 'open' pays. Before that the short path runs, which reserves for itself.
-const current = () => { const wallet = store.getStore(); return wallet?.state ? wallet : null; };
+// Its state is none, 'opening', 'open', then 'closed'; only 'open' pays.
+const current = () => store.getStore() || null;
 // Nothing was sent, so no cost row is written either (`notSent`): one with no usage would switch off its lane's spike check for a week.
 const unpaid = (why, code = 'SPOKEN_CALL_UNPAID') => Object.assign(new Error(why), { code, notSent: true });
 
@@ -27,7 +28,7 @@ const searchesWeb = (request) => Boolean(request.tools?.some((tool) => /^web_/.t
 function beforeCall(route, payload) {
   const wallet = current();
   const { laneId, request, maxTokens, timeoutMs } = payload || {};
-  if (!wallet || PAY_FOR_THEMSELVES.has(laneId)) return;
+  if (!wallet || (wallet.state ? PAY_FOR_THEMSELVES : SHORT_PATH).has(laneId)) return;
   const { provider, model } = route || {};
   const sized = wallet.state === 'open' && request && maxTokens && !searchesWeb(request);
   const most = sized ? wallet.mostFor({ provider, model, request, maxTokens }) : null;

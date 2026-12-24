@@ -307,11 +307,10 @@ suite('the glasses pass and the money of a long answer', () => {
       await expect(deeper).rejects.toMatchObject(unpaid);
       await spent(24);
       await Wallet.within({ lane: 'glasses_full_bar', keepUsd: 2 }, async () => {
-        await Spend.payForCall(params, call); // the short path, before the long one opens: it reserves for itself
         expect(await Spend.openWallet(wallet, null)).toBe(false);
       });
-      expect(call).toHaveBeenCalledTimes(1);
       await Wallet.within(wallet, () => expect(Spend.payForCall(params, call)).rejects.toMatchObject(unpaid));
+      expect(call).not.toHaveBeenCalled();
     });
 
     test('an answer that ends while a reserve is being made: the call is not made and its money is free again', async () => {
@@ -367,6 +366,16 @@ suite('the glasses pass and the money of a long answer', () => {
       });
       expect(call).not.toHaveBeenCalled();
       expect(() => Wallet.beforeCall('a lane by name', null)).not.toThrow(); // and outside a command nothing is asked
+    });
+
+    test('before the money is set aside only the short path, which pays for itself, calls a model', async () => {
+      const call = jest.fn(async () => message());
+      await Wallet.within({ lane: 'x', keepUsd: 2 }, async () => {
+        await expect(Spend.payForCall(params, call)).rejects.toMatchObject(unpaid);
+        expect(() => Wallet.beforeCall({ provider: 'anthropic', model: MODEL }, { laneId: 'someone_elses', request: 'x', maxTokens: 1 })).toThrow('no money');
+        expect(() => Wallet.beforeCall({ provider: 'anthropic', model: MODEL }, { laneId: 'ib_voice_fast' })).not.toThrow();
+      });
+      expect(call).not.toHaveBeenCalled();
     });
 
     test('a call with its own time limit is tried once, so it counts once', async () => {
@@ -440,7 +449,9 @@ suite('the glasses pass and the money of a long answer', () => {
         global.fetch = jest.fn(async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }) }));
         const saved = await Wallet.within({ ...wallet, state: 'open', left: 1, mostFor: some }, chain);
         expect(saved).toMatchObject({ ok: true, provider: 'gemini', failures: [{ reason: 'not_sent' }] });
+        expect(saved.fallbackUsed).toBe(true);
         expect(counted).toHaveBeenCalledTimes(3);
+        expect(counted.mock.calls[2][1]).toMatchObject({ ok: true, fallbackUsed: false, failures: [] }); // the first provider is not down
       } finally {
         counted.mockRestore(); global.fetch = realFetch;
         for (const [key, value] of Object.entries(keys)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
