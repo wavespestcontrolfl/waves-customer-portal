@@ -27,16 +27,25 @@ function stripDisallowedKeys(obj) {
   return clean;
 }
 
+function walkupOptions(options) {
+  const clean = stripDisallowedKeys(options || {});
+  if (clean.palmInjection && typeof clean.palmInjection === 'object') clean.palmInjection = stripDisallowedKeys(clean.palmInjection);
+  return clean;
+}
+
+// A discount from the list travels by its key alone; the server reads the amount (GATE_TECH_ESTIMATE_DISCOUNTS).
+function catalogDiscountKey(inputs) {
+  const key = inputs?.manualDiscountPreset;
+  return key && key !== '__custom__' && inputs.manualDiscountType !== 'NONE' ? { catalogDiscountKey: key } : {};
+}
+
 export function sanitizeWalkupCalculateBody(body) {
   const src = body || {};
-  const cleanOptions = stripDisallowedKeys(src.options || {});
-  if (cleanOptions.palmInjection && typeof cleanOptions.palmInjection === 'object') {
-    cleanOptions.palmInjection = stripDisallowedKeys(cleanOptions.palmInjection);
-  }
+  const picked = src.options?.manualDiscount;
   return {
     profile: stripDisallowedKeys(src.profile || {}),
     selectedServices: Array.isArray(src.selectedServices) ? src.selectedServices : [],
-    options: cleanOptions,
+    options: { ...walkupOptions(src.options), ...(picked?.source === 'catalog_preset' && picked.presetKey ? { catalogDiscountKey: picked.presetKey } : {}) },
   };
 }
 
@@ -44,13 +53,15 @@ export function sanitizeWalkupSavePayload(payload, opts) {
   const src = payload || {};
   const ed = src.estimateData || {};
   const estimateData = {
-    engineRequest: ed.engineRequest ? sanitizeWalkupCalculateBody(ed.engineRequest) : null,
+    engineRequest: ed.engineRequest ? { ...sanitizeWalkupCalculateBody(ed.engineRequest), options: walkupOptions(ed.engineRequest.options) } : null,
+    ...catalogDiscountKey(ed.inputs),
   };
   if (ed.inputs) {
-    estimateData.inputs = stripDisallowedKeys({ ...ed.inputs, notes: '', billByInvoice: false });
+    estimateData.inputs = stripDisallowedKeys({ ...ed.inputs, billByInvoice: false });
   }
   const out = {
     estimateData,
+    notes: src.notes || '',
     satelliteUrl: src.satelliteUrl || null,
     showOneTimeOption: Boolean(src.showOneTimeOption),
     offerTiers: Boolean(src.offerTiers),
@@ -87,6 +98,7 @@ export function createEstimateTransport(walkupScope, officeOpenSend) {
   const prefix = isWalkupScope ? `/api/tech/walkup-estimates/intakes/${encodeURIComponent(intakeId)}` : null;
   return {
     isWalkupScope,
+    discountsPath: isWalkupScope ? '/tech/walkup-estimates/discounts' : '/admin/discounts',
     pricingConfigPrefix: isWalkupScope ? '/tech/walkup-estimates/pricing-config' : '/admin/pricing-config',
     fetch: (url, init) => (
       isWalkupScope ? fetch(rewriteWalkupUrl(url, prefix), rewriteWalkupInit(url, init)) : fetch(url, init)
@@ -102,7 +114,6 @@ export function createEstimateTransport(walkupScope, officeOpenSend) {
     isAdminOperator: (checkFn) => !isWalkupScope && Boolean(checkFn()),
     pickOffice: (val, fallback = undefined) => (isWalkupScope ? fallback : val),
     onAddressChange: (setFn, value) => { if (!isWalkupScope) setFn('address', value); },
-    backLabel: isWalkupScope ? '← Back to Today' : '← Back to Pipeline',
     lookupGridClass: isWalkupScope ? 'grid grid-cols-1 gap-2 mb-2' : 'grid grid-cols-2 gap-2 mb-2',
   };
 }
