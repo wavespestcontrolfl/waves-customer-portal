@@ -253,6 +253,24 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       expect(await mockPg('property_preferences').where({ customer_id: customer.id }).first()).toEqual(before);
     });
 
+    test('with no visit, the saved sod counts only for a customer proven to have one home', async () => {
+      const { resolveAssessmentSod } = require('../services/lawn-assessment-background');
+      const laid = etDateString(addETDays(new Date(), -20));
+      const sodOf = async (over, more = async () => {}) => {
+        const customer = await addCustomer(over);
+        await mockPg('property_preferences').insert({ customer_id: customer.id, sod_laid_on: laid, sod_covers: 'part' });
+        await more(customer);
+        return (await resolveAssessmentSod({ customerId: customer.id })).sod;
+      };
+      const elsewhere = { address_line1: '900 Other Test Way', city: 'Venice', zip: '34285' };
+      expect(await sodOf()).toMatchObject({ laid_on: laid, recorded: 'profile' });
+      expect(await sodOf({ has_multi_home: true })).toBeNull();
+      expect(await sodOf({}, (c) => mockPg('customer_properties').insert({ customer_id: c.id, state: 'FL', ...elsewhere }))).toBeNull();
+      expect(await sodOf({}, (c) => addVisit(c, {
+        service_address_line1: elsewhere.address_line1, service_address_city: elsewhere.city, service_address_zip: elsewhere.zip,
+      }))).toBeNull();
+    });
+
     test('says whether the technician is on site, and lists what this visit already built so nothing is paid for twice', async () => {
       const { customer, visit, photos } = await addVisitWithPhotos(1, { status: 'on_site' });
       const read = async () => { const { on_site: onSite, built } = (await visitPhotos(visit.id)).body; return { onSite, built }; };
