@@ -645,6 +645,26 @@ describe('TechFieldReferencePage', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /Pest program text/ })).not.toBeInTheDocument());
   });
 
+  it('search finds every word in any order, a plural finds the singular, and title matches come first', async () => {
+    const article = (id, title, content) => ({ id, title, category: 'equipment', summary: null, content, tags: [] });
+    fetch.mockImplementation(referenceFetchImpl({ ...SAMPLE_PAYLOAD, articles: [
+      article('g1', 'Fixture spraying', 'Keep the spreader dry.'),
+      article('g2', 'Fixture push spreader', 'Load half the fertilizer on a tarp.'),
+    ] }));
+    renderPage('/admin/today/reference?section=articles');
+    await screen.findByRole('button', { name: /Fixture push spreader/ });
+    const names = () => screen.queryAllByRole('button', { name: /^Fixture/ }).map((row) => row.textContent.match(/^Fixture (?:push spreader|spraying)/)[0]);
+    const search = (value) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search protocols' }), { target: { value } });
+    search('fertilizer spreader');
+    expect(names()).toEqual(['Fixture push spreader']);
+    search('Spreaders.');
+    expect(names()).toEqual(['Fixture push spreader', 'Fixture spraying']);
+    search('fixture termite');
+    expect(names()).toEqual([]);
+    search('');
+    expect(names()).toHaveLength(2);
+  });
+
   it('a lawn visit link opens on the guides, with live numbers marked tested or not and no invented steps', async () => {
     const guide = { id: 'using-the-spreader', title: 'Using the spreader', category: 'Lawn', content: null, photos: [], numbers: { heading: 'Dial numbers', notes: ['Weigh test first.'], rows: [
       { label: 'Fixture fertilizer', value: '#12', detail: '4.5 lb per 1,000 sq ft', basis: 'Field tested', cautions: [] }, { label: 'Fixture granules', value: '#9', detail: '3 lb per 1,000 sq ft', basis: 'Math estimate', cautions: ['Only for the Fixture spreader. Walk 7 ft apart.'] }] } };

@@ -2669,7 +2669,7 @@ describe('suggested from this lawn', () => {
       detail: 'Art Fungicide — mapped large patch', productIds: [P_ART], items: [ADD_ONS[2]], actionLabel: 'I checked. Add it', dismissLabel: 'Nothing found',
     }),
     chinch: (item = ARENA_ITEM, note = null) => card('chinch', {
-      title: 'Insects: check for chinch bugs', finding: 'Photos show moderate insect damage.', check: 'Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.',
+      title: 'Insects: check for chinch bugs', finding: 'Photos show moderate insect damage.', check: 'Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). With a 6-inch can, 4 or more bugs at a spot means treat (about 20 per sq ft). Write the count in the notes.',
       detail: `Chinch bugs at the edge of the damage: ${item.name}, spot treatment, recheck at 5 and 12 days.`, note, productIds: [item.productId], items: [item], actionLabel: 'Found at the edge. Add it', dismissLabel: 'Nothing found',
     }),
     takeAll: () => card('fungus', {

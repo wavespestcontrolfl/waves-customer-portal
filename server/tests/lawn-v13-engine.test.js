@@ -1034,12 +1034,19 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
 
 describe('chinch count line and sugarcane mosaic virus line (owner 2026-10-22)', () => {
   const COUNT = require('../config/lawn-chinch-count').chinchCountNote();
-  const LITERAL_COUNT = 'Chinch bugs: always count before treating. Push a bottomless can 3 in into the soil at 4 spots on the edge of the damage, fill with water, count for 5 minutes, and write the count in the visit notes. Big-eyed bugs (wide head, bulging eyes) are predators: do not count them. Recheck a treated area at 5 and 12 days.';
+  const LITERAL_COUNT = 'Chinch bugs: always count before treating. Push a bottomless can 3 in into the soil at 4 spots on the edge of the damage, fill with water, count for 5 minutes, and write the count in the visit notes. With a 6-inch can, 4 or more bugs at a spot means treat (about 20 per sq ft). Big-eyed bugs (wide head, bulging eyes) are predators: do not count them. Recheck a treated area at 5 and 12 days.';
   // Owner 2026-11-01 (YouTube lawn-problems read, change 3): the sample is taken in any month, with roots.
   const VIRUS = 'Sugarcane mosaic virus (lethal viral necrosis) is confirmed in Sarasota, Manatee and Charlotte. Yellow streaks between the veins on Floratam or ProVista, in any month (most often September to January), with no chinch bugs: photo, note and call the office; Waves sends live streaked leaves with their roots to the UF Plant Diagnostic Center at its own cost (roots too, because take-all can come with the virus). Do not sell a fungicide or insecticide for it (UF: pesticides do not work). Mow or walk suspect lawns last. For new sod, recommend Palmetto or CitraBlue, never Floratam or ProVista.';
   test('the shared constant builds the owner\'s count line word for word, and the Fast Complete card text from the same facts', () => {
     expect(COUNT).toBe(LITERAL_COUNT);
-    expect(require('../config/lawn-chinch-count').chinchCardCheck()).toBe('Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.');
+    expect(require('../config/lawn-chinch-count').chinchCardCheck()).toBe('Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). With a 6-inch can, 4 or more bugs at a spot means treat (about 20 per sq ft). Write the count in the notes.');
+  });
+
+  test('the can limit is the program limit of 20 per sq ft', () => {
+    const { canIn, treatAt, perSqFt } = require('../config/lawn-chinch-count').CHINCH_COUNT;
+    const canSqFt = Math.PI * (canIn / 24) ** 2;
+    expect(Math.round(treatAt / canSqFt)).toBe(perSqFt);
+    expect((treatAt - 1) / canSqFt).toBeLessThan(perSqFt);
   });
 
   test.each(V13_GRASSES)('%s: the chinch note opens with the count line, keeps the Arena and 2(ee) text, and the virus line is its own note once', (grass) => {

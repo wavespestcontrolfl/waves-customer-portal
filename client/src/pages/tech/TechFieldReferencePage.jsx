@@ -25,6 +25,17 @@ const SECTIONS = [
 // ?section=articles is the "Guides" link on a lawn visit: it puts the guides above the protocols.
 const LINKED_VIEWS = { articles: { heading: 'Guides', protocolsOrder: 1 } };
 
+// Every word must be in the item, in any order. A plural also finds the singular. Title matches come first.
+function searchItems(items, query) {
+  const words = query.toLowerCase().replace(/[.,!?]+(?=\s|$)/g, ' ').split(/\s+/).filter(Boolean)
+    .map((word) => (word.length > 3 ? word.replace(/s$/, '') : word));
+  if (!words.length) return items;
+  const hasAll = (text) => words.every((word) => text.includes(word));
+  const inTitle = (item) => hasAll(item.title.toLowerCase());
+  const found = items.filter((item) => hasAll(item.searchText));
+  return [...found.filter(inTitle), ...found.filter((item) => !inTitle(item))];
+}
+
 // The programs listed above as SOPs are left out, except for the words a link searched (?q=): their text matches only here.
 function flattenReference(data, displayedPrograms, query, linkedQuery) {
   // Guide rows show the name only (owner 2026-12-22).
@@ -420,12 +431,7 @@ export default function TechFieldReferencePage() {
   const toggle = (uid) => setExpandedId((prev) => (prev === uid ? null : uid));
   const ready = !loading && !error;
   const buckets = useMemo(() => flattenReference(data, glanceProgramKeys, query, linked.q), [data, glanceProgramKeys, query, linked.q]);
-  const visibleItems = useMemo(() => {
-    const pool = buckets[section] || buckets.all;
-    const needle = query.trim().toLowerCase();
-    if (!needle) return pool;
-    return pool.filter((item) => item.searchText.includes(needle));
-  }, [buckets, section, query]);
+  const visibleItems = useMemo(() => searchItems(buckets[section] || buckets.all, query), [buckets, section, query]);
 
   return (
     <div className="tf-page" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
