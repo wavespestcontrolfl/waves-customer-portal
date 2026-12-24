@@ -14,14 +14,15 @@
  *     up front (owner 2026-10-26). The bell states the rule; code computes no amount.
  *
  * It sends nothing to a customer and charges nothing. Termite annual plans
- * (annual_plan_version set) are out of scope: they have their own notice flow.
+ * (annual_plan_version set) are included (owner 2026-12-24: treated the same way), worded
+ * as a termite plan renewing at its own annual fee.
  *
  * A year is SETTLED, so its bell closes and is never raised, when any of these hold:
  *   a. the customer has NEXT year's term paid and live (coveredTermsAsOf): not a termite
  *      plan, starting no earlier than a month before this year ends, and for the same
  *      service when both terms name one;
  *   b. the term's decision is cancel or switch plan, or its status says so;
- *   c. the customer's billing mode is no longer annual_prepay;
+ *   c. the customer's billing mode is no longer annual_prepay (a termite plan bills beside other services, so not for one);
  *   d. the customer is deleted.
  * A "renew" decision alone does not settle it (the new term must be paid), and time
  * passing never closes a bell. Every bell still open is judged on every run, at any
@@ -54,6 +55,7 @@ const UNVERIFIED_CODE = 'RECURRING_BILLING_UNVERIFIED';
 const DONE_WHEN = 'prepay_year_settled';
 
 const STOPS = 'the plan stops booking';
+const TERMITE_ENDS = 'termite coverage ends';
 const CHECK_PRICE = "check the plan's visit price";
 
 function alertKey(termId, termEnd) {
@@ -125,13 +127,30 @@ const ANSWERED = Object.freeze({
   unsure: { action: (n) => `call ${n} about next year's prepay`, why: (due, then) => `Unsure at the visit; if nobody acts by ${due}, ${then}.` },
 });
 
+const TERMITE_ANSWERED = Object.freeze({
+  yes: { action: (n) => `send ${n} the termite plan invoice`, why: (due) => `Said yes to renewing at the visit; the termite plan ends ${due}.` },
+  no: { action: (n) => `close out ${n}'s termite plan`, why: (due) => `Said no to renewing at the visit; the termite plan ends ${due}.` },
+  unsure: { action: (n) => `call ${n} about the termite plan`, why: (due) => `Unsure at the visit; the termite plan ends ${due}.` },
+});
+
+function alertWords(row, due, consequence) {
+  const answered = (row.annual_plan_version ? TERMITE_ANSWERED : ANSWERED)[row.next_year_answer];
+  if (answered) return { actions: [answered.action], why: answered.why(due, consequence) };
+  if (row.annual_plan_version) {
+    return { actions: [(n) => `ask ${n} about the termite plan`], why: `Termite plan ends ${due}; if nobody acts, ${TERMITE_ENDS}.` };
+  }
+  return {
+    actions: [(n) => `send ${n} next year's prepay`, (n) => `send ${n} a prepay invoice`],
+    why: `Prepaid year ends ${due}; if nobody acts, ${consequence}.`,
+  };
+}
+
 function alertSpec(row, consequence) {
-  const due = shortDateET(dayDate(row.term_end));
-  const answered = ANSWERED[row.next_year_answer];
+  const { actions, why } = alertWords(row, shortDateET(dayDate(row.term_end)), consequence);
   return {
     area: 'Billing',
-    action: fitAction('Billing', customerName(row), answered ? [answered.action] : [(n) => `send ${n} next year's prepay`, (n) => `send ${n} a prepay invoice`]),
-    why: answered ? answered.why(due, consequence) : `Prepaid year ends ${due}; if nobody acts, ${consequence}.`,
+    action: fitAction('Billing', customerName(row), actions),
+    why,
     severity: 'needs-you',
     link: `/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`,
     subject: { type: 'customer', id: String(row.customer_id) },
@@ -145,6 +164,9 @@ function alertDetail(row) {
   const thisYear = row.prepay_amount != null && row.prepay_amount !== ''
     ? ` This year: ${usd(row.prepay_amount)}, ${longDateET(row.term_start)} to ${longDateET(row.term_end)}.`
     : ` This year: ${longDateET(row.term_start)} to ${longDateET(row.term_end)}.`;
+  if (row.annual_plan_version) {
+    return `The customer gets no text or email about this. Send the invoice from Customer 360 > Send annual prepay invoice, with the same termite service.${thisYear}`;
+  }
   return "Next year's prepay = visits x visit price - 5% (e.g. $117 x 4 = $468 - 5% = $444.60). "
     + 'Send it from Customer 360 > Send annual prepay invoice. '
     + `If the customer declines, set billing to per application and check the plan's visit price.${thisYear}`;
@@ -153,7 +175,7 @@ function alertDetail(row) {
 // Why this year is settled, or null while it still needs a person.
 function settledReason(row, laterPaidTerm) {
   if (row.customer_deleted_at) return 'customer_deleted';
-  if (row.billing_mode !== 'annual_prepay') return 'billing_mode_changed';
+  if (!row.annual_plan_version && row.billing_mode !== 'annual_prepay') return 'billing_mode_changed';
   if (DECLINED_DECISIONS.includes(row.renewal_decision) || DECLINED_STATUSES.includes(row.status)) return 'declined';
   if (laterPaidTerm) return 'next_year_paid';
   return null;
@@ -167,9 +189,10 @@ function inRaiseWindow(row, today) {
 function bellTerms(conn) {
   return conn('annual_prepay_terms as t')
     .join('customers as c', 'c.id', 't.customer_id')
-    .whereNull('t.annual_plan_version')
+    // A termite plan has no real end date until its stations are installed.
+    .whereRaw('(t.annual_plan_version is null or t.renewed_from_term_id is not null or t.installation_anchored_at is not null)')
     .select(
-      't.id', 't.next_year_answer', 't.next_year_answered_at', 't.customer_id', 't.status', 't.renewal_decision', 't.prepay_amount', 't.coverage_service_type',
+      't.id', 't.annual_plan_version', 't.next_year_answer', 't.next_year_answered_at', 't.customer_id', 't.status', 't.renewal_decision', 't.prepay_amount', 't.coverage_service_type',
       conn.raw("to_char(t.term_start, 'YYYY-MM-DD') as term_start"),
       conn.raw("to_char(t.term_end, 'YYYY-MM-DD') as term_end"),
       'c.first_name', 'c.last_name', 'c.company_name', 'c.billing_mode', 'c.deleted_at as customer_deleted_at',
@@ -184,16 +207,14 @@ async function candidateTerms(conn, today, openTermIds = []) {
   });
 }
 
-// Non-termite terms that are paid and live, per customer, from the same query the completion gate
-// and the term sweep share. An unpaid next-year term is not in it, and a termite plan's paid year
-// never counts as a pest or lawn prepay.
+// Terms that are paid and live, per customer, from the same query the completion gate and the term
+// sweep share. An unpaid next-year term is not in it; isNextYearOf keeps termite and other years apart.
 async function paidTermsByCustomer(conn, customerIds) {
   if (!customerIds.length) return new Map();
   const AnnualPrepayRenewals = require('./annual-prepay-renewals');
   const rows = await AnnualPrepayRenewals.coveredTermsAsOf(conn, null)
     .whereIn('t.customer_id', customerIds)
-    .whereNull('t.annual_plan_version')
-    .select('t.id', 't.customer_id', 't.coverage_service_type', conn.raw("to_char(t.term_start, 'YYYY-MM-DD') as term_start"));
+    .select('t.id', 't.customer_id', 't.coverage_service_type', 't.annual_plan_version', conn.raw("to_char(t.term_start, 'YYYY-MM-DD') as term_start"));
   const byCustomer = new Map();
   for (const row of rows) {
     const list = byCustomer.get(row.customer_id) || [];
@@ -223,8 +244,16 @@ function sameCoverageService(laterType, rowType) {
 // ends, covering the same service when both terms name one (an unnamed coverage matches any).
 // Matches variant labels ("Pest Control" vs "Quarterly Pest Control Service") via the shared
 // serviceMatchesCoverage matcher from annual-prepay-renewals.js.
+// A termite plan's year never counts as a pest or lawn prepay; a termite plan is followed by another
+// termite plan year, or by a prepay the office sent that names the same termite service.
+function sameProgram(later, row) {
+  if (Boolean(later.annual_plan_version) === Boolean(row.annual_plan_version)) return true;
+  return Boolean(row.annual_plan_version && later.coverage_service_type && row.coverage_service_type);
+}
+
 function isNextYearOf(later, row) {
   return later.id !== row.id
+    && sameProgram(later, row)
     && later.term_start >= shiftDay(row.term_end, -NEXT_YEAR_START_SLACK_DAYS)
     && sameCoverageService(later.coverage_service_type, row.coverage_service_type);
 }
