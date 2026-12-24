@@ -18,6 +18,7 @@ export const WAVES_OWNERSHIP_LINE = 'Locally owned. Not private equity.';
 export const WAVES_SUPPORT_PHONE_DISPLAY = '(941) 297-5749';
 export const WAVES_SUPPORT_PHONE_TEL = 'tel:+19412975749';
 export const WAVES_SUPPORT_SMS_TEL = 'sms:+19412975749';
+export const WAVES_SUPPORT_EMAIL = 'contact@wavespestcontrol.com';
 
 // National Poison Help line (America's Poison Centers) — free, confidential,
 // 24/7. Printed on every report that records a product application

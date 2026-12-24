@@ -3,7 +3,7 @@ import React from "react";
 import fs from "node:fs";
 import path from "node:path";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayoutV2 from "./AdminLayoutV2";
@@ -73,6 +73,9 @@ describe("Waves Admin shell chrome & scoping", () => {
     const logo = within(topbar).getByAltText("Waves");
     expect(logo).toHaveAttribute("src", "/waves-logo-ui.png");
     expect(logo.style.height).toBe("38px");
+    fireEvent.click(within(topbar).getByRole("button", { name: "Show my work ID" }));
+    const workId = await screen.findByRole("dialog", { name: "Work ID" });
+    fireEvent.click(within(workId).getByRole("button", { name: "Close" }));
     expect(within(topbar).getByText("Schedule")).toHaveClass("admin-mobile-title");
     expect(within(topbar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
     expect(within(topbar).getByRole("button", { name: "Show a code" })).toBeInTheDocument();

@@ -228,6 +228,20 @@ function MobilePageTitle({ title }) {
 const MessageOffice = lazyPanel(() => import("./tech/MessageOffice").catch(() => ({ default: () => null })));
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
+const MyWorkId = lazyPanel(() => import("../pages/admin/staff/WorkIdDialog"), { dialog: "Work ID" });
+
+// The top bar's logo pops up the signed-in person's own work ID, for a gate attendant (owner 2026-12-24).
+function WorkIdLogo({ user }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" aria-label="Show my work ID" onClick={() => setOpen(true)}
+      className="admin-mobile-topbar-action flex h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0">
+      <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto" }} />
+    </button>
+    {open && <Suspense fallback={null}><MyWorkId staffId={user?.id} onClose={() => setOpen(false)} /></Suspense>}
+  </>;
+}
+
 // The top bar's Quote and Review codes. The bar is its own layer under the bottom tabs, so the drawer is
 // drawn on the shell itself. A wider screen has no top bar, so the button sits in the sidebar there.
 function CodesButton({ user, sidebar = false }) {
@@ -533,7 +547,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
           {/* No menu button: on a phone the Settings tab is the one full menu
               (owner 2026-10-29), so the top bar keeps search, the codes and the bell.
               Ask Waves is the box at the top of every page. */}
-          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
+          <WorkIdLogo user={user} />
           <MobilePageTitle title={phoneTitle} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><WavesFace style={{ color: "var(--waves-navy)" }} /></Button>
           <CodesButton user={user} />
