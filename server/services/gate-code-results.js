@@ -26,12 +26,13 @@ async function recordResult(trx, { entryId, visitId, staffId, code, worked }) {
     .onConflict(['neighborhood_access_id', 'scheduled_service_id', 'code']).merge(['technician_id', 'worked', 'tried_at']);
 }
 
-// `visit:entry` for every report behind these entries' wrong flags.
+// `visit:entry` for every report behind these entries' wrong flags. The services of one stop answer together.
 async function failedHere(conn, entryIds) {
   const rows = await conn('gate_code_results as r').join('neighborhood_access', 'neighborhood_access.id', 'r.neighborhood_access_id')
-    .whereIn('neighborhood_access.id', entryIds).whereRaw(STANDS_SQL)
-    .select('r.scheduled_service_id', 'r.neighborhood_access_id');
-  return new Set(rows.map((r) => `${r.scheduled_service_id}:${r.neighborhood_access_id}`));
+    .join('scheduled_services as tried', 'tried.id', 'r.scheduled_service_id')
+    .joinRaw('JOIN scheduled_services AS s ON s.id = tried.id OR s.visit_id = tried.visit_id')
+    .whereIn('neighborhood_access.id', entryIds).whereRaw(STANDS_SQL).select('s.id', 'r.neighborhood_access_id');
+  return new Set(rows.map((r) => `${r.id}:${r.neighborhood_access_id}`));
 }
 
 // Reported wrong, with failures that still stand on two different visits.
@@ -39,7 +40,7 @@ async function loadFailingCodes(conn = db) {
   const { rows } = await conn.raw(`SELECT neighborhood_access.id, n.id AS neighborhood_id, n.name
     FROM neighborhood_access JOIN neighborhoods n ON n.id = neighborhood_access.neighborhood_id AND n.active
     WHERE neighborhood_access.status <> 'retired' AND neighborhood_access.flagged_wrong_at IS NOT NULL
-      AND (SELECT count(*) FROM gate_code_results r WHERE r.neighborhood_access_id = neighborhood_access.id AND ${STANDS_SQL}) >= ?
+      AND (SELECT count(DISTINCT COALESCE(s.visit_id, s.id)) FROM gate_code_results r JOIN scheduled_services s ON s.id = r.scheduled_service_id WHERE r.neighborhood_access_id = neighborhood_access.id AND ${STANDS_SQL}) >= ?
     ORDER BY neighborhood_access.id`, [FAILED_VISITS]);
   return rows.map((row) => ({
     id: String(row.id), metadata: { neighborhoodId: row.neighborhood_id },

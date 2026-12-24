@@ -262,6 +262,8 @@ function validateEntry(body, current) {
 
 // The office (or a fresh on-site code) answering a "this code is wrong" report.
 const WRONG_REPORT_CLEARED = { flagged_wrong_at: null, flagged_wrong_by: null };
+// The time now, not when the transaction began: a confirmation that waited behind a wrong report is later than it.
+const clockNow = (trx) => trx.raw('clock_timestamp()');
 
 // Every other confirmed code in the neighborhood now needs confirming: a new
 // code means one of them is stale or the community has two gates.
@@ -438,7 +440,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
         // Already on file (perhaps unconfirmed or reported wrong): this is
         // fresh evidence for it. Who first filed it stays as recorded.
         await trx('neighborhood_access').where({ id: existing.id }).update({
-          status: 'active', last_confirmed_at: trx.fn.now(), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
+          status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
         });
         await demoteOtherActiveCodes(trx, neighborhoodId, existing.id);
         await recordResult(trx, { entryId: existing.id, ...opened });
@@ -452,7 +454,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
         status: 'active',
         source: isTechnicianRequest(req) ? 'tech' : 'office',
         source_technician_id: req.technicianId,
-        last_confirmed_at: trx.fn.now(),
+        last_confirmed_at: clockNow(trx),
       }).returning('id');
       const newId = ins.id ?? ins;
       await demoteOtherActiveCodes(trx, neighborhoodId, newId);
@@ -472,7 +474,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
 // What each answer from the gate writes. Wrong is flagged, never retired (owner ruling 2026-10-03): the schedule tags it
 // "confirm on site" and the office decides. Worked confirms this code alone: another one there can be right too.
 const GATE_ANSWERS = {
-  worked: (trx) => ({ status: 'active', last_confirmed_at: trx.fn.now(), ...WRONG_REPORT_CLEARED }),
+  worked: (trx) => ({ status: 'active', last_confirmed_at: clockNow(trx), ...WRONG_REPORT_CLEARED }),
   wrong: (trx, staffId) => ({ status: 'needs_confirm', flagged_wrong_at: trx.fn.now(), flagged_wrong_by: staffId }),
 };
 
@@ -777,7 +779,7 @@ router.post('/:neighborhoodId/entries', async (req, res) => {
         ...entry,
         status: unconfirmed ? 'needs_confirm' : 'active',
         source: 'office',
-        last_confirmed_at: unconfirmed ? null : trx.fn.now(),
+        last_confirmed_at: unconfirmed ? null : clockNow(trx),
       }).returning('id');
       const newId = ins.id ?? ins;
       // The office's new code is the confirmed one: any other live code in
@@ -822,7 +824,7 @@ router.patch('/entries/:id', async (req, res) => {
       if (row.status === 'retired') return { status: 409, body: { error: 'This entry is retired; add a new one instead' } };
       if (action === 'confirm') {
         await trx('neighborhood_access').where({ id }).update({
-          status: 'active', last_confirmed_at: trx.fn.now(), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
+          status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
         });
         return { status: 200, body: { id, status: 'active' } };
       }
@@ -849,7 +851,7 @@ router.patch('/entries/:id', async (req, res) => {
       // who filed it.
       const confirmation = valueChanged
         ? {
-          status: 'active', last_confirmed_at: trx.fn.now(), source: 'office', source_customer_id: null,
+          status: 'active', last_confirmed_at: clockNow(trx), source: 'office', source_customer_id: null,
           source_technician_id: null, ...WRONG_REPORT_CLEARED,
         }
         : {};
