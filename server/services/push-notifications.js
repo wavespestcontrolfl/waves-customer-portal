@@ -171,7 +171,10 @@ async function sendSubscription(sub, notification, options) {
 
 // One staff device's alert. `alertRef` (what the alert speaks for) stays on the server; an iPhone that can take alerts
 // down gets the record's key instead (shown-alerts.js).
-async function sendStaffAlert(sub, { alertRef, ...shown }, options) {
+// `techAlert` (the kind, alert-sounds.js TECH_ALERT_SOUNDS) stays here too: it picks the sound.
+async function sendStaffAlert(sub, { alertRef, techAlert, ...content }, options) {
+  const sound = content.silent ? null : require('./alert-sounds').soundForTechAlert(techAlert);
+  const shown = sound ? { ...content, sound } : content;
   const alertKey = alertRef ? await require('./shown-alerts').recordShownAlert(sub, alertRef) : null;
   return sendSubscription(sub, alertKey ? { ...shown, alertKey } : shown, options);
 }

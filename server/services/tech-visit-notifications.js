@@ -662,6 +662,7 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
       url: notice.url || '/tech',
       tag: `visit-${notice.visitId}`,
       priority: 'high',
+      techAlert: notice.kind ? `tech_visit_${notice.kind}` : 'tech_leave_now', // no kind = the detector's tracking notice
       alertRef: require('./shown-alerts').alertRef('card', notice.cardId || []),
     };
     const firstLineOnly = { ...push, body: '' };
@@ -995,6 +996,7 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
         url: '/admin/today',
         tag,
         priority: 'high',
+        techAlert: 'tech_visit_rescheduled',
         alertRef: require('./shown-alerts').alertRef('card', ids),
       }));
     } catch (err) {
@@ -1247,7 +1249,8 @@ async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   const plan = await bundlePlan(technicianId, rows, db);
   if (!plan.length) return false;
   const ids = rows.map((row) => row.id);
-  const push = { ...bundlePush(plan), alertRef: require('./shown-alerts').alertRef('card', ids) };
+  // A mixed bundle is a change to the route: the kind of its soonest-written card stands for it.
+  const push = { ...bundlePush(plan), techAlert: `tech_visit_${plan[0].kind}`, alertRef: require('./shown-alerts').alertRef('card', ids) };
   const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;

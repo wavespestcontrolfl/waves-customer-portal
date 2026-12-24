@@ -740,7 +740,7 @@ describe('auto-dispatch: one push per run (owner ruling 2026-10-03)', () => {
 
     expect(await notices.pushAutoDispatchSummary({ runId: 'run-9' })).toEqual({ pushed: 2 });
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', {
-      title: 'Auto-dispatch moved 2 visits', body: '', url: '/admin/today', tag: 'auto-dispatch-run-9', priority: 'high',
+      title: 'Auto-dispatch moved 2 visits', body: '', url: '/admin/today', tag: 'auto-dispatch-run-9', priority: 'high', techAlert: 'tech_visit_rescheduled',
     });
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-2', expect.objectContaining({ title: 'Auto-dispatch moved 1 visit' }));
 
@@ -876,7 +876,7 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
     const line = 'Ana Ruiz · Pest Control\nThu Sep 10, 9–11 AM · 4312 Cortez Rd W';
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', {
       title: '17 visits on your route moved', body: [line, line, line, '+14 more'].join('\n'),
-      url: '/admin/today', tag: `route-changes-${cardRows[0].id}`, priority: 'high',
+      url: '/admin/today', tag: `route-changes-${cardRows[0].id}`, priority: 'high', techAlert: 'tech_visit_rescheduled',
     });
     for (const r of cardRows) expect(r.payload).not.toHaveProperty('push_bundle');
     // Sent once: the next tick finds nothing.
@@ -891,7 +891,7 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', {
       title: 'A visit on your route moved',
       body: 'Ana Ruiz · Pest Control\nThu Sep 10, 9–11 AM · 4312 Cortez Rd W\nWas Wed Sep 9, 1–3 PM',
-      url: '/tech', tag: 'visit-v-1', priority: 'high',
+      url: '/tech', tag: 'visit-v-1', priority: 'high', techAlert: 'tech_visit_rescheduled',
     });
     expect(mockSendOpts[mockSendOpts.length - 1]).toEqual(expect.objectContaining({ beforeHandoff: expect.any(Function) }));
   });

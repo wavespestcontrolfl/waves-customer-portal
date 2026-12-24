@@ -87,7 +87,7 @@ async function leftVisit({ tech, techStatus, point, now }) {
 async function sendPush(technicianId, { cardId, visit, dedupeKey, minutes, date, headline }) {
   const { forDevice, namedDeviceRows, deviceMap } = require('./tech-visit-notifications');
   const push = {
-    title: headline, body: `On site ${minutes} min. Tap to close out.`, tag: dedupeKey, alertRef: require('./shown-alerts').alertRef('card', cardId),
+    title: headline, body: `On site ${minutes} min. Tap to close out.`, tag: dedupeKey, techAlert: 'tech_last_stop', alertRef: require('./shown-alerts').alertRef('card', cardId),
     url: closeoutUrl(visit.id, date, minutes), expiresAt: new Date(Date.now() + BANNER_LIFE_MS).toISOString(),
   };
   let named = new Map();

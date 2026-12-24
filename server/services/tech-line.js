@@ -371,6 +371,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
       url: '/tech',
       // One banner a text: a second text rings too, and the general banner for this text (sms_reply) shares the tag.
       tag: `waves-sms_reply-${messageSid}`,
+      techAlert: 'tech_line_text',
       alertRef: require('./shown-alerts').alertRef('card', cardId),
       priority: 'high',
     });

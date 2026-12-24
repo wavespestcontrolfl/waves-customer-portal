@@ -484,6 +484,7 @@ async function cardNudge(tech, visits, etDate, carryovers = null, { quiet = fals
       body: 'Tap to close them out.',
       url: '/tech',
       tag: `${NOTIFICATION_TYPE}-${etDate}`,
+      techAlert: 'tech_evening',
       alertRef: await require('./shown-alerts').cardRefByKey(dedupeKeyFor(tech.id, etDate)),
     });
   } catch (err) {

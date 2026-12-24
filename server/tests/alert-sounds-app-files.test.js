@@ -3,10 +3,11 @@
 // default sound, and a file over 30 seconds is ignored.
 const fs = require('fs');
 const path = require('path');
-const { ALERT_SOUNDS } = require('../services/alert-sounds');
+const { ALERT_SOUNDS, TECH_ALERT_SOUNDS } = require('../services/alert-sounds');
 
 const SOUNDS_DIR = path.join(__dirname, '..', '..', 'ios', 'WavesPay', 'Resources', 'Sounds');
 const MAX_SECONDS = 30;
+const ALL_SOUNDS = [...Object.values(ALERT_SOUNDS), ...Object.values(TECH_ALERT_SOUNDS)];
 
 // Seconds of audio in a CAF file, from its audio description + data chunks.
 function cafSeconds(buf) {
@@ -45,15 +46,20 @@ describe('alert sound files in the Waves Admin app', () => {
   const onDisk = fs.readdirSync(SOUNDS_DIR).filter((f) => f.endsWith('.caf'));
 
   test('every sound the map names has a file in the app Sounds folder', () => {
-    for (const name of new Set(Object.values(ALERT_SOUNDS))) expect(onDisk).toContain(name);
+    for (const name of new Set(ALL_SOUNDS)) expect(onDisk).toContain(name);
   });
 
   test('every .caf in the Sounds folder is used by the map', () => {
-    const used = new Set(Object.values(ALERT_SOUNDS));
+    const used = new Set(ALL_SOUNDS);
     for (const f of onDisk) expect(used.has(f)).toBe(true);
   });
 
-  test.each([...new Set(Object.values(ALERT_SOUNDS))])('%s is a CAF file under 30 seconds', (name) => {
+  test('the Xcode project ships every sound file', () => {
+    const project = fs.readFileSync(path.join(SOUNDS_DIR, '..', '..', 'WavesPay.xcodeproj', 'project.pbxproj'), 'utf8');
+    for (const f of onDisk) expect(project).toContain(`/* ${f} in Resources */,`);
+  });
+
+  test.each([...new Set(ALL_SOUNDS)])('%s is a CAF file under 30 seconds', (name) => {
     const seconds = cafSeconds(fs.readFileSync(path.join(SOUNDS_DIR, name)));
     expect(seconds).toBeGreaterThan(0);
     expect(seconds).toBeLessThan(MAX_SECONDS);

@@ -621,6 +621,11 @@ missed-call re-push add the name to the push only when the admin's Sound switch 
 app bundle (`ios/WavesPay/Resources/Sounds`). iOS plays its default sound when the named file is missing, so an
 older app version still rings. A Sound switch set to off now holds on iOS too: `apns.js` sends no `aps.sound`
 for a `silent` push. A new alert type gets a sound by adding a line to the map and a file to the app.
+One sound per kind of alert, not per alert (owner 2026-12-24): Text, Call, Voicemail, Email, Lead, Money problem, Reminder,
+Urgent (someone needs you now: an upset or urgent caller, texts not sending, Leave now, a storm), Win (a sale, a review) and
+Route (a technician's visit added, moved or cancelled). A technician's push is not a registry trigger: its sender names the
+kind as `techAlert`, and `sendStaffAlert` in `push-notifications.js` adds the sound from `TECH_ALERT_SOUNDS` and keeps the
+kind off the phone. An event that reaches both roles plays the same sound for both.
 
 Bell-only kinds that also push (owner 2026-11-03, "ok add", choices A and B): three
 kinds of alert reached only the portal bell and then also sent a phone banner when a write rings. A: `sms_operational_followup`

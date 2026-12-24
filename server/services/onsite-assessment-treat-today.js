@@ -791,7 +791,7 @@ async function notifyAssignedTechVisit1({ techId, shortName, freshVisit1, assess
     },
   });
   if (written) {
-    await pushFieldTechnician(techId, { title: `${shortName} approved Treat today`, body: svcName, tag: `treat-today-${freshVisit1.id}` });
+    await pushFieldTechnician(techId, { title: `${shortName} approved Treat today`, body: svcName, techAlert: 'tech_treat_today', tag: `treat-today-${freshVisit1.id}` });
   }
 }
 
