@@ -40,7 +40,7 @@ const {
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,
   AI_OUTCOMES,
-} = require('./press1-screen-all-unknown');
+} = require('./call-screen-caller-reads');
 const lineTypeValidator = require('./messaging/validators/line-type');
 
 const DEFAULT_GOOGLE_ASK_MAPS_NUMBERS = Object.freeze(['+18334101092']);

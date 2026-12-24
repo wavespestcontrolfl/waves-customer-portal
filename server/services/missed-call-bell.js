@@ -886,9 +886,7 @@ function leaseStale(token, now = Date.now()) {
 //  - Burst: stamped 'burst_quiet'.
 //  - A repeat silent caller: stamped 'repeat_quiet'.
 //  - An unknown caller who failed or abandoned the press-1 screen (no key) with
-//    GATE_CALL_PRECONNECT_SCREEN on: stamped 'screen_quiet'. Keyed on the active
-//    preconnect screen gate so blocked robocalls stay quiet even while the
-//    all-unknown trial gate is off (owner 2026-12-08).
+//    GATE_CALL_PRECONNECT_SCREEN on: stamped 'screen_quiet' (owner 2026-12-08).
 //  - An unknown caller routed to silent_voicemail: always stamped 'screen_quiet'.
 //  - A flagged screen call whose gate is off rings as before, stamped with the
 //    rule's shadow key below.

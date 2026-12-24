@@ -115,7 +115,6 @@
  *   GATE_WALKUP_TECH_ESTIMATE=true (owner 2026-12-20 "ok go": enables Quote QR hand-phone walk-up intake + scoped full office estimator for techs with technicians.can_create_estimates, customer-consented SMS/email send with narrow 2h first-send-only any-hour SMS exemption, email-only when typed by tech, daily property lookup cap, and 2h unsent/match/failure office alerts. Customer comms + paid property lookups (~$1-$10/mo) — owner flip only. Strict `=== 'true'`, read at call time via walkupTechEstimateLive(); dark by default. Kill: unset.)
  *   GATE_LIVE_CALL_TRANSCRIPTION=true (owner 2026-11-16 "ok build all", live-call suite PR 1: when a staff member presses 1 to take an inbound call, Twilio Real-Time Transcription starts on the caller's call, both sides, and each final utterance is saved card-number scrubbed in call_live_utterances through POST /api/webhooks/twilio/live-transcription. It collects text only; the features that read it come later. Read via isEnabled('liveCallTranscription') at boot, strict 'true', dark by default; off = no transcription starts and the press-1 TwiML is unchanged. Spends money when on (Twilio, $0.027 a call minute): owner flip only. Kill: delete the variable.)
  *   GATE_LIVE_CALL_UPSET_ALERT=true (owner 2026-11-16 "ok build all", live-call suite: while a call is live, when the caller sounds upset and the owner is not the one on the call, one bell row and one phone banner tell him so he can step in. After a caller utterance is saved, a Claude Haiku 5.5 read of the last two minutes runs when the caller has 3 or more new utterances, at most once per 45 seconds and 8 times per call; mood upset or angry raises one alert per call. Needs GATE_LIVE_CALL_TRANSCRIPTION data. Read via isEnabled('liveCallUpsetAlert') at boot, strict 'true', dark by default; off = no model call, no new read, behavior byte-identical. Spends money when on (a Haiku call per check): owner flip only. Kill: delete the variable.)
- *   GATE_CALL_SCREEN_ALL_UNKNOWN=true (owner 2026-11-24 "trial", 14-day trial; needs GATE_CALL_PRECONNECT_SCREEN: every caller not on a customer record hears the press-1 prompt on any attestation, except a staff phone, a number on a live lead, or a remembered caller who talked with the office 30 s or more or left a message over 10 s on an earlier call; a failed-screen call writes its missed-call bell without a push. Named risk: a real caller who does not press 1 goes to voicemail. Kill = unset, instant off. Off = today's behavior, no extra read.)
  *   GATE_CALL_SCREEN_SMART_SIGNALS=true (owner 2026-12-08 "smart lookup"; needs GATE_CALL_PRECONNECT_SCREEN: expands safe bypasses across all press-1 screening including STIR-B — customers across 5 slots, live leads, staff/active techs, Google Ask Maps 833, remembered callers, and staff-replied SMS threads — and screens risky unknowns via $0 behavioral/network signals: active 7-digit spam blocks, repeat/cross-line silent callers, prior undelivered non-landline SMS, toll-free lines, and 180-day cached nonFixedVoip; fails open on timeout/error. Read at call time via callScreenSmartSignalsLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOIP_LOOKUP=true (owner 2026-12-08 "smart lookup", ~$0.48-$0.80/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: runs Twilio Lookup v2 line_type_intelligence on cache miss/expiry with a hard 800 ms fail-open timeout and 180-day cache in phone_line_types, screening only nonFixedVoip and never landline/fixedVoip or broken-cache reads. Read at call time via callScreenVoipLookupLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOICE_KEY=true (owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello", ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN: plays opening + FL §934.03 recording/transcription disclosure before a single <Gather input="dtmf speech"> ("press 1 or say hello", 1-5 spoken words or any key passes; Gather #2 stays $0 DTMF-only fallback and retries failed/over-cap speech; disclosed=1 prevents double disclosure). Read at call time via callScreenVoiceKeyLive(); dark by default. Kill = unset.)
@@ -2021,15 +2020,6 @@ const gates = {
   // call_log.metadata.preconnect_screen='would_gate' (shadow daily counters,
   // zero caller impact).
   callPreconnectScreen: process.env.GATE_CALL_PRECONNECT_SCREEN === 'true',
-  // Press-1 screen for every unknown caller (owner 2026-11-24 "trial", 14-day
-  // trial; needs GATE_CALL_PRECONNECT_SCREEN). On: an unknown caller on any
-  // attestation hears the press-1 prompt unless the number is a staff phone, on
-  // a live lead, or a remembered caller (talked with the office 30 s+ or left a
-  // message over 10 s before; services/press1-screen-all-unknown.js), and a
-  // failed-screen call's missed-call push is quiet. Named risk: a real caller
-  // who does not press 1. Kill = unset (instant off: code reads
-  // callScreenAllUnknownLive() at call time). Off = no extra read.
-  callScreenAllUnknown: process.env.GATE_CALL_SCREEN_ALL_UNKNOWN === 'true',
   // Smart Risk Shield — $0 behavioral/network risk signals + expanded safe bypasses
   // across all press-1 screening (owner 2026-12-08 "smart lookup"; needs
   // GATE_CALL_PRECONNECT_SCREEN; read at call time via callScreenSmartSignalsLive()).
@@ -6888,13 +6878,6 @@ function callGivenVisitTextsLive() {
 
 // Staff guards (services/staff-sender-phones.js, routes/tech-track.js), read at CALL time. Strict
 // `=== 'true'`, dark in every environment; unsetting it is the kill switch.
-// Press-1 all-unknown trial (services/press1-screen-all-unknown.js, the voice
-// webhook's screenCandidate and the missed-call push quiet), read at CALL time
-// so unsetting it is an instant kill. Strict `=== 'true'`, dark by default.
-function callScreenAllUnknownLive() {
-  return process.env.GATE_CALL_SCREEN_ALL_UNKNOWN === 'true';
-}
-
 function techStaffGuardsLive() {
   return process.env.GATE_TECH_STAFF_GUARDS === 'true';
 }
@@ -8928,9 +8911,6 @@ function cardOnFileReminderMode() {
 }
 // GATE_CARD_ON_FILE_REMINDER reader, on its own line so gate PRs never conflict.
 module.exports.cardOnFileReminderMode = cardOnFileReminderMode;
-
-// GATE_CALL_SCREEN_ALL_UNKNOWN reader, on its own line so gate PRs never conflict.
-module.exports.callScreenAllUnknownLive = callScreenAllUnknownLive;
 
 // GATE_CALL_GIVEN_VISIT_TEXTS reader, on its own line so gate PRs never conflict.
 module.exports.callGivenVisitTextsLive = callGivenVisitTextsLive;
