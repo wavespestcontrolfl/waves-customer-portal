@@ -82,6 +82,7 @@ const {
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
+const { counterpartServiceName } = require('../config/service-name-aliases');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
 const {
   PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
@@ -847,8 +848,6 @@ function visitPremiseFields(s) {
     // The customer's email bounced (email-bounce-notice markBouncedEmails):
     // the visit card asks for a new one. Present only when true.
     ...(s.email_bounced === true ? { emailBounced: true } : {}),
-    // First stop at this home, and the technician's Wrong house (first-visit-check.js). Day feed only.
-    ...(s.first_visit || s.wrong_house ? { firstVisit: true, wrongHouse: s.wrong_house === true } : {}),
   };
 }
 
@@ -7458,7 +7457,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/first-visit-check').markFirstVisits(await require('../services/email-bounce-notice').markBouncedEmails(services))).map((s) => s.id));
+    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id));
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -9214,10 +9213,12 @@ function requestedServiceLines(serviceType, serviceId, serviceAddons) {
     : [])];
   const norm = (n) => String(n || '').trim().toLowerCase();
   const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+  // A renamed service is the same line under either name.
+  const bothNames = (l) => [norm(l.name), norm(counterpartServiceName(l.name))];
   return {
     ids: uniq(lines.map((l) => (l.id ? String(l.id) : null))),
-    names: uniq(lines.map((l) => norm(l.name))),
-    idlessNames: uniq(lines.filter((l) => !l.id).map((l) => norm(l.name))),
+    names: uniq(lines.flatMap(bothNames)),
+    idlessNames: uniq(lines.filter((l) => !l.id).flatMap(bothNames)),
   };
 }
 
@@ -30357,7 +30358,7 @@ router.get('/services-dropdown', async (req, res, next) => {
           // One-Time
           S('Rodent Control Service'),
           S('Rodent Trapping Service', 60, 'rodent_trapping'),
-          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'),
+          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'),
           S('Rodent Trapping & Exclusion Service', 60, 'rodent_trapping_exclusion'),
           S('Rodent Trapping & Sanitation Service', 60, 'rodent_trapping_sanitation'),
           S('Rodent Trapping, Exclusion & Sanitation Service', 60, 'rodent_trapping_exclusion_sanitation'),
@@ -31667,6 +31668,7 @@ function blackoutDateString(value) {
 }
 
 router._test = {
+  requestedServiceLines,
   makeRecurringWelcomeCandidate, sendMakeRecurringWelcome,
   assertLockedEstimateAddOns, LINKED_ESTIMATE_COLUMNS, postedAreaAddOnLines, assertAreaAddOnEdit, requestedAreaAddOnServiceKeys,
   areaAddOnVisitIdsForFeed, AREA_ADDON_LOOKUP_FAILED, postedAreaAddOnTotals,

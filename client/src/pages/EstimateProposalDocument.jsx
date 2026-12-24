@@ -857,7 +857,7 @@ export default function EstimateProposalDocument({ data, token }) {
                       ) : ''}
                     </span>
                     <span style={{ whiteSpace: 'nowrap', fontWeight: 700, color: NAVY, fontVariantNumeric: 'tabular-nums' }}>
-                      {fmtMoney(item.amount)}
+                      {item.noCharge ? 'No charge' : fmtMoney(item.amount)}
                       {item.taxable === true ? ' *' : ''}
                       {item.frequencyLabel ? (
                         <span style={{ fontWeight: 400, color: MUTED }}> {String(item.frequencyLabel).toLowerCase()}</span>

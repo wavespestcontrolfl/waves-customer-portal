@@ -1,7 +1,7 @@
 /**
  * Starter pictures for the products and the equipment we use (owner 2026-12-22: "add the photos for all"), for staff screens only.
  * Shop photos of the containers, from solutionsstores.com or the maker (us.envu.com), kept small in assets/product-thumbs. They are the only
- * pictures a product shows; a photo the office takes of a machine (product-photos.js) wins over its picture here. Customer pages use the in-house renders (assets/product-images), never these.
+ * pictures a product or a machine shows, never an uploaded photo. Customer pages use the in-house renders (assets/product-images), never these.
  *
  * A file is named for the product: `headway-g.webp` is Headway G. A catalog name gets it only when what follows is a
  * plain word or a size, so another formulation (Headway G, Acelepryn G) never borrows the wrong picture.

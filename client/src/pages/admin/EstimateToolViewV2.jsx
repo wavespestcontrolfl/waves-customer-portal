@@ -58,6 +58,7 @@ import EstimateViews from "../../components/estimates/EstimateViews";
 import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/estimates/QuotePhoneControls";
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
 import { ExternalLink } from "lucide-react";
+import { AcceptedReplacementHomes, ReplacedStationPrices, termiteTermsFormValues } from "../../components/admin/TermiteStationSetup";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import { OfficeOnly, createEstimateTransport } from "../tech/walkupEstimateHelpers";
 import {
@@ -1128,7 +1129,7 @@ export function nextFormForTierExtension(form, estimate, customerId) {
   return { ...form, tierExtensionPick: { customerId, offered, unticked: prior ? prior.unticked : [] } };
 }
 // The one-time pest choice beside a plan (new quotes, owner 2026-11-26): the engine's code-constant mirror (no setting).
-// Dead Rodent Removal & Odor Treatment access choices. The values are the engine's tiers
+// Dead Rodent Removal access choices. The values are the engine's tiers
 // (reachable | attic | in_wall); the empty value is the placeholder, never a default tier.
 const DEAD_ANIMAL_ACCESS_OPTIONS = [
   { value: "", label: "Choose access" },
@@ -1157,6 +1158,11 @@ const PER_JOB_ELIGIBILITY_KEYS = [
   ...RODENT_GUARANTEE_ELIGIBILITY_KEYS,
   "bermudaSuppression",
 ];
+// Every answer that belongs to one home, as a new home starts: free termite station setup and their price included.
+const PER_JOB_RESET = {
+  ...Object.fromEntries(PER_JOB_ELIGIBILITY_KEYS.map((k) => [k, false])),
+  ...termiteTermsFormValues(null),
+};
 
 const MOSQUITO_PROTOCOL_STEPS = [
   "Inspect shaded foliage, fence lines, lanai perimeter, pool cage edges, drains, planters, and any standing-water source before treatment.",
@@ -2246,6 +2252,16 @@ function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
   };
 }
 
+// Station setup choice: free setup when we replace another company's stations (owner 2026-12-24). The server prices it;
+// the terms ride beside the estimate request, never inside its options. undefined = the regular setup.
+function resolveOperatorTermiteTerms(form = {}, isAdmin = false) {
+  const applies = isAdmin && form.svcTermiteBait && form.termiteStationSetup === "replacing"
+    && form.termitePlan === "annual_monitoring" && !isCommercialEstimateInput(form);
+  if (!applies) return undefined;
+  const otherPrice = Number(form.termiteOtherYearlyPrice);
+  return { waiveSetup: true, otherYearlyPrice: otherPrice > 0 ? otherPrice : null };
+}
+
 const TERMITE_LENGTH_SOURCE_LABELS = {
   manual_override: "Length typed by staff",
   county_walls: "Length from the county wall drawing",
@@ -2275,7 +2291,29 @@ function termiteBaitCardDisplay(tmBait, fmtInt) {
   };
 }
 
-function TermiteResidentialControls({ form, termiteRentalAvailable }) {
+function TermiteStationSetupControls({ form }) {
+  const replacing = form.termiteStationSetup === "replacing";
+  return (
+    <>
+      <Field label="Station setup" id="estimate-termiteStationSetup" className="mb-4" help={replacing && <AcceptedReplacementHomes />}>
+        <SelectV2
+          k="termiteStationSetup"
+          options={[
+            { value: "standard", label: "Standard" },
+            { value: "replacing", label: "Replacing another company's stations" },
+          ]}
+        />
+      </Field>
+      {replacing && (
+        <Field label="Their yearly price (optional)" id="estimate-termiteOtherYearlyPrice" className="mb-4">
+          <InputV2 k="termiteOtherYearlyPrice" type="number" min="1" step="1" placeholder="Blank = our price" />
+        </Field>
+      )}
+    </>
+  );
+}
+
+function TermiteResidentialControls({ form, termiteRentalAvailable, isAdmin }) {
   if (isCommercialEstimateInput(form)) return null;
   const showQuarterlyRiders = form.termitePlan !== "annual_monitoring";
   return (
@@ -2289,6 +2327,7 @@ function TermiteResidentialControls({ form, termiteRentalAvailable }) {
           ]}
         />
       </Field>
+      {isAdmin && !showQuarterlyRiders && <TermiteStationSetupControls form={form} />}
       {showQuarterlyRiders && (
         <Field label="Bond (warranty)" id="estimate-termiteBondTerm" className="mb-4">
           <SelectV2
@@ -2732,7 +2771,7 @@ function EstimateToolViewV2({
     sanitationArea: "",
     sanitationDebris: "0",
     sanitationAccess: "normal",
-    // Dead Rodent Removal & Odor Treatment: no default access tier. An unchosen
+    // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
     deadAnimalAccess: "",
     bedbugRooms: "1",
@@ -2764,7 +2803,7 @@ function EstimateToolViewV2({
     // API still accepts.
     termiteBaitSystem: "trelona",
     termiteMonitoringTier: "basic",
-    termitePlan: "annual_monitoring",
+    termitePlan: "annual_monitoring", ...termiteTermsFormValues(null),
     termiteBondTerm: "none",
     termiteOwnership: "own",
     termiteScope: "bait_monitoring_no_warranty",
@@ -2894,12 +2933,8 @@ function EstimateToolViewV2({
     rgIdentityRef.current = rgIdentityKey;
     // Only act when confirmations were actually set, so a plain address/contact
     // edit on a non-guarantee estimate never needlessly wipes a valid quote.
-    if (!PER_JOB_ELIGIBILITY_KEYS.some((k) => form[k])) return;
-    setForm((f) => {
-      const next = { ...f };
-      for (const k of PER_JOB_ELIGIBILITY_KEYS) next[k] = false;
-      return next;
-    });
+    if (!Object.entries(PER_JOB_RESET).some(([k, unset]) => form[k] && form[k] !== unset)) return;
+    setForm((f) => ({ ...f, ...PER_JOB_RESET }));
     // The generated estimate baked the (now-reset) flags into its engineRequest;
     // invalidate it so a stale guarantee line can't be saved or sent.
     setEstimate(null);
@@ -3200,6 +3235,7 @@ function EstimateToolViewV2({
             : "",
           firstVisitDiscountLabel: d.operatorFirstVisitDiscount?.label || "",
           firstVisitDiscountReason: d.operatorFirstVisitDiscount?.internalReason || "",
+          ...termiteTermsFormValues(d.operatorTermiteTerms),
           // Authoritative admin manual setup-fee waiver (distinct from move & returning waivers).
           waiveWaveGuardSetupFee: d.operatorSetupFeeWaiver?.waived === true,
           waiveWaveGuardSetupFeeReason: d.operatorSetupFeeWaiver?.internalReason || "",
@@ -4486,7 +4522,7 @@ function EstimateToolViewV2({
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL, new quotes only).
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, new quotes only).
   // Explicit true only: a 404, a transport failure or an older server keeps the choice
   // hidden rather than offering a service the engine would refuse with a 400.
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
@@ -5814,7 +5850,7 @@ function EstimateToolViewV2({
           options,
           lead,
           ...(operatorSetupFeeWaiver ? { operatorSetupFeeWaiver } : {}),
-          ...(operatorFirstVisitDiscount ? { operatorFirstVisitDiscount } : {}),
+          ...(operatorFirstVisitDiscount ? { operatorFirstVisitDiscount } : {}), operatorTermiteTerms: resolveOperatorTermiteTerms(calcForm, isAdminOperator),
         }),
       });
       if (!r.ok) {
@@ -6017,7 +6053,7 @@ function EstimateToolViewV2({
         inputs: savingInputs,
         result: E,
         summary: estimateSummary,
-        engineRequest: E.engineRequest || null,
+        engineRequest: E.engineRequest || null, operatorTermiteTerms: resolveOperatorTermiteTerms(savingInputs, isAdminOperator),
         ...(saveSetupFeeWaiver.active
           ? { operatorPriceAdjustment: { waiveSetupFee: true, internalReason: saveSetupFeeWaiver.reason } }
           : {}),
@@ -8431,7 +8467,7 @@ function EstimateToolViewV2({
                             ]}
                           />
                         </Field>
-                        <TermiteResidentialControls form={form} termiteRentalAvailable={termiteRentalAvailable} />
+                        <TermiteResidentialControls form={form} termiteRentalAvailable={termiteRentalAvailable} isAdmin={isAdminOperator} />
                       </div>
                       {/* Scope-split is commercial-only — the residential termite
                           pricer ignores termiteScope, so hide it there to avoid a
@@ -9191,7 +9227,7 @@ function EstimateToolViewV2({
                   (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
               {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
                 <>
-                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal & Odor Treatment" />
+                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal" />
                   {form.svcRodentDeadAnimal && (
                     <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                       <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">
@@ -9700,9 +9736,7 @@ function EstimateToolViewV2({
               <EstimateErrorBoundary
                 key={JSON.stringify(estimate).slice(0, 100)}
               >
-                {" "}
                 <Card className="p-5">
-                  {" "}
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="text-18 font-medium">Pricing summary</h2>
                     <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}><Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}><ExternalLink size={16} aria-hidden /> Preview saved estimate</Button></OfficeOnly>
@@ -9712,6 +9746,7 @@ function EstimateToolViewV2({
                     <dl className="grid grid-cols-2 gap-3 mb-4 text-14">
                       <div><dt className="text-zinc-600">Recurring monthly equivalent</dt><dd className="text-22 font-medium u-nums">{fmt(E.recurring?.grandTotal || 0)}</dd></div>
                       <div><dt className="text-zinc-600">One-time and setup charges</dt><dd className="text-22 font-medium u-nums">{fmt(E.oneTime?.total || 0)}</dd></div>
+                      <ReplacedStationPrices results={E.results} fmt={fmt} />
                     </dl>
                   )}
                   {!presentQuoteRequired && Number(E.recurring?.discount) > 0 && Number(E.recurring?.savings) > 0 && (

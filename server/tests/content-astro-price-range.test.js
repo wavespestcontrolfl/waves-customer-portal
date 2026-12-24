@@ -18,6 +18,12 @@ describe('costGuidePriceRange (precision-first canonical phrases)', () => {
     expect([...mapped].filter((key) => !published.has(key))).toEqual([]);
   });
 
+  test('the termite card keeps the yearly fee: that plan bills once a year, so its "per year" is no plan total', () => {
+    computePublicPricingRanges({ refresh: true });
+    expect(costGuidePriceRange(cost({ category: 'termite', primary_keyword: 'termite bait stations cost' })))
+      .toEqual(['termite_bait_install', 'termite_bait_monitoring']);
+  });
+
   test('no allowlisted key is purchase-gated: a frozen key would outlive the gate (set derived from public-ranges)', () => {
     const gated = Object.keys(PURCHASE_GATED_ROWS);
     expect(gated.length).toBeGreaterThan(0);
@@ -26,7 +32,7 @@ describe('costGuidePriceRange (precision-first canonical phrases)', () => {
 
   test('no allowlisted key is a monthly/yearly plan total — the card shows per-application or per-job prices (read from the feed row unit)', () => {
     const units = new Map(computePublicPricingRanges({ refresh: true }).services.map((row) => [row.key, row.unit]));
-    const planTotals = [...units].filter(([, unit]) => /\bper (?:month|year)\b/.test(unit)).map(([key]) => key);
+    const planTotals = [...units].filter(([key, unit]) => key !== 'termite_bait_monitoring' && /\bper (?:month|year)\b/.test(unit)).map(([key]) => key);
     expect(planTotals).toEqual(expect.arrayContaining(['trap_only_retainer']));
     expect(PHRASES.filter(([, keys]) => keys.some((key) => planTotals.includes(key)))).toEqual([]);
     expect(costGuidePriceRange(cost({ primary_keyword: 'tree and shrub care cost' }))).toBeNull();

@@ -229,7 +229,7 @@ describe('RouteFocus access rendering and action callbacks', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Jordan Brooks' }));
     expect(onMessage).toHaveBeenCalledWith(BASE_STOP);
     expect(onReviewVisit).toHaveBeenCalledWith(BASE_STOP);
-    expect(onOpenStopMenu).toHaveBeenCalledWith(BASE_STOP);
+    expect(onOpenStopMenu).toHaveBeenCalledWith({ ...BASE_STOP, onCard: { message: true, protocol: true } });
     expect(onViewStop).not.toHaveBeenCalled();
 
     // Desktop switches primary button to View stop -> onViewStop

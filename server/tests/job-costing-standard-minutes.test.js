@@ -196,6 +196,7 @@ describe('standard job costing', () => {
         [{ service_type: 'Flea Elimination Package', notes: 'Visit 2 follow-up' }, 30],
         ['Dead Animal Removal', 45],
         ['Dead Rodent Removal & Odor Treatment', 45],
+        ['Dead Rodent Removal', 45],
         ['Waves Assessment', 20],
         ['Monthly Lawn Care Service', 20],
         ['Lawn Care Re-Service', 15],

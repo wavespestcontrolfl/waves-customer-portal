@@ -163,7 +163,7 @@ function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, eff
       ...(catalogDiscount && { manualDiscount: catalogDiscount }),
     },
     lead: undefined,
-    ...(isAdmin ? {} : { operatorSetupFeeWaiver: undefined, operatorFirstVisitDiscount: undefined }),
+    ...(isAdmin ? {} : { operatorSetupFeeWaiver: undefined, operatorFirstVisitDiscount: undefined, operatorTermiteTerms: undefined }),
   };
 }
 

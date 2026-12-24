@@ -1069,15 +1069,12 @@ async function collectBuilderWarrantyExpiringAlert(alerts, failures) {
 }
 
 async function collectDuplicateCustomersAlert(alerts, failures) {
-  // Duplicate customers pending review — pairs sharing a phone that haven't
-  // been merged or dismissed. Green-tier pairs clear on the nightly auto-merge
-  // sweep (when its gate is on); everything else needs a human verdict in the
-  // review queue. Counts pending pairs, not groups, so the number matches what
-  // the queue page lists.
+  // Duplicate customers pending review: every pair the Duplicates page lists
+  // (same phone, same address, same name) that has not been merged or marked
+  // as separate. Counts pairs, not groups, so the number matches that page.
+  // Unreadable "not a duplicate" answers are a failed read, never a count.
   try {
-    const { findDuplicateGroups } = require('./customer-dedupe');
-    const groups = await findDuplicateGroups();
-    const pairIds = groups.flatMap((g) => g.candidates.map((c) => `${g.winner.id}:${c.loser.id}`));
+    const pairIds = (await require('./duplicate-pairs').customerDuplicatePairs(db)).map(({ id }) => id);
     if (pairIds.length > 0) {
       alerts.push({
         id: 'customer_duplicates_review',

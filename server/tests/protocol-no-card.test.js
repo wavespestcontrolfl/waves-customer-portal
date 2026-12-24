@@ -237,6 +237,7 @@ describe('a service with no card on the schedule panel and the close-out', () =>
       ['Wildlife Trapping Service', 'wildlife_trapping', 'field_nonchemical', 3],
       ['Rodent Sanitation Service — Heavy', 'rodent_sanitation_heavy', 'rodent', 8],
       ['Dead Rodent Removal & Odor Treatment', 'rodent_dead_animal_removal', 'rodent', 9],
+      ['Dead Rodent Removal', 'rodent_dead_animal_removal', 'rodent', 9],
       ['Roof-Entry Cover / Bird Box Service', 'rodent_bird_box', 'rodent', 10],
       ['Rodent Trapping, Exclusion & Sanitation Service', 'rodent_trapping_exclusion_sanitation', 'rodent', 11],
     ]) {

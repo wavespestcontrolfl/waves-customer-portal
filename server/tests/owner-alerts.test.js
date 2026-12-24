@@ -188,7 +188,7 @@ test('the shipped ring picks: the three money alerts and the customer contacts r
   // result nobody knows; and, by the 08-28 ruling, a low satisfaction rating, a web lead whose own bell failed
   // and a promotion tap. Owner 2026-12-21: a customer's failed Confirm on the reschedule page, and one stuck on a booking page.
   expect(SHIPPED_RINGING_KINDS).toEqual([
-    'autopay-outcome-unknown', 'booking-stuck', 'charge-unrecorded', 'charge-will-repeat', 'low-rating', 'promotion-interest', 'reschedule-failed', 'reschedule-left', 'reschedule-request', 'tech-saw-something', 'tech-sos', 'web-lead', 'wrong-house',
+    'autopay-outcome-unknown', 'booking-stuck', 'charge-unrecorded', 'charge-will-repeat', 'low-rating', 'promotion-interest', 'reschedule-failed', 'reschedule-left', 'reschedule-request', 'tech-saw-something', 'tech-sos', 'web-lead',
   ]);
   for (const kind of SHIPPED_RINGING_KINDS) expect(OWNER_ALERT_KINDS[kind]).toMatchObject({ severity: 'needs-you' });
 });

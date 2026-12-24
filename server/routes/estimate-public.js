@@ -1085,7 +1085,7 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 // Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
-  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal & Odor Control' }],
+  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
   [/web\s*sweep/, { id: 'area_addon_web_sweep', label: 'Web Sweep Service' }], [/fire\s*ant/, { id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' }],
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
@@ -1478,7 +1478,7 @@ function classifyServiceFamilyText(text) {
   // sanitation from bait — sold exclusion or trapping work must never adopt
   // (and restamp) a bait-station monitoring visit. Same regexes as
   // slot-reservation.
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL) is its own
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL) is its own
   // identity: left to the seeder's generic rodent bucket it would read as
   // rodent_bait, and a sold removal would adopt (and restamp) a bait-station
   // monitoring visit. Same regex as slot-reservation.
@@ -7003,7 +7003,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     const detail = copyAllowedInScope(rawDetail, rowScope)
       ? rawDetail
       : withoutClaimsOutsideScope(rawDetail, rowScope, preSlabSelectedWarrantyPart(it));
-    const priceCell = includedByServiceCredit ? 'Included' : `${fmtMoney(price)}${oneTimePriceUnitSuffix(it)}`;
+    const priceCell = includedByServiceCredit ? includedRowLabel(it) : `${fmtMoney(price)}${oneTimePriceUnitSuffix(it)}`;
     // What the visit involves — same outcome + bullet + terms shape the
     // React OneTimeBreakdownCard renders from item.copy (one pack, both paths).
     const rowCopy = oneTimeRowCopies[rowIndex] || null;
@@ -9506,6 +9506,20 @@ function estimateIsTerminalPriced(estimate) {
   return estimate.status === 'accepted' || estimate.status === 'declined' || !!estimate.price_locked_at;
 }
 
+// The runtime pricing cache key ignores estimate_data content, so it is cleared with every change here, to force a fresh
+// recompute.
+function saveReconciledData(estimate, estData, isString) {
+  invalidateSendSnapshotPricingBundle(estData);
+  estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
+  clearEstimatePricingCache(estimate.id);
+}
+
+function requireNewQuote(estimate, estData, isString, flag, error) {
+  estData[flag] = true;
+  saveReconciledData(estimate, estData, isString);
+  return { ok: false, error };
+}
+
 // Resolves undefined when there was nothing to reconcile, { ok: true } after a
 // reconcile, { ok: false, error } when the live lookup / reprice failed (the
 // row is then still the UNRECONCILED snapshot). Never rejects.
@@ -9536,6 +9550,9 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
       ? JSON.parse(estimate.estimate_data)
       : (estimate.estimate_data || null);
     if (!estData) return;
+    if (await quarterlyPestAtHomeLapsed(estData, db, estimate)) {
+      return requireNewQuote(estimate, estData, isString, 'membershipLapsedRequote', 'membership_lapsed_requote');
+    }
     const snapshot = estData.membershipSnapshot;
     const frozenSnapshot = !!(snapshot && snapshot.isExistingCustomer);
     // EVERY membership artifact the cleanup below removes must also arm the
@@ -9619,11 +9636,7 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
         // setupWaiverUnverifiedRequote makes resolveEstimateQuoteRequirement
         // refuse self-serve accept until a request can verify it.
         logger.warn(`[estimate-public] setup-waiver evidence re-check failed for estimate ${estimate.id}: ${probeErr.message} — quote-required until verifiable`);
-        estData.setupWaiverUnverifiedRequote = true;
-        invalidateSendSnapshotPricingBundle(estData);
-        estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
-        clearEstimatePricingCache(estimate.id);
-        return { ok: false, error: 'setup_waiver_unverified_requote' };
+        return requireNewQuote(estimate, estData, isString, 'setupWaiverUnverifiedRequote', 'setup_waiver_unverified_requote');
       }
     }
     // Gained-family probe (codex #3591 r78 P1): the stored positive setup
@@ -9725,12 +9738,7 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
     } else {
       estData.membershipLapsedRequote = true;
     }
-    invalidateSendSnapshotPricingBundle(estData);
-    estimate.estimate_data = isString ? JSON.stringify(estData) : estData;
-    // The runtime pricing cache key ignores estimate_data content, so bust it
-    // here to force a fresh recompute with the new-customer setup fee + annual
-    // prepay restored.
-    clearEstimatePricingCache(estimate.id);
+    saveReconciledData(estimate, estData, isString);
     if (!reprice.recomputed) return { ok: false, error: reprice.reason || 'membership_lapsed_requote' };
   } catch (err) {
     logger.warn(`[estimate-public] membership snapshot reconcile skipped: ${err.message}`);
@@ -12598,8 +12606,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // estimates → leads → call_log. This lock also removes the
         // read-then-update gap on the verdict below.
         const freshLinkRow = await trx('estimates').where({ id: estimate.id }).forUpdate().first(
-          'estimate_data', 'status', 'customer_id', 'bill_by_invoice', 'show_one_time_option',
-        );
+          'estimate_data', 'status', 'customer_id', 'address', 'price_locked_at', 'bill_by_invoice', 'show_one_time_option');
         let freshLinkData = null;
         try {
           freshLinkData = typeof freshLinkRow?.estimate_data === 'string'
@@ -12640,6 +12647,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           err.code = 'OFF_CUSTOMER_SURFACE';
           throw err;
         }
+        await assertQuarterlyPestAtHome(trx, freshLinkRow || {}, freshLinkData, 'This estimate needs an update before it can be approved. Please call us and we\'ll send you a new one.');
         // Moving PR B1: a new-home estimate accepts only while its move still
         // stands behind it, judged on the move row share-locked HERE, in the
         // accept's own transaction, for every branch (the one-time accept
@@ -21049,6 +21057,8 @@ function savedFloorReplayOverrides(estData, estimate = null, now) {
   const termiteKnobs = require('../services/estimate-tree-shrub-knob-replay')
     .termiteKnobSignalForReplay(estData);
   if (termiteKnobs) overrides.termitePricingKnobs = termiteKnobs;
+  // Staff-entered termite terms: this row's own, set even when empty, never a copy inside the stored inputs.
+  Object.assign(overrides, operatorTermiteTermsReplay(estData));
   // Mosquito misting quote-time snapshot (GATE_MOSQUITO_MISTING): a sent misting quote keeps the prices it was sent at.
   const mistingKnobs = require('../services/estimate-tree-shrub-knob-replay').mistingKnobSignalForReplay(estData);
   if (mistingKnobs) overrides.mistingPricingKnobs = mistingKnobs;
@@ -21868,7 +21878,7 @@ function findInitialRoachItem(_pestTiers, estData) {
   return null;
 }
 
-// Dead Rodent Removal & Odor Treatment rows carry the sold access tier and its on-site minutes (the booking's
+// Dead Rodent Removal rows carry the sold access tier and its on-site minutes (the booking's
 // duration floor) in two shapes: the legacy mapper's (deadAnimalTier, onSiteMinutes) and the raw engine line
 // item's (tier, durationMin), which is what an estimate whose only container is engineResult holds. Both are read.
 const DEAD_ANIMAL_TIERS = new Set(['reachable', 'attic', 'in_wall']);
@@ -24410,6 +24420,15 @@ function buildAcceptNotificationCopy({
   };
 }
 
+// pestScheduleHeld: this quote's price stands on its pest schedule, so the page offers no other one.
+function offeredPestSchedules(pestTiers, estData, services) {
+  const quotedPest = services.find((svc) => isPestServiceName(svc?.name));
+  const offered = pestTiersOffered(pestTiers, estData, quotedPest?.visitsPerYear);
+  return { pestTiers: offered, pestScheduleHeld: offered.length < pestTiers.length };
+}
+const pestLaddersFor = (v1) => Object.entries(V1_LABEL_TO_LADDER)
+  .filter(([label]) => !v1.pestScheduleHeld || v1.pestTiers.some((tier) => tier?.label === label));
+
 function readV1Shape(estData) {
   if (!estData || typeof estData !== 'object') return null;
   const result = estData.result;
@@ -24428,7 +24447,7 @@ function readV1Shape(estData) {
   const services = recurringServicesWithSupplements(result, estData);
   if (pestTiers.length === 0 && services.length === 0) return null;
   return {
-    pestTiers,
+    ...offeredPestSchedules(pestTiers, estData, services),
     services,
     tmBait: innerResults?.tmBait || result.tmBait || null,
     discount: Number(recurring.discount) || 0,
@@ -30894,7 +30913,8 @@ function sanitizePublicOneTimeBreakdown(breakdown) {
 // a payload carries it, in a list or as a scalar (normalizeOneTimeBreakdown copies the first warning into the row's `reason`).
 const WDO_STAFF_NOTE_MARKER = require('../services/pricing-engine/constants').SPECIALTY.wdo.sizeTable.staffNoteMarker;
 const { INTERNAL_PRICE_OVERRIDE_KEYS } = require('../services/pricing-engine/line-price-raises');
-const STRIPPED_INTERNAL_KEYS = new Set(['marginFloorMonthly', ...INTERNAL_PRICE_OVERRIDE_KEYS]);
+const { OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, operatorTermiteTermsReplay, pestTiersOffered, quarterlyPestAtHomeLapsed, assertQuarterlyPestAtHome } = require('../services/pricing-engine/termite-operator-terms');
+const STRIPPED_INTERNAL_KEYS = new Set(['marginFloorMonthly', 'termiteTermsApplied', OPERATOR_TERMITE_TERMS_KEY, ...INTERNAL_PRICE_OVERRIDE_KEYS]);
 const isWdoStaffNote = (value) => typeof value === 'string' && value.startsWith(WDO_STAFF_NOTE_MARKER);
 function stripInternalMarginFieldsDeep(value, depth = 0) {
   if (depth > 6 || !value || typeof value !== 'object') return value;
@@ -31466,7 +31486,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
     };
     const breachAuthorizedPestKey = v1BreachAuthorizedPestKey(estData, v1);
     const frequencies = [];
-    for (const [v1Label, ladder] of Object.entries(V1_LABEL_TO_LADDER)) {
+    for (const [v1Label, ladder] of pestLaddersFor(v1)) {
       const pestTier = v1.pestTiers.find((t) => t?.label === v1Label) || null;
       frequencies.push(shapeFromV1(v1, ladder, pestTier, prefs, {
         pestOnly: pestOnlyChoice,

@@ -43,6 +43,7 @@
  * not name keeps the catalog rule above. The table off: byte-identical.
  */
 
+const { counterpartServiceName } = require('../../config/service-name-aliases');
 const { plannedWorkMinutes, newVisitMinutes } = require('./planning-minutes');
 
 const CATALOG_TTL_MS = 5 * 60 * 1000;
@@ -73,7 +74,9 @@ function buildCatalogIndex(rows) {
   // resolves to NOTHING here rather than to whichever row came last, so a
   // legacy row without service_key_snapshot never borrows the wrong
   // service's padding (Codex r2 P1). Window-length fallback instead.
-  for (const [name, count] of nameCounts) if (count > 1) byName.delete(name);
+  // The name stays as a null entry, so the rename bridge in catalogRowFor
+  // cannot turn an ambiguous name into a guess.
+  for (const [name, count] of nameCounts) if (count > 1) byName.set(name, null);
   return { byKey, byName, byCategory, expiresAt: Date.now() + CATALOG_TTL_MS };
 }
 
@@ -131,8 +134,12 @@ function expectedFromCatalogRow(row, windowMinutes) {
 function catalogRowFor(serviceKey, serviceType) {
   if (!catalogCache) return null;
   if (serviceKey && catalogCache.byKey.has(String(serviceKey))) return catalogCache.byKey.get(String(serviceKey));
-  if (serviceType) return catalogCache.byName.get(String(serviceType).trim().toLowerCase()) || null;
-  return null;
+  if (!serviceType) return null;
+  const { byName } = catalogCache;
+  const name = String(serviceType).trim().toLowerCase();
+  // A visit booked before a rename still carries the old name.
+  const found = byName.has(name) ? name : String(counterpartServiceName(name) || '').toLowerCase();
+  return byName.get(found) || null;
 }
 
 // A broad family (services.category — pest_control / lawn_care / mosquito /

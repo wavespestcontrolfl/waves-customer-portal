@@ -6504,6 +6504,15 @@ Home termite bait (owner 2026-12-23): a `termite` service is always priced as th
 `bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
 `visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
 `termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
+Free station setup (2026-12-24): GET `/api/estimates/:token/data` can carry a `termite_bait_installation` one-time row with
+`amount: 0`, `kind: "included"` and the existing `waived: true`; the page, website flow and PDF print it as "No charge".
+Its line in `proposal.buildings[].lineItems[]` carries `noCharge: true`, so the document page prints the words, not $0.00.
+When the termite price on such a quote depends on the pest schedule, `pricing.frequencies` holds the quoted schedule only, and an
+accept that names another gets the existing 400 (`selectedFrequency is not available for this estimate`).
+When that price leaned on quarterly pest already active at the home and the plan is gone or changed, the open quote
+answers the existing `quoteRequired` with reason `membership_lapsed_requote`, and accept refuses.
+The staff fields behind it (`operatorTermiteTerms`, `termiteTermsApplied`) are stripped from every public payload, and a
+public, website, app or accept request that carries either one is ignored: pricing reads them from the estimate row only.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
@@ -7213,6 +7222,8 @@ table `SPECIALTY.wdo.sizeTable` (`server/services/pricing-engine/constants.js`),
 table's floor and ceiling ($150-$275, the sweep widens them if a value ever falls outside) and `notes` ends "Price by home size and
 construction." The row's shape and key are unchanged; only its numbers moved (it read $150-$350). The staff-only notes on a
 WDO estimate line (construction, foundation, an unconfirmed home size) are never part of this payload. The lawn row publishes no 6x column (that tier is retired for new sales).
+The `termite_bait_monitoring` row's `unit` is `per year` (was `per application`): that plan is billed once a year. It is the only
+row that may say so. `termite_bait_install` sweeps the same homes as the yearly fee, complex ones included, so its `high` rises.
 The `tree_shrub_care` row contracted with the Light tier's retirement
 (2026-09-24): the sweep is now `standard`/`enhanced` only (`light` dropped
 from the tier sweep the same way the lawn row above dropped its retired
@@ -8200,7 +8211,7 @@ they were quoted after the gate goes off. Only
 `includesReentryGuarantee === true` makes the row's copy state the guarantee: its bullet stays in
 the `'satisfaction'` and `'none'` guarantee scopes (as a purchased trenching warranty does) and its terms
 line names the renewal price; a row without the flag never states it.
-Dead Rodent Removal & Odor Treatment rows (`rodent_dead_animal_removal`, dark behind
+Dead Rodent Removal rows (`rodent_dead_animal_removal`, dark behind
 `GATE_DEAD_ANIMAL_REMOVAL`) never carry `deadAnimalTier` or `onSiteMinutes`: the sold access
 tier and its on-site minutes stay in the unsanitized breakdown the booking path reads
 (`sanitizePublicOneTimeBreakdown` strips both), and the row shows its label, price and copy like

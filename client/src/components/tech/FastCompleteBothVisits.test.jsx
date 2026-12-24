@@ -266,9 +266,9 @@ describe('pest and bait stations on one sheet', () => {
     const service = { ...SERVICE, alsoFinish: { ...SERVICE.alsoFinish, ...BILLED } };
     const request = makeRequest({ pestContext: { ...wrapUp, service: { ...PEST, serviceKey: 'pest_re_service', isCallback: true } } });
     await toReport(request, { service });
+    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
     await generate();
     setBaitAmount();
-    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     expect(request.completes().map((call) => call.body.includePayLink)).toEqual([false, true]);
@@ -301,9 +301,9 @@ describe('pest and bait stations on one sheet', () => {
     const service = { ...SERVICE, ...(pestCharges ? charges : {}), alsoFinish: { ...SERVICE.alsoFinish, ...charges } };
     const request = makeRequest({ pestContext: { wrapUp: true } });
     await toReport(request, { service });
+    fireEvent.click(await screen.findByLabelText(/charge saved card/, {}, { timeout: 5000 }));
     await generate();
     setBaitAmount();
-    fireEvent.click(await screen.findByLabelText(/charge saved card/, {}, { timeout: 5000 }));
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     expect(request.completes().map((call) => call.body.skipCardCharge)).toEqual(expected);
