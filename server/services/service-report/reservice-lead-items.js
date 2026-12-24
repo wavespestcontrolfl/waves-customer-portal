@@ -17,6 +17,7 @@ const { RESERVICE_WHY_COPY, RESERVICE_STEP_COPY } = require('../../config/reserv
 const { pestsNamedToday, labelFactPests, displayTerm, joinTerms, PEST_GROUPS } = require('./label-pest-facts');
 const { classifyProductExpectation } = require('./pest-report-expectations');
 const { customerCopyViolations } = require('./technician-report-copy');
+const { addDateOnlyDays } = require('../../utils/date-only');
 
 const ADJUVANT_RE = /surfactant|adjuvant|spreader|sticker/i;
 const EXPECT_DAYS = 14;
@@ -127,11 +128,8 @@ function whyFor(products, adjuvants, pests) {
 }
 
 function dayName(serviceDate) {
-  const iso = serviceDate instanceof Date ? serviceDate.toISOString() : String(serviceDate || '');
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!match) return '';
-  const day = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + EXPECT_DAYS));
-  return day.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+  const day = addDateOnlyDays(serviceDate, EXPECT_DAYS);
+  return day ? new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }) : '';
 }
 
 const BAIT_FOR = { ant_bait: 'ants', roach_gel_bait: 'cockroaches' };
