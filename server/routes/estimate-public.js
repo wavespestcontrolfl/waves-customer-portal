@@ -1085,7 +1085,7 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 // Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
-  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal & Odor Control' }],
+  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
   [/web\s*sweep/, { id: 'area_addon_web_sweep', label: 'Web Sweep Service' }], [/fire\s*ant/, { id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' }],
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
@@ -1478,7 +1478,7 @@ function classifyServiceFamilyText(text) {
   // sanitation from bait — sold exclusion or trapping work must never adopt
   // (and restamp) a bait-station monitoring visit. Same regexes as
   // slot-reservation.
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL) is its own
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL) is its own
   // identity: left to the seeder's generic rodent bucket it would read as
   // rodent_bait, and a sold removal would adopt (and restamp) a bait-station
   // monitoring visit. Same regex as slot-reservation.
@@ -22005,7 +22005,7 @@ function findInitialRoachItem(_pestTiers, estData) {
   return null;
 }
 
-// Dead Rodent Removal & Odor Treatment rows carry the sold access tier and its on-site minutes (the booking's
+// Dead Rodent Removal rows carry the sold access tier and its on-site minutes (the booking's
 // duration floor) in two shapes: the legacy mapper's (deadAnimalTier, onSiteMinutes) and the raw engine line
 // item's (tier, durationMin), which is what an estimate whose only container is engineResult holds. Both are read.
 const DEAD_ANIMAL_TIERS = new Set(['reachable', 'attic', 'in_wall']);

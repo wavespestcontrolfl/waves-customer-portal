@@ -6850,7 +6850,7 @@ function priceSanitation(options = {}) {
 // estimate: nothing in send, accept, booking or completion calls this pricer.
 function assertDeadAnimalRemovalEnabled() {
   if (require('../../config/feature-gates').deadAnimalRemovalLive?.() === true) return;
-  const err = new Error('Dead Rodent Removal & Odor Treatment is not enabled on this environment (GATE_DEAD_ANIMAL_REMOVAL) - remove the service or flip the gate.');
+  const err = new Error('Dead Rodent Removal is not enabled on this environment (GATE_DEAD_ANIMAL_REMOVAL) - remove the service or flip the gate.');
   err.name = 'PricingError';
   err.status = 400;
   err.statusCode = 400;
@@ -6876,7 +6876,7 @@ function priceDeadAnimalRemoval(options = {}) {
   const tier = normalizeDeadAnimalTier(options.tier);
   const base = {
     service: 'rodent_dead_animal_removal',
-    name: 'Dead Rodent Removal & Odor Treatment',
+    name: 'Dead Rodent Removal',
     tier,
     oneTime: true,
   };

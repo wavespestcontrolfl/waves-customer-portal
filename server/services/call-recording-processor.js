@@ -395,9 +395,10 @@ function startParallelLeadSynopsis({
 
 function matchCatalogServiceForSanityCourt(bookableCallServices, extracted) {
   const list = Array.isArray(bookableCallServices) ? bookableCallServices : [];
-  const target = String(extracted?.specific_service_name || extracted?.matched_service || '').trim().toLowerCase();
+  const { serviceNameKey } = require('./call-one-time-job');
+  const target = serviceNameKey(extracted?.specific_service_name || extracted?.matched_service);
   if (!target || !list.length) return null;
-  return list.find((s) => String(s?.name || '').trim().toLowerCase() === target) || null;
+  return list.find((s) => serviceNameKey(s?.name) === target) || null;
 }
 
 async function resolveLinkedCustomerForSanityCourt(conn, customerId, knownCaller) {

@@ -39,7 +39,7 @@ const RODENT_BRACKET_DEFAULTS = JSON.parse(JSON.stringify({
   tierQualifier: constants.RODENT.tierQualifier,
   excludeFromPctDiscount: constants.RODENT.excludeFromPctDiscount,
 }));
-// Dead Rodent Removal & Odor Treatment: the pristine prices and minutes, so a deleted or
+// Dead Rodent Removal: the pristine prices and minutes, so a deleted or
 // malformed pricing_config row restores them on the next sync instead of pinning an old edit.
 const DEAD_ANIMAL_REMOVAL_DEFAULTS = JSON.parse(JSON.stringify(constants.RODENT.deadAnimalRemoval));
 const DEFAULT_BORACARE_ATTIC_V2 = Object.freeze({ ...constants.SPECIALTY.boraCare.atticV2 });
@@ -2232,7 +2232,7 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       }
     }
 
-    // Dead Rodent Removal & Odor Treatment: four prices and two durations. The
+    // Dead Rodent Removal: four prices and two durations. The
     // whole row or nothing (a malformed row leaves the code defaults; the
     // constants were already restored to the defaults at the start of this sync).
     for (const tier of ['reachable', 'attic']) {
