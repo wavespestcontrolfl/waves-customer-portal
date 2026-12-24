@@ -59,6 +59,7 @@ function CustomerCard({ tool, onChange }) {
       <div className="min-w-0">
         <div className="text-16 font-medium text-ink-primary [overflow-wrap:anywhere]">{form.customerName || 'No name'}</div>
         <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{form.address || 'No address'}</div>
+        {tool.commercial && <div className="text-14 text-ink-secondary">Commercial</div>}
         {form.leadServiceInterest && <div className="text-14 text-ink-secondary">Asked for {form.leadServiceInterest}</div>}
       </div>
       <div className="flex shrink-0 items-center">
@@ -67,6 +68,14 @@ function CustomerCard({ tool, onChange }) {
       </div>
     </Card>
   );
+}
+
+// What has no commercial price goes to the office for a quote.
+function pricedRows(tool, quick) {
+  const { rows, extras } = priceRows(tool.estimate, quick.services);
+  if (!tool.commercial || !rows.some((row) => row.missing)) return { rows, extras };
+  // The server answers all of them with one shared quote line; each service already has its own row.
+  return { rows: rows.map((row) => (row.missing ? { service: row.service, price: null, quote: true } : row)), extras: extras.filter((row) => !row.quote) };
 }
 
 const countText = (count) => (count ? `${count} a year` : '');
@@ -141,7 +150,7 @@ function IssueCard({ issue, tool, quick, onAgain }) {
     return <Ask question={`Add ${serviceByKey(issue.key).label.toLowerCase()}?`} answers={[{ label: 'Add', onPick: () => { quick.add(issue.key); done(); } }, leave]} />;
   }
   if (issue.type === 'count') {
-    const service = serviceByKey(issue.key);
+    const service = quick.serviceFor(issue.key);
     return <Ask title={service.label} question={`We don’t sell ${issue.count} a year. ${service.change.label}`}
       answers={service.change.options.map((option) => ({ label: option.label, onPick: () => { quick.answer(issue.key, { [service.change.field]: option.value }); done(); } }))} />;
   }
@@ -152,28 +161,37 @@ function IssueCard({ issue, tool, quick, onAgain }) {
   return <Ask question={`We don’t price “${issue.heard}”`} answers={[again, leave]} />;
 }
 
-const Line = ({ label, value, onRemove }) => (
-  <div className="flex min-h-9 items-center justify-between gap-3 px-4 text-14 text-ink-secondary">
-    <span className="min-w-0">{label}</span>
-    {onRemove && <Button variant="ghost" size="sm" aria-label={`Remove ${label}`} onClick={onRemove}>Remove</Button>}
-    <span className="u-nums ml-auto text-16 font-medium text-ink-primary">{value}</span>
+// A discount is one more row: same look, same swipe. WaveGuard comes from the services picked, so it has no Remove.
+function DiscountRow({ line, onRemove }) {
+  const [open, setOpen] = useState(false);
+  const figure = line.amount > 0 && <Figure>{`−${money(line.amount)}`}</Figure>;
+  if (!onRemove) return <PlainRow name={line.name} facts={line.facts} figure={figure} />;
+  return (
+    <SwipeRow name={line.name} onRemove={onRemove}>
+      <PricingRow name={line.name} facts={line.facts} figure={figure} open={open} onToggle={() => setOpen(!open)}>
+        <div className="px-4 pb-4"><Button variant="ghost" onClick={onRemove}>Remove</Button></div>
+      </PricingRow>
+    </SwipeRow>
+  );
+}
+
+const PlainRow = ({ name, facts, figure }) => (
+  <div className="flex min-h-14 items-center gap-3 px-4 py-3">
+    <span className="min-w-0 flex-1"><span className="block text-16 font-medium text-ink-primary">{name}</span>{facts && <span className="mt-1 block text-14 text-ink-secondary">{facts}</span>}</span>
+    {figure}
   </div>
 );
 
 function Prices({ tool, quick, onAgain }) {
-  const { rows, extras } = priceRows(tool.estimate, quick.services);
+  const { rows, extras } = pricedRows(tool, quick);
   const open = quick.question;
   const asked = open?.service?.key;
   if (!rows.length && !quick.issues.length && !quick.removed) return null;
   return (
     <Card className={RULES}>
       {rows.filter((row) => row.service.key !== asked).map((row) => <ServiceRow key={row.service.key} row={row} tool={tool} quick={quick} />)}
-      {tool.estimate && extras.map((row) => (
-        <div key={row.key} className="flex min-h-14 items-center gap-3 px-4 py-3">
-          <span className="min-w-0 flex-1"><span className="block text-16 font-medium text-ink-primary">{row.name}</span>{row.count && <span className="mt-1 block text-14 text-ink-secondary">{countText(row.count)}</span>}</span>
-          {rowFigure(row)}
-        </div>
-      ))}
+      {tool.estimate && extras.map((row) => <PlainRow key={row.key} name={row.name} facts={countText(row.count)} figure={rowFigure(row)} />)}
+      {tool.estimate && !quick.held && discountLines(tool.estimate).map((line) => <DiscountRow key={line.key} line={line} onRemove={line.key === 'given' ? () => quick.setDiscount('') : undefined} />)}
       {quick.removed && (
         <div role="status" className="flex min-h-14 items-center justify-between py-1 pl-4 pr-1 text-16 text-ink-secondary">
           <span>{quick.removed.label} removed</span>
@@ -210,13 +228,16 @@ function statusLine(tool, quick) {
 function Finish({ tool, quick }) {
   const busy = tool.generating || tool.saving || tool.sending;
   const priced = Boolean(tool.estimate) && !quick.held;
-  const { rows } = priceRows(tool.estimate, quick.services);
+  const { rows } = pricedRows(tool, quick);
   if (!priced || rows.some((row) => row.missing)) return null;
-  if (tool.quoteRequired) {
+  if (tool.quoteRequired || rows.some((row) => row.quote)) {
     return (
       <div className="space-y-2">
         <p className="m-0 px-4 text-14 text-warn-fg">The office finishes the price before this can be sent.</p>
-        <Button variant="primary" className="min-h-[48px] w-full" loading={tool.saving} disabled={busy || Boolean(tool.savedId)} onClick={() => tool.save()}>{tool.savedId ? 'Saved' : 'Save'}</Button>
+        <div className={`grid gap-2 ${tool.buildProposal ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <Button variant="primary" className="min-h-[48px]" loading={tool.saving} disabled={busy || Boolean(tool.savedId)} onClick={() => tool.save()}>{tool.savedId ? 'Saved' : 'Save'}</Button>
+          {tool.buildProposal && <Button variant="primary" className="min-h-[48px]" disabled={busy} onClick={tool.buildProposal}>Proposal</Button>}
+        </div>
       </div>
     );
   }
@@ -259,13 +280,9 @@ function WhatTheyNeed({ tool, quick }) {
         </TalkBox>
       </section>
       {tool.scopeOpen && <ScopeQuestionPrompt {...tool.scope} />}
-      {tool.commercial && hasServices && <Card><Ask question="A commercial property needs the full form" answers={[{ label: 'Details', onPick: () => tool.openDetails('services') }]} /></Card>}
       <Prices tool={tool} quick={quick} onAgain={() => setAgain((n) => n + 1)} />
       {status && <p role="status" className="m-0 px-4 text-14 text-ink-secondary">{status}</p>}
       <Problems tool={tool} quick={quick} />
-      {tool.estimate && !quick.held && (
-        <div>{discountLines(tool.estimate).map((line) => <Line key={line.key} label={line.label} value={`−${money(line.amount)}${line.when ? ` ${line.when}` : ''}`} onRemove={line.key === 'given' ? () => quick.setDiscount('') : undefined} />)}</div>
-      )}
       {hasServices && <ClientNote tool={tool} />}
       <Finish tool={tool} quick={quick} />
     </>

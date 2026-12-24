@@ -23,6 +23,7 @@ function quickTool(builder, openDetails) {
     openDetails,
     isLive: ['sent', 'viewed'].includes(builder.editMode?.status),
     canPreview: !isWalkup,
+    buildProposal: builder.commercial && !isWalkup ? builder.openProposalBuilder : undefined,
     canCustomDiscount: !isWalkup,
     canChangeCustomer: who.canChange && !isWalkup,
     discounts: builder.discountPresets.filter((row) => !isCustomDiscountTemplate(row)),

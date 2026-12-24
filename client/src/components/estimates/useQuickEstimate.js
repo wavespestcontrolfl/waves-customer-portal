@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { offeredServices, openQuestion, selectedServices, serviceByKey } from '../../lib/estimateServiceCatalog';
+import { offeredServices, openQuestion, selectedServices, serviceAt, serviceByKey } from '../../lib/estimateServiceCatalog';
 import { readEstimateSpeech } from '../../lib/estimateSpeech';
 
 // What the quick estimate screen knows on top of the estimate form (`tool`, from EstimateToolViewV2):
@@ -12,7 +12,7 @@ const hasLawnSize = (tool) => Number(tool.form.lotSqFt) > 0 || tool.lawnSqFt > 0
 
 function sizeQuestion(tool, services) {
   if (tool.lookupStatus.type === 'loading' || tool.lookupStatus.type === '') return null;
-  if (services.some((service) => service.size === 'home') && !hasHomeSize(tool.form)) return { field: 'homeSqFt', label: 'How many sq ft is the home?', number: true, size: true };
+  if (services.some((service) => service.size === 'home') && !hasHomeSize(tool.form)) return { field: 'homeSqFt', label: `How many sq ft is the ${tool.commercial ? 'building' : 'home'}?`, number: true, size: true };
   if (services.some((service) => service.size === 'lawn') && !hasLawnSize(tool)) return { field: 'measuredTurfSf', label: 'How many sq ft is the lawn?', number: true, size: true };
   return null;
 }
@@ -121,7 +121,7 @@ function useServiceEdits(tool) {
 export default function useQuickEstimate(tool) {
   const [issues, setIssues] = useState([]);
   const edits = useServiceEdits(tool);
-  const services = selectedServices(tool.form);
+  const services = selectedServices(tool.form, tool.commercial);
   const offered = useMemo(() => offeredServices(tool.flags, tool.form), [tool.flags, tool.form]);
   const given = tool.form.manualDiscountType !== 'NONE' ? tool.form.manualDiscountPreset : '';
   // A discount this person cannot give or keep (the office typed it, or it left the list).
@@ -134,7 +134,8 @@ export default function useQuickEstimate(tool) {
   };
 
   const hear = (text) => {
-    const read = readEstimateSpeech(text, { onEstimate: services.map((s) => s.key), offered: offered.map((s) => s.key), discounts: tool.discounts });
+    const read = readEstimateSpeech(text, { onEstimate: services.map((s) => s.key), offered: offered.map((s) => s.key), discounts: tool.discounts, commercial: tool.commercial });
+    if (read.commercial && !tool.commercial) tool.set('isCommercial', 'YES');
     read.remove.forEach(edits.remove);
     read.add.forEach(({ key, set }) => edits.add(key, set));
     if (read.discount !== undefined && (read.discount || given)) setDiscount(read.discount);
@@ -144,14 +145,14 @@ export default function useQuickEstimate(tool) {
 
   usePropertyLookup(tool, services);
   const question = firstQuestion(tool, services, edits.fresh, edits.answered);
-  const held = Boolean(question || issues.length || tool.scopeOpen || tool.commercial || foreignDiscount);
+  const held = Boolean(question || issues.length || tool.scopeOpen || foreignDiscount);
   const looking = tool.lookupStatus.type === 'loading';
   const settled = tool.hasProfile || tool.lookupStatus.type === 'ok' || tool.lookupStatus.type === 'err' || !tool.form.address?.trim();
   const price = useAutoPrice(tool, services.length > 0 && !held && settled);
   const finish = useFinish(tool);
 
   return {
-    services, offered, hear, issues, question, held, looking, price, finish, given, foreignDiscount, setDiscount,
+    services, offered, serviceFor: (key) => serviceAt(serviceByKey(key), tool.commercial), hear, issues, question, held, looking, price, finish, given, foreignDiscount, setDiscount,
     settle: (issue) => setIssues((now) => now.filter((row) => row.id !== issue.id)),
     ...edits,
   };

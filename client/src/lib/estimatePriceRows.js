@@ -52,17 +52,19 @@ export function priceRows(estimate, services) {
   return { rows, extras };
 }
 
+// The discounts, shaped like the service rows. A discount that takes nothing off still shows, so it can be removed.
 export function discountLines(estimate) {
   const lines = [];
   const recurring = estimate?.recurring || {};
   if (recurring.savings > 0) {
-    lines.push({ key: 'waveguard', label: `WaveGuard ${recurring.waveGuardTier || recurring.tier}, ${Math.round(recurring.discount * 100)}% off`, amount: cents(recurring.savings), when: 'a year' });
+    lines.push({ key: 'waveguard', name: `WaveGuard ${recurring.waveGuardTier || recurring.tier}`, facts: `${Math.round(recurring.discount * 100)}% off for the year`, amount: cents(recurring.savings) });
   }
   const given = estimate?.manualDiscount;
-  if (given?.amount > 0) {
-    const size = given.type === 'PERCENT' ? `, ${given.value}% off` : '';
-    const when = given.oneTimeAmount > 0 ? (given.recurringAmount > 0 ? 'the first year' : '') : 'a year';
-    lines.push({ key: 'given', label: `${size ? String(given.label || 'Discount').replace(/ discount$/i, '') : given.label || 'Discount'}${size}`, amount: cents(given.amount), when });
+  if (given) {
+    const size = given.type === 'PERCENT' ? `${given.value}% off` : '';
+    const when = given.oneTimeAmount > 0 ? (given.recurringAmount > 0 ? 'for the first year' : '') : 'for the year';
+    const amount = cents(given.amount || 0);
+    lines.push({ key: 'given', name: given.label || 'Discount', facts: amount > 0 ? [size, when].filter(Boolean).join(' ') : 'Does not apply to these services', amount });
   }
   return lines;
 }

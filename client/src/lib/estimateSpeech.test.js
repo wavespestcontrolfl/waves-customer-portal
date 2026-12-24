@@ -9,7 +9,7 @@ const clean = { remove: [], issues: [] };
 
 describe('what the estimate box understands', () => {
   it('adds the services and the discount somebody names in one breath', () => {
-    expect(read('Pest control and lawn care, add the senior discount.')).toEqual({
+    expect(read('Pest control and lawn care, add the senior discount.')).toEqual({ commercial: false,
       add: [{ key: 'svcPest', set: {} }, { key: 'svcLawn', set: {} }], discount: 'senior', ...clean,
     });
   });
@@ -76,6 +76,15 @@ describe('the list under the box', () => {
     expect(names('rat')).toEqual(['Rodent bait stations', 'Rodent trapping']);
     expect(names('ant', { newServices: true })).toEqual(['Fire ant yard treatment', 'Pest control']);
     expect(names('zzz')).toEqual([]);
+  });
+});
+
+describe('a commercial property', () => {
+  const read = (text, options) => readEstimateSpeech(text, options);
+  it('is heard as one, and "monthly" then sets the commercial plan', () => {
+    expect(read('commercial property, monthly pest control')).toMatchObject({ commercial: true, add: [{ key: 'svcPest', set: { commercialPestCadence: 'monthly' } }], issues: [] });
+    expect(read('monthly pest control')).toMatchObject({ commercial: false, add: [{ key: 'svcPest', set: { pestFreq: '12' } }] });
+    expect(read('not commercial, pest control').commercial).toBe(false);
   });
 });
 

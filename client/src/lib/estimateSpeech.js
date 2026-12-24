@@ -3,7 +3,7 @@
 // discount list: no AI call, so it is instant, free and gives the same answer every time.
 //
 // Nothing is dropped without a word: what does not match comes back in `issues` for the screen to ask about.
-import { ESTIMATE_SERVICES } from './estimateServiceCatalog';
+import { ESTIMATE_SERVICES, serviceAt, serviceByKey } from './estimateServiceCatalog';
 
 const NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const CADENCES = [
@@ -43,6 +43,7 @@ const FIXED_PHRASES = [
   ...OFF.map((text) => phrase(text, { type: 'off' })),
   ...MAYBE_OFF.map((text) => phrase(text, { type: 'maybeOff' })),
   ...ON.map((text) => phrase(text, { type: 'on' })),
+  ...['commercial', 'commercial property', 'commercial building'].map((text) => phrase(text, { type: 'commercial' })),
 ];
 
 function discountPhrases(discounts) {
@@ -142,9 +143,9 @@ function ownerOf(items, at) {
 }
 
 function applyCount(result, key, item) {
-  const service = ESTIMATE_SERVICES.find((s) => s.key === key);
   const entry = result.add.get(key);
   if (!entry) return;
+  const service = serviceAt(serviceByKey(key), result.commercial);
   if (item.count === 'once') {
     if (!service.once) return;
     result.add.delete(key);
@@ -186,17 +187,19 @@ function leftoverIssue(heard, mayAdd) {
  * @param onEstimate keys already on the estimate
  * @param offered    keys that may be added now
  * @param discounts  rows of the Discounts list this person may give
- * @returns {{add: {key, set}[], remove: string[], discount: string|null|undefined, issues: object[]}}
+ * @param commercial this is a commercial property
+ * @returns {{commercial: boolean, add: {key, set}[], remove: string[], discount: string|null|undefined, issues: object[]}}
  *          discount: a key to set, null to take it off, undefined for no change
  */
-export function readEstimateSpeech(text, { onEstimate = [], offered = ESTIMATE_SERVICES.map((s) => s.key), discounts = [] } = {}) {
+export function readEstimateSpeech(text, { onEstimate = [], offered = ESTIMATE_SERVICES.map((s) => s.key), discounts = [], commercial = false } = {}) {
   const mayAdd = new Set(offered);
   const items = readTokens(tokensOf(text), [...SERVICE_PHRASES, ...discountPhrases(discounts), ...FIXED_PHRASES]);
-  const result = { add: new Map(), remove: new Set(), discount: undefined, issues: [] };
+  const saidCommercial = items.some((item, at) => item.type === 'commercial' && items[at - 1]?.type !== 'off');
+  const result = { commercial: commercial || saidCommercial, add: new Map(), remove: new Set(), discount: undefined, issues: [] };
   applyNames(result, items, onEstimate, mayAdd);
   items.forEach((item, at) => { if (item.type === 'cadence' || item.type === 'number') applyCount(result, ownerOf(items, at), item); });
   const questions = leftoverRuns(items).map((heard) => leftoverIssue(heard, mayAdd)).filter((issue) => !(issue.type === 'maybe' && result.add.has(issue.key)));
-  return { add: [...result.add].map(([key, set]) => ({ key, set })), remove: [...result.remove], discount: result.discount, issues: [...result.issues, ...questions] };
+  return { commercial: result.commercial, add: [...result.add].map(([key, set]) => ({ key, set })), remove: [...result.remove], discount: result.discount, issues: [...result.issues, ...questions] };
 }
 
 // The list under the box: everything when it is empty, else what the typed letters match in a name or one of its other words.

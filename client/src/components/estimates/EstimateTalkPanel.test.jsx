@@ -45,7 +45,7 @@ describe('EstimateTalkPanel', () => {
     render(<Screen />);
     say('Pest control, add the senior discount.');
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
-    expect(screen.getByText('Senior, 5% off')).toBeInTheDocument();
+    expect(screen.getByText('5% off for the year')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(calls.send).toHaveBeenCalledTimes(1));
     expect(calls.save.mock.calls[0][0]).toMatchObject({ svcPest: true, manualDiscountPreset: 'senior' });
@@ -95,6 +95,32 @@ describe('EstimateTalkPanel', () => {
     expect(screen.getByText('Pest control removed')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
+  });
+
+  it('removes a discount the way it removes a service', async () => {
+    render(<Screen form={{ svcPest: true, manualDiscountPreset: 'senior', manualDiscountType: 'PERCENT', manualDiscountLabel: 'Senior Discount' }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Senior Discount/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.getByText('Senior Discount removed')).toBeInTheDocument();
+    await screen.findByText('$100.00');
+    expect(screen.queryByText('5% off for the year')).toBeNull();
+  });
+
+  it('prices a commercial property here once the kind of business is known', async () => {
+    const shop = { recurring: { savings: 0, services: [{ service: 'commercial_pest', name: 'Commercial Pest Control', visitsPerYear: 12, annualAfterDiscount: 1200 }] }, oneTime: {} };
+    render(<Screen over={{ commercial: true, estimate: null, generate: calls.generate.mockResolvedValue(shop) }} />);
+    say('pest control');
+    expect(calls.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurant' }));
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+  });
+
+  it('sends a commercial service with no price to the office, never to the customer', async () => {
+    const shop = { recurring: { savings: 0, services: [] }, oneTime: { specItems: [{ service: 'commercial_pest', name: 'Commercial Pest Control', quoteRequired: true }] } };
+    render(<Screen form={{ svcWdo: true }} over={{ commercial: true, estimate: shop }} />);
+    expect(await screen.findByText('Office quote')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
   });
 
   it('says a discount needs the office when this person may not give one', () => {

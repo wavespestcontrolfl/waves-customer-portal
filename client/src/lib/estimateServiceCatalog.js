@@ -10,6 +10,7 @@
 // size     'home' or 'lawn': the measurement this price needs
 // details  true when the full form holds more than the row can show
 // once     the one-time version of a plan ("just one time")
+// commercial  what differs on a commercial property (flat plans with their own line names and visit counts)
 // flag     the availability switch that must be on for this service to be offered
 
 const freq = (field, options) => ({ field, label: 'How many a year?', options });
@@ -24,12 +25,21 @@ const PALMS = { field: 'palmTreatmentCount', label: 'How many palms?', number: t
 const DRILL_POINTS = [['5', '1 to 5'], ['10', '6 to 10'], ['15', '11 to 15'], ['20', 'Over 15']].map(([value, label]) => ({ value, label }));
 const NEEDS_DETAILS = (label, ready) => ({ label, details: true, ready });
 
+// The visit counts of a commercial plan. Pest and rodent plans start from the kind of business.
+const BUSINESS = { field: 'commercialRiskType', label: 'What kind of business?', options: [
+  ['office_low', 'Office'], ['retail_standard', 'Retail'], ['restaurant_food', 'Restaurant'], ['warehouse_distribution', 'Warehouse'],
+  ['healthcare_childcare', 'Health or childcare'], ['hotel_resort', 'Hotel'], ['multifamily', 'Apartments'], ['hoa_common_area', 'HOA'],
+].map(([value, label]) => ({ value, label })) };
+const COMMERCIAL_PEST = freq('commercialPestCadence', [['quarterly', 4], ['bimonthly', 6], ['monthly', 12]].map(([value, count]) => ({ value, label: String(count), count })));
+const COMMERCIAL_LAWN = freq('commercialLawnCadence', perYear(4, 6, 8, 10, 12).map((option) => (option.count === 8 ? { ...option, value: '' } : option)));
+
 export const SERVICE_GROUPS = ['Pest', 'Lawn', 'Trees and palms', 'Mosquito', 'Termite', 'Rodent'];
 
 export const ESTIMATE_SERVICES = [
   { key: 'svcPest', label: 'Pest control', group: 'Pest', lines: ['pest_control'], size: 'home',
     say: ['pest', 'pests', 'general pest', 'bugs', 'bug spray', 'insects', 'ants', 'ant', 'spiders', 'spider', 'silverfish', 'earwigs'],
-    change: freq('pestFreq', perYear(4, 6, 12)), once: 'svcOnetimePest' },
+    change: freq('pestFreq', perYear(4, 6, 12)), once: 'svcOnetimePest',
+    commercial: { lines: ['commercial_pest'], ask: [BUSINESS], change: COMMERCIAL_PEST } },
   { key: 'svcOnetimePest', label: 'One-time pest control', group: 'Pest', lines: ['one_time_pest'], size: 'home',
     say: ['one time pest', 'one time spray', 'single pest treatment', 'just once pest'] },
   { key: 'svcRoach', label: 'Cockroach treatment', group: 'Pest', lines: ['german_roach', 'german_roach_initial', 'pest_initial_roach'], size: 'home',
@@ -53,7 +63,8 @@ export const ESTIMATE_SERVICES = [
 
   { key: 'svcLawn', label: 'Lawn care', group: 'Lawn', lines: ['lawn_care'], size: 'lawn',
     say: ['lawn', 'grass', 'turf', 'fertilizer program', 'weeds', 'weed control', 'lawn program'],
-    change: freq('lawnFreq', perYear(9, 12)), once: 'svcOnetimeLawn' },
+    change: freq('lawnFreq', perYear(9, 12)), once: 'svcOnetimeLawn',
+    commercial: { lines: ['commercial_lawn'], change: COMMERCIAL_LAWN } },
   { key: 'svcOnetimeLawn', label: 'One-time lawn care', group: 'Lawn', lines: ['one_time_lawn'], size: 'lawn',
     say: ['one time lawn', 'one time fertilizer', 'single lawn treatment'],
     change: { field: 'otLawnType', label: 'Which one?', options: [{ value: 'FERT', label: 'Fertilizer' }, { value: 'WEED', label: 'Weeds' }, { value: 'PEST', label: 'Insects' }, { value: 'FUNGICIDE', label: 'Fungus' }] } },
@@ -67,20 +78,23 @@ export const ESTIMATE_SERVICES = [
 
   { key: 'svcTs', label: 'Tree and shrub care', group: 'Trees and palms', lines: ['tree_shrub'], details: true,
     say: ['tree and shrub', 'trees and shrubs', 'tree shrub', 'trees', 'shrubs', 'shrub', 'bushes', 'hedges', 'ornamentals', 'landscape beds'],
-    change: { field: 'tsTier', label: 'How many a year?', options: [{ value: 'standard', label: '6', count: 6 }, { value: 'enhanced', label: '9', count: 9 }] } },
+    change: { field: 'tsTier', label: 'How many a year?', options: [{ value: 'standard', label: '6', count: 6 }, { value: 'enhanced', label: '9', count: 9 }] },
+    commercial: { lines: ['commercial_tree_shrub'], change: null } },
   { key: 'svcInjection', label: 'Palm injection', group: 'Trees and palms', lines: ['palm_injection'], details: true,
     say: ['palm', 'palms', 'palm injections', 'palm tree', 'palm trees', 'inject the palms'], ask: [PALMS] },
 
   { key: 'svcMosquito', label: 'Mosquito control', group: 'Mosquito', lines: ['mosquito'], details: true,
     say: ['mosquito', 'mosquitoes', 'mosquitos', 'skeeters', 'no see ums', 'mosquito program'],
-    ask: [{ ...MOSQUITO_PROGRAM, always: true }], change: MOSQUITO_PROGRAM, once: 'svcOnetimeMosquito' },
+    ask: [{ ...MOSQUITO_PROGRAM, always: true }], change: MOSQUITO_PROGRAM, once: 'svcOnetimeMosquito',
+    commercial: { lines: ['commercial_mosquito'], ask: [], change: null } },
   { key: 'svcOnetimeMosquito', label: 'One-time mosquito control', group: 'Mosquito', lines: ['one_time_mosquito'],
     say: ['one time mosquito', 'event mosquito', 'party spray', 'single mosquito treatment'] },
   { key: 'svcMisting', label: 'Mosquito misting system', group: 'Mosquito', lines: ['mosquito_misting', 'mosquito_misting_installation'], flag: 'misting', details: true,
     say: ['misting', 'misting system', 'mister'] },
 
   { key: 'svcTermiteBait', label: 'Termite bait stations', group: 'Termite', lines: ['termite_bait', 'termite_station_rental'], size: 'home', details: true,
-    say: ['termite', 'termites', 'termite bait', 'termite stations', 'termite control', 'trelona', 'advance stations'] },
+    say: ['termite', 'termites', 'termite bait', 'termite stations', 'termite control', 'trelona', 'advance stations'],
+    commercial: { lines: ['commercial_termite_bait'] } },
   { key: 'svcWdo', label: 'WDO inspection', group: 'Termite', lines: ['wdo_inspection'], size: 'home',
     say: ['wdo', 'w d o', 'termite inspection', 'wood destroying organism', 'termite letter', 'real estate inspection'] },
   { key: 'svcTrenching', label: 'Termite trenching', group: 'Termite', lines: ['trenching'], details: true,
@@ -100,7 +114,8 @@ export const ESTIMATE_SERVICES = [
     ask: [{ field: 'foamRecurringPoints', label: 'How many drill points?', always: true, options: DRILL_POINTS }] },
 
   { key: 'svcRodentBait', label: 'Rodent bait stations', group: 'Rodent', lines: ['rodent_bait'], size: 'home',
-    say: ['rodent', 'rodents', 'rodent bait', 'rat bait', 'mouse bait', 'bait boxes', 'rodent stations', 'rodent control'] },
+    say: ['rodent', 'rodents', 'rodent bait', 'rat bait', 'mouse bait', 'bait boxes', 'rodent stations', 'rodent control'],
+    commercial: { lines: ['commercial_rodent_bait'], ask: [BUSINESS] } },
   { key: 'svcRodentTrap', label: 'Rodent trapping', group: 'Rodent', lines: ['rodent_trapping', 'rodent_trapping_emergency_surcharge', 'rodent_trapping_followup'], size: 'home', details: true,
     say: ['trapping', 'traps', 'rat', 'rats', 'mouse', 'mice', 'rat traps', 'mouse traps'] },
   { key: 'svcTrapOnlyRetainer', label: 'Trap-only monitoring', group: 'Rodent', lines: ['trap_only_retainer'], details: true,
@@ -125,13 +140,16 @@ function hasExclusionScope(form) {
 
 export const serviceByKey = (key) => ESTIMATE_SERVICES.find((service) => service.key === key);
 
+// The service as it is sold at this property.
+export const serviceAt = (service, commercial) => (commercial && service.commercial ? { ...service, ...service.commercial } : service);
+
 // What this estimate may offer now. A service already on the estimate always stays in the list.
 export function offeredServices(flags = {}, form = {}) {
   return ESTIMATE_SERVICES.filter((service) => !service.flag || flags[service.flag] === true || form[service.key] === true);
 }
 
-export const selectedServices = (form) => ESTIMATE_SERVICES.filter((service) => form[service.key] === true
-  || (service.key === 'svcFlea' && form.svcFleaExterior === true));
+export const selectedServices = (form, commercial) => ESTIMATE_SERVICES.filter((service) => form[service.key] === true
+  || (service.key === 'svcFlea' && form.svcFleaExterior === true)).map((service) => serviceAt(service, commercial));
 
 // The first thing the server cannot price this service without. `answered` holds the questions somebody
 // answered on this screen ("svcMosquito.mosquitoProgram"), for fields the form fills with a guess.

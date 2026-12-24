@@ -30,10 +30,15 @@ describe('the price rows', () => {
   it('says so when a picked service has no price', () => {
     expect(priceRows(estimate, pick('svcPest')).rows[0]).toMatchObject({ price: null, missing: true });
   });
+  it('keeps a discount that takes nothing off, so it can be removed', () => {
+    expect(discountLines({ manualDiscount: { type: 'PERCENT', value: 5, label: 'Senior Discount', amount: 0 } })).toEqual([
+      { key: 'given', name: 'Senior Discount', facts: 'Does not apply to these services', amount: 0 },
+    ]);
+  });
   it('shows the WaveGuard and given discounts with what they cover', () => {
     expect(discountLines(estimate)).toEqual([
-      { key: 'waveguard', label: 'WaveGuard Silver, 10% off', amount: 104, when: 'a year' },
-      { key: 'given', label: 'Senior, 5% off', amount: 50, when: 'the first year' },
+      { key: 'waveguard', name: 'WaveGuard Silver', facts: '10% off for the year', amount: 104 },
+      { key: 'given', name: 'Senior Discount', facts: '5% off for the first year', amount: 50 },
     ]);
   });
 });
