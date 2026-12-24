@@ -572,7 +572,7 @@ function GeoGridTab() {
             <Input
               value={kwDraft}
               onChange={(e) => setKwDraft(e.target.value)}
-              placeholder="pest control, exterminator, termite control"
+              aria-label="Tracked keywords"
               className="[flex:1] [min-width:280px]"
             />
             <Button onClick={saveKeywords} disabled={kwSaving}>
@@ -894,8 +894,7 @@ function RankingsMonitorTab() {
         {periodRow()}
         <UiCard className="[padding:40px] text-center">
           <div className="text-ink-secondary">
-            No page data in this window yet. GSC syncs daily at 6am ET; data
-            publishes with a ~3 day lag.
+            No page data in this window.
           </div>
         </UiCard>
       </div>
@@ -1242,14 +1241,7 @@ function BacklinkGapsPanel({ data }) {
           </span>
         )}
       </div>{" "}
-      <div className="text-ui-body text-ink-secondary [margin-bottom:12px]">
-        Domains linking to competitors but not to Waves
-      </div>
-      {(data.competitorGaps || []).length === 0 ? (
-        <div className="text-ui-body text-ink-secondary [padding:20px] text-center">
-          Run a competitor gap scan to find opportunities
-        </div>
-      ) : (
+      {(
         (data.competitorGaps || []).map((g, i) => (
           <div
             key={i}
@@ -1310,13 +1302,6 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmSca
           </Button>
         )}
       </div>
-      <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:0px]">
-        Citation rate counts answers with a Waves source link attached.
-        Mention rate counts answers that name Waves. Search-result links
-        do not count as citations. Unanswered probes and unresolved links
-        are excluded from rates. These API observations are directional;
-        validate a sample in each consumer app.
-      </p>
       {scanError && <ActionFeedback error>{scanError}</ActionFeedback>}
       {llmError && (
         <Button
@@ -1374,30 +1359,22 @@ function LlmBenchmarkCard({ llmDash }) {
       </div>
       <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:0px]">
         {llmDash.benchmark.activeQuestions} questions active ·{" "}
-        {llmDash.benchmark.measured} measured answers (a model change
-        keeps its answers separate). Recommended counts a mentioned
-        answer with positive sentiment ranked in the top 3 brands
-        {(llmDash.benchmark.rankMethods || []).includes("known_list_v1")
-          ? " (older answers ranked against a fixed competitor list, so this rate mixes both until they age out)"
-          : ""}
-        {(llmDash.benchmark.rankMethods || []).includes("all_named_text_v2")
-          ? " (some ranks are read from the answer text, so they are conservative and never better than the true rank)"
-          : ""}
-        {llmDash.benchmark.unclassified > 0
-          ? `; ${llmDash.benchmark.unclassified} mentioned answers with no sentiment reading are left out of that rate`
-          : ""}
-        . Coverage of the{" "}
-        {llmDash.benchmark.coverage?.expected ?? 0} expected
-        question×engine pairs, by each pair's latest answer:{" "}
+        {llmDash.benchmark.measured} measured answers ·{" "}
+        {llmDash.benchmark.coverage?.expected ?? 0} question×engine pairs:{" "}
         {llmDash.benchmark.coverage?.measured ?? 0} measured,{" "}
         {llmDash.benchmark.coverage?.noAnswer ?? 0} no answer,{" "}
         {llmDash.benchmark.coverage?.unresolved ?? 0} unresolved,{" "}
         {llmDash.benchmark.coverage?.legacy ?? 0} legacy,{" "}
         {llmDash.benchmark.coverage?.missing ?? 0} not yet observed.
-        Historical observations used a different citation method. Compare the same
-        questions and model in repeat runs. This view uses the latest
-        observations within 30 days; sampling dates may differ by
-        engine.
+        {(llmDash.benchmark.rankMethods || []).includes("known_list_v1")
+          ? " Older answers were ranked against a fixed competitor list, so the recommended rate mixes both until they age out."
+          : ""}
+        {(llmDash.benchmark.rankMethods || []).includes("all_named_text_v2")
+          ? " Some ranks are read from the answer text, so they are never better than the true rank."
+          : ""}
+        {llmDash.benchmark.unclassified > 0
+          ? ` ${llmDash.benchmark.unclassified} mentioned answers with no sentiment reading are left out of the recommended rate.`
+          : ""}
       </p>
     </UiCard>
   );
@@ -1414,11 +1391,7 @@ function LlmCitedPagesCard({ llmDash }) {
       <p className="text-ui-body text-ink-secondary [margin-bottom:8px]">
         Since {llmDash.citedPageRanking.since}
       </p>
-      {llmDash.citedPageRanking.pages.length === 0 ? (
-        <p className="text-ui-body text-ink-secondary [margin-bottom:0px]">
-          No directory or article pages cited in this window.
-        </p>
-      ) : (
+      {(
         pages.shown.map((p) => (
           <div
             key={p.key}
@@ -1490,9 +1463,7 @@ function LlmCitedUrlHealthCard({ llmDash }) {
         Owned page health
       </h3>
       <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:8px]">
-        Daily check of every owned URL an answer engine cited in the
-        last 30 days — a citation with no live page behind it is worse
-        than no citation. {llmDash.citedUrlHealth.checked} of{" "}
+        {llmDash.citedUrlHealth.checked} of{" "}
         {llmDash.citedUrlHealth.candidates ??
           llmDash.citedUrlHealth.checked}{" "}
         cited URLs checked
@@ -1505,16 +1476,7 @@ function LlmCitedUrlHealthCard({ llmDash }) {
           : ""}
         .
       </p>
-      {llmDash.citedUrlHealth.badUrls.length === 0 ? (
-        <p className="text-ui-body text-ink-secondary [margin-bottom:0px]">
-          {llmDash.citedUrlHealth.checked === 0 &&
-          llmDash.citedUrlHealth.unchecked > 0
-            ? "Not checked yet — the nightly check runs at 1:20 AM ET."
-            : llmDash.citedUrlHealth.unchecked > 0
-              ? `No broken URLs among those checked; ${llmDash.citedUrlHealth.unchecked} not checked yet — the nightly check runs at 1:20 AM ET.`
-              : "No broken owned URLs detected."}
-        </p>
-      ) : (
+      {(
         llmDash.citedUrlHealth.badUrls.map((b) => (
           <div
             key={b.url}
@@ -1548,7 +1510,7 @@ function LlmEntityCard({ llmDash }) {
   return (
     <UiCard className="p-6">
       <h3 className="text-ui-body text-zinc-900 font-medium [margin-top:0px]">
-        Entity accuracy: what engines say about Waves
+        Entity accuracy
       </h3>
       <div className="flex flex-wrap [gap:24px]">
         <div>
@@ -1579,12 +1541,8 @@ function LlmEntityCard({ llmDash }) {
       </div>
       <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:0px]">
         {llmDash.entity.activeQuestions} questions active ·{" "}
-        {llmDash.entity.observed} answers scored against the
-        owner-approved cohort {llmDash.entity.version}. Facts are the
-        founder, founding year, license, footprint, services and contact
-        details; wrong claims are the rulings an answer must not
-        contradict (a franchise, fumigation, damage-repair coverage
-        inferred from the termite bond).
+        {llmDash.entity.observed} answers scored against cohort{" "}
+        {llmDash.entity.version}.
         {llmDash.entity.missingMostOften?.length > 0 && (
           <>
             {" "}
@@ -1618,11 +1576,6 @@ function LlmPlatformRow({ llmDash, data }) {
         <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
           Linked Waves pages
         </h3>
-        {(llmDash?.citedPages || []).length === 0 && (
-          <p className="text-ui-body text-ink-secondary">
-            No verified linked citations yet.
-          </p>
-        )}
         {(llmDash?.citedPages || []).map((c) => (
           <div
             key={c.url}
@@ -1644,11 +1597,6 @@ function LlmPlatformRow({ llmDash, data }) {
         <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
           Competitors mentioned
         </h3>
-        {(llmDash?.competitors || []).length === 0 && (
-          <p className="text-ui-body text-ink-secondary">
-            None detected in measured answers.
-          </p>
-        )}
         {rivals.shown.map((c) => (
           <div
             key={c.name}
@@ -1671,11 +1619,6 @@ function LlmRecentAnswersCard({ llmDash, data }) {
       <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
         Latest answer evidence
       </h3>
-      {!llmDash?.grid?.length && (
-        <p className="text-ui-body text-ink-secondary">
-          No observations for active queries yet.
-        </p>
-      )}
       {answers.shown.map((m) => (
         <details
           key={`${m.query}::${m.llm_platform}::${m.model_version}`}
@@ -1739,19 +1682,6 @@ function LlmMentionsPanel({ data, llmDash, ...header }) {
           rows={llmDash?.benchmark?.byCity || []}
         />
       </div>
-      <details className="text-ui-body text-zinc-900">
-        <summary className="cursor-pointer [padding:12px_0]">
-          All managed queries and benchmark history
-        </summary>
-        <AeoRateTable
-          label="All managed queries by engine"
-          rows={llmDash?.byPlatform || []}
-        />
-        <AeoRateTable
-          label="Daily benchmark observations by engine and model"
-          rows={llmDash?.trend || []}
-        />
-      </details>
       <LlmEntityCard llmDash={llmDash} />
       <EntityFactsTable
         label="Entity accuracy by engine and model"
@@ -1764,6 +1694,9 @@ function LlmMentionsPanel({ data, llmDash, ...header }) {
       />
       <LlmPlatformRow llmDash={llmDash} data={data} />
       <LlmRecentAnswersCard llmDash={llmDash} data={data} />
+      {/* History last and open: nothing waits behind a closed section. */}
+      <AeoRateTable label="All managed queries by engine" rows={llmDash?.byPlatform || []} />
+      <AeoRateTable label="Daily benchmark observations by engine and model" rows={llmDash?.trend || []} />
     </div>
   );
 }
@@ -1784,7 +1717,8 @@ function CitationEditor({ c, edit, setEdit, locations, saving, error, onSave }) 
         <Input
           value={edit.listing_url}
           onChange={(e) => setEdit({ ...edit, listing_url: e.target.value })}
-          placeholder="Public listing URL (https://…) — blank clears it"
+          placeholder="Listing URL"
+          aria-label="Listing URL"
           className="[flex:1] [min-width:280px]"
         />
         <Select
@@ -1817,19 +1751,15 @@ function CitationEditor({ c, edit, setEdit, locations, saving, error, onSave }) 
           disabled={saving || c.status === "missing"}
           onClick={() => onSave(c.id, { status: "missing" })}
         >
-          Mark missing
+          Missing
         </Button>
         <Button
           variant="ghost"
           disabled={saving || c.status === "unverified"}
           onClick={() => onSave(c.id, { status: "unverified" })}
         >
-          Back to unverified
+          Unverified
         </Button>
-        <span className="text-ui-body text-ink-secondary">
-          Saving a new URL or office re-queues the row for the next audit.
-          Missing means no listing exists.
-        </span>
       </div>
       {error && <div className="text-ui-body text-zinc-900">{error}</div>}
     </div>
@@ -2006,21 +1936,16 @@ function BacklinksTab({ subTab }) {
         Loading backlinks...
       </div>
     );
-  if (loadError)
+  // A failed read leaves no data, and an answer with nothing in it is a failed read too.
+  if (!data)
     return (
       <ActionFeedback
         error
         onRetry={() => setReloadKey((n) => n + 1)}
         className="justify-center [padding:40px] text-center"
       >
-        {`Backlinks unavailable: ${loadError}`}
+        {`Backlinks unavailable: ${loadError || "nothing came back."}`}
       </ActionFeedback>
-    );
-  if (!data)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">No backlink data yet.</div>
-      </UiCard>
     );
   const sevColor = {
     critical: "var(--waves-ring-alert)",
@@ -2090,11 +2015,7 @@ function EntityFactsTable({ label, rows, first = "Group" }) {
       <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
         {label}
       </h3>
-      {scored.length === 0 ? (
-        <p className="text-ui-body text-ink-secondary">
-          No scored answers yet.
-        </p>
-      ) : (
+      {scored.length > 0 && (
         <div className="overflow-x-auto">
           <Table layout="records"
             aria-label={label}
@@ -2152,14 +2073,13 @@ const PLACEMENT_VERDICT_LABEL = {
 };
 
 function AeoRateTable({ label, rows }) {
+  const pages = useSeoPages(rows);
   return (
     <UiCard className="p-6 [flex:1] [min-width:0px]">
       <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
         {label}
       </h3>
-      {rows.length === 0 ? (
-        <p className="text-ui-body text-ink-secondary">No observations yet.</p>
-      ) : (
+      {rows.length > 0 && (
         <div className="overflow-x-auto">
           <Table layout="records"
             aria-label={label}
@@ -2180,7 +2100,7 @@ function AeoRateTable({ label, rows }) {
               </TR>
             </THead>
             <TBody>
-              {rows.map((row) => (
+              {pages.shown.map((row) => (
                 <TR key={row.key}>
                   <TD className="[padding:8px] break-words"><EngineLabel>{row.key}</EngineLabel></TD>
                   <TD data-label="Linked" className="[padding:8px] whitespace-nowrap">
@@ -2197,6 +2117,7 @@ function AeoRateTable({ label, rows }) {
           </Table>
         </div>
       )}
+      <SeoLoad pages={pages} className="[margin-top:12px]" />
     </UiCard>
   );
 }
@@ -2852,14 +2773,7 @@ function OutreachApprovals({ canRun, onChange }) {
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:8px]">
           Drafts awaiting approval ({drafts.length})
         </div>
-        {drafts.length === 0 ? (
-          <UiCard className="[padding:24px] text-center">
-            <div className="text-ink-secondary text-ui-body">
-              No drafts to approve. Use “Draft” on an editorial / resource /
-              guest-post / HARO prospect to queue one here.
-            </div>
-          </UiCard>
-        ) : (
+        {(
           drafts.map((p) => (
             <UiCard
               key={p.id}
@@ -3279,10 +3193,8 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         </div>
       </div>
       <div className="text-ui-body text-ink-secondary [margin-bottom:10px]">
-        One row per candidate domain: how a link can be acquired, what it costs,
-        and where it stands. Investigation fetches pages and spends up to two
-        model calls per domain (one, plus a repair retry when the first answer
-        fails validation); it never contacts or pays anyone.
+        Investigation spends up to two model calls per domain. It never contacts
+        or pays anyone.
       </div>
       {runResult && (
         <div
@@ -3471,11 +3383,6 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                             <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
                               Paths
                             </div>
-                            {(detail.paths || []).length === 0 && (
-                              <div className="text-ui-body text-ink-secondary">
-                                None yet — not investigated.
-                              </div>
-                            )}
                             {(detail.paths || []).map((p) => {
                               let ev = null;
                               try {
@@ -3961,11 +3868,6 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       )}
       {!data && !readError && (
         <div className="text-ui-body text-ink-secondary">Loading…</div>
-      )}
-      {data && cards.length === 0 && (
-        <div className="text-ui-body text-ink-secondary">
-          Nothing awaits your decision.
-        </div>
       )}
       {cards.map((c) => {
         const domainBusy = busy === c.domain.id;
@@ -4882,11 +4784,7 @@ function BacklinkAgentPanel() {
             />{" "}
             <Button onClick={handleAddTarget}>Add Target</Button>{" "}
           </div>
-          {targets.length === 0 ? (
-            <div className="text-ink-secondary text-ui-body">
-              No X targets configured.
-            </div>
-          ) : (
+          {targets.length > 0 && (
             <div className="grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] [gap:8px]">
               {targets.map((target) => (
                 <div
@@ -4930,9 +4828,7 @@ function BacklinkAgentPanel() {
             Add opportunities to the registry
           </div>{" "}
           <div className="text-ui-body text-ink-secondary [margin-bottom:10px]">
-            Domains, URLs, free text, or a CSV with a Website column. Shortener
-            links and X posts are kept and resolved on the hourly sweep. Nothing
-            is contacted or paid.
+            Nothing is contacted or paid.
           </div>{" "}
           <Textarea
             value={intakeText}
@@ -5032,11 +4928,7 @@ function BacklinkAgentPanel() {
               but never serializes "overflow-x: auto", so the index.css
               scroll-shadow affordance selector would miss this wrapper). */}
           <div className="[max-height:400px] overflow-y-auto overflow-x-auto">
-            {queue.length === 0 ? (
-              <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-                No URLs in queue. Add some above or poll X feeds.
-              </div>
-            ) : (
+            {queue.length > 0 && (
               <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
                 <THead>
                   <TR className="border-b border-hairline border-zinc-200">
@@ -5308,11 +5200,7 @@ function RefreshAuditTab() {
           Refresh candidates
         </div>
         <SeoSearchBox search={search} label="Search pages" none="No matching pages." className="[margin-bottom:12px]" />
-        {candidates.length === 0 ? (
-          <div className="text-ink-secondary [padding:20px] text-center">
-            No published pages found.
-          </div>
-        ) : (
+        {candidates.length > 0 && (
           <div className="overflow-x-auto">
             <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
@@ -5546,10 +5434,6 @@ function BySiteTab() {
               ))}
             </TBody>
           </Table>
-        </div>
-        <div className="text-ui-body text-ink-secondary [margin-top:10px]">
-          Calls attribute by tracking number; leads by lead source. Call Leads
-          are calls that became pipeline entries, so they overlap with Calls.
         </div>
       </UiCard>
       {(nonSite.length > 0 || other.length > 0 || un.leads > 0) && (
@@ -5929,22 +5813,11 @@ function AnalyticsTab() {
             <div className="text-ui-body font-medium text-zinc-900">
               GA4 and Google Ads setup
             </div>
-            <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px] [margin-top:12px]">
-              <div className="text-ui-body text-zinc-900 [line-height:1.5]">
-                <strong>GA4 GBP link</strong>
-                <br />
-                <span className="text-ink-secondary">
-                  Link all 4 profiles in GA4 Admin. Native GBP metrics are
-                  aggregate-only.
-                </span>
-              </div>
+            <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(2,_1fr)] [gap:12px] [margin-top:12px]">
               <div className="text-ui-body text-zinc-900 [line-height:1.5]">
                 <strong>GBP website URLs</strong>
                 <br />
-                <span className="text-ink-secondary">
-                  {setupLinks.length} tagged links configured for per-profile
-                  website attribution.
-                </span>
+                <span className="text-ink-secondary">{setupLinks.length} tagged links</span>
               </div>
               <div className="text-ui-body text-zinc-900 [line-height:1.5]">
                 <strong>Ads feedback loop</strong>
@@ -6346,7 +6219,7 @@ function SiteAuditTab() {
       <UiCard className="p-6">
         {" "}
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-          Pages — {filteredPages.length}
+          Pages ({filteredPages.length})
         </div>
         <SeoSearchBox search={search} label="Search pages" none="No matching pages." className="[margin-bottom:12px]" />
         <div className="flex flex-col [gap:6px]">
@@ -6570,11 +6443,6 @@ function SiteAuditTab() {
                             </div>{" "}
                           </div>
                         ))}
-                      </div>
-                    )}
-                    {pageIssues.length === 0 && (
-                      <div className="text-ui-body text-zinc-900">
-                        No issues found — page is healthy
                       </div>
                     )}
                   </div>

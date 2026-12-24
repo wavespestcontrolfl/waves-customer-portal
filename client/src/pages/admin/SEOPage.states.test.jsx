@@ -205,7 +205,7 @@ describe("Monitor", () => {
     expect(await screen.findByText(/2026-09-21 → 2026-12-20/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "7d" }));
-    expect(await screen.findByText(/No page data in this window yet/)).toBeInTheDocument();
+    expect(await screen.findByText("No page data in this window.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "28d" }));
     expect(await screen.findByText("Monitor unavailable: Synthetic outage")).toBeInTheDocument();
@@ -277,12 +277,42 @@ describe("Links", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     fireEvent.click(editSecond);
-    const url = screen.getByPlaceholderText(/Public listing URL/);
+    const url = screen.getByLabelText("Listing URL");
     fireEvent.change(url, { target: { value: "https://example.org/listing-two" } });
     await act(async () => save.resolve(reply({})));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
 
-    expect(screen.getByPlaceholderText(/Public listing URL/)).toHaveValue("https://example.org/listing-two");
+    expect(screen.getByLabelText("Listing URL")).toHaveValue("https://example.org/listing-two");
+    expect(screen.getByRole("button", { name: "Missing" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Unverified" })).toBeDisabled();
+  });
+
+  it("treats an answer with nothing in it as a failed read, with a Retry", async () => {
+    route([["/admin/seo/backlinks", () => respond(null)]]);
+    renderPage("?view=backlinks");
+    expect(await screen.findByText("Backlinks unavailable: nothing came back.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("Mentions shows its history tables open, twenty rows at a time, and writes no line for an empty list", async () => {
+    const day = (n) => ({ key: `2026-12-${String(n).padStart(2, "0")} · one · model-a`, citationRate: 0.5, mentionRate: 0.5, measured: 2, total: 2 });
+    route([
+      ["/admin/seo/llm-mentions", () => respond({
+        summary: { queriesTracked: 3, platforms: ["one"] }, benchmark: {}, entity: {},
+        byPlatform: [{ key: "one · model-a", citationRate: 0.5, mentionRate: 0.5, measured: 2, total: 2 }],
+        trend: Array.from({ length: 23 }, (_, i) => day(i + 1)),
+      })],
+    ]);
+    renderPage("?view=backlinks&linksTab=llm");
+    const history = await screen.findByRole("table", { name: "Daily benchmark observations by engine and model" });
+    expect(history).toBeVisible();
+    expect(screen.getByRole("table", { name: "All managed queries by engine" })).toBeVisible();
+    expect(within(history).getAllByRole("row")).toHaveLength(21);
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(within(history).getAllByRole("row")).toHaveLength(24);
+    // Empty lists keep their titles and say nothing else.
+    expect(screen.getByRole("heading", { name: "Competitors mentioned" })).toBeInTheDocument();
+    expect(screen.queryByText(/yet\.$|^None detected/)).not.toBeInTheDocument();
   });
 });
 
@@ -317,6 +347,7 @@ describe("Links outreach board", () => {
     // Approvals read their own address, so the failed view does not hold them back.
     fireEvent.click(screen.getByRole("button", { name: "Approval" }));
     expect(await screen.findByText("Drafts awaiting approval (0)")).toBeInTheDocument();
+    expect(screen.queryByText(/No drafts to approve/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Link prospects unavailable/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "All" }));
@@ -429,6 +460,19 @@ describe("Links agent", () => {
     await waitFor(() => expect(box).toHaveValue(""));
     await waitFor(() => expect(requested("/admin/backlink-agent/targets").length).toBe(reads + 2));
   });
+
+  it("shows an opened registry row's Paths title alone when it has none", async () => {
+    route([
+      ["/admin/backlink-agent/registry", () => respond({ items: [{ id: 7, domain: "registry.example.org", agent_state: "discovered", source: "gap" }] })],
+      ["/admin/backlink-agent/registry/7", () => respond({ paths: [], touches: [{ source: "gap" }] })],
+    ]);
+    renderPage("?view=backlinks&linksTab=agent");
+    fireEvent.click(await screen.findByText("registry.example.org"));
+
+    expect(await screen.findByText("Paths")).toBeInTheDocument();
+    expect(screen.getByText("Seen by: gap")).toBeInTheDocument();
+    expect(screen.queryByText(/None yet/)).not.toBeInTheDocument();
+  });
 });
 
 describe("Refresh", () => {
@@ -510,6 +554,13 @@ describe("Grid", () => {
     expect(within(row).getByRole("button", { name: "Export" })).toBeInTheDocument();
     expect(row).toHaveClass("u-scroll-strip");
     expect(row).not.toHaveClass("flex-wrap");
+  });
+
+  it("names the keyword box and shows no list of examples in it", async () => {
+    route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    fireEvent.click(await screen.findByRole("button", { name: "Keywords" }));
+    expect(screen.getByRole("textbox", { name: "Tracked keywords" })).not.toHaveAttribute("placeholder");
   });
 
   it("says why the offices and keywords could not be read, and reads them again on Retry", async () => {
