@@ -24,7 +24,7 @@ afterEach(cleanup);
 
 it.each([
   ["Lawn", "/admin/lawn-assessments?tab=field"],
-  ["Photos", "/admin/lawn-assessments?tab=funnel"],
+  ["Prospects", "/admin/lawn-assessments?tab=funnel"],
   ["Contracts", "/admin/contracts"],
 ])("opens %s at its own address", (name, address) => {
   open("admin");

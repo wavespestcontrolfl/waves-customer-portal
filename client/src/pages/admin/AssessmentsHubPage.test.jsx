@@ -146,7 +146,7 @@ describe("AssessmentsHubPage tabs by staff role", () => {
         screen.queryByText("Lead magnets workspace"),
       ).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Photos" }),
+        screen.queryByRole("button", { name: "Prospects" }),
       ).not.toBeInTheDocument();
       expect(trackAdminPageView).toHaveBeenCalledWith({
         pathname: "/admin/lawn-assessments",
@@ -188,7 +188,7 @@ describe("AssessmentsHubPage tabs by staff role", () => {
     renderHub();
 
     expect(screen.getByText("Lead magnets workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Photos" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prospects" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lawn" })).toBeInTheDocument();
   });
 });

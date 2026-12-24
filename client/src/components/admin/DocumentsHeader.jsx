@@ -10,7 +10,7 @@ import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 const SECTIONS = [
   { key: "forms", label: "Forms", path: "/admin/projects" },
   { key: "lawn", label: "Lawn", path: "/admin/lawn-assessments?tab=field" },
-  { key: "photos", label: "Photos", path: "/admin/lawn-assessments?tab=funnel", adminOnly: true },
+  { key: "prospects", label: "Prospects", path: "/admin/lawn-assessments?tab=funnel", adminOnly: true },
   { key: "contracts", label: "Contracts", path: "/admin/contracts", adminOnly: true },
 ];
 

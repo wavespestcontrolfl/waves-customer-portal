@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 /**
  * <AssessmentsHubPage> — two sections of Documents, at /admin/lawn-assessments:
- *   - ?tab=funnel "Photos" — PhotoAssessmentsPage (website photo leads and
+ *   - ?tab=funnel "Prospects" — PhotoAssessmentsPage (website photo leads and
  *                            office-added assessments); the admin default
  *   - ?tab=field  "Lawn"   — LawnAssessmentPanel (turf photo scoring, turf
  *                            profiles, history); the only one a signed-in
@@ -77,7 +77,7 @@ export default function AssessmentsHubPage() {
       className="mx-auto max-w-[1200px] text-ui-body"
     >
       <DocumentsHeader
-        section={tab === TABS.FIELD ? "lawn" : "photos"}
+        section={tab === TABS.FIELD ? "lawn" : "prospects"}
         actions={secondary?.actions}
       />
       {tab === TABS.FIELD ? (

@@ -129,12 +129,12 @@ export const ADMIN_NAV_ITEMS = {
     icon: BookOpen,
     adminOnly: true,
   },
-  // Forms, Lawn, Photos and Contracts are sections of one Documents page (owner 2026-12-23).
+  // Forms, Lawn, Prospects and Contracts are sections of one Documents page (owner 2026-12-23).
   // Each section keeps its own address, so saved links and the role guard are unchanged.
   jobs: {
     id: "jobs",
     keywords: ["forms", "state forms", "wdo", "pre-treat", "certificates", "reports", "service reports", "fdacs", "operations", "assessments", "lawn"],
-    adminKeywords: ["photos", "pest identifier", "contracts", "agreements", "templates", "requests"],
+    adminKeywords: ["prospects", "photos", "pest identifier", "contracts", "agreements", "templates", "requests"],
     path: "/admin/projects",
     sectionPaths: ["/admin/lawn-assessments", "/admin/contracts"],
     label: "Documents",
@@ -214,7 +214,7 @@ export const ADMIN_NAV_ITEMS = {
     icon: Send,
     adminOnly: true,
   },
-  // The Lawn and Photos sections of Documents; metadata stays for usage history.
+  // The Lawn and Prospects sections of Documents; metadata stays for usage history.
   assessments: {
     id: "assessments",
     path: "/admin/lawn-assessments",
