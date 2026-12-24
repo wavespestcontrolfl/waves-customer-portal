@@ -360,7 +360,7 @@ async function preMoveRescheduleUrl(serviceId, service) {
 const LONGEST_ARRIVAL_WINDOW = { start: '10:00', end: null };
 
 // Send-layer blockers the note guards can't see because they live in the
-// TEMPLATE's static text (a broken-render marker like '1970'): discovering them AFTER the move strands a moved visit with
+// TEMPLATE's static text (a broken-render marker like 'Invalid Date'): discovering them AFTER the move strands a moved visit with
 // no SMS, so commit() runs the send layer's own checks on the assembled
 // body pre-move (codex r9 P2).
 function customBodySendBlocked(body) {
@@ -635,7 +635,7 @@ function sanitizeCustomerNote(raw) {
   if (note.length > CUSTOMER_NOTE_MAX_CHARS) return { error: 'note_too_long' };
   // Validate what the PROVIDER will see, not just what was typed: the send
   // path runs normalizeGsmPunctuation before its own guard, and that pass
-  // deletes zero-width chars — "19​70" fuses into "1970" AFTER a raw-text
+  // deletes zero-width chars — "un​defined" fuses into "undefined" AFTER a raw-text
   // check would have passed (codex r4 P2). All content checks below run on
   // the GSM-normalized form (idempotent; ZWJ is preserved so emoji
   // detection is unaffected).
@@ -648,8 +648,8 @@ function sanitizeCustomerNote(raw) {
     return { error: 'note_link_blocked' };
   }
   // The outbound sms-guard rejects bodies containing unsubstituted {vars},
-  // "undefined"/"null"/"1970" etc. AFTER assembly — a note like "Gate code
-  // 1970 still works" would commit the move and then lose the SMS (codex
+  // "undefined"/"null" etc. AFTER assembly — a note like "the code is
+  // null for now" would commit the move and then lose the SMS (codex
   // r2 P2). Run the same guard on the GSM-normalized note pre-move so it
   // fails loudly in the sheet instead. (empty-body/too-long can't trip
   // here: the note is non-blank and ≤200 chars.)

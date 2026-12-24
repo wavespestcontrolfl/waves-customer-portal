@@ -32,8 +32,11 @@ const BROKEN_RENDER_SUBSTRINGS = [
   '[object Object]',
   'NaN/NaN',
   'Invalid Date',
-  '1970',
 ];
+
+// A missing date prints as the computer's day zero: December 31, 1969 in Florida time, January 1, 1970 in UTC. Only that
+// date is refused. "1970" by itself is also a street number, a gate code or part of an invoice number.
+const DAY_ZERO_RE = /\b(?:dec(?:ember)?\.? (?:31(?:st)?,? )?1969|jan(?:uary)?\.? (?:0?1(?:st)?,? )?1970|12[/-]31[/-]1969|0?1[/-]0?1[/-]1970|1969-12-31|1970-01-01)(?!\d)/i;
 
 // (Empty since 2026-07-30: the 'blocked-autopay-pre-charge-waveguard'
 // stopgap is retired — autopay_pre_charge now renders a per-customer
@@ -46,6 +49,8 @@ function hasBrokenRender(body) {
   for (const s of BROKEN_RENDER_SUBSTRINGS) {
     if (lower.includes(s.toLowerCase())) return s;
   }
+  const dayZero = body.match(DAY_ZERO_RE);
+  if (dayZero) return dayZero[0];
   // Standalone "null" word (not "nullify" / "annull") — tighter match than
   // a naive indexOf so we don't reject legit words containing "null".
   if (/\bnull\b/i.test(body)) return 'null';

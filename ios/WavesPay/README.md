@@ -26,6 +26,7 @@ ios/WavesPay/
 │   ├── StaffAlerts.swift     — staff alerts: push registration, badge, taps
 │   ├── NativeBridge.swift    — admin bridge: capabilities, handoffOpen, save-card run
 │   ├── GlassesBridge.swift   — Meta glasses: photos, clips, buttons, voice, GPS lock
+│   ├── WavesVoice.swift      — the one place that speaks, and Apple's voice
 │   ├── CustomerHandoff.swift — isolated customer web view + its bridge
 │   ├── HandoffLock.swift     — hand-off mode flag + Face ID check
 │   ├── SaveCardFlow.swift    — save a card with Tap to Pay, no charge
@@ -182,7 +183,12 @@ page sets that visit (`glassesSetActiveStop`). The app takes the photo, keeps it
 saved." The page uploads the queue when it wakes. While the page's photo window is
 on screen (`glassesSetPhotoWindow`) the page takes the press itself, so one press
 never gives two photos: `captureButton` carries `handledByApp` when the app took it.
-All presses go through `handleCapturePress`; double press and hold do nothing yet.
+All presses go through `handleCapturePress`. Double press and hold do nothing yet.
+
+Everything Waves says goes through one function, `WavesVoice.say` (`WavesVoice.swift`):
+the first voice of `speakers` that is ready says the whole message. A voice only makes
+sound; the driving, hand-off and output rules stay in `GlassesBridge`.
+The glasses panel shows which voice speaks (`voiceName` in the status).
 
 Photos travel over Bluetooth, which needs `external-accessory` and
 `com.meta.ar.wearable` in `project.yml`. **Take both out before a TestFlight or App
