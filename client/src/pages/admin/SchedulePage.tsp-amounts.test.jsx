@@ -16,7 +16,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
 }));
 
 // A per-gallon (tank) row: the label band's low end in fl oz per gallon. Spot
-// treatment keeps it off the pest perimeter 4 oz house default.
+// treatment keeps it off the pest perimeter start.
 const TANK = {
   id: 'tank-concentrate', name: 'Fixture tank concentrate', category: 'insecticide',
   application_method: 'spot_treatment', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal',

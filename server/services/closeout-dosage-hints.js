@@ -317,8 +317,23 @@ async function loadFootprintDims({ svc, property, customer, isPrimary, estimateD
   }
 }
 
-function resolveLinearPerimeter({ property, estimateDims, estimateSizing = {}, customer, isPrimary, footprintDims }) {
+// A roof outline runs past the walls and is sometimes another building's (one read 695 ft for 176). Take off the overhang, and drop it,
+// its area too, when it is far from what the first floor's living area comes to (owner 2026-12-24).
+const OVERHANG_FT = 8;
+const LIVING_AROUND = 5.5; // feet around per side of the living area; client/src/lib/pest-tanks.js AROUND.living
+function trustedOutline(footprintDims, { estimateDims, estimateSizing, lookupDims }) {
+  const feet = firstPos(footprintDims.linearFtPerimeter) ? footprintDims.linearFtPerimeter - OVERHANG_FT : null;
+  if (!(feet > 0)) return footprintDims;
+  const living = firstPos(estimateDims.homeSqFt, estimateSizing.homeSqFt, lookupDims.homeSqFt);
+  const expected = living && lookupDims.stories ? LIVING_AROUND * Math.sqrt(living / lookupDims.stories) : null;
+  if (expected && (feet < 0.8 * expected || feet > 1.4 * expected)) return {};
+  return { ...footprintDims, linearFtPerimeter: feet };
+}
+
+function resolveLinearPerimeter({ property, estimateDims, estimateSizing = {}, customer, isPrimary, footprintDims, attached = false }) {
   if (firstPos(property?.linear_ft_perimeter)) return { linearFtPerimeter: Math.round(Number(property.linear_ft_perimeter)), linearFtSource: 'property' };
+  // Shared walls: only a size a technician saved counts.
+  if (attached) return { feetUnknown: true };
   if (firstPos(estimateDims.linearFtPerimeter)) return { linearFtPerimeter: Math.round(Number(estimateDims.linearFtPerimeter)), linearFtSource: 'estimate' };
   if (firstPos(estimateSizing.linearFtPerimeter)) return { linearFtPerimeter: Math.round(Number(estimateSizing.linearFtPerimeter)), linearFtSource: 'estimate_sizing' };
   if (isPrimary && firstPos(customer?.linear_ft_perimeter)) return { linearFtPerimeter: Math.round(Number(customer.linear_ft_perimeter)), linearFtSource: 'customer' };
@@ -334,10 +349,11 @@ function resolveHomeSqftSource(estimateDims, estimateSizing, lookupDims, footpri
 }
 
 // What sets the feet around a home: the building's outline, else its living area over its floors. Null when neither is known.
-function resolveFirstFloorSqft({ homeSqft, estimateDims, lookupDims, footprintDims }) {
+function resolveFirstFloor({ homeSqft, estimateDims, lookupDims, footprintDims }) {
   const outline = firstPos(estimateDims.footprintSqFt, footprintDims.footprintSqft, lookupDims.footprintSqFt);
-  if (outline) return Math.round(outline);
-  return homeSqft && lookupDims.stories ? Math.round(homeSqft / lookupDims.stories) : null;
+  if (outline) return { firstFloorSqft: Math.round(outline), firstFloorSource: 'outline' };
+  if (homeSqft && lookupDims.stories) return { firstFloorSqft: Math.round(homeSqft / lookupDims.stories), firstFloorSource: 'living' };
+  return { firstFloorSqft: null, firstFloorSource: null };
 }
 
 function boraCareDosageSpread(args) {
@@ -354,11 +370,12 @@ function buildDosageHints({ areas, estimateDims, estimateSizing = {}, lookupDims
   const fallbackLawn = firstPos(estimateDims.lawnSqFt, estimateSizing.lawnSqFt);
   const lawnSqft = exactLawn || fallbackLawn || null;
   const propertyType = resolvePropertyType({ property, customer, isPrimary, estimateDims });
-  const linearFields = resolveLinearPerimeter({ property, estimateDims, estimateSizing, customer, isPrimary, footprintDims });
+  const attached = isMultiUnitProperty({ property, customer, isPrimary, estimateDims, lookupDims });
+  const linearFields = resolveLinearPerimeter({ property, estimateDims, estimateSizing, customer, isPrimary, footprintDims, attached });
   return {
     homeSqft: homeSqft ? Math.round(homeSqft) : null,
     homeSqftSource: resolveHomeSqftSource(estimateDims, estimateSizing, lookupDims, footprintDims),
-    firstFloorSqft: resolveFirstFloorSqft({ homeSqft, estimateDims, lookupDims, footprintDims }),
+    ...resolveFirstFloor({ homeSqft, estimateDims, lookupDims, footprintDims }),
     ...linearFields,
     mosquitoAreaSqft: mosquitoAreaSqft ? Math.round(mosquitoAreaSqft) : null,
     mosquitoAreaEstimated,
@@ -389,9 +406,10 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
       loadLookupDims(address, deps),
       isPrimary ? db('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft').catch(() => null) : Promise.resolve(null),
     ]);
-    const footprintDims = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
+    const outline = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
+    const footprintDims = trustedOutline(outline, { estimateDims, estimateSizing, lookupDims });
     return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand };
   } catch { return null; }
 }
 
-module.exports = { loadCloseoutDosageHints };
+module.exports = { loadCloseoutDosageHints, resolveVisitContext };

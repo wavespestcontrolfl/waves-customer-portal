@@ -90,11 +90,9 @@ function dashboardFixture(api, method = 'GET') {
   };
   if (api === '/admin/dashboard/core-kpis') return coreKpis;
   if (api === '/admin/dashboard/compare') return { deltas: { revenue: 10 }, period: { series: [] }, against: { series: [], label: 'Last month' } };
-  if (api === '/admin/dashboard/sales-capture') return { captured: 500, missed: 100, captureRate: 83, wonCount: 4, lostCount: 1 };
   if (api === '/admin/dashboard/today-completion') return { date: '2026-09-11', completed: 4, total: 5, remaining: 1, cancelled: 0, noShow: 0 };
   if (api === '/admin/billing-health') return { summary: { total_billable: 173, autopay_active: 70, autopay_chargeable: 70, autopay_unchargeable: 0, autopay_paused: 0, no_payment_method: 0, failed_last_30_days: 0, in_retry_queue: 0, escalated_last_30_days: 0, expiring_cards_60_days: 0, charged_this_month: 10 } };
   if (api === '/admin/dashboard/alerts') return { alerts: [] };
-  if (api === '/admin/dashboard/funnel') return { funnel: { sent: 5, viewed: 4, accepted: 2, declined: 1, pending: 2 }, rates: { view_rate: 80, close_rate: 40, decline_rate: 20 }, by_service: [] };
   if (api === '/admin/dashboard/profit-by-zip') return { zips: [] };
   if (api === '/admin/dashboard/aging') return { aging: { current: 300, days_30: 150 }, invoice_count: 2, total_outstanding: 450, total_overdue: 150 };
   if (api === '/admin/dashboard/mrr-trend') return { trend: [], avg_growth_pct: 2 };

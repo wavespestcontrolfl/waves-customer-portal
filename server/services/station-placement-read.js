@@ -8,15 +8,20 @@
 const sharp = require('sharp');
 const R = require('./roof-imagery-geometry');
 const G = require('./station-placement-geometry');
+const { FRAME: MAP, photoName, countyFrameUrl } = require('./station-map-photo');
+const { MAX_ACTIVE_STATIONS } = require('./termite-stations');
 const { rodentBaitBracketFor } = require('./pricing-engine/service-pricing');
 
 const CROP_METERS = 66;
 const FEET_PER_METER = 1 / 0.3048;
 const VIEW_FT = 150;
 const VIEW_PX = 1024;
-const MAP = Object.freeze({ width: 640, height: 340, zoom: 20 });
 const PIN_RADIUS = 0.035;
 const HIDDEN_TENTHS = 5;
+const MAX_OUTPUT_TOKENS = 4000;
+// The roof read must be the booked home's: the middle of its outline (or its map point) is on that roof or this close to it.
+const HOME_WITHIN_FT = 15;
+const PHOTO_EDGE = 5;
 const EDGE = 0.02;
 const MIN_HOUSE_SQFT = 300;
 // The roof-read's Sarasota source covers only the city; the county's own covers all of it.
@@ -67,8 +72,8 @@ const SCHEMA = {
 
 // ── The photo ─────────────────────────────────────────────────────────────
 
-async function fetchPhoto(source, lat, lng) {
-  const res = await fetch(R.exportRequestUrl(source, lat, lng, { cropMeters: CROP_METERS }), { signal: AbortSignal.timeout(20000) });
+async function fetchPhoto(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`county photo ${res.status}`);
   const buffer = Buffer.from(await res.arrayBuffer());
   const check = await R.inspectAerialBuffer(buffer);
@@ -104,12 +109,14 @@ async function homeOutline(photo, feetPerPixel, rings) {
   return rings.map((ring, i) => G.slide(ring, shifts[i])).find((ring) => G.pointInPolygon({ x: 0, y: 0 }, ring)) || null;
 }
 
-/** What to send for one home: { frame, request }, or null when there is no county photo to read. Throws when a fetch fails. */
+/** What to send for one home: { frame, request } and the picture its map will show (mapPhoto), or null when there is no county photo to read. Throws when a fetch fails. */
 async function buildRead({ lat: rawLat, lng: rawLng, county }) {
   const [lat, lng] = [R.roundCentre(rawLat), R.roundCentre(rawLng)];
   const source = sourceFor(county, lat, lng);
   if (!source) return null;
-  const [photo, rings] = await Promise.all([fetchPhoto(source, lat, lng), fetchOutlines(county, lat, lng)]);
+  const [photo, mapPhoto, rings] = await Promise.all([
+    fetchPhoto(R.exportRequestUrl(source, lat, lng, { cropMeters: CROP_METERS })), fetchPhoto(countyFrameUrl(source, { lat, lng })), fetchOutlines(county, lat, lng),
+  ]);
   const { width } = await sharp(photo).metadata();
   const feetPerPixel = (CROP_METERS * FEET_PER_METER) / width;
   const outline = await homeOutline(photo, feetPerPixel, rings);
@@ -123,10 +130,11 @@ async function buildRead({ lat: rawLat, lng: rawLng, county }) {
   const line = outline ? `<polygon points="${outline.map(at).join(' ')}" fill="none" stroke="#ff0" stroke-width="3"/>` : '';
   const image = await sharp(view).composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${VIEW_PX}" height="${VIEW_PX}">${line}</svg>`) }]).jpeg({ quality: 88 }).toBuffer();
   return {
-    frame: { lat, lng, source: source.source, x: centre.x, y: centre.y },
+    frame: { lat, lng, photo: photoName(source, { lat, lng }), x: centre.x, y: centre.y },
+    mapPhoto,
     request: {
       contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: image.toString('base64') } }, { text: prompt(!!outline) }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 4000, thinkingConfig: { thinkingLevel: 'LOW' } },
+      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: MAX_OUTPUT_TOKENS, thinkingConfig: { thinkingLevel: 'LOW' } },
     },
   };
 }
@@ -152,39 +160,64 @@ function pinAt(frame, spot) {
     cx: 0.5 + spot.x / feetPerPixel / MAP.width,
     cy: 0.5 + spot.y / feetPerPixel / MAP.height,
     r: PIN_RADIUS,
-    ref: { lat: frame.lat, lng: frame.lng, ...MAP, photo: frame.source },
+    ref: { lat: frame.lat, lng: frame.lng, ...MAP, photo: frame.photo },
   };
 }
 
+// { points, gap }: `gap` is a paved stretch of over 30 ft with no soil for a termite station, { feet, side }, for the office.
+const DRILL_FT = 30;
+const sideOf = (p, house) => {
+  const [dx, dy] = [p.x - middle(house.map((q) => q.x)), p.y - middle(house.map((q) => q.y))];
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : (dy > 0 ? 'south' : 'north');
+};
 function spotsFor(program, { house, by, door, cover, count }) {
   const [cages, patios, paved, water] = ['cage', 'patio', 'driveway', 'water'].map(by);
   if (program === 'termite') {
     const route = G.routeAround(house, cages, G.TERMITE_OFFSET_FT, { patios, water });
-    return G.placeTermite(route, house, [...paved, ...patios]).map((d) => G.pointAt(route, d));
+    const hard = [...paved, ...patios];
+    const spots = G.placeTermite(route, house, hard);
+    const gap = G.longestPaved(route, hard);
+    return { points: spots.map((d) => G.pointAt(route, d)), gap: gap?.feet > DRILL_FT ? { feet: gap.feet, side: sideOf(gap.mid, house) } : null };
   }
   const wall = G.routeAround(house, [], G.RODENT_OFFSET_FT, { water });
   const outside = G.routeAround(house, cages, G.RODENT_OFFSET_FT, { patios, water });
-  return G.placeRodent(wall, house, count, { outside, blocked: [...cages, ...patios], paved, cover, door }).map((d) => G.pointAt(wall, d));
+  return { points: G.placeRodent(wall, house, count, { outside, blocked: [...cages, ...patios], paved, cover, door }).map((d) => G.pointAt(wall, d)), gap: null };
 }
 
-/**
- * The model's answer as { spots } or { blank: reason }. Never a guess: a shared roof, a roof under trees, a bad answer or a
- * home that does not fit the map gives a blank map. `quoted` is the number on the estimate, or null.
- */
-function readSpots(answer, { frame, program, quoted = null }) {
+// A shape that runs to the photo's edge goes on past it, nobody knows how far.
+const cutOff = (points) => points.some((p) => Math.min(p.x, p.y) < PHOTO_EDGE || Math.max(p.x, p.y) > 1000 - PHOTO_EDGE);
+
+// The booked home's roof in feet, or why there is none to trust: a bad answer, a shared roof, one under trees or another home's.
+function houseIn(answer, frame, feet) {
   if (!validAnswer(answer)) return { blank: 'bad_answer' };
-  if (answer.home === 'attached') return { blank: 'shared_roof' };
-  if (answer.home === 'hidden' || answer.hidden_tenths >= HIDDEN_TENTHS) return { blank: 'roof_hidden' };
-  const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
+  const unread = answer.hidden_tenths >= HIDDEN_TENTHS ? 'roof_hidden' : { attached: 'shared_roof', hidden: 'roof_hidden' }[answer.home];
+  if (unread) return { blank: unread };
+  if ([answer.roof, ...answer.areas.filter((area) => area.kind === 'cage').map((area) => area.points)].some(cutOff)) return { blank: 'off_the_map' };
   const house = answer.roof.map(feet);
   // Crossed walls or a sliver is not a house: spots around it would be nonsense.
   if (G.polygonArea(house) < MIN_HOUSE_SQFT || !G.isSimplePolygon(house)) return { blank: 'bad_answer' };
-  const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
-  const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
-  const spots = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) }).map((spot) => pinAt(frame, spot));
-  if (!spots.length || (program === 'rodent' && spots.length < count)) return { blank: 'no_room' };
-  if (spots.some((pin) => Math.min(pin.cx, pin.cy) < EDGE || Math.max(pin.cx, pin.cy) > 1 - EDGE)) return { blank: 'off_the_map' };
-  return { spots };
+  const target = { x: frame.x, y: frame.y };
+  if (!G.pointInPolygon(target, house) && G.distanceToPolygonEdge(target, house) > HOME_WITHIN_FT) return { blank: 'other_roof' };
+  return { house };
 }
 
-module.exports = { buildRead, readSpots };
+/**
+ * The model's answer as { spots } or { blank: reason }. Never a guess: a roof that can't be trusted or a home that does not
+ * fit the map gives a blank map. `quoted` is the number on the estimate, or null.
+ */
+function readSpots(answer, { frame, program, quoted = null }) {
+  const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
+  const { house, blank } = houseIn(answer, frame, feet);
+  if (blank) return { blank };
+  const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
+  const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
+  if ([house, ...by('cage')].flat().some((p) => Math.max(Math.abs(p.x), Math.abs(p.y)) > G.ROOM_FT)) return { blank: 'off_the_map' };
+  const { points, gap } = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) });
+  const spots = points.map((point) => pinAt(frame, point));
+  if (!spots.length || (program === 'rodent' && spots.length < count)) return { blank: 'no_room' };
+  if (spots.length > MAX_ACTIVE_STATIONS) return { blank: 'too_many' };
+  if (spots.some((pin) => Math.min(pin.cx, pin.cy) < EDGE || Math.max(pin.cx, pin.cy) > 1 - EDGE)) return { blank: 'off_the_map' };
+  return { spots, gap };
+}
+
+module.exports = { buildRead, readSpots, MAX_OUTPUT_TOKENS };

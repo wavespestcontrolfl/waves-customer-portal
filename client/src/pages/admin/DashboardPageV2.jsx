@@ -95,7 +95,7 @@ function DashboardPageV2({ isMobile }) {
     isMobile ? mobileTab : "all", periodQS,
   );
   const {
-    data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
+    data, kpis, compare, aging, mrrTrend, cohort, capAlloc,
     callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines, mix,
     revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
     mrrBridge, recurringPlansBridge, revenueOverview, profitByZip, churnReasons, staleVisits, buyerView,
@@ -212,8 +212,6 @@ function DashboardPageV2({ isMobile }) {
           errors={errors}
           onRetry={retryFeed}
           compare={compare}
-          salesCapture={salesCapture}
-          funnel={funnel}
           revenueByCity={revenueByCity}
           capAlloc={capAlloc}
           callsBySource={callsBySource}

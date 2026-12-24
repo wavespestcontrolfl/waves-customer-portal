@@ -1818,6 +1818,9 @@ const CLASSES = [
   { // call-booking-rain-flag.js — one notice per phone-booked visit
     key: 'call_booking_rain', categories: ['schedule'], prefix: 'call-booking-rain:', rule: callBookingRainSettled,
   },
+  { // station-placement.js — one notice per install visit whose station plan needs a person to know
+    key: 'station_placement', categories: ['schedule'], prefix: 'station-placement:', rule: reserviceVisitClosed,
+  },
   { // call-last-name-lookup.js — one suggestion per customer
     key: 'call_last_name_suggestion', categories: ['customer'], prefix: SUGGESTION_KEY_PREFIX, rule: lastNameSaved,
   },
