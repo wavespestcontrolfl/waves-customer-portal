@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-/** DEV HARNESS: the Dashboard Overview with Alerts folded in, from the real admin parts, with made-up people */
+/** DEV HARNESS: the Dashboard as it is, with the bell as the one place to act, from the real admin parts, with made-up people */
 import React, { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -8,13 +8,14 @@ import '../styles/brand-tokens.css';
 import '../styles/admin-dark.css';
 import '../styles/admin-waves.css';
 import '../styles/admin-bell.css';
-import { Badge, Button, Card, CardBody, SearchInput, Sheet, SheetBody, SheetFooter, SheetHeader, Tab, TabList, Tabs, Textarea, UiSurface } from '../components/ui';
+import { Badge, Button, Card, CardBody, SearchInput, Sheet, SheetBody, SheetFooter, SheetHeader, Textarea, UiSurface } from '../components/ui';
 import AdminCommandHeader from '../components/admin/AdminCommandHeader';
 import { AdminMobileTitleContext } from '../components/admin/AdminMobileTitleContext';
 import { getAdminMobileTabs } from '../config/adminNavigation';
 import SliderCard from '../components/dashboard/SliderCard';
 import { buildMoneyCards } from '../pages/admin/dashboard/money-cards';
-import CallRow from '../pages/admin/calls/CallRow';
+import CallRow, { CallSection } from '../pages/admin/calls/CallRow';
+import { ChevronRight, X } from 'lucide-react';
 import BoxWithTools from '../components/admin/BoxWithTools';
 import DictationButton from '../components/tech/DictationButton';
 import ActionSlider from '../components/admin/ActionSlider';
@@ -29,30 +30,32 @@ const STREETS = ['Sample Palm Way', 'Sample Heron Ct', 'Sample Oak Dr', 'Sample 
 const CITIES = ['Bradenton', 'Sarasota', 'Venice', 'Parrish', 'North Port'];
 const address = (i) => `${100 + i * 37} ${pick(STREETS, i)}, ${pick(CITIES, i + 2)}`;
 const WORK = ['quarterly pest control', 'lawn care', 'termite treatment', 'rodent control', 'mosquito control'];
-const ASKED = ['Ants in the kitchen. Wants a visit this week.', 'Roaches in the garage. Asked for a price.', 'Brown patches in the front lawn.', 'Heard scratching in the attic at night.', 'Moving in Friday. Wants the house sprayed first.', 'Mosquitoes around the pool. Asked about monthly service.'];
 let n = 0;
-const make = (count, group, row) => Array.from({ length: count }, (_, i) => ({ id: n, name: name(n), address: address(n), work: pick(WORK, n), no: n++, group, ...row(i) }));
-const usd = (v) => `$${v.toLocaleString()}`;
-const forWork = (kind, amount, id) => `${usd(amount)} ${kind.toLowerCase()} for ${pick(WORK, id)}`;
-const OWED = [500, 400, 300, 200, 100];
+// Hours ago, what happened, one line about it, and the record View opens.
+const day = new Date(); day.setUTCHours(14, 40, 0, 0);
+const at = (hours) => new Date(day - hours * 36e5).toISOString();
 const ITEMS = [
-  ...make(12, 'Leads', (i) => ({ about: pick(ASKED, i) })),
-  ...make(2, 'Estimates', (i) => ({ doc: 'Estimate', amount: [540, 450][i], status: `Expires ${['tomorrow', 'Saturday'][i]}` })),
-  ...make(6, 'Estimates', (i) => ({ doc: 'Estimate', unsent: true, amount: [890, 465, 720, 310, 540, 199][i], status: 'Not sent' })),
-  ...make(10, 'Estimates', (i) => ({ status: 'Needs an estimate', about: pick(ASKED, i + 3) })),
-  ...make(5, 'Invoices', (i) => ({ doc: 'Invoice', amount: OWED[i], status: `${112 - i * 7} days overdue`, late: true })),
-  ...make(10, 'Invoices', (i) => ({ doc: 'Invoice', unsent: true, amount: [189, 129, 245, 99, 169, 310, 149, 119, 205, 139][i], status: 'Not sent' })),
-  ...make(8, 'Visits', (i) => ({ doc: 'Visit', amount: [89, 65, 145, 120, 75][i % 5], status: `${i + 1} day${i ? 's' : ''} overdue`, late: true })),
-].map((x) => (x.doc ? { ...x, about: x.doc === 'Visit' ? x.work[0].toUpperCase() + x.work.slice(1) : forWork(x.doc, x.amount, x.no) } : x));
+  [0.2, 'Estimate viewed', 'Opened twice today. $540 for termite treatment.', 'Estimate', 540, 2],
+  [0.6, 'New lead', 'Ants in the kitchen. Wants a visit this week.', null, 0, 0],
+  [1.1, 'Estimate accepted', '$89 for quarterly pest control.', 'Estimate', 89, 0],
+  [1.7, 'Estimate expires tomorrow', '$450 for rodent control.', 'Estimate', 450, 3],
+  [17, 'Payment failed', '$129 for lawn care. Card declined.', 'Invoice', 129, 1],
+  [19, 'Invoice 30 days overdue', '$219 for mosquito control.', 'Invoice', 219, 4],
+  [21, 'Estimate declined', '$720 for termite treatment. Price too high.', 'Estimate', 720, 2],
+].map(([hours, status, about, doc, amount, w], i) => ({ id: i, no: i, name: name(i), address: address(i), work: WORK[w], at: at(hours), status, about, doc, amount, late: /failed|overdue/.test(status) }));
+const usd = (v) => `$${v.toLocaleString()}`;
 const badge = (x, q) => (!x.status && !q.called.includes(x.id) ? null : q.called.includes(x.id) ? { label: 'Calling…', tone: 'accent' } : { label: x.status, tone: x.late ? 'alert' : 'neutral' });
 const first = (x) => x.name.split(' ')[0];
 const draftText = (x) => {
   const hi = `Hi ${first(x)}, this is Waves Pest Control.`;
-  if (x.doc === 'Visit') return `${hi} We still need to finish your ${x.work} visit. What day works for you?`;
-  if (x.unsent) return `${hi} Here is your ${x.doc.toLowerCase()} for ${usd(x.amount)}: [${x.doc.toLowerCase()} link]`;
-  if (x.doc === 'Invoice') return `${hi} Your invoice for ${usd(x.amount)} is past due. You can view and pay it here: [invoice link]`;
-  if (x.doc) return `${hi} Your ${usd(x.amount)} estimate ${x.status.toLowerCase().replace('saturday', 'Saturday')}. You can view and approve it here: [estimate link]`;
-  return `Hi ${first(x)}, this is Waves Pest Control. Thanks for reaching out. When is a good time to call you?`;
+  const work = `${usd(x.amount)} estimate for ${x.work}`;
+  if (x.status === 'Payment failed') return `${hi} Your ${usd(x.amount)} payment for ${x.work} did not go through. You can update your card here: [invoice link]`;
+  if (x.doc === 'Invoice') return `${hi} Your ${usd(x.amount)} invoice for ${x.work} is past due. You can view and pay it here: [invoice link]`;
+  if (/viewed/.test(x.status)) return `${hi} Do you have any questions about your ${work}? You can approve it here: [estimate link]`;
+  if (/expires/.test(x.status)) return `${hi} Your ${work} expires tomorrow. You can approve it here: [estimate link]`;
+  if (/accepted/.test(x.status)) return `${hi} Thanks for approving your ${work}. What day works best for your first visit?`;
+  if (/declined/.test(x.status)) return `${hi} Thanks for letting us know about your ${work}. Is there anything we can change to make it work for you?`;
+  return `${hi} Thanks for reaching out. When is a good time to call you?`;
 };
 
 // Opens in place, already written: Send as it is, or change it first.
@@ -99,11 +102,11 @@ function useQueue() {
   const finish = (x, how) => { setGone((g) => [...g, { id: x.id, how }]); setTexting(null); setViewing(null); };
   // Call is CallBridgeLink in the portal: the Waves line rings your phone, then connects the customer.
   const actionsFor = (x, inDoc) => {
-    const wasCalled = called.includes(x.id);
-    const call = { key: 'call', label: wasCalled ? 'Done' : 'Call', 'aria-label': `${wasCalled ? 'Done with' : 'Call'} ${x.name}`, onClick: () => (wasCalled ? finish(x, 'done') : setCalled((c) => [...c, x.id])) };
-    const text = { key: 'text', label: x.unsent ? 'Send' : 'Text', 'aria-label': `${x.unsent ? 'Send to' : 'Text'} ${x.name}`, onClick: () => setTexting(x) };
+    const call = { key: 'call', label: 'Call', 'aria-label': `Call ${x.name}`, onClick: () => setCalled((c) => [...c, x.id]) };
+    const text = { key: 'text', label: 'Text', 'aria-label': `Text ${x.name}`, onClick: () => setTexting(x) };
     const view = x.doc && !inDoc && { key: 'view', label: 'View', 'aria-label': `View ${x.doc.toLowerCase()} for ${x.name}`, onClick: () => { setTexting(null); setViewing(x); } };
-    return (x.unsent ? [text, view, call] : x.doc === 'Visit' ? [view, call, text] : [call, text, view]).filter(Boolean);
+    const done = !inDoc && { key: 'done', label: 'Done', 'aria-label': `Done with ${x.name}`, onClick: () => finish(x, 'done') };
+    return [call, text, view, done].filter(Boolean);
   };
   const lastGone = gone[gone.length - 1];
   const last = lastGone && { ...ITEMS.find((x) => x.id === lastGone.id), how: lastGone.how };
@@ -117,7 +120,7 @@ function Row({ x, q }) {
   const [open, setOpen] = useState(false);
   const texting = q.texting === x && !q.viewing;
   return (
-    <CallRow id={x.id} name={x.name} status={badge(x, q)} preview={x.about} strong open={open} onToggle={() => setOpen(!open)}
+    <CallRow id={x.id} name={x.name} status={badge(x, q)} at={x.at} preview={x.about} strong open={open} onToggle={() => setOpen(!open)}
       actions={texting ? [] : q.actionsFor(x)} note={texting ? <TextBox x={x} q={q} /> : null}>
       <div className="px-4 pb-3"><Place x={x} /></div>
     </CallRow>
@@ -131,36 +134,33 @@ const Place = ({ x }) => (
 const Undo = ({ q }) => q.last && (
   <Card><CardBody className="flex items-center justify-between !py-1.5 text-14"><span className="flex min-h-11 items-center">{q.last.name} {q.last.how}</span>{q.last.how === 'done' && <Button variant="ghost" onClick={q.undo}>Undo</Button>}</CardBody></Card>
 );
-const GROUPS = ['Leads', 'Estimates', 'Invoices', 'Visits'];
-const PAGE = 3;
-// The three arrow rows on today's Overview become this card: the counts are the tabs, the people sit under them.
-function Needs({ q }) {
-  const [tab, setTab] = useState(GROUPS[0]);
-  const [limit, setLimit] = useState(PAGE);
-  const of = (g) => q.open.filter((x) => x.group === g);
-  const count = (g) => (g === 'Invoices' ? usd(of(g).filter((x) => x.late).reduce((s, x) => s + x.amount, 0)) : of(g).length);
-  const rows = of(tab);
+// The bell, opened. Only what a customer did or needs, newest first, each with its buttons.
+function Notifications({ q, onClose }) {
   return (
-    <Card className="overflow-hidden">
-      <Tabs value={tab} onValueChange={(g) => { setTab(g); setLimit(PAGE); q.closeText(); }}>
-        <TabList aria-label="Needs you" className="!grid grid-cols-4 !gap-0">{GROUPS.map((g) => (
-          <Tab key={g} value={g} className="!flex !h-auto min-w-0 !flex-col items-center !px-0 !py-3">
-            <span className="u-nums text-18 font-semibold leading-tight text-[var(--waves-navy)]">{count(g)}</span><span className="text-14 leading-tight">{g}</span>
-          </Tab>))}</TabList>
-      </Tabs>
-      {rows.slice(0, limit).map((x) => <Row key={x.id} x={x} q={q} />)}
-      {!rows.length && <CardBody>All clear</CardBody>}
-      {rows.length > limit && <div className="border-0 border-t border-solid border-[var(--border-subtle)] p-3"><Button className="w-full" aria-label={`Load more ${tab.toLowerCase()}`} onClick={() => setLimit((n) => n + 10)}>Load</Button></div>}
-    </Card>
+    <div role="dialog" aria-modal="true" aria-label="Notifications" className="admin-bell-panel admin-bell-panel--mobile" style={{ zIndex: 96 }}>
+      <div className="admin-bell-header"><h2 className="admin-bell-title">Notifications</h2><div className="admin-bell-header-actions"><button type="button" className="admin-bell-close waves-focus-ring" onClick={onClose} aria-label="Close"><X size={20} aria-hidden /></button></div></div>
+      <div className="admin-bell-scroll" style={{ background: 'var(--surface-page)' }}>
+        <UiSurface density="comfortable" className="space-y-5 p-4 pb-36 text-ui-body text-zinc-900">
+          <Undo q={q} />
+          <CallSection rows={q.open} renderRow={(x) => <Row key={x.id} x={x} q={q} />} />
+          {!q.open.length && <Card><CardBody>All clear</CardBody></Card>}
+        </UiSurface>
+      </div>
+      {q.viewing && <DocSheet x={q.viewing} q={q} onClose={q.closeView} />}
+    </div>
   );
 }
 
-// Same strip as KeyNumbers.jsx TodayStrip, without its three arrow rows.
+const NEEDS = [['8', 'overdue visits'], ['$1,500', 'overdue invoices'], ['12', 'leads waiting']];
+// Same strip as KeyNumbers.jsx TodayStrip.
 const Today = () => (
-  <Card><div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-5 p-4">
+  <Card className="overflow-hidden"><div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-5 p-4">
     <div><div className="u-nums text-28 font-semibold leading-none text-[var(--waves-navy)]">$0</div><div className="mt-1.5 text-14 text-ink-secondary">per tech today</div></div>
     <div><div className="mb-1.5 flex gap-1" aria-hidden>{[0, 1, 2, 3].map((i) => <span key={i} className="h-3 min-w-0 flex-1 rounded-[3px]" style={{ background: 'var(--border-default)' }} />)}</div><div className="text-14 text-ink-secondary"><b className="font-semibold text-zinc-900">0 of 4</b> stops done</div></div>
-  </div></Card>
+  </div>
+  <ul aria-label="Needs you" className="m-0 list-none border-0 border-t border-solid border-[var(--border-default)] p-0">{NEEDS.map(([value, label], i) => (
+    <li key={label} className={`flex min-h-[48px] items-center gap-2 border-0 border-solid border-[var(--border-default)] px-4 text-16 ${i ? 'border-t' : ''}`}><b className="u-nums font-semibold text-[var(--waves-navy)]">{value}</b><span className="min-w-0 flex-1 text-14 text-ink-secondary">{label}</span><ChevronRight size={18} aria-hidden /></li>))}</ul>
+  </Card>
 );
 
 const days = (month, totals) => totals.map((total, i) => ({ date: `2026-${month}-${String(i + 1).padStart(2, '0')}`, total }));
@@ -171,16 +171,14 @@ const REVENUE = buildMoneyCards({
 }, { cashForecast: { status: 403 } })[0];
 
 function Dashboard() {
-  const q = useQueue();
   const [view, setView] = useState('key');
   return (
     <>
-      <div className="mb-3"><SearchInput aria-label="Search" value={q.query} onChange={(e) => q.setQuery(e.target.value)} /></div>
+      <div className="mb-3"><SearchInput aria-label="Search" defaultValue="" /></div>
       <AdminCommandHeader title="Dashboard" sections={[{ key: 'key', label: 'Overview' }, { key: 'reports', label: 'Reports' }]} activeKey={view} onSectionChange={setView} ariaLabel="Dashboard views" navGridClassName="grid-cols-2" sticky={false} />
       {view === 'reports' ? <Card><CardBody>Reports stays as it is, without the Alerts card.</CardBody></Card> : (
-        <div className="space-y-4"><Today /><Undo q={q} /><Needs q={q} /><SliderCard title={REVENUE.title} slides={REVENUE.slides} /></div>
+        <div className="space-y-4"><Today /><SliderCard title={REVENUE.title} slides={REVENUE.slides} /></div>
       )}
-      {q.viewing && <DocSheet x={q.viewing} q={q} onClose={q.closeView} />}
     </>
   );
 }
@@ -188,6 +186,8 @@ function Dashboard() {
 const TABS = getAdminMobileTabs('admin').map((t) => [t.icon, t.label, t.id === 'communications' && 5]);
 
 function Shell() {
+  const q = useQueue();
+  const [bell, setBell] = useState(true); // opens on the bell
   return (
     <div className="admin-shell-v2" style={{ display: 'flex', height: '100dvh', overflow: 'hidden', background: 'var(--surface-page)', color: 'var(--text-primary)' }}>
       <div className="admin-mobile-topbar" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: 52, display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px', zIndex: 90 }}>
@@ -195,7 +195,7 @@ function Shell() {
         <div style={{ flex: 1 }}><span className="admin-mobile-title">Dashboard</span></div>
         <span aria-hidden className="flex h-11 w-11 items-center justify-center text-[color:var(--waves-navy)]"><WavesFace /></span>
         <span aria-hidden className="flex h-11 w-11 items-center justify-center text-[color:var(--waves-navy)]"><SolidQrCode /></span>
-        <span aria-hidden className="flex h-11 w-11 items-center justify-center text-[color:var(--waves-navy)]"><SolidBell /></span>
+        <button type="button" aria-label={`Notifications, ${q.open.length}`} onClick={() => setBell(true)} className="u-focus-ring relative flex h-11 w-11 cursor-pointer items-center justify-center border-0 bg-transparent text-[color:var(--waves-navy)]"><SolidBell />{q.open.length > 0 && <span className="absolute right-0 top-0 flex h-[22px] min-w-[22px] items-center justify-center rounded-full text-14 text-white" style={{ background: '#C8312F' }}>{q.open.length}</span>}</button>
       </div>
       <main className="admin-main" style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '68px 16px 72px', boxSizing: 'border-box' }}>
         <AdminMobileTitleContext.Provider value="Dashboard"><UiSurface density={"comfortable"} className="pb-36 text-ui-body text-zinc-900"><Dashboard /></UiSurface></AdminMobileTitleContext.Provider>
@@ -207,6 +207,7 @@ function Shell() {
             <span style={{ fontSize: 14, lineHeight: 1.1, fontWeight: 500 }}>{label}</span>
           </span>))}</div>
       </nav>
+      {bell && <Notifications q={q} onClose={() => setBell(false)} />}
     </div>
   );
 }
