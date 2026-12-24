@@ -47,7 +47,7 @@
  * A fourth kind, needs_time (owner 2026-12-23): staff promised on the call to send a visit time and
  * the call names no day, so no day view would ever list it (only the bell did). An open schedule_visit
  * promise is the evidence. It shows on TODAY only, until the promise closes, the call's customer has a
- * new visit booked after the call (not a later visit of a series), or a quote to book from, or Dismiss.
+ * new visit booked after the call (not a later visit of a series, nor an included follow-up), or a quote to book from, or Dismiss.
  *
  * Carried over (owner 2026-12-23): a confirmed or day_only row whose day passed with nothing booked
  * stays on TODAY's list, marked overdue, for OVERDUE_DAYS. A day_only one then also clears on any new
@@ -275,7 +275,7 @@ function clearedByBooking({ call, kind, slot, moved, movedFrom, dateET, overdue 
   const ownOnDay = (row) => !!call.customer_id && row.customer_id === call.customer_id && isLive(row.status) && row.sched_date === dateET;
   // A promise with no day, or a day now past, is answered by any new booking for the customer after the call.
   const ownSinceCall = (row) => (kind === 'needs_time' || overdue) && !!call.customer_id && row.customer_id === call.customer_id
-    && isLive(row.status) && !row.recurring_parent_id && new Date(row.created_at) > new Date(call.created_at);
+    && isLive(row.status) && !row.recurring_parent_id && !row.parent_service_id && new Date(row.created_at) > new Date(call.created_at);
   return bookedRows.some((row) => rowCarriesCall(row, call) || (kind !== 'confirmed' && (ownSinceCall(row) || (kind !== 'needs_time' && ownOnDay(row)))));
 }
 
@@ -492,7 +492,7 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       }
     })
     .select(
-      'id', 'customer_id', 'status', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes', 'recurring_parent_id', 'service_type',
+      'id', 'customer_id', 'status', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes', 'recurring_parent_id', 'parent_service_id', 'service_type',
       db.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
     );
   const triageRows = await db('triage_items').whereIn('call_log_id', callIds).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');

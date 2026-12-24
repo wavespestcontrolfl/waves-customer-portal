@@ -206,11 +206,12 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       expect(await list()).toHaveLength(0);
     });
 
-    test('a new booking after the call, on any day, clears it; an older visit or a later one of a series does not', async () => {
+    test('a new booking after the call, on any day, clears it; an older visit, a later one of its series or its included follow-up does not', async () => {
       const id = await customer();
       await promised(id);
       const older = await visit(id, { created_at: hours(-50), is_recurring: true });
       await visit(id, { created_at: hours(1), recurring_parent_id: older, is_recurring: true });
+      await visit(id, { created_at: hours(1), parent_service_id: older, followup_included: true });
       await visit(id, { created_at: hours(1), status: 'cancelled' });
       expect(await list()).toHaveLength(1);
       await visit(id, { created_at: hours(1), scheduled_date: etDateString(hours(120)) });
