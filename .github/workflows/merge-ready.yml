@@ -11,6 +11,7 @@ on:
   workflow_run:
     workflows: [tests]
     types: [requested, in_progress, completed] # the first two: an old green must not outlive a new run or a re-run
+    # A new run sends the first two seconds apart, so `stamp` answers only `requested` then, and `in_progress` for a re-run.
 
 permissions:
   actions: read
@@ -23,7 +24,8 @@ jobs:
   stamp:
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
-        && github.event.workflow_run.conclusion != 'skipped')
+        && github.event.workflow_run.conclusion != 'skipped'
+        && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1))
       || (github.event.issue.pull_request && github.event.issue.state == 'open'
         && (startsWith(github.event.comment.user.login, 'chatgpt-codex-connector') || startsWith(github.event.comment.body, '/ready')))
     # One check at a time per PR; the newest waiting one runs last, so the last word is never an older answer. Set on
