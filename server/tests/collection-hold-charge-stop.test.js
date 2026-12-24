@@ -299,6 +299,7 @@ describe('off-session charge primitives — the hold check is default-ON', () =>
     db.raw = jest.fn((sql, bindings) => { events.push(`raw:${sql}`); return { sql, bindings }; });
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn(async () => { throw new Error('REACHED_STRIPE'); }) } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));

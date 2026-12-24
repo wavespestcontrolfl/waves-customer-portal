@@ -98,6 +98,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'set_estimate_presentation',
   'create_customer',
   'update_property_access',
+  'add_house_note',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',

@@ -1,4 +1,4 @@
-// Short names for the boxes of the WDO form. The report and the state PDF keep their own official wording.
+// Short names for the boxes of the WDO and slab certificate forms. The reports and the state PDF keep their own official wording.
 const BOX_LABELS = {
   structures_inspected: 'Structures inspected',
   structure_type: 'Built with',
@@ -16,6 +16,22 @@ const BOX_LABELS = {
   treatment_terms: 'Treatment terms',
   spot_treatment_location: 'Where it was treated',
   treatment_notice_location: 'Treatment notice posted at',
+  treatment_time: 'Time',
+  lot_block: 'Lot / block',
+  permit_number: 'Permit #',
+  subdivision: 'Subdivision',
+  builder_contractor: 'Builder',
+  product_name: 'Product',
+  wdo_target: 'Treated for',
+  square_footage: 'Square feet',
+  gallons_applied: 'Gallons applied',
+  linear_feet: 'Feet around the slab',
+  foundation_type: 'Foundation',
+  trench_depth_ft: 'Depth (ft)',
+  warranty_type: 'Warranty',
+  renewal_due: 'Renewal due',
+  applicator_name: 'Name',
+  applicator_fdacs_id: 'FDACS ID',
 };
 const SECTIONS = {
   'Property & scope': 'Property',

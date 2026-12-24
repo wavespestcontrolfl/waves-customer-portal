@@ -17,6 +17,9 @@ import useWdoLookup from '../../hooks/useWdoLookup';
 import useSavedReport from '../../hooks/useSavedReport';
 import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
 import { ReportBox, ReportBoxRow } from './ReportBox';
+import CertificateFields from './CertificateFields';
+import useCertificateAnswers from '../../hooks/useCertificateAnswers';
+import { certificateIssue, methodAnswer } from '../../lib/certificateAnswers';
 import { wdoAnswersLine } from '../../lib/officialFormLabels';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { VisitDetailsContext } from './FastCompleteHeaderParts';
@@ -256,12 +259,10 @@ function chemistryNote(key, chemistry) {
   const notes = {
     ok: {
       concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution — overtype to record a different labeled rate.',
-      gallons_applied: chemistry?.needsDepth ? chemistry.note : chemistry?.note && `Auto-calculated: ${chemistry.gallonsAutoNote}`,
     },
     not_applicable: {
       product_name: chemistry?.note,
       concentration_pct: 'Not applicable for this product — kept blank on the certificate.',
-      gallons_applied: 'Not applicable for this product — kept blank on the certificate.',
     },
   };
   return notes[chemistry?.status]?.[key];
@@ -498,7 +499,6 @@ export default function CreateProjectModal({
   const [wdoAutoLookup, setWdoAutoLookup] = useState(false);
   const [typesFailed, setTypesFailed] = useState(false);
   const [productCatalog, setProductCatalog] = useState([]);
-  const [scheduledApplicationPrefill, setScheduledApplicationPrefill] = useState(null);
   const [projectType, setProjectType] = useState(defaultProjectType || '');
   const [customerId, setCustomerId] = useState(defaultCustomerId || '');
   // Only the office can charge a saved card from here, so only the office asks for them.
@@ -1009,7 +1009,6 @@ export default function CreateProjectModal({
       && defaultCustomerId
       && String(customerId) === String(defaultCustomerId);
     if (linkedCustomerIsActive) return;
-    setScheduledApplicationPrefill(null);
     const applied = scheduledApplicationAutoFillRef.current;
     if (!applied) return;
     scheduledApplicationAutoFillRef.current = null;
@@ -1038,7 +1037,6 @@ export default function CreateProjectModal({
   }, [projectType, customerId, defaultCustomerId, defaultScheduledServiceId]);
 
   useEffect(() => {
-    setScheduledApplicationPrefill(null);
     if (projectType !== PRE_TREATMENT_CERTIFICATE_TYPE
       || !defaultScheduledServiceId
       || !defaultCustomerId
@@ -1079,13 +1077,14 @@ export default function CreateProjectModal({
           if (prefillSqft && !hasMeaningfulValue(previous.square_footage)) {
             next.square_footage = prefillSqft;
             auto.squareFootage = prefillSqft;
+            // The estimate that gave the size says which warranty was sold.
+            next.warranty_type = previous.warranty_type || body.warrantyType || '';
             changed = true;
           }
           if (!changed) return previous;
           scheduledApplicationAutoFillRef.current = auto;
           return next;
         });
-        if (applications.length) setScheduledApplicationPrefill({ count: applications.length });
       })
       .catch(() => { /* optional convenience — manual fields remain available */ });
     return () => { cancelled = true; };
@@ -1330,7 +1329,7 @@ export default function CreateProjectModal({
     // listener (Codex r13 P2).
     userDirtyRef.current = true;
     if (key === 'previous_treatment_evidence') treatmentAnsweredRef.current = true;
-    setFindings(prev => ({ ...prev, [key]: value }));
+    setFindings(prev => ({ ...prev, [key]: value, ...(isCertificate && methodAnswer(key, value)) }));
   }
 
   function handleApplicatorChange(value) {
@@ -1707,7 +1706,7 @@ export default function CreateProjectModal({
   // One tap signs, saves and sends. The ink is read first, so nothing is saved under a missing signature.
   const handleSignAndSend = () => runSave(async () => {
     const isWdo = projectType === WDO_PROJECT_TYPE;
-    const issue = isWdo ? wdoSectionTwoIssueClient(findings) : '';
+    const issue = isWdo ? wdoSectionTwoIssueClient(findings) : certificateIssue(findings);
     if (issue) throw new Error(issue);
     const ink = isWdo ? signaturePadRef.current.read() : null;
     const project = await persistReport();
@@ -2071,8 +2070,9 @@ export default function CreateProjectModal({
   // The button beside a field's label.
   // A photo taken in a box is filed under that box's subject. The previous treatment photo is also read for its details.
   function fieldPhotos(key) {
-    if (projectType !== WDO_PROJECT_TYPE) return undefined;
     const disabled = saving || readingPhoto;
+    if (isCertificate) return { disabled, onPick: (files) => files.forEach((file) => queuePhoto(file, 'other')) };
+    if (projectType !== WDO_PROJECT_TYPE) return undefined;
     if (key === 'previous_treatment_notes') return { disabled, multiple: false, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
     const category = WDO_BOX_PHOTOS[key];
     return category && { disabled, onPick: (files) => files.forEach((file) => queuePhoto(file, category)) };
@@ -2081,12 +2081,40 @@ export default function CreateProjectModal({
   const Row = OFFICIAL_FORMS.includes(projectType) ? ReportBoxRow : ProjectFindingRow;
   // Opened from a visit, the customer is the visit's.
   const visitCustomer = isSheet && defaultCustomerId;
+  const isCertificate = projectType === PRE_TREATMENT_CERTIFICATE_TYPE;
   const looksUpItself = [wdoAutoLookup, visitCustomer, projectType === WDO_PROJECT_TYPE].every(Boolean);
   const lookupNotes = useWdoLookup({
     ready: [looksUpItself, savedReport.status === 'ready', !showDraftPrompt, !saving, !signStep].every(Boolean),
     known: { profile: wdoPropertyProfile, history: wdoHistory }, onProperty: fillFromProperty, onHistory: fillFromHistory,
     reportId: createdProject?.id, customerId, visitId: defaultScheduledServiceId, address: findings.property_address,
   });
+  const fillsCertificate = [isCertificate, visitCustomer, savedReport.status === 'ready', !showDraftPrompt].every(Boolean);
+  useCertificateAnswers({ active: fillsCertificate, resumed: Boolean(resumeProjectId), customer: selectedCustomer, projectDate, warrantyType: findings.warranty_type, setFindings });
+  const dateBox = <Row field={{ key: 'project_date', type: 'date', label: DATE_LABELS[projectType] || 'Inspection / project date' }} id="create-project-date" value={projectDate} onChange={setProjectDate} />;
+
+  function renderField(field, previous) {
+    // The applicator is one of our licensed technicians; free text stays for when the list did not load.
+    const picksApplicator = field.key === 'applicator_name' && applicators.length > 0;
+    const photoNote = field.key === 'previous_treatment_notes' && (readingPhoto ? 'Reading the photo…' : treatmentExtract.message);
+    return (
+      <Row
+        key={field.key}
+        field={picksApplicator ? { ...field, type: 'select', options: applicatorOptions } : field}
+        previous={previous}
+        id={`create-project-${projectType}-${field.key}`}
+        photos={fieldPhotos(field.key)}
+        note={photoNote || fieldNote(field.key, lookupNotes, chemAuto)}
+        noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
+        dictationContext={{ customerId }}
+        // A name and license that match no technician show as the typed name.
+        value={(picksApplicator && selectedApplicator?.id) || findings[field.key] || ''}
+        onChange={picksApplicator ? handleApplicatorChange : (value) => handleFindingChange(field.key, value)}
+        products={productCatalog}
+        onProductSelect={handleProductSelect}
+      />
+    );
+  }
+
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
   const cannotSave = saving || savedReport.status !== 'ready' || dictationPending || readingPhoto || !projectType || !customerId;
@@ -2162,14 +2190,7 @@ export default function CreateProjectModal({
                   <TermiteInspectionHint query={serviceSearch} loading={serviceLoading} error={serviceSearchError} />
                 </div>
               )}
-              {/* A certificate prints this date as its date of treatment. */}
-              <Row field={{ key: 'project_date', type: 'date', label: DATE_LABELS[projectType] || 'Inspection / project date' }} id="create-project-date" value={projectDate} onChange={setProjectDate} />
-              {projectType === PRE_TREATMENT_CERTIFICATE_TYPE && scheduledApplicationPrefill?.count > 0 && (
-                <p className="m-0">
-                  <strong>{scheduledApplicationPrefill.count} planned application{scheduledApplicationPrefill.count === 1 ? '' : 's'} found on the scheduled service.</strong>{' '}
-                  Confirm the product and actual coverage before saving the certificate.
-                </p>
-              )}
+              {!isCertificate && dateBox}
               {projectType === WDO_PROJECT_TYPE && !looksUpItself && (
                 // Keyed by customer: a lookup for the last customer's property can never land on this filing.
                 <WdoIntelligenceBar
@@ -2190,45 +2211,28 @@ export default function CreateProjectModal({
                   disabled={saving}
                 />
               )}
-              {typeCfg.findingsFields
-                .filter((field) => isWdoFieldVisible(projectType, field.key, findings))
-                .map((field, index, visible) => {
-                  // The applicator is one of our licensed technicians; free text stays for when the list did not load.
-                  const picksApplicator = field.key === 'applicator_name' && applicators.length > 0;
-                  const photoNote = field.key === 'previous_treatment_notes' && (readingPhoto ? 'Reading the photo…' : treatmentExtract.message);
-                  return (
-                    <Row
-                      key={field.key}
-                      field={picksApplicator ? { ...field, type: 'select', options: applicatorOptions } : field}
-                      previous={visible[index - 1]}
-                      id={`create-project-${projectType}-${field.key}`}
-                      photos={fieldPhotos(field.key)}
-                      note={photoNote || fieldNote(field.key, lookupNotes, chemAuto)}
-                      noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
-                      dictationContext={{ customerId }}
-                      // A name and license that match no technician show as the typed name.
-                      value={(picksApplicator && selectedApplicator?.id) || findings[field.key] || ''}
-                      onChange={picksApplicator ? handleApplicatorChange : (value) => handleFindingChange(field.key, value)}
-                      products={productCatalog}
-                      onProductSelect={handleProductSelect}
-                    />
-                  );
-                })}
-              <ReportBox id="create-project-notes" label="Recommendations">
-                <DictationTextarea
-                  id="create-project-notes"
-                  rows={3}
-                  value={recommendations}
-                  onChange={(e) => setRecommendations(e.target.value)}
-                  dictationContext={{ customerId }}
-                  micDisabled={saving}
-                  photos={fieldPhotos('recommendations')}
-                  onDictate={(text) => {
-                    userDirtyRef.current = true;
-                    setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
-                  }}
-                />
-              </ReportBox>
+              {isCertificate
+                ? <CertificateFields fields={typeCfg.findingsFields} findings={findings} chemistry={chemAuto} onAnswer={handleFindingChange} dateBox={dateBox} renderBox={(field) => renderField(field, field)} />
+                : typeCfg.findingsFields
+                  .filter((field) => isWdoFieldVisible(projectType, field.key, findings))
+                  .map((field, index, visible) => renderField(field, visible[index - 1]))}
+              {(!isCertificate || recommendations) && (
+                <ReportBox id="create-project-notes" label="Recommendations">
+                  <DictationTextarea
+                    id="create-project-notes"
+                    rows={3}
+                    value={recommendations}
+                    onChange={(e) => setRecommendations(e.target.value)}
+                    dictationContext={{ customerId }}
+                    micDisabled={saving}
+                    photos={fieldPhotos('recommendations')}
+                    onDictate={(text) => {
+                      userDirtyRef.current = true;
+                      setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
+                    }}
+                  />
+                </ReportBox>
+              )}
 
               <PhotoQueue
                 key={projectType}
