@@ -37,7 +37,7 @@ function CardReportFields({ edits, draft, setDraft, disabled }) {
   const setLine = (key) => (event) => setDraft((current) => ({ ...current, [key]: event.target.value }));
   return (
     <>
-      <Field label="Headline" help="Printed after the customer's first name, so start with “your”.">
+      <Field label="Headline, after the first name">
         <Input maxLength={edits.limits.headline} value={draft.headline} disabled={disabled} onChange={setLine("headline")} />
       </Field>
       <Field label="Opening lines">

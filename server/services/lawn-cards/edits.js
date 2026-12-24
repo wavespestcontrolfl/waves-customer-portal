@@ -39,8 +39,9 @@ const isObject = (value) => Boolean(value) && typeof value === 'object' && !Arra
 const trimmed = (value) => (typeof value === 'string' ? value.trim() : '');
 const linesOf = (source, names) => Object.fromEntries(names.map((name) => [name, trimmed(source?.[name])]).filter(([, value]) => value));
 
-// The stored cards that can be edited. A broken one is left out here, as it is on the page.
-const storedCards = (contract) => (Array.isArray(contract.cards.findings) ? contract.cards.findings : []).filter((finding) => isObject(finding) && typeof finding.id === 'string');
+// The stored cards that can be edited. One missing its id or any of its lines is left out here, as it is on the page.
+const editable = (finding) => isObject(finding) && ['id', ...CARD_LINES].every((key) => trimmed(finding[key]));
+const storedCards = (contract) => (Array.isArray(contract.cards.findings) ? contract.cards.findings : []).filter(editable);
 
 /** Card edits in their stored form, or null when there is nothing to apply. */
 function cardEdits(raw) {
