@@ -16,6 +16,7 @@
 const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
+const { validDateOnly } = require('../../utils/date-only');
 const { UUID_RE } = require('./task-context');
 const { nameOf, pretty, answerOf } = require('./send-contract-tools');
 
@@ -79,11 +80,6 @@ async function chooseDocument() {
   });
 }
 
-function readDate(text) {
-  const at = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T12:00:00Z`) : null;
-  return at && !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text ? text : null;
-}
-
 function readMoney(text) {
   const plain = /^\$?\d{1,3}(,?\d{3})*(\.\d{1,2})?$/.test(text) ? Number(text.replace(/[$,]/g, '')) : 0;
   if (!(plain > 0)) return null;
@@ -98,7 +94,7 @@ const kindOf = (key) => {
 function readBlank(key, value) {
   const text = String(value ?? '').trim();
   const kind = kindOf(key);
-  if (kind === 'date') return readDate(text);
+  if (kind === 'date') return validDateOnly(text) ? text : null;
   if (kind === 'price') return readMoney(text);
   return text && !/[\r\n{}]/.test(text) ? text : null;
 }
