@@ -13,7 +13,7 @@ const Quiet = ({ children }) => <p className="text-ui-body text-ink-secondary u-
 function delivery({ price, shipping, deliveryKnown }) {
   if (!deliveryKnown) return "delivery cost not known";
   if (!shipping) return "delivery counted";
-  if (shipping.amount <= 0) return "no delivery cost";
+  if (shipping.amount <= 0) return shipping.estimated ? "delivery probably free, our guess" : "no delivery cost";
   return `${money(price)} plus ${shipping.estimated ? "about " : ""}${money(shipping.amount)} delivery${shipping.estimated ? ", our guess" : ""}`;
 }
 

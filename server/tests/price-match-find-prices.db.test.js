@@ -141,6 +141,20 @@ describeDb('finding a better price', () => {
     expect(await brand()).toEqual([]);
   });
 
+  test('a price list row too old to show still finds the price SiteOne asked us this week', async () => {
+    await knex('vendor_pricing').where({ product_id: ids.brand }).update({ last_checked_at: new Date('2026-07-01T12:00:00Z') });
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86]);
+    await saveReadings(new Map([['70001', { status: 'found', title: 'Zorvex SC 78 oz.', price: 105, uom: 'EA' }]]), { conn: knex, now });
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86, 105]);
+  });
+
+  test('an approval taken back for one brand does not borrow the date of the same generic at another', async () => {
+    await knex('approved_product_generics').where({ generic_name: 'Quillmark SC' }).update({ active: false });
+    await knex('approved_product_generics').insert({ product_name: 'Brindle Dust', product_id: ids.other, generic_name: 'Quillmark SC', buy_ok: true, approved_on: '2026-12-02' });
+    await price(ids.brand, ids.store, 50, { vendor_product_url: 'https://store.example/quillmark-sc-78-oz' });
+    expect(offer(await find({ q: 'Zorvex SC' }), 50)).toMatchObject({ approvedOn: null, action: 'ask_match' });
+  });
+
   test('a listing SiteOne took down, read without a name, is not something to buy', async () => {
     await saveReadings(new Map([['70001', { status: 'missing' }]]), { conn: knex, now });
     expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86]);
@@ -162,7 +176,7 @@ describeDb('finding a better price', () => {
 
   test('a pack of unknown size still shows its stated delivery, and says when the delivery cost is not known', async () => {
     await price(ids.plus, ids.store, 55, { quantity: null, shipping_cost: 10, landed_cost: 65 });
-    await price(ids.plus, ids.guess, 50, { quantity: null, shipping_cost: null, landed_cost: null });
+    await price(ids.plus, ids.guess, 50, { quantity: null, shipping_cost: null, landed_cost: 50 }); // typed in with no delivery cost
     const found = await find({ q: 'Zorvex SC Plus' });
     expect(offer(found, 55)).toMatchObject({ delivered: 65, deliveryKnown: true });
     expect(offer(found, 50)).toMatchObject({ delivered: 50, deliveryKnown: false });

@@ -146,12 +146,12 @@ function isCurrent(row, newest) {
 }
 
 // Prices we could buy at today.
-async function loadPrices(conn, now) {
+async function loadPrices(conn, now, { maxAgeDays = PRICE_MAX_AGE_DAYS } = {}) {
   const newest = await loadNewestByItem(conn);
   const rows = (await eligibleVendorPricing(conn('vendor_pricing'), now)
     .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
     .leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
-    .whereRaw(`${READ_AT_SQL} >= ?`, [addETDays(now, -PRICE_MAX_AGE_DAYS)])
+    .whereRaw(`${READ_AT_SQL} >= ?`, [addETDays(now, -maxAgeDays)])
     .whereRaw('vendors.active IS NOT FALSE')
     .select('vendor_pricing.*', 'vendors.name as vendor_name')
     .select(conn.raw(`${READ_AT_SQL} as price_read_at`)))
@@ -211,7 +211,7 @@ function whatToDo(row, product, generics) {
   const buyable = (g) => g.active && g.buy_ok;
   const generic = known.find((g) => g.generic_name === row.generic_name || isGenericProduct(product, g)
     || compact(row.vendor_product_url).includes(compact(g.generic_name)));
-  if (generic) return { generic: generic.generic_name, action: buyable(generic) ? 'buy' : 'ask_match' };
+  if (generic) return { generic: generic.generic_name, approvedOn: generic.active ? generic.approved_on : null, action: buyable(generic) ? 'buy' : 'ask_match' };
   return { generic: null, action: known.every(buyable) || namesBrand(row, product) ? 'buy' : 'ask_match' };
 }
 
@@ -450,5 +450,5 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
 
 module.exports = {
   runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey,
-  loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, // find-prices.js reads prices by the same rules
+  PRICE_MAX_AGE_DAYS, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, // find-prices.js reads prices by the same rules
 };

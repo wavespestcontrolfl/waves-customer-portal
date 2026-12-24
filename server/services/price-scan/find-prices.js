@@ -9,13 +9,14 @@ const dbModule = require('../../models/db');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const {
-  loadItems, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, isOneContainer, ouncesIn, itemKey, listingKey,
+  PRICE_MAX_AGE_DAYS, loadItems, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, isOneContainer, ouncesIn, itemKey, listingKey,
 } = require('./invoice-check');
 const { quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
 const { newestByItem, READING_MAX_AGE_DAYS } = require('./price-watch');
 
 const KEPT_MAX_AGE_DAYS = 45; // the check gets round to every product in about four weeks
+const LISTED_FOR_DAYS = 730; // a price list row this old still names the listing a newer SiteOne reading is of
 const MAX_MATCHES = 8;
 const SAME_START = 12; // letters two names of one listing share
 const plain = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -46,7 +47,7 @@ async function loadKept(conn, now) {
     .where('price_snapshots.source_type', SOURCE).where('price_snapshots.captured_at', '>=', addETDays(now, -KEPT_MAX_AGE_DAYS))
     .whereRaw('vendors.active IS NOT FALSE').select('price_snapshots.*', 'vendors.name as vendor_name');
   return rows.map(({ shipping_estimate: delivery, source_url: url, captured_at: readAt, ...row }) => ({
-    ...row, vendor_product_url: url, price_read_at: readAt, kept: { ...row.metadata, delivery: Number(delivery ?? row.metadata?.guess ?? 0) },
+    ...row, vendor_product_url: url, price_read_at: readAt, kept: { ...row.metadata, delivery: delivery ?? row.metadata?.guess ?? null },
   }));
 }
 
@@ -73,7 +74,7 @@ function withReading(row, reading, lookup) {
 
 async function loadAllPrices(conn, now) {
   const [saved, kept, readings, catalog, listingKeys] = await Promise.all([
-    loadPrices(conn, now), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now)), loadMatchCatalog(conn), loadListingKeys(conn, now),
+    loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS }), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now)), loadMatchCatalog(conn), loadListingKeys(conn, now),
   ]);
   const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
   const oldest = etDateString(addETDays(now, -READING_MAX_AGE_DAYS));
@@ -81,7 +82,8 @@ async function loadAllPrices(conn, now) {
     const reading = String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null;
     return reading?.read_on >= oldest ? reading : null;
   };
-  const prices = new Map([...saved].map(([id, rows]) => [id, rows.map((row) => withReading(row, readingOf(row), lookup)).filter(Boolean)]));
+  const isRecent = (row) => row && new Date(row.price_read_at) >= addETDays(now, -PRICE_MAX_AGE_DAYS);
+  const prices = new Map([...saved].map(([id, rows]) => [id, rows.map((row) => withReading(row, readingOf(row), lookup)).filter(isRecent)]));
   for (const row of kept) prices.set(row.product_id, [...(prices.get(row.product_id) || []), row]);
   return prices;
 }
@@ -93,9 +95,9 @@ const brandsOf = (product, generics, byId) => generics
 
 // A kept price knows its delivery cost, or the check's guess; a saved one is worked out by the scorer.
 function deliveryOf({ row, shipping, rank, perOz, perUnit, price }) {
-  if (!row.kept) return { shipping, rate: rank ?? null };
-  const sticker = perOz ?? perUnit;
-  return { shipping: { amount: row.kept.delivery, basis: row.kept.shipping }, rate: sticker == null ? null : sticker * ((price + row.kept.delivery) / price) };
+  if (row.kept?.delivery == null) return { shipping, rate: rank ?? null };
+  const [sticker, amount] = [perOz ?? perUnit, Number(row.kept.delivery)];
+  return { shipping: { amount, basis: row.kept.shipping }, rate: sticker == null ? null : sticker * ((price + amount) / price) };
 }
 
 // "Walmart.com" at Walmart Business is the store itself.
@@ -104,26 +106,21 @@ function otherSeller({ kept, vendor_name: store }) {
   return `${plain(store)} `.startsWith(`${plain(kept.seller).replace(/ com$/, '')} `) ? null : kept.seller;
 }
 
-const approvedOn = (name, generics) => {
-  const approval = generics.find((g) => g.active && g.generic_name === name);
-  return approval ? etDay(approval.approved_on) : null;
-};
-
 // The delivered total the rate stands for, so the two always agree.
 function deliveredTotal({ price, perOz, perUnit, statedPackTotal }, { shipping, rate }) {
   const sticker = perOz ?? perUnit;
   return cents(rate != null && sticker > 0 ? price * (rate / sticker) : statedPackTotal + (shipping?.amount || 0));
 }
 // Without a rate the scorer works out no delivery: then only a cost the row states itself is known.
-const isDeliveryKnown = (row, { shipping, rate }) => Boolean(shipping) || rate != null || row.shipping_cost != null || row.landed_cost != null;
+const isDeliveryKnown = ({ row, price }, { shipping, rate }) => Boolean(shipping) || rate != null || row.shipping_cost != null || Number(row.landed_cost) > price;
 
-function offerOf(scored, { mode, advice, byId, generics }) {
+function offerOf(scored, { mode, advice, byId }) {
   const { row, price } = scored;
   const { shipping, rate } = deliveryOf(scored);
-  const { generic, action } = advice.get(row.id);
+  const { generic, approvedOn, action } = advice.get(row.id);
   return {
-    id: row.id, name: generic || byId.get(row.product_id)?.name, generic: Boolean(generic), approvedOn: generic ? approvedOn(generic, generics) : null, action, store: row.vendor_name,
-    branch: row.branch_name || null, seller: otherSeller(row), price: cents(price), delivered: deliveredTotal(scored, { shipping, rate }), deliveryKnown: isDeliveryKnown(row, { shipping, rate }), pack: row.quantity || null,
+    id: row.id, name: generic || byId.get(row.product_id)?.name, generic: Boolean(generic), approvedOn: approvedOn ? etDay(approvedOn) : null, action, store: row.vendor_name,
+    branch: row.branch_name || null, seller: otherSeller(row), price: cents(price), delivered: deliveredTotal(scored, { shipping, rate }), deliveryKnown: isDeliveryKnown(scored, { shipping, rate }), pack: row.quantity || null,
     shipping: shipping ? { amount: cents(shipping.amount), estimated: shipping.basis === 'estimated' } : null,
     rate, per: mode === 'oz' ? 'oz' : 'each', url: row.vendor_product_url || null, checkedOn: etDateString(new Date(row.price_read_at)), readAt: new Date(row.price_read_at).getTime(), found: Boolean(row.kept),
   };
@@ -166,7 +163,7 @@ async function pricesFor(product, { conn, now, products, scoreVendorRows }) {
     return true;
   }));
   const { mode, ranked } = score(rows.map(beforeTax), product);
-  const offers = newestOfEach(ranked.map((scored) => offerOf(scored, { mode, advice, byId, generics })))
+  const offers = newestOfEach(ranked.map((scored) => offerOf(scored, { mode, advice, byId })))
     .sort((a, b) => (a.rate ?? Infinity) - (b.rate ?? Infinity) || a.price - b.price);
   const related = generics.filter((g) => g.active && !g.former_name && roots.some((root) => root.id === g.product_id));
   const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
