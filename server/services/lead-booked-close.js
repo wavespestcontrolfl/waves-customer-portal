@@ -21,8 +21,9 @@ const logger = require('./logger');
 const { excludeAssessmentBookings } = require('./assessment-booking');
 const { isReService } = require('./re-service');
 const { TERMINAL_UNBOOKED_STATUSES } = require('./accepted-unscheduled-estimates');
-const { linesOfServiceName, serviceLinesConflict } = require('./call-estimate-service-match');
+const { serviceLinesConflict } = require('./call-estimate-service-match');
 const { whereCustomerAskUnanswered } = require('./lead-staleness');
+const { requestedFamiliesIn } = require('../utils/lead-service-interest');
 
 // The resolver's refusals that never change: the customer already had their first close, or has no lead it could win.
 const NEVER_WON = new Set(['customer_link_established', 'customer_link_not_originating', 'no_open_lead']);
@@ -58,6 +59,14 @@ function bookedLeadRows(conn, now) {
   ).select('leads.id', 'leads.customer_id', 'leads.service_interest', 'ss.id as visit_id', 'ss.service_type', 'sv.service_key', 'sv.name as service_name');
 }
 
+// Is the visit one that was sold, and not clearly for another service? Older free re-services were finished without the
+// callback flag. A turf pest ("Lawn Pest Control") is lawn, not pest control.
+function answersTheLead(row) {
+  if (isReService({ serviceKey: row.service_key, serviceName: row.service_name, serviceType: row.service_type })) return false;
+  const families = (name) => requestedFamiliesIn(name).map((family) => family.key);
+  return !serviceLinesConflict(families(row.service_interest), families(row.service_type));
+}
+
 // Can nothing still win a lead of this customer? With several open leads the resolver only says "ambiguous"; a deal
 // already won settles it. Anything else, a failed lookup included, leaves the lead open.
 async function neverWon(customerId) {
@@ -67,12 +76,12 @@ async function neverWon(customerId) {
 }
 
 // The list was read before the slower checks, so the lead is locked and must still qualify: staff may have set a
-// follow-up, or the visit may have been cancelled, since.
+// follow-up or corrected the service, or the visit may have been cancelled, since.
 async function closeLead(row, now) {
   return db.transaction(async (trx) => {
     await trx('leads').where({ id: row.id }).forUpdate().first('id');
     const still = await bookedLeadRows(trx, now).where({ 'leads.id': row.id, 'leads.customer_id': row.customer_id, 'ss.id': row.visit_id }).first();
-    if (!still) return 0;
+    if (!still || !answersTheLead(still)) return 0;
     await trx('leads').where({ id: row.id }).update({ status: 'handled', updated_at: now });
     await trx('lead_activities').insert({
       lead_id: row.id,
@@ -89,10 +98,7 @@ async function closeLead(row, now) {
 async function closeBookedLeads({ now = new Date() } = {}) {
   let closed = 0;
   try {
-    const rows = (await bookedLeadRows(db, now))
-      // Older free re-services were finished without the callback flag.
-      .filter((row) => !isReService({ serviceKey: row.service_key, serviceName: row.service_name, serviceType: row.service_type }))
-      .filter((row) => !serviceLinesConflict(linesOfServiceName(row.service_interest), linesOfServiceName(row.service_type)));
+    const rows = (await bookedLeadRows(db, now)).filter(answersTheLead);
     for (const row of new Map(rows.map((r) => [r.id, r])).values()) {
       if (await neverWon(row.customer_id)) closed += await closeLead(row, now);
     }

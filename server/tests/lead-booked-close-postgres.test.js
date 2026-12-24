@@ -91,6 +91,7 @@ postgres('contacted leads whose customer booked (PostgreSQL)', () => {
 
   test.each([
     ['a visit for another service', {}, { service_type: 'Lawn Care' }],
+    ['a pest visit when the lead asked about turf pests', { service_interest: 'Lawn Pest Control' }, {}],
     ['a visit booked before the lead', {}, { created_at: hours(-72) }],
     ['a cancelled visit', {}, { status: 'cancelled' }],
     ['a free callback', {}, { is_callback: true }],
@@ -127,14 +128,17 @@ postgres('contacted leads whose customer booked (PostgreSQL)', () => {
     expect(await statusOf(open)).toBe('contacted');
   });
 
-  test('stays open when staff set a follow-up while the run was checking it', async () => {
+  test.each([
+    ['set a follow-up', { next_follow_up_at: hours(24) }],
+    ['corrected the service', { service_interest: 'Lawn Care' }],
+  ])('stays open when staff %s while the run was checking it', async (_name, edit) => {
     const id = await established();
     const open = await lead(id);
     await visit(id);
     const links = require('../services/lead-estimate-link');
     const real = links.invoiceSentConversionTargets;
     const spy = jest.spyOn(links, 'invoiceSentConversionTargets').mockImplementation(async (...args) => {
-      await mockTrx('leads').where({ id: open }).update({ next_follow_up_at: hours(24) });
+      await mockTrx('leads').where({ id: open }).update(edit);
       return real(...args);
     });
     expect(await closeBookedLeads({ now })).toBe(0);
