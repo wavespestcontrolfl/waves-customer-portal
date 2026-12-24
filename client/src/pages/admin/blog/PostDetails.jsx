@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React from "react";
+import React, { useState } from "react";
 import { Badge, Card, CardBody, CardHeader, CardTitle, Field, Input, Select, Textarea, UiSurface } from "../../../components/ui";
 
 const TAGS = [
@@ -28,6 +28,10 @@ function MetaLength({ length }) {
 // response that lands while staff type never puts an older value back.
 export function PostBasics({ post, onChange }) {
   const meta = post.meta_description || "";
+  // The stored topic stays a choice: the data holds topics this list never had,
+  // and a select without the stored value shows "Select tag..." for a tagged post.
+  const [storedTag] = useState(post.tag);
+  const tags = !storedTag || TAGS.includes(storedTag) ? TAGS : [storedTag, ...TAGS];
   return (
     <UiSurface>
       <Card>
@@ -49,7 +53,7 @@ export function PostBasics({ post, onChange }) {
             <Field label="Tag">
               <Select value={post.tag || ""} onChange={(event) => onChange({ tag: event.target.value })}>
                 <option value="">Select tag...</option>
-                {TAGS.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+                {tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
               </Select>
             </Field>
           </div>
@@ -76,6 +80,8 @@ function ContentFacts({ content, score }) {
 }
 
 export function PostContent({ post, onChange }) {
+  // A body that had text keeps its box once the text is cleared, so new text can be typed or pasted in.
+  const [hadBody] = useState(Boolean(post.content));
   return (
     <UiSurface>
       <Card>
@@ -92,15 +98,15 @@ export function PostContent({ post, onChange }) {
               No hero image on file. Attach a real field photo or licensed pest photo in a site PR.
             </p>
           )}
-          {post.content ? (
+          {hadBody || post.content ? (
             <>
               <Textarea
                 aria-label="Post content"
-                value={post.content}
+                value={post.content || ""}
                 onChange={(event) => onChange({ content: event.target.value })}
                 rows={18}
               />
-              <ContentFacts content={post.content} score={post.seo_score} />
+              <ContentFacts content={post.content || ""} score={post.seo_score} />
             </>
           ) : (
             <p className="m-0 py-8 text-center text-14 text-ink-secondary">
