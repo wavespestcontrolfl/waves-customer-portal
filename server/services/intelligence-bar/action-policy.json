@@ -2375,6 +2375,22 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "send_payout": {
+    "module": "payout-tools.js",
+    "domain": "banking",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "cancel_payout": {
+    "module": "payout-tools.js",
+    "domain": "banking",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",

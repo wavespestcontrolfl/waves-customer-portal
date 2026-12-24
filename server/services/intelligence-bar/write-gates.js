@@ -63,6 +63,8 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'charge_saved_card',
   'apply_account_credit',
   'change_invoice_amounts',
+  'send_payout',
+  'cancel_payout',
 ]);
 
 // General admin reads (owner ruling 2026-10-12, GATE_IB_GENERAL_READ):
@@ -132,6 +134,9 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'apply_account_credit',
   // change_invoice_amounts (owner ruling 2026-12-24): the Invoices page's save for line amounts, behind a card; owner login only.
   'change_invoice_amounts',
+  // send_payout / cancel_payout (owner ruling 2026-12-24): the Banking page's payout, and cancelling one, behind a card; owner login only.
+  'send_payout',
+  'cancel_payout',
   // switch_visit_to_annual_prepay (owner request 2026-11-05): the Schedule on-site switch's own
   // one-transaction switch (runPrepaySwitch), in process behind a card; voids the per-application
   // draft and mints an UNPAID prepay invoice. Sends nothing, charges nothing.
