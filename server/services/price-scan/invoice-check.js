@@ -16,6 +16,7 @@ const { eligibleVendorPricing } = require('../vendor-pricing-eligibility');
 const { loadMatchCatalog, matchTitleInCatalog } = require('../purchase-receipts/product-matcher');
 const siteOne = require('../purchase-receipts/siteone-invoices');
 const { countsContainers } = require('../purchase-receipts/sweep');
+const { parseMultipack, PACK_CLAIM_RE } = require('../purchase-receipts/receipt-processor');
 const { extractSizeToken, quantityToOz } = require('./extract');
 const { addETDays, etDateString, startOfETDay } = require('../../utils/datetime-et');
 
@@ -33,6 +34,9 @@ const TOP_MIN_YEARLY = 50;
 const cents = (n) => Math.round(Number(n) * 100) / 100;
 const compact = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
+// The item a line names, without what SiteOne prints after it: "... (QGCY) UOM:EA EPA# - 53883-279", "... (Credit Reason: Damaged)".
+const itemKey = (title) => compact(String(title).replace(/[\s(-]*\b(?:uom:|epa#|credit reason:).*$/i, ''));
+
 // The listing name inside a SiteOne product link: ".../13752-navigator-sc-termiticideinsecticide-78-oz-qgcy/p/854535".
 function listingKey(url) {
   const slug = (String(url || '').match(/siteone\.com\/(?:en\/)?[a-z0-9]+-([^/]+)\/p\//i) || [])[1];
@@ -48,18 +52,17 @@ function invoiceLines(invoice, email) {
     .map((line) => ({ ...line, invoice: invoice.number, paidOn }));
 }
 
-// A return ("... (Credit Reason: Damaged)") takes its units off the newest earlier purchase of the same item at the same
+// A return takes its units, and the dollars credited for them, off the newest earlier purchase of the same item at the same
 // price. A credit that names no purchase (a job credit) changes nothing. `lines` are in date order.
 function withoutReturns(lines) {
   const kept = [];
   for (const line of lines) {
     if (line.quantity > 0) { kept.push({ ...line }); continue; }
-    const key = compact(line.title.replace(/\(credit reason:.*$/i, ''));
     let left = -line.quantity;
     for (let i = kept.length - 1; i >= 0 && left > 0; i -= 1) {
-      if (compact(kept[i].title) !== key || cents(kept[i].unitPrice) !== cents(line.unitPrice)) continue;
+      if (itemKey(kept[i].title) !== itemKey(line.title) || cents(kept[i].unitPrice) !== cents(line.unitPrice)) continue;
       const off = Math.min(left, kept[i].quantity);
-      kept[i].amount = cents(kept[i].amount * (1 - off / kept[i].quantity));
+      kept[i].amount = cents(kept[i].amount + line.amount * (off / -line.quantity));
       kept[i].quantity -= off;
       left -= off;
     }
@@ -67,9 +70,12 @@ function withoutReturns(lines) {
   return kept.filter((line) => line.quantity > 0);
 }
 
-// One entry per invoice number; the copy whose numbers add up wins over one whose do not.
-async function readInvoices(conn, now, days) {
-  const emails = await siteOne.findSiteOneInvoiceEmails(startOfETDay(addETDays(now, -days)), conn);
+// How usable a copy is: its numbers add up and it prints the tax, they add up, they do not.
+const copyRank = (invoice) => (invoice.problem ? 0 : 1 + Number(invoice.taxed));
+
+// One entry per invoice number: its most usable copy.
+async function readInvoices(conn, now, since) {
+  const emails = await siteOne.findSiteOneInvoiceEmails(since, conn);
   const trusted = emails.filter((email) => siteOne.isSiteOneInvoiceEmail(email)
     && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
   const byNumber = new Map();
@@ -77,16 +83,18 @@ async function readInvoices(conn, now, days) {
     const invoice = await siteOne.readSiteOneInvoice(email, now.getTime(), conn);
     if (!invoice || invoice.pending) continue;
     const held = byNumber.get(invoice.number);
-    if (!held || (held.invoice.problem && !invoice.problem)) byNumber.set(invoice.number, { invoice, email });
+    if (!held || copyRank(invoice) > copyRank(held.invoice)) byNumber.set(invoice.number, { invoice, email });
   }
   return [...byNumber.values()];
 }
 
-/** Every purchased line of the last `days`, oldest first, plus the invoices that could not be compared and why. */
-async function loadSiteOneLines(conn, { now = new Date(), days = HISTORY_DAYS } = {}) {
+const yearBefore = (day) => startOfETDay(addETDays(day, -HISTORY_DAYS));
+
+/** Every purchased line since `since`, oldest first, plus the invoices that could not be compared and why. */
+async function loadSiteOneLines(conn, { now = new Date(), since = yearBefore(now) } = {}) {
   const lines = [];
   const skipped = [];
-  for (const { invoice, email } of await readInvoices(conn, now, days)) {
+  for (const { invoice, email } of await readInvoices(conn, now, since)) {
     const reason = invoice.problem || (invoice.taxed ? null : 'no_tax');
     if (reason) skipped.push({ invoice: invoice.number, reason, receivedOn: etDateString(new Date(email.received_at)) });
     else lines.push(...invoiceLines(invoice, email));
@@ -121,7 +129,7 @@ async function loadListingKeys(conn, now) {
 
 // The product a line bought: the listing it names, else the receipt matcher's answer. Null when neither is sure.
 function productOf(title, { catalog, listingKeys, byId }) {
-  const listed = byId.get(listingKeys.get(compact(title)));
+  const listed = byId.get(listingKeys.get(itemKey(title)));
   if (listed) return listed;
   const match = matchTitleInCatalog(title, catalog);
   return match.matched ? match.product : null;
@@ -144,21 +152,26 @@ function bestFor(product, rows, generics, scoreVendorRows) {
   };
 }
 
-// What the size on this line would cost at the best price. Null when the line is not one container (a case), or its
+// One container a unit: not a case, and no pack or count wording ("2-Pack") that could mean several.
+const isOneContainer = (line) => (line.uom == null || countsContainers(line.uom, line.title))
+  && !parseMultipack(line.title) && !PACK_CLAIM_RE.test(line.title);
+
+// What one unit of this line would cost at the best price, unrounded. Null when the line is not one container, or its
 // size cannot be put on the best price's basis.
-function bestPriceOf(line, best) {
-  if (!best || !(line.uom == null || countsContainers(line.uom, line.title))) return null;
-  if (best.byOunce !== (line.ounces != null)) return null;
-  return cents(best.rate * (line.ounces || 1));
+function bestUnitPrice(line, best) {
+  if (!best || !isOneContainer(line) || best.byOunce !== (line.ounces != null)) return null;
+  return best.rate * (line.ounces || 1);
 }
 
 // ---- the comparison ---------------------------------------------------------
 
+const NO_GAP = { perUnit: 0, dollars: 0, checkItem: false };
 function gapOf(line, best) {
-  const price = bestPriceOf(line, best);
-  const gap = price == null ? 0 : cents(line.unitPrice - price);
-  if (gap <= line.unitPrice * MIN_GAP_PCT) return { overpaid: 0, checkItem: false };
-  return gap > line.unitPrice * WRONG_ITEM_PCT ? { overpaid: 0, checkItem: true } : { overpaid: gap, checkItem: false };
+  const price = bestUnitPrice(line, best);
+  const gap = price == null ? 0 : line.unitPrice - price;
+  if (gap <= line.unitPrice * MIN_GAP_PCT) return NO_GAP;
+  if (gap > line.unitPrice * WRONG_ITEM_PCT) return { ...NO_GAP, checkItem: true };
+  return { perUnit: cents(gap), dollars: cents(line.amount - cents(price * line.quantity)), checkItem: false };
 }
 
 // Two lines sold the same way: the same size and unit (older invoices were read without a unit). A price more than
@@ -175,7 +188,7 @@ function savedOn(lines) {
   const before = lines.filter((l) => l.paidOn < SAVED_FROM);
   return sumOf(lines.filter((l) => l.paidOn >= SAVED_FROM), (l) => {
     const old = before.filter((b) => sameUnit(b, l)).pop();
-    return old ? Math.max(0, old.unitPrice - l.unitPrice) * l.quantity : 0;
+    return old ? Math.max(0, cents(cents(old.unitPrice * l.quantity) - l.amount)) : 0;
   });
 }
 
@@ -186,21 +199,20 @@ function summarizeItem(key, lines, { best, product, fromDay }) {
   const alike = lines.filter((l) => sameUnit(l, latest));
   const before = alike.filter((l) => l.paidOn < latest.paidOn);
   const lowest = before.reduce((low, l) => (!low || l.unitPrice <= low.unitPrice ? l : low), null);
-  const { overpaid } = gapOf(latest, best);
+  const overpaid = gapOf(latest, best).perUnit;
   const rise = lowest && latest.unitPrice > lowest.unitPrice * (1 + MIN_RISE_PCT) ? cents(latest.unitPrice - lowest.unitPrice) : 0;
   const paid = (l) => (l ? { price: cents(l.unitPrice), on: l.paidOn } : null);
-  const bestPrice = bestPriceOf(latest, best);
+  const bestPrice = bestUnitPrice(latest, best);
   return {
     key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
-    saved: cents(savedOn(lines)),
-    best: bestPrice == null ? null : { price: bestPrice, vendor: best.vendor, generic: best.generic, url: best.url, checkedOn: best.checkedOn },
+    best: bestPrice == null ? null : { price: cents(bestPrice), vendor: best.vendor, generic: best.generic, url: best.url, checkedOn: best.checkedOn },
     checkItem: recent.some((l) => gapOf(l, best).checkItem),
     overpaidPerUnit: overpaid, risePerUnit: rise,
     yearlySaving: cents(Math.max(overpaid, rise) * sumOf(alike, (l) => l.quantity)),
-    overpaidInWindow: cents(sumOf(recent, (l) => gapOf(l, best).overpaid * l.quantity)),
+    overpaidInWindow: cents(sumOf(recent, (l) => gapOf(l, best).dollars)),
   };
 }
 
@@ -208,7 +220,7 @@ function groupLines(lines, lookup) {
   const groups = new Map();
   for (const line of lines) {
     const product = productOf(line.title, lookup);
-    const key = product ? String(product.id) : `title:${compact(line.title)}`;
+    const key = product ? String(product.id) : `title:${itemKey(line.title)}`;
     if (!groups.has(key)) groups.set(key, { product, lines: [] });
     groups.get(key).lines.push({ ...line, ounces: quantityToOz(extractSizeToken(line.title)) });
   }
@@ -226,12 +238,18 @@ async function loadGenerics(conn) {
  */
 async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows } = {}) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
-  const [{ lines, skipped }, catalog, prices, listingKeys, generics] = await Promise.all([
-    loadSiteOneLines(conn, { now }), loadMatchCatalog(conn), loadPrices(conn, now), loadListingKeys(conn, now), loadGenerics(conn),
+  // The year before the savings started stays loaded: later savings are measured against the last price paid then.
+  const since = new Date(Math.min(yearBefore(now), yearBefore(new Date(`${SAVED_FROM}T12:00:00Z`))));
+  const [{ lines: allLines, skipped }, catalog, prices, listingKeys, generics] = await Promise.all([
+    loadSiteOneLines(conn, { now, since }), loadMatchCatalog(conn), loadPrices(conn, now), loadListingKeys(conn, now), loadGenerics(conn),
   ]);
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
-  const items = [...groupLines(lines, { catalog, listingKeys, byId })].map(([key, group]) => {
+  const lookup = { catalog, listingKeys, byId };
+  const saved = cents(sumOf([...groupLines(allLines, lookup).values()], (group) => savedOn(group.lines)));
+  const yearStart = etDateString(yearBefore(now));
+  const lines = allLines.filter((l) => l.paidOn >= yearStart);
+  const items = [...groupLines(lines, lookup)].map(([key, group]) => {
     const best = group.product ? bestFor(group.product, prices.get(group.product.id), generics, score) : null;
     return summarizeItem(key, group.lines, { best, product: group.product, fromDay });
   });
@@ -242,7 +260,7 @@ async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAU
   const top = worth.filter((i) => i.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   return {
     from: fromDay, to: etDateString(now), spent, overpaid, overpaidPct: spent > 0 ? overpaid / spent : null,
-    saved: cents(sumOf(items, (item) => item.saved)), savedFrom: SAVED_FROM,
+    saved, savedFrom: SAVED_FROM,
     top, rest: worth.filter((i) => !top.includes(i)),
     checkItems: items.filter((i) => i.checkItem),
     skipped: skipped.filter((s) => s.receivedOn >= fromDay),

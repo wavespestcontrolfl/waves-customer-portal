@@ -134,6 +134,7 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       return name;
     }
     const check = async (name) => item(await runInvoiceCheck({ conn: knex, now }), name);
+    const savedAt = async (when) => (await runInvoiceCheck({ conn: knex, now: new Date(when) })).saved;
 
     test('an overpay stays on the list, by its own size, after we buy another size at a fair price', async () => {
       const name = await product('Zorvex Alpha', 88);
@@ -175,6 +176,42 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 82.345]]);
       await invoice(next(), '2026-12-11', [[`${name} 16 oz.`, 1, 82.345]]);
       expect((await check(name)).yearlySpend).toBe(164.7);
+    });
+
+    test('overpaid dollars come from the line total, not a rounded unit price', async () => {
+      const name = await product('Zorvex Golf', 70);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 2, 82.345]]);
+      expect(await check(name)).toMatchObject({ overpaidInWindow: 24.69 }); // 164.69 - 140
+    });
+
+    test('a title that names a pack is not compared with one bottle', async () => {
+      const name = await product('Zorvex Hotel', 90);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz. 2-Pack`, 1, 120]]);
+      expect(await check(name)).toBeUndefined();
+    });
+
+    test('the unit and EPA number SiteOne prints after the name do not hide the listing', async () => {
+      const name = await product('Zorvex India', 90);
+      const [{ id }] = await knex('products_catalog').where({ name }).select('id');
+      await price(id, ids.siteone, 90, '16 fl oz', siteOneUrl('998-quillon-concentrate-16-oz'));
+      await invoice(next(), '2026-12-10', [['Quillon Concentrate 16 oz. UOM:EA EPA# - 11111-22', 1, 100]]);
+      expect(await check(name)).toMatchObject({ overpaidInWindow: 10 });
+    });
+
+    test('the copy that prints the tax is used, whichever arrives first', async () => {
+      const name = await product('Zorvex Juliet', 90);
+      const number = next();
+      await invoice(number, '2026-12-10', [[`${name} 16 oz.`, 1, 100]], { tax: 0 });
+      await invoice(number, '2026-12-11', [[`${name} 16 oz.`, 1, 100]], { from: 'siteoneus@billtrust.com' });
+      expect(await check(name)).toMatchObject({ overpaidInWindow: 10 });
+    });
+
+    test('savings already made are still counted when the old price is over a year back', async () => {
+      const name = await product('Zorvex Kilo', 80);
+      const before = await savedAt('2027-12-28T15:00:00Z');
+      await invoice(next(), '2026-02-10', [[`${name} 16 oz.`, 1, 100]]);
+      await invoice(next(), '2026-12-26', [[`${name} 16 oz.`, 1, 80]]);
+      expect(Math.round(((await savedAt('2027-12-28T15:00:00Z')) - before) * 100) / 100).toBe(20);
     });
   });
 });
