@@ -777,10 +777,9 @@ async function loadAppointmentPin(appointmentId) {
 async function movePlace(toolName, params) {
   if (toolName !== 'reschedule_appointment') return null;
   try {
-    const row = await db('scheduled_services as ss')
+    return await db('scheduled_services as ss')
       .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('technicians as t', 't.id', 'ss.technician_id')
-      .where('ss.id', params.appointment_id).first('c.city', 't.name as technician');
-    return row ? { city: row.city, technician: row.technician } : null;
+      .where('ss.id', params.appointment_id).first('c.city', 't.name as technician') || null;
   } catch { return null; }
 }
 
