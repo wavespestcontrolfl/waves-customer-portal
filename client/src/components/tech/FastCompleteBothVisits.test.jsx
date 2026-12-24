@@ -369,7 +369,7 @@ describe('pest and bait stations on one sheet', () => {
     setBaitAmount();
     await press('Back');
     fireEvent.click(screen.getByRole('button', { name: /^Taurus SC/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Remove/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Didn’t use' }));
     await waitFor(() => expect(screen.getByText('Select at least one product.')).toBeTruthy());
   });
 });
