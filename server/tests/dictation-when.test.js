@@ -40,7 +40,7 @@ describe('a spoken send time', () => {
   test.each(['in two weeks and one day at 8 am', 'in a week and a half at 8 am', 'in one and a half weeks at 8 am', 'in two or three days at 8 am',
     'one and a half weeks from now at 8 am', 'two or three days from now at 8 am', 'in two weeks on Friday at 8 am', 'two days from Friday at 8 am', 'last March 5th at 8 am',
     'tomorrow at 8.30 am', 'tomorrow at 8 am or Monday at 25 pm', 'tomorrow at 8 am or Monday at 8.30', 'December 30th or 31st at 8 am', 'Monday at 8 am or 9 30 5',
-    'Christmas at 5 pm', "New Year's Eve at 5 pm", 'first of May at 5 pm', 'Mondays at 5 pm', 'Tues at 5 pm'])(
+    'Christmas at 5 pm', "New Year's Eve at 5 pm", 'first of May at 5 pm', 'Mondays at 5 pm', 'tomorrow at 3 pm not 8 am', 'tomorrow at 3 pm instead of 8 am', "tomorrow at 3 pm, don't do 8 am", 'Tues at 5 pm'])(
     '%s fills in nothing', (words) => expect(send(words).values).toEqual([]));
 
   test('a time the clocks skip in spring is asked for again', () => {
@@ -86,6 +86,9 @@ describe('a spoken date', () => {
     expect(date('the 20th', { max: '2026-12-24' }).values).toEqual(['2026-12-20']);
     expect(date('the 20th', { min: '2026-12-24' }).values).toEqual(['2027-01-20']);
     expect(date('March 5th', { max: '2026-12-24' }).values).toEqual(['2026-03-05']);
+    expect(date('December 3rd', { min: '2026-12-24' }).values).toEqual(['2027-12-03']);
+    expect(date('December 3rd', { min: '2026-12-01', max: '2027-12-31' }).values).toEqual(['2026-12-03']);
+    expect(date('Friday, not Monday')).toEqual({ values: [], missing: 'day' });
     expect(date('tomorrow', { max: '2026-12-24' })).toEqual({ values: [], missing: 'range' });
   });
 });
@@ -95,4 +98,5 @@ test('a spoken time', () => {
   expect(time('three thirty')).toEqual(['15:30']);
   expect(time('9')).toEqual(['09:00']);
   expect(time('7:45 am')).toEqual(['07:45']);
+  expect(time('an hour later than 8 am')).toEqual([]);
 });

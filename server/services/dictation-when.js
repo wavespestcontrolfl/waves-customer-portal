@@ -20,6 +20,8 @@ const COUNTED = /(?<![\d.]|\d (?:or|to|and) )\b(?:(?:in )?(a|\d{1,3}) (day|week)
 const LENGTH_LEFT = /\b(?:(?:day|week|month|year|hour|minute)s?|fortnight|half)\b/;
 // A day named some other way. Left unread, its clock time would land on today: "Christmas at 5 pm", "first of May".
 const DAY_LEFT = /\b(?:christmas|xmas|new years?|thanksgiving|easter|halloween|hanukkah|valentines?|(?:labor|memorial|veterans|independence|mothers?|fathers?)|holidays?|eve|(?:mon|tues|wednes|thurs|fri|satur|sun)days|mon|tues?|wed|thur?s?|fri|sat|sun|[a-z]+(?:st|nd|rd|th) of)\b/;
+// "3 pm, not 8 am": which of the values is meant is not read. ("No, Monday" is a change of mind: both are offered.)
+const RULED_OUT = /\b(?:not|never|except|unless|without|avoid|instead|rather)\b|n't\b/;
 const MAX_CHOICES = 4;
 
 const unique = (list) => [...new Set(list)];
@@ -46,14 +48,13 @@ function earlier(date, { years = 0, months = 0 }) {
 // The shared reader looks ahead only. A plain date box also holds past days: "December 3rd" is the nearer one,
 // "the 20th" could be either month. `said` is this one day's own words, so a year or a "last" said with another day
 // leaves it alone.
-function withPast(date, said, { today, max }) {
+function withPast(date, said, { today, min, max }) {
   if (YEAR_SAID.test(said) || WEEKDAY_SAID.test(said) || NEXT_SAID.test(said)) return [date];
   if (LAST_SAID.test(said)) return [earlier(date, MONTH_SAID.test(said) ? { years: 1 } : { months: 1 })].filter(Boolean);
   if (MONTH_SAID.test(said)) {
-    const before = earlier(date, { years: 1 });
-    if (!before) return [date];
     const away = (day) => Math.abs(Date.parse(day) - Date.parse(today));
-    return max && date > max ? [before] : [away(before) < away(date) ? before : date];
+    const nearest = [earlier(date, { years: 1 }), date].filter(Boolean).sort((a, b) => away(a) - away(b));
+    return [nearest.find((day) => (!min || day >= min) && (!max || day <= max)) || nearest[0]];
   }
   const before = DAY_OF_MONTH.test(said) && date !== today ? earlier(date, { months: 1 }) : null;
   return before ? [before, date] : [date];
@@ -65,16 +66,17 @@ const ownWords = (folded, day) => /(?:[a-z]+ (?:the )?)?$/.exec(folded.slice(0, 
 // A number said that is part of no day or clock time read: "8.30", "December 3rd or 4th". Part of an answer is no answer.
 const numberLeft = (rest, times) => /\d/.test(times.reduce((left, { index, end }) => left.slice(0, index) + ' '.repeat(end - index) + left.slice(end), rest));
 
-// Words that name no day, or change one in a way not read here, give `days: null`.
-function readDays(said, kind, { now, max }) {
+// Words that name no day, or change one in a way not read here, give `days: null`. `unclear`: they change a time too.
+function readDays(said, kind, { now, min, max }) {
   const folded = plainDays(said, now);
   const { days, unsupported, rest } = daysIn(folded, now);
   const counted = said.search(COUNTED) >= 0 && days.length > 1; // "in 2 weeks on Friday" is neither day
   const pastTime = kind !== 'date' && LAST_SAID.test(folded);
   const leftOver = kind === 'date' && numberLeft(rest, timesIn(rest).times);
-  if (unsupported || counted || pastTime || leftOver || DAY_LEFT.test(rest) || LENGTH_LEFT.test(rest) || days.some((day) => !day.readings.length)) return { days: null, rest };
+  const unclear = RULED_OUT.test(folded) || LENGTH_LEFT.test(rest);
+  if (unclear || unsupported || counted || pastTime || leftOver || DAY_LEFT.test(rest) || days.some((day) => !day.readings.length)) return { days: null, unclear, rest };
   const today = etDateString(now);
-  const read = (day) => (kind === 'date' ? day.readings.flatMap((date) => withPast(date, ownWords(folded, day), { today, max })) : day.readings);
+  const read = (day) => (kind === 'date' ? day.readings.flatMap((date) => withPast(date, ownWords(folded, day), { today, min, max })) : day.readings);
   return { days: days.map((day) => ({ index: day.index, readings: read(day) })), rest };
 }
 
@@ -109,13 +111,24 @@ function onTheClock(value) {
 
 const answer = (values, missing) => (values.length && values.length <= MAX_CHOICES ? { values, missing: null } : { values: [], missing });
 
+function readMoments(days, times, { current, future, now }) {
+  const { hour, minute } = etParts(now);
+  const clock = `${etDateString(now)}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  const spoken = unique(pairs(daysOrToday(days, { current, now }), times)
+    .flatMap(([on, at]) => on.readings.flatMap((date) => at.readings.map((time) => `${date}T${time}`))));
+  const values = spoken.filter(onTheClock);
+  if (spoken.length && !values.length) return { values: [], missing: 'time' };
+  const ahead = future ? values.filter((value) => value > clock) : values;
+  return { values: ahead, missing: values.length && !ahead.length ? 'range' : null };
+}
+
 /**
  * `kind` is the box: 'date' (YYYY-MM-DD), 'time' (HH:MM) or 'datetime' (YYYY-MM-DDTHH:MM). `min` and `max` are the box's
  * own limits, `current` its value, `future` true when a past time makes no sense (a send time).
  * Returns { values, missing: null | 'day' | 'time' | 'range' }.
  */
 function readWhen(words, { kind, min = '', max = '', current = '', future = false } = {}, now = new Date()) {
-  const day = readDays(fold(words), kind, { now, max });
+  const day = readDays(fold(words), kind, { now, min, max });
   const inRange = (value) => (!min || value >= min) && (!max || value <= max);
   const ranged = (values, missing) => {
     const kept = values.filter(inRange);
@@ -125,15 +138,9 @@ function readWhen(words, { kind, min = '', max = '', current = '', future = fals
   if (kind === 'date') return ranged(readings(day.days), 'day');
   const times = readClock(day.rest);
   if (!times.length) return { values: [], missing: 'time' };
-  if (kind === 'time') return ranged(readings(times), 'time');
-  const { hour, minute } = etParts(now);
-  const clock = `${etDateString(now)}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-  const said = unique(pairs(daysOrToday(day.days, { current, now }), times)
-    .flatMap(([on, at]) => on.readings.flatMap((date) => at.readings.map((time) => `${date}T${time}`))));
-  const values = said.filter(onTheClock);
-  if (said.length && !values.length) return { values: [], missing: 'time' };
-  const ahead = future ? values.filter((value) => value > clock) : values;
-  return values.length && !ahead.length ? { values: [], missing: 'range' } : ranged(ahead, 'day');
+  if (kind === 'time') return ranged(day.unclear ? [] : readings(times), 'time');
+  const { values, missing } = readMoments(day.days, times, { current, future, now });
+  return missing ? { values, missing } : ranged(values, 'day');
 }
 
 module.exports = { readWhen };
