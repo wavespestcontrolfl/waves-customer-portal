@@ -27,12 +27,12 @@ const CARD_REASON = 'family_account_candidates';
 // The caller gave another person's number: the account is that person's, not the caller's.
 const OTHER_PERSON_BASIS = 'contact_phone_on_account';
 
-// Does the name typed in the text fit this person? A part the texter did not give cannot disagree.
+// Does the name typed in the text fit this person? A part the texter did not give cannot disagree; one they gave must match.
 function nameFits(stated, person) {
   const [first, last] = [normalizeNamePart(stated.first_name), normalizeNamePart(stated.last_name)];
   const [onFirst, onLast] = [normalizeNamePart(person?.first_name), normalizeNamePart(person?.last_name)];
   if (first && !(onFirst && sameFirstName(first, onFirst))) return false;
-  return !last || !onLast || last === onLast;
+  return !last || last === onLast;
 }
 
 async function earlierCalls(conn, phone) {
@@ -65,17 +65,15 @@ async function accountsByCall(conn, calls) {
   return byCall;
 }
 
-async function fromEarlierCalls(conn, calls, extracted) {
+// Every live account the calls point at, each with the people who called about it.
+async function fromEarlierCalls(conn, calls) {
   const { AGENT_ROLES } = require('./call-crm-address-link');
   const own = calls.filter((c) => !AGENT_ROLES.has(c.role));
   if (!own.length) return [];
   const byCall = await accountsByCall(conn, own);
   const ids = [...new Set([...byCall.values()].flatMap((set) => [...set]))];
-  if (ids.length !== 1) return [];
-  const account = await conn('customers').where({ id: ids[0], active: true }).whereNull('deleted_at').first('id', 'first_name', 'last_name');
-  if (!account) return [];
-  const callers = own.filter((c) => byCall.get(String(c.id)).size && c.caller.first_name).map((c) => c.caller);
-  return [account, ...callers].some((person) => nameFits(extracted, person)) ? [account] : [];
+  const accounts = await conn('customers').whereIn('id', ids).where({ active: true }).whereNull('deleted_at').select('id', 'first_name', 'last_name');
+  return accounts.map((a) => ({ ...a, callers: own.filter((c) => byCall.get(String(c.id)).has(String(a.id))).map((c) => c.caller) }));
 }
 
 async function fromNameAndAddress(conn, extracted) {
@@ -83,18 +81,22 @@ async function fromNameAndAddress(conn, extracted) {
   const { collectStatedAddresses, findCrmAccountsByStatedAddresses } = require('./call-crm-address-link');
   const { candidates, ambiguousBareStreetCities } = await findCrmAccountsByStatedAddresses(conn, collectStatedAddresses({ extracted }));
   if (ambiguousBareStreetCities.length) return [];
-  return candidates.filter((c) => normalizeNamePart(c.last_name) && nameFits(extracted, c));
+  return candidates.filter((c) => nameFits(extracted, c));
 }
 
 /** The one account this texter may be: { id, first_name, last_name, basis }, or null. Read-only. */
 async function findTexterAccount(conn, { phone, extracted }) {
   const calls = await earlierCalls(conn, phone);
   if (calls.some((c) => c.disowned)) return null;
-  const called = await fromEarlierCalls(conn, calls, extracted);
-  const found = new Map([...called, ...await fromNameAndAddress(conn, extracted)].map((c) => [String(c.id), c]));
-  if (found.size !== 1) return null;
-  const [{ id, first_name, last_name }] = found.values();
-  return { id: String(id), first_name, last_name, basis: called.length ? 'earlier_call' : 'name_and_address' };
+  const called = await fromEarlierCalls(conn, calls);
+  const typed = await fromNameAndAddress(conn, extracted);
+  // A typed name and address decide between the accounts that called, never against them.
+  const agrees = (a) => !called.length || called.some((c) => String(c.id) === String(a.id));
+  const fits = typed.length ? typed : called.filter((a) => [a, ...a.callers].some((person) => nameFits(extracted, person)));
+  // With no typed address, the number itself must point at one account only.
+  if (fits.length !== 1 || !agrees(fits[0]) || (!typed.length && called.length !== 1)) return null;
+  const [{ id, first_name, last_name }] = fits;
+  return { id: String(id), first_name, last_name, basis: typed.length ? 'name_and_address' : 'earlier_call' };
 }
 
 const HOW = {

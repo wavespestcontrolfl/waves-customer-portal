@@ -458,6 +458,7 @@ postgres('text-thread lead reader', () => {
       expect(await from({ first_name: 'Casey' })).toBeNull();
       expect(await from({ first_name: 'Robin', last_name: 'Otherly' })).toBeNull();
       await call({ customerId: await customer({ first_name: 'Casey' }), caller: { first_name: 'Casey' } });
+      expect(await from({ first_name: 'Robin' })).toBeNull();
       await expectLeadAsBefore(await asks());
     });
 
@@ -507,6 +508,26 @@ postgres('text-thread lead reader', () => {
       await card(await call(), [await customer({ address_line1: '9 Mockup Ave' })]);
       await customer();
       await expectLeadAsBefore(await asks({ ...FULL, ...HOME }));
+    });
+
+    test('calls that point at several accounts still count against a typed name and address on another one', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const casey = await customer({ first_name: 'Casey', address_line1: '9 Mockup Ave' });
+      await call({ customerId: casey, caller: { first_name: 'Casey' } });
+      await call({ customerId: await customer({ first_name: 'Jamie', address_line1: '11 Mockup Ave' }), caller: { first_name: 'Jamie' } });
+      const typed = (extra) => ({ phone: TEXTER, extracted: { ...FULL, address_line1: '9 Mockup Ave', city: HOME.city, zip: HOME.zip, ...extra } });
+      // One of the accounts that called from it is still named by the full name and its own address.
+      expect(await findTexterAccount(trx, typed({ first_name: 'Casey' }))).toMatchObject({ id: casey });
+      await customer();
+      await expectLeadAsBefore(await asks({ ...FULL, ...HOME }));
+    });
+
+    test('a last name in the text must be on the account or the earlier caller: a caller who gave none proves nothing', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const id = await customer();
+      await call({ customerId: id, caller: { first_name: 'Robin', last_name: null } });
+      expect(await findTexterAccount(trx, { phone: TEXTER, extracted: { first_name: 'Robin', last_name: 'Sampleton' } })).toMatchObject({ id });
+      await expectLeadAsBefore(await asks({ first_name: 'Robin', last_name: 'Otherly' }));
     });
 
     test('a bell that cannot be saved makes the lead instead: the request is never lost', async () => {
