@@ -218,6 +218,7 @@ postgres('what a small service takes off stock', () => {
     ['termite foam', 'foam_drill', 'Termidor Foam', 60, 'fl_oz', line('foam', 20, 'fl_oz'), { structuredFindings: { type: 'termite_treatment', values: FOAM } }, 40],
     ['the mosquito barrier spray', 'mosquito_monthly', 'Suspend Polyzone', 64, 'fl_oz', line('foliar_spray', 4.7, 'fl_oz', { applicationArea: 'Shrubs / landscape beds', areaValue: 6500, areaUnit: 'sqft' }), mosquitoPlan, 59.3],
     ['mosquito dunks', 'mosquito_monthly', 'Summit Mosquito Dunk Tablets', 20, 'each', line('spot_treatment', 3, 'each', { applicationArea: 'Standing-water source' }), mosquitoPlan, 17],
+    ['In2Care refills', 'mosquito_monthly', 'In2Care In2Mix Refill Sachets', 25, 'each', line('station_check', 4, 'each', { applicationArea: 'Shrubs / landscape beds' }), { ...mosquitoPlan, protocolActionsCompleted: ['Mosquito stations installed or serviced'] }, 21],
   ])('%s: stock goes down by what the visit logs', async (_what, serviceKey, name, stock, unit, products, extra, left) => {
     const visit = await stockAfterVisit({ serviceKey, product: name, stock, unit, body: (product) => ({ ...extra, products: products(product) }) });
     expect(visit.movements).toHaveLength(1);

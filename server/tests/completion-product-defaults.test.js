@@ -467,7 +467,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     }
     // A booked station service gets the station card and default, never the larvicide visit's dunk.
     const stations = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Mosquito Treatment - Stations' });
-    expect([stations.matchedVisit.visit, stations.names]).toEqual([5, ['In2Care Mosquito Station']]);
+    expect([stations.matchedVisit.visit, stations.names]).toEqual([5, ['In2Care In2Mix Refill Sachets']]);
     const dunks = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Mosquito Treatment - Dunks' });
     expect([dunks.matchedVisit.visit, dunks.names]).toEqual([2, []]);
     const names = realProtocols.mosquito.visits.flatMap((v) => v.completionDefaultProducts);
