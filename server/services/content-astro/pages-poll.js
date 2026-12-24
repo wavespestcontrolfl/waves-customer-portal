@@ -387,7 +387,7 @@ function liveShareOnFlipEnabled() {
 // rssAutopublish is the established kill switch for autonomous blog shares
 // (shareUrlOnce leaves policy gating to callers).
 async function sharesWhenLive(post) {
-  if (!liveShareOnFlipEnabled() || !post.auto_share_social || post.shared_to_social) return false;
+  if (!liveShareOnFlipEnabled() || !post?.auto_share_social || post.shared_to_social) return false;
   const social = require('../social-media');
   if (!social.SOCIAL_FLAGS?.automationEnabled || !social.SOCIAL_FLAGS?.rssAutopublish) return false;
   return !(await social.isPausedByAdmin());
@@ -449,7 +449,7 @@ async function pollLivePost(post) {
       // await the returned _sharePromise.
       sharePromise = (async () => {
         const fresh = await db('blog_posts').where({ id: post.id }).first();
-        if (!fresh || !(await sharesWhenLive(fresh))) return;
+        if (!(await sharesWhenLive(fresh))) return;
         const r = await require('../social-media').shareUrlOnce({
           title: fresh.title,
           description: fresh.meta_description || '',
