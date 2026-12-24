@@ -8,7 +8,8 @@ OUT="${1:?folder}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 TAG=v0.18.8; COMMIT=7e73ea3099706a21cf06e478c4440d1e9cdd0830
 REPO=https://huggingface.co/FluidInference/kokoro-82m-coreml/resolve
 STAMP="$(cat "$HERE/voice-files.lock" "$HERE/fluidaudio-native-tail.patch" "$HERE/base-index-v3.json" "${BASH_SOURCE[0]}" | shasum -a 256 | cut -d' ' -f1)"
-if [[ "$(cat "$OUT/.stamp" 2>/dev/null || true)" == "$STAMP" ]]; then echo "✓ Voice files are already here"; exit 0; fi
+# The stamp says which list they were made from; .made has the checksum of every file, so a missing or damaged one is remade.
+if [[ "$(cat "$OUT/.stamp" 2>/dev/null || true)" == "$STAMP" ]] && (cd "$OUT" && shasum -a 256 -c --status .made 2>/dev/null); then echo "✓ Voice files are already here"; exit 0; fi
 rm -f "$OUT/.stamp"
 
 echo "▸ FluidAudio $TAG"
@@ -31,6 +32,10 @@ get() { # sha256 bytes revision remote local
 export -f get; export SRC REPO
 grep -v '^#' "$HERE/voice-files.lock" | xargs -P 6 -L 1 bash -c 'set -eo pipefail; get "$@"' _
 
+# Only what is on the list goes into the app: a file from an older list is dropped.
+(cd "$SRC" && find . -type f | sed 's|^\./||') | while read -r f; do awk -v f="$f" '!/^#/ && $5 == f { found = 1 } END { exit !found }' "$HERE/voice-files.lock" || rm -f "$SRC/$f"; done
+find "$SRC" -mindepth 1 -type d -empty -delete
+
 echo "▸ Compiling"
 NEW="$OUT/WavesVoice.new"; rm -rf "$NEW"; mkdir -p "$NEW"
 (cd "$SRC" && find . -name '*.mlpackage' -prune -o -type f ! -name '*.part' -print) | while read -r f; do mkdir -p "$NEW/$(dirname "$f")"; cp "$SRC/$f" "$NEW/$f"; done
@@ -42,5 +47,6 @@ cp "$HERE/base-index-v3.json" "$(dirname "$(find "$NEW" -name manifest.json -pat
   echo "(changed: its last stage runs natively). All Apache License 2.0:"; echo; cat "$OUT/FluidAudio/LICENSE"; } > "$NEW/license.txt"
 echo "$STAMP" > "$NEW/version.txt"
 rm -rf "$OUT/WavesVoice"; mv "$NEW" "$OUT/WavesVoice"
+(cd "$OUT" && find FluidAudio WavesVoice -type f -print0 | sort -z | xargs -0 shasum -a 256 > .made)
 echo "$STAMP" > "$OUT/.stamp"
 echo "✓ Voice files ready: $(du -sh "$OUT/WavesVoice" | cut -f1)"
