@@ -183,7 +183,26 @@ jest.setTimeout(60000);
     const dyl = ['Dylox 6.2 G Granular Insecticide'];
     expect(readAmount('dylox 6.2G', dyl)).toEqual({ ask: 'none' });
     expect(readAmount('dylox 6.2 G, two bags', dyl)).toMatchObject({ amount: 2, unit: 'container' });
-    expect(readAmount('dylox 60 g', dyl)).toMatchObject({ amount: 60, unit: 'g' });
+    // Another "G" beside it could be another product's formulation; "grams" in full is an amount.
+    for (const words of ['dylox 9.3G', 'dylox 60 g']) expect(readAmount(words, dyl)).toMatchObject({ ask: 'words' });
+    expect(readAmount('dylox 60 grams', dyl)).toMatchObject({ amount: 60, unit: 'g' });
+    expect(readAmount('trundle 60 g', ['Trundle Roach Gel'])).toMatchObject({ amount: 60, unit: 'g' });
+  });
+  test('a missing count is not an empty shelf', () => {
+    for (const words of ['no count for zorvex', 'zorvex, none counted', 'zorvex, out in the van', 'no total on zorvex']) expect(readAmount(words, ['Zorvex'])).toEqual({ ask: 'none' });
+    for (const words of ['we are out of zorvex', 'zorvex is out', 'no zorvex left', 'no more zorvex', 'no stock of zorvex', 'none left of the zorvex', 'zorvex empty']) expect(readAmount(words, ['Zorvex'])).toMatchObject({ amount: 0 });
+  });
+  test('a correction split from its count, a code not on file and a first count in the wrong kind of unit save nothing', async () => {
+    for (const fix of ['no wait, one jug', 'actually one jug', 'make that one jug', 'sorry, that is wrong']) expect(await preview({ said: 'zorvex 2 jugs' }, { said: fix })).toMatchObject({ code: 'invalid_input' });
+    expect((await preview({ said: 'zorvex 2 jugs' }, { said: 'the blue stuff, one jug' })).lines).toHaveLength(1);
+    await db('products_catalog').where({ id: ids.quillTl }).update({ name: 'Drovane XLR8' });
+    try {
+      expect((await preview({ said: 'drovane xlr9, 2 jugs' })).needs_answer[0].ask).toMatch(/do not match one product/);
+      expect((await preview({ said: 'drovane xlr8, 2 jugs' })).lines[0]).toMatchObject({ after: 256 });
+    } finally { await db('products_catalog').where({ id: ids.quillTl }).update({ name: shelf.quillTl.name }); }
+    await db('products_catalog').where({ id: ids.fresh }).update({ container_size: '50 lb' });
+    expect((await preview({ said: 'plimsoll dust two gallons' })).needs_answer[0].ask).toMatch(/doesn't fit/);
+    expect((await preview({ said: 'plimsoll dust 20 pounds' })).lines[0]).toMatchObject({ before: null, after: 20 });
   });
   test('a pack of several containers on file is asked about', async () => {
     await db('products_catalog').where({ id: ids.quillTl }).update({ container_size: '2 x 1 gal jugs' });

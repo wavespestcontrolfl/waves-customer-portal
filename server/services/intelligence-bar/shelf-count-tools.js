@@ -82,7 +82,7 @@ const question = (count, ask, extra = {}) => ({ said: count.said, ask, ...extra 
 function namesAnother(count, product, catalog) {
   const own = identityOf(product.names.join(' ; '));
   const extra = [...identityOf(count.said.replace(AMOUNT_RE, ' '))].filter((word) => word.length > 2 && !own.has(word));
-  return extra.some((word) => /^\d+-\d+-\d+$/.test(word) || catalog.some((other) => identityOf(other.names.join(' ; ')).has(word)));
+  return extra.some((word) => /^\d+-\d+-\d+$|^[a-z]+\d/.test(word) || catalog.some((other) => identityOf(other.names.join(' ; ')).has(word)));
 }
 
 // "Taurus 20%" is not the 9.1% on file: a strength or a formulation they said must be in the product's own names.
@@ -125,7 +125,8 @@ function countedAmount(count, product) {
   if (!unit) return { problem: question(count, `${said.amount} of what?${counted}`) };
   if (unit === 'container') return containerAmount(count, product, said);
   if (!product.inventory_unit && unitDefinition(unit)?.dimension === 'ambiguous') return { problem: question(count, 'Is that by weight or fluid ounces?') };
-  if (product.inventory_unit && !describeInventoryConversion(1, unit, product.inventory_unit).convertible) {
+  const kind = product.inventory_unit || parsePackSize(product.container_size)?.unit;
+  if (kind && !describeInventoryConversion(1, unit, kind).convertible) {
     return { problem: question(count, `${unitLabel(unit)} doesn't fit this product.${counted} How much is that?`) };
   }
   const setTotal = Number(said.amount.toFixed(4));
@@ -159,11 +160,13 @@ function withoutRepeats(read, counts) {
     ? { problem: question(counts[i], `${row.product.name} was counted more than once. What is the total?`) } : row));
 }
 
+// A correction on its own ("no wait, one jug") changes another count, so neither can be trusted.
+const CORRECTS_RE = /\b(?:no|not|wait|sorry|actually|make|mean|meant|scratch|instead|rather|wrong|oops|correction)\b/i;
 async function previewCounts(input) {
   const counts = Array.isArray(input.counts) ? input.counts.slice(0, MAX_COUNTS + 1) : [];
   if (!counts.length || counts.length > MAX_COUNTS) return { error: `Pass 1 to ${MAX_COUNTS} counts.`, code: 'invalid_input' };
   const catalog = await loadCatalog();
-  const piece = counts.find((raw) => isPiece(raw?.said) && !productsSaid(raw?.said || '', catalog).length);
+  const piece = counts.find((raw) => (isPiece(raw?.said) || CORRECTS_RE.test(raw?.said)) && !productsSaid(raw?.said || '', catalog).length);
   if (piece) return { error: `"${piece.said || ''}" names no product. No count was saved. Copy each count whole, its product and all of its amount together; if they named no product, ask which one.`, code: 'invalid_input' };
   const asked = counts.map((raw) => ({ ...raw, said: String(raw?.said || '').trim() }));
   const read = [];

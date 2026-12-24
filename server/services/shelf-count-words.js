@@ -54,7 +54,8 @@ const STEPS = [
 // "two 50 lb containers": the first number counts the containers, the second is the size of one.
 const EXPRESSION_RE = new RegExp(`\\b(${N}) (?:(${N}) (${UNIT}) container|(${UNIT}))\\b`, 'g');
 const LEFT_OVER_RE = new RegExp(`\\d|\\b(?:${UNIT.replace('|g|l|', '|')})\\b`);
-const NONE_RE = /\b(?:none|empty|out|no)\b/;
+// "No count for it", "none counted" and "out in the van" are a missing count, not an empty shelf.
+const NONE_RE = /\b(?:none(?! count)|empty|out(?! (?:on|in|at|to|for|there|here)\b)|no(?! (?:count|total|record|update)))\b/;
 const isNone = (words, names) => NONE_RE.test(words) && !/\b(?:about|around|roughly|approximately)\b/.test(words)
   && !strangeWords(words.replace(/\b(?:none|empty|out|no|more|any|container)\b/g, ' '), names).length;
 
@@ -86,7 +87,11 @@ function strangeWords(words, names) {
  * container holds. Otherwise { ask: 'none' | 'unit' | 'several' | 'words', amount, words }, with the words nobody here knows.
  */
 function readAmount(text, names) {
-  const words = STEPS.reduce((said, [pattern, to]) => said.replace(pattern, to), withoutNameNumbers(text, names)).replace(/\s+/g, ' ');
+  const bare = withoutNameNumbers(text, names);
+  // Beside a "6.2 G" name, another "9.3 G" may be a formulation too.
+  const grade = /\d\s*[gl]\b/i.test(names.join(' ; ')) && bare.match(/[\d.]+\s*[gl]\b/);
+  if (grade) return { ask: 'words', words: grade[0] };
+  const words = STEPS.reduce((said, [pattern, to]) => said.replace(pattern, to), bare).replace(/\s+/g, ' ');
   const found = [...words.matchAll(EXPRESSION_RE)];
   const rest = words.replace(EXPRESSION_RE, ' ');
   const strange = strangeWords(rest, names).join(' ');
