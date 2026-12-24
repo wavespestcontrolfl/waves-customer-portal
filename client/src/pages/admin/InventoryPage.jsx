@@ -1540,7 +1540,7 @@ export function ProductsTab({
   onSelectTab,
   showAddForm,
   setShowAddForm,
-  stats = null,
+  stats,
   // Product create/edit/delete is owner-only (server 403s techs) — hide
   // the authoring affordances rather than rendering doomed forms.
   canAuthor = false,
