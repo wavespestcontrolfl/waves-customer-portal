@@ -62,6 +62,7 @@ Place the active create action before navigation, then show sections, search and
 
 - Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput`, which draws the Waves face and the same tapped "Search", with an accessible name. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
 - Use `MobileListFilters` when criteria remain. Expose the expanded state and active count. Clear filters without clearing search or changing sort. Omit the trigger when sections and search cover every criterion. Keep the list's existing query scope and paging.
+- Date boxes, time boxes and long dropdowns get their mic from `VoicePickers` by themselves. Add none of your own; `data-no-dictation` opts out ([decision](decisions/2026-12-24-talk-to-dates-and-dropdowns.md)).
 - Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text. Put a box's own mic and AI button inside it with `BoxWithTools`. Never pin a mic to the window and move it from a scroll listener; place it with `lib/rideWithBox.js` so it scrolls with its box (owner 2026-12-22).
 
 ## Explicitly promoted admin scopes

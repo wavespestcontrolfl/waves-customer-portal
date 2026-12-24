@@ -122,6 +122,7 @@ import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import OwnLineMissedCalls from "./OwnLineMissedCalls";
 import useTechnicianSenders from "../../hooks/useTechnicianSenders";
 import { formatPhone } from "../../lib/formatPhone";
+import SmsSendTiming from "../../components/admin/SmsSendTiming";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
@@ -3853,33 +3854,7 @@ export function SmsTab({
           </span>{" "}
           <span>{rewritingSms ? "Rewriting…" : `${msgBody.length} chars`}</span>{" "}
         </div>
-        {!smsIsTechnicianRole && <Field label="Send" className={sendTiming === "custom" ? "mb-2" : "mb-3"}>
-        <Select
-          aria-label="Send timing"
-          value={sendTiming}
-          onChange={(e) => setSendTiming(e.target.value)}
-          className={cn(
-            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
-            "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
-          )}
-        >
-          <option value="now">Immediately</option>
-          <option value="tomorrow_8">Tomorrow at 8 AM</option>
-          <option value="custom">Custom time…</option>
-        </Select>
-        </Field>}
-        {!smsIsTechnicianRole && sendTiming === "custom" && (
-          <Input
-            type="datetime-local"
-            aria-label="Scheduled send time (Eastern)"
-            value={sendCustomAt}
-            onChange={(e) => setSendCustomAt(e.target.value)}
-            className={cn(
-              "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px] mb-3",
-              "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
-            )}
-          />
-        )}
+        {!smsIsTechnicianRole && <SmsSendTiming timing={sendTiming} customAt={sendCustomAt} onTiming={setSendTiming} onCustomAt={setSendCustomAt} />}
         {smsIsTechnicianRole && fromNumber && <p className="mb-2 text-14 text-ink-secondary">Sends from {formatPhone(fromNumber)}</p>}
         <div className="grid grid-cols-2 gap-2">
           <Button
