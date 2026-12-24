@@ -83,6 +83,20 @@ postgres('first visit check (real queries and route)', () => {
     expect((await bells(id)).filter((b) => !b.done_at)).toHaveLength(1);
   });
 
+  test('an Undo that could not close the bell says so, and the next Undo closes it', async () => {
+    const id = await visit();
+    await tap(id, true);
+    // The real contract: a failed close throws only when asked to, else it returns 0.
+    const close = jest.spyOn(require('../services/ops-digest'), 'resolveOpsDigest')
+      .mockImplementationOnce(async ({ throwOnError }) => { if (throwOnError) throw new Error('fixture: close failed'); return 0; });
+    expect(await tap(id, false)).toMatchObject({ status: 503, error: 'The office alert is still on. Tap Undo again.' });
+    expect(await marks(id)).toEqual([{ first: true, wrong: true }]);
+    close.mockRestore();
+    expect(await tap(id, false)).toMatchObject({ status: 200, wrongHouse: false });
+    expect((await bells(id)).filter((b) => !b.done_at)).toEqual([]);
+    expect(await rows(id)).toEqual(['tech_wrong_house', 'tech_wrong_house_undone']);
+  });
+
   test("another technician's stop is refused", async () => {
     const id = await visit({ technician_id: other });
     expect(await tap(id, true)).toMatchObject({ status: 404 });

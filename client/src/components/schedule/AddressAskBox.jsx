@@ -11,7 +11,7 @@ import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
 import { adminFetch } from '../../utils/admin-fetch';
 
 const FIELDS = [['line1', 'Street'], ['line2', 'Unit (if any)'], ['city', 'City'], ['zip', 'ZIP']];
-const OUTLINE = { border: '1px solid #A1A1AA', height: 'auto', minHeight: 44, whiteSpace: 'normal' };
+const OUTLINE = { className: 'border-zinc-400', style: { borderWidth: 1, borderStyle: 'solid', height: 'auto', minHeight: 44, whiteSpace: 'normal' } };
 const DONE = ['completed', 'cancelled', 'skipped', 'no_show'];
 const visitText = (v) => `${new Date(`${v.date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} · ${v.service}`;
 
@@ -103,7 +103,7 @@ function ChangeAddressCard({ notice, start, send, changeNote, onCancel, onSaved 
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" density="comfortable" disabled={state.busy} onClick={onCancel}>Cancel</Button>
-        <Button variant={asHeard ? 'ghost' : 'primary'} density="comfortable" style={asHeard ? OUTLINE : undefined}
+        <Button variant={asHeard ? 'ghost' : 'primary'} density="comfortable" {...(asHeard ? OUTLINE : {})}
           loading={state.busy} disabled={state.busy || !preview} onClick={save}>{asHeard ? 'Save anyway' : 'Save address'}</Button>
       </DialogFooter>
     </Dialog>
@@ -167,8 +167,8 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
   const actions = [notice.confirm && 'confirm', ...notice.actions].filter((action) => action && (action !== 'use_home' || homes.some((home) => home.id === notice.choices.homeId)));
 
   return (
-    <div ref={boxRef} role="alert" tabIndex={-1} data-testid="address-ask-box" className={className}
-      style={{ marginTop: 10, padding: 12, borderRadius: 8, border: '1px solid var(--alert-fg, #C8312F)', background: '#fff', fontSize: 14, lineHeight: 1.45, color: '#18181B', overflowWrap: 'anywhere' }}>
+    <div ref={boxRef} role="alert" tabIndex={-1} data-testid="address-ask-box" className={`border-alert-fg bg-white text-zinc-900 ${className || ''}`}
+      style={{ marginTop: 10, padding: 12, borderRadius: 8, borderWidth: 1, borderStyle: 'solid', fontSize: 14, lineHeight: 1.45, overflowWrap: 'anywhere' }}>
       <AskText notice={notice} />
       {actions.includes('unit') && (
         <Field label="Unit number" className="mt-2">
@@ -177,16 +177,16 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
       )}
       <div className="mt-2 flex flex-col gap-2">
         {actions.map((action) => (
-          <Button key={action} variant="ghost" density="comfortable" style={OUTLINE}
+          <Button key={action} variant="ghost" density="comfortable" {...OUTLINE}
             disabled={disabled || state.busy || (action === 'unit' && !unit.trim())} onClick={act[action]}>{LABELS[action](notice)}</Button>
         ))}
         {canOpenCall && notice.callId && (
           <a href={`/admin/communications#tab=calls&call=${encodeURIComponent(notice.callId)}`} target="_blank" rel="noopener noreferrer"
-            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, color: '#18181B', textDecoration: 'underline' }}>Open the call</a>
+            className="text-zinc-900" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, textDecoration: 'underline' }}>Open the call</a>
         )}
       </div>
       {state.error && <div role="alert" className="mt-2 text-alert-fg">{state.error}</div>}
-      {state.stale && <Button variant="ghost" density="comfortable" style={OUTLINE} onClick={onSettled}>Show the latest</Button>}
+      {state.stale && <Button variant="ghost" density="comfortable" {...OUTLINE} onClick={onSettled}>Show the latest</Button>}
       {state.changing && (
         <ChangeAddressCard notice={notice} start={state.changing} send={send} changeNote={changeNote} onCancel={() => setState((s) => ({ ...s, changing: null }))}
           onSaved={({ address }) => { setState((s) => ({ ...s, changing: null })); onChanged?.(address); onSettled(); }} />

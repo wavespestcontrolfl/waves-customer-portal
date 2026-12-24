@@ -61,8 +61,11 @@ async function setWrongHouse({ visit, wrong, actorId }) {
     action: wrong ? REPORTED : UNDONE, actor_type: 'technician', actor_id: actorId, resource_type: 'scheduled_service', resource_id: id, critical: true,
   });
   if (!wrong) {
+    // The bell closes first: until it does, the report stands and Undo can be tapped again.
+    try {
+      await require('./ops-digest').resolveOpsDigest({ key: `owner-alert:${ALERT}`, dedupeKey: alertKey(id), resolvedBy: 'technician-undo', throwOnError: true });
+    } catch { return { ok: false }; }
     await record();
-    await require('./ops-digest').resolveOpsDigest({ key: `owner-alert:${ALERT}`, dedupeKey: alertKey(id), resolvedBy: 'technician-undo' });
     return { ok: true, wrongHouse: false };
   }
   const rang = await recordOwnerAlert(ALERT, {

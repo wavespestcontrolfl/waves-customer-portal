@@ -211,7 +211,7 @@ router.post('/wrong-house', async (req, res, next) => {
       .first('scheduled_services.id', 'scheduled_services.customer_id');
     if (!visit) return res.status(404).json({ error: 'This stop is not on your route.' });
     const saved = await require('../services/first-visit-check').setWrongHouse({ visit, wrong, actorId: req.technicianId });
-    if (!saved.ok) return res.status(503).json({ error: 'The office alert did not go through. Call the office.' });
+    if (!saved.ok) return res.status(503).json({ error: wrong ? 'The office alert did not go through. Call the office.' : 'The office alert is still on. Tap Undo again.' });
     return res.json(saved);
   } catch (err) {
     return next(err);

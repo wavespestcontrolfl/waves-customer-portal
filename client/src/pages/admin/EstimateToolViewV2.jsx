@@ -4137,8 +4137,8 @@ function EstimateToolViewV2({
       clearTimeout(timer);
     };
   }, [addressNoticeCustomerId, form.address, addressAskRound]);
-  // Another address is another property: its measurements go, as a replaced address does.
-  const onAddressChanged = (address) => setForm((f) => ({ ...f, ...clearedPropertyFields(), address: formatPickedAddress(address) }));
+  // Another address is another property: its measurements and price go, as when a new address is typed.
+  const onAddressChanged = (address) => set("address", formatPickedAddress(address));
   const [satelliteStatus, setSatelliteStatus] = useState({ type: "", msg: "" });
   const [satelliteData, setSatelliteData] = useState(null);
   const [lookupMeta, setLookupMeta] = useState(null);
@@ -7106,7 +7106,7 @@ function EstimateToolViewV2({
                 )}
               {openAddressNotice && (
                 <AddressAskBox className="mb-2.5" notice={openAddressNotice} customerId={addressNoticeCustomerId} where={{ service_address: form.address }} onChanged={onAddressChanged} onSettled={() => setAddressAskRound((n) => n + 1)}
-                  changeNote="This clears the property measurements. Run Property Lookup again after you save."
+                  changeNote="This clears the property measurements and the price. Run Property Lookup again after you save."
                   homes={customerProperties} onUseHome={selectServiceProperty} />
               )}
               {/* Gated on the DATA, not on existingCustomerMatch — the
