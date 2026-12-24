@@ -77,12 +77,6 @@ function otherStopsOfDay(services, target) {
   return { others, earlier: ordered.slice(0, ordered.indexOf(target)).filter((s) => s.windowStart && canMarkEnRoute(s)) };
 }
 
-function earlierStopsLine(earlier) {
-  const first = customerOf(earlier[0], "the first one");
-  if (earlier.length === 1) return `${first} comes first and is still open.`;
-  return `${earlier.length} earlier stops are still open. ${first} is first.`;
-}
-
 // What to ask before a stop goes en route, or null when it is simply the next one (owner 2026-12-24): En route messages the
 // customer at once, so a later stop, or one tapped while another is under way, asks first.
 export function enRouteQuestion(servicesOrData, target) {
@@ -92,17 +86,16 @@ export function enRouteQuestion(servicesOrData, target) {
   const onSite = findOtherOpenOnSiteStop(services, target);
   const enRoute = others.find((s) => s.status === "en_route");
   let why = null;
-  if (onSite) why = `${customerOf(onSite, "Previous stop")} (${String(onSite.serviceTypeDisplay || onSite.serviceType || onSite.service_type || "visit").trim()}) is still marked On site and not closed yet.`;
-  else if (enRoute) why = `${customerOf(enRoute, "Another stop")} is still marked En route.`;
-  else if (earlier.length) why = earlierStopsLine(earlier);
+  if (onSite) why = `${customerOf(onSite, "Previous stop")} is still on site.`;
+  else if (enRoute) why = `${customerOf(enRoute, "Another stop")} is still en route.`;
+  else if (earlier.length) why = earlier.length === 1 ? "1 earlier stop is still open." : `${earlier.length} earlier stops are still open.`;
   if (!why) return null;
-  const customer = customerOf(target, "the next stop");
-  return { title: `Head to ${customer}?`, message: `${why}\n\nThis tells ${customerOf(target, "the customer")} now that their technician is on the way.` };
+  return { title: `Head to ${customerOf(target, "the next stop")}?`, message: `${why}\nThis notifies the customer.` };
 }
 
 export async function confirmEnRoute(services, targetService, confirmFn) {
   const question = enRouteQuestion(services, targetService);
-  return !question || confirmFn(question.message, { title: question.title, confirmLabel: "Mark en route" });
+  return !question || confirmFn(question.message, { title: question.title, confirmLabel: "En route" });
 }
 
 export function shouldMarkCompletionStatusDone(response) {
