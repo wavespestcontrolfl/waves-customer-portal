@@ -6,9 +6,7 @@
   "nothingToDo": "Nothing for you to do after this visit.",
   "storySummaryToggle": "Full visit summary",
   "whenToCallTitle": "When to call us",
-  "whenToCall": [
-    "Call or text us at {phone} if the area we treated gets worse.",
-    "Call or text us if you see new damage in your lawn."
-  ],
-  "mowing": "Mowing height for your {grass} lawn: {min} to {max} inches."
+  "whenToCall": "Call or text us at {phone} if the area we treated gets worse or you see new damage.",
+  "whenToCallUntreated": "Call or text us at {phone} if you see new damage in your lawn.",
+  "mowing": "Mow your {grass} at {min} to {max} inches, with a sharp blade."
 }

@@ -55,21 +55,20 @@ const COVERED_START = 'Rain alone covered your lawn this week. Leave the sprinkl
 const SENSOR = 'Florida law requires a rain shutoff device on an automatic sprinkler system. If yours skipped a run this week, it is working.';
 
 describe('the rain card on the real page', () => {
-  it('6 inches + a schedule, no frozen permission: today\'s card ("Above target", "ease back")', async () => {
+  it('6 inches + a schedule, no frozen permission: one line compares the week with the target', async () => {
     const { container } = renderReport(clone(wetBase));
     await waitForReport();
     const card = waterCard(container);
-    expect(card).toHaveTextContent('Above target');
-    expect(card).toHaveTextContent('Easing back on irrigation');
+    expect(screen.getByTestId('lawn-water-line').textContent).toMatch(/^Rain and your sprinklers gave the lawn [\d.]+ inches of water, which is more than it needed this week\.$/);
+    expect(card).not.toHaveTextContent(/Above target|Why this reading/);
     expect(card).not.toHaveTextContent('Rain covered it');
     expect(card.querySelector('[data-testid="lawn-water-rain-sensor"]')).toBeNull();
   });
 
-  it('6 inches + a schedule, permission frozen: "Rain covered it", the sentence, the sensor line once, the measured rain', async () => {
+  it('6 inches + a schedule, permission frozen: the covered sentence, the sensor line once, the measured rain', async () => {
     const { container } = renderReport(clone(wetOn));
     await waitForReport();
     const card = waterCard(container);
-    expect(card).toHaveTextContent('Rain covered it');
     expect(card).not.toHaveTextContent('Above target');
     expect(card).toHaveTextContent(COVERED_START);
     const sentence = [...card.querySelectorAll('p')].find((el) => el.textContent === COVERED_START);
@@ -88,7 +87,6 @@ describe('the rain card on the real page', () => {
     const { container } = renderReport(clone(noneOn));
     await waitForReport();
     const card = waterCard(container);
-    expect(card).toHaveTextContent('Rain covered it');
     expect(card).toHaveTextContent(COVERED_START);
     expect(card).toHaveTextContent('Add your watering schedule');
   });
@@ -96,12 +94,11 @@ describe('the rain card on the real page', () => {
   it('a dry week after the soaking: the new deficit sentence, no "few minutes", no sensor line', async () => {
     const off = renderReport(clone(dryBase));
     await waitForReport();
-    expect(waterCard(off.container)).toHaveTextContent('A little more irrigation time will help');
+    expect(waterCard(off.container)).toHaveTextContent('which is less than it needed this week.');
     cleanup();
     const { container } = renderReport(clone(dryOn));
     await waitForReport();
     const card = waterCard(container);
-    expect(card).toHaveTextContent('Below target');
     expect(card).toHaveTextContent('Your weekly water is below');
     expect(card).toHaveTextContent('If the grass shows folded blades, a blue-gray tint, or footprints that stay pressed in, run one full cycle on your next allowed watering day.');
     expect(card).not.toHaveTextContent(/few minutes|more irrigation time/);
