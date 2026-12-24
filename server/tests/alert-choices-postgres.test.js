@@ -120,12 +120,16 @@ describeDb('alert choices', () => {
         { admin_user_id: ann, trigger_key: 'category:lead', bell_enabled: false, ...flags },
         { admin_user_id: ann, trigger_key: 'category:payroll', bell_enabled: false, ...flags },
         { admin_user_id: ann, trigger_key: 'category:dispute', bell_enabled: false, ...flags },
+        { admin_user_id: bea, trigger_key: 'dispute_opened', bell_enabled: true, ...flags }, // stored by the old page, no pick
+        { admin_user_id: ann, trigger_key: 'category:estimate_stuck', bell_enabled: false, ...flags },
+        { admin_user_id: bea, trigger_key: 'estimate_stuck', bell_enabled: true, ...flags, level: 'ring' },
       ]);
       await keepSharedGroups(trx);
+      await require('../models/migrations/20261224180100_closed_category_closes_its_alert').up(trx);
       const levels = async (who) => Object.fromEntries((await trx('notification_preferences').where({ admin_user_id: who }).whereNotNull('level')).map((r) => [r.trigger_key, r.level]));
-      const shared = { 'category:billing': 'all', 'category:payroll': 'off', 'category:dispute': 'off', dispute_opened: 'off', card_spend_daily_digest: 'ring' };
-      expect(await levels(ann)).toEqual({ ...shared, card_spend_alert: 'ring' });
-      expect(await levels(bea)).toEqual({ ...shared, card_spend_alert: 'list' });
+      const shared = { 'category:billing': 'all', 'category:payroll': 'off', 'category:dispute': 'off', dispute_opened: 'off', 'category:estimate_stuck': 'off', card_spend_daily_digest: 'ring' };
+      expect(await levels(ann)).toEqual({ ...shared, card_spend_alert: 'ring', estimate_stuck: 'off' });
+      expect(await levels(bea)).toEqual({ ...shared, card_spend_alert: 'list', estimate_stuck: 'ring' });
       expect(await levels(tom)).toEqual({});
     } finally { await trx.rollback(); }
   });
