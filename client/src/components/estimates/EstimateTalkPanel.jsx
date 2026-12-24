@@ -163,7 +163,7 @@ function IssueCard({ issue, tool, quick, onAgain }) {
   return <Ask question={`We don’t price “${issue.heard}”`} answers={[again, leave]} />;
 }
 
-// A discount is one more row: same look, same swipe. WaveGuard comes from the services picked, so it has no Remove.
+// A discount is one more row: same look, same swipe. WaveGuard is automatic, so it cannot be removed.
 function DiscountRow({ line, onRemove }) {
   const [open, setOpen] = useState(false);
   const figure = line.amount > 0 && <Figure>{`−${money(line.amount)}`}</Figure>;

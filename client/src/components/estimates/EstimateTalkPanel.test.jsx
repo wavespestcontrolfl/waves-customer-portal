@@ -106,6 +106,21 @@ describe('EstimateTalkPanel', () => {
     await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));
   });
 
+  it('shows WaveGuard with nothing to edit or remove', async () => {
+    const silver = { recurring: { tier: 'Silver', discount: 0.1, savings: 40, serviceCount: 2, services: [{ service: 'pest_control', name: 'Pest', visitsPerYear: 4, annualAfterDiscount: 400 }] }, oneTime: {} };
+    render(<Screen form={{ svcPest: true }} over={{ estimate: silver }} />);
+    expect(await screen.findByText('WaveGuard Silver')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /WaveGuard/ })).toBeNull();
+  });
+
+  it('takes a commercial property back to a home when somebody says so', () => {
+    const set = vi.fn();
+    render(<Screen form={{ propertyType: 'Commercial' }} over={{ commercial: true, set }} />);
+    say('not commercial');
+    expect(set).toHaveBeenCalledWith('isCommercial', 'NO');
+    expect(set).toHaveBeenCalledWith('propertyType', 'Single Family');
+  });
+
   it('removes a discount the way it removes a service', async () => {
     render(<Screen form={{ svcPest: true, manualDiscountPreset: 'senior', manualDiscountType: 'PERCENT', manualDiscountLabel: 'Senior Discount' }} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Senior Discount/ }));

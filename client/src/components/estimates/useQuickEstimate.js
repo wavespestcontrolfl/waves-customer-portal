@@ -88,6 +88,12 @@ function useFinish(tool) {
   };
 }
 
+function setCommercial(tool, on) {
+  tool.set('isCommercial', on ? 'YES' : 'NO');
+  // The property type alone also makes it commercial.
+  if (!on && tool.form.propertyType === 'Commercial') tool.set('propertyType', 'Single Family');
+}
+
 function useServiceEdits(tool) {
   const { form, toggle, set } = tool;
   const [fresh, setFresh] = useState(() => new Set());
@@ -135,7 +141,7 @@ export default function useQuickEstimate(tool) {
 
   const hear = (text) => {
     const read = readEstimateSpeech(text, { onEstimate: services.map((s) => s.key), offered: offered.map((s) => s.key), discounts: tool.discounts, commercial: tool.commercial });
-    if (read.commercial && !tool.commercial) tool.set('isCommercial', 'YES');
+    if (read.commercial !== Boolean(tool.commercial)) setCommercial(tool, read.commercial);
     read.remove.forEach(edits.remove);
     read.add.forEach(({ key, set }) => edits.add(key, set));
     if (read.discount !== undefined && (read.discount || given)) setDiscount(read.discount);

@@ -10,7 +10,7 @@
 - What was said is not printed back. The services on the list show it, and only words that matched nothing are named.
 - Back goes to Schedule for a technician, because the Today page is being retired.
 - Prices and Send wait while a question is open, so nobody reads out a price that is still a guess.
-- Discounts are rows like the services (owner: "they need to render the same way"), and swipe the same way. WaveGuard has no Remove yet: it follows from the number of services, and signing recounts it.
+- Discounts are rows like the services (owner: "they need to render the same way"), and swipe the same way. WaveGuard shows at every level and nobody edits it (owner: "auto-applied and not editable"): the server sets it from the number of plans, the ones the customer already has included.
 - Swipe left shows Remove, and Undo brings the service back. The opened row has the same Remove for a mouse or keyboard. There is no swipe right: what is on the list is kept.
 - A row shows the price per application after WaveGuard. No monthly figures.
 - A commercial property prices here too. The lookup or the word "commercial" sets it, pest and rodent plans ask the kind of business (it sets the visits), and anything without a commercial price is an office quote that cannot be sent.
