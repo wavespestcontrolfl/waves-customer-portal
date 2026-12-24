@@ -4781,9 +4781,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // The stored value, not `structured`: stored notes that cannot be read
   // count as a note (carriesReportNote), and parseJsonObject reads them as {}.
   const ownNote = carriesReportNote(service.structured_notes);
-  const reportCard = (snapshot) => {
+  const reportCard = (snapshot, visit) => {
     const card = withoutDarkFourSectionBody(snapshot);
-    return declinedVisitCard(ownNote ? withoutReportTextBody(card) : card, protocol.visitOutcome);
+    return declinedVisitCard(carriesReportNote(visit.structured_notes) ? withoutReportTextBody(card) : card, buildProtocolPayload(visit).visitOutcome);
   };
   // Typed specialty completion snapshot (persisted at completion — the
   // immutable source for Today's Result + customer-labeled findings). Its
@@ -4792,7 +4792,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const typedSnapshot = serviceData.typedReportSnapshot
     && typeof serviceData.typedReportSnapshot === 'object'
     && serviceData.typedReportSnapshot.type
-    ? reportCard(serviceData.typedReportSnapshot)
+    ? reportCard(serviceData.typedReportSnapshot, service)
     : null;
   // GATE_TS_TECH_FINDINGS_COPY: the technician's frozen decisions for a tree &
   // shrub visit (null = gate off or another service line). They govern every
@@ -4802,9 +4802,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     ? normalizeTechFindings(structured?.treeShrubTechFindings)
     : null;
   const staffViewer = opts.staffViewer === true;
-  const companionSnapshots = Array.isArray(serviceData.companionReportSnapshots)
-    ? serviceData.companionReportSnapshots.filter((s) => s && typeof s === 'object' && s.type).map(reportCard)
-    : [];
+  // The bait station visit finished with this pest visit prints as one more section (services/finished-together.js).
+  const joined = await require('../finished-together').reportSections(service, serviceData, knex);
+  const companionSnapshots = joined.companions.map((snapshot) => reportCard(snapshot, joined.visitOf(snapshot)));
   const reportTodayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const { loadMarksByS3Key, buildMarkedPhotoContext, photoMarksGateOn } = require('./photo-marks');
 
@@ -4832,7 +4832,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // render never reads it.
   let coverageReadFailed = false;
   const coreReadsPromise = startSafe(() => Promise.all([
-    knex('service_products').where({ service_record_id: service.id }).orderBy('created_at').catch(() => { productsLoadFailed = true; return []; }),
+    knex('service_products').where(joined.productRows).orderBy('created_at').catch(() => { productsLoadFailed = true; return []; }),
     knex('property_geometries').where({ customer_id: service.customer_id }).orderBy('version', 'desc').first().catch(() => { coverageReadFailed = true; return null; }),
     knex('property_zones').where({ customer_id: service.customer_id, is_active: true }).orderBy('letter').catch(() => { coverageReadFailed = true; return []; }),
     knex('service_findings').where({ service_record_id: service.id }).orderBy('created_at').catch(() => []),
@@ -4840,7 +4840,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     scheduledServicePromise,
     loadApprovedVisualServiceMomentsForReport(service, knex).catch(() => []),
     knex('termite_stations').where({ customer_id: service.customer_id }).orderBy('station_number').catch(() => []),
-    knex('termite_station_checks').where({ service_record_id: service.id }).catch(() => []),
+    knex('termite_station_checks').where({ service_record_id: joined.stationRecordId }).catch(() => []),
   ]));
   const pressureAndConfigPromise = startSafe(() => Promise.all([
     preloadedPestPressureConfig === undefined
@@ -4877,7 +4877,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     companionSnapshots
       .filter((snapshot) => staffViewer || snapshot.delivery === 'auto_send')
       .map(async (snapshot) => {
-        const companionActivity = await loadActivityCustomerView(knex, { snapshot, service }).catch(() => null);
+        const companionActivity = await loadActivityCustomerView(knex, { snapshot, service: joined.visitOf(snapshot) }).catch(() => null);
         return {
           type: snapshot.type,
           typeLabel: snapshot.typeLabel || null,
@@ -4892,7 +4892,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
           internalOnly: snapshot.delivery !== 'auto_send',
           activity: companionActivity,
           visitTimeline: companionActivity
-            ? await buildTypedVisitTimeline(knex, { activityView: companionActivity, snapshot, service }).catch(() => null)
+            ? await buildTypedVisitTimeline(knex, { activityView: companionActivity, snapshot, service: joined.visitOf(snapshot) }).catch(() => null)
             : null,
         };
       }),
@@ -5093,7 +5093,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
 
   const [rawProducts, geometryRow, dbZones, dbFindings, photos, scheduledService, approvedVisualMoments, stationRows, stationCheckRows] = await coreReadsPromise;
   const productsPromise = startSafe(() => attachApprovedReportProductFacts(knex, rawProducts, {
-    frozenFacts: frozenIdentity?.productFacts || null,
+    frozenFacts: joined.productFacts,
   }));
   const lawnHistoryPromise = (propertyHistoryEnabled && serviceLine === 'lawn' && !opts.lawnHistory)
     ? startSafe(async () => {
@@ -6688,10 +6688,10 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     // 256c1f9), on the snapshots this report already normalised; the own
     // note only on a visit with no typed card. Every other customer render
     // of the note (context-aggregator.js customerSafeVisitNotes) runs the
-    // same rule, so none can show a body this report refuses.
+    // same rule, so none can show a body this report refuses. The joined visit's card (recordId) never judges it.
     const drivesSummary = technicianReport?.body
       && require('./activity-indicators').technicianReportDrivesSummary({
-        serviceData, body: technicianReport.body, staffViewer, typedSnapshot, companionSnapshots, ownNote,
+        serviceData, body: technicianReport.body, staffViewer, typedSnapshot, companionSnapshots: companionSnapshots.filter((snapshot) => !snapshot.recordId), ownNote,
       });
     if (drivesSummary) {
       // Signed with the technician's first name when it is their own words.
@@ -6977,7 +6977,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     token,
     serviceRecordId: service.id,
     serviceType: service.service_type,
-    serviceDisplayName: linkedServiceName,
+    serviceDisplayName: [linkedServiceName, ...joined.serviceNames].join(' and '),
     serviceLine,
     serviceLineDisplay: config.displayName,
     serviceDate: service.service_date,

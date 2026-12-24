@@ -16088,6 +16088,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
       return null;
     };
+    // A bait station visit finished with the pest visit of the same stop (GATE_FINISH_PEST_AND_BAIT): its results join
+    // the pest report, and the pest visit's text is the one text. A bill whose pay link rides this text still sends it.
+    recapSmsAlreadySentForVisit = await require('./finished-together').joinPestReport({ body: completionInput.body, record, notes: recordStructuredNotes, findingsType: typedFindingsType, alreadyTold: recapSmsAlreadySentForVisit, payLinkOwed: [invoiceCreated, payUrl, completionPayLinkAllowedSansHold()].every(Boolean) }, db);
     const handOverExit = await handOverInvoiceToSender();
     if (handOverExit) return handOverExit;
 
@@ -17090,10 +17093,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
         completionSmsStatus: 'skipped_recap_sms_already_sent',
         completionSmsSkippedAt: new Date().toISOString(),
       };
-      const skippedNotes = { ...recordStructuredNotes, ...skippedDelta };
       await mergeRecordNotesKeys(record.id, skippedDelta)
         .catch((updateErr) => logger.warn(`[dispatch] completion SMS skip status update failed: ${updateErr.message}`));
-      record.structured_notes = skippedNotes;
+      record.structured_notes = { ...parseJsonObject(record.structured_notes), ...skippedDelta };
       logger.info(`[dispatch] Recap SMS already texted for service ${svc.id}; skipping completion SMS to avoid double-texting`);
     } else if (effectiveSendCompletionSms && svc.cust_phone && completionSmsAlreadyHandled) {
       const bundledReviewId = recordStructuredNotes.completionSmsBundledReviewRequestId || null;
