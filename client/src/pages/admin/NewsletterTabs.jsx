@@ -289,11 +289,15 @@ function sendFacts(s) {
   ].filter(Boolean);
 }
 
-// One campaign: its subject and its facts, then the one action it offers. A campaign that went
-// out to anyone opens its record on a tap; a draft or a scheduled one has no figures to open.
-// A subject is never cut short: most run past one line on a phone, so it wraps.
+// A campaign has a record once there is something in it: it went out, it has a second subject, or it stopped
+// part way with addresses already queued (a worker that stops mid-send can leave recipient_count at 0).
+const hasRecord = (s) => s.status === "sent" || s.recipient_count > 0 || Boolean(s.subject_b)
+  || (["failed", "sending"].includes(s.status) && !s.resume_sends_to_all);
+
+// One campaign: its subject and its facts, then the one action it offers. A tap opens its record when
+// it has one. A subject is never cut short: most run past one line on a phone, so it wraps.
 function CampaignRow({ send: s, onOpen, onDelete, onResume, onCancel }) {
-  const Name = s.recipient_count > 0 || s.status === "sent" ? "button" : "div";
+  const Name = hasRecord(s) ? "button" : "div";
   return (
     <li className="flex items-center gap-2 border-b border-hairline border-zinc-200 pr-4 last:border-b-0">
       <Name {...(Name === "button" ? { type: "button", onClick: onOpen } : {})}
@@ -306,6 +310,7 @@ function CampaignRow({ send: s, onOpen, onDelete, onResume, onCancel }) {
               <span className={fact.alert ? "text-alert-fg" : undefined}>{fact.text}</span>
             </React.Fragment>
           ))}
+          {!hasRecord(s) && s.segment_filter && " · Segmented"}
         </span>
       </Name>
       {s.status === "draft" && <Button variant="ghost" onClick={onDelete}>Delete</Button>}
@@ -539,7 +544,7 @@ function FeedbackBreakdown({ data }) {
 function VariantBreakdown({ stats, subjectA, subjectB }) {
   const a = stats?.a;
   const b = stats?.b;
-  if (!a && !b) return null;
+  if (!a && !b && !subjectB) return null;
   const openRate = (v) => (v && v.delivered ? v.opened / v.delivered : null);
   const aRate = openRate(a);
   const bRate = openRate(b);

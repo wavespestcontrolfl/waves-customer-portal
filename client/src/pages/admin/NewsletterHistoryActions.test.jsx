@@ -289,6 +289,35 @@ it('leaves out the parts of a record that have nothing in them, reads no quiz fo
   expect(within(record).getAllByRole('button').map((b) => b.textContent.trim()).filter(Boolean)).toContain('Close');
 });
 
+it('opens a record for a send that stopped part way with its count still at 0 and for a draft with two subjects, not for one nobody was queued for, which says on its row that it is segmented', async () => {
+  openHistory(
+    () => [
+      // A worker that stops after a batch leaves recipient_count at 0; the deliveries are real.
+      send({ id: 'p', subject: 'Synthetic part way issue', status: 'failed', recipient_count: 0, delivered_count: 4, opened_count: 2, resume_sends_to_all: false }),
+      send({ id: 'n', subject: 'Synthetic never queued issue', status: 'failed', recipient_count: 0, resume_sends_to_all: true, segment_filter: { tags: ['synthetic'] } }),
+      send({ id: 'g', subject: 'Synthetic segment draft', status: 'draft', recipient_count: 0, created_at: '2035-01-02T15:00:00.000Z', segment_filter: { tags: ['synthetic'] } }),
+      send({ id: 't', subject: 'Synthetic two subject draft', subject_b: 'Synthetic second subject', status: 'draft', created_at: '2035-01-02T15:00:00.000Z' }),
+    ],
+    undefined,
+    (path) => response(path.endsWith('/sends/p') ? { variantStats: { a: { total: 4, delivered: 4, opened: 2, clicked: 0 } } } : { variantStats: {} }),
+  );
+  expect(within(await rowOf('Synthetic never queued issue')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Resume']);
+  // With no record to carry it, the segment is said on the row.
+  expect((await rowOf('Synthetic never queued issue')).textContent).toBe('Synthetic never queued issueFailed · SegmentedResume');
+  expect((await rowOf('Synthetic segment draft')).textContent).toBe('Synthetic segment draftDraft · Jan 2, 2035 · SegmentedDelete');
+
+  fireEvent.click(screen.getByRole('button', { name: /Synthetic part way issue/ }));
+  const partWay = await screen.findByRole('dialog', { name: 'Synthetic part way issue' });
+  expect(within(partWay).getByText('Delivered', { selector: 'span' }).closest('li')).toHaveTextContent('Delivered4');
+  expect(await within(partWay).findByText('Variant A')).toBeInTheDocument();
+  fireEvent.click(within(partWay).getByRole('button', { name: 'Close' }));
+
+  fireEvent.click(screen.getByRole('button', { name: /Synthetic two subject draft/ }));
+  const draft = await screen.findByRole('dialog', { name: 'Synthetic two subject draft' });
+  expect(await within(draft).findByText('Synthetic second subject')).toBeInTheDocument();
+  expect(within(draft).getAllByText('No deliveries recorded.')).toHaveLength(2);
+});
+
 it('prints no lifetime figures: a campaign over a limit is marked on its own row', async () => {
   openHistory(() => [send({ id: 'j', subject: 'Synthetic reported issue', status: 'sent', sent_at: '2035-01-10T15:00:00.000Z', recipient_count: 150, delivered_count: 150, rates: { openRate: 0.4, bounceRate: 0, complaintRate: 0.0067 } })]);
   expect((await rowOf('Synthetic reported issue')).textContent).toBe('Synthetic reported issueJan 10, 2035 · 40% opened · 0.7% marked as spam');
