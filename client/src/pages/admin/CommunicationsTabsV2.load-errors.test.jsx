@@ -614,7 +614,7 @@ describe("finding a text template", () => {
     load();
     render(<SmsTemplatesTabV2 />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "visit" } });
-    expect(await screen.findByText("Not sent: missing the invoice total")).toBeInTheDocument();
+    expect(await screen.findByText("Could not fill in the invoice total")).toBeInTheDocument();
     fireEvent.click(within(await screen.findByRole("region", { name: "Needs fixing" })).getByRole("button"));
     expect(await screen.findByLabelText("Bill late text")).toBeInTheDocument();
     expect(names()).toHaveLength(2);

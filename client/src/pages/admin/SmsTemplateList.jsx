@@ -139,12 +139,13 @@ function issueTime(value) {
   return date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+// Says what went wrong with the template, never that nothing was sent: some senders fall back to stock wording.
 function issueReason(meta) {
   const missing = Array.isArray(meta.unresolved_placeholders) ? meta.unresolved_placeholders : [];
-  if (missing.length) return `Not sent: missing the ${missing.map(plain).join(", ")}`;
-  if (meta.event_type === "missing_template") return "Not sent: this template no longer exists";
-  if (meta.event_type === "missing_required_placeholder") return "Not sent: the text is missing a part it needs";
-  return "Not sent: the text could not be prepared";
+  if (missing.length) return `Could not fill in the ${missing.map(plain).join(", ")}`;
+  if (meta.event_type === "missing_template") return "This template no longer exists";
+  if (meta.event_type === "missing_required_placeholder") return "The text is missing a part it needs";
+  return "The text could not be prepared";
 }
 
 export function SmsTemplateIssues({ issues, onOpen }) {
