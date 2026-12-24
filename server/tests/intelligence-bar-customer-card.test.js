@@ -103,6 +103,11 @@ test('a name inside a message to send is not who it is about', async () => {
   expect(phrases).not.toContain('jon sampel');
 });
 
+test('"about" names the person in a question, never in a message to somebody else', async () => {
+  expect((await customerCard({ req: office, prompt: 'Tell me about Jon Sampel' })).card.customer_id).toBe(A);
+  expect(await customerCard({ req: office, prompt: 'Text Alex about Jon Sampel' })).toEqual({});
+});
+
 test('nobody named, two people named, or too many matches: no card, and no guess', async () => {
   mockRows.scheduled_services = [jon];
   expect(await customerCard({ req: office, prompt: 'How many stops are left today?' })).toEqual({});

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import AskCustomerCard, { useAskLive } from './AskCustomerCard';
@@ -93,6 +93,19 @@ it('a refresh of the same request keeps its card; another request drops it; a pi
   expect(result.current.shown).toBeNull();
   await act(async () => result.current.follow({ customer_id: 'picked' }, true));
   expect(JSON.parse(request.mock.calls.at(-1)[1].body)).toEqual({ customer_id: 'picked' });
+});
+
+it('reads the same customer again after a confirmed change, keeping the card up meanwhile', async () => {
+  const answers = [{ card: CARD }, { card: { ...CARD, phone: '+19415550199' } }];
+  const request = vi.fn(async () => answers.shift());
+  const { result } = renderHook(() => useAskLive(request));
+  act(() => result.current.refresh());
+  expect(request).not.toHaveBeenCalled(); // no card, nothing to read
+  await act(async () => { result.current.ask('first'); });
+  act(() => result.current.refresh());
+  expect(result.current.shown.card.name).toBe(CARD.name);
+  await waitFor(() => expect(result.current.shown.card.phone).toBe('+19415550199'));
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ customer_id: CARD.customer_id });
 });
 
 it('does not ask which customer beside names that are already on screen', () => {

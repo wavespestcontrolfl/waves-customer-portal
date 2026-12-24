@@ -19,6 +19,7 @@ test.each([
   ['a lookup or a direct save ran beside it', { activity: [card, { round: 2, status: 'done' }] }],
   ['a dictated amount must be read back', { readBack: 'Read the amount back.' }],
   ['the preview warns', preview({ warnings: ['Two customers share this number'] })],
+  ['the card asks for a product first', preview({ preview: { preview: true, choose_product: true } })],
   ['the preview warns deeper down', preview({ preview: { visit: { schedule_conflict: true } } })],
 ])('the closing turn runs when %s', (_why, change) => { expect(ends(change)).toBe(false); });
 

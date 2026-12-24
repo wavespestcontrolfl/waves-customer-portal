@@ -389,6 +389,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const [activeTask, setActiveTask] = useState(null);
   const activeTaskRef = useRef(null);
   const askedRef = useRef(null); // the last question as it was sent
+  const pickedRef = useRef(false); // "Which customer?" put a name and street from the records in the box
   activeTaskRef.current = activeTask;
   const taskSyncRef = useRef({ inFlight: false, pending: null });
   const [savedTasks, setSavedTasks] = useState([]);
@@ -730,6 +731,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       : {}),
     ...(fromComposer && dictationUsedRef.current ? { dictation_used: true } : {}),
     ...(fromComposer && pastedRef.current ? { pasted_text: true } : {}),
+    ...(fromComposer && pickedRef.current ? { customer_picked: true } : {}),
   }), [conversationHistory, context, threadId, ibPageData, location.pathname, location.search, attachments]);
 
   // Applies a server reply to the conversation: the answer, its cards (added to
@@ -828,6 +830,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
         if (answered) {
           dictationUsedRef.current = false;
           pastedRef.current = false;
+          pickedRef.current = false;
           sentRef.current = "";
           setPrompt("");
           resetAttachments();
@@ -918,6 +921,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       ? { ...item, receipt: body, resolvedStatus: decision === 'cancel' && (body.cancelled || body.outcome === 'canceled') ? 'cancelled' : undefined } : item));
     if (threadEpochRef.current !== actionEpoch) return;
     setActiveTask(task => retainTaskReceipt(task, action, decision, body));
+    live.refresh();
     if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   };
   // A tap is the operator's next message: the same submit a typed prompt
@@ -929,6 +933,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     const label = `For ${person}: ${question}`;
     dictationUsedRef.current = Boolean(askedRef.current?.dictation_used);
     pastedRef.current = Boolean(askedRef.current?.pasted_text);
+    pickedRef.current = true;
     setPrompt(label);
     submit(label, null, null, true);
   };
@@ -1088,7 +1093,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       <VoiceWaiting off={[!open, isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />
       {panelShown && (
         <AskBarPanel title={showThreads ? "Previous conversations" : question} typed={prompt} loading={loading} onFold={fold} words={live.words} links={answerLinks}
-          card={!showThreads && <AskCustomerCard shown={live.shown} running={loading} asked={[activeTask?.candidates, choices, pendingActions]} onPick={askAbout} {...answerLinks} />}>
+          card={!showThreads && <AskCustomerCard shown={live.shown} running={loading} asked={[activeTask?.candidates, choices, activeTask?.receipts, activeTask?.pendingActions, pendingActions]} onPick={askAbout} {...answerLinks} />}>
           {showThreads ? <>
             {savedTasks.length > 0 && <SavedTasks tasks={savedTasks} onOpen={refreshTask} />}
             <ThreadList threads={threads} loading={threadsLoading} failed={historyFailed} openError={threadOpenError}

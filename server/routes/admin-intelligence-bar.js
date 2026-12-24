@@ -4768,7 +4768,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // customer's, and the reply that follows repeats it.
     const usedPiiTool = toolCalls.some(c => PII_TOOL_NAMES.has(c.name) || FULL_ACCESS_TWO_STEP_TOOL_NAMES.has(c.name)
       || SCOPE_NONE_PII_TOOL_NAMES.has(c.name));
-    const piiTainted = platformEnabled || usedPiiTool || piiTaintedHistory;
+    // customer_picked: "Which customer?" was tapped, so the prompt holds a name and street from the records.
+    const piiTainted = platformEnabled || usedPiiTool || piiTaintedHistory || req.body.customer_picked === true;
     const redactPii = platformEnabled || piiTainted || imageTainted || context === 'agent_estimate';
     const redactNote = context === 'agent_estimate'
       ? '[redacted — Agent Estimate lead context]'

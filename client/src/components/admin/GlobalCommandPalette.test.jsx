@@ -1737,6 +1737,6 @@ describe('the answer as it is written, and the named customer (AskCustomerCard.j
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/query'))).toHaveLength(2));
     const asked = fetchMock.mock.calls.filter(([url]) => url.endsWith('/query')).at(-1);
     expect(JSON.parse(asked[1].body).prompt).toBe('For Alex Sample, 1 Test Way: When was Alix last sprayed?');
-    expect(JSON.parse(asked[1].body).pasted_text).toBe(true);
+    expect(JSON.parse(asked[1].body)).toMatchObject({ pasted_text: true, customer_picked: true });
   });
 });

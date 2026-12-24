@@ -15,7 +15,8 @@ WHEN THE CARDS ARE THE WHOLE ANSWER:
 If the cards you prepare in this turn finish everything the operator asked, write ${MARK} as this turn's only text, before the calls. The operator then sees the cards at once and you get no closing turn. Prepare every card the message asks for in that same turn.
 Leave it out when anything is left: a question to answer, another change, something to look up, a warning or a doubt to mention. Never write it in a turn that prepares no card.`;
 
-const WARNS = /warn|caution|conflict|duplicate|problem|missing|blocked|unresolved/i;
+// `choose`: a card that asks for a product first has no Confirm yet.
+const WARNS = /choose|warn|caution|conflict|duplicate|problem|missing|blocked|unresolved/i;
 const carriesWarning = value => Boolean(value) && typeof value === 'object'
   && Object.entries(value).some(([key, inner]) => (WARNS.test(key) && ![null, false, 0, ''].includes(inner) && !(Array.isArray(inner) && !inner.length))
     || carriesWarning(inner));

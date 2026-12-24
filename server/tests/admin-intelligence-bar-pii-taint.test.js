@@ -172,6 +172,14 @@ describe('PII-tool taint persists across follow-up turns', () => {
     });
   });
 
+  test('a question sent by tapping "Which customer?" holds a name and street from the records: redacted with no tool call', async () => {
+    await withServer(async (baseUrl) => {
+      mockMessagesCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: 'On July 9.' }], usage: {} });
+      await postQuery(baseUrl, { context: 'revenue', prompt: 'For Alex Sample, 1 Test Way: when was the last visit?', customer_picked: true });
+      expect(mockInsert).toHaveBeenCalledWith(expect.objectContaining({ prompt: REDACT_NOTE, response: REDACT_NOTE }));
+    });
+  });
+
   test('control: no PII tool and clean history persists the real prompt/response', async () => {
     await withServer(async (baseUrl) => {
       mockMessagesCreate.mockResolvedValueOnce({

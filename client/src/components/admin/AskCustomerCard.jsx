@@ -38,8 +38,8 @@ export function useAskLive(request) {
   const [words, setWords] = useState("");
   const newest = useRef(0);
   const clear = useCallback(() => { newest.current += 1; setShown(null); setWords(""); }, []);
-  const load = useCallback((body) => {
-    clear();
+  const load = useCallback((body, keep) => {
+    if (keep) newest.current += 1; else clear();
     const mine = newest.current;
     request("/admin/intelligence-bar/customer-card", { method: "POST", body: JSON.stringify(body) })
       .then((found) => { if (newest.current === mine && (found?.card || found?.choices?.length)) setShown(found); }, () => {});
@@ -53,7 +53,9 @@ export function useAskLive(request) {
     if (candidate) load({ customer_id: candidate.customer_id });
     else if (!sameRequest) clear();
   }, [clear, load]);
-  return { shown, words, ask, follow, clear };
+  /** A change was confirmed: read the same customer again, so an old number or balance does not stay beside the receipt. */
+  const refresh = () => { if (shown?.card) load({ customer_id: shown.card.customer_id }, true); };
+  return { shown, words, ask, follow, refresh, clear };
 }
 
 function Facts({ card }) {
