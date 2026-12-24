@@ -94,6 +94,7 @@ import {
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
 import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
+import ReserviceLead, { reserviceLeadView } from '../components/report/pestV2/ReserviceLead';
 import BoraCareReportCard, { isBoraCareApplication, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
 
 export {
@@ -4451,6 +4452,35 @@ function LawnWateringBannerSlot({ isLawnReport, data, mode }) {
   );
 }
 
+// The re-service report's one re-entry statement: the live badge and the precaution line.
+function ReserviceReadyLine({ context, mode, token }) {
+  const readiness = readinessView(context, mode, useReadinessNow(context, mode));
+  useEffect(() => {
+    if (mode === 'live' && reentryIsTimed(context)) trackReportEvent(token, 'reentry_timer_viewed');
+  }, [context, mode, token]);
+  return (
+    <div className="reservice-lead-ready" id="re-entry">
+      <span className={`status-badge status-${readiness.allReady ? 'ready' : 'pending'}`}>{readiness.status}</span>
+      <p>{readiness.precautions}</p>
+    </div>
+  );
+}
+
+function ReserviceLeadReport({ data, view, mode, token }) {
+  return (
+    <ReserviceLead
+      data={data} view={view} firstName={greetingFirstName(data)} serviceLabel={serviceDisplayName(data)} dateLabel={formatDate(data.serviceDate)}
+      slots={{
+        technician: <TechnicianVisitLine data={data} />,
+        readiness: data.dynamicContext?.reentry ? <ReserviceReadyLine context={data.dynamicContext.reentry} mode={mode} token={token} /> : null,
+        upcoming: <PlanSummaryCard data={{ ...data, planSummary: null }} mode={mode} />,
+        review: <ReviewRequestCard data={data} token={token} mode={mode} placement="top" />,
+        poison: <PoisonControlNote data={data} listsProducts showApplicator />,
+      }}
+    />
+  );
+}
+
 function PestLeadReportView({
   data, mode, token, dynamicContext, reportSections, nextSameServiceLabel, recordedFindingsList, reviewAskOnTop,
   visitTimelineServiceType, normalizedVisitTimeline, orderedProofMoments,
@@ -4525,6 +4555,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   const serviceCoverage = normalizeServiceCoverage(data);
   const hasApplications = (data.applications || []).length > 0;
   const dynamicContext = data.dynamicContext || {};
+  const reserviceLead = reserviceLeadView(data, mode);
   const premium = dynamicContext.premiumExperience || {};
   const isLawnReport = data.serviceLine === 'lawn' && data.lawnAssessment?.scores;
   // A live lawn report the lawn layout orders takes the story order (lawnStory.css).
@@ -4778,7 +4809,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
-        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
+        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={reserviceLead ? <ReserviceLeadReport data={data} view={reserviceLead} mode={mode} token={token} /> : <PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
         <LawnLayoutSwitch
           data={data}
           mode={mode}
