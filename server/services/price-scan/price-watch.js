@@ -54,8 +54,9 @@ async function saveBid(bid, { conn = dbModule } = {}) {
 }
 
 // Newest row per item number of one source, up to today.
-async function newestByItem(conn, source, today) {
-  const rows = await conn(TABLE).where({ source }).where('read_on', '<=', today)
+// `answered`: the newest that says something, leaving out a read that found no price on the page.
+async function newestByItem(conn, source, today, { answered = false } = {}) {
+  const rows = await conn(TABLE).where({ source }).where('read_on', '<=', today).whereNotIn('status', answered ? ['no_price'] : [])
     .orderBy([{ column: 'read_on', order: 'desc' }, { column: 'quote_number', order: 'desc' }, 'line_no'])
     .select('item_number', 'title', 'price', 'uom', 'status', 'quote_number', 'note',
       conn.raw('read_on::text as read_on'), conn.raw('expires_on::text as expires_on'));
@@ -185,4 +186,4 @@ async function runPriceWatch({ conn = dbModule, now = new Date() } = {}) {
   };
 }
 
-module.exports = { runPriceWatch, itemsToRead, saveReadings, saveBid };
+module.exports = { runPriceWatch, itemsToRead, saveReadings, saveBid, newestByItem };
