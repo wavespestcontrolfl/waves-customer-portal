@@ -2,7 +2,7 @@
 
 const { uuid } = require('../ib-workflow-fixtures');
 
-/** The five buttons the owner alone presses, through /execute and an explicit yes; `params` is what the button sends. */
+/** The buttons only the owner presses. With `params`, the button goes through /execute and an explicit yes; with `input`, it is a card. */
 const payouts = async (h) => ({ payouts: (await h.db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).select('status', 'amount', 'method')).map((p) => ({ status: p.status, amount: Number(p.amount), method: p.method })) });
 const noPayout = async (cast) => { cast.onRetire(async (db) => { await db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).del(); await db('stripe_payout_idempotency_attempts').where({ stripe_payout_id: 'po_test_new' }).del(); }); return {}; };
 const payOut = (method) => ({ seed: noPayout, params: () => ({ amount: 250 }), stripe: () => [`payouts.create 25000 ${method}`], read: payouts, expect: () => ({ payouts: [{ status: 'pending', amount: 250, method }] }) });
@@ -10,6 +10,13 @@ const payOut = (method) => ({ seed: noPayout, params: () => ({ amount: 250 }), s
 module.exports = {
   request_standard_payout: payOut('standard'),
   request_instant_payout: payOut('instant'),
+  send_payout: {
+    ...payOut('standard'), params: undefined, ask: () => 'Send $250 to the bank', gates: ['GATE_IB_PAYOUTS'], input: () => ({ speed: 'standard', amount: 250 }),
+  },
+  cancel_payout: {
+    ask: () => 'Stop the pending payout', gates: ['GATE_IB_PAYOUTS'], input: () => ({}), seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
+    stripe: () => ['payouts.cancel po_test_new'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),
+  },
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
     params: () => ({ payout_id: 'po_test_new' }), stripe: () => ['payouts.cancel po_test_new'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),

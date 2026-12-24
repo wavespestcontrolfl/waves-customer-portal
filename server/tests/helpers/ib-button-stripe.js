@@ -11,6 +11,7 @@ const payout = (over) => ({ id: 'po_test_new', object: 'payout', amount: 25000, 
 const ANSWERS = {
   'balance.retrieve': () => ({ available: [{ amount: 90000, currency: 'usd' }], pending: [], instant_available: [{ amount: 90000, currency: 'usd' }] }),
   'payouts.retrieve': (id) => payout({ id, ...calls.find((c) => c.name === 'payouts.create')?.params, status: calls.some((c) => c.name === 'payouts.cancel') ? 'canceled' : 'pending' }),
+  'payouts.list': () => ({ data: [ANSWERS['payouts.retrieve']('po_test_new')], has_more: false }),
   'payouts.create': (params) => payout({ amount: params.amount, method: params.method }),
   'payouts.cancel': (id) => payout({ id, status: 'canceled' }),
   'customers.retrieve': (id) => ({ id, metadata: {}, invoice_settings: {} }),
