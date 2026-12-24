@@ -1457,11 +1457,12 @@ function normalizeAgentEngineInputs(engineInputs, termitePlan = null) {
 }
 
 // A draft sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
-// compute_estimate may already have put today's plan on the inputs, so the saved draft decides, not the request.
+// compute_estimate may already have put today's plan on the inputs, so the saved draft decides, not the request. An archived
+// draft is replaced by a new quote, never revised.
 async function termitePlanSoldOnDraft(input, lead) {
   const estimateId = input.estimateId || lead.estimate_id;
   const draft = estimateId ? await db('estimates').where({ id: estimateId }).first() : null;
-  return draft?.status === 'draft' && soldQuarterlyBait(parseStoredJson(draft.estimate_data)) ? 'quarterly' : null;
+  return draft?.status === 'draft' && !draft.archived_at && soldQuarterlyBait(parseStoredJson(draft.estimate_data)) ? 'quarterly' : null;
 }
 
 async function resolveAgentActivePlanMembership(accountPricing) {

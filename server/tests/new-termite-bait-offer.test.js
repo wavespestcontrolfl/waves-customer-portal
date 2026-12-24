@@ -56,6 +56,10 @@ describe('a request written by a phone model or the assistant', () => {
     const named = { termiteBait: { plan: 'quarterly' } };
     expect(withNewTermiteBaitOffer(named, { keepPlan: true })).toEqual(named);
     expect(withNewTermiteBaitOffer(named).termiteBait).toEqual(OFFER);
+    // The engine prices a plan name it does not sell as quarterly, so such a name is not a choice.
+    for (const plan of ['annual', 'yearly', 'annual_protection']) {
+      expect(withNewTermiteBaitOffer({ termite: { plan } }, { keepPlan: true }).termite).toEqual(OFFER);
+    }
   });
 
   test('a phone draft for a home gets it, whatever the model wrote; a business does not', () => {
@@ -134,7 +138,10 @@ describe('an old saved quote keeps the plan it was sold on', () => {
 
   test('a lead that was never priced opens on the plan we sell today, and a quote with no termite names none', () => {
     expect(planOf({}, 'Termite Bait Stations')).toBe('annual_monitoring');
+    const onRequest = { service: 'termite_bait', name: 'Termite Bait', quoteRequired: true, reason: 'quote_on_request' };
+    expect(planOf({ services: asked, engineResult: { lineItems: [onRequest] } })).toBe('annual_monitoring');
     expect(planOf({ services: { pest: { frequency: 'quarterly' } } })).toBeUndefined();
+    expect(planOf({ engineResult: { lineItems: [{ service: 'commercial_termite_bait', annual: 900 }] } })).toBeUndefined();
   });
 
   test('a saved quarterly line gains no new fields', () => {

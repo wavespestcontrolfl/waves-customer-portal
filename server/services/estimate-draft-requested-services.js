@@ -107,9 +107,10 @@ function applyServiceSubtypes(key, val, flags) {
   }
   if (['termite', 'termitebait'].includes(key)) {
     // The form opens on today's plan, so say which plan this draft was priced on. A draft keeps several copies of its
-    // request and the visitor's own has no plan: a stamp on any copy decides, and no stamp at all is the older quarterly one.
+    // request and the visitor's own has no plan: a stamp on any copy decides, and a price with no stamp is the older quarterly one.
     const { plan } = NEW_TERMITE_BAIT_OFFER;
-    flags.termitePlan = [val.plan, flags.termitePlan].includes(plan) ? plan : 'quarterly';
+    const pricedAs = [val.annual, val.ann, val.monthly, val.mo].some((price) => Number(price) > 0) ? 'quarterly' : undefined;
+    flags.termitePlan = [plan, 'quarterly'].find((sold) => [val.plan, flags.termitePlan, pricedAs].includes(sold));
     return;
   }
   if (key === 'germanroach' || key === 'germanroachinitial') {
@@ -252,6 +253,8 @@ function draftRequestedServicesFromEstimate(estimate, estData, inputs = null) {
   if (Object.keys(flags).length === 0) {
     collectFromInterestFallback(fallbackInterestText(estimate, data), flags);
   }
+  // Bait asked for and never priced (a quote on request): a new quote, so today's plan.
+  if ('termitePlan' in flags) flags.termitePlan ||= NEW_TERMITE_BAIT_OFFER.plan;
 
   return Object.keys(flags).length > 0 ? flags : null;
 }

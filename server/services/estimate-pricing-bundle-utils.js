@@ -322,7 +322,9 @@ function yearlyBaitPlanRows(estData, estimate, serviceKeyOf, ctx) {
     const visitsPerYear = firstFiniteNumber([line.visitsPerYear, line.visits, line.appsPerYear, line.frequency]);
     if (fallbackLineNeedsReview(line) || !visitsPerYear) return null;
     const perApp = Math.round(moneyCents(line.annual) / visitsPerYear) / 100;
-    return buildFallbackTreatmentRow({ line, serviceKey: serviceKeyOf(line) }, { perApp, monthly: line.monthly, visitsPerYear }, ctx);
+    const row = buildFallbackTreatmentRow({ line, serviceKey: serviceKeyOf(line) }, { perApp, monthly: line.monthly, visitsPerYear }, ctx);
+    // An older bait row can carry a per-visit price and still bill monthly, so a proposal needs this one to say it does not.
+    return line.service === 'termite_bait' ? { ...row, billedPerApplication: true } : row;
   });
   const sum = (key) => lines.reduce((total, line) => total + moneyCents(line[key]), 0);
   if (!rows.every(Boolean) || Math.abs(sum('annual') - moneyCents(estimate.annual_total)) > 1) return null;

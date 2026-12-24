@@ -358,6 +358,24 @@ describe('no_engine_inputs fallback per-application reconciliation', () => {
 });
 
 describe('PDF and customer document synthesis for website lead quarterly quotes', () => {
+  test('a yearly termite bait quote reads one $299 application a year in a proposal, never $24.92 a month', async () => {
+    const { generateEstimate } = require('../services/pricing-engine');
+    const { compactLineItem } = require('../services/lead-estimate-automation');
+    const { NEW_TERMITE_BAIT_OFFER } = require('../services/pricing-engine/new-termite-bait-offer');
+    const services = { termite: { ...NEW_TERMITE_BAIT_OFFER } };
+    const { lineItems, summary } = generateEstimate({ homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services });
+    const row = leadQuarterlyPestEstimate({
+      row: { monthly_total: 24.92, annual_total: 299, onetime_total: summary.installationTotal, service_interest: 'Termite Bait Stations' },
+    });
+    row.estimate_data = { services, engineResult: { lineItems: lineItems.map(compactLineItem), summary } };
+    const sent = { ...row.estimate_data, sendSnapshot: { pricingBundle: await buildPricingBundle(row, { monthlyBilled: false }) } };
+    const resolved = perApplicationRecurringResolution(row, sent, null);
+    expect(resolved?.lines).toEqual([expect.objectContaining({ frequency: 'per_application', unitPrice: 299, visitsPerYear: 1 })]);
+    // A customer billed monthly keeps the monthly reading.
+    const monthly = await buildPricingBundle(row, { monthlyBilled: true });
+    expect(JSON.stringify(monthly)).not.toContain('billedPerApplication');
+  });
+
   test('accepted/frozen quarterly pest quote resolves to 4 applications/yr at $135 per application (never Monthly / $45)', async () => {
     const row = leadQuarterlyPestEstimate({
       row: {

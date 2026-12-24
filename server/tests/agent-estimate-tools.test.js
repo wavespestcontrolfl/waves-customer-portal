@@ -765,10 +765,11 @@ describe('Agent Estimate draft tool', () => {
   });
 
   test('revising a draft sold on quarterly bait keeps that plan, though compute_estimate put the new one on the inputs', async () => {
-    const priced = async (savedBait, asked) => {
+    const priced = async (savedBait, asked, archived_at = null) => {
       const { database } = makeDatabase({
+        ...(archived_at ? { lead: { id: 'lead-1', customer_id: null, estimate_id: 'estimate-bait', phone: '9415550100', email: 'road@example.com' } } : {}),
         estimate: {
-          id: 'estimate-bait', status: 'draft', source: 'estimator_engine',
+          id: 'estimate-bait', status: 'draft', source: 'estimator_engine', archived_at,
           estimate_data: JSON.stringify({ lead_id: 'lead-1', engineInputs: { homeSqFt: 2000, services: savedBait }, estimatorEngine: { origin: 'manual_agent' } }),
         },
       });
@@ -776,7 +777,7 @@ describe('Agent Estimate draft tool', () => {
       mockTransactionDb = database;
       mockGenerateEstimate.mockClear();
       await executeEstimateTool('create_agent_estimate_draft', {
-        ...INPUT, estimateId: 'estimate-bait', engineInputs: { homeSqFt: 2000, services: { termite: asked } },
+        ...INPUT, ...(archived_at ? {} : { estimateId: 'estimate-bait' }), engineInputs: { homeSqFt: 2000, services: { termite: asked } },
       });
       return mockGenerateEstimate.mock.calls[0][0].services.termite.plan;
     };
@@ -786,6 +787,8 @@ describe('Agent Estimate draft tool', () => {
     // The first revision saved the plan by name; the second still keeps it.
     expect(await priced({ termite: { system: 'trelona', plan: 'quarterly' } }, yearly)).toBe('quarterly');
     expect(await priced({ termite: yearly }, { system: 'trelona' })).toBe('annual_monitoring');
+    // An archived draft is replaced by a new quote, never revised.
+    expect(await priced({ termite: { system: 'trelona' } }, { system: 'trelona' }, new Date())).toBe('annual_monitoring');
     expect(await priced({ pest: { frequency: 'quarterly' } }, { system: 'trelona' })).toBe('annual_monitoring');
   });
 
