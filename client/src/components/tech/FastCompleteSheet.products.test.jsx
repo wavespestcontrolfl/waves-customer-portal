@@ -771,6 +771,19 @@ describe('FastCompleteSheet added product method', () => {
     expect(onslaught()).toContain('3 fl oz');
   });
 
+  test("an amount from gallons the tech picked stays when the How changes, both ways", async () => {
+    await openAtHome();
+    visitHow('Perimeter spray');
+    const editor = addProduct('Onslaught Fastcap');
+    fireEvent.click(within(within(editor).getByRole('group', { name: 'How many gallons did you spray?' })).getByRole('button', { name: '1' }));
+    const picked = onslaught();
+    expect(picked).toContain('1 gal · 3 tsp');
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    expect(onslaught()).toBe(picked);
+    fireEvent.click(howChoice(editor, 'Perimeter spray'));
+    expect(onslaught()).toBe(picked);
+  });
+
   test("a typed rate is held to the most the label allows at a tested sprayer's own output", async () => {
     // 6 gal per 1,000 sq ft carries 1 fl oz per 1,000 at 0.1666 fl oz a gallon.
     await openAtHome({ pestBand: { status: 'tested', galPer1000: 6, crosscheckPerGal: 0.3 } });

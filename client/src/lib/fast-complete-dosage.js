@@ -278,10 +278,12 @@ export function withOutsideSpray(row, ctx, method) {
  * and that amount taken back when it stops being one. An amount the technician entered stays either way.
  */
 export function sizedForMethod(row, ctx, method) {
-  const entered = Number(row.totalAmount) > 0 && !row.rateAutoSized;
+  // Gallons the technician picked make the amount theirs, at the strength it was mixed.
+  const picked = gallonsOf(row);
+  const entered = Number(row.totalAmount) > 0 && (picked || !row.rateAutoSized);
   if (!row.takesFeet) return row.added && !entered && method === 'perimeter_spray' ? withOutsideSpray(row, ctx, method) : row;
   if (method === 'perimeter_spray') return row;
-  const kept = { ...row, takesFeet: false, plannedGallons: null, mixRate: undefined };
+  const kept = { ...row, takesFeet: false, plannedGallons: null, mixRate: picked ? row.mixRate : undefined };
   return entered ? kept : { ...kept, totalAmount: '', sprayedGallons: '', gallonsOther: false, rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false };
 }
 
