@@ -1422,7 +1422,7 @@ const NotificationService = {
       role, technicianId,
     )).whereNull('done_at').whereNull('read_at');
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
-    hideTurnedDown(query, technicianId); // what this person cannot see stays new for the others
+    hideTurnedDown(query, technicianId, { counting: true }); // what is not new for this person stays new for the others
     await query.update({ read_at: new Date() });
   },
 
