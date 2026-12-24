@@ -441,7 +441,7 @@ describe("Links agent", () => {
   it("says why a press failed, on the line the load uses, and reads the lists again", async () => {
     route([[posts("/admin/backlink-agent/verify-emails"), outage]]);
     renderPage("?view=backlinks&linksTab=agent");
-    const press = await screen.findByRole("button", { name: "Verify Emails" });
+    const press = await screen.findByRole("button", { name: "Verify emails" });
     const reads = requested("/admin/backlink-agent/queue").length;
 
     fireEvent.click(press);
@@ -452,13 +452,30 @@ describe("Links agent", () => {
   it("empties the box and reads the lists again when a target is added", async () => {
     route([[posts("/admin/backlink-agent/targets"), () => respond({ ok: true })]]);
     renderPage("?view=backlinks&linksTab=agent");
-    const box = await screen.findByPlaceholderText("@username");
+    const box = await screen.findByRole("textbox", { name: "X username" });
     const reads = requested("/admin/backlink-agent/targets").length;
 
     fireEvent.change(box, { target: { value: "synthetic_handle" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add Target" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add target" }));
     await waitFor(() => expect(box).toHaveValue(""));
     await waitFor(() => expect(requested("/admin/backlink-agent/targets").length).toBe(reads + 2));
+  });
+
+  it("keeps its three actions on one row that swipes, each label on one line", async () => {
+    renderPage("?view=backlinks&linksTab=agent");
+    const row = (await screen.findByRole("button", { name: "Verify emails" })).parentElement;
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue (0)", "Poll X targets", "Verify emails"]);
+    expect(row).toHaveClass("u-scroll-strip", "[&>*]:whitespace-nowrap");
+  });
+
+  it("names its boxes and puts the registry search before its state filter", async () => {
+    renderPage("?view=backlinks&linksTab=agent");
+    expect(await screen.findByRole("textbox", { name: "X username" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Opportunities" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "URLs" })).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: "Search domain" });
+    const state = screen.getByRole("combobox", { name: "State" });
+    expect(search.compareDocumentPosition(state) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows an opened registry row's Paths title alone when it has none", async () => {

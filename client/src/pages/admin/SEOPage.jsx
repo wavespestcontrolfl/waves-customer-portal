@@ -3227,8 +3227,17 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         </div>
       )}
       <div className="flex [gap:8px] [margin-bottom:10px] flex-wrap">
+        <SearchInput aria-label="Search domain"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && load(stateFilter, search, 1)}
+          className="[flex:1] [min-width:160px]"
+        />
+        <Button onClick={() => load(stateFilter, search, 1)} disabled={loading}>
+          {loading ? "Loading…" : "Search"}
+        </Button>
         <Select
-          className="!w-auto"
+          className="!w-auto" aria-label="State"
           value={stateFilter}
           onChange={(e) => {
             setStateFilter(e.target.value);
@@ -3242,15 +3251,6 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
             </option>
           ))}
         </Select>
-        <SearchInput aria-label="Search domain"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && load(stateFilter, search, 1)}
-          className="[flex:1] [min-width:160px]"
-        />
-        <Button onClick={() => load(stateFilter, search, 1)} disabled={loading}>
-          {loading ? "Loading…" : "Search"}
-        </Button>
       </div>
       {error && (
         <div className="[margin-bottom:8px] text-ui-body text-alert-fg">
@@ -4721,7 +4721,7 @@ function BacklinkAgentPanel() {
       {/* Stats */}
       <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
         {" "}
-        <KpiCard label="Total Queued" value={stats?.total || 0} />{" "}
+        <KpiCard label="Total queued" value={stats?.total || 0} />{" "}
         <KpiCard
           label="Pending"
           value={stats?.pending || 0}
@@ -4738,13 +4738,13 @@ function BacklinkAgentPanel() {
           color={"var(--waves-ring-quality)"}
         />{" "}
         <KpiCard
-          label="Success Rate"
+          label="Success rate"
           value={`${stats?.successRate || 0}%`}
           color={stats?.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
         />{" "}
       </div>
       {/* Controls */}
-      <div className="flex [gap:8px]">
+      <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
         {" "}
         <Button
           onClick={handleProcess}
@@ -4752,13 +4752,13 @@ function BacklinkAgentPanel() {
         >
           {processing
             ? "Processing..."
-            : `Process Queue (${stats?.pending || 0})`}
+            : `Process queue (${stats?.pending || 0})`}
         </Button>{" "}
         <Button onClick={handlePoll}>
-          Poll X Targets
+          Poll X targets
         </Button>{" "}
         <Button onClick={handleVerifyEmails}>
-          Verify Emails
+          Verify emails
         </Button>{" "}
       </div>{" "}
       <div className="flex flex-col [gap:16px]">
@@ -4768,21 +4768,21 @@ function BacklinkAgentPanel() {
             <Button onClick={loadData}>Retry</Button>
           </div>
         )}
-        {/* X Targets */}
+        {/* X targets */}
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            X Targets
+            X targets
           </div>{" "}
           <div className="flex [gap:8px] [margin-bottom:12px]">
             {" "}
             <Input
               value={newTarget}
               onChange={(e) => setNewTarget(e.target.value)}
-              placeholder="@username"
+              placeholder="@username" aria-label="X username"
               className="[flex:1]"
             />{" "}
-            <Button onClick={handleAddTarget}>Add Target</Button>{" "}
+            <Button onClick={handleAddTarget}>Add target</Button>{" "}
           </div>
           {targets.length > 0 && (
             <div className="grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] [gap:8px]">
@@ -4836,7 +4836,7 @@ function BacklinkAgentPanel() {
             placeholder={
               "academia.edu\nhttps://producthunt.com/…\nWebsite,Primary Action\n…"
             }
-            rows={5}
+            aria-label="Opportunities" rows={5}
             className="[width:100%] resize-y box-border [margin-bottom:8px]"
           />{" "}
           <div className="flex justify-between items-center [gap:8px] flex-wrap">
@@ -4898,7 +4898,7 @@ function BacklinkAgentPanel() {
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="Paste URLs here, one per line..."
-            rows={4}
+            aria-label="URLs" rows={4}
             className="[width:100%] resize-y box-border [margin-bottom:8px]"
           />{" "}
           <div className="flex justify-between items-center">
@@ -4907,7 +4907,7 @@ function BacklinkAgentPanel() {
               {urlInput.split("\n").filter((u) => u.trim()).length} URLs
               detected
             </span>{" "}
-            <Button onClick={handleAddUrls}>Add to Queue</Button>{" "}
+            <Button onClick={handleAddUrls}>Add to queue</Button>{" "}
           </div>
           {addResult && (
             <div className="[margin-top:8px] text-ui-body text-zinc-900">
@@ -5015,7 +5015,7 @@ function BacklinkAgentPanel() {
           <UiCard className="p-6">
             {" "}
             <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-              Completed Profiles ({profiles.length})
+              Completed profiles ({profiles.length})
             </div>{" "}
             <div className="[max-height:300px] overflow-y-auto">
               {profiles.map((p) => (
@@ -5036,7 +5036,7 @@ function BacklinkAgentPanel() {
                         rel="noopener noreferrer"
                         className="text-ui-body text-zinc-900 [text-decoration:none]"
                       >
-                        View Profile
+                        View profile
                       </a>
                     )}
                   </div>{" "}
