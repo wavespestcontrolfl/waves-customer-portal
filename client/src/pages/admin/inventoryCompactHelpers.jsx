@@ -67,7 +67,7 @@ const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
-export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) {
+export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
   return (
@@ -75,6 +75,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       <h2 className="inv-detail-title">{title}</h2>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
+        {children && <div className="col-span-full">{children}</div>}
         {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value.trimStart() }))} /></Field>}
         {box("category", "Category")}
         {box("activeIngredient", "Active ingredient")}

@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+// "Look it up" on the new-product form (owner 2026-12-23), inside the real form.
+import '@testing-library/jest-dom/vitest';
+import { useState } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import ItemLookup from './InventoryItemLookup';
+import { ProductForm } from './inventoryCompactHelpers';
+
+const record = (rest = {}) => ({
+  registration: '53883-279', productName: 'TAURUS SC', company: 'Synthetic Maker', acceptedDate: 'June 17, 2020', onFile: [],
+  labelUrl: 'https://www3.epa.gov/label.pdf', ingredients: [{ name: 'Fipronil', percent: 9.1 }], ...rest,
+});
+let answer;
+let form;
+const sent = () => fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' });
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ id: 'lookup-1', name: 'Taurus SC', reason: null, ...answer }) })));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+function Host() {
+  const [value, setValue] = useState({ name: '', category: '', activeIngredient: '', moaGroup: '', defaultUnit: 'oz', inventoryOnHand: '', inventoryUnit: '', lowStockThreshold: '' });
+  form = value;
+  return <ProductForm title="New product" form={value} setForm={setValue} onCancel={() => {}} onSave={() => {}}><ItemLookup form={value} setForm={setValue} /></ProductForm>;
+}
+const look = async (name = 'Taurus SC') => {
+  render(<Host />);
+  expect(screen.getByRole('button', { name: 'Look it up at EPA' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: name } });
+  fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
+};
+
+it('shows the record and fills the form only once it is picked', async () => {
+  answer = { candidates: [record({ onFile: ['Taurus SC 78 oz'] })] };
+  await look();
+  expect(await screen.findByText('Already in Inventory: Taurus SC 78 oz')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Label, June 17, 2020' })).toHaveAttribute('href', 'https://www3.epa.gov/label.pdf');
+  expect(form).toMatchObject({ lookupId: 'lookup-1', activeIngredient: '' });
+  expect(form.epaRegNumber).toBeUndefined();
+  fireEvent.click(screen.getByRole('button', { name: 'This is it' }));
+  expect(form).toMatchObject({ epaRegNumber: '53883-279', activeIngredient: 'Fipronil 9.1%' });
+  fireEvent.click(screen.getByRole('button', { name: 'Not this one' }));
+  expect(form).toMatchObject({ lookupId: 'lookup-1', activeIngredient: '' });
+  expect(form).not.toHaveProperty('epaRegNumber');
+  expect(sent()).toEqual([{ name: 'Taurus SC' }]);
+});
+
+it('another name drops the lookup, its EPA number and its ingredient', async () => {
+  answer = { candidates: [record()] };
+  await look();
+  fireEvent.click(await screen.findByRole('button', { name: 'This is it' }));
+  fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: 'Taurus Dual' } });
+  expect(screen.queryByRole('list', { name: 'EPA records' })).toBeNull();
+  expect(form).not.toHaveProperty('lookupId');
+  expect(form.activeIngredient).toBe('');
+  expect(form).not.toHaveProperty('epaRegNumber');
+});
+
+it('not found asks for the number on the bottle, and a script in a record stays text', async () => {
+  answer = { candidates: [], reason: 'generic_name' };
+  await look();
+  expect(await screen.findByRole('status')).toHaveTextContent('Not found at EPA. Several makers sell this');
+  expect(screen.getByRole('button', { name: 'Look it up at EPA' })).toBeDisabled();
+  answer = { candidates: [record({ productName: '<img src=x onerror=alert(1)>', labelUrl: 'javascript:alert(1)' })] };
+  fireEvent.change(screen.getByLabelText('EPA number on the bottle'), { target: { value: '53883-279' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
+  expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(sent()[1]).toEqual({ name: 'Taurus SC', registration: '53883-279' });
+});

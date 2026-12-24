@@ -1,0 +1,75 @@
+/**
+ * "Look it up" for a new product (owner 2026-12-23): EPA's own record for a name, or for the number on the bottle.
+ *
+ * - A lookup writes only its own row. The product, its EPA number and its label link are written by the admin's Save.
+ * - The server keeps what it read, and Save takes the number and label from there, never from the browser.
+ * - No price is looked up or written here.
+ */
+const db = require('../models/db');
+const { epaFacts, findEpaRegistrationByName } = require('./epa-product-label');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NAME_MAX = 200;
+const MAX_CANDIDATES = 5;
+
+const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
+const oneLine = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+
+// The registrations worth showing for a name. A bottle sold under a distributor's own number shows none: the maker's number
+// is not proof of what that bottle wears.
+function registrationsFrom(found) {
+  if (found.status === 'found') return [found.registration];
+  if (found.status !== 'ambiguous' || found.reason === 'distributor_product' || found.registrations.length > MAX_CANDIDATES) return [];
+  return found.registrations;
+}
+
+// One EPA record, or null when EPA has no active record with a label for it. An outage is thrown, never read as "not found".
+async function readRecord(registration) {
+  try {
+    return await epaFacts(registration);
+  } catch (err) {
+    if (err.isOperational && err.statusCode === 422) return null;
+    throw err;
+  }
+}
+
+async function searchEpa(name, registration) {
+  const found = registration ? { status: 'found', registration } : await findEpaRegistrationByName(name);
+  if (found.status === 'unavailable') throw refuse(502, 'EPA did not answer. Try again in a minute.');
+  const candidates = (await Promise.all(registrationsFrom(found).map(readRecord))).filter(Boolean);
+  return { reason: candidates.length ? null : found.reason || found.status, candidates };
+}
+
+// Products already on file with a candidate's number: another size of the same thing, or the same thing under another name.
+async function onFileByRegistration(candidates) {
+  const rows = candidates.length ? await db('products_catalog')
+    .where((q) => q.where({ active: true }).orWhereNull('active'))
+    .whereIn('epa_reg_number', candidates.map((c) => c.registration)).orderBy('name').select('name', 'epa_reg_number') : [];
+  return (registration) => rows.filter((row) => row.epa_reg_number === registration).map((row) => row.name);
+}
+
+async function startLookup({ body, adminId }) {
+  const name = oneLine(body?.name);
+  const registration = oneLine(body?.registration);
+  if (!name || name.length > NAME_MAX) throw refuse(400, 'Type the product name first.');
+  if (registration && !/^[1-9]\d{0,5}-[1-9]\d{0,5}$/.test(registration)) throw refuse(400, 'Type the EPA number as two parts, like 53883-279.');
+  const findings = await searchEpa(name, registration);
+  const [row] = await db('item_lookups')
+    .insert({ kind: 'product', name, findings: JSON.stringify(findings), asked_by: adminId || null }).returning('id');
+  const onFile = await onFileByRegistration(findings.candidates);
+  return { id: row.id, name, reason: findings.reason, candidates: findings.candidates.map((c) => ({ ...c, onFile: onFile(c.registration) })) };
+}
+
+// The catalog fields a Save takes from its lookup. No lookup: nothing. A lookup with no picked record leaves the EPA number
+// empty, so "we did not find it" is never stored as "it has none".
+async function fieldsFromLookup({ lookupId, name, epaRegNumber }) {
+  if (!lookupId) return {};
+  const row = UUID_RE.test(String(lookupId)) && await db('item_lookups').where({ id: lookupId, kind: 'product' }).first('name', 'findings');
+  if (!row || row.name !== oneLine(name)) throw refuse(409, 'The name changed since it was looked up. Look it up again.');
+  if (!epaRegNumber) return { leaveEpaBlank: true };
+  const picked = row.findings.candidates.find((c) => c.registration === epaRegNumber);
+  if (!picked) throw refuse(409, 'That EPA number is not from this lookup. Look it up again.');
+  return { epaRegNumber: picked.registration, labelUrl: picked.labelUrl };
+}
+
+module.exports = { startLookup, fieldsFromLookup };

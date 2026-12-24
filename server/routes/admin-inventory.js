@@ -10,6 +10,7 @@ const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibilit
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
 const itemAsks = require('../services/item-asks');
+const itemLookups = require('../services/item-lookups');
 const logger = require('../services/logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../services/llm/anthropic-wire');
@@ -3369,6 +3370,9 @@ router.post('/item-asks', technicianOnly, require('../middleware/staff-chat-uplo
 // POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
 router.post('/item-asks/:id/action', requireAdmin,
   itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));
+// POST /item-lookups — { name, registration? } (admin-only): EPA's record for a new product. Adds nothing to the catalog.
+router.post('/item-lookups', requireAdmin,
+  itemAskRoute((req) => itemLookups.startLookup({ body: req.body, adminId: req.technicianId })));
 
 // POST /restock-requests/:id/action — update request status and optionally receive stock (admin-only).
 router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next) => {
@@ -4105,9 +4109,10 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
+    const found = await itemLookups.fieldsFromLookup({ lookupId: req.body.lookupId, name, epaRegNumber });
     const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
-      defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold,
+      defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold, ...found,
     }, { trx, actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null }));
     if (!product) return res.status(409).json({ error: 'An active product with this name already exists' });
 

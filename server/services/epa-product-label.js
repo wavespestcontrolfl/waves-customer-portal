@@ -99,16 +99,34 @@ async function downloadEpaLabel(source) {
   return { bytes, pageCount, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
-async function findEpaSource(registration) {
+// One EPA record, read by `read`.
+async function readEpaRecord(registration, read) {
   if (!REGISTRATION_RE.test(registration || '')) {
     throw labelError('An exact two-part EPA registration is required. Transferred, distributor, and exempt products need manual source review.');
   }
   const bytes = await readBounded(`https://ordspub.epa.gov/ords/pesticides/cswu/ppls/${registration}`, 1024 * 1024);
-  try { return selectEpaSource(JSON.parse(bytes.toString('utf8')), registration); }
+  try { return read(JSON.parse(bytes.toString('utf8'))); }
   catch (err) {
     if (err.isOperational) throw err;
     throw labelError('EPA source is unavailable. Try again later.', 502);
   }
+}
+
+const findEpaSource = (registration) => readEpaRecord(registration, (payload) => selectEpaSource(payload, registration));
+
+// What EPA's record says about one product, for a person to read: its name there, who holds it, the label, and each active
+// ingredient with its strength.
+function epaFacts(registration) {
+  return readEpaRecord(registration, (payload) => {
+    const source = selectEpaSource(payload, registration);
+    const record = payload.items.find((item) => item.eparegno === registration);
+    const ingredients = (record.active_ingredients || []).slice(0, MAX_ACTIVE_INGREDIENTS).filter((row) => typeof row?.active_ing === 'string')
+      .map((row) => ({ name: row.active_ing.trim().slice(0, MAX_BRAND_NAME_CHARS), percent: Number(row.active_ing_percent) || null }));
+    return {
+      registration, productName: source.productName, company: String(record.companyinfo?.[0]?.name || '').slice(0, MAX_BRAND_NAME_CHARS),
+      labelUrl: source.url, acceptedDate: source.acceptedDate, ingredients,
+    };
+  });
 }
 
 // ---- registration by brand name (new products the inventory agent creates) ----
@@ -257,4 +275,4 @@ async function checkEpaSource(source, { refresh = false } = {}) {
 }
 
 
-module.exports = { findEpaRegistrationByName, findEpaLabel, downloadEpaLabel, selectEpaSource, checkEpaSource, labelError };
+module.exports = { epaFacts, findEpaRegistrationByName, findEpaLabel, downloadEpaLabel, selectEpaSource, checkEpaSource, labelError };
