@@ -82,13 +82,14 @@ export default function SmoothLine({ points, unfinished = false, label, picked: 
   const spots = (list) => list.map((value, i) => ({ x: ((i + 0.5) / points.length) * 100, y: yOf(value) }));
   const main = spots(values);
   const lowest = values.lastIndexOf(Math.min(...values));
-  const crowded = [soft, bad].some((line) => {
-    const gap = line ? yOf(line[lowest]) - main[lowest].y : -1;
+  // Whether a second line runs through where the number under a point would be.
+  const crowded = (i) => [soft, bad].some((line) => {
+    const gap = line ? yOf(line[i]) - main[i].y : -1;
     return gap >= 0 && gap < NUMBER_ROOM;
   });
-  const shown = picked === null ? named(values, { unfinished, crowded }) : [picked];
-  // A number sits outside the bend, so the line never runs through it.
-  const under = (i) => main[i].y > ((main[i - 1] ?? main[i]).y + (main[i + 1] ?? main[i]).y) / 2;
+  const shown = picked === null ? named(values, { unfinished, crowded: crowded(lowest) }) : [picked];
+  // A number sits outside the bend, so the line never runs through it, and above its point when a second line is just below.
+  const under = (i) => !crowded(i) && main[i].y > ((main[i - 1] ?? main[i]).y + (main[i + 1] ?? main[i]).y) / 2;
   const every = points.every((p) => p.label.length <= (points.length <= 8 ? 5 : 1));
   const labels = every || points.length === 1 ? points : [points[0], points[picked], points.at(-1)].filter((p, i, all) => p && all.indexOf(p) === i);
   return (

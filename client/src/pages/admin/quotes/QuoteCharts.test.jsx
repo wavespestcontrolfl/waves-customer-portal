@@ -23,7 +23,8 @@ describe("speedSlides", () => {
   it("leads with this month's typical time, by month", () => {
     const { Speed } = byName(speedSlides(speed));
     expect(Speed).toMatchObject({ say: "14 min to first contact", sub: "Typical time to first contact by month" });
-    expect(Speed.columns.map((c) => [c.name, c.value, c.text])).toEqual([["November 2026", "1.6 hours", "1.6h"], ["December 2026 so far", "14 min", "14m"]]);
+    expect(Speed).toMatchObject({ unfinished: true, note: "Dots: this month so far" });
+    expect(Speed.line.map((c) => [c.name, c.value, c.text])).toEqual([["November 2026", "1.6 hours", "1.6h"], ["December 2026 so far", "14 min", "14m"]]);
   });
 
   it("counts the leads nobody reached, which the typical time leaves out", () => {
@@ -42,7 +43,10 @@ describe("speedSlides", () => {
   it("never draws a missing month as an instant answer", () => {
     const { Speed } = byName(speedSlides({ ...speed, months: [{ month: "2026-12-01", minutes: null, leads: 0 }] }));
     expect(Speed.say).toBe("No first contact yet this month");
-    expect(Speed.columns[0]).toMatchObject({ value: "—", text: "—" });
+    expect(Speed.line).toEqual([]);
+    const { Speed: gap } = byName(speedSlides({ ...speed, months: [...speed.months, { month: "2027-01-01", minutes: null, leads: 0 }] }));
+    expect(gap.line.map((c) => c.name)).toEqual(["November 2026", "December 2026"]);
+    expect(gap).toMatchObject({ unfinished: false, note: false });
   });
 
   it("words a length of time at each size", () => {
@@ -51,11 +55,12 @@ describe("speedSlides", () => {
 });
 
 describe("resultSlides", () => {
-  it("sets accepted beside expired and declined, by count and by dollars", () => {
+  it("draws accepted against expired and declined together, by count and by dollars", () => {
     const { Count, Value } = byName(resultSlides(results));
     expect(Count).toMatchObject({ say: "12 accepted, 12 lost this month" });
-    expect(Count.columns[1].bars.map((b) => [b.lane, b.from, b.to])).toEqual([[0, 0, 12], [1, 0, 9], [1, 9, 12]]);
-    expect(Count.columns[0]).toMatchObject({ text: "20 / 11", value: "20 accepted", sub: "7 expired, 4 declined" });
+    expect(Count.line.map((p) => [p.amount, p.bad])).toEqual([[20, 11], [12, 12]]);
+    expect(Count.unfinished).toBe(true);
+    expect(Count.line[0]).toMatchObject({ text: "20", value: "20 accepted", sub: "7 expired, 4 declined" });
     expect(Value).toMatchObject({ say: "$7,200 accepted this month", sub: "Estimate value by month, counting a year of each plan" });
   });
 
@@ -99,7 +104,7 @@ describe("leadSlides", () => {
   it("blanks only the slide whose feed failed", () => {
     const part = byName(leadSlides({ speed: { value: speed }, lost: { error: new Error("down") }, paths: { value: paths } }));
     expect(part.Lost).toMatchObject({ state: "unavailable" });
-    expect(part.Speed.columns).toHaveLength(2);
+    expect(part.Speed.line).toHaveLength(2);
   });
 });
 
