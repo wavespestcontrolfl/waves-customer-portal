@@ -6,6 +6,11 @@ sits under it in two groups, there and in the cart: "Needed for visits" (booked 
 on order) and "Running low" (everything else). Each has its own Add all. A product in Inventory can be marked "Don't
 restock": it leaves Running low and the weekly alert, and is still listed when a booked visit needs it.
 
+Every product on the tab, and every one the cart offers, is one row: a 64px picture, its name at 16px, what is left and what to
+buy, then its one action across the full width (owner: "the add needs to be the full width"). Section titles are all 18px.
+Gas is a line in the truck's header, not a card of its own. A product with its own Add under Load is not offered again below
+when it is the same one container.
+
 **Context:** The owner saw Aloft, a lawn product, listed as low above a route with no lawn visit and asked whether the list
 came from the next day's services.
 

@@ -7,7 +7,8 @@ import { useSearchParams } from 'react-router-dom';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, CartRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
 import TechCart from './TechCart';
@@ -64,7 +65,8 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, onBuy, pick
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
 // also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
 // product in Inventory, where "Don't restock" keeps it out of Running low.
-export function LowGroup({ alone, stockOrders }) {
+// `shown`: ids of products with their own Add right above. One container more is that same Add, so it is not said twice.
+export function LowGroup({ alone, stockOrders, shown = [] }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   const [adding, setAdding] = useState(false);
   // The list shown is the last one worked out; ask again until the newer one the server is working on is in.
@@ -75,8 +77,8 @@ export function LowGroup({ alone, stockOrders }) {
   }, [data, adding, reload]);
   if (error) return <ReadFailed error={error} onRetry={reload} />;
   if (!data) return <ActionFeedback>Checking stock...</ActionFeedback>;
-  const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList);
-  if (!waiting.length) return alone ? <div className="text-ink-secondary">Nothing to buy.</div> : null;
+  const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList && !(item.count === 1 && shown.includes(item.productId)));
+  if (!waiting.length) return alone ? <div className="text-ink-secondary">{data.low.some((item) => shown.includes(item.productId)) ? 'Nothing else to buy.' : 'Nothing to buy.'}</div> : null;
   const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
   const addAll = async (items) => {
     setAdding(true);
@@ -93,11 +95,11 @@ export function LowGroup({ alone, stockOrders }) {
       <ul className="m-0 list-none p-0">{items.map((item) => {
         const state = stockOrders.stateOf(item);
         return (
-          <CartRow key={item.productId} photoUrl={item.order.photoUrl} name={item.name} error={state.error}
+          <ProductRow key={item.productId} photo={<ProductPhoto url={item.order.photoUrl} size={64} />} name={item.name} error={state.error}
             url={`/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}`}
             note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}</>}>
             <Button variant="primary" loading={state.busy} disabled={adding} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
-          </CartRow>
+          </ProductRow>
         );
       })}</ul>
     </section>

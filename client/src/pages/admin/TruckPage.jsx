@@ -9,7 +9,7 @@ import { StockOrdersProvider, useStockOrders } from '../../components/schedule/S
 import { ActionFeedback, Button, Card, CardBody, UiSurface, buttonStyles } from '../../components/ui';
 import useIsMobile from '../../hooks/useIsMobile';
 import { getAdminUser } from '../../lib/adminAuth';
-import { ReadyView, StopsView, TruckList, routeText, truckName } from './truck/TruckViews';
+import { GasLevel, ReadyView, StopsView, TruckList, routeText, truckName } from './truck/TruckViews';
 import useTruckDay from './truck/useTruckDay';
 
 const SECTIONS = [{ key: 'ready', label: 'Ready' }, { key: 'stops', label: 'Stops' }];
@@ -27,21 +27,26 @@ function useMessageLink(enabled) {
   return (technicianId) => (ids.has(technicianId) ? `/admin/communications#tab=sms&staff=${encodeURIComponent(technicianId)}` : null);
 }
 
-function OfficeLow() {
+function OfficeLow({ row }) {
   const stockOrders = useStockOrders();
-  return <Card><CardBody><LowGroup alone stockOrders={stockOrders} /></CardBody></Card>;
+  return <Card><CardBody><LowGroup alone stockOrders={stockOrders} shown={row?.stock.map((item) => item.productId)} /></CardBody></Card>;
 }
 
-function TruckTitle({ row, dayName, messageHref, onBack }) {
+// Whose truck, the route and the gas. `brief`: the list beside it says the route and gas already.
+function TruckTitle({ row, dayName, brief, messageHref, onBack }) {
   return (
-    <div className="flex items-center gap-3">
-      {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
-      <div className="min-w-0 flex-1">
-        {truckName(row) && <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{truckName(row)}</h2>}
-        {row.stops.length > 0 && <div className="text-ink-secondary">{routeText(row, dayName)}</div>}
+    <Card><CardBody className="space-y-2">
+      <div className="flex items-center gap-3">
+        {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
+        <div className="min-w-0 flex-1">
+          {truckName(row) && <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{truckName(row)}</h2>}
+          {!brief && row.stops.length > 0 && <div className="text-ink-secondary">{routeText(row, dayName)}</div>}
+        </div>
+        {messageHref && <a href={messageHref} className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'no-underline' })} aria-label={`Message ${row.name}`}>Message</a>}
       </div>
-      {messageHref && <a href={messageHref} className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'no-underline' })} aria-label={`Message ${row.name}`}>Message</a>}
-    </div>
+      {!brief && row.gas && <GasLevel gas={row.gas} />}
+      {row.stops.length > 0 && !row.truck?.toolsListed && <div className="text-ink-secondary">{row.truck ? 'No tool list for this truck.' : 'No truck assigned.'}</div>}
+    </CardBody></Card>
   );
 }
 
@@ -65,15 +70,15 @@ function OfficeTrucks({ rows, openId, onOpen, view, wide, dayName }) {
   const list = (
     <div className="space-y-4">
       {rows.length ? <TruckList rows={rows} selectedId={row?.technicianId} onSelect={onOpen} dayName={dayName} /> : <div className="text-ink-secondary">No trucks out today.</div>}
-      <OfficeLow />
+      <OfficeLow row={row} />
     </div>
   );
   if (!row) return list;
   const truck = (
     <div className="space-y-4">
-      <TruckTitle row={row} dayName={dayName} messageHref={messageLink(row.technicianId)} onBack={wide || only ? null : () => onOpen(null)} />
+      <TruckTitle row={row} dayName={dayName} brief={wide} messageHref={messageLink(row.technicianId)} onBack={wide || only ? null : () => onOpen(null)} />
       <OneTruck row={row} isAdmin view={view} wide={wide} dayName={dayName} />
-      {!wide && only && view === 'ready' && <OfficeLow />}
+      {!wide && only && view === 'ready' && <OfficeLow row={row} />}
     </div>
   );
   return wide ? <div className="grid grid-cols-[minmax(280px,340px)_1fr] items-start gap-6">{list}{truck}</div> : truck;
@@ -83,7 +88,7 @@ function TechnicianTruck({ row, view, wide, dayName }) {
   if (!row) return <div className="text-ink-secondary">No stops today.</div>;
   return (
     <div className="space-y-4">
-      {(row.truck || dayName) && <TruckTitle row={{ ...row, name: null }} dayName={dayName} />}
+      {(row.stops.length > 0 || row.truck || row.gas) && <TruckTitle row={{ ...row, name: null }} dayName={dayName} />}
       <OneTruck row={row} isAdmin={false} view={view} wide={wide} dayName={dayName} />
     </div>
   );

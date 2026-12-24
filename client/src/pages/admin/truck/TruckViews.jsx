@@ -2,11 +2,11 @@
 // The two views of one truck, the same for its technician and for the office. Stock is never red.
 import { ProductPhotoById } from '../../../components/ProductPhoto';
 import { Check, Fuel } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, CardTitle, buttonStyles, cn, useUiDensity } from '../../../components/ui';
+import { Badge, Button, Card, CardBody, buttonStyles, cn, useUiDensity } from '../../../components/ui';
+import { ProductRow } from '../../../components/schedule/CartParts';
 import SegmentBar, { SEGMENTS } from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
-import { formatETTime } from '../../../lib/timezone';
 import { amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
 
@@ -40,42 +40,40 @@ export function GasLevel({ gas }) {
   );
 }
 
-function Row({ title, note, error, bar, photo, children }) {
-  return (
-    <li className="flex items-center gap-3 border-t border-hairline border-zinc-200 px-4 py-3 first:border-t-0">
-      {photo}
-      <div className="min-w-0 flex-1">
-        <div className="break-words font-semibold text-zinc-900">{title}</div>
-        {bar}
-        {(error || note) && <div className={error ? 'text-alert-fg' : 'text-ink-secondary u-nums'} role={error ? 'alert' : undefined}>{error || note}</div>}
-      </div>
-      {children}
-    </li>
-  );
-}
-
-export function Section({ title, children }) {
+// Every block reads alike: its question as the title, then rows with one action each.
+function Section({ title, children }) {
   return (
     <Card>
-      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
-      <ul className="m-0 list-none p-0">{children}</ul>
+      <CardBody>
+        <h3 className="order-cart-title">{title}</h3>
+        <ul className="m-0 list-none p-0">{children}</ul>
+      </CardBody>
     </Card>
   );
 }
 
+function PlainRow({ title, note, children }) {
+  return (
+    <li className="product-row">
+      <div className="product-row-name">{title}</div>
+      <div className="text-ink-secondary u-nums">{note}</div>
+      <div className="product-row-action">{children}</div>
+    </li>
+  );
+}
+
 function LoadRow({ product, item, stockOrders }) {
-  // The space stays without a picture, so the names line up.
-  const photo = <div className="w-11 shrink-0"><ProductPhotoById productId={(item || product).productId} size={44} /></div>;
+  const photo = <ProductPhotoById productId={(item || product).productId} size={64} />;
   const note = product ? [amountText(product) || 'Needed', forStops(product.stops)].join(' ') : '';
-  if (!item) return <Row photo={photo} title={product.name} note={note} />;
+  if (!item) return <ProductRow photo={photo} name={product.name} note={note} />;
   const state = stockOrders.stateOf(item);
   const { request, orderSize, onList } = state.order || {};
   const order = request ? `In the cart, ${orderSize.label}` : onList;
   return (
-    <Row photo={photo} title={item.name} error={state.error} bar={<SegmentBar filled={segmentsLeft(item.share)} />}
+    <ProductRow photo={photo} name={item.name} error={state.error} bar={<SegmentBar filled={segmentsLeft(item.share)} />}
       note={<><span className={cn(item.status === 'hold' && 'text-warn-fg')}>{item.note}</span>{note && <><br />{note}</>}{order && <><br />{order}</>}</>}>
       <OrderControl item={item} state={state} stockOrders={stockOrders} />
-    </Row>
+    </ProductRow>
   );
 }
 
@@ -86,9 +84,9 @@ function GateRow({ stop, isAdmin }) {
   const density = useUiDensity();
   const href = isAdmin && customerText(stop.customer);
   return (
-    <Row title={`Gate code, stop ${stop.number}`} note={`None saved for ${stop.customer.customerName || 'this customer'}`}>
-      {href && <a href={href} aria-label={`Text ${stop.customer.customerName || 'customer'}`} className={buttonStyles({ variant: 'primary', density, className: 'no-underline' })}>Text</a>}
-    </Row>
+    <PlainRow title={`Gate code, stop ${stop.number}`} note={`None saved for ${stop.customer.customerName || 'this customer'}`}>
+      {href && <a href={href} aria-label={`Text ${stop.customer.customerName || 'customer'}`} className={buttonStyles({ variant: 'primary', density, className: 'box-border justify-center no-underline' })}>Text</a>}
+    </PlainRow>
   );
 }
 
@@ -107,7 +105,7 @@ export function ReadyView({ row, isAdmin, dayName }) {
       {!row.stops.length && <div className="text-ink-secondary">{noStops(dayName)}</div>}
       {bring && (
         <Section title="Missing">
-          {row.tools.map(({ tool, stops }) => <Row key={tool} title={tool} note={`Not on the truck, ${forStops(stops)}`} />)}
+          {row.tools.map(({ tool, stops }) => <PlainRow key={tool} title={tool} note={`Not on the truck, ${forStops(stops)}`} />)}
           {row.gates.map((stop) => <GateRow key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
@@ -117,16 +115,6 @@ export function ReadyView({ row, isAdmin, dayName }) {
           {optional.map((item) => <LoadRow key={item.productId} item={item} stockOrders={stockOrders} />)}
         </Section>
       )}
-      {row.gas && (
-        <Card>
-          <CardHeader><CardTitle>Gas</CardTitle></CardHeader>
-          <div className="px-4 py-3">
-            <GasLevel gas={row.gas} />
-            <div className="text-ink-secondary">{`Read at ${formatETTime(row.gas.readAt)}`}</div>
-          </div>
-        </Card>
-      )}
-      {row.stops.length > 0 && !row.truck?.toolsListed && <div className="text-ink-secondary">{row.truck ? 'No tool list for this truck.' : 'No truck assigned.'}</div>}
     </div>
   );
 }

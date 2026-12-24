@@ -94,6 +94,19 @@ describe('TruckPage', () => {
     expect(screen.queryByRole('region', { name: 'Needed for visits' })).toBeNull();
   });
 
+  it.each([
+    [1, 'is not offered again below its own Add', 1],
+    [3, 'is offered again when more containers are needed', 2],
+  ])('a loaded product to buy %i of %s', async (count, _name, adds) => {
+    answers[`/admin/schedule?date=${etDateString()}`].services.pop();
+    answers['/tech/truck-day'].trucks.pop();
+    answers['/admin/inventory/order-cart/low'].low = [{ productId: 'p1', name: 'Product A', note: 'Out of stock, booked visits need 0.6 oz', forVisits: true, count, order }];
+    mount('admin');
+    await screen.findByText(count === 1 ? 'Nothing else to buy.' : /Buy 3/);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Add Product A' })).toHaveLength(adds));
+    expect(screen.queryByText('Nothing to buy.')).toBeNull();
+  });
+
   it('leaves out what has no reading, and says so when nothing loads', async () => {
     answers['/tech/truck-day'] = { date: etDateString(), trucks: [], gas: {}, missingGateCodes: [] };
     const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');
