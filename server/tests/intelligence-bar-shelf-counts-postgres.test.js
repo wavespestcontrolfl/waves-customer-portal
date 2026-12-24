@@ -208,8 +208,21 @@ jest.setTimeout(60000);
     expect(unknownIn('Zorvex Night + Micros, two jugs', known)).toBeUndefined();
     for (const words of ['Zorvex +2 jugs', 'Zorvex + two jugs', 'Zorvex + a jug']) expect(unknownIn(words, known)).toBe('+');
   });
+  test('"I have 2 gallons" is no product, whatever a name is spelled with', async () => {
+    await db('products_catalog').where({ id: ids.quillTl }).update({ name: 'Drovane I/T' });
+    try {
+      expect(await preview({ said: 'I have 2 gallons' })).toMatchObject({ code: 'invalid_input', error: expect.stringMatching(/names no product/) });
+      expect((await preview({ said: 'I have 2 gallons of Drovane' })).lines[0]).toMatchObject({ after: 256 });
+    } finally { await db('products_catalog').where({ id: ids.quillTl }).update({ name: shelf.quillTl.name }); }
+  });
+  test('a quote that drops a sign, or the end of a "no count", is not his words', () => {
+    for (const said of ['Zorvex +2 jugs', 'Zorvex <2 jugs']) expect(aroundCounts(said, ['Zorvex 2 jugs'])).toEqual({ missing: 'Zorvex 2 jugs' });
+    expect(aroundCounts('no Zorvex count today, Fernbrook 3 bags', ['no Zorvex', 'Fernbrook 3 bags'])).toEqual({ words: ['count', 'today'] });
+    expect(aroundCounts('no Zorvex left, and Fernbrook 3 bags, thanks', ['no Zorvex left', 'Fernbrook 3 bags'])).toEqual({ words: [] });
+    expect(aroundCounts('Fernbrook 3 bags and no Zorvex, thank you', ['no Zorvex', 'Fernbrook 3 bags'])).toEqual({ words: [] });
+  });
   test('no full jugs is not an empty shelf', () => {
-    for (const words of ['zorvex no full jugs', 'zero full jugs of zorvex', 'zorvex, zero 96 oz jugs', 'no zorvex jugs counted', 'zorvex zero counted']) expect(readAmount(words, ['Zorvex'])).toEqual({ ask: 'none' });
+    for (const words of ['no empty jugs of zorvex', 'zorvex is not out, none empty', 'zorvex no full jugs', 'zero full jugs of zorvex', 'zorvex, zero 96 oz jugs', 'no zorvex jugs counted', 'zorvex zero counted']) expect(readAmount(words, ['Zorvex'])).toEqual({ ask: 'none' });
   });
   test("what a refusal says of the operator's words is never logged", () => {
     expect(require('../services/intelligence-bar/pii-tools').PII_TOOL_NAMES.has('save_shelf_counts')).toBe(true);

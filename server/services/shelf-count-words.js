@@ -55,12 +55,13 @@ const STEPS = [
 // "two 50 lb containers": the first number counts the containers, the second is the size of one.
 const EXPRESSION_RE = new RegExp(`\\b(${N}) (?:(${N}) (${UNIT}) container|(${UNIT}))\\b`, 'g');
 const LEFT_OVER_RE = new RegExp(`\\d|\\b(?:${UNIT.replace('|g|l|', '|')})\\b`);
-// An empty shelf has its own short list: "no count for it", "no full jugs" and "none counted" say nothing about what is left.
-const NONE_RE = /\b(?:none|empty|out(?! (?:on|in|at|to|for|there|here)\b)|no|0)\b/;
+// An empty shelf has its own short list: "no count for it", "no full jugs" and "none counted" say nothing about what is left,
+// and neither do two of its words together ("no empty jugs").
+const NONE_RE = /\b(?:none|empty|out(?! (?:on|in|at|to|for|there|here)\b)|no|0)\b/g;
 const NOT_EMPTY_RE = /\bfull\b|[1-9]/;
 const NONE_WORDS = new Set(('none empty out no more any left container fl_oz oz gal qt pt lb kg ml g l each stock inventory remaining the of a we i have is are were there theres that its it on in at my our shelf shelves shop garage storage '
   + 'now so ok okay and').split(' '));
-const isNone = (words, bare, names) => NONE_RE.test(words) && !NOT_EMPTY_RE.test(`${words} ${bare}`) && !/\b(?:none|empty|out|no)\b/.test(clean(names.join(' '))) && !strangeWords(words, names, NONE_WORDS).length;
+const isNone = (words, bare, names) => (words.match(NONE_RE) || []).length === 1 && !NOT_EMPTY_RE.test(`${words} ${bare}`) && !/\b(?:none|empty|out|no)\b/.test(clean(names.join(' '))) && !strangeWords(words, names, NONE_WORDS).length;
 
 const UNIT_WORDS = '(?:fl|oz|ounce|gal|gallon|quart|qt|pint|pt|pound|lb|gram|gm|g|kg|ml|liter|litre|l|each|piece|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b';
 const MORE_NUMBER_RE = new RegExp(`^\\s+(?:[\\d.]|and\\b|half|quarter|hundred|dozen|${[...ONES, ...TENS].join('|')})`);
@@ -113,6 +114,8 @@ function readAmount(text, names) {
   return { ask: 'unit', amount: Number(numbers[0]), words: strange };
 }
 
+// A sign that is no punctuation: "+2", "<2", "~2".
+const SIGN_RE = /[^\p{L}\p{N}\s.,:;!?"“”()/%&#=–—-]/gu;
 // Words that leave only their own count unclear, never the counts beside it.
 const OWN_COUNT_WORDS = new Set(('none empty out no any third thirds fifth fifths eighth eighths tenth tenths dozen case cases box boxes pack packs packet packets carton cartons pair pairs roll rolls '
   + 'tray trays sachet sachets them ones it almost nearly mostly maybe some few several less than partial partially opened open percent hundred couple minus').split(' '));
@@ -122,14 +125,16 @@ const OWN_COUNT_WORDS = new Set(('none empty out no any third thirds fifth fifth
  */
 function unknownIn(text, known) {
   const said = clean(text);
-  const sign = said.match(/[^\p{L}\p{N}\s.,:;!?"“”()/%&#=+–—-]/u) || inUnits(said).match(/\+(?=\s*\d)/);
-  if (sign) return sign[0];
+  const sign = (said.match(SIGN_RE) || []).find((one) => one !== '+') || (/\+\s*\d/.test(inUnits(said)) && '+');
+  if (sign) return sign;
   const words = inUnits(said).replace(new RegExp(`\\b(?:${UNIT}|${CODES}|se|me|sp|tg|fl|f)\\b|[a-z]*\\d[a-z0-9.]*`, 'g'), ' ').match(/\p{L}+/gu) || [];
   return words.find((word) => !SMALL_WORDS.has(word) && !OWN_COUNT_WORDS.has(word) && !known.has(word) && !known.has(word.replace(/s$/, '')));
 }
 
 /** The words of a message, numbers in one form ("1½" and "1 1/2" are the same). */
-const spoken = (text) => STEPS.slice(0, 2).reduce((said, [pattern, to]) => said.replace(pattern, to), clean(text)).match(/\d+(?:\.\d+)?(?:\/\d+)?[a-z]*|[a-z0-9]+/g) || [];
+const spoken = (text) => STEPS.slice(0, 2).reduce((said, [pattern, to]) => said.replace(pattern, to), clean(text)).match(new RegExp(`\\d+(?:\\.\\d+)?(?:/\\d+)?[a-z]*|[a-z0-9]+|${SIGN_RE.source}`, 'gu')) || [];
+// Words that may follow "no Zorvex" outside its quote. Any other may be its end ("no Zorvex count today").
+const JOINING = new Set('and also then next now please thanks thank you ok okay so um uh'.split(' '));
 
 /**
  * What his message says beyond the quoted counts: { missing } is a quote he did not say, { words } the words around the counts
@@ -138,13 +143,20 @@ const spoken = (text) => STEPS.slice(0, 2).reduce((said, [pattern, to]) => said.
 function aroundCounts(text, quotes) {
   const said = spoken(text);
   const used = new Set();
+  const ends = [];
   for (const quote of [...quotes].sort((a, b) => b.length - a.length)) {
     const words = spoken(quote);
     const at = said.findIndex((_, i) => words.length && words.every((word, k) => said[i + k] === word && !used.has(i + k)));
     if (at < 0) return { missing: quote };
     words.forEach((_, k) => used.add(at + k));
+    if (/\b(?:none|empty|out|no|zero|0)\b/.test(words.join(' '))) ends.push(at + words.length);
+  }
+  for (const end of ends) {
+    const next = said.findIndex((_, i) => i >= end && used.has(i));
+    const after = said.slice(end, next < 0 ? undefined : next);
+    if (after.some((word) => !JOINING.has(word))) return { words: after };
   }
   return { words: said.filter((word, i) => !used.has(i) && !SMALL_WORDS.has(word)) };
 }
 
-module.exports = { AMOUNT_RE, ANALYSIS_RE, aroundCounts, readAmount, strengthsIn, unknownIn };
+module.exports = { AMOUNT_RE, ANALYSIS_RE, SMALL_WORDS, aroundCounts, readAmount, strengthsIn, unknownIn };

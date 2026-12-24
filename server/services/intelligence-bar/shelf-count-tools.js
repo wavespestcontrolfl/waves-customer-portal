@@ -15,7 +15,7 @@ const inventory = require('../inventory-operations');
 const { parsePackIntoUnit, unitLabel } = require('../inventory-order-sizes');
 const { packageMeasureClash, parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
-const { AMOUNT_RE, ANALYSIS_RE, aroundCounts, readAmount, strengthsIn, unknownIn } = require('../shelf-count-words');
+const { AMOUNT_RE, ANALYSIS_RE, SMALL_WORDS, aroundCounts, readAmount, strengthsIn, unknownIn } = require('../shelf-count-words');
 
 const MAX_COUNTS = 40;
 
@@ -60,7 +60,8 @@ function identityOf(text) {
 
 // The active products the words fit best. More than one means the words do not choose between them.
 function productsSaid(said, catalog) {
-  const heard = identityOf(String(said).replace(AMOUNT_RE, ' '));
+  // "I have 2 gallons" does not name "I/T": a small word or a lone letter never picks a product.
+  const heard = new Set([...identityOf(String(said).replace(AMOUNT_RE, ' '))].filter((word) => word.length > 1 && !SMALL_WORDS.has(word)));
   const score = (names) => Math.max(...names.map((name) => [...identityOf(name)].filter((word) => heard.has(word)).length));
   const scored = catalog.map((product) => ({ product, score: score(product.names) }));
   const best = Math.max(0, ...scored.map((row) => row.score));
