@@ -291,6 +291,17 @@ describe('pre-push round log', () => {
     expect(monthFiles()).toEqual([]);
   }, 120000);
 
+  test('the timer of an audit is stopped with KILL, so it cannot delete the verdict', () => {
+    // After TERM, a timer that has only just started runs the hook's own clean-up (bash 5). That needs a busy machine,
+    // so this reads the signals the hook sends.
+    const sent = path.join(root, 'signals.txt');
+    const recorder = path.join(root, 'record-signals.sh');
+    fs.writeFileSync(recorder, `kill() { echo "$1" >> '${sent}'; command kill "$@"; }\n`);
+    const run = runHook({ env: { BASH_ENV: recorder } });
+    expect(run.stderr).toContain('clean — push allowed');
+    expect([...new Set(fs.readFileSync(sent, 'utf8').trim().split('\n'))]).toEqual(['-KILL']);
+  }, 120000);
+
   test('a commit git cannot compare with the base is logged as un-audited, not dropped as "no changes"', () => {
     // The audit loop reads a failed diff as an empty one and skips the commit. The log must not: nothing was
     // proven about this commit, and it was pushed with no audit.
