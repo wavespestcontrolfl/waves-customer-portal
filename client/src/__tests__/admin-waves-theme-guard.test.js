@@ -138,7 +138,6 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/agents/MigrationSetDialog.jsx',
   'pages/admin/agents/PickModelDialog.jsx',
   'pages/admin/agents/StatusStrip.jsx',
-  'pages/admin/agents/WindowPresets.jsx',
   'pages/admin/agents/charts.jsx',
   'pages/admin/AssessmentsHubPage.jsx',
   'pages/admin/BankingPage.jsx',
