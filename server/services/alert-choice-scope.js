@@ -62,10 +62,22 @@ const cardKeySql = (card) => `CASE
   WHEN ${card}.type = 'lawn_watering_tech_note' THEN 'tech_watering'
   WHEN ${card}.type = 'truck_left_stop' THEN 'tech_last_stop'
   WHEN ${card}.dedupe_key LIKE 'tech\\_auto\\_clock\\_out\\_reopen:%' THEN 'tech_stop_added'
+  WHEN ${card}.type = 'tech_auto_clock_out' AND ${card}.payload->>'clock_out' IS NOT NULL THEN 'tech_truck_clock' -- truck-end-apply.js; the 11 PM close says no time
   WHEN ${card}.type IN ('tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_auto_clock_out') THEN 'tech_evening'
   WHEN ${card}.type = 'tech_clock_notice' THEN CASE WHEN ${card}.payload->>'kind' = 'not_clocked_in' THEN 'tech_clock_in' ELSE 'tech_truck_clock' END
   WHEN ${card}.type IN ('tech_win', 'scoreboard_win') THEN 'tech_wins'
   WHEN ${card}.type IN ('scoreboard_thu_recap', 'scoreboard_fri_recap') THEN 'tech_recap' END`;
+
+// A technician's own choice for one kind (alert-choices.js). A read that fails rings: a missed visit change is worse.
+async function technicianTurnedDown(adminUserId, techAlert) {
+  try {
+    const row = await require('../models/db')('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: techAlert }).first('level');
+    return row?.level === 'list' || row?.level === 'off';
+  } catch (err) {
+    require('./logger').warn(`[push] alert choice read failed (${err.code || err.name || 'error'}); ringing`);
+    return false;
+  }
+}
 
 /** Leaves out the cards of alerts this technician turned off. `card` is the table name or alias in the query. */
 function hideTurnedOffCards(query, technicianId, card = 'tech_notifications') {
@@ -73,4 +85,4 @@ function hideTurnedOffCards(query, technicianId, card = 'tech_notifications') {
     AND choice.level = 'off' AND choice.trigger_key = ${cardKeySql(card)})`, [technicianId]);
 }
 
-module.exports = { forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };
+module.exports = { technicianTurnedDown, forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };
