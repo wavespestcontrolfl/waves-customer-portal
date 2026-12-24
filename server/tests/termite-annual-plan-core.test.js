@@ -62,6 +62,20 @@ test('captured annual knobs preserve a priced quote after live config moves', ()
   expect(priceTermiteBait(property, { system: 'trelona', plan: 'annual_protection' }).annual).toBe(339);
 });
 
+test('the two lowest matched prices come from Settings only: they sync, unset when removed, and typos are refused', async () => {
+  expect(originalPlan).toMatchObject({ matchMinWithPest: null, matchMinAlone: null });
+  await syncConstantsFromDB(planDb({ match_min_with_pest: 205, match_min_alone: 235 }));
+  expect(TERMITE.annualPlan).toMatchObject({ matchMinWithPest: 205, matchMinAlone: 235 });
+  await syncConstantsFromDB(planDb({ annual_base: 249 }));
+  expect(TERMITE.annualPlan).toMatchObject({ matchMinWithPest: null, matchMinAlone: null });
+  expect(validatePricingConfigData('termite_annual_plan', { match_min_with_pest: 205, match_min_alone: 235 }, null)).toEqual({ ok: true });
+  for (const bad of [{ match_min_alone: 0 }, { match_min_with_pest: null }, { match_min_with_pest: 205.5, match_min_alone: 235 }, { matchMinAlone: 235 },
+    // With pest above without it, or only one of the two: dropping pest would lower the price.
+    { match_min_with_pest: 240, match_min_alone: 235 }, { match_min_alone: 235 }, { match_min_with_pest: 205 }]) {
+    expect(validatePricingConfigData('termite_annual_plan', bad, null).ok).toBe(false);
+  }
+});
+
 test('DB overlay resets removed knobs and the admin validator bounds edits', async () => {
   await expect(syncConstantsFromDB(planDb({ setup_per_station: 35, annual_base: 279, annual_step: 60, bracket_stations: 4, bracket_floor: 8 }))).resolves.toBe(true);
   expect(TERMITE.annualPlan).toMatchObject({ setupPerStation: 35, annualBase: 279, annualStep: 60, bracketStations: 4, bracketFloor: 8 });

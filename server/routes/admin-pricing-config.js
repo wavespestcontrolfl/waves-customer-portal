@@ -193,7 +193,23 @@ const RETIRED_PEST_FEATURE_KEYS = [
 const TERMITE_ANNUAL_PLAN_ROW_KEYS = {
   setupPerStation: 'setup_per_station', setupFirstStations: 'setup_first_stations', setupPerStationAfter: 'setup_per_station_after',
   annualBase: 'annual_base', annualStep: 'annual_step', bracketStations: 'bracket_stations', bracketFloor: 'bracket_floor',
+  matchMinWithPest: 'match_min_with_pest', matchMinAlone: 'match_min_alone',
 };
+
+// The bands live with the engine (TERMITE.annualPlanBounds), the same ones the replay resolver accepts a stamp against, so
+// they cannot drift. The two lowest matched prices go together, and the one with pest is never the higher: a customer who
+// drops pest must not pay less for termite.
+function termiteAnnualPlanProblem(data) {
+  const bad = Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS).find(([knob, key]) => {
+    const { min, max, integer } = TERMITE.annualPlanBounds[knob];
+    const value = strictPricingNumber(data[key]);
+    return Object.hasOwn(data, key) && !(Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value)));
+  });
+  if (bad) return `termite_annual_plan.${bad[1]} must be ${TERMITE.annualPlanBounds[bad[0]].label}`;
+  const { match_min_with_pest: withPest, match_min_alone: alone } = data;
+  const minimumsOk = (withPest === undefined && alone === undefined) || Number(withPest) <= Number(alone);
+  return minimumsOk ? null : 'termite_annual_plan needs both lowest matched prices, and the one with pest no higher than the other';
+}
 
 function normalizeIncomingConfigData(configKey, data) {
   if (configKey === 'pest_features' && data && typeof data === 'object' && !Array.isArray(data)) {
@@ -497,14 +513,8 @@ function validatePricingConfigData(configKey, data, oldConfig) {
     if (Object.keys(TERMITE_ANNUAL_PLAN_ROW_KEYS).some((key) => Object.hasOwn(data, key))) {
       return fail('termite_annual_plan requires canonical snake_case pricing keys');
     }
-    // The bands live with the engine (TERMITE.annualPlanBounds) — the same
-    // ones the replay resolver accepts a stamp against — so they cannot drift.
-    const bounds = TERMITE.annualPlanBounds;
-    const withinBand = (b) => (v) => Number.isFinite(num(v)) && num(v) >= b.min && num(v) <= b.max
-      && (!b.integer || Number.isInteger(num(v)));
-    const badKnob = Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS)
-      .find(([knob, key]) => Object.hasOwn(data, key) && !withinBand(bounds[knob])(data[key]));
-    if (badKnob) return fail(`termite_annual_plan.${badKnob[1]} must be ${bounds[badKnob[0]].label}`);
+    const problem = termiteAnnualPlanProblem(data);
+    if (problem) return fail(problem);
   } else if (configKey === 'termite_bond') {
     // Warranty-bond quarterly rates by term (owner 2026-07-20). Strictly
     // positive dollars — the db-bridge sync coerces and overwrites runtime

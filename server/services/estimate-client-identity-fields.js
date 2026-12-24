@@ -18,6 +18,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'noInCartRecurringPerk',
   'treeShrubPricingKnobs',
   'termitePricingKnobs',
+  // Staff-entered termite terms (no setup, their yearly price): the saved row is the only source.
+  'operatorTermiteTerms',
   'mistingPricingKnobs',
   'preSlabTermiticidePricingKnobs',
   'preSlabLargeRulesReplay',
