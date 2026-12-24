@@ -86,7 +86,7 @@ describeDb('a lookup for a new product', () => {
     expect((await post('/', { name, lookupId: id })).body.epa_reg_number).toBeNull();
   });
 
-  test('a store\'s own number shows no record; an EPA outage says so and keeps nothing', async () => {
+  test('a store\'s own number shows no record; an EPA answer that cannot be read says so and keeps nothing', async () => {
     epa.findEpaRegistrationByName.mockResolvedValueOnce({ status: 'ambiguous', reason: 'distributor_product', registrations: [NUMBER] });
     expect(await lookUp()).toMatchObject({ reason: 'distributor_product', candidates: [] });
     const kept = () => db('item_lookups').where({ name }).count('* as n').first();
@@ -95,7 +95,12 @@ describeDb('a lookup for a new product', () => {
     expect((await post('/item-lookups', { name })).status).toBe(502);
     epa.epaFacts.mockRejectedValueOnce(epa.labelError('EPA source is unavailable. Try again later.', 502));
     expect((await post('/item-lookups', { name, registration: NUMBER })).status).toBe(502);
+    epa.findEpaRegistrationByName.mockResolvedValueOnce({ status: 'ambiguous', registrations: [NUMBER, '999999-2'] });
+    epa.epaFacts.mockRejectedValueOnce(epa.labelError('EPA document exceeds the supported size.'));
+    expect(await post('/item-lookups', { name })).toEqual({ status: 422, body: { error: `EPA has no readable record for ${NUMBER}. Check the number.` } });
     expect(await kept()).toEqual(before);
+    epa.epaFacts.mockRejectedValueOnce(Object.assign(epa.labelError('Cancelled.'), { inactive: true }));
+    expect((await lookUp({ registration: NUMBER })).candidates).toEqual([]);
   });
 
   test('a technician is refused', async () => {
