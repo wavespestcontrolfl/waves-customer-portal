@@ -779,7 +779,9 @@ async function movePlace(toolName, params) {
   try {
     return await db('scheduled_services as ss')
       .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('technicians as t', 't.id', 'ss.technician_id')
-      .where('ss.id', params.appointment_id).first('c.city', 't.name as technician') || null;
+      .where('ss.id', params.appointment_id)
+      // The visit's own address first: a customer can have homes in two cities.
+      .first(db.raw('COALESCE(ss.service_address_city, c.city) as city'), 't.name as technician') || null;
   } catch { return null; }
 }
 

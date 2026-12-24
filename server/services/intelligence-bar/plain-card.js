@@ -186,6 +186,13 @@ const WORDS = {
   },
   charge_saved_card({ preview }) {
     if (preview.preview !== true || !preview.charge_total) return null;
+    if (preview.covered_by_credit) {
+      return {
+        title: `Pay ${preview.customer_name}'s bill with account credit?`,
+        rows: [{ label: 'Bill', value: preview.invoice_number }, { label: 'Credit used', value: preview.credit_used }],
+        button: 'Use credit', done: 'Account credit paid the bill. No card was charged.', not_done: 'The bill is not paid.', says: [],
+      };
+    }
     return {
       title: `Charge ${preview.customer_name} ${preview.charge_total}?`,
       rows: [{ label: preview.is_bank ? 'Bank account' : 'Card', value: preview.method }],
@@ -257,13 +264,20 @@ const WRITTEN = /\b(body|message|subject|text|reply)$|^notes?$/i; // words someo
 const EMPTY = /^(none|no|nothing|false|unset|—|)( (→|->) (none|unset|—))?$/i;
 const MANY = 12;
 
+/** What the request itself switches off or clears, by name: those are changes, not missing facts. */
+function turnedOff(params) {
+  const asked = Object.entries({ ...params, ...params.updates }).filter(([, value]) => value === false || value === '' || value === null);
+  return new Map(asked.map(([key, value]) => [label(key), value === false ? 'no' : 'cleared']));
+}
+
 /** The contract's 'key: value' lines, without record numbers, repeats, or anything already said. */
-function factsOf(contract, alreadySaid) {
+function factsOf(contract, alreadySaid, off = new Map()) {
   const spoken = [...alreadySaid, ...contract.effects.filter((e) => isSentence(e.label)).map((e) => e.label)].join('\n');
   return contract.effects.filter((e) => !isSentence(e.label) && e.label.includes(': '))
     .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: e.label.slice(e.label.indexOf(': ') + 2).trim() }))
     .map((fact) => (WRITTEN.test(fact.key) ? fact : { ...fact, value: noIds(fact.value).trim() }))
-    .filter(({ key, value }) => !PLUMBING.test(key) && !EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))
+    .map((fact) => (off.has(label(fact.key)) ? { ...fact, value: off.get(label(fact.key)), off: true } : fact))
+    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || (!EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))))
     // The same words twice (a cut copy ends in an ellipsis) are said once.
     .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }
@@ -275,13 +289,13 @@ function factOf(contract, key) {
   return found ? sentence(found.label.slice(key.length + 2)) : null;
 }
 
-function commonWords({ preview, contract }) {
+function commonWords({ params, preview, contract }) {
   const name = String(contract.action_label || 'Make this change').replace(/\s*\(.*\)\s*$/, '');
   const title = name.charAt(0).toUpperCase() + name.slice(1);
   const place = preview.customer_name || preview.pinned_customer?.name || null;
   const rest = contract.effects.filter((e) => !['comms', 'billing'].includes(e.kind) && !/^\(\+\d+ more/.test(e.label));
   const lines = rest.filter((e) => isSentence(e.label) && !DOUBLE_BOOKED.test(e.label)).map((e) => sentence(e.label));
-  const facts = factsOf(contract, [title, place]);
+  const facts = factsOf(contract, [title, place], turnedOff(params));
   // Money and message facts come first and are never cut. The rest stop at a readable length.
   const always = facts.filter((f) => f.kind === 'billing' || f.kind === 'comms');
   const others = facts.filter((f) => !always.includes(f)).slice(0, Math.max(MANY - always.length, 0));

@@ -160,3 +160,17 @@ test('the words change nothing that Confirm binds', () => {
   expect(JSON.stringify(contract)).toBe(before);
   expect(AuthorizationContract.contractHash(contract)).toBe(hash);
 });
+
+test('a change that switches something off or clears it says so', () => {
+  const params = { customer_ids: ['a', 'b'], updates: { active: false, city: '', phone: null } };
+  const contract = AuthorizationContract.buildContract({ toolName: 'bulk_update_customers', params, displayParams: params, preview: {} });
+  expect(plainCard({ toolName: 'bulk_update_customers', params, preview: {}, contract }).rows)
+    .toEqual(expect.arrayContaining([{ label: 'Active', value: 'no' }, { label: 'City', value: 'cleared' }, { label: 'Phone', value: 'cleared' }]));
+});
+
+test('a bill that account credit covers is never called a charge', () => {
+  const preview = { preview: true, customer_name: 'Sam Rivera', invoice_number: 'INV-1', charge_total: '$0.00', credit_used: '$90.00', covered_by_credit: true, method: 'Visa 4242' };
+  const card = plainCard({ toolName: 'charge_saved_card', preview, contract: contractOf() });
+  expect(`${card.title} ${card.button}`).not.toMatch(/charge/i);
+  expect(card.done).toBe('Account credit paid the bill. No card was charged.');
+});
