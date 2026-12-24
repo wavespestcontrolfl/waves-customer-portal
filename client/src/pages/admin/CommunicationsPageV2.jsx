@@ -135,7 +135,6 @@ import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 // Secondary channel tabs and the Customer 360 sheet stay out of the initial
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
 const EmailPage = lazyPanel(() => import("./EmailPage"));
-const NeedsYouTab = lazyPanel(() => import("./needsYou/NeedsYouTab"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
@@ -411,8 +410,6 @@ function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTa
 // One row of direct tabs: the work everyone has, then the admin's email and setup parts.
 // Triage is reached by link only (owner 2026-12-01).
 const TABS = [
-  // Everything waiting on us, in one list; Messages opens on it (owner 2026-12-22).
-  { key: "need", label: "Needs you" },
   { key: "sms", label: "Texts" },
   { key: "calls", label: "Calls" },
   // A filter inside Calls (owner 2026-12-22); links to it still open it.
@@ -431,28 +428,24 @@ const TABS = [
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too. A technician whose
-// Can use office messages switch is on (owner 2026-12-22) also gets Needs you, calls, voicemail and the Portal tab.
+// Can use office messages switch is on (owner 2026-12-22) also gets calls, voicemail and the Portal tab.
 const NAV_KEYS = Object.fromEntries(TABS.map(({ key, within = key }) => [key, within])); // the tab lit in the row
 const tabsNamed = (keys) => TABS.filter((tab) => keys.includes(tab.key));
 const TECH_TABS = tabsNamed(["sms", "emergency", "owed"]);
-const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["need", "sms", "calls", "voicemail", "portal", "owed", "emergency"]);
+const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["sms", "calls", "voicemail", "portal", "owed", "emergency"]);
 const isOwnRouteTechnician = (user) => user.role === "technician" && !usesOfficeMessages(user);
 function tabsFor(user) {
   if (user?.role === "admin") return TABS;
   return usesOfficeMessages(user) ? OFFICE_MESSAGES_TECH_TABS : TECH_TABS;
 }
 
-// A link to one text conversation opens Texts; anything else without a tab opens Needs you, for whoever has it.
-const SMS_LINK_KEYS = ["thread", "message", "phone", "fromNumber", "draftId", "draft", "needsResponse"];
-function parseCommunicationsHashTab(hashValue, tabs, search = window.location.search) {
-  const has = (key) => tabs.some((item) => item.key === key);
-  const query = new URLSearchParams(search);
-  const home = has("need") && !SMS_LINK_KEYS.some((key) => query.get(key)) ? "need" : "sms";
+// Messages opens on Texts. What is waiting rings the admin bell (owner 2026-12-23).
+function parseCommunicationsHashTab(hashValue, tabs) {
   const raw = String(hashValue || "").replace(/^#/, "");
-  if (!raw) return home;
+  if (!raw) return "sms";
   const nextTab = new URLSearchParams(raw).get("tab");
   if (!nextTab) return null;
-  return has(nextTab) ? nextTab : home; // a saved link to the old Queue lands here too
+  return tabs.some((item) => item.key === nextTab) ? nextTab : "sms"; // saved links to the old Queue and Needs you land here too
 }
 const SMS_LOG_PAGE_SIZE = 500;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4153,7 +4146,7 @@ export default function CommunicationsPageV2() {
   const staffUser = useOutletContext()?.user;
   const isAdminRole = staffUser?.role === "admin";
   const tabs = tabsFor(staffUser);
-  const [tab, setTab] = useState(() => parseCommunicationsHashTab(location.hash, tabs, location.search) || "sms");
+  const [tab, setTab] = useState(() => parseCommunicationsHashTab(location.hash, tabs) || "sms");
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
   const SimpleTab = SIMPLE_TABS[activeTab];
   const smsParams = new URLSearchParams(location.search);
@@ -4202,7 +4195,6 @@ export default function CommunicationsPageV2() {
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onView={selectTab} />
-        {activeTab === "need" && <NeedsYouTab onOpenTab={selectTab} />}
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}

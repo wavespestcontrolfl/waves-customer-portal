@@ -373,7 +373,7 @@ export function awaitingSummary(call, now = Date.now()) {
   return now - stopped <= SUMMARY_CLAIM_WAIT_MS;
 }
 
-export function getCallDisplayName(call) {
+function getCallDisplayName(call) {
   const linkedName = call.first_name
     ? `${call.first_name} ${call.last_name || ""}`.trim()
     : "";
@@ -389,7 +389,7 @@ export function getCallDisplayName(call) {
     : call.from_phone || call.to_phone || "Unknown");
 }
 
-export function getCallBackTarget(call) {
+function getCallBackTarget(call) {
   if (!call) return "";
   const metadataPhones = getMetadataPhoneCandidates(call);
   if (call.direction === "outbound") {
@@ -433,12 +433,12 @@ function firstCallableCustomerPhone(values) {
   return "";
 }
 
-export function getCallbackCustomerId(call, target) {
+function getCallbackCustomerId(call, target) {
   if (!call?.customer_id || !samePhone(target, call.customer_phone)) return undefined;
   return call.customer_id;
 }
 
-export function getCallBackFromNumber(call) {
+function getCallBackFromNumber(call) {
   const metadata = parseJsonObject(call?.metadata);
   const preferred =
     call?.direction === "outbound"
