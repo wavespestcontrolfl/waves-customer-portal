@@ -120,6 +120,7 @@ describe('GET /:token/data — expired estimate that can be reopened', () => {
       expiresAt: EXPIRED,
       sentAt: SENT,
       extensionSelfServe: true,
+      reopenSamePrice: true,
     });
   });
 
@@ -130,6 +131,15 @@ describe('GET /:token/data — expired estimate that can be reopened', () => {
     const { body } = await get(expiredRow(stamps));
     expect(body.extensionRequestEligible).toBe(true);
     expect(body.extensionSelfServe).toBe(true);
+  });
+
+  test('never promises the same price on a quote with a returning-customer fee waiver, which a reopen judges again', async () => {
+    const { withReturningSetupWaiver } = require('../services/returning-setup-fee-waiver');
+    const waiver = { rule: 'returning_customer_gap', family: 'pest_control', lastCompletedVisitDate: '2026-07-01', decidedOn: '2026-10-15', gapDays: 106, windowDays: 121 };
+    const { body } = await get(expiredRow({ estimate_data: { operatorPriceAdjustment: withReturningSetupWaiver(null, waiver) } }));
+    expect(body.extensionSelfServe).toBe(true);
+    expect(Object.hasOwn(body, 'reopenSamePrice')).toBe(false);
+    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: true, samePrice: false });
   });
 
   test('still answers the eligible 404 when the audit write fails', async () => {
@@ -147,6 +157,7 @@ describe('GET /:token/data — expired estimate that can be reopened', () => {
       extensionRequestEligible: true,
       expiresAt: EXPIRED,
       extensionSelfServe: true,
+      reopenSamePrice: true,
     });
   });
 
@@ -202,14 +213,14 @@ describe('GET /:token/data — recording that a customer opened an expired estim
   test('tells the office the customer came back, with what the page offered them', async () => {
     await get(expiredRow(), { headers: { 'x-forwarded-for': '198.51.100.20' } });
     expect(noteExpiredReturn).toHaveBeenCalledTimes(1);
-    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.objectContaining({ id: 'est-expired-1' }), { offered: true });
+    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.objectContaining({ id: 'est-expired-1' }), { offered: true, samePrice: true });
     noteExpiredReturn.mockClear();
     await get(expiredRow({ extension_auto_granted_at: '2026-10-31T12:00:00.000Z' }));
-    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: true });
+    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: true, samePrice: true });
     noteExpiredReturn.mockClear();
     featureGates.isEnabled.mockImplementation(() => false);
     await get(expiredRow());
-    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: false });
+    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: false, samePrice: false });
   });
 
   test('a staff browser, a bot, an admin IP, a PDF render or the page refresh tells the office nothing', async () => {

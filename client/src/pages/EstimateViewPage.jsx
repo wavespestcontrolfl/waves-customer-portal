@@ -788,11 +788,11 @@ function expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt }
   return { expired, sent: sentAt ? shortEt(sentAt) : null };
 }
 
-function ExpiredCardCopy({ dates }) {
+function ExpiredCardCopy({ dates, samePrice }) {
   return (
     <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
       Your estimate{dates.sent ? ` from ${dates.sent}` : ''} expired on {dates.expired}.
-      {' '}Tap below to reopen it for 7 days at the same price. Questions? Call us at{' '}
+      {' '}Tap below to reopen it for 7 days{samePrice ? ' at the same price' : ''}. Questions? Call us at{' '}
       <a href={`tel:${WAVES_PHONE_TEL}`} style={{ color: COLORS.blueDark }}>{WAVES_PHONE_DISPLAY}</a>.
     </div>
   );
@@ -815,10 +815,11 @@ function extensionButtonLabel({ expired, sending }) {
 // extension (the server texts the refreshed link too). onExtended lets
 // the parent re-fetch /data — the link is live again after a reopen.
 //
-// expiresAt / sentAt also come from that eligible 404 body. With an expiry
+// expiresAt / sentAt / samePrice (the reopen is sure to keep the price) also
+// come from that eligible 404 body. With an expiry
 // date the card says plainly that the estimate expired (and when it was sent)
 // instead of the generic "link may have expired" copy.
-function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt }) {
+function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt, samePrice }) {
   // idle | sending | extended | failed. Terminal states render
   // even if a parent re-fetch flips extensionEligible off (a successful
   // auto-grant makes the estimate viewable again, which does exactly that).
@@ -883,7 +884,7 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
         {notFoundHeadline({ extended: extendedNow, expired: expiredHeadline })}
       </h1>
       {expiredHeadline ? (
-        <ExpiredCardCopy dates={expiredDates} />
+        <ExpiredCardCopy dates={expiredDates} samePrice={samePrice} />
       ) : !extendedNow ? (
         <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
           This link may have expired or isn't valid. Call us at{' '}
@@ -7321,7 +7322,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       const notFoundBody = await r.json().catch(() => ({}));
       setExtensionEligible(notFoundBody?.extensionRequestEligible === true);
       setExpiredInfo(notFoundBody?.extensionRequestEligible === true && notFoundBody?.expiresAt
-        ? { expiresAt: notFoundBody.expiresAt, sentAt: notFoundBody.sentAt || null }
+        ? { expiresAt: notFoundBody.expiresAt, sentAt: notFoundBody.sentAt || null, samePrice: notFoundBody.reopenSamePrice === true }
         : null);
       setNotFound(true);
       setLoadError(false);
@@ -9848,6 +9849,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           extensionEligible={extensionEligible && !readOnlyPreview}
           expiresAt={expiredInfo?.expiresAt || null}
           sentAt={expiredInfo?.sentAt || null}
+          samePrice={expiredInfo?.samePrice === true}
           onExtended={() => {
             // Refresh semantics, NOT a first load: the initial 404 never
             // marked the view counted, so a bare loadEstimate() would flip
