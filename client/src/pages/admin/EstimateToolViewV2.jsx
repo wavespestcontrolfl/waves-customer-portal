@@ -4551,27 +4551,6 @@ function EstimateToolViewV2({
     }
   }, [cageTwoSizes, form.poolCageSize, form._poolCageSizeEdited, form._manualFields, loadedCageSize, enrichedProfile, lookupMeta]);
   useEffect(() => {
-    (async () => {
-      try {
-        const r = await adminFetch(transport.discountsPath);
-        if (!r.ok) return;
-        const rows = await r.json();
-        const manual = (rows || [])
-          .filter(isEstimatorManualDiscount)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
-        const serviceCredits = (rows || [])
-          .filter(isServiceSpecificCredit)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
-        setDiscountPresets(manual);
-        setServiceCreditPresets(serviceCredits);
-        setDiscountsReady(true);
-      } catch {
-        /* ignore */
-      }
-    })();
-  }, []);
-
-  useEffect(() => {
     let active = true;
     (async () => {
       try {
@@ -4698,6 +4677,27 @@ function EstimateToolViewV2({
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await adminFetch(transport.discountsPath);
+        if (!r.ok) return;
+        const rows = await r.json();
+        const manual = (rows || [])
+          .filter(isEstimatorManualDiscount)
+          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+        const serviceCredits = (rows || [])
+          .filter(isServiceSpecificCredit)
+          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+        setDiscountPresets(manual);
+        setServiceCreditPresets(serviceCredits);
+        setDiscountsReady(true);
+      } catch {
+        /* ignore */
+      }
+    })();
   }, []);
 
   function applyDiscountPreset(key) {
