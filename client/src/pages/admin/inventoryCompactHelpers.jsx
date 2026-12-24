@@ -111,8 +111,19 @@ export function DetailSection({ title, children }) {
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 // Units are stored the way the server spells them (fl_oz). People read "fl oz".
 export const unitText = (unit) => String(unit || "").replace(/_/g, " ");
-const formatStockText = (p) =>
-  p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand} ${unitText(p.inventoryUnit)}`.trim();
+// The unit a package size is written in: "2.5 gal" is gal, "400 mL (13.52 fl oz)" is ml, "100 count" is each.
+function sizeUnit(size) {
+  const text = String(size || "").toLowerCase();
+  const measure = text.match(/\d\s*(fl oz|gal|qt|pt|ml|lb|oz|kg|g|l)s?\b/);
+  if (measure) return measure[1];
+  return /\d/.test(text) ? "each" : "";
+}
+// A product nobody has counted reads 0 (owner 2026-12-24). Only a zero may borrow its package's unit:
+// an amount saved without a unit could be in any.
+export const formatStockText = (p) => {
+  const amount = p.inventoryOnHand ?? 0;
+  return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
+};
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
   const label = product.displayName || product.name;
