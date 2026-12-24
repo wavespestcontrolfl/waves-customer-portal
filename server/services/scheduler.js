@@ -8090,8 +8090,7 @@ function initScheduledJobs() {
       Promise.resolve().then(() => require('./missed-call-bell').retireCalledBackMissedCalls()),
       Promise.resolve().then(() => require('./missed-call-text-back').sweepMissedCallTextBacks()),
       // The promise-chaser bell's ONE path: a stateless, idempotent sweep
-      // (see that file's docstring), required lazily like the other sweeps
-      // here. Wrapped in the cross-instance cron lock ON ITS
+      // (see that file's docstring). Wrapped in the cross-instance cron lock ON ITS
       // OWN — a Railway deploy overlap or a slow prior tick could otherwise
       // have two instances paging the same window at once (Codex #5019 r16
       // P2); the other sweeps here are already fleet-safe through
