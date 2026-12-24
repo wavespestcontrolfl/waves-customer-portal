@@ -54,15 +54,21 @@ const zigzagRows = (extra = {}) => [
   row('a', 0.30, 8, extra.a), row('b', 0.02, 9, extra.b), row('c', 0.31, 10, extra.c), row('d', 0.03, 11, extra.d),
 ];
 
-function makeDb({ rows = [], reminders = [], blocks = [], calendarReminders = [] } = {}) {
-  const db = { rows, reminders, blocks, calendarReminders, plans: [], inserts: [], updates: [], reads: { stops: 0 } };
+/** History that says a night tool put every one of these visits where it is now. */
+const nightLog = (rows) => rows.map((r) => ({
+  scheduled_service_id: r.id, original_date: '2026-10-20', new_date: r.scheduled_date, original_window: null,
+  new_window: String(r.window_start).slice(0, 5), initiated_by: 'day_replan', created_at: '2026-10-21T08:40:00Z',
+}));
+
+function makeDb({ rows = [], reminders = [], blocks = [], calendarReminders = [], log = [] } = {}) {
+  const db = { rows, reminders, blocks, calendarReminders, log, plans: [], inserts: [], updates: [], reads: { stops: 0 } };
   const eq = (a, b) => (a == null && b == null) || String(a) === String(b);
   const colOf = (c) => String(c).replace(/^[a-z_]+\./, '');
   const copy = (r) => ({ ...r });
 
   const conn = (table) => {
     const preds = [];
-    const source = () => ({ scheduled_services: db.rows, appointment_reminders: db.reminders, tech_schedule_blocks: db.blocks, calendar_reminders: db.calendarReminders, day_replan_plans: db.plans }[table] || []);
+    const source = () => ({ scheduled_services: db.rows, appointment_reminders: db.reminders, tech_schedule_blocks: db.blocks, calendar_reminders: db.calendarReminders, day_replan_plans: db.plans, reschedule_log: db.log }[table] || []);
     const match = () => source().filter((r) => preds.every((p) => p(r)));
     const chain = new Proxy({}, {
       get(_t, prop) {
@@ -87,6 +93,12 @@ function makeDb({ rows = [], reminders = [], blocks = [], calendarReminders = []
             };
           case 'whereIn':
             return (col, list) => { preds.push((r) => list.map(String).includes(String(r[colOf(col)]))); return chain; };
+          case 'whereRaw':
+            return (sql, bind) => {
+              // Of the raw filters only the clock hour is modelled (eligibility.js sameHourVisits).
+              if (/EXTRACT\(HOUR FROM window_start\) = \?/.test(sql)) preds.push((r) => r.window_start != null && Number(String(r.window_start).slice(0, 2)) === bind[0]);
+              return chain;
+            };
           case 'whereNotNull':
             return (col) => { preds.push((r) => r[colOf(col)] != null); return chain; };
           case 'whereNull':
@@ -189,4 +201,4 @@ function makeApplyDeps(db, { now, blocks = [], over = {} } = {}) {
   return { deps, mocks };
 }
 
-module.exports = { HQ, row, zigzagRows, makeDb, fakeFindConflicts, makeApplyDeps, toMin };
+module.exports = { nightLog, HQ, row, zigzagRows, makeDb, fakeFindConflicts, makeApplyDeps, toMin };
