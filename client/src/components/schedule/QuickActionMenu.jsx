@@ -84,7 +84,7 @@ function QuickLinksGroup({ service, office, href, settled, onQuickLink, linkPend
 }
 
 // The two choices that can change a stop require a separate, deliberate press.
-function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) {
+function DayStopActions({ actions, onCard, rowAction, settled, settledSince, onClose }) {
   const [panel, setPanel] = useState(null);
   const revealedAt = useRef(0);
   if (!actions) return null;
@@ -101,10 +101,12 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
     }
   };
   return (
-    <div role="group" aria-label="Visit tools" className="rounded-[14px] bg-[var(--surface-primary)] p-1" onClickCapture={panel ? guardChoice : undefined}>
-      <button type="button" className={rowClass} onClick={rowAction(() => onProtocol(visit))}>
-        <ClipboardList {...iconProps} /> Protocol
-      </button>
+    <div role="group" aria-label="Visit tools" className="rounded-[14px] bg-[var(--surface-primary)] p-1 empty:hidden" onClickCapture={panel ? guardChoice : undefined}>
+      {!onCard?.protocol && (
+        <button type="button" className={rowClass} onClick={rowAction(() => onProtocol(visit))}>
+          <ClipboardList {...iconProps} /> Protocol
+        </button>
+      )}
       {tools.map(({ label, Icon, onOpen }) => (
         <button key={label} type="button" className={rowClass} onClick={rowAction(onOpen)}>
           <Icon {...iconProps} /> {label}
@@ -155,7 +157,7 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
   const name = String(service.customerName || '').trim();
   const phone = stopPhone(service);
   const subtitle = stopSubtitle(service);
-  const showMessage = Boolean(customerMessageHref(service, { requireCustomerId: !office }));
+  const showMessage = !service.onCard?.message && Boolean(customerMessageHref(service, { requireCustomerId: !office }));
   const allLinksHref = customerMessageHref(service, { requireCustomerId: true });
   const showReschedule = Boolean(office && canRescheduleVisit(service));
   const { canCancelVisit } = cancelPermissionsFor(service, office);
@@ -205,18 +207,14 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
               <MessageSquare {...iconProps} /> Message
             </Button>
           )}
-          {phone && (office ? (
-            // The bridge still asks for confirmation before placing a call.
-            <Button onClick={rowAction(() => setTimeout(() => callViaBridge(phone, name, undefined, service.customerId), 0))}>
+          {phone && (
+            // The office's bridge still asks for confirmation before placing a call.
+            <Button onClick={rowAction(() => setTimeout(() => (office ? callViaBridge(phone, name, undefined, service.customerId) : callFromTechLine(service, phone, name)), 0))}>
               <Phone {...iconProps} /> Call
             </Button>
-          ) : (
-            <Button onClick={rowAction(() => setTimeout(() => callFromTechLine(service, phone, name), 0))}>
-              <Phone {...iconProps} /> Call
-            </Button>
-          ))}
+          )}
         </div>
-        <DayStopActions key={dayActions?.visit.id} actions={dayActions} onClose={onClose}
+        <DayStopActions key={dayActions?.visit.id} actions={dayActions} onCard={service.onCard} onClose={onClose}
           rowAction={rowAction} settled={settled} settledSince={settledSince} />
         {allLinksHref && (
           <QuickLinksGroup

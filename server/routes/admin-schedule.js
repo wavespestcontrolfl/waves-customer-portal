@@ -847,8 +847,6 @@ function visitPremiseFields(s) {
     // The customer's email bounced (email-bounce-notice markBouncedEmails):
     // the visit card asks for a new one. Present only when true.
     ...(s.email_bounced === true ? { emailBounced: true } : {}),
-    // First stop at this home, and the technician's Wrong house (first-visit-check.js). Day feed only.
-    ...(s.first_visit || s.wrong_house ? { firstVisit: true, wrongHouse: s.wrong_house === true } : {}),
   };
 }
 
@@ -7458,7 +7456,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/first-visit-check').markFirstVisits(await require('../services/email-bounce-notice').markBouncedEmails(services))).map((s) => s.id));
+    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id));
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {

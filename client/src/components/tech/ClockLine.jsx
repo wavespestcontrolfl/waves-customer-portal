@@ -77,7 +77,7 @@ export default function ClockLine({ services }) {
         <button type="button" className="tf-clock-open" aria-expanded={hours.open} onClick={hours.toggle}>
           <Clock aria-hidden="true" />
           <span>{lineText(status)}</span>
-          {minutes > 0 && <span className="tf-score-reviews">{hoursLabel(minutes)}</span>}
+          {minutes > 0 && <span className="tf-clock-hours">{hoursLabel(minutes)}</span>}
           <ChevronDown aria-hidden="true" />
         </button>
         <PunchButton step={action} busy={busy} punch={punch} />
