@@ -1302,7 +1302,7 @@ function callsStillMissed({ customerIds, since, until, callLogId = null }) {
     .orderBy('call_log.created_at');
 }
 
-// What Waves would say in the glasses about this call (spoken-alerts.js, dry run: only written down). After the bell,
+// What Waves says in the glasses about this call (spoken-alerts.js, its own push). After the bell,
 // never waited for, and a failure never reaches it.
 function noteCallForSpeech({ id: callLogId, customer_id: customerId }) {
   if (!customerId) return;

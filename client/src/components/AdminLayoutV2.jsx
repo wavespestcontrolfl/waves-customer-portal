@@ -285,7 +285,7 @@ function mergeAlertTapPath(currentLoc, tappedPath) {
 
 function PendingAlertBanner({ path, onOpen, onDismiss }) {
   if (!path) return null;
-  const isArrival = String(path).includes("alertVisit=");
+  const isArrival = /alertVisit=|alert=arrival/.test(path);
   return (
     <div
       role="status"

@@ -33,6 +33,9 @@
  *                    in part ("foraging red imported fire ants"); they never
  *                    fall back to their group.
  *
+ *   approvedOnly   — shows only for a row whose catalog product is approved for
+ *                    service reports (services/service-report/report-product-copy.js).
+ *
  * Matched PRIMARILY by EPA registration number (the number printed on the
  * label itself, so it survives any catalog display-name spelling), read off
  * the applied product's own `epa_reg_number` (report-data.js's
@@ -123,6 +126,25 @@ const REPORT_PRODUCT_COPY = [
     // (label-pest-facts.js). EPA PPLS 053883-00279-20200617 (2020-06-17).
     // Ants, cockroaches and spiders appear only as closed lists of species, so no group term.
     // Widow spiders appear only as black widows, so they are an exception.
+    labelPestsExcept: ['Widow spiders'],
+    labelPests: ['Big-headed ants', 'Crazy ants', 'Carpenter ants', 'Argentine ants', 'Pharaoh ants', 'Smokybrown cockroaches', 'Australian cockroaches', 'silverfish', 'millipedes', 'centipedes', 'Paper wasps', 'Yellowjackets'],
+    petsKids: 'Keep people and pets off treated areas until the spray has dried.',
+  },
+  {
+    // Navigator SC, the approved Taurus generic (same fipronil 9.1%, same mixes and yearly table). Owner "yes" 2026-12-24
+    // to showing it on customer visit reports like Taurus, with the same keep-off note: Taurus's sentences, word for word.
+    // approvedOnly: nothing shows until the catalog row itself is approved for service reports, whatever the visit saved.
+    epaReg: '93182-23',
+    names: ['navigator sc'],
+    approvedOnly: true,
+    mainPests: ['ants'],
+    howItWorks: 'Ants can’t detect it, so they walk right through the treated band along your foundation and carry it back to the nest — reaching ants you never see.',
+    // 29 distinct pests, all on its own perimeter list (EPA PPLS 093182-00023-20240708; the maker's 2026-09-01 label
+    // prints the same list): 9 ants, 2 beetles, 3 cockroaches, 4 spiders and 11 others. Termites, wood borers and the
+    // carpenter bee heading (no directions under it) are left out. -> floors to 25+.
+    alsoLabeledForPestCount: 29,
+    // Read off that list. Ants, cockroaches and spiders appear only as closed lists of species, so no group term;
+    // widow spiders only as black widows, so they are an exception.
     labelPestsExcept: ['Widow spiders'],
     labelPests: ['Big-headed ants', 'Crazy ants', 'Carpenter ants', 'Argentine ants', 'Pharaoh ants', 'Smokybrown cockroaches', 'Australian cockroaches', 'silverfish', 'millipedes', 'centipedes', 'Paper wasps', 'Yellowjackets'],
     petsKids: 'Keep people and pets off treated areas until the spray has dried.',
@@ -374,9 +396,10 @@ function findReportProductCopyEntry({ epaReg, name } = {}) {
 // the owner rulings above. `city` is the visit's own city (see the caller in
 // report-product-copy.js/report-data.js for precedence) — passed straight
 // through to buildAlsoLabeledForText, which normalizes/falls back on it.
-function reportProductCopyFor({ epaReg, name, city } = {}) {
+// `approved` is whether the row's catalog product is approved for service reports; only an approvedOnly entry asks.
+function reportProductCopyFor({ epaReg, name, city, approved = false } = {}) {
   const entry = findReportProductCopyEntry({ epaReg, name });
-  if (!entry) return null;
+  if (!entry || (entry.approvedOnly && !approved)) return null;
   const alsoLabeledFor = entry.alsoLabeledForPestCount
     ? buildAlsoLabeledForText(entry.alsoLabeledForPestCount, city)
     : null;
