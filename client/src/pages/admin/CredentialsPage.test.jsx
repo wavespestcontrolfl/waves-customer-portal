@@ -26,6 +26,9 @@ function stubApi(routes) {
   return calls;
 }
 
+// A credential's details and buttons show once its row is open.
+const openRow = async (name = 'Sample pest license') => fireEvent.click(await screen.findByRole('button', { name }));
+
 describe('CredentialsPage', () => {
   beforeEach(() => { localStorage.setItem('waves_admin_token', 'tok-admin'); });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
@@ -49,7 +52,7 @@ describe('CredentialsPage', () => {
     expect(calls.find((c) => c.key === 'POST /admin/credentials').body).toMatchObject({ slug: 'sample_pest_license', sortOrder: 100 });
   });
 
-  it('reads the expiry tag from the server\'s Eastern day count: valid through the last day', async () => {
+  it('reads the expiry words from the server\'s Eastern day count: valid through the last day', async () => {
     stubApi({
       'GET /admin/credentials': answer(200, { credentials: [
         credential({ id: 'a', displayName: 'Ends today', expirationDate: '2026-12-22', daysUntilExpiration: 0 }),
@@ -60,11 +63,11 @@ describe('CredentialsPage', () => {
     });
     render(<CredentialsPage />);
     // Dates read as Eastern calendar days: the expiry day as stored, never the day before.
-    expect(await screen.findByText(/Expires 1\/15\/2027/)).toBeInTheDocument();
-    const tagOf = async (name) => within((await screen.findByText(name)).parentElement);
+    const tagOf = async (name) => within((await screen.findByText(name)).closest('tr'));
     expect((await tagOf('Ends today')).getByText('Expires today')).toBeInTheDocument();
     expect((await tagOf('Ended yesterday')).getByText('Expired')).toBeInTheDocument();
     expect((await tagOf('Ends in January')).getByText('Expires in 24 days')).toBeInTheDocument();
+    expect((await tagOf('Ends in January')).getByText('Jan 15, 2027')).toBeInTheDocument();
     expect((await tagOf('No date')).getByText('No expiry date')).toBeInTheDocument();
     // The tab is the title, and a card carries no slug.
     expect(screen.queryByRole('heading', { name: 'Credentials' })).not.toBeInTheDocument();
@@ -93,6 +96,7 @@ describe('CredentialsPage', () => {
       'POST /admin/credentials/cred-1/restore': () => { archived = false; return answer(200, { success: true }); },
     });
     render(<CredentialsPage />);
+    await openRow();
     fireEvent.click(await screen.findByRole('button', { name: 'Archive' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/It is public: customers will no longer see it\. You can restore it later\./)).toBeInTheDocument();
@@ -102,8 +106,10 @@ describe('CredentialsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Archive credential' }));
-    expect(await screen.findByText(/archived 7\/1\/2026/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Archived 1' }));
+    expect(screen.getByText('Jul 1, 2026')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'All 1' }));
     expect(await screen.findByRole('button', { name: 'Archive' })).toBeInTheDocument();
     expect(calls.map((c) => c.key).filter((key) => !key.startsWith('GET'))).toEqual([
       'DELETE /admin/credentials/cred-1', 'POST /admin/credentials/cred-1/restore',
@@ -116,6 +122,7 @@ describe('CredentialsPage', () => {
       'PATCH /admin/credentials/cred-1': answer(200, credential({ sortOrder: 0 })),
     });
     render(<CredentialsPage />);
+    await openRow();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByLabelText(/Slug/)).not.toBeInTheDocument();
@@ -127,5 +134,39 @@ describe('CredentialsPage', () => {
     const body = calls.find((c) => c.key.startsWith('PATCH')).body;
     expect(body).toMatchObject({ displayName: 'Renamed license', sortOrder: 0 });
     expect(body).not.toHaveProperty('slug');
+  });
+
+  it('the tabs and the search narrow the list, and a row opens to what customers see', async () => {
+    stubApi({
+      'GET /admin/credentials': answer(200, { credentials: [
+        credential({ expirationDate: '2028-05-01', daysUntilExpiration: 500, displayFormatShort: 'License #TEST-100', issuingAuthority: 'Sample Agency' }),
+        credential({ id: 'b', displayName: 'Sample insurance', credentialType: 'insurance', credentialNumber: 'POL-7', status: 'pending_renewal' }),
+        credential({ id: 'c', displayName: 'Old permit', credentialNumber: 'OLD-1', archivedAt: '2026-07-02T03:10:00Z' }),
+      ] }),
+    });
+    render(<CredentialsPage />);
+    const tabs = within(await screen.findByRole('group', { name: 'Credentials view' }));
+    expect(tabs.getAllByRole('button').map((b) => b.textContent)).toEqual(['All 2', 'Attention 1', 'Archived 1']);
+    expect(screen.queryByText('Old permit')).not.toBeInTheDocument();
+
+    await openRow();
+    expect(screen.getByText('License #TEST-100')).toBeInTheDocument();
+    const answerTo = (label) => screen.getByText(label).nextElementSibling;
+    expect(answerTo('Shown to customers')).toHaveTextContent('Yes');
+    // Public, but only an active credential is sent to our sites and reports.
+    await openRow('Sample insurance');
+    expect(answerTo('Shown to customers')).toHaveTextContent('No');
+
+    fireEvent.click(tabs.getByRole('button', { name: 'Attention 1' }));
+    expect(screen.queryByText('Sample pest license')).not.toBeInTheDocument();
+    expect(screen.getByText('Pending renewal')).toBeInTheDocument();
+    fireEvent.click(tabs.getByRole('button', { name: 'All 2' }));
+
+    const search = screen.getByRole('searchbox', { name: 'Search credentials' });
+    fireEvent.change(search, { target: { value: 'pol-7 insurance' } });
+    expect(screen.getByText('Sample insurance')).toBeInTheDocument();
+    expect(screen.queryByText('Sample pest license')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'nothing like this' } });
+    expect(screen.getByText('Nothing found')).toBeInTheDocument();
   });
 });
