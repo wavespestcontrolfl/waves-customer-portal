@@ -126,6 +126,10 @@ async function loadNewestByItem(conn) {
   return new Map(rows.map((row) => [itemOf(row), amountOf(row)]));
 }
 
+// Something we can order now. The seller's own words count too: a "by request" or removed listing is not stock.
+const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null || Number(row.available_quantity) > 0)
+  && !/by request|not stocked|removed|discontinued/i.test(row.availability || '');
+
 // Prices we could buy at today.
 async function loadPrices(conn, now) {
   const newest = await loadNewestByItem(conn);
@@ -135,7 +139,7 @@ async function loadPrices(conn, now) {
     .whereRaw(`${READ_AT_SQL} >= ?`, [addETDays(now, -PRICE_MAX_AGE_DAYS)])
     .select('vendor_pricing.*', 'vendors.name as vendor_name')
     .select(conn.raw(`${READ_AT_SQL} as price_read_at`)))
-    .filter((row) => !isUnavailable(row) && (!row.vendor_sku || newest.get(itemOf(row)) === amountOf(row)));
+    .filter((row) => canOrder(row) && (!row.vendor_sku || newest.get(itemOf(row)) === amountOf(row)));
   const byProduct = new Map();
   for (const row of rows) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) || []), row]);
   return byProduct;
@@ -164,18 +168,45 @@ function productOf(title, { catalog, listingKeys, byId }) {
 // A saved price as it is before sales tax: SiteOne's invoice prices are.
 const beforeTax = (row) => (Number(row.tax_rate) > 0 ? { ...row, tax_rate: null, landed_cost: null, landed_unit_price: null } : row);
 
+const MAKERS = /^(?:lesco|atticus|quali|brandt|basf|syngenta|bayer|albaugh)$/;
+// Does this listing name the brand itself? "LESCO Stonewall 4FL ..." is looked for as "stonewall".
+function namesBrand(row, product) {
+  const word = String(product.name).toLowerCase().split(/[^a-z0-9]+/).find((w) => w.length >= 4 && !MAKERS.test(w));
+  return Boolean(word) && compact(row.vendor_product_url).includes(word);
+}
+
+function genericsOf(product, generics) {
+  return generics.filter((g) => g.product_id === product.id && !g.former_name);
+}
+
+// A product's own saved prices plus those saved under its approved generics' own products (`generic_name` marks them).
+function pricesOf(product, prices, generics, catalog) {
+  const own = prices.get(product.id) || [];
+  const others = genericsOf(product, generics).flatMap((g) => catalog.products
+    .filter((p) => p.id !== product.id && compact(p.name).startsWith(compact(g.generic_name)))
+    .flatMap((p) => (prices.get(p.id) || []).map((row) => ({ ...row, generic_name: g.generic_name }))));
+  return [...own, ...others];
+}
+
+// What the winning price is for, and what to do about it. A generic is only something to buy when its jobs would be
+// recorded and counted right (approved_product_generics.buy_ok); so is a listing that names neither it nor the brand.
+function whatToDo(row, product, generics) {
+  const approved = genericsOf(product, generics);
+  const generic = approved.find((g) => g.generic_name === row.generic_name
+    || compact(row.vendor_product_url).includes(compact(g.generic_name)));
+  if (generic) return { generic: generic.generic_name, action: generic.buy_ok ? 'buy' : 'ask_match' };
+  const sure = approved.every((g) => g.buy_ok) || namesBrand(row, product);
+  return { generic: null, action: sure ? 'buy' : 'ask_match' };
+}
+
 // The best approved delivered price of a product, per ounce or per piece, or null.
 function bestFor(product, rows, generics, scoreVendorRows) {
-  if (!rows?.length) return null;
+  if (!rows.length) return null;
   const { mode, pool } = scoreVendorRows(rows.map(beforeTax), product);
   const top = pool[0];
   if (!top || top.rank == null) return null;
-  const generic = generics.find((g) => g.product_id === product.id && !g.former_name
-    && listingKey(top.row.vendor_product_url).startsWith(compact(g.generic_name)));
   return {
-    rate: top.rank, byOunce: mode === 'oz', vendor: top.row.vendor_name, generic: generic ? generic.generic_name : null,
-    // A generic is only something to buy when its jobs would be recorded and counted right (approved_product_generics.buy_ok).
-    action: generic && !generic.buy_ok ? 'ask_match' : 'buy',
+    rate: top.rank, byOunce: mode === 'oz', vendor: top.row.vendor_name, ...whatToDo(top.row, product, generics),
     url: top.row.vendor_product_url || null, checkedOn: etDateString(new Date(top.row.price_read_at)),
   };
 }
@@ -203,8 +234,10 @@ function gapOf(line, best) {
 }
 
 // Two lines sold the same way: one container each, of the same size and unit (older invoices were read without a unit).
-const sameUnit = (a, b) => a === b || (isOneContainer(a) && isOneContainer(b)
-  && a.ounces === b.ounces && (a.uom === b.uom || a.uom == null || b.uom == null));
+// A size that could not be read is only the same when the whole item name is.
+const sameSize = (a, b) => (a.ounces == null && b.ounces == null ? itemKey(a.title) === itemKey(b.title) : a.ounces === b.ounces);
+const sameUnit = (a, b) => a === b || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b)
+  && (a.uom === b.uom || a.uom == null || b.uom == null));
 // Prices more than WRONG_ITEM_PCT apart are two different things under one name, not a price change.
 const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
 
@@ -277,7 +310,7 @@ async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAU
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
   const items = [...groupLines(lines, lookup)].map(([key, group]) => {
-    const best = group.product ? bestFor(group.product, prices.get(group.product.id), generics, score) : null;
+    const best = group.product ? bestFor(group.product, pricesOf(group.product, prices, generics, catalog), generics, score) : null;
     return summarizeItem(key, group.lines, { best, product: group.product, fromDay });
   });
   const spent = cents(sumOf(lines.filter((l) => l.paidOn >= fromDay), (l) => l.amount));

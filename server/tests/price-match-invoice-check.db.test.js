@@ -278,5 +278,40 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
       expect(await check(brand)).toBeUndefined(); // the $80 is an old price of the $95 item
     });
+
+    test('a generic saved as its own product competes, and says buy only when it may', async () => {
+      const brand = await product('Zorvex Uniform', 100);
+      const generic = await product('Quillmark Uniform', 80);
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      await knex('approved_product_generics').insert({ product_name: brand, product_id: id, generic_name: generic, approved_on: '2026-12-02' });
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
+      expect((await check(brand)).best).toMatchObject({ price: 80, generic, action: 'ask_match' });
+      await knex('approved_product_generics').where({ generic_name: generic }).update({ buy_ok: true });
+      expect((await check(brand)).best).toMatchObject({ price: 80, generic, action: 'buy' });
+    });
+
+    test('a listing that names neither the brand nor its restricted generic is not something to buy', async () => {
+      const brand = await product('Zorvex Victor', 80);
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      await knex('approved_product_generics').insert({ product_name: brand, product_id: id, generic_name: 'Quillmark Victor', approved_on: '2026-12-02' });
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
+      expect((await check(brand)).best).toMatchObject({ price: 80, generic: null, action: 'ask_match' });
+      await knex('vendor_pricing').where({ product_id: id }).update({ vendor_product_url: 'https://www.amazon.com/zorvex-victor/dp/1' });
+      expect((await check(brand)).best).toMatchObject({ price: 80, generic: null, action: 'buy' });
+    });
+
+    test('a listing we cannot order from is not a best price', async () => {
+      const limits = [{ available_quantity: 0 }, { availability: 'Available by Request at SiteOne' }, { availability: 'page removed' }];
+      for (const [i, extra] of limits.entries()) {
+        const name = await product(`Zorvex Whiskey ${'ABC'[i]}`, 80, extra);
+        await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
+        expect(await check(name)).toBeUndefined();
+      }
+    });
+
+    test('sizes that cannot be read are never compared as the same size', async () => {
+      expect(await savedAfter(await product('Zorvex Xray', 88), [['2026-12-10', ['30 widgets', 1, 100]]], ['2026-12-26', ['20 widgets', 1, 88]])).toBe(0);
+      expect(await savedAfter(await product('Zorvex Yankee', 88), [['2026-12-10', ['20 widgets', 1, 100]]], ['2026-12-26', ['20 widgets', 1, 88]])).toBe(12);
+    });
   });
 });
