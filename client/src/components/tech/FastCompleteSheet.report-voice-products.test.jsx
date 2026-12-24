@@ -58,7 +58,6 @@ function makeRequest({ fill = read([TAURUS_SIX]) } = {}) {
     if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: REGULAR, products: CATALOG };
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (path.endsWith('/tech-tips')) return { available: false };
-    if (path.split('?')[0].endsWith('/promises')) return { available: false, promises: [] };
     if (path.split('?')[0].endsWith('/blog-posts')) return { available: false, posts: [] };
     if (path.endsWith('/photos')) return { photos: [] };
     if (path.split('?')[0].endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
@@ -92,7 +91,7 @@ async function generate(label = 'Generate AI report') {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
   }
   // Generate holds (disabled, its reason in the footer) while the visit's
-  // photos and promises load, and a click before then does nothing: wait for
+  // photos load, and a click before then does nothing: wait for
   // it to be live (the CI flake of 2026-10-03, reproduced with a slow photos
   // read).
   await waitFor(() => expect(screen.getByRole('button', { name: label }).disabled).toBe(false), { timeout: 10000 });

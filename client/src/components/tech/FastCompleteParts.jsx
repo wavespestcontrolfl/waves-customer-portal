@@ -1144,6 +1144,16 @@ function tipMark(tip, library) {
   return day ? techTipSentLabel(day) : null;
 }
 
+// The one tip or post picked, with its × in the corner (owner 2026-12-24).
+export function PickedCard({ removeLabel, locked, onRemove, children }) {
+  return (
+    <div className="tech-visit-tip-list tech-picked">
+      {children}
+      <Button type="button" variant="ghost" className="tech-visit-action tech-visit-close tech-picked-remove" aria-label={removeLabel} disabled={locked} onClick={onRemove}>×</Button>
+    </div>
+  );
+}
+
 function TipOption({ tip, library, pressed, locked, onPick, fullCopy = false }) {
   const preview = fullCopy ? String(tip.copy || '').trim() : techTipSubtext(tip.copy);
   return (
@@ -1165,7 +1175,7 @@ function TipOption({ tip, library, pressed, locked, onPick, fullCopy = false }) 
 
 // One tip per service visit, found the way the blog post is (owner 2026-10-12):
 // no tip is listed until the tech searches, a search reads the whole library
-// (the visit's list and `library.more`), and a pick shows alone with "Remove tip".
+// (the visit's list and `library.more`), and a pick shows alone with its ×.
 // The tech's own line stays behind "Write your own". Only the id (or the typed
 // line) goes on the wire; the server resolves and freezes the copy.
 // `quiet` (the lawn sheet): no "Search tips" label and no "Pick 1 (optional)"
@@ -1242,13 +1252,12 @@ function TipBrowsePanel({ library, query, q, results, serviceId, locked, onQuery
   );
 }
 
-function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked, mic, onPick, onWriteOwn, onCustom }) {
+function TipFooterControls({ showWriteOwn, writingOwn, customTip, locked, mic, onWriteOwn, onCustom }) {
   return (
     <>
-      {(picked || showWriteOwn) && (
+      {showWriteOwn && (
         <div className="tech-visit-tile-grid">
-          {picked && <Chip disabled={locked} label="Remove tip" onClick={() => onPick(picked.id)} />}
-          {showWriteOwn && <Chip disabled={locked} label="Write your own" onClick={onWriteOwn} />}
+          <Chip disabled={locked} label="Write your own" onClick={onWriteOwn} />
         </div>
       )}
       {writingOwn && <OwnTipField customTip={customTip} onCustom={onCustom} locked={locked} mic={mic} />}
@@ -1274,20 +1283,18 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
         <h3 className="tech-visit-section-title">Tips</h3>
       </div>
       {picked ? (
-        <div className="tech-visit-tip-list">
+        <PickedCard removeLabel="Remove tip" locked={locked} onRemove={() => onPick(picked.id)}>
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
-        </div>
+        </PickedCard>
       ) : (
         <TipBrowsePanel library={library} query={query} q={q} results={results} serviceId={mic?.serviceId} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
       <TipFooterControls
-        picked={picked}
         showWriteOwn={allowCustom && !writingOwn}
         writingOwn={writingOwn}
         customTip={customTip}
         locked={locked}
         mic={mic}
-        onPick={onPick}
         onWriteOwn={() => setWriting(true)}
         onCustom={onCustom}
       />

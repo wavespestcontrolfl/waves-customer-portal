@@ -554,7 +554,7 @@ async function resolveCustomReviewBodyForSend(opts = {}, conn = db) {
 }
 
 function applyComposerPlanOverrides(plan, { reviewChannel = null, reviewFollowupCount = null } = {}) {
-  if (!Array.isArray(plan) || !plan.length || !isAiRewriteOn()) return plan;
+  if (!Array.isArray(plan) || !plan.length) return plan;
   if (!reviewChannel && reviewFollowupCount === null) return plan;
   const first = { ...plan[0] };
   if (reviewChannel === 'email' || reviewChannel === 'email_disabled') {

@@ -33,7 +33,7 @@ export default function VisitTipAndPost({ offer, serviceId, locked, onDictationP
       )}
       {blog.available && (
         <BlogPostSection
-          quiet serviceId={serviceId} search={blog.search} value={form.blogPost} pairedFromTip={pairing.isPaired(form.blogPost)}
+          quiet serviceId={serviceId} search={blog.search} value={form.blogPost}
           locked={locked} onChange={pairing.changeBlog}
         />
       )}

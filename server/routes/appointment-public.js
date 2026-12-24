@@ -47,7 +47,7 @@ const { parseETDateTime, etDateString, addETDays, formatETDate } = require('../u
 const NotificationService = require('../services/notification-service');
 const { getDailyRainOutlookBounded } = require('../services/weather-forecast');
 const { resolveTechPhotoUrl } = require('../services/tech-photo');
-const { stampedDivergesSql, VISIT_HOME_COLUMNS, visitAtCustomerHome } = require('../services/stamped-address');
+const { stampedDivergesSql, VISIT_HOME_COLUMNS, visitAtCustomerHome, inheritReferenceUnit } = require('../services/stamped-address');
 const { isLawnTreatmentVisit } = require('../services/lawn-treatment-visit');
 const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { loadWateringHome } = require('../services/watering-home');
@@ -63,8 +63,9 @@ const { visitTimeElapsed } = require('../services/reschedule-eligibility');
 const visitPrep = require('../services/visit-prep');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
-const { dayOnlyVisit, dayOnlyFields, shownSlotFor } = require('../services/time-display');
+const { dayOnlyVisit, dayOnlyIds, dayOnlyFields, shownSlotFor } = require('../services/time-display');
 const { lastVisitTechRelation } = require('../services/last-visit-tech');
+const { customerTrackState } = require('../services/track-transitions');
 
 // Token-keyed appointment data — never cacheable.
 router.use(noStore);
@@ -688,6 +689,16 @@ async function wateringLineFor(svc) {
   }
 }
 
+// Where the visit is: its stamped address, with what the stamp leaves out (all of it, or the unit) from its own property,
+// which may be a rental.
+async function withPropertyPlace(svc) {
+  if (svc.service_address_line2 || !svc.property_id) return svc;
+  const p = await db('customer_properties').where({ id: svc.property_id, customer_id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+  if (!p?.address_line1) return svc;
+  const place = { service_address_line1: p.address_line1, service_address_line2: p.address_line2, service_address_city: p.city, service_address_zip: p.zip };
+  return svc.service_address_line1 ? inheritReferenceUnit(svc, place) : { ...svc, ...place };
+}
+
 // "Before your lawn visit" card (owner 2026-11-14, no gate: a page card with no write). Additive: `{ lawnPrep: { petsOnFile,
 // wateringLine? } }` only for an upcoming lawn treatment visit at the customer's home; any other visit leaves the key absent
 // and the payload byte-identical. A grouped stop passes each member's raw service type (one lawn member is enough).
@@ -698,7 +709,7 @@ async function lawnPrepField(svc, state, members) {
   if (state !== 'upcoming') return {};
   try {
     const serviceTypes = Array.isArray(members) && members.length ? members.map((m) => m.service_type) : [svc.service_type];
-    if (!isLawnTreatmentVisit(serviceTypes) || !visitAtCustomerHome(svc)) return {};
+    if (!isLawnTreatmentVisit(serviceTypes) || !visitAtCustomerHome(await withPropertyPlace(svc))) return {};
     const prefs = await db('property_preferences').where({ customer_id: svc.customer_id }).first('pets_structured');
     let pets = prefs?.pets_structured;
     if (typeof pets === 'string') {
@@ -736,6 +747,65 @@ function appointmentTimeFields(svc, visitInfo, dayOnly) {
     windowStart: hhmm(svc.window_start),
     arrivalWindow: arrivalWindowLabel(visitInfo.visit?.windowStart || hhmm(svc.window_start)),
   };
+}
+
+// ── The customer's day (GATE_DAY_REMINDER_FIRST_STOP, owner 2026-12-24) ──
+// One reminder goes out for a customer's whole day, about its first stop, so the page it
+// links to lists that day's visits, in every state of this visit. This page opens with no sign-in: the list needs the
+// signed `?day=` key that only that text's link carries, and is absent on any account with a service contact or a payer
+// (listedDay). Street, service, arrival window and state only. Best-effort: a failure renders the page without it.
+const DAY_VISIT_STATUS_STATE = { en_route: 'en_route', on_site: 'on_property' };
+
+// The tracker's own state first (the tracker page's resolver); the visit's status where the tracker has not moved.
+// `past`: still open, but its time is over (missed, or not closed out yet), as this page says of its own visit.
+function dayVisitState(v) {
+  const tracked = customerTrackState(v);
+  if (tracked && tracked !== 'scheduled') return tracked;
+  return DAY_VISIT_STATUS_STATE[v.status] || (visitTimeElapsed(v) ? 'past' : 'scheduled');
+}
+
+// "Before your lawn visit" for a lawn visit later in the day: its own reminder, which carries this, was not sent.
+// lawnPrepField compares the visit's stamped address with the customer's home, so it gets the home's address columns.
+async function dayLawnPrep(svc, { customer, visits }) {
+  const { address_line1, address_line2, city, state, zip } = customer;
+  for (const v of visits.filter((x) => x.id !== svc.id && dayVisitState(x) === 'scheduled')) {
+    const field = await lawnPrepField({ ...v, address_line1, address_line2, city, state, zip }, 'upcoming');
+    if (field.lawnPrep) return field;
+  }
+  return {};
+}
+
+// Where the technician goes: the address stamped on the visit, with its property's unit when the stamp has none; else its
+// property; else the customer's home. `v` carries both its stamp and its property's street and unit (day-visits.js).
+function dayVisitAddress(v, customer) {
+  const { formatDigestAddress } = require('../services/same-day-reminder-digest');
+  return formatDigestAddress(v, v) || formatDigestAddress(v, customer) || null;
+}
+
+async function dayVisitsField(svc, dayKey) {
+  try {
+    const listed = await require('../services/day-visits').listedDay(db, svc, apptDateStr(svc.scheduled_date), dayKey);
+    if (!listed) return {};
+    // One 24-hour text stands for the day, so every window it held back is shown from the day's earliest visit on, this
+    // one included when it was cancelled since. This visit's own hour is judged as the rest of the page judges it: the
+    // confirm must prove the hour shown.
+    const earliest = [svc, ...listed.visits].map((v) => v.window_start).filter(Boolean).sort()[0];
+    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? svc.window_start : earliest) })));
+    return {
+      dayVisits: await Promise.all(listed.visits.map(async (v) => ({
+        address: dayVisitAddress(v, listed.customer),
+        service: await memberServiceLabel(v),
+        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(v.window_start)),
+        dayOnly: dayOnly.has(String(v.id)),
+        state: dayVisitState(v),
+        thisVisit: String(v.id) === String(svc.id),
+      }))),
+      ...(await dayLawnPrep(svc, listed)),
+    };
+  } catch (err) {
+    logger.warn(`[appointment-public] day visits suppressed (code=${err?.code || 'none'})`);
+    return {};
+  }
 }
 
 router.get('/:token', async (req, res, next) => {
@@ -794,6 +864,7 @@ router.get('/:token', async (req, res, next) => {
       // payload byte-identical to before this lane. Fails soft on any
       // lookup error — never turns a summary read into a 500'd page.
       ...(await prepPhotosField(svc, state, visitUnknown)),
+      ...(await dayVisitsField(svc, req.query.day)),
     };
     if (state !== 'upcoming') return res.json({ ...base, tech: null, plan: null, weather: null });
 
@@ -1595,6 +1666,7 @@ router.post(
 router._test = {
   pageState,
   prepPhotosField,
+  dayVisitsField,
   lawnPrepField,
   deriveVisitPrepEligibility,
   reloadEligibleVisitPrepRow,

@@ -100,6 +100,13 @@ describe('acceptance contract exposes the hold expiry', () => {
     expect(contract.appointment.reservationExpiresAt).toBe('2026-09-11T18:52:37.000Z');
   });
 
+  test('a hold names the first service it is for, so a reload does not judge it on the default one', () => {
+    const serviceOf = (row) => buildEstimateAcceptanceContract({ existingAppointment: { ...OWN_HOLD, ...row } }).appointment.firstVisitService;
+    expect(serviceOf({ service_type: 'Tree & Shrub Care', service_key_snapshot: 'tree_shrub_6week' })).toBe('tree_shrub');
+    expect(serviceOf({ service_type: 'Lawn Care', service_key_snapshot: null })).toBe('lawn_care');
+    expect(serviceOf({ reservation_service_mix: { services: [] } })).toBeNull();
+  });
+
   test('a committed appointment is not a hold and carries no expiry', () => {
     const committed = { ...OWN_HOLD, customer_id: 'cust-1', reservation_expires_at: null };
     const contract = buildEstimateAcceptanceContract({ existingAppointment: committed });
@@ -107,6 +114,7 @@ describe('acceptance contract exposes the hold expiry', () => {
     // committed visit's payload is byte-identical to the pre-PR shape.
     expect(contract.appointment).not.toHaveProperty('isHold');
     expect(contract.appointment).not.toHaveProperty('reservationExpiresAt');
+    expect(contract.appointment).not.toHaveProperty('firstVisitService');
   });
 
   test('a COMMITTED row carrying a stray future expiry is still not a hold (hold-grace self-audit)', () => {
@@ -347,7 +355,7 @@ describe('legacy renderer never adopts a live hold', () => {
   test('the public contract documents both new fields (P0: public payload change)', () => {
     const doc = fs.readFileSync(path.join(__dirname, '../../docs/public-route-contracts.md'), 'utf8');
     expect(doc).toContain('`isHold` is true and `reservationExpiresAt` carries the hold');
-    expect(doc).toContain('Both fields are ABSENT for a genuinely');
+    expect(doc).toMatch(/All\s+three fields are ABSENT for a genuinely/);
     // The stale "never a reservation hold" claim is gone.
     expect(doc).not.toContain('never a reservation hold or a callback visit');
   });

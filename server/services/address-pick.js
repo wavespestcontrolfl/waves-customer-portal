@@ -25,6 +25,8 @@ const { openAddressCards, stampSettled } = require('./address-ask-confirm');
 const HOUSE_CARD = 'on_file_house_number_conflict';
 const UNIT_CARD = 'missing_unit_number';
 const UPCOMING = ['pending', 'confirmed'];
+// A stop the technician is on keeps the address they were sent to; the office is told, and calls.
+const UNDER_WAY = ['en_route', 'on_site'];
 const VISIT_PLACE = ['property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'];
 const FILE_FIELDS = { line1: 'address_line1', line2: 'address_line2', city: 'city', zip: 'zip' };
 
@@ -113,16 +115,17 @@ async function keepAddress({ cardId, where, seen, choice, actorId, transition })
   });
 }
 
-/** The upcoming visits booked at the customer's saved address: the ones a change moves. */
+/** The visits booked at the customer's saved address: the upcoming ones a change moves, and any already under way. */
 async function visitsAtSavedAddress(conn, customerId) {
   const { visitMatchesPrimary } = require('./customer-geocode-review-visits');
   const [customer, primary, rows] = await Promise.all([
     conn('customers').where({ id: customerId }).first(),
     conn('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first(),
-    conn('scheduled_services').where({ customer_id: customerId }).whereIn('status', UPCOMING)
+    conn('scheduled_services').where({ customer_id: customerId }).whereIn('status', [...UPCOMING, ...UNDER_WAY])
       .where('scheduled_date', '>=', etDateString()).orderBy('scheduled_date').orderBy('id'),
   ]);
-  return { customer, primary, visits: rows.filter((row) => visitMatchesPrimary(row, customer, primary || { id: null })) };
+  const here = rows.filter((row) => visitMatchesPrimary(row, customer, primary || { id: null }));
+  return { customer, primary, visits: here.filter((row) => UPCOMING.includes(row.status)), underWay: here.filter((row) => UNDER_WAY.includes(row.status)) };
 }
 
 const visitLine = (row) => ({ id: row.id, date: require('./visit-groups').dateOnly(row.scheduled_date), service: row.service_type });
@@ -131,10 +134,10 @@ const visitLine = (row) => ({ id: row.id, date: require('./visit-groups').dateOn
 async function previewAddressChange(cardId, conn = db) {
   const card = await conn('triage_items as t').join('call_log as c', 'c.id', 't.call_log_id').where('t.id', cardId).first('c.customer_id');
   if (!card?.customer_id) throw changed();
-  const { customer, visits } = await visitsAtSavedAddress(conn, card.customer_id);
+  const { customer, visits, underWay } = await visitsAtSavedAddress(conn, card.customer_id);
   return {
     from: Object.fromEntries(Object.entries(FILE_FIELDS).map(([key, column]) => [key, customer[column] || ''])),
-    visits: visits.map(visitLine),
+    visits: visits.map(visitLine), under_way: underWay.map(visitLine),
   };
 }
 
@@ -238,7 +241,7 @@ async function changeAddress({ cardId, where, seen, choice, address: typed, from
   const { customerId, notice, cards } = await currentAsk(db, { cardId, where, seen, choice });
   if (notice.edit !== 'file') throw changed();
   if (Object.keys(FILE_FIELDS).every((key) => address[key] === text(notice.selected[key]))) throw refuse('That is the address already on file.', 400, 'ADDRESS_UNCHANGED');
-  const { visits } = await visitsAtSavedAddress(db, customerId);
+  const { visits, underWay } = await visitsAtSavedAddress(db, customerId);
   await saveCustomerAddress({ customerId, from, address, actorId });
   const primary = await db('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first('id');
   const { moved, left } = await (primary ? restampVisits({ visits, propertyId: primary.id, actorId }) : withoutSavedHome(visits, actorId));
@@ -247,7 +250,7 @@ async function changeAddress({ cardId, where, seen, choice, address: typed, from
     await lockCall(trx, cardId);
     return settleCards(trx, { cards, notice, choice, address, actorId, transition });
   }).catch((err) => { logger.warn(`[address-pick] card ${cardId} stayed open after a saved change: ${err.code || err.name}`); return 0; });
-  return { ok: true, closed, address, moved, left };
+  return { ok: true, closed, address, moved, left: [...underWay.map(visitLine), ...left] };
 }
 
 async function pickAddress(input) {

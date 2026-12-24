@@ -10,7 +10,8 @@
 const URL_RE = /(?:https?:\/\/\S+|\b(?:www\.)?wavespestcontrol\.com\S*)/gi;
 const LEGACY_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?)\b/i;
 const FULL_NAME_SMS_RE = /\bwaves\s+pest\s+control\b/i;
-const SMS_SIGNER_NAME = String.raw`(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves(?:\s+pest\s+control)?(?:\s+team)?|adam(?:\s+benetti)?)`;
+// `[a-z]+ from Waves`: any staff first name. A bare unknown name is left alone: "Thanks George" is the customer.
+const SMS_SIGNER_NAME = String.raw`(?:the\s+waves(?:\s+pest\s+control)?\s+team|[a-z]+\s+(?:from|with|at)\s+waves|waves(?:\s+pest\s+control)?(?:\s+team)?|adam(?:\s+benetti)?)`;
 const SMS_TRAILING_PHONE = String.raw`(?:\s*(?:[\n,|/-]|\s)\s*(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})?`;
 const SMS_CLOSING_PHRASE = String.raw`(?:best\s+regards|kind\s+regards|warm\s+regards|best|regards|sincerely|thank\s+you|thanks)`;
 const SMS_INLINE_SIGNOFF_RE = new RegExp(

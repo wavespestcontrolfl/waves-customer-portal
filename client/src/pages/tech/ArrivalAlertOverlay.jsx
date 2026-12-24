@@ -247,7 +247,7 @@ export function ArrivalAlertSheets({
           onActiveFlowChange={onActiveFlowChange}
           arrivalAlert={activeArrivalAlert}
           callAction={callBridge.forService(activeSheetService)}
-          onHoldChanged={refreshAfterChange}
+          onHoldChanged={refreshAfterChange} onAddressChanged={refreshAfterChange}
           onCancelled={refreshAfterChange}
           onRescheduled={() => { onCloseFastSheets(); onFetchSchedule(); }}
           onBillingChanged={refreshAfterChange}

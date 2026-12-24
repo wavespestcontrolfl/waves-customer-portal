@@ -46,6 +46,9 @@ describe('SMS brand & unsigned enforcement', () => {
     expect(SafetyGuards.smsBrandRefusal('View your prep guide at https://wavespestcontrol.com/prep')).toBeNull();
     expect(SafetyGuards.smsBrandRefusal('Yes, we can help.\nThanks!\nWaves will arrive Thursday at 9 AM.')).toBeNull();
     expect(SafetyGuards.smsBrandRefusal('Thanks for choosing Waves!')).toBeNull();
+    // The customer's name, not a signature.
+    expect(SafetyGuards.smsBrandRefusal('See you at 2. Thanks George')).toBeNull();
+    expect(SafetyGuards.smsBrandRefusal('Your next visit is booked with Waves.')).toBeNull();
 
     for (const bad of [
       'Hi, this is Waves Pest Control confirming your visit.',
@@ -61,6 +64,8 @@ describe('SMS brand & unsigned enforcement', () => {
       'See you Monday—Waves',
       'We are on the way - Waves (941) 297-5749',
       'See you Tuesday.\nWaves\n941-297-5749',
+      'See you Tuesday at 9 AM - Alex from Waves',
+      'See you Tuesday.\nThanks,\nAlex with Waves',
     ]) {
       expect(SafetyGuards.smsBrandRefusal(bad)).toMatchObject({
         blocked: true,
@@ -84,6 +89,12 @@ describe('SMS brand & unsigned enforcement', () => {
     const cleanedLegacy = SafetyGuards.sanitizeSmsDraft('See you Monday.\nThanks,\nWaves Pest Control & Lawn Care');
     expect(cleanedLegacy).toBe('See you Monday.');
     expect(SafetyGuards.smsBrandRefusal(cleanedLegacy)).toBeNull();
+  });
+
+  test('draft_sms hands back the cleaned text and its real length', async () => {
+    db.mockImplementation(() => ({ where: () => ({ first: async () => ({ id: 'cust-1', first_name: 'Sam', last_name: 'Sample', phone: '+19415550199' }) }) }));
+    const res = await executeTool('draft_sms', { customer_id: 'cust-1', message: 'Waves Pest Control can come Tuesday \u2014 9 AM.\nThanks,\nAdam', purpose: 'visit' });
+    expect(res).toMatchObject({ draft: true, message: 'Waves can come Tuesday \u2014 9 AM.', char_count: 30, segments: 1 });
   });
 
   test('send_sms and sendSmsProposalRefusal refuse brand-violating texts before hitting Twilio', async () => {

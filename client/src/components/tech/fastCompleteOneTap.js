@@ -50,7 +50,6 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
     customerHome: service?.initialCustomerHome || defaultCustomerHome,
     tipId: '',
     customTip: '',
-    promiseMarks: {},
     blogPost: null,
   };
   const draft = service?.restoredFromUndo;
@@ -115,7 +114,7 @@ export function hydrateProductRowsFromUndo(rows, draft, catalogProducts = [], bu
 
 export function oneTapVisitCompletionBody({
   form, rows, mode, lane, houseMix, perimeterFeet, trace, visitIdentity, tipsAvailable,
-  customerText, promiseMarks, traceOnReport = true, visitPhotos, timeOnSiteField,
+  customerText, traceOnReport = true, visitPhotos, timeOnSiteField,
   recordedApplication, followsVisitMethod, rowRate,
 }) {
   const active = rows.filter((row) => row.active);
@@ -166,7 +165,6 @@ export function oneTapVisitCompletionBody({
         } : {}),
       })),
     },
-    ...(promiseMarks.length ? { promiseMarks } : {}),
     ...(photosConfirmed ? { photoCaptionsSeen: captions } : {}),
     techTips: techTipsOf(form, tipsAvailable),
     ...(form.blogPost ? { blogPostId: form.blogPost.id } : {}),
@@ -205,7 +203,7 @@ const oneTapSubmitFeedback = (submission) => ({
 export function buildVisitFooterConfig({
   ctx, mode, lane, draft, submission, restoredFromUndo = null, holdInputs, voiceHolds, generateMissing, asks, addonCheck,
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
-  promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
+  visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
   reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField, timeOnSiteField,
   oneBreath,
 }) {
@@ -226,7 +224,7 @@ export function buildVisitFooterConfig({
       form: formWithAddons, rows, mode, lane, houseMix: ctx.houseMix === true,
       perimeterFeet: resolvedFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable,
       customerText: wrapUp.fields(reportCustomerText(isReservice)),
-      promiseMarks, traceOnReport: ctx.traceOnReport, visitPhotos, timeOnSiteField,
+      traceOnReport: ctx.traceOnReport, visitPhotos, timeOnSiteField,
       recordedApplication, followsVisitMethod, rowRate,
     }),
     ...asks.field(),

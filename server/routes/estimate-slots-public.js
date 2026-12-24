@@ -564,6 +564,17 @@ function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selecte
   return { status: 409, body: buildMultiHourHoldRefusalBody(check) };
 }
 
+// The refusal for keeping a held time, judged on the visit the locked hold is for: its own service mode and, in a bundle,
+// the first service the customer picked. A one-time hold on a quote that no longer offers one-time is judged on the plan.
+function heldVisitRefusal(estimate, hold) {
+  const { inferHeldReservationServiceMode } = require('../services/pricing-engine/service-duration');
+  return multiHourScheduleRefusal(estimate, {
+    serviceMode: (estimate.show_one_time_option && inferHeldReservationServiceMode(hold)) || resolveSlotServiceMode(estimate),
+    firstVisitService: hold.reservation_service_mix ? undefined : slotReservation.heldFirstVisitServiceForRow(hold),
+    browse: false,
+  });
+}
+
 router.get('/:token/available-slots', async (req, res) => {
   const token = req.params.token;
   if (!token || !TOKEN_RE.test(token)) {
@@ -1416,7 +1427,7 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
     // the service under the estimate's row lock (codex r6 P1) — the route's
     // read can go stale while the txn waits, and these shapes live in
     // estimate_data, which the locked viewability check does not re-derive.
-    const noBookingRefusal = async (row, trx, { holdRow = null } = {}) => {
+    const noBookingRefusal = async (row, trx) => {
       // The shared blocking-state check FIRST (see slotBrowseRefusal), on the locked row inside the service as well:
       // the locked read of the phone candidate is FOR SHARE NOWAIT in a savepoint, and a briefly held customer row
       // skips it (`skipOnBusy`) rather than failing the extension.
@@ -1448,29 +1459,6 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
           },
         };
       }
-      const { inferHeldReservationServiceMode } = require('../services/pricing-engine/service-duration');
-      let resolvedHold = holdRow;
-      let extendMode = inferHeldReservationServiceMode(resolvedHold);
-      if (!extendMode) {
-        const defaultMode = resolveSlotServiceMode(row, req.body?.serviceMode || '');
-        const defaultRefusal = multiHourScheduleRefusal(row, { serviceMode: defaultMode, browse: false });
-        if (!defaultRefusal) return null;
-        if (row.show_one_time_option && !resolvedHold) {
-          const altMode = defaultMode === 'one_time' ? 'recurring' : 'one_time';
-          const altRefusal = multiHourScheduleRefusal(row, { serviceMode: altMode, browse: false });
-          if (!altRefusal) {
-            resolvedHold = await (trx || db)('scheduled_services')
-              .where({ id: scheduledServiceId, source_estimate_id: row.id })
-              .whereNull('customer_id')
-              .whereNotNull('reservation_expires_at')
-              .first('id', 'service_type', 'service_key_snapshot', 'notes', 'reservation_service_mix');
-            extendMode = inferHeldReservationServiceMode(resolvedHold);
-          }
-        }
-        if (!extendMode) return defaultRefusal;
-      }
-      const multiHourExtend = multiHourScheduleRefusal(row, { serviceMode: extendMode, browse: false });
-      if (multiHourExtend) return multiHourExtend;
       return null;
     };
     const preTxnRefusal = await noBookingRefusal(estimate);
@@ -1482,10 +1470,12 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
         scheduledServiceId,
         // Re-run under the estimate's row lock with the LOCKED row.
         revalidateEstimate: noBookingRefusal,
+        // Read only once the hold is known to be this quote's and still alive: an unknown one answers the generic 404.
+        revalidateHold: heldVisitRefusal,
       });
       return res.json({
         scheduledServiceId: extendedId,
-        expiresAt: expiresAt instanceof Date ? expiresAt.toISOString() : expiresAt,
+        expiresAt,
       });
     } catch (svcErr) {
       if (svcErr.code === 'RESERVATION_NOT_FOUND' || svcErr.code === 'ESTIMATE_NOT_FOUND' || svcErr.code === 'ESTIMATE_EXPIRED') {
@@ -1503,7 +1493,7 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
         return res.status(409).json({
           error: 'Your time-slot hold has reached its limit — pick a time again',
           code: 'HOLD_LIMIT_REACHED',
-          expiresAt: svcErr.expiresAt instanceof Date ? svcErr.expiresAt.toISOString() : svcErr.expiresAt,
+          expiresAt: svcErr.expiresAt,
         });
       }
       if (svcErr.code === 'SLOT_UNAVAILABLE') {

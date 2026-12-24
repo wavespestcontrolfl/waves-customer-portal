@@ -27044,10 +27044,10 @@
       },
       "baselineFingerprint": "rmoQCxRwTCjuyQbaSCWw1nBxVtOlRwa6esujkJcsCQ4",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VHbeW9v3FfRLSIhL8llurgh3HMYguAnfwf-S5bi6BwU",
+      "reviewedFingerprint": "vQwmFOFbTLqjwkOXMs62mWVX-86K_NBxDOfZZoiLlDQ",
       "exception": {
-        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained.",
-        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; this change only replaces its native confirmation with a reviewed dialog."
+        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained. 2026-12-24: the same request now also sends the address the row showed, so the server refuses a row that changed since (409 SUBSCRIBER_CHANGED); endpoint and method unchanged.",
+        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; the 2026-09-12 change only replaced its native confirmation with a reviewed dialog, and the 2026-12-24 change only adds the address check."
       }
     },
     {
@@ -38874,26 +38874,6 @@
         "server/tests/admin-email-send-outcomes.test.js",
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
-    },
-    {
-      "id": "e723e0294af461dd349f937b",
-      "module": "SchedulePage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 14694,
-        "handler": "CompletionPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/:param/promises:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6QcjhJ9e5GjD2w4SwB8wndaPXe0F_zkyfI_8QiVnrRc",
-      "exception": {
-        "review": "The completion form loads the open promises Waves made the visit's customer (technician follow-ups from calls, texts and emails) so the tech can mark each Done, Partly or Not yet (owner-approved promise check, 2026-10-01). An optional include query names older open promises a restored draft had marked, listed after the newest ten. The read gives up after 15 seconds so a stalled one never holds the form. Read-only; answers {available:false} with no database read while GATE_REPORT_WRITER_RULES is off, and only on visits the report writer covers. Tests: server/tests/admin-dispatch-promises.test.js, client SchedulePage.promise-check.test.jsx.",
-        "reason": "A read-only feed for one completion-form card: the marks it collects are the technician's own judgement at the visit and ride the existing completion request, so there is no Intelligence Bar action to map."
-      }
     },
     {
       "id": "e72ffb3ed23ab824aab982aa",
