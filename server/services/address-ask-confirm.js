@@ -10,6 +10,7 @@
  */
 const { loadAddressAskNotice } = require('./address-ask-notice');
 const { ADDRESS_CONFIRMED_RULE } = require('./triage-auto-resolve');
+const { lockTriageCall } = require('../utils/triage-locks');
 
 /** The customer's open address cards, scoped as GET /admin/triage scopes them. */
 function openAddressCards(conn, customerId, reasons) {
@@ -39,9 +40,13 @@ async function confirmSelectedAddress({ conn, body, reasons, actorId, closeCard 
   let changed = false;
   await conn.transaction(async (trx) => {
     const refuse = () => { changed = true; throw new Error('address box changed'); }; // all of them close, or none
-    // The address cannot move while its cards close. Customer before calls: the order every writer locks in.
+    // Neither the address nor the calls' customer can change while the cards close. Customer, then the sorted
+    // call locks, then the call rows (the relink's fence): the order every writer locks in.
     await trx('customers').where({ id: customerId }).forUpdate().select('id');
     await trx('customer_properties').where({ customer_id: customerId }).orderBy('id').forUpdate().select('id');
+    const callIds = [...new Set((await openAddressCards(trx, customerId, reasons)).map((c) => c.call_log_id).filter(Boolean))].sort();
+    for (const id of callIds) await lockTriageCall(trx, id);
+    await trx('call_log').whereIn('id', callIds).orderBy('id').forUpdate().select('id');
     const seen = (await judge(trx))?.confirm;
     if (!seen || seen.address !== body.address || versions(seen.cards) !== versions(body.cards)) refuse();
     for (const card of seen.cards) {

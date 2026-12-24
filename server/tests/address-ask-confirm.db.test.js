@@ -107,6 +107,19 @@ postgres('POST /admin/triage/confirm-address', () => {
     expect((await cards()).map((c) => c.status)).toEqual(['open']);
   });
 
+  test('a call moved to another customer during the tap keeps its card open', async () => {
+    await card(callIds[0], 'address_unverified', '418 Oak St');
+    const seen = await box();
+    const relink = await db.transaction();
+    await relink('call_log').where({ id: callIds[0] }).update({ customer_id: null });
+    const tap = confirm(seen);
+    const waiting = async () => (await db.raw("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows.length;
+    for (let i = 0; i < 100 && !(await waiting()); i += 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
+    await relink.commit();
+    expect(await tap).toMatchObject({ status: 409, address_notice: null });
+    expect((await cards()).map((c) => c.status)).toEqual(['open']);
+  });
+
   test('an estimate for an address the customer does not have on file cannot be confirmed', async () => {
     await card(callIds[0], 'address_unverified', '77 New Rd');
     const typed = { service_address: '77 New Rd, Venice, FL 34293' };
