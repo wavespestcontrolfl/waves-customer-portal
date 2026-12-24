@@ -67,7 +67,7 @@ const post = {
 
 function bodyFor(url, method) {
   if (url.pathname === "/api/admin/content/blog")
-    return { posts: [post], counts: {} };
+    return { posts: [post] };
   if (url.pathname === "/api/admin/content/authors")
     return {
       authors: [
@@ -85,33 +85,6 @@ function bodyFor(url, method) {
         { slug: "sarasota", city: "Sarasota" },
         { slug: "bradenton", city: "Bradenton" },
       ],
-    };
-  if (url.pathname === "/api/admin/content/blog/audit")
-    return {
-      audit: {
-        total: 10,
-        published: 4,
-        drafts: 1,
-        queued: 2,
-        ideas: 3,
-        recommendations: [
-          {
-            priority: "critical",
-            title: "Synthetic content gap",
-            action: "Review the synthetic fixture before publishing.",
-          },
-        ],
-        topicDistribution: {
-          counts: { Termites: 4, Mosquitoes: 6 },
-          gaps: ["Synthetic rodent guide"],
-        },
-        cityDistribution: {
-          counts: { Sarasota: 6, Bradenton: 4 },
-          overrepresented: [{ city: "Sarasota" }],
-        },
-        duplicates: [{ post1: { title: "Synthetic first guide", status: "published" }, post2: { title: "Synthetic second guide", status: "draft" }, matchType: "keyword" }],
-        topPerformers: [{ score: 91, title: "Synthetic top performer" }],
-      },
     };
   if (url.pathname === "/api/admin/content/blog/post-17" && method === "PUT")
     return { post };
@@ -503,11 +476,10 @@ async function main() {
       await capture("autopilot-impact");
       await page.goto(`${server.baseUrl}/qa-blog?tab=posts`, { waitUntil: "domcontentloaded" });
 
-      // Audit remains available by deep link only.
+      // The Audit tab is gone: its old link opens Posts.
       assert.equal(await blogNav.getByRole("button", { name: "Audit" }).count(), 0);
       await page.goto(`${server.baseUrl}/qa-blog?tab=audit`);
-      await page.getByText("Synthetic content gap", { exact: true }).waitFor();
-      await capture("audit");
+      await page.getByRole("searchbox", { name: "Search posts" }).waitFor();
       await context.close();
     }
 

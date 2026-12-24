@@ -96,7 +96,7 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     const row = await estimate();
     await eventBells.ringEstimateViewed(row);
     const opened = await bell(`estimate-viewed:${row.id}`);
-    expect(opened).toMatchObject({ title: 'Estimates — Pat Fixture viewed their estimate', body: '$49.00 a month · 1 Test Way', done_at: null });
+    expect(opened).toMatchObject({ title: 'Estimates — Pat Fixture viewed their estimate', body: '1 Test Way', done_at: null });
     expect(opened.metadata).toMatchObject({ customerId: customer.id, estimateId: row.id, buttons: { kind: 'call_back' } });
     await run('estimate-viewed:');
     expect((await bell(`estimate-viewed:${row.id}`)).done_at).toBeNull();
@@ -105,10 +105,18 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(await bell(`estimate-viewed:${row.id}`)).toMatchObject({ resolution: reason });
   });
 
+  test('a quote the customer made themselves rings on a view only once staff have sent it', async () => {
+    const row = await estimate({ source: 'plan_start' });
+    await eventBells.ringEstimateViewed(row);
+    expect(await bell(`estimate-viewed:${row.id}`)).toBeUndefined();
+    await eventBells.ringEstimateViewed({ ...row, estimate_data: { deliveryState: { firstDeliveredAt: new Date().toISOString() } } });
+    expect(await bell(`estimate-viewed:${row.id}`)).toMatchObject({ done_at: null });
+  });
+
   test('a declined estimate: done once it is sent again; a second decline rings again', async () => {
     const row = await estimate({ status: 'declined' });
     await eventBells.ringEstimateDeclined(row, 'Price');
-    expect(await bell(`estimate-declined:${row.id}`)).toMatchObject({ body: '$49.00 a month · Price', done_at: null });
+    expect(await bell(`estimate-declined:${row.id}`)).toMatchObject({ body: 'Price', done_at: null });
     await run('estimate-declined:');
     expect((await bell(`estimate-declined:${row.id}`)).done_at).toBeNull();
     await change('estimates', row, { status: 'sent' });
@@ -338,6 +346,35 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await change('customers', second[1], { active: false });
     await run('customer-duplicate:');
     expect(await group()).toMatchObject({ resolution: 'All of them are done' });
+  });
+
+  test('leads with no source are counted in one notification that clears itself, and a new one brings it back', async () => {
+    const dashboardAlerts = require('../services/dashboard-alerts');
+    // The shared answer is kept for 30 seconds; each step here reads it again.
+    const spy = jest.spyOn(dashboardAlerts, 'computeDashboardAlerts').mockImplementation(() => dashboardAlerts.computeDashboardAlertsUncached());
+    try {
+      const { id: sourceId } = await insert('lead_sources', { name: 'Fixture source', source_type: 'other' });
+      // Earlier tests here left leads with no source.
+      const earlier = made.filter(([table]) => table === 'leads').map(([, id]) => id);
+      await db('leads').whereIn('id', earlier).update({ lead_source_id: sourceId });
+      const lead = (phone) => insert('leads', { first_name: 'Sourceless', last_name: 'Fixture', phone, status: 'new', first_contact_at: new Date(), first_contact_channel: 'call' });
+      const group = () => bell('attention-group:lead-source');
+      const first = await lead('+15555557321');
+      await run('lead-source:');
+      const opened = await group();
+      expect(opened).toMatchObject({ title: 'Leads — 1 lead this week with no source', done_at: null });
+      await db('notifications').where({ id: opened.id }).update({ done_at: new Date(), done_by: 'person', read_at: new Date() });
+      await run('lead-source:');
+      expect((await group()).done_at).not.toBeNull();
+
+      await change('leads', first, { lead_source_id: sourceId });
+      const second = await lead('+15555557322');
+      await run('lead-source:');
+      expect(await group()).toMatchObject({ done_at: null, read_at: null });
+      await change('leads', second, { lead_source_id: sourceId });
+      await run('lead-source:');
+      expect(await group()).toMatchObject({ resolution: 'Source was added, or the week passed' });
+    } finally { spy.mockRestore(); }
   });
 
   test("a person's Done stays done while the work stands; a later comeback rings again", async () => {

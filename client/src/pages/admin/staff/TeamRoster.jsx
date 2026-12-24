@@ -7,6 +7,7 @@ import { matchesEquipmentSearch } from "../EquipmentListFilters";
 import { CountTab } from "../inventoryCompactHelpers";
 import "../inventoryCompact.css";
 import { RosterPerson, gmailHref, outside, personActions, personParts, phoneHref } from "./RosterPerson";
+import { WorkIdDialog } from "./WorkIdDialog";
 import { ROSTER_FILTERS, roleWords, rowNote, searchText, statusOf } from "./rosterWords";
 
 // The Roster's list of staff, laid out like the products in Inventory: one line per person, and a tap
@@ -103,6 +104,7 @@ export function TeamRoster({ techs, loading, loadFailed, view, actions }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [opened, setOpened] = useState(null);
+  const [workIdTech, setWorkIdTech] = useState(null);
   if (loading) return <UiSurface density="comfortable"><p role="status" className="m-0 text-ui-body text-ink-secondary">Loading the team…</p></UiSurface>;
   if (!techs.length) {
     // A failed first read has its own notice above; it is not an empty team.
@@ -125,8 +127,9 @@ export function TeamRoster({ techs, loading, loadFailed, view, actions }) {
         )}
       </div>
       {rows.length
-        ? <PeopleTable rows={rows} view={view} actions={actions} opened={opened} setOpened={setOpened} />
+        ? <PeopleTable rows={rows} view={view} actions={{ ...actions, onWorkId: setWorkIdTech }} opened={opened} setOpened={setOpened} />
         : <p role="status" className="m-0 py-8 text-center text-ui-body text-ink-secondary">No one found</p>}
+      {workIdTech && <WorkIdDialog tech={workIdTech} onClose={() => setWorkIdTech(null)} />}
     </UiSurface>
   );
 }

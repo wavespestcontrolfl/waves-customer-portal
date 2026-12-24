@@ -19,6 +19,7 @@ import { SolidBell } from './WavesIcons';
 import AdminBellPanel from './admin/AdminBellPanel';
 import useRecentlyDone from '../hooks/useRecentlyDone';
 import useBellSettings from '../hooks/useBellSettings';
+import { isBellTextOpen } from '../lib/adminBellText';
 import {
   ACTIVITY_FEED_LINK_RE, CHANGED_NOTE, actionsFor, areaChipLabel, canMarkDone, customerNameFor, displayTitle,
   draftQuoteLinkFor, fullTextFor, linkFor, parsedMetadata, replyLinkFor, staffRoleFromToken,
@@ -144,6 +145,7 @@ function takeAlertCall() {
 const OPEN_LINK_EVENT = 'wavesadmin:openlink';
 const BELL_VIEWS = ['open', 'settings'];
 const bellViewIn = (params) => BELL_VIEWS.find((view) => view === params.get('bell')) || null;
+// It is looked for again on a page change: an old Alerts link gets there by a redirect, after the bell has mounted.
 function clearBellOpen() {
   let params;
   try { params = new URLSearchParams(window.location.search); } catch { return null; }
@@ -307,8 +309,9 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // is NOT a DOM descendant of the bell wrapper — check both refs.
   useEffect(() => {
     const handler = (e) => {
-      if (bellRef.current && bellRef.current.contains(e.target)) return;
-      if (panelRef.current && panelRef.current.contains(e.target)) return;
+      if ([bellRef, panelRef].some((ref) => ref.current?.contains(e.target))) return;
+      // A sheet opened from the text box (Quick Links) sits outside the panel: closing would lose the words.
+      if (isBellTextOpen() && e.target.closest?.('[role="dialog"]')) return;
       setOpen(false);
     };
     if (open) document.addEventListener('mousedown', handler);
@@ -432,15 +435,15 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // issued request may write — a slow older failure must not hide a newer
   // successful list behind the retry screen.
   const loadSeqRef = useRef(0);
-  const loadNotifications = async () => {
+  const loadNotifications = async ({ silent = false } = {}) => { // silent: re-read the rows on screen, keep them if it fails
     const seq = ++loadSeqRef.current;
-    setLoading(true);
+    setLoading(!silent);
     setLoadFailed(false);
     setLoadingMore(false);
     setMoreFailed(false);
     try {
-      const d = await requestJson(`${basePath}?limit=30`);
-      if (seq !== loadSeqRef.current) return;
+      const d = await requestJson(`${basePath}?limit=${silent ? Math.max(30, notifications.length) : 30}`);
+      if (seq !== loadSeqRef.current || (silent && isBellTextOpen())) return;
       setNotifications(d.notifications || []);
       setServerRanked(d.order === 'needs-you-first');
       setPage(1);
@@ -448,7 +451,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
       setHasMore(type === 'admin' && d.hasMore === true);
     } catch {
       if (seq !== loadSeqRef.current) return;
-      setLoadFailed(true);
+      setLoadFailed(!silent);
     }
     setLoading(false);
   };
@@ -559,19 +562,16 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // refresh can rewrite a standing alert's text in place, and the server
   // answers 409 when the row is no longer the text this admin saw. Then the
   // row stays and the list reloads, so the new text is what they see next.
-  const markDone = async (e, n) => {
-    e.stopPropagation();
-    e.preventDefault();
-    setActionNote(null);
+  const markDone = async (e, n, sent = null) => { // sent: a text went out from the row, so it is done
+    e?.stopPropagation();
+    e?.preventDefault();
+    setActionNote(sent);
     try {
-      await requestJson(`${basePath}/${n.id}/done`, { method: 'PUT', body: JSON.stringify({ version: n.version }) });
+      await requestJson(`${basePath}/${n.id}/done`, { method: 'PUT', body: JSON.stringify({ version: n.version, ...(sent && { resolution: sent }) }) });
     } catch (err) {
-      if (err?.status === 409) {
-        loadNotifications();
-        setActionNote(CHANGED_NOTE);
-        return;
-      }
-      setActionNote('Couldn\u2019t mark that alert done. Try again.');
+      const reread = sent || err?.status === 409;
+      if (reread) loadNotifications();
+      setActionNote(sent || (reread ? CHANGED_NOTE : 'Couldn\u2019t mark that alert done. Try again.'));
       return;
     }
     removeDoneRow(n);
@@ -579,6 +579,9 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
 
   // A row a button closed leaves the list, and the badge is re-read.
   const removeDoneRow = (n) => {
+    loadSeqRef.current += 1; // a read already on its way may still hold this row
+    setLoading(false);
+    setLoadingMore(false);
     setNotifications(prev => prev.filter(x => x.id !== n.id));
     if (!n.read_at) setUnreadCount(prev => Math.max(0, prev - 1));
     fetchCount();
@@ -678,7 +681,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
       clearTimeout(timer);
       window.removeEventListener(OPEN_LINK_EVENT, onOpenLink);
     };
-  }, [type, sessionReady]);
+  }, [type, sessionReady, pathname]);
 
   const markAllRead = async () => {
     try {
@@ -742,7 +745,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const adminHelpers = isAdmin ? {
     linkFor, digestKindChip, areaChipLabel, displayTitle, reportLinkFor,
     draftQuoteLinkFor, fullTextFor, actionsFor, replyLinkFor,
-    voicemailRecordingFor, customerNameFor, canMarkDone, timeAgo,
+    voicemailRecordingFor, customerNameFor, canMarkDone,
   } : null;
   const adminHandlers = isAdmin ? {
     markRead, openLink, openReply, openReport, runAction, markDone,
@@ -750,7 +753,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   } : null;
   const adminDoneProps = isAdmin ? {
     isAdminRole: staffRoleFromToken() === 'admin',
-    ...doneProps, displayTitle, timeAgo,
+    ...doneProps, displayTitle,
   } : null;
 
   return (

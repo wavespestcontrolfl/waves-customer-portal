@@ -163,7 +163,7 @@ describe('runStaleVisitSweep', () => {
     expect(title).toContain('Stale visits');
     expect(body).toContain('3 past-dated visits still open');
     expect(body).toContain('2 from the last 7 days (inside review-ask window)');
-    expect(opts.link).toBe('/admin/dashboard');
+    expect(opts.link).toBe('/admin/dispatch?tab=schedule&view=follow-ups');
     expect(opts.metadata.summary_signature).toBe(_private.summarySignature(BACKLOG));
     expect(opts.metadata.counts).toEqual({ pending: 2, confirmed: 0, en_route: 0, on_site: 1 });
     expect(opts.metadata.recent_count).toBe(2);

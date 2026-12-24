@@ -18,6 +18,7 @@
 const db = require('../models/db');
 const { fitAction } = require('./admin-alert-names');
 const { callButtons } = require('./alert-call-button');
+const { CHECK_KINDS } = require('./attention-bell-checks');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
@@ -35,20 +36,15 @@ const dayLabel = (ymd) => new Date(`${ymd}T12:00:00Z`)
   .toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 const joined = (parts) => parts.filter(Boolean).join(' · ');
 
-function priceLabel(row) {
-  if (Number(row.monthly_total) > 0) return `${money(row.monthly_total)} a month`;
-  return Number(row.onetime_total) > 0 ? `${money(row.onetime_total)} one time` : null;
-}
-
 // One bell's words and record. `templates` take the person's or product's name, longest first (fitAction).
-function item({ id, area, name, templates, why, link, subject, doneWhen, customerId = null, refs = {} }) {
+function item({ id, area, name, templates, why, link, subject, doneWhen, dueDate, customerId = null, refs = {} }) {
   const call = callButtons({ customerId, ...refs });
   const spec = {
     area, severity: 'needs-you', who: 'person', action: fitAction(area, name, templates), why, link, subject, doneWhen,
     // One tap calls (owner 2026-12-24: "no pop-ups. It's click to call"): no question first.
     ...(call && { buttons: { ...call, items: call.items.map(({ prompt: _asked, ...button }) => button) } }),
   };
-  return { id: String(id), spec, metadata: { ...(customerId ? { customerId } : {}), ...refs } };
+  return { id: String(id), spec, metadata: { ...(customerId ? { customerId } : {}), ...(dueDate ? { dueDate } : {}), ...refs } };
 }
 
 const estimateLink = (id) => `/admin/estimates?estimateId=${id}`;
@@ -119,7 +115,7 @@ async function loadExpiring() {
     const day = dayLabel(etDateString(new Date(row.expires_at)));
     return estimateItem(row, {
       templates: [(who) => `${possessive(who)} estimate expires ${day}`],
-      why: joined([priceLabel(row), row.viewed_at ? 'They have opened it' : 'They have not opened it']),
+      why: row.viewed_at ? 'They have opened it.' : 'They have not opened it.',
       doneWhen: 'estimate_decided',
     });
   });
@@ -132,7 +128,7 @@ async function loadUnsent() {
   const drafts = (await require('./estimate-stuck-alert').loadActionableUnsentDrafts()).filter((draft) => !isTest(draft.customerName));
   return drafts.map((draft) => estimateItem({ id: draft.id, customer_name: draft.customerName }, {
     templates: [(who) => `${possessive(who)} estimate was not sent`],
-    why: joined([draft.serviceInterest, draft.needsPrice ? 'Needs a price' : priceLabel({ monthly_total: draft.monthlyTotal, onetime_total: draft.oneTimeTotal })]),
+    why: joined([draft.serviceInterest, draft.needsPrice && 'Needs a price']) || 'It is written and waiting to go out.',
     link: `/admin/pipeline?tab=estimates&selectedQuote=${draft.id}`,
     doneWhen: 'estimate_sent_or_closed',
   }));
@@ -179,7 +175,7 @@ async function loadOverdueInvoices() {
     .where((q) => q.whereNotNull('payer_id').orWhereNotNull('payer_statement_id')).select('id')).map((row) => String(row.id)));
   return late.filter((row) => !payerBilled.has(String(row.invoice_id))).map((row) => item({
     id: row.invoice_id, area: 'Billing', name: row.customer, templates: [(who) => `${possessive(who)} invoice is overdue`],
-    why: joined([money(row.amount), `Was due ${dayLabel(dateOnlyString(row.due_date))}`]),
+    why: money(row.amount), dueDate: dateOnlyString(row.due_date),
     link: `/admin/invoices?invoice=${row.invoice_id}`, subject: { type: 'invoice', id: String(row.invoice_id) },
     doneWhen: 'invoice_paid', customerId: row.customer_id, refs: { invoiceId: String(row.invoice_id) },
   }));
@@ -192,7 +188,7 @@ async function loadOverdueVisits() {
     .select('ss.id', 'ss.customer_id', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
   return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
     id: row.id, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
-    why: joined([row.service_type, `Was set for ${dayLabel(row.day)}`]),
+    why: row.service_type || 'It is still open.', dueDate: row.day,
     link: `/admin/schedule?date=${row.day}&appointment=${row.id}`, subject: { type: 'visit', id: String(row.id) },
     doneWhen: 'visit_closed_or_moved', customerId: row.customer_id, refs: { scheduledServiceId: String(row.id) },
   }));
@@ -301,9 +297,10 @@ const KINDS = [
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
   { prefix: 'customer-duplicate:', category: 'customer', load: loadDuplicates, groupOnly: true, done: 'Duplicates were reviewed',
     group: { area: 'Customers', action: (n) => `${plural(n, 'possible duplicate', 'possible duplicates')} to review`, link: '/admin/customers/duplicates' } },
+  ...CHECK_KINDS,
 ];
 
 // These also close once a person called, texted or emailed the customer back (admin-alert-relevance.js).
 const CONTACT_CLOSES = [['estimate-viewed:', 'estimate'], ['estimate-declined:', 'estimate'], ['estimate-expiring:', 'estimate'], ['may-cancel:', 'customer']];
 
-module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem, priceLabel, joined };
+module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem };

@@ -218,6 +218,15 @@ const SKIP = !process.env.DATABASE_URL;
       expect((await row(tech)).metadata.branchStoreId).toBe('9');
     });
 
+    test('what a technician asked for at a branch is not priced at another one when the list of branches is gone', async () => {
+      const id = await put(100, { source: 'tech_cart' });
+      await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example', branchId: '9' });
+      const { quote } = (await row(id)).metadata;
+      delete process.env.SITEONE_BRANCHES;
+      await expect(techCart.decideCart({ requestIds: [id], approve: true, adminId: admin })).rejects.toMatchObject({ code: 'branch_unknown' });
+      expect((await row(id)).metadata).toMatchObject({ branchStoreId: '9', quote: { id: quote.id, branchStoreId: '9' } });
+    });
+
     test("a technician starts on their own branch, and the office buys at the one they picked", async () => {
       await mockTrx('technicians').where({ id: admin }).update({ supply_store: 'SiteOne Sarasota' });
       const id = await put(300, { source: 'tech_cart' });

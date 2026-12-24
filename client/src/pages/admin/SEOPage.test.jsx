@@ -211,7 +211,7 @@ describe("SEOPage navigation", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByPlaceholderText(/Public listing URL/), {
+    fireEvent.change(screen.getByLabelText("Listing URL"), {
       target: { value: "https://dir.example/new" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -237,13 +237,13 @@ describe("SEOPage navigation", () => {
     renderPage(["/admin/seo?workspace=authority&view=backlinks"]);
     fireEvent.click(await screen.findByRole("button", { name: "Citations" }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByPlaceholderText(/Public listing URL/), {
+    fireEvent.change(screen.getByLabelText("Listing URL"), {
       target: { value: "https://dir.example/draft" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Gaps" }));
-    expect(screen.queryByPlaceholderText(/Public listing URL/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Listing URL")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Citations" }));
-    expect(await screen.findByPlaceholderText(/Public listing URL/)).toHaveValue("https://dir.example/draft");
+    expect(await screen.findByLabelText("Listing URL")).toHaveValue("https://dir.example/draft");
   });
 
   it("keeps a pending citation save and its error across a sub-tab switch", async () => {
@@ -268,7 +268,7 @@ describe("SEOPage navigation", () => {
     renderPage(["/admin/seo?workspace=authority&view=backlinks"]);
     fireEvent.click(await screen.findByRole("button", { name: "Citations" }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByPlaceholderText(/Public listing URL/), {
+    fireEvent.change(screen.getByLabelText("Listing URL"), {
       target: { value: "https://dir.example/new" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

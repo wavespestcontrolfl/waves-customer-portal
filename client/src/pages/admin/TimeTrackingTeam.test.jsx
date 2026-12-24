@@ -157,7 +157,7 @@ describe('TimeTrackingPage team account actions', () => {
     await openPerson('River Tech');
     const river = screen.getByRole('group', { name: 'Actions for River Tech' });
     expect(within(river).getAllByRole('button').map((b) => b.textContent))
-      .toEqual(['Edit', 'Earnings', 'Skills', 'Photo', 'Deactivate']);
+      .toEqual(['ID', 'Edit', 'Earnings', 'Skills', 'Photo', 'Deactivate']);
     expect(screen.getByText(`JE1, expires ${fullDay(soon)}`)).toBeInTheDocument();
     expect(screen.getByText('River Tech').closest('tr')).toHaveTextContent('Renew license');
     expect(screen.getByText('Lake Tech').closest('tr')).toHaveTextContent('License expired');

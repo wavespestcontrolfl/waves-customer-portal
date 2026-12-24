@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { adminFetch } from '../../../utils/admin-fetch';
-import StaleVisitsCard from './StaleVisitsCard';
+import StaleVisitsCard, { OverdueVisits } from './StaleVisitsCard';
 
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 
@@ -225,4 +225,22 @@ it('refetches active sort and loaded range on dashboard refresh and clears resol
   // Parent dashboard refreshes with empty backlog: card hides cleanly
   rerender(<MemoryRouter><StaleVisitsCard data={{ total: 0, visits: [] }} /></MemoryRouter>);
   await waitFor(() => expect(screen.queryByText('Overdue visits')).not.toBeInTheDocument());
+});
+
+it('reads its own list on Schedule follow-ups, and Retry reads it again', async () => {
+  adminFetch.mockReset();
+  adminFetch.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ total: 1, visits: [visit('a', 'Fixture One', '2026-12-12')] });
+  render(<MemoryRouter><OverdueVisits refreshKey={0} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Fixture One')).toBeInTheDocument();
+  expect(adminFetch.mock.calls.map(([path]) => path)).toEqual(['/admin/command-center/stale-visits', '/admin/command-center/stale-visits']);
+});
+
+it('drops a visit closed elsewhere when the person comes back to the page', async () => {
+  adminFetch.mockReset();
+  adminFetch.mockResolvedValueOnce({ total: 1, visits: [visit('a', 'Fixture One', '2026-12-12')] }).mockResolvedValue({ total: 0, visits: [] });
+  render(<MemoryRouter><OverdueVisits refreshKey={0} /></MemoryRouter>);
+  await screen.findByText('Fixture One');
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.queryByText('Fixture One')).not.toBeInTheDocument());
 });
