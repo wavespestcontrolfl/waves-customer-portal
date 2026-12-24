@@ -51,19 +51,14 @@ export default function GlassesCommandsCard() {
   const others = state?.phones.filter((phone) => !phone.thisPhone) || [];
   if (!state?.inApp && !others.length) return null;
   return (
-    <section aria-label="Commands from the glasses" className="p-3 mb-4 bg-[var(--surface-hover)] border-hairline border-[color:var(--border-default)] rounded-md">
-      <div className="flex items-center justify-between gap-3">
+    <section aria-label="Commands from the glasses" className="text-14">
+      <div className="flex min-h-11 items-center justify-between gap-3">
         <div className="text-14 font-medium text-ink-primary">Commands from the glasses</div>
         {state.inApp && (
           <Switch aria-label="Commands from the glasses" checked={state.phones.some((phone) => phone.thisPhone)} disabled={busy}
             className="aria-checked:!bg-[var(--waves-ocean)] aria-checked:[&>span]:!bg-[var(--surface-primary)]" onChange={turn} />
         )}
       </div>
-      {state.inApp && (
-        <div className="text-14 text-ink-secondary mt-1">
-          Hold the photo button and talk, even with this iPhone locked.
-        </div>
-      )}
       {error && <p role="alert" className="mt-2 text-14 text-alert-fg">{error}</p>}
       <ul className="m-0 p-0 list-none">{others.map((phone) => (
         <li key={phone.id} className="mt-3 flex items-center justify-between gap-3 text-14 text-ink-primary">
