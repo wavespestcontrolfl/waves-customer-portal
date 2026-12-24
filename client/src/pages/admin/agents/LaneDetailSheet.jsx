@@ -29,7 +29,7 @@ export default function LaneDetailSheet({ lane, basis, onClose }) {
   const reasons = lane.status === "attention" ? lane.attentionReasons || [] : [];
 
   return (
-    <Sheet open onClose={onClose} width="sm" ariaLabel={`${lane.name} details`}>
+    <Sheet swipeToClose open onClose={onClose} width="sm" ariaLabel={`${lane.name} details`}>
       <SheetHeader className="gap-3">
         <h2 className="m-0 min-w-0 break-words text-18 font-semibold text-zinc-900">{lane.name}</h2>
         <Button variant="ghost" onClick={onClose}>

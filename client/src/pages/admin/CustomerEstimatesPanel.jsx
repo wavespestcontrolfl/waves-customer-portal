@@ -191,6 +191,7 @@ export default function CustomerEstimatesPanel({
 
   return (
     <Sheet
+      swipeToClose
       open
       onClose={onClose}
       width="sm"
@@ -200,7 +201,6 @@ export default function CustomerEstimatesPanel({
     >
       {dialog}
       <SheetHeader className="gap-2 px-3 py-2.5">
-        {" "}
         <Button
           type="button"
           variant="ghost"

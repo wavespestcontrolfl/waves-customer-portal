@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog';
-import { Sheet, SheetBody, SheetFooter } from './Sheet';
+import { Sheet, SheetBody, SheetFooter, SheetHeader } from './Sheet';
 
 afterEach(() => {
   cleanup();
@@ -91,5 +91,37 @@ describe('Sheet phone bottom space', () => {
     );
     expect(screen.getByRole('button', { name: 'Done' }).closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
     expect(screen.getByText('Job notes')).toHaveClass('max-md:portrait:last:pb-[140px]');
+  });
+});
+
+// A pull starts on `target`; `scrolled` is how far the body was already scrolled down.
+describe('Sheet swipe to close', () => {
+  it.each([
+    ['closes when pulled down from the body', { swipeToClose: true }, 'Notes', 0, 1],
+    ['closes from the header while the body is scrolled down', { swipeToClose: true }, 'Title', 200, 1],
+    ['scrolls the body back up first', { swipeToClose: true }, 'Notes', 200, 0],
+    ['stays open unless the sheet opted in', {}, 'Notes', 0, 0],
+  ])('%s', (_name, props, target, scrolled, closes) => {
+    const close = vi.fn();
+    render(
+      <Sheet open onClose={close} ariaLabel="SOP" {...props}>
+        <SheetHeader>Title</SheetHeader>
+        <SheetBody>Notes</SheetBody>
+      </Sheet>,
+    );
+    screen.getByText('Notes').scrollTop = scrolled;
+    const el = screen.getByText(target);
+    const send = (type, touches) => fireEvent(el, createEvent[type](el, { touches }));
+    send('touchStart', [{ clientX: 200, clientY: 100 }]);
+    send('touchMove', [{ clientX: 200, clientY: 300 }]);
+    send('touchEnd', []);
+    expect(close).toHaveBeenCalledTimes(closes);
+  });
+
+  it('shows the pull bar only on a sheet that can be pulled closed', () => {
+    const { rerender } = render(<Sheet open onClose={() => {}} ariaLabel="SOP" swipeToClose>Notes</Sheet>);
+    expect(screen.getByTestId('sheet-swipe-bar')).toBeTruthy();
+    rerender(<Sheet open onClose={() => {}} ariaLabel="SOP">Notes</Sheet>);
+    expect(screen.queryByTestId('sheet-swipe-bar')).toBeNull();
   });
 });
