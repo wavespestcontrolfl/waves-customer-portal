@@ -274,33 +274,6 @@ describe('CreateProjectModal queued-photo exits', () => {
   });
 });
 
-describe('CreateProjectModal dictation vs AI draft', () => {
-  it('stops the notes mic while an AI draft is in flight and drops a late chunk the draft would overwrite', async () => {
-    const draft = deferred();
-    fetch.mockImplementation((url) => {
-      const u = String(url);
-      if (u.includes('/admin/projects/ai-write-preview')) return draft.promise;
-      if (u.includes('/admin/projects/types')) return jsonResponse({ types: PROJECT_TYPES });
-      if (u.includes('/estimates-summary')) return jsonResponse({ customer: customerPayload, estimates: [] });
-      return jsonResponse({});
-    });
-    renderWdoSheet({ allowAiDraft: true });
-    const notes = await screen.findByLabelText('Recommendations / notes');
-    const notesMic = () => notes.parentElement.querySelector('[data-testid="dictation-mock"]');
-    fireEvent.change(notes, { target: { value: 'mud tubes on the east wall' } });
-    expect(notesMic().dataset.disabled).toBe('false');
-
-    fireEvent.click(screen.getByRole('button', { name: 'AI draft' }));
-    await waitFor(() => expect(notesMic().dataset.disabled).toBe('true'));
-    fireEvent.click(notesMic()); // a chunk lands mid-request
-    expect(notes.value).toBe('mud tubes on the east wall');
-
-    draft.resolve({ ok: true, json: () => Promise.resolve({ report: 'WHAT WE INSPECTED: the east wall.' }) });
-    await waitFor(() => expect(notes.value).toBe('WHAT WE INSPECTED: the east wall.'));
-    expect(notesMic().dataset.disabled).toBe('false');
-  });
-});
-
 describe('wdoFeeSeedFromVisit', () => {
   it('seeds the net visit price for a single-line WDO visit', () => {
     expect(wdoFeeSeedFromVisit({ estimatedPrice: 150, serviceAddons: [] })).toBe(150);

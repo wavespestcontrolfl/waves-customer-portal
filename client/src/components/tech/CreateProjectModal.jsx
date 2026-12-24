@@ -28,7 +28,7 @@ import PhotoPickButton from './PhotoPickButton';
 import useDictationPending from '../../hooks/dictationPending';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import {
-  ActionFeedback, Button, Checkbox, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
+  ActionFeedback, Button, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
 } from '../ui';
 import {
   useCustomerCards,
@@ -57,7 +57,6 @@ const RESULTS = 'overflow-hidden rounded-[10px] border border-solid border-zinc-
  *   onClose, onCreated         modal callbacks
  *   defaultCustomerId          pre-fill customer (e.g. from a scheduled service)
  *   defaultScheduledServiceId  link back to the scheduled visit
- *   allowAiDraft               admin-only report writer helper
  *
  * Audit focus:
  * - Photo upload pipeline: photos are attached client-side before save.
@@ -426,7 +425,6 @@ export default function CreateProjectModal({
   defaultInspectionFee = '',
   defaultProjectType = '',
   allowedProjectTypes = null,
-  allowAiDraft = false,
   // Invoice delivery + project close endpoints are admin-only, so only the office
   // gets them. A technician sends the signed report alone; the office bills and closes.
   allowInvoiceCompletion = false,
@@ -510,11 +508,9 @@ export default function CreateProjectModal({
   const [findings, setFindings] = useState({});
   const [recommendations, setRecommendations] = useState('');
   const [saving, setSaving] = useState(false);
-  const [aiWriting, setAiWriting] = useState(false);
   // A mic (the recommendations box or a finding field) is recording or transcribing: its words
-  // are still on the way, so Save and AI draft wait instead of reading the fields without them.
+  // are still on the way, so Save waits instead of reading the fields without them.
   const dictationPending = useDictationPending();
-  const [aiUseComms, setAiUseComms] = useState(true);
   const [error, setError] = useState(null);
   const [createdProject, setCreatedProject] = useState(null);
   // The fields as the server last stored them; null until the first save.
@@ -1383,40 +1379,6 @@ export default function CreateProjectModal({
     setFindings(prev => applyHistoryToWdoFindings(prev, history, { overwrite: true }));
   }
 
-  async function handleAiDraft() {
-    if (dictationPending) return setError('Finish dictating first. The words are still being typed in.');
-    if (!projectType) return setError('Pick a project type first');
-    const hasFindings = Object.values(findings).some(v => String(v || '').trim());
-    if (!hasFindings && !recommendations.trim()) return setError('Add at least one finding or quick note before drafting');
-    if (recommendations.trim() && recommendations.includes('WHAT WE INSPECTED')
-      && !(await confirm('Replace the current AI draft?', { confirmLabel: 'Replace' }))) return;
-    setAiWriting(true);
-    setError(null);
-    try {
-      const d = await adminFetch('/admin/projects/ai-write-preview', {
-        method: 'POST',
-        body: {
-          customer_id: customerId || null,
-          project_type: projectType,
-          project_date: projectDate || null,
-          findings,
-          recommendations,
-          include_communications: aiUseComms,
-        },
-      });
-      const data = await d.json();
-      if (!d.ok) throw new Error(data?.error || 'AI draft failed');
-      if (data.report) {
-        userDirtyRef.current = true;
-        setRecommendations(data.report.trim());
-      }
-    } catch (e) {
-      setError(e.message || 'AI draft failed');
-    } finally {
-      setAiWriting(false);
-    }
-  }
-
   // When a tech looks up and picks a client, pull their most recent scheduled
   // service and pre-fill the report's service title + date so they don't
   // re-type what's already on the schedule. Title only fills when still blank
@@ -1495,7 +1457,7 @@ export default function CreateProjectModal({
   }
 
   async function handleTreatmentPhotoExtract(file) {
-    if (!file || saving || aiWriting) return;
+    if (!file || saving) return;
     const seq = ++treatmentExtractSeqRef.current;
     const started = {
       customer: customerIdRef.current,
@@ -2060,7 +2022,7 @@ export default function CreateProjectModal({
   // The button beside a field's label.
   function fieldAction(key) {
     if (projectType === WDO_PROJECT_TYPE && key === 'previous_treatment_notes') {
-      const shared = { disabled: saving || aiWriting || readingPhoto, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
+      const shared = { disabled: saving || readingPhoto, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
       return (
         <div className="flex gap-2">
           <PhotoPickButton {...shared} label="Previous treatment photo, camera" camera data-wdo-prior-treatment-source="camera">{readingPhoto ? 'Reading…' : 'Camera'}</PhotoPickButton>
@@ -2198,7 +2160,7 @@ export default function CreateProjectModal({
                   onApplyProfile={applyWdoProfile}
                   onApplyHistory={applyWdoHistory}
                   onEvidencePhotoSelected={(file) => queuePhoto(file, 'previous_treatment')}
-                  disabled={saving || aiWriting}
+                  disabled={saving}
                 />
               )}
               {typeCfg.findingsFields
@@ -2226,33 +2188,15 @@ export default function CreateProjectModal({
                   );
                 })}
               <div className="grid gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="ui-label" htmlFor="create-project-notes">Recommendations / notes</label>
-                  {allowAiDraft && (
-                    <Button className="shrink-0" onClick={handleAiDraft} disabled={aiWriting || saving || !projectType || dictationPending}>
-                      {aiWriting ? 'Drafting...' : 'AI draft'}
-                    </Button>
-                  )}
-                </div>
-                {allowAiDraft && (
-                  <Checkbox
-                    id="create-project-ai-comms"
-                    name="ai_include_communications"
-                    label="Include recent customer calls/texts/emails in AI draft"
-                    checked={aiUseComms}
-                    onChange={(e) => setAiUseComms(e.target.checked)}
-                  />
-                )}
-                {/* The AI draft replaces this text, so the microphone stops while it runs and a late chunk is dropped. */}
+                <label className="ui-label" htmlFor="create-project-notes">Recommendations / notes</label>
                 <DictationTextarea
                   id="create-project-notes"
                   rows={6}
                   value={recommendations}
                   onChange={(e) => setRecommendations(e.target.value)}
                   dictationContext={{ customerId }}
-                  micDisabled={aiWriting || saving}
+                  micDisabled={saving}
                   onDictate={(text) => {
-                    if (aiWriting) return;
                     userDirtyRef.current = true;
                     setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
                   }}
