@@ -116,7 +116,7 @@ async function assertQuarterlyPestAtHome(trx, estimate, estimateData, message) {
 function distinctHomes(rows) {
   const { normalizedEstimateStreet, sameScopeKey } = require('../estimate-property-linkage');
   const known = (key) => key.split('|').filter(Boolean).length;
-  const keys = rows.map(({ address }) => normalizedEstimateStreet(address) || '').sort((a, b) => known(b) - known(a));
+  const keys = rows.map(({ address }) => normalizedEstimateStreet(address) || '').sort((a, b) => known(b) - known(a) || (a < b ? -1 : 1));
   const homes = [];
   for (const key of keys) {
     if (!key || !homes.some((home) => sameScopeKey(home, key))) homes.push(key);

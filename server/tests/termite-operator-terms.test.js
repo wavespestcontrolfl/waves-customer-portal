@@ -160,6 +160,18 @@ describe('a saved quote', () => {
     expect(bait(publicReplay(next))).toMatchObject({ annualFee: 235, setup: { price: 0 } });
   });
 
+  test('the customer drops termite and asks for it again: a new regular quote, on the draft and when it is read back', async () => {
+    const { engineInputs, ...saved } = savedQuote(20, free(205));
+    const { termite: _dropped, ...services } = engineInputs.services;
+    saved.inputs = { ...engineInputs, services };
+    const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
+    const draft = await buildEstimateServiceRevisionDraft({ id: 'e1', estimate_data: saved }, 'termite_bait');
+    const { annualFee, setupFee } = draft.draftEstimateData.result.results.tmBait;
+    expect(setupFee).toBeGreaterThan(0);
+    const stored = JSON.parse(JSON.stringify(draft.draftEstimateData));
+    expect(bait(publicReplay({ ...stored, engineInputs: stored.inputs }))).toMatchObject({ annualFee, setup: { price: setupFee } });
+  });
+
   test('no price typed replays ours, and a regular quote never becomes a free one', async () => {
     expect(bait(publicReplay(savedQuote(20, free(null))))).toMatchObject({ annualFee: 369, setup: { price: 0 } });
     const regular = savedQuote(20, undefined);
@@ -264,6 +276,9 @@ describe('finding quarterly pest at the quoted home', () => {
 test('the count of homes takes one home once, however its address was typed', () => {
   const homes = ['12 Example Way, Bradenton, FL 34211', '12 example way,  Bradenton, FL', '12 Example Way, Bradenton, FL 34211, USA', '12 Example Way, Venice, FL 34285', '', null];
   expect(Terms.distinctHomes(homes.map((address) => ({ address })))).toBe(4);
+  const oneSided = ['12 Example Way, 34211', '12 Example Way, Bradenton, FL', '12 Example Way, Venice, FL'];
+  const counts = [oneSided, [...oneSided].reverse(), [oneSided[1], oneSided[0], oneSided[2]]].map((order) => Terms.distinctHomes(order.map((address) => ({ address }))));
+  expect(new Set(counts).size).toBe(1);
   const streetOnly = ['12 Example Way', '12 Example Way, Venice, FL 34285', '12 Example Way, Bradenton, FL 34211'];
   for (const order of [streetOnly, [...streetOnly].reverse()]) expect(Terms.distinctHomes(order.map((address) => ({ address })))).toBe(2);
 });

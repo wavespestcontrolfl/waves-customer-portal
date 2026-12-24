@@ -192,6 +192,7 @@ function addRequestedServiceToInputs(engineInputs, estData, serviceKey, requeste
   return { added: false, updatedInputs, reason: 'unsupported_service' };
 }
 
+const keptTermiteTerms = (estData, addedKey) => require('./pricing-engine/termite-operator-terms').operatorTermiteTermsReplay(addedKey === 'termite_bait' ? null : estData);
 function savedServiceKnobReplayOverrides(estData, addedKey) {
   const knobReplay = require('./estimate-tree-shrub-knob-replay');
   const mistingKnobs = knobReplay.mistingKnobSignalForReplay(estData);
@@ -201,8 +202,7 @@ function savedServiceKnobReplayOverrides(estData, addedKey) {
     ...require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estData),
     ...(mistingKnobs ? { mistingPricingKnobs: mistingKnobs } : {}),
     ...(termiteKnobs ? { termitePricingKnobs: termiteKnobs } : {}),
-    ...require('./pricing-engine/termite-operator-terms')
-      .operatorTermiteTermsReplay(addedKey === 'termite_bait' ? null : estData),
+    ...keptTermiteTerms(estData, addedKey),
     ...knobReplay.termiticideReplayOverrides(estData),
     ...knobReplay.pluggingReplayOverrides(estData),
     ...require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estData),
@@ -304,7 +304,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
     const newTier = String(legacyResult?.recurring?.tier || 'silver').replace(/^./, (c) => c.toUpperCase());
     const newBaseMonthly = Math.round((Number(legacyResult?.recurring?.annualBeforeDiscount || 0) / 12) * 100) / 100;
     const draftEstimateData = removeSendSnapshotPricingBundle({
-      ...estData,
+      ...estData, ...keptTermiteTerms(estData, serviceKey), // termite added anew: the old terms go
       // The replay-only price-rule keys ride the saved result's stamp, never the stored inputs.
       inputs: (({ addedServiceKeys: _a, legacyPricingRules: _l, legacyTwoStoryRoof: _t, legacyRodentAudit1202: _ra, rodentAudit1202CurrentServices: _rac, legacyWdoFlat: _wf, legacyOneTimePestBuffer: _w, legacyPestAboveTable: _pa, pestLargeHomeBracketsReplay: _plb, pestPlanLargeHomeBracketsReplay: _pplb, oneTimePestLargeHomeBracketsReplay: _otplb, oneTimePestMemberPerkUnclampedReplay: _otpu, legacyWholeHomeSizing: _wh, legacyLawnOneLane: _ll, legacySpecialty1126: _s, legacyTermiteBaitPercentDiscount: _tb, legacyLawnMinRaiseList: _lm, legacyMosquitoWaterFlat: _mw, legacyBedBugSubcontractFloor: _bb, memberFreeTier1Wasp: _mw2, legacyMemberFreeTier1Wasp: _lmw, specialty1126CurrentServices: _y, oneTimePestCurrentServices: _o, currentRulesServices: _c, palmMinPerVisitReplay: _p, palmAppsPerYearReplay: _pa2, palmLegacyComboReplay: _pc, palmLegacyComboPricePerPalmReplay: _pcp, palmPricingV2Replay: _pv2, exclusionPricingV2Replay: _epv2, sameDayWholeHomeEligible: _esd, exclusionSameDayCreditDateEt: _edt, palmLegacyNutritionReplay: _pln, palmLabTestFeeReplay: _plf, palmLabTestModeReplay: _plm, palmLabTestPalmCountReplay: _plc, year1PrepayNoPercent: _yp, ...rest }) => rest)(updatedInputs),
       result: legacyResult,
