@@ -485,8 +485,10 @@ async function ringDay14Bells({ now = new Date(), conn = db } = {}) {
         doneWhen: 'hold_ended',
         who: 'person',
       }, { dedupeKey, bellDefault: true, dedupeVersion, refreshOnDedupe: Boolean(dedupeVersion), metadata });
+      // Quiet: this visit's own bell is spent (an earlier hold of it ended), so it covers nobody.
+      if (result.suppressed || (result.deduped && !result.refreshed)) continue;
+      rang.push(row.id);
       if (row.customer_id) covered.add(row.customer_id);
-      if (!result.suppressed && (!result.deduped || result.refreshed)) rang.push(row.id);
     } catch (err) {
       logger.error(`[visit-hold] day-14 bell failed for ${row.id}: ${err.message}`);
     }

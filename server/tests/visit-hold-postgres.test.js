@@ -518,6 +518,16 @@ postgres('visit on hold on PostgreSQL', () => {
         expect(await bells()).toHaveLength(1);
       });
 
+      test('a visit whose own bell is spent does not silence another held visit', async () => {
+        await hold.runVisitHoldSweep({ conn: trx });
+        await hold.releaseVisitHold({ visitId: ids[0], conn: trx });
+        await trx('scheduled_services').whereIn('id', [ids[1], ids[2]]).update({ held_at: null });
+        await trx('scheduled_services').whereIn('id', [ids[0], ids[1]]).update({ held_at: heldFor(20) });
+        await trx('scheduled_services').where({ id: ids[0] }).update({ held_at: heldFor(25) });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(1);
+        expect(await openIds()).toEqual([ids[1]]);
+      });
+
       test('bells already repeated close down to one, and a cleared one rings again when that hold ends', async () => {
         const { raiseAdminAlert } = require('../services/admin-alert-compose');
         for (const id of ids) {
