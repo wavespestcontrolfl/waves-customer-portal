@@ -38908,26 +38908,6 @@
       ]
     },
     {
-      "id": "e723e0294af461dd349f937b",
-      "module": "SchedulePage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 14694,
-        "handler": "CompletionPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/:param/promises:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6QcjhJ9e5GjD2w4SwB8wndaPXe0F_zkyfI_8QiVnrRc",
-      "exception": {
-        "review": "The completion form loads the open promises Waves made the visit's customer (technician follow-ups from calls, texts and emails) so the tech can mark each Done, Partly or Not yet (owner-approved promise check, 2026-10-01). An optional include query names older open promises a restored draft had marked, listed after the newest ten. The read gives up after 15 seconds so a stalled one never holds the form. Read-only; answers {available:false} with no database read while GATE_REPORT_WRITER_RULES is off, and only on visits the report writer covers. Tests: server/tests/admin-dispatch-promises.test.js, client SchedulePage.promise-check.test.jsx.",
-        "reason": "A read-only feed for one completion-form card: the marks it collects are the technician's own judgement at the visit and ride the existing completion request, so there is no Intelligence Bar action to map."
-      }
-    },
-    {
       "id": "e72ffb3ed23ab824aab982aa",
       "module": "EstimateToolViewV2.jsx",
       "ui": {
