@@ -732,7 +732,7 @@ function perApplicationLinesForCandidate(candidate, estimate, { annualTotal, bun
 
   return drafts.map((draft) => (draft.visits
     ? normalizeLineItem({
-      description: `${draft.name} — ${draft.visits} applications/yr`,
+      description: `${draft.name} — ${draft.visits} application${draft.visits === 1 ? '' : 's'}/yr`,
       unitPrice: draft.perApplication,
       frequency: 'per_application',
       visitsPerYear: draft.visits,

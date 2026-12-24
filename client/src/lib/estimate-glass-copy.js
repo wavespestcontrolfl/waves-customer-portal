@@ -316,7 +316,7 @@ const GLASS_PACKS = {
     askChips: [
       'What’s monitored?',
       'How often are stations checked?',
-      'Basic vs Premier?',
+      'Who looks after the stations?',
       'What about active termites?',
     ],
     ctaMicro: NO_GUARANTEE_CTA_MICRO,
