@@ -1222,6 +1222,7 @@ async function runDaytimeHourlyAlertsTick() {
     await runExclusive('report-only-payment-alert', async () => {
       const result = await require('./report-only-payment-alert').runReportOnlyPaymentCheck();
       if (result.checked || result.closed) logger.info(`[report-only-payment-alert] ${result.checked} open bill(s), ${result.closed} alert(s) closed`);
+      await require('./linked-day-alerts').closeSentInvoices();
     });
   } catch (err) {
     logger.error(`[report-only-payment-alert] tick failed: ${err.message}`);

@@ -18,6 +18,8 @@
  *    locked; a job finished later that day bills on its own.
  */
 const db = require('../models/db');
+const { isCreditableInspectionProfile } = require('./inspection-credit');
+const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
 const logger = require('./logger');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 const { predictCompletionBilling, siblingCoverageForSchedule, UNBILLED_MONEY_GAP_REASONS } = require('./billing-lane');
@@ -86,10 +88,13 @@ function ownInvoiceReason(job, { payer, invoiced, sibling, annualCovered }) {
 }
 
 // Money tied to one job that only that job's own close-out settles: a plan fee in place of a price, a part payment, a setup fee, a card hold, a one-time
-// card consent (given or still being given), a retention credit, an estimate deposit, or a proposal billed on its own terms.
+// card consent (given or still being given), a retention credit, an estimate deposit, a proposal billed on its own terms, or a paid inspection, whose credit is printed on its own receipt.
 async function carriesOwnMoney(conn, job) {
   // A job with no price of its own would bill the customer's one plan fee: two of them on one invoice would bill it twice.
-  if ((Number(job.prepaid_amount) > 0 || job.estimated_price == null) && jobPrice(job) > 0) return true;
+  if (jobPrice(job) > 0 && (Number(job.prepaid_amount) > 0 || job.estimated_price == null
+    || isCreditableInspectionProfile(await require('./service-completion-profiles').resolveCompletionProfileForScheduledService(job, conn, { strict: true })))) return true;
+  // The office asked for an invoice on a visit that is free by its kind (a callback): its own close-out bills it.
+  if (job.create_invoice_on_complete && Number(job.estimated_price) > 0 && (job.is_callback || isAlwaysFreeServiceType(job.service_type))) return true;
   const { rows: [found] } = await conn.raw(`
     select exists (select 1 from scheduled_services where id = :parent and coalesce(pending_setup_fee, 0) <> 0)
       or exists (select 1 from estimate_card_holds where scheduled_service_id = :id and status not in ('released', 'cancelled', 'failed'))
@@ -161,6 +166,7 @@ function dayRows(conn, days) {
     .leftJoin('customer_properties as p', function ownProperty() { this.on('p.id', '=', 's.property_id').andOn('p.customer_id', '=', 's.customer_id'); })
     .leftJoin('estimates as e', 'e.id', 's.source_estimate_id')
     .leftJoin('linked_day_jobs as h', 'h.scheduled_service_id', 's.id')
+    .leftJoin('service_records as hr', 'hr.id', 'h.service_record_id')
     .leftJoin('linked_day_groups as g', function thatDay() { this.on('g.customer_id', '=', 's.customer_id').andOn('g.service_date', '=', 's.scheduled_date'); })
     .leftJoin('linked_day_choices as l', function sameDay() { this.on('l.scheduled_service_id', '=', 's.id').andOn('l.service_date', '=', 's.scheduled_date'); })
     .whereIn('s.scheduled_date', days)
@@ -169,8 +175,9 @@ function dayRows(conn, days) {
     .whereNull('s.reservation_expires_at') // a slot someone is still booking online is not a stop yet
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
-  return query.select('s.*', 'l.linked as choice', 'h.state as hold_state', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
+  return query.select('s.*', 'l.linked as choice', 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
+    conn.raw('h.submission is not null as unsent'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
     ...homeColumns(conn),
     conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
 }
@@ -192,7 +199,7 @@ function dayFrom(unsorted, others) {
   return { customerId, day, jobs, linked, locked };
 }
 
-/** Every customer's day with two or more live jobs: [{ customerId, day, jobs, linked: Set, locked }]. */
+/** Every customer's day with two or more live jobs, or one still held: [{ customerId, day, jobs, linked: Set, locked }]. */
 async function loadDays(conn, days, customerId = null) {
   const rows = (await dayRows(conn, days)).map((row) => Object.assign(row, { start: null, end: null, address: homeAddress(row) }, occupancyBlockFor(row)));
   const byCustomerDay = new Map();
@@ -200,7 +207,8 @@ async function loadDays(conn, days, customerId = null) {
     const key = `${row.customer_id}|${row.day}`;
     byCustomerDay.set(key, [...(byCustomerDay.get(key) || []), row]);
   }
-  const shared = [...byCustomerDay.values()].filter((jobs) => jobs.length > 1);
+  // One finished job can be all that is left of a group that still waits.
+  const shared = [...byCustomerDay.values()].filter((jobs) => jobs.length > 1 || jobs[0].unsent);
   if (!shared.length) return [];
   await markBilling(conn, shared.flat());
   return shared.map((jobs) => dayFrom(jobs, rows.filter((r) => r.day === jobs[0].day && !same(r.customer_id, jobs[0].customer_id))));
@@ -226,37 +234,88 @@ function jobPrice(job) {
   return ['invoice', 'auto_charge'].includes(billing.kind) ? Number(billing.amount) : 0;
 }
 
+// Its price was reviewed when it was closed and edited since: its own close-out decides, as for an ordinary job.
+const repriced = (job) => job.reviewed_cents != null && Number(job.reviewed_cents) !== Math.round(Number(job.estimated_price) * 100);
+
+/** What a waiting job goes out at: the price reviewed at its close wins over a later edit. Null when only its own close-out knows (a setup fee, no price). */
+const sendPrice = (job) => (job.billsAlone ? null : jobPrice(repriced(job) ? { ...job, estimated_price: Number(job.reviewed_cents) / 100 } : job));
+
+// Whether jobs of that day can still be linked or unlinked.
+const canLinkOn = (day) => live() && day >= etDateString();
+
+/** Whether Auto Pay would charge this customer now. Throws when that cannot be read. */
+async function autopayOf(conn, customerId) {
+  const customer = await conn('customers').where({ id: customerId }).first();
+  return { customer, autopay: await require('./autopay-eligibility').customerOnAutopay(customer, { db: conn, failClosed: true }) };
+}
+
 // The opened job's day, for a caller who may read that job; null when it is not theirs or not there.
 async function dayOf(req, visitId, conn) {
   if (!UUID_RE.test(String(visitId))) return null;
   const visit = await technicianCurrentVisitFilter(req, conn('scheduled_services').where({ 'scheduled_services.id': visitId }))
     .first('scheduled_services.customer_id', conn.raw("to_char(scheduled_services.scheduled_date, 'YYYY-MM-DD') as day"));
   if (!visit) return null;
-  const open = live() && visit.day >= etDateString();
+  // A day that is over, or any day with the gate off, shows only while a finished job on it still waits to go out.
+  const open = canLinkOn(visit.day) || await conn('linked_day_jobs as j').join('linked_day_groups as g', 'g.id', 'j.group_id')
+    .where({ 'g.customer_id': visit.customer_id, 'g.service_date': visit.day }).whereNotNull('j.submission').first('g.id');
   const found = open ? (await loadDays(conn, [visit.day], visit.customer_id))[0] : null;
-  return { found: found?.jobs.some((j) => same(j.id, visitId)) ? found : null };
+  if (!found?.jobs.some((j) => same(j.id, visitId))) return { found: null };
+  const { customer, autopay } = await autopayOf(conn, visit.customer_id);
+  const prefs = await conn('notification_prefs').where({ customer_id: visit.customer_id }).first() || {};
+  return { found: {
+    ...found, autopay,
+    texts: Boolean(customer.phone) && prefs.sms_enabled !== false && prefs.service_completed !== false,
+  } };
 }
 
 // The linked jobs' total, or null when one is not the caller's to see or has no price yet.
-function totalOf(jobs, count) {
-  const prices = jobs.map(jobPrice);
+function totalOf(jobs, count, priceOf = jobPrice) {
+  const prices = jobs.map(priceOf);
   if (prices.length !== count || prices.includes(null)) return null;
   return Math.round(prices.reduce((sum, price) => sum + price, 0) * 100) / 100;
 }
 
-// What the office's box showed: a Link or Unlink from a list that has changed since is refused.
-const stampOf = ({ day, jobs, linked }) => [day, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${Boolean(j.ownInvoice)}`).sort()].join('|');
+// What the office's box showed, prices and Auto Pay included: a tap on a list that has changed since is refused.
+const stampOf = ({ day, jobs, linked, autopay, texts }) => [day, autopay, texts, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}`).sort()].join('|');
+
+const isLocked = ({ locked, jobs }) => locked || jobs.some((j) => j.send_requested_at);
+const namesOf = (jobs, homes) => jobs.map((j) => (homes > 1 ? j.address : j.service_type));
+
+// What the office's Send would do now, in the facts its question shows; null when there is nothing to send by hand:
+// no finished job waits, or every linked job is finished and they go out by themselves in a moment.
+function sendOf(found, homes) {
+  const { jobs, linked } = found;
+  const waiting = jobs.filter((j) => j.hold_state === 'held' && j.status === 'completed');
+  const left = jobs.filter((j) => linked.has(String(j.id)) && j.status !== 'completed');
+  if (isLocked(found) || !waiting.length || (!left.length && found.day >= etDateString())) return null;
+  // A free or prepaid job is on no invoice; one no longer linked, or repriced since its close, makes its own.
+  const owes = (j) => sendPrice(j) !== 0;
+  const alone = waiting.filter((j) => owes(j) && (!linked.has(String(j.id)) || repriced(j)));
+  const shared = waiting.filter((j) => linked.has(String(j.id)) && !alone.includes(j));
+  const bills = [...alone.map((j) => [j]), ...(shared.some(owes) ? [shared] : [])];
+  return {
+    jobs: namesOf(waiting, homes),
+    left: namesOf(left, homes),
+    invoices: bills.length,
+    total: totalOf(waiting, waiting.length, sendPrice),
+    to: [jobs[0].first_name, jobs[0].last_name].filter(Boolean).join(' '),
+    autopay: found.autopay && bills.length > 0,
+    // The invoices no text will carry: they stay drafts (linked-day-alerts.js reportUnsentInvoice). One text asked for by any job on a shared one, a free one too, is enough.
+    drafts: bills.filter((bill) => !(found.texts && bill.some((j) => j.text_asked))).length,
+  };
+}
 
 function boxOf(req, visitId, found) {
-  const { jobs, linked, locked } = found;
+  const { jobs, linked } = found;
   const office = req.techRole === 'admin';
   // A technician reads their own jobs only: another technician's job is counted, never shown, and hides the total.
   const mine = jobs.filter((j) => office || same(j.technician_id, req.technicianId));
-  if (mine.length < 2) return null;
   // With nothing linked yet, Link joins a job to the opened one: the opened one has nothing to join.
   const opened = jobs.find((j) => same(j.id, visitId));
   const canJoin = (job) => linked.size > 0 || (job !== opened && !opened.ownInvoice);
   const homes = new Set(mine.map((j) => j.address)).size;
+  const send = office ? sendOf(found, homes) : null;
+  if (mine.length < 2 && !send) return null;
   return {
     jobs: mine.map((j) => ({
       id: j.id,
@@ -267,11 +326,11 @@ function boxOf(req, visitId, found) {
       ownInvoice: j.ownInvoice,
       done: j.status === 'completed',
       linked: linked.has(String(j.id)),
-      canChange: office && !locked && !j.ownInvoice && canJoin(j),
+      canChange: office && !isLocked(found) && canLinkOn(found.day) && !j.ownInvoice && canJoin(j),
     })),
     count: linked.size,
     total: totalOf(mine.filter((j) => linked.has(String(j.id))), linked.size),
-    ...(office ? { stamp: stampOf(found) } : {}),
+    ...(office ? { stamp: stampOf(found), send } : {}),
   };
 }
 
@@ -294,28 +353,67 @@ function setAfter({ linked: now }, linkable, { visitId, jobId, linked }) {
 /** Links, unlinks and releases of one customer's day take turns. */
 const lockDay = (trx, customerId, day) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['linked.day', `${customerId}|${day}`]);
 
+const CHANGED = 'These jobs changed. Check the list and try again.';
+
+// One change by the office to the opened job's day: under the day's lock, on the day its box showed (`stamp`). Answers
+// the box as it is after `change`, or null when the visit is not there.
+const officeChange = (req, visitId, stamp, conn, change, { sending = false } = {}) => conn.transaction(async (trx) => {
+  const day = await dayOf(req, visitId, trx);
+  if (!day) return null;
+  const before = day.found;
+  if (!before) throw refuse(409, 'jobs_changed', CHANGED);
+  await lockDay(trx, before.customerId, before.day);
+  // A close-out saving its hold right now is on the list read below, or finds the group sent and goes out by itself (linked-day-hold.js).
+  if (sending) await trx('linked_day_groups').where({ customer_id: before.customerId, service_date: before.day }).forUpdate().first('id');
+  // Read again under the lock: the opened job may have moved to another day while the lock was awaited.
+  const found = (await dayOf(req, visitId, trx))?.found;
+  if (found && isLocked(found)) throw refuse(409, 'already_sent', 'These jobs were already sent.');
+  if (found?.day !== before.day || stampOf(found) !== stamp) throw refuse(409, 'jobs_changed', CHANGED);
+  await change(trx, found);
+  return readBox(req, visitId, trx);
+});
+
 /** The office links or unlinks one job of the opened job's day, given the `stamp` its box carried. Admins only. */
 async function setLink(req, visitId, { jobId, linked, stamp }, conn = db) {
   if (typeof linked !== 'boolean' || typeof stamp !== 'string') throw refuse(400, 'bad_choice', 'Choose Link or Unlink.');
-  return conn.transaction(async (trx) => {
-    const day = await dayOf(req, visitId, trx);
-    if (!day) return null;
-    await lockDay(trx, day.found?.customerId, day.found?.day);
-    // Read again under the lock: the opened job may have moved to another day while the lock was awaited.
-    const found = (await dayOf(req, visitId, trx))?.found;
-    const linkable = (found?.jobs || []).filter((j) => !j.ownInvoice).map((j) => String(j.id));
-    if (found?.locked) throw refuse(409, 'already_sent', 'These jobs were already sent.');
-    const together = found && found.day === day.found?.day && stampOf(found) === stamp
-      ? setAfter(found, linkable, { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked })
-      : null;
-    if (!together) throw refuse(409, 'not_linkable', 'These jobs changed. Check the list and try again.');
+  return officeChange(req, visitId, stamp, conn, async (trx, found) => {
+    const linkable = !canLinkOn(found.day) ? [] : found.jobs.filter((j) => !j.ownInvoice).map((j) => String(j.id));
+    const together = setAfter(found, linkable, { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked });
+    if (!together) throw refuse(409, 'not_linkable', CHANGED);
     const chosenAt = new Date();
     await trx('linked_day_choices').insert(linkable.map((id) => ({
       scheduled_service_id: id, service_date: found.day, linked: together.has(id), chosen_by: req.technicianId || null, chosen_at: chosenAt,
     }))).onConflict('scheduled_service_id').merge();
-    return readBox(req, visitId, trx);
   });
 }
+
+/**
+ * The office's Send: the finished jobs go out now and a linked job still open bills later by itself. Admins only. It only
+ * records the request; linked-day-release.js bills and sends within seconds, and tries again if that fails.
+ */
+async function requestSend(req, visitId, { stamp }, conn = db) {
+  if (typeof stamp !== 'string') throw refuse(400, 'bad_request', CHANGED);
+  return officeChange(req, visitId, stamp, conn, async (trx, found) => {
+    if (!sendOf(found, 1)) throw refuse(409, 'nothing_to_send', CHANGED);
+    const now = new Date();
+    // The prices and the Auto Pay answer the office said yes to: linked-day-release.js asks again when one is not the same by then.
+    for (const job of found.jobs.filter((j) => j.hold_state === 'held')) {
+      await trx('linked_day_jobs').where({ scheduled_service_id: job.id })
+        .update({ amount: sendPrice(job), submission: trx.raw('submission || ?::jsonb', [JSON.stringify({ saidAutopay: found.autopay })]) });
+    }
+    await trx('linked_day_groups').where({ customer_id: found.customerId, service_date: found.day, status: 'open' })
+      .update({ send_requested_at: now, send_requested_by: req.technicianId || null, next_check_at: now, updated_at: now });
+  }, { sending: true });
+}
+
+/** SQL: this visit's finished job waits to go out with its linked jobs. For two days only: after that it is overdue. */
+const waitingSql = (alias) => `EXISTS (SELECT 1 FROM linked_day_jobs ldj JOIN linked_day_groups ldg ON ldg.id = ldj.group_id
+  WHERE ldj.scheduled_service_id = ${alias}.id AND ldj.state <> 'sent' AND ldj.submission IS NOT NULL
+    AND ldg.service_date >= (now() AT TIME ZONE 'America/New_York')::date - 1)`;
+
+/** The same for one visit, whatever its age. */
+const isWaiting = async (scheduledServiceId, conn = db) => Boolean(await conn('linked_day_jobs')
+  .where({ scheduled_service_id: scheduledServiceId }).whereNot({ state: 'sent' }).whereNotNull('submission').first('group_id'));
 
 /** Under the mint lock: a job waiting for its linked jobs, or on their shared invoice until it is sent, gets no invoice of its own. */
 async function assertNotHeld(trx, scheduledServiceId) {
@@ -384,4 +482,7 @@ async function ridersTotal(conn, invoice, { oneCardOneJob = false, noCardRequest
   return Number(row?.total) || 0;
 }
 
-module.exports = { homeColumns, homeAddress, assertNotHeld, assertSharedBill, ridersTotal, linkedSet, loadDays, linkedVisitIds, readBox, setLink, lockDay, jobPrice, linkedJobsLive: live };
+module.exports = {
+  homeColumns, homeAddress, assertNotHeld, assertSharedBill, ridersTotal, linkedSet, loadDays, linkedVisitIds,
+  readBox, setLink, requestSend, waitingSql, isWaiting, lockDay, jobPrice, sendPrice, repriced, autopayOf, linkedJobsLive: live,
+};

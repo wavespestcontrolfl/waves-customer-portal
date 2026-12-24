@@ -49,10 +49,11 @@ const COMMITMENT_MAX_PAGES = 10;
 const REPLACED_NOTE = "Replaced by today's forgotten-money list";
 const CLEARED_NOTE = 'Cleared — no open forgotten-money items';
 
-// Canonical direct, service-record, and completion-packet visit -> invoice link.
+// Canonical direct, service-record, completion-packet and linked same-day jobs visit -> invoice link.
 const VISIT_INVOICE_LINK_SQL = `(i.scheduled_service_id = s.id
   OR EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = s.id AND i.service_record_id = sr.id)
-  OR EXISTS (SELECT 1 FROM visit_completion_packet_items pm2 WHERE pm2.invoice_id = i.id AND pm2.scheduled_service_id = s.id))`;
+  OR EXISTS (SELECT 1 FROM visit_completion_packet_items pm2 WHERE pm2.invoice_id = i.id AND pm2.scheduled_service_id = s.id)
+  OR EXISTS (SELECT 1 FROM linked_day_jobs ldj WHERE ldj.invoice_id = i.id AND ldj.scheduled_service_id = s.id))`;
 
 function parseJson(raw) {
   if (!raw) return null;
