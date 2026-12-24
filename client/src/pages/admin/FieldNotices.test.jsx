@@ -176,7 +176,10 @@ it("still opens the scoreboard while the month has no score, or when it does not
 it.each([["a technician", FieldNotices], ["an admin", AlertCards]])("opens the cards for %s who tapped a phone alert, and uses the link once", async (_who, Cards) => {
   answers["/tech/notifications"] = { notifications: [{ id: "n9", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
     payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100" } }] };
+  const intoView = vi.fn(); Element.prototype.scrollIntoView = intoView;
   show({}, "/admin/dispatch?tab=schedule&notices=1", Cards);
   expect(await screen.findByText("Gate is open")).toBeInTheDocument();
   expect(screen.getByText("/admin/dispatch?tab=schedule")).toBeInTheDocument();
+  expect(intoView).toHaveBeenCalledTimes(1);
+  delete Element.prototype.scrollIntoView;
 });
