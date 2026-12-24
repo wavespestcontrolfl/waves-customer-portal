@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../tech/DictationButton', () => ({
@@ -171,6 +171,38 @@ describe('EstimateTalkPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(calls.send).toHaveBeenCalled());
     expect(calls.save.mock.calls[0][0].clientNoteShown).toBe(true);
+  });
+
+  it.each([['lawn care', 'svcLawn'], ['tree and shrub care', 'svcTs'], ['mosquito', 'svcMosquito']])('asks for the lot when the lookup failed and nothing is known: %s', async (words, key) => {
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', [key]: true }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'How many sq ft is the lot?' }), { target: { value: '9,000' } });
+    expect(calls.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+    expect(calls.generate.mock.calls[0][0].lotSqFt).toBe('9000');
+  });
+
+  it('needs no lot for a service priced from its own size', async () => {
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcPreslab: true, preslabSqft: '2000' }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+  });
+
+  it('drops a Send that an edit overtook, so a later save cannot open it', async () => {
+    const edits = {};
+    function Overtaken() {
+      const [savedId, setSavedId] = useState(null);
+      edits.saveAgain = () => setSavedId('est-2');
+      // The first save comes back for an older version of the form, so nothing on screen is saved.
+      return <Screen form={{ svcPest: true }} over={{ savedId, save: async () => { calls.save(); return { id: 'est-1' }; } }} />;
+    }
+    render(<Overtaken />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls.save).toHaveBeenCalled());
+    await act(async () => {});
+    await act(async () => edits.saveAgain());
+    expect(calls.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls.send).toHaveBeenCalledTimes(1));
   });
 
   it('does not start a paid property lookup until a service is picked', () => {
