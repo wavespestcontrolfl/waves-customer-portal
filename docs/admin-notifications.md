@@ -473,7 +473,8 @@ customer's message by this rule.
   `metadata.laterUntil` passes it is listed and counted unread again. No push is sent then, and nothing runs on a timer.
   "Unread" on an admin row is always `UNREAD_SQL` / `unreadSql(alias)` / `isUnread` (bell-inbox.js), never a bare `read_at IS
   NULL`; a quiet rewrite of a row's whole metadata goes through `quietMetadata` (notification-service.js), which keeps the
-  row's own Later and Undo stamps.
+  row's own Later and Undo stamps. One reader still uses the bare form: dismissing a single live dashboard alert
+  (`dismissLiveAlerts`), so a stored copy whose Later is over stays unread until it is opened.
 - **Cleared, with Undo.** One line for the row that closed last in the past 10 minutes: this person's own Done, "Text sent" or
   "Estimate sent", or a close by a person's contact with the customer (`metadata.retired.undo`, and a returned missed call). A
   button's own work and a follow-up promise are never offered. Undo is the reopen; it ends the row's Later, stamps `metadata.keptOpenAt`, and only
