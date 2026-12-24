@@ -103,6 +103,24 @@ const SKIP = !process.env.DATABASE_URL;
     await expect(buy(ids[0], 15120)).rejects.toMatchObject({ code: 'quote_changed' });
   });
 
+  test('a product the branch is short of is named before Buy, and can still be bought', async () => {
+    const ids = await two();
+    const adapter = { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 15120, inStock: 1, short: ['B-2'] }) };
+    await answerQuotes(mockTrx, 0, { adapter });
+    expect(await shown()).toMatchObject({ state: 'ready', inStock: 1, short: ['Synthetic B-2'] });
+    expect(await buy(ids[0], 15120)).toEqual({ state: 'approved' });
+  });
+
+  test('by request only: nothing can be bought, and the office is told which product until it is tapped again', async () => {
+    const ids = await two();
+    await answerQuotes(mockTrx, 0, { adapter: fails({ refuse: 'by_request', vendorSku: 'B-2' }) });
+    expect(await shown()).toMatchObject({ state: 'stopped', why: 'Available by request only', name: 'Synthetic B-2' });
+    const key = `cart-stopped:${(await quoteOf(ids[0])).id}`;
+    const alerts = () => mockTrx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [key]);
+    expect(await alerts()).toHaveLength(1);
+    expect(JSON.stringify((await alerts())[0])).toContain('Available by request only (Synthetic B-2)');
+  });
+
   test('signed out or closed, the question waits for the next try; a full store cart is left for a person', async () => {
     const ids = await two();
     await expect(answerQuotes(mockTrx, 0, { adapter: fails({ runLevel: true }) })).rejects.toThrow('stopped');

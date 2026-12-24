@@ -529,6 +529,11 @@ class PushNotificationService {
     return sendSubscription(sub, { clearAlerts: keys });
   }
 
+  // One spoken alert to one Waves Admin iPhone (spoken-alert-push.js).
+  async sendToPhone(sub, notification) {
+    return sendSubscription(sub, notification);
+  }
+
   async deactivateStaffUser(adminUserId, connection = db) {
     if (!adminUserId) return 0;
     return connection('push_subscriptions')

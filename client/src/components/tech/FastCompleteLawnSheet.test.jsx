@@ -1608,12 +1608,11 @@ describe('the submit body', () => {
     expect(requests.find((r) => r.path.endsWith('/lawn-assessment/assess')).body.technicianNotes).toBe('Chinch bugs by the curb');
   });
 
-  test('a successful save shows the saved view and hands the response up', async () => {
+  test('a successful save goes straight on and hands the response up', async () => {
     const { onCompleted } = await openSheet();
     await analyzeAndComplete();
-    await screen.findByText('Next stop');
-    fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
-    expect(onCompleted).toHaveBeenCalledWith({ success: true, invoiceId: null });
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledWith({ success: true, invoiceId: null }));
+    expect(onCompleted).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -4238,7 +4237,7 @@ describe('the finished screen', () => {
   test('a completion with none shows no warning lines', async () => {
     await openSheet();
     await analyzeAndComplete();
-    expect(await screen.findByRole('button', { name: 'Next stop' })).toBeTruthy();
+    await screen.findByTestId('fast-complete-sent');
     expect(document.querySelectorAll('.tech-visit-card .tech-visit-status--warn')).toHaveLength(0);
   });
 });
