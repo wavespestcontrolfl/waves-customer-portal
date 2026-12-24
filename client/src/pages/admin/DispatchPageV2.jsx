@@ -777,6 +777,14 @@ function useReportToday(data, onToday) {
   }, [data, onToday]);
 }
 
+// Who is signed in, and a ref to it for requests that settle after a render.
+function useDispatchStaff(outlet) {
+  const staff = resolveDispatchStaff(outlet);
+  const ref = useRef(staff);
+  ref.current = staff;
+  return [staff, ref];
+}
+
 export default function DispatchPageV2({
   activeTab: requestedTab = "board",
   calendarRef,
@@ -826,9 +834,7 @@ export default function DispatchPageV2({
   // GATE_STATION_FAST_COMPLETE: with the map known ON, a termite or rodent bait
   // station visit also opens the sheet, which carries the station checks.
   const stationSheetOn = stationMapKnownOn(stationMap);
-  const dispatchStaff = resolveDispatchStaff(outlet);
-  const dispatchStaffRef = useRef(dispatchStaff);
-  dispatchStaffRef.current = dispatchStaff;
+  const [dispatchStaff, dispatchStaffRef] = useDispatchStaff(outlet);
   const [offlineSnapshotAt, setOfflineSnapshotAt] = useState(null);
   const fastCompleteOperatorId = fastCompleteOperatorOf(outlet);
   // The role AdminLayout verified; the stored copy only as a fallback (a failed
