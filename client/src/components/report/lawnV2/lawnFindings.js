@@ -83,8 +83,10 @@ function recordedFindings(data) {
   const titles = (data.findings || []).map((finding) => finding?.title).filter(isText);
   const all = [...new Set([...titles, ...observations].map((text) => text.trim()))].filter((text) => !NO_ISSUES.test(text));
   const proven = all.filter((text) => isLawnFindingSelection(text) || routine.has(text) || (snapshot && observations.includes(text)));
-  const cards = proven.map((text) => (routine.has(text) ? routineFinding(routine.get(text)) : libraryFinding(text))
-    || { title: 'From your technician', noun: null, kind: 'note', terms: [], saw: text });
+  const cards = proven.map((text) => ({
+    ...((routine.has(text) ? routineFinding(routine.get(text)) : libraryFinding(text)) || { title: 'From your technician', noun: null, kind: 'note', terms: [], saw: text }),
+    place: / Location: ([^.]+)\./.exec(text)?.[1],
+  }));
   return { cards, texts: proven, unproven: all.length > proven.length, clear: titles.some((title) => NO_ISSUES.test(title)) };
 }
 
@@ -109,6 +111,7 @@ function visitProducts(data, purposeOf) {
     app,
     kind: PURPOSE_KIND[purposeOf(app, 'lawn')] || 'other',
     targets: (app.targets || []).filter(isText).map(singular),
+    areas: zones.filter((zone) => (app.zone_ids || []).includes(zone.id)).map((zone) => zone.label),
     spot: isSpotTreatment(app),
     whole: app.methodInferred !== true && !isSpotTreatment(app) && wholeLawn && new Set(app.zone_ids || []).size >= zones.length,
   }));
@@ -128,10 +131,13 @@ function colorTreatment(products) {
   return full ? COPY.didFed : COPY.didFedPlain;
 }
 
+// A finding in one named yard is treated only by a product recorded in that yard.
+const reachesPlace = ({ areas }, place) => !PLACE[place] || areas.includes(place) || (/side yard/.test(place) && areas.includes('Side yards'));
+
 // Only a treatment this visit's products support is named; with no matching product the card claims nothing.
 function treatmentFor(finding, products) {
   if (finding.kind === 'color') return colorTreatment(products);
-  const used = CONTROL[finding.kind] ? products.filter((product) => product.kind === finding.kind && targetsFinding(product, finding.terms)) : [];
+  const used = CONTROL[finding.kind] ? products.filter((product) => product.kind === finding.kind && targetsFinding(product, finding.terms) && reachesPlace(product, finding.place)) : [];
   if (!used.length) return null;
   let line = COPY.didPlain;
   if (used.some(({ whole }) => whole)) line = COPY.didWhole;
@@ -225,8 +231,9 @@ function walkOnFor(data, products) {
   if (!context || !products.length || data.treatmentPerformed === false || data.reserviceReport) return null;
   const rule = context.condition?.rule;
   if (context.condition && !['dry', 'watered_in_and_dry'].includes(rule)) return null;
-  const longWait = (context.targets || []).some((target) => Number(target?.durationMin) > 60);
-  if (!rule && (longWait || products.some(({ app }) => hasOwnWait(app)))) return null;
+  // 30 minutes is the program's standard clock; any other figure was corrected by a person or set by a label, and stands.
+  const ownClock = (context.targets || []).some((target) => Number(target?.durationMin) !== 30);
+  if (!rule && (ownClock || products.some(({ app }) => hasOwnWait(app)))) return null;
   // The condition saved with the visit decides (the server already took the strictest label, and a granule its label says
   // to hold stays "dry"); with none saved, the strictest product does.
   const wateredIn = rule ? rule === 'watered_in_and_dry' : products.some(({ app }) => needsWaterIn(app));

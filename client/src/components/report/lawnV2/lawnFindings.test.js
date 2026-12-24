@@ -66,6 +66,15 @@ describe('what we found and what we did', () => {
     expect(did('Front yard', 'Back yard', 'Left side yard', 'Right side yard')).toBe(whole);
   });
 
+  it('a finding in one yard is not claimed by a product applied in another', () => {
+    const spot = (zone_ids) => [{ ...product('herbicide', { method: 'spot_treatment', targets: ['Pusley'] }), zone_ids }];
+    const did = (zone_ids, finding = PUSLEY) => story({ findings: [finding], applications: spot(zone_ids) }).cards[0].did;
+    expect(did(['a'])).toBeNull();
+    expect(did(['b'])).toBe('Spot-treated it with weed control.');
+    expect(did(['c'], PUSLEY.replace('Back yard', 'Left side yard'))).toBe('Spot-treated it with weed control.');
+    expect(did(['a'], PUSLEY.replace('Back yard', 'Left side yard'))).toBeNull();
+  });
+
   it('a suspected finding keeps its hedge, and a library finding with no treatment keeps the technician\'s statement', () => {
     const [patch, damp] = story({ findings: [
       'Circular patches of yellowing and declining turf were consistent with possible large patch. Location: Front yard.',
@@ -149,6 +158,8 @@ describe('walking on the lawn: the strictest product decides', () => {
     expect(walkOn([product('herbicide', { reentry_summary: 'Keep off for 24 hours.' })])).toBeNull();
     expect(walkOn([product('herbicide', { reentry_hours: null, reentry_summary: '' })])).toBeNull();
     expect(walkOn([FUNGICIDE], { targets: [{ durationMin: 720 }] })).toBeNull();
+    // a short window an admin corrected on the visit
+    expect(walkOn([FUNGICIDE], { targets: [{ durationMin: 45 }] })).toBeNull();
     expect(walkOn([])).toBeNull();
   });
 });
