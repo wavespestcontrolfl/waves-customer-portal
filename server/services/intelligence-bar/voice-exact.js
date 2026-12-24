@@ -4,9 +4,9 @@
 // message starts, but the words are cut from what was said, never taken from the model. Everything before them must be the
 // request itself ("text Jane Doe that"), and nothing may follow: a word that fits neither would be lost without a word.
 
-// A sign that means something ("10%", "José", "#4") is part of its word, so that a cut never loses it. Words are compared
+// A sign that means something ("10%", ".5", "José", "#4") is part of its word, so that a cut never loses it. Words are compared
 // without accents and signs.
-const tokens = (text) => [...String(text || '').matchAll(/[\p{L}\p{M}\p{N}\p{S}#%&@*]+(?:['’.,:/-][\p{L}\p{M}\p{N}\p{S}#%&@*]+)*/gu)]
+const tokens = (text) => [...String(text || '').matchAll(/(?:(?<!\S)[.-](?=\p{N}))?[\p{L}\p{M}\p{N}\p{S}#%&@*]+(?:['’.,:/-][\p{L}\p{M}\p{N}\p{S}#%&@*]+)*/gu)]
   .map((m) => ({ word: m[0].toLowerCase().replace(/[’']s$/, '').normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '') || m[0], raw: m[0].toLowerCase(), index: m.index, end: m.index + m[0].length }));
 
 const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer';

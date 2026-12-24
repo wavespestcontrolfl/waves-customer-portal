@@ -270,6 +270,39 @@ describe('three questions answered by code', () => {
   });
 });
 
+test('a street type he said must be the right one', async () => {
+  const late = (words, street, left_over = '') => check(words, { action: 'text_customer', person: 'Mary Smith', message: "I'm late", street, left_over });
+  expect((await late("text Mary Smith on Palm Avenue I'm late", 'Palm Avenue')).toolUse.input.customer_id).toBe('mary1');
+  for (const street of ['Palm Drive', 'Palm']) expect(await late("text Mary Smith on Palm Drive I'm late", street)).toMatchObject({ kind: 'full_bar', reason: 'street_not_matched' });
+  expect((await check('cancel Jane Doe on Bay Boulevard her visit', { action: 'cancel_visit', person: 'Jane Doe' })).kind).toBe('full_bar');
+});
+
+test('a monthly visit is not a bi-monthly one', async () => {
+  const cancel = (often) => check(`cancel Robert Fielding's ${often} lawn visit`, { action: 'cancel_visit', person: 'Robert Fielding', service: `${often} lawn` });
+  expect((await cancel('monthly')).kind).not.toBe('action');
+  for (const often of ['bimonthly', 'bi-monthly']) expect((await cancel(often)).toolUse.input.appointment_id).toBe('robert-lawn');
+});
+
+test('a message keeps the point of a number', async () => {
+  expect((await check('text Jane Doe .5 inches of water is enough', { action: 'text_customer', person: 'Jane Doe', message: '.5 inches of water is enough' })).toolUse.input.message).toBe('.5 inches of water is enough');
+});
+
+test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour'])('what the label decides goes to the usual path: %s', async (message) => {
+  expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'label_facts_first' });
+});
+
+test('"safe once it dries" is ours to say', async () => {
+  expect((await check("text Jane Doe it's safe once it dries", { action: 'text_customer', person: 'Jane Doe', message: "it's safe once it dries" })).kind).toBe('action');
+});
+
+test('"my next stop at Tom\'s" is no visit of another technician', async () => {
+  const find = { ...World.find, comingVisits: async (id) => (await World.find.comingVisits(id)).map((v) => ({ ...v, technician_id: 'somebody' })) };
+  const next = (words, over) => check(words, { action: 'next_visit', person: 'Tom Nguyen' }, over);
+  expect((await next("When's my next stop at Tom Nguyen's?")).kind).toBe('answer');
+  expect(await next("When's my next stop at Tom Nguyen's?", { find })).toMatchObject({ kind: 'full_bar', reason: 'another_question' });
+  expect((await next('When is Tom Nguyen booked next?', { find })).kind).toBe('answer');
+});
+
 test('a move that takes later visits of the plan along says how many', () => {
   const move = (occurrences) => VoiceFast.readBack({ name: 'reschedule_appointment', input: { new_date: '2026-12-24' } },
     { pinned_appointment: { customer_name: 'Jane Doe', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-22' }, ...(occurrences ? { series_move: { occurrences } } : {}) }, { contract: { effects: [] } });

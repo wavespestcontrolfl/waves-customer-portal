@@ -36,9 +36,8 @@ function mySchedule(stops, date, isToday) {
 
 const booked = (visit) => `${longDay(visit.date)}${visit.time ? ` at ${clockText(visit.time)}` : ''}. ${visit.service_type}.`;
 
-/** `visits` = what is booked, soonest first; `service` = the kind he asked for, and `fits` picks those visits. */
-function nextVisit(customer, visits, service, fits) {
-  const visit = service ? visits.find(fits) : visits[0];
+/** `visits` = what is booked, soonest first; `service` = the kind he asked for, `visit` = the first one of that kind. */
+function nextVisit(customer, visits, service, visit) {
   if (visit) return `${customer.name}'s next visit is ${booked(visit)}`;
   if (!visits.length) return `${customer.name} has no visit booked.`;
   return `${customer.name} has no ${service} visit booked. The next visit is ${booked(visits[0])}`;

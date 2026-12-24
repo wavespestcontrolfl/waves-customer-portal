@@ -18,8 +18,15 @@ const KNOWN = {
   next_visit: set(`${MANNER} ${VISIT} ${KINDS} when what day date time which see seeing again back due there out find show tell am anything anywhere`),
 };
 const TOLD_WHOLE = /\bcall(?=(?: \w+){0,4} off\b)|\bnot happening\b/gi; // "call it off"; "call her" is something else
-// "The Venice one on Elm Street": these say which customer.
-const WHERE = set('in at on over the one street st road rd avenue ave drive dr lane ln court ct circle cir way place pl');
+// "The Venice one on Elm Street": these say which customer, and must be right about the one found. "Palm Drive" is not Palm Avenue.
+const WHERE = set('in at on over the one');
+const STREET_TYPES = { street: 'st', road: 'rd', avenue: 'ave', av: 'ave', drive: 'dr', lane: 'ln', court: 'ct', circle: 'cir', place: 'pl', boulevard: 'blvd', terrace: 'ter', trail: 'trl', way: 'way' };
+const streetType = (word) => STREET_TYPES[word] || Object.values(STREET_TYPES).find((type) => type === word);
+/** Does this word only say where the customer lives, and rightly? `city`, `address` = of the customer found. */
+function saysWhere(word, { city = '', address = '' }) {
+  const home = plain(`${city} ${address}`);
+  return WHERE.has(word) || home.includes(word) || (Boolean(streetType(word)) && home.some((part) => streetType(part) === streetType(word)));
+}
 
 const plain = (text) => String(text || '').toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9 ]/g, ' ').split(' ').filter(Boolean);
 
@@ -27,9 +34,9 @@ const plain = (text) => String(text || '').toLowerCase().replace(/[’']s\b/g, '
 function unknownWords(action, { words, fields, customer, now }) {
   const day = Words.daysIn(Words.fold(words.replace(TOLD_WHOLE, ' ')), now);
   const rest = Words.timesIn(day.rest).times.reduceRight((left, { index, end }) => `${left.slice(0, index)} ${left.slice(end)}`, day.rest);
-  const his = new Set([fields.person, fields.street, fields.service, customer.city, customer.address, customer.name].flatMap(plain));
+  const his = new Set([fields.person, fields.service, customer.name].flatMap(plain));
   if (!/\b1\b/.test(words)) his.add('1'); // "the Venice one"
-  return plain(rest).filter((word) => !KNOWN[action].has(word) && !WHERE.has(word) && !his.has(word) && !his.has(word.replace(/s$/, '')));
+  return plain(rest).filter((word) => !KNOWN[action].has(word) && !saysWhere(word, customer) && !his.has(word) && !his.has(word.replace(/s$/, '')));
 }
 
-module.exports = { unknownWords };
+module.exports = { unknownWords, saysWhere, streetType };

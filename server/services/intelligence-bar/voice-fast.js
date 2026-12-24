@@ -19,7 +19,7 @@ const Spend = require('./voice-spend');
 const Words = require('./voice-words');
 const { saidExactly, withoutSaid } = require('./voice-exact');
 const { nextStop, mySchedule, nextVisit, clockText } = require('./voice-answers');
-const { unknownWords } = require('./voice-known-words');
+const { unknownWords, saysWhere, streetType } = require('./voice-known-words');
 const { holdsCode } = require('./house-note-tools');
 const { isPlacedOrLegacyDateOnly, placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
@@ -90,7 +90,7 @@ async function comingVisits(customerId, now = new Date()) {
   const { liveStops } = require('../visit-tech-relay');
   const rows = await liveStops(db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now)), db)
     .whereRaw(placedOrLegacySql()).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
-    .select('id', 'scheduled_date', 'window_start', 'service_type', 'property_id');
+    .select('id', 'scheduled_date', 'window_start', 'service_type', 'property_id', 'technician_id');
   return rows.map((row) => ({ ...row, date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
 }
 
@@ -130,7 +130,9 @@ function namedAs(everyone, fields, words) {
 function livingAt(found, street, words, person) {
   const said = ` ${norm(words)} `;
   if (!street) return found.filter((c) => norm(c.city) && ['in', person, 'the'].some((before) => said.includes(` ${before} ${norm(c.city)} ${before === 'the' ? 'one ' : ''}`)));
-  return found.filter((c) => saidIn(street, words) && [streetKey(c.address_line1), streetKey(c.address_line1).replace(/^\d+ /, '')].includes(street));
+  const type = new RegExp(` ${street} ([a-z]+) `).exec(said)?.[1]; // "Palm Drive" is not Palm Avenue
+  return found.filter((c) => saidIn(street, words) && [streetKey(c.address_line1), streetKey(c.address_line1).replace(/^\d+ /, '')].includes(street)
+    && (!streetType(type) || saysWhere(type, { address: c.address_line1 })));
 }
 
 // His message or note is for the customer or about the home. A city in it ("we are in Bradenton") does not say who is meant.
@@ -197,11 +199,10 @@ function visitNotFollowed(action, words) {
 }
 
 // The same kind of service (pest, lawn, mosquito); a service with no kind of its own is matched by its name.
-const HOW_OFTEN = /\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time)\b/g;
+const howOften = (service) => norm(service).replace(/\b(bi|semi) (?=[a-z])/g, '$1').match(/\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time)\b/g) || [];
 function sameService(visit, service) {
   const { tag } = classifyAppointmentType(service);
-  const often = norm(service).match(HOW_OFTEN) || []; // her monthly visit is not the quarterly one
-  if (!often.every((word) => norm(visit.service_type).includes(word))) return false;
+  if (!howOften(service).every((word) => howOften(visit.service_type).includes(word))) return false; // her monthly visit is not the bi-monthly one
   return tag === 'general' ? norm(visit.service_type).includes(norm(service)) : classifyAppointmentType(visit.service_type).tag === tag;
 }
 
@@ -361,10 +362,17 @@ const A_CODE = /\b(?:codes?|pin|password|combo|combination|keypad|lockbox)\b/;
 // around his own that need no place on the card.
 const knownWords = (fields, { customer }) => [fields.person, `${norm(fields.person)}s`, customer.city, ...norm(fields.street).split(' ').filter((word) => onlyWhere(word, customer))].join(' ');
 
+// A text that calls a treatment safe, or says how long to stay off, must follow the label: today's path has those facts and rules.
+// "Safe once dry" is our own way to say it (AGENTS.md).
+const ABOUT_SAFETY = /\b(?:safe(?:ly)?(?! (?:once|when|as soon as) (?:\w+ ){0,3}dr(?:y|ies|ied)\b)|harmless|(?:non ?)?toxic|poison(?:ous)?|re ?entry|epa)\b|\b(?:keep|stay|wait|dry|dries|leave|let)\b.*\b(?:\d+|an?|few|couple(?: of)?) (?:minutes?|hours?|days?)\b/;
+// "When is MY next stop at Tom's": another technician's visit is no answer.
+const HIS_OWN = /\b(?:my|i)\b/;
+
 const BUILD = {
   async text_customer(fields, ctx) {
     const { customer, exact } = ctx;
     const message = saidExactly('message', fields.message, exact, knownWords(fields, ctx));
+    if (message && ABOUT_SAFETY.test(norm(Words.fold(message)))) return bar('label_facts_first');
     return message ? call('send_sms', { customer_id: customer.id, message }) : bar('message_not_exact');
   },
   async house_note(fields, ctx) {
@@ -377,11 +385,13 @@ const BUILD = {
     if (unknownWords('cancel_visit', { ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
-  async next_visit(fields, { customer, visits, words, now }) {
+  async next_visit(fields, { customer, visits, words, now, technicianId }) {
     const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
     const time = Words.timesIn(day.rest);
     if (day.days.length || day.unsupported || time.times.length || time.unsupported || unknownWords('next_visit', { words, fields, customer, now }).length) return bar('another_question');
-    return reply(nextVisit(customer, visits, fields.service, (v) => sameService(v, fields.service)));
+    const next = visits.find((v) => !fields.service || sameService(v, fields.service));
+    if (HIS_OWN.test(norm(words)) && next && String(next.technician_id) !== String(technicianId)) return bar('another_question');
+    return reply(nextVisit(customer, visits, fields.service, next));
   },
   async move_visit(fields, { said, visit }) {
     if (!said.day && !said.time) return ask('no_day', 'What day and time should it move to?');
@@ -531,8 +541,7 @@ function leftOver(fields, words) {
 }
 
 // "The Venice one on Elm Street": words left over that only say which customer, and are right about the one found.
-const WHERE = new Set('in at on over the one street st road rd avenue ave drive dr lane ln court ct circle cir way place pl'.split(' '));
-const onlyWhere = (left, { city = '', address = '' }) => left.split(' ').every((word) => !word || WHERE.has(word) || `${city} ${address}`.split(' ').includes(word));
+const onlyWhere = (left, customer) => left.split(' ').every((word) => !word || saysWhere(word, customer));
 
 // The fields each action puts on its card or checks. Anything else the model heard ("with Adam" on a move or a booking)
 // would be lost without a word: today's path. In his message or note they are his words, and one outside it is refused
@@ -594,7 +603,7 @@ async function ground(heard, { words, screen = {}, now = new Date(), find = LOOK
   const person = await whoIsMeant(fields, { words, screen, find });
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
-  const ctx = { ...person, exact: words, words: withoutStreet(fields, words, person.customer), screen, now, find, said: {} };
+  const ctx = { ...person, exact: words, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
   if (WITH_A_DAY.has(fields.action)) {
     ctx.said = readSaid(fields, ctx.words, now);
     if (ctx.said.kind) return ctx.said;

@@ -27,7 +27,7 @@ const visits = [
   ['alice-lawn', 'alice', '2027-01-06', '11:00', 'Bi-Monthly Lawn Care Service'],
   ['john-pest', 'john', '2026-12-29', '15:00', 'Quarterly Pest Control Service'],
   ['jon-pest', 'jon', '2027-01-05', '09:00', 'Quarterly Pest Control Service'],
-].map(([id, customer_id, date, time, service_type]) => ({ id, customer_id, date, time, service_type, property_id: null }));
+].map(([id, customer_id, date, time, service_type]) => ({ id, customer_id, date, time, service_type, property_id: null, technician_id: 'adam' }));
 
 const nameOf = (id) => { const c = customers.find((x) => x.id === id); return `${c.first_name} ${c.last_name}`; };
 /** screenOf('jane-pest') = that visit is open; screenOf('jane') = that customer; screenOf('') = nothing. */
