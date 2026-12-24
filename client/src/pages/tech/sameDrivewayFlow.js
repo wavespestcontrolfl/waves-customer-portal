@@ -146,8 +146,7 @@ const isStaleStageSnapshot = (cur, hold) => Boolean(
 );
 
 function mergeServerActiveHolds(prev, stops) {
-  if (!Array.isArray(stops) || !stops.length) return { next: prev, droppedCompleted: [] };
-  const services = stops.flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
+  const services = (Array.isArray(stops) ? stops : []).flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
   let changed = false;
   const next = { ...prev };
   const droppedCompleted = [];
@@ -177,6 +176,22 @@ function leftoverOf(hold, staged, operatorId) {
   if (staged?.status === 'committing') return { ...hold, status: 'committing' };
   return staged?.status === 'committed' ? sentRowOf(hold, staged.result, operatorId) : null;
 }
+
+function withoutHold(holds, serviceId) {
+  if (!holds[serviceId]) return holds;
+  const next = { ...holds };
+  delete next[serviceId];
+  return next;
+}
+// `row` null: the closeout is settled. A send that is still running never brings back a row that was taken off meanwhile.
+function withPolledRow(holds, serviceId, row) {
+  if (!row) return withoutHold(holds, serviceId);
+  return row.status === 'sent' || holds[serviceId] ? { ...holds, [serviceId]: row } : holds;
+}
+const isDue = (hold) => {
+  const sendAt = hold.sendAfter ? Date.parse(hold.sendAfter) : 0;
+  return !Number.isFinite(sendAt) || Date.now() + 200 >= sendAt;
+};
 
 export function useBackgroundStagedHolds({ request, onCommitted, stops = [], operatorId = null }) {
   const [holdsById, setHoldsById] = useState(() => readStoredHolds(operatorId));
@@ -231,8 +246,7 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
 
   const clearHold = useCallback((serviceId) => {
     if (!serviceId) return;
-    const id = String(serviceId);
-    setHoldsById((prev) => { if (!prev[id]) return prev; const next = { ...prev }; delete next[id]; return next; });
+    setHoldsById((prev) => withoutHold(prev, String(serviceId)));
   }, []);
 
   const activeKey = Object.values(holdsById).filter(isActiveBackgroundHold).map((h) => `${h.serviceId}:${h.stageId}:${h.status}`).join('|');
@@ -240,23 +254,16 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     if (!activeKey || !operatorId || typeof request !== 'function') return undefined;
     let cancelled = false;
     const pollDue = async () => {
-      for (const hold of Object.values(holdsRef.current).filter(isActiveBackgroundHold)) {
-        const sendAt = hold.sendAfter ? Date.parse(hold.sendAfter) : 0;
-        if (Number.isFinite(sendAt) && Date.now() + 200 < sendAt) continue;
+      for (const hold of Object.values(holdsRef.current).filter((h) => isActiveBackgroundHold(h) && isDue(h))) {
         try {
           const res = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`);
           if (cancelled) return;
-          const next = res?.staged || null;
-          const updated = holdRowFromPoll(hold, next);
-          if (!updated) {
-            const left = next?.status === 'committed' ? sentRowOf({ ...hold, serviceRow: hold.serviceRow || rowsRef.current.get(hold.serviceId) }, next.result, operatorId) : null;
-            if (left) setHoldsById((prev) => ({ ...prev, [hold.serviceId]: left }));
-            else clearHold(hold.serviceId);
-            if (next?.status === 'committed') {
-              onCommittedRef.current?.(hold.serviceId); // with the clear above, so the stop never reads as open in between
-              await clearSettledBackgroundAttempt(hold.serviceId, operatorId, next?.idempotencyKey || hold.idempotencyKey);
-            }
-          } else setHoldsById((prev) => (prev[hold.serviceId] ? { ...prev, [hold.serviceId]: updated } : prev));
+          const staged = res?.staged || null;
+          const row = holdRowFromPoll(hold, staged) || leftoverOf({ ...hold, serviceRow: hold.serviceRow || rowsRef.current.get(hold.serviceId) }, staged, operatorId);
+          setHoldsById((prev) => withPolledRow(prev, hold.serviceId, row));
+          if (staged?.status !== 'committed') continue;
+          onCommittedRef.current?.(hold.serviceId); // with the change above, so the stop never reads as open in between
+          await clearSettledBackgroundAttempt(hold.serviceId, operatorId, staged.idempotencyKey || hold.idempotencyKey);
         } catch (err) {
           if (!cancelled && (err?.status === 403 || err?.status === 404)) clearHold(hold.serviceId);
         }
@@ -377,6 +384,13 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
 const visitRowOf = (stops, id) => (Array.isArray(stops) ? stops : []).flatMap((stop) => stop?.services || [])
   .find((row) => String(row?.id) === String(id)) || { id };
 
+// A finished visit's own page closes with it, back to the day, where the next visit is first.
+export function useLeaveVisitPage(visitKey, setSearchParams) {
+  return useCallback(() => {
+    if (visitKey) setSearchParams((params) => { params.delete('visit'); return params; });
+  }, [visitKey, setSearchParams]);
+}
+
 export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule, onFinished = null }) {
   const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
@@ -433,6 +447,7 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
 
   return {
     sentVisit,
+    finishVisit: (serviceId) => { clearHold(serviceId); fetchSchedule(); onFinished?.(); },
     holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor, handleEnRoute,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
     guardProps: {

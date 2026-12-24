@@ -877,7 +877,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   if (stop) return <ActionFeedback error={!!ctx.loadError} className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   if (reportFlow) {
     return (
-      <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
+      <StagedSheetBody submission={submission} driveway={service.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
         <PreviewGuardNotice ctx={ctx} />
         <ReportFlowForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />

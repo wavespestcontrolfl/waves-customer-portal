@@ -26,6 +26,7 @@ vi.mock('../../components/ServiceRecapModal', () => ({ default: () => null }));
 vi.mock('../admin/ProjectsPage', () => ({ ProjectDetail: () => null }));
 vi.mock('./VisitBriefPanel', () => ({ default: ({ stop }) => <p>Property brief for {stop.primary.id}</p> }));
 vi.mock('./sameDrivewayFlow', () => ({
+  useLeaveVisitPage: () => () => {},
   BackgroundHoldStrip: () => null,
   DriveOffGuardModal: () => null,
   useDrivewaySheetBridge: ({ rawHandleEnRoute } = {}) => {

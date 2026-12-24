@@ -40,15 +40,21 @@ function reportNotSent(result) {
 
 const followupToBook = (result) => Boolean(result?.followupSuggestion?.required && result.followupSuggestion.suggestedDate);
 
+// In the order the strip names them.
+const NEEDS = [
+  ['payment due', (result, at) => at.collects && collectibleBill(result)],
+  ['report not sent', reportNotSent],
+  ['follow-up to book', (result, at) => at.followupBooking && followupToBook(result)],
+  ['check products', (result) => completionAdvisoriesOf(result).length > 0],
+  ['new lead', (result) => result?.fieldSpotFlag?.status === 'created' && getAdminUser()?.role === 'admin'],
+  ['review code', (_result, at) => at.visitId && isPaidByTap(at.visitId)],
+];
+
 /**
  * The first thing left to do, in a few words for the strip, or '' for nothing.
  * `collects`: this screen is where the bill is taken. `followupBooking`: the visit offers its follow-up in one tap.
  */
 export function finishedVisitNeeds(result, { visitId = null, collects = true, followupBooking = false } = {}) {
-  if (collects && collectibleBill(result)) return 'payment due';
-  if (reportNotSent(result)) return 'report not sent';
-  if (followupBooking && followupToBook(result)) return 'follow-up to book';
-  if (completionAdvisoriesOf(result).length) return 'check products';
-  if (result?.fieldSpotFlag?.status === 'created' && getAdminUser()?.role === 'admin') return 'new lead';
-  return visitId && isPaidByTap(visitId) ? 'review code' : '';
+  const first = NEEDS.find(([, isLeft]) => isLeft(result, { visitId, collects, followupBooking }));
+  return first ? first[0] : '';
 }

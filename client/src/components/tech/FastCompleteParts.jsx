@@ -411,15 +411,12 @@ function useStraightToNext(leaving, { service, onCompleted }) {
 }
 
 // Only what still needs someone (owner 2026-12-23): the header already names the visit, so with nothing left there is no card.
-// `children` is the sheet's own lines. `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
-export function SavedView({ service, notice, response, onCompleted, reviewCode = true, stay = false, collects = true, followupBooking = false, doneLabel = 'Next stop', children }) {
-  const leaving = !stay && !notice && !finishedVisitNeeds(response, { visitId: service?.id, collects, followupBooking });
-  useStraightToNext(leaving, { service, onCompleted });
+// `children` is the sheet's own lines.
+function FinishedScreen({ service, notice, response, onCompleted, reviewCode = true, doneLabel = 'Next stop', children }) {
   const advisories = completionAdvisoriesOf(response);
   const paidByTap = usePaidByTap(service?.id);
   const [texting, setTexting] = useState(false);
   const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
-  if (leaving) return <div hidden data-testid="fast-complete-sent">{children}</div>;
   return (
     <div className="tech-visit-body" data-testid="fast-complete-sent">
       <div className="tech-visit-card empty:hidden [&>p:last-child]:!mb-0">
@@ -439,6 +436,15 @@ export function SavedView({ service, notice, response, onCompleted, reviewCode =
       </div>
     </div>
   );
+}
+
+// `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
+export function SavedView({ stay = false, collects = true, followupBooking = false, ...view }) {
+  usePaidByTap(view.service?.id); // a tap can land while this is open, and then the review code is left to do
+  const leaving = !stay && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects, followupBooking });
+  useStraightToNext(leaving, view);
+  if (leaving) return <div hidden data-testid="fast-complete-sent">{view.children}</div>;
+  return <FinishedScreen {...view} />;
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small
