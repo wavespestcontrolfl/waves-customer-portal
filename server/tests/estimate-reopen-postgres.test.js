@@ -194,6 +194,14 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
     await expectReopened(b, await tap(b));
   });
 
+  test("another home's reopen never brings back a plan restart quote at its old price", async () => {
+    const group = { estimate_group_id: crypto.randomUUID() };
+    const [home, restart] = [await seed(group), await seed({ ...group, source: 'plan_restart' })];
+    await expectReopened(home, await tap(home));
+    const { status, expires_at: expiresAt, extension_auto_granted_at: reopenedAt } = await rowOf(restart);
+    expect({ status, expiresAt, reopenedAt }).toEqual({ status: 'expired', expiresAt: restart.expires_at, reopenedAt: null });
+  });
+
   test.each([
     ['accepted', { status: 'accepted' }],
     ['declined', { status: 'declined' }],

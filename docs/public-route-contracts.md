@@ -6098,7 +6098,9 @@ locked row), or a row that was accepted, declined, archived or unpublished
 since the preflight, is the generic 404; any other failure is a 500 and
 the card says to call. `extension_auto_granted_at` is when the estimate was
 last reopened (the returning-visitor strip reads it) and limits nothing;
-`extension_requested_at` is no longer written. Every reopen raises an in-app
+`extension_requested_at` is no longer written. A grouped extension,
+from the customer or from staff, never revives or re-dates a `plan_restart`
+sibling: it always sells at a current price. Every reopen raises an in-app
 admin notification (retried once, error-logged on double failure); response
 carries only
 success/autoExtended/expiresAt/smsSent/emailSent — no PII),

@@ -104,6 +104,11 @@ function extensionStatusUpdate(estimate = {}, now = new Date()) {
  *   changed between read and guarded write) so route callers can pass them
  *   straight through.
  */
+// A plan restart quote always sells at a current price: the Restart button
+// re-prices it (isEstimateExtensionRequestEligible), so another home's
+// extension never brings its old price back.
+const PLAN_RESTART_ABSENT_SQL = "COALESCE(source, '') <> 'plan_restart'";
+
 // The grouped siblings an extension REVIVES (the sibling update below):
 // same group, unarchived, unlocked, sent / viewed / expired / send_failed
 // with delivery evidence. Judged BEFORE any mutation (uncapped codex P0 r20:
@@ -127,6 +132,7 @@ function revivableSiblingsQuery(database, estimate) {
     // revived below (GH codex P2 r26).
     .whereRaw("COALESCE(estimate_data->'estimatorEngine'->>'linkage_invalidated_at', '') = ''")
     .whereRaw("COALESCE(estimate_data->'estimatorEngine'->>'invalidation_pending_at', '') = ''")
+    .whereRaw(PLAN_RESTART_ABSENT_SQL)
     // A plan offer's quote ends on its own date and is never revived (the sibling update below).
     .whereRaw(require('./plan-offer-estimate').PLAN_OFFER_ABSENT_SQL);
 }
@@ -640,6 +646,7 @@ async function extendEstimate({
         // the group renderer drops it as off-surface (codex r23 P2).
         .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
         .whereRaw(require('./proposal-bid').FIXED_BID_VALIDITY_ABSENT_SQL)
+        .whereRaw(PLAN_RESTART_ABSENT_SQL)
         // A plan offer's quote (plan-offer-estimate.js; owner 2026-11-19) is good until its own end date,
         // with the setup fee waived. Its own link cannot ask for an extension
         // (isEstimateExtensionRequestEligible), and a grouped sibling's extension, from the customer or from
