@@ -4493,6 +4493,17 @@ function ReserviceReadyLine({ context, mode, token }) {
   );
 }
 
+// What a product's own label asks for ("Leave the placements undisturbed"), as the standard product card prints it.
+function productPrecautions(app) {
+  const petsKids = app?.product?.report_copy?.pets_kids;
+  return petsKids ? [sanitizeReentryCopy(petsKids)] : [applicationPrecautionSummary(app), applicationReentrySummary(app)].filter(Boolean);
+}
+
+// True when the lead itself draws, so the report tools print at its end and not at the top.
+function reserviceLeadActive(data, mode, lawnLayoutOn) {
+  return pestLeadOrderActive(data, mode, lawnLayoutOn) && reserviceLeadView(data, mode) !== null;
+}
+
 // The re-service lead when the payload carries its items; otherwise `children`, the standard pest layout.
 function ReserviceLeadReport({ data, mode, token, tools, children }) {
   const view = reserviceLeadView(data, mode);
@@ -4503,7 +4514,9 @@ function ReserviceLeadReport({ data, mode, token, tools, children }) {
       slots={{
         technician: <TechnicianVisitLine data={data} />,
         readiness: data.dynamicContext?.reentry ? <ReserviceReadyLine context={data.dynamicContext.reentry} mode={mode} token={token} /> : null,
-        upcoming: <PlanSummaryCard data={{ ...data, planSummary: null }} mode={mode} />,
+        // One of the two draws: the server either merges the visits into the plan card or sends them for their own.
+        upcoming: <><PlanSummaryCard data={{ ...data, planSummary: null }} mode={mode} /><UpcomingVisitsCard data={data} mode={mode} /></>,
+        precautions: productPrecautions,
         review: <ReviewRequestCard data={data} token={token} mode={mode} placement="top" />,
         poison: <PoisonControlNote data={data} listsProducts showApplicator />,
         tools,
@@ -4840,7 +4853,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             render at the TOP of EVERY service report, above the Waves AI
             bar. Exception: a re-service lead report puts the answer first
             and prints both at the end (owner 2026-12-24). */}
-        {!reserviceLeadView(data, mode) && reportTools}
+        {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
 
         {/* Ask Waves floats with the customer: sticky under the shell header for
             the whole scroll (owner ask 2026-07-09). Live only — the pdf/static
