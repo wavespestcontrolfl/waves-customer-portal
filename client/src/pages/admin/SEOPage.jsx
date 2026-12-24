@@ -5,7 +5,7 @@ import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { etDateString, formatETDate, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
-import { SeoReadState, useSeoAction, useSeoRead } from "./seo/seoRequests";
+import { SeoReadState, SeoRefreshFailed, useSeoAction, useSeoRead } from "./seo/seoRequests";
 import {
   Search,
   UploadCloud,
@@ -661,6 +661,7 @@ function GeoGridTab() {
       </div>
       {scan.error && <ActionFeedback error className="[margin-bottom:16px]">{scan.error}</ActionFeedback>}
       {csv.error && <ActionFeedback error className="[margin-bottom:16px]">{csv.error}</ActionFeedback>}
+      <SeoRefreshFailed read={heatRead} what="Heat map" className="[margin-bottom:16px]" />
 
       {editingKw && (
         <UiCard className="[padding:14px] [margin-bottom:16px]">
@@ -6456,6 +6457,7 @@ function SiteAuditTab() {
           </Button>
         )}{" "}
         {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
+        <SeoRefreshFailed read={read} what="Site audit" />
       </UiCard>
     );
   const { latestRun: run, pages, issues, history } = data;
@@ -6573,6 +6575,7 @@ function SiteAuditTab() {
         )}{" "}
       </div>
       {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
+      <SeoRefreshFailed read={read} what="Site audit" />
       {/* Top Issues Summary */}
       {issues.length > 0 && (
         <UiCard className="p-6">

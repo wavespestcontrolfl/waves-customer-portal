@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SeoReadState, useSeoAction, useSeoRead } from "./seoRequests";
+import { SeoReadState, SeoRefreshFailed, useSeoAction, useSeoRead } from "./seoRequests";
 
 afterEach(cleanup);
 
@@ -55,6 +55,32 @@ describe("useSeoRead", () => {
     expect(result.current.data).toEqual({ n: 1 });
     await act(async () => second.resolve({ n: 2 }));
     expect(result.current.data).toEqual({ n: 2 });
+  });
+
+  it("keeps the last answer when the same read fails on a re-read, and says why", async () => {
+    const read = vi.fn().mockResolvedValueOnce({ n: 1 }).mockRejectedValueOnce(new Error("Synthetic outage")).mockResolvedValueOnce({ n: 3 });
+    const { result } = renderHook(() => useSeoRead(read));
+    await waitFor(() => expect(result.current.data).toEqual({ n: 1 }));
+
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.error).toBe("Synthetic outage"));
+    expect(result.current.data).toEqual({ n: 1 });
+
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.data).toEqual({ n: 3 }));
+    expect(result.current.error).toBe("");
+  });
+
+  it("does not keep one choice's answer under another choice whose read failed", async () => {
+    const read = (period) => (period === "week" ? Promise.resolve({ rows: "week" }) : Promise.reject(new Error("Synthetic outage")));
+    const { result, rerender } = renderHook(({ period }) => useSeoRead(() => read(period), period), {
+      initialProps: { period: "week" },
+    });
+    await waitFor(() => expect(result.current.data).toEqual({ rows: "week" }));
+
+    rerender({ period: "month" });
+    await waitFor(() => expect(result.current.error).toBe("Synthetic outage"));
+    expect(result.current.data).toBeNull();
   });
 
   it("does not ask again when only the function is new, as it is on every render", async () => {
@@ -111,6 +137,22 @@ describe("useSeoAction", () => {
     expect(result.current.error).toBe("Synthetic outage");
     await act(() => result.current.run(() => Promise.resolve()));
     expect(result.current.error).toBe("");
+  });
+});
+
+describe("SeoRefreshFailed", () => {
+  it("says a re-read failed only while the last answer is still on screen, and asks again on Retry", () => {
+    const reload = vi.fn();
+    const { container, rerender } = render(<SeoRefreshFailed read={{ data: { n: 1 }, error: "", reload }} what="Site audit" />);
+    expect(container).toBeEmptyDOMElement();
+    // No answer on screen: SeoReadState says it, not this line.
+    rerender(<SeoRefreshFailed read={{ data: null, error: "Synthetic outage", reload }} what="Site audit" />);
+    expect(container).toBeEmptyDOMElement();
+
+    rerender(<SeoRefreshFailed read={{ data: { n: 1 }, error: "Synthetic outage", reload }} what="Site audit" />);
+    expect(screen.getByText("Site audit not refreshed: Synthetic outage")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
 

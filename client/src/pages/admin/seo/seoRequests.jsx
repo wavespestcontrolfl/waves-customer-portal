@@ -5,7 +5,8 @@ import { ActionFeedback } from "../../../components/ui";
 // Calls `read`, and again when `key` changes or `reload` is called. Only the newest call
 // may answer, so a slow answer for an earlier choice is dropped, and a failed read reports
 // `error` instead of passing for "nothing here". The last good answer stays in `data` while
-// a newer read is on its way. A key that is not known yet (null) asks nothing and waits.
+// a newer read is on its way, and when a re-read for the same key fails: the view keeps what
+// it shows and says the refresh failed. A key that is not known yet (null) asks nothing and waits.
 export function useSeoRead(read, key = "") {
   const [state, setState] = useState({ data: null, error: "", loading: true });
   const [attempt, setAttempt] = useState(0);
@@ -17,8 +18,8 @@ export function useSeoRead(read, key = "") {
     let newest = true;
     setState((s) => ({ ...s, error: "", loading: true }));
     latest.current().then(
-      (data) => newest && setState({ data, error: "", loading: false }),
-      (e) => newest && setState({ data: null, error: e?.message || "Request failed", loading: false }),
+      (data) => newest && setState({ data, of: key, error: "", loading: false }),
+      (e) => newest && setState((s) => ({ ...s, data: s.of === key ? s.data : null, error: e?.message || "Request failed", loading: false })),
     );
     return () => {
       newest = false;
@@ -36,6 +37,12 @@ export function SeoReadState({ read, what }) {
       {read.error ? `${what} unavailable: ${read.error}` : `${what} unavailable.`}
     </ActionFeedback>
   );
+}
+
+// A re-read failed and the last answer is still on screen: one line that says so, with Retry.
+export function SeoRefreshFailed({ read, what, className }) {
+  if (!read.error || read.data == null) return null;
+  return <ActionFeedback error onRetry={read.reload} className={className}>{what} not refreshed: {read.error}</ActionFeedback>;
 }
 
 // One press at a time: `busy` holds what is running and `error` why the last press

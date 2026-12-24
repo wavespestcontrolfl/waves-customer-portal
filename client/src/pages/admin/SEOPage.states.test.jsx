@@ -326,6 +326,27 @@ describe("Grid", () => {
     await act(async () => vi.advanceTimersByTimeAsync(60000));
     expect(fetch.mock.calls.length).toBe(asked);
   });
+
+  it("keeps the last heat map and says so when the read after a scan fails", async () => {
+    let heatAnswer = heat;
+    route([
+      named,
+      ["/admin/seo/geo-grid/heatmap", () => heatAnswer()],
+      [posts("/admin/seo/geo-grid/run"), () => respond({ started: true })],
+      ["/admin/seo/geo-grid", () => config()],
+    ]);
+    renderPage("?workspace=performance&view=geo-grid");
+    const run = await screen.findByRole("button", { name: "Run scan" });
+    await screen.findByText("Avg rank");
+
+    vi.useFakeTimers();
+    heatAnswer = outage;
+    fireEvent.click(run);
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(screen.getByText("Heat map not refreshed: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("Avg rank")).toBeInTheDocument();
+    expect(screen.queryByText(/No scan yet/)).not.toBeInTheDocument();
+  });
 });
 
 describe("Health", () => {
@@ -360,5 +381,19 @@ describe("Health", () => {
     expect(await screen.findByText("Synthetic outage")).toBeInTheDocument();
     expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
     expect(within(screen.getByText(/Last audit:/).parentElement).getByRole("button", { name: "Re-run Audit" })).toBeEnabled();
+  });
+
+  it("keeps the last audit on screen when the read after a new run fails, and reads again on Retry", async () => {
+    let reads = 0;
+    route([["/admin/seo/audit", () => (++reads === 2 ? outage() : audit())], [posts("/admin/seo/audit/run"), () => respond({ ok: true })]]);
+    renderPage("?workspace=technical&view=site-audit");
+    fireEvent.click(await screen.findByRole("button", { name: "Re-run Audit" }));
+    expect(await screen.findByText("Site audit not refreshed: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(/not refreshed/)).not.toBeInTheDocument());
+    expect(reads).toBe(3);
+    expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
   });
 });
