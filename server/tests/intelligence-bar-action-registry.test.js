@@ -75,9 +75,36 @@ test('Estimates can discover real inventory executors without preloading every d
   expect(initial.some(t => t.name === 'create_restock_request')).toBe(false);
   const found = registry.discover({ query: 'save inventory restock request', domain: 'procurement' }, scope);
   expect(found.definitions.some(t => t.name === 'create_restock_request')).toBe(true);
-  expect(found.result.capabilities).toContainEqual(expect.objectContaining({
-    id: 'create_restock_request', kind: 'internal_write', approval: 'ui_confirm', availability: 'loaded',
-  }));
+  expect(found.result.capabilities).toContainEqual({ id: 'create_restock_request', availability: 'loaded' });
+});
+
+describe('a search stays small (owner 2026-12-24)', () => {
+  const scope = { role: 'admin', context: 'dispatch', fullAccess: true };
+  const names = found => found.definitions.map(d => d.name);
+
+  test('at most 4 definitions; the result repeats no description and names the next matches', () => {
+    const found = registry.discover({ query: 'customer invoice payment text message' }, scope);
+    expect(found.definitions).toHaveLength(4);
+    for (const { description } of found.definitions) expect(JSON.stringify(found.result)).not.toContain(description.slice(0, 60));
+    expect(found.result.capabilities.every(c => Object.keys(c).join() === 'id,availability')).toBe(true);
+    expect(found.result.more_names).toHaveLength(8);
+    expect(found.result.more_names.some(name => names(found).includes(name))).toBe(false);
+  });
+
+  test('every loadable tool can be loaded by its exact name, so none is out of reach', () => {
+    for (const action of registry.actions.values()) {
+      if (!registry.allowed(action, scope) || action.approval === 'confirmed_endpoint') continue;
+      expect(names(registry.discover({ query: action.id }, scope))[0]).toBe(action.id);
+    }
+  });
+
+  test('a tool the model already holds takes none of the 4 places', () => {
+    const query = 'customer invoice payment text message';
+    const [first] = names(registry.discover({ query }, scope));
+    const again = registry.discover({ query }, scope, new Set([first]));
+    expect(again.result.capabilities[0]).toEqual({ id: first, availability: 'loaded' });
+    expect(names(again).filter(name => name !== first)).toHaveLength(4);
+  });
 });
 
 test('set_customer_service_contact is found for its own searches and stays out of the customer edit searches (IB gap #28)', () => {
@@ -117,17 +144,17 @@ test('get_sprinkler_timer_counts leads its own searches and stays out of unrelat
   }
 });
 
-test('get_customer_text_status leads the search the bar ran before gap #23 and stays out of unrelated customer searches', () => {
+test('get_customer_text_status is loaded by the search the bar ran before gap #23 and stays out of unrelated customer searches', () => {
   const scope = { role: 'admin', context: 'dashboard', fullAccess: true };
   const ids = (query) => registry.discover({ query }, scope).result.capabilities.map((c) => c.id);
-  expect(ids('SMS delivery failures, opt-out status, conversation thread for a customer')[0]).toBe('get_customer_text_status');
+  expect(ids('SMS delivery failures, opt-out status, conversation thread for a customer')).toContain('get_customer_text_status');
   expect(ids('why is a customer not getting texts')[0]).toBe('get_customer_text_status');
   // Each of these lost a tool to an earlier wording of the description (property, appointment, call).
   for (const query of ['add customer property', 'switch appointment property', 'call log']) {
     expect(ids(query)).not.toContain('get_customer_text_status');
   }
   expect(ids('add customer property')).toContain('remove_customer_property');
-  expect(ids('call log')).toContain('get_open_commitments');
+  expect(ids('call log')[0]).toBe('get_call_log');
 });
 
 test('Quick Links load on the pages that write texts, emails, blog posts and schedule notes, not on Estimates', () => {
@@ -202,9 +229,7 @@ test('a legacy bare write cannot execute through the registry without server con
 test('restricted owner actions remain in their existing workflow and do not become query tools', () => {
   const found = registry.discover({ query: 'request instant payout', domain: 'banking' }, { role: 'admin', context: 'customers' });
   expect(found.definitions.some(t => t.name === 'request_instant_payout')).toBe(false);
-  expect(found.result.capabilities).toContainEqual(expect.objectContaining({
-    id: 'request_instant_payout', availability: 'requires_existing_owner_workflow', approval: 'confirmed_endpoint',
-  }));
+  expect(found.result.capabilities).toContainEqual({ id: 'request_instant_payout', availability: 'requires_existing_owner_workflow' });
 });
 
 

@@ -570,13 +570,13 @@ function createGapCollector({ source, isRegisteredTool = () => false, recordBloc
   const refusedCases = new Map(); // registered tool -> its own unsupported-case message
   let toolBroke = false; // a genuine tool failure this request (Tool Health's, not a gap)
 
-  function discovery(input, result) {
+  function discovery(input, result, closestDomain) {
     const status = result?.status;
     if (status !== 'capability_unimplemented' && status !== 'capabilities_found') return;
     const capabilities = Array.isArray(result.capabilities) ? result.capabilities : [];
     searches.push({
       query: input?.query,
-      domain: input?.domain || capabilities[0]?.domain,
+      domain: input?.domain || closestDomain || capabilities[0]?.domain,
       closestTool: capabilities[0]?.id || null,
       surfaced: new Set(capabilities.map((capability) => capability.id)),
       relatedToolRan: false,
