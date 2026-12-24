@@ -547,12 +547,10 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
 
   const heldIds = new Set(held.map((row) => String(row.id)));
   const existing = await checkinDraftsFor(due.map((row) => row.customer_id), conn);
-  const existingRefs = new Set(existing.map((r) => r.source_ref));
 
   const created = [];
   for (const row of due) {
     const sourceRef = `${DRAFT_REF_PREFIX}${row.id}`;
-    if (existingRefs.has(sourceRef)) continue;
     if (row.sms_enabled === false) continue;
     if (existing.some((d) => d.customer_id === row.customer_id && checkinCoversHold(d, row.held_at, heldIds))) continue;
     if (!isValidNanpNumber(row.phone)) continue;
@@ -561,8 +559,10 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
 
     const days = daysBetweenET(row.held_at, now);
     const body = buildDay7CheckinDraftBody({ firstName: row.first_name, serviceType: row.service_type });
+    // Nobody answered a draft this visit already has (checkinCoversHold): the system retired it, so it waits again.
+    const retired = existing.find((d) => d.source_ref === sourceRef);
     try {
-      await conn('message_drafts').insert({
+      const draft = {
         customer_id: row.customer_id,
         sms_log_id: null,
         draft_response: body,
@@ -577,7 +577,10 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
           held_at: new Date(row.held_at).toISOString(),
           toPhone,
         }),
-      });
+      };
+      await (retired
+        ? conn('message_drafts').where({ id: retired.id, status: 'rejected' }).whereNull('approved_at').update({ ...draft, created_at: now })
+        : conn('message_drafts').insert(draft));
       created.push(row.id);
       existing.push({ customer_id: row.customer_id, source_ref: sourceRef, status: 'pending' });
     } catch (err) {

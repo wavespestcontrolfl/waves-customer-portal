@@ -839,6 +839,12 @@ postgres('visit on hold on PostgreSQL', () => {
       expect([swept.draftsRetired, swept.draftsCreated]).toEqual([2, 0]);
       expect((await checkins({ status: 'pending' })).map((d) => d.source_ref)).toEqual([`${hold.DRAFT_REF_PREFIX}${visits[0]}`]);
 
+      // The kept one's hold ends unanswered: a visit still held asks again, on the draft that was cleared.
+      await hold.releaseVisitHold({ visitId: visits[0], conn: trx });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(1);
+      expect((await checkins({ status: 'pending' })).map((d) => d.source_ref)).toEqual([`${hold.DRAFT_REF_PREFIX}${visits[1]}`]);
+
+      await checkins({ source_ref: `${hold.DRAFT_REF_PREFIX}${visits[2]}` }).update({ status: 'pending' });
       await checkins({ source_ref: `${hold.DRAFT_REF_PREFIX}${visits[1]}` }).update({ status: 'approved', approved_at: new Date(), sent_at: new Date() });
       expect((await hold.runVisitHoldSweep({ conn: trx })).draftsRetired).toBe(1);
       expect(await checkins({ status: 'pending' })).toHaveLength(0);
