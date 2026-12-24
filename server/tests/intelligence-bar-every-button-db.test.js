@@ -82,7 +82,10 @@ suite('every write button works from card to saved row (scripted model)', () => 
     const pressed = await h.api(h.actors.owner, 'POST', '/execute', { ...body, confirmed: true });
     if (!pressed.body?.success) throw new Error(`Refused: ${pressed.status} ${JSON.stringify(pressed.body).slice(0, 700)}`);
     // A second press of the same yes does nothing more.
+    const done = async () => ({ rows: await c.read(h, s), asked: mockOutside.asked.length, stripe: mockStripe.writes(), emails: emails() });
+    const first = await done();
     await h.api(h.actors.owner, 'POST', '/execute', { ...body, confirmed: true });
+    expect(await done()).toEqual(first);
   };
 
   test.each(Object.keys(CASES).filter((name) => !only || only.includes(toolOf(name))))('%s', async (name) => {
@@ -108,6 +111,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
       const proposed = turn.toolCalls.map((t) => t.result);
       if (turn.cards.length !== 1) throw new Error(`no card: ${turn.status} ${JSON.stringify(proposed).slice(0, 700)} ${turn.toolCalls.length ? '' : JSON.stringify(turn.body).slice(0, 700)}`);
       expect(turn.card.tool).toBe(tool);
+      expect(turn.card.contract.plain).toBeTruthy();
       // A card is a question: nothing changed and nobody was contacted before the tap.
       expect(await c.read(h, s)).toEqual(before);
       expect(mockSendViaTwilio).not.toHaveBeenCalled();
