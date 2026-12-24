@@ -148,6 +148,7 @@ const REASONS = {
   other_roof: 'The photo reading landed on another roof',
   too_many: 'The home needs more stations than a map holds',
   no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up', not_ready: 'The AI service is not set up',
+  no_time: 'The visit was booked too close to its start',
 };
 const noticeKey = (visitId, program) => `station-placement:${visitId}:${program}`;
 async function raiseNotice(visit, program, { action, why, doneWhen }) {
@@ -198,6 +199,9 @@ async function monthCents(now) {
   return Number(cents) || 0;
 }
 
+// The last half hour before the visit, or later: no answer would be back in time.
+const startsSoon = (visit, now) => !!visit?.window_start && parseETDateTime(`${dateOnlyString(visit.scheduled_date)}T${visit.window_start.slice(0, 5)}`) - now <= 30 * 60 * 1000;
+
 const daysOff = (visit, now) => dateOnlyString(visit.scheduled_date) > etDateString(addETDays(now, 1));
 
 // The next run tries again while the visit is still days off; nothing was paid, and the run's next home gets the turn.
@@ -213,13 +217,14 @@ async function askAbout(visit, program, now) {
   const terms = await termsOfCall();
   if (!terms && daysOff(visit, now)) return false;
   const { most, rates } = terms || { most: 0, rates: null };
-  const capped = (await monthCents(now)) + most > MONTH_CAP_CENTS;
+  const stops = { no_time: startsSoon(visit, now), month_cap: (await monthCents(now)) + most > MONTH_CAP_CENTS };
+  const stop = Object.keys(stops).find((reason) => stops[reason]);
   const [row] = await db(TABLE).insert({
     scheduled_service_id: visit.id, program, home: homeOf(visit), status: 'claimed', cost_cents: most, rates: JSON.stringify(rates), quoted_count: await quotedCount(visit, program),
   }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
   if (!row) return false;
   if (!terms) { await leftBlank(row, 'not_ready'); return false; }
-  if (capped) { await leftBlank(row, 'month_cap', { cost_cents: 0 }); return false; }
+  if (stop) { await leftBlank(row, stop, { cost_cents: 0 }); return false; }
   const county = resolveRestrictionCounty({ zip: visit.zip, city: visit.service_address_city });
   let read;
   try {
@@ -264,7 +269,7 @@ async function answerOf(row) {
 async function waitedEnough(row, now) {
   if (now - new Date(row.created_at) >= GIVE_UP_HOURS * 3600 * 1000) return true;
   const visit = await db('scheduled_services').where({ id: row.scheduled_service_id }).first('scheduled_date', 'window_start');
-  return !!visit?.window_start && parseETDateTime(`${dateOnlyString(visit.scheduled_date)}T${visit.window_start.slice(0, 5)}`) - now < 30 * 60 * 1000;
+  return startsSoon(visit, now);
 }
 
 async function collect(row, now) {

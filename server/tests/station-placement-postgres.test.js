@@ -435,6 +435,14 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(google.posts).toHaveLength(2);
   });
 
+  test('a visit found in the last half hour before it starts is not paid for, and the office hears', async () => {
+    const id = await visit(await home(), { scheduled_date: day(0), window_start: '12:30' });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(0);
+    expect(await plans()).toMatchObject([{ scheduled_service_id: id, status: 'blank', reason: 'no_time', cost_cents: '0.000' }]);
+    expect(mockAlerts).toHaveLength(1);
+  });
+
   test('nothing is paid for while nobody on staff has the station map on', async () => {
     await visit(await home());
     await trx('user_feature_flags').where({ flag_key: 'station-map-v1' }).update({ enabled: false });

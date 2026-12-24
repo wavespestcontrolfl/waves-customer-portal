@@ -8679,7 +8679,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               if (derivedWork.length) typedFindings.values.work_completed = derivedWork.join(', ');
               else delete typedFindings.values.work_completed;
             }
-            serviceData.typedReportSnapshot = ActivityIndicators.buildTypedReportSnapshot({
+            serviceData.typedReportSnapshot = require('./station-plan').installCopy(ActivityIndicators.buildTypedReportSnapshot({
               projectType: typedFindingsType,
               values: typedFindings.values,
               serviceKey: completionProfile?.serviceKey || null,
@@ -8695,8 +8695,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               // screens nor the render-time summary screen silently discard
               // the body a person reviewed and overrode.
               reconcileConfirmed: reportReconcileConfirmed === true,
-            });
-            serviceData.typedReportSnapshot = require('./station-plan').installCopy(serviceData.typedReportSnapshot, { visitOutcome, entries: termiteStations, stationRosterSeen });
+            }), { visitOutcome, entries: termiteStations, stationRosterSeen });
           }
           // Companion typed sections: one immutable snapshot per validated
           // companion, each carrying its frozen delivery posture. Trend
