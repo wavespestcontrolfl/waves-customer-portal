@@ -8,14 +8,14 @@ import '../styles/brand-tokens.css';
 import '../styles/admin-dark.css';
 import '../styles/admin-waves.css';
 import '../styles/admin-bell.css';
-import { Badge, Button, Card, CardBody, SearchInput, Sheet, SheetBody, SheetFooter, SheetHeader, Textarea, UiSurface } from '../components/ui';
+import { Badge, Button, Card, CardBody, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, Textarea, UiSurface } from '../components/ui';
 import AdminCommandHeader from '../components/admin/AdminCommandHeader';
 import { AdminMobileTitleContext } from '../components/admin/AdminMobileTitleContext';
 import { getAdminMobileTabs } from '../config/adminNavigation';
 import SliderCard from '../components/dashboard/SliderCard';
 import { buildMoneyCards } from '../pages/admin/dashboard/money-cards';
 import CallRow, { CallSection } from '../pages/admin/calls/CallRow';
-import { ChevronRight, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import BoxWithTools from '../components/admin/BoxWithTools';
 import DictationButton from '../components/tech/DictationButton';
 import ActionSlider from '../components/admin/ActionSlider';
@@ -30,19 +30,23 @@ const STREETS = ['Sample Palm Way', 'Sample Heron Ct', 'Sample Oak Dr', 'Sample 
 const CITIES = ['Bradenton', 'Sarasota', 'Venice', 'Parrish', 'North Port'];
 const address = (i) => `${100 + i * 37} ${pick(STREETS, i)}, ${pick(CITIES, i + 2)}`;
 const WORK = ['quarterly pest control', 'lawn care', 'termite treatment', 'rodent control', 'mosquito control'];
-let n = 0;
 // Hours ago, what happened, one line about it, and the record View opens.
 const day = new Date(); day.setUTCHours(14, 40, 0, 0);
 const at = (hours) => new Date(day - hours * 36e5).toISOString();
 const ITEMS = [
   [0.2, 'Estimate viewed', 'Opened twice today. $540 for termite treatment.', 'Estimate', 540, 2],
-  [0.6, 'New lead', 'Ants in the kitchen. Wants a visit this week.', null, 0, 0],
+  [0.6, 'Running low', '2 tubes left. This week needs 5.', 'Stock', 0, 0, 'Sample bait gel'],
   [1.1, 'Estimate accepted', '$89 for quarterly pest control.', 'Estimate', 89, 0],
   [1.7, 'Estimate expires tomorrow', '$450 for rodent control.', 'Estimate', 450, 3],
+  [2.2, 'Invoice 30 days overdue', '$219 for mosquito control.', 'Invoice', 219, 4],
+  [2.6, 'Visit 1 day overdue', 'Lawn care, not finished.', 'Visit', 65, 1],
   [17, 'Payment failed', '$129 for lawn care. Card declined.', 'Invoice', 129, 1],
-  [19, 'Invoice 30 days overdue', '$219 for mosquito control.', 'Invoice', 219, 4],
+  [18, 'Estimate not sent', '$310 for lawn care.', 'Estimate', 310, 1],
+  [19, 'Unit missing', 'Stock can\'t be counted.', 'Stock', 0, 0, 'Sample granules'],
+  [20, 'Needs an estimate', 'Called about termites.', null, 0, 2],
   [21, 'Estimate declined', '$720 for termite treatment. Price too high.', 'Estimate', 720, 2],
-].map(([hours, status, about, doc, amount, w], i) => ({ id: i, no: i, name: name(i), address: address(i), work: WORK[w], at: at(hours), status, about, doc, amount, late: /failed|overdue/.test(status) }));
+  [22, 'May cancel', 'Skipped the last 2 visits.', null, 0, 0],
+].map(([hours, status, about, doc, amount, w, product], i) => ({ id: i, no: i, name: product || name(i), address: address(i), work: WORK[w], at: at(hours), status, about, doc, amount, unsent: /not sent/.test(status), late: /failed|overdue|low/.test(status) }));
 const usd = (v) => `$${v.toLocaleString()}`;
 const badge = (x, q) => (!x.status && !q.called.includes(x.id) ? null : q.called.includes(x.id) ? { label: 'Calling…', tone: 'accent' } : { label: x.status, tone: x.late ? 'alert' : 'neutral' });
 const first = (x) => x.name.split(' ')[0];
@@ -50,7 +54,10 @@ const draftText = (x) => {
   const hi = `Hi ${first(x)}, this is Waves Pest Control.`;
   const work = `${usd(x.amount)} estimate for ${x.work}`;
   if (x.status === 'Payment failed') return `${hi} Your ${usd(x.amount)} payment for ${x.work} did not go through. You can update your card here: [invoice link]`;
+  if (x.doc === 'Visit') return `${hi} We still need to finish your ${x.work} visit. What day works for you?`;
+  if (x.status === 'May cancel') return `${hi} We noticed you skipped your last 2 visits. Is there anything we can do better?`;
   if (x.doc === 'Invoice') return `${hi} Your ${usd(x.amount)} invoice for ${x.work} is past due. You can view and pay it here: [invoice link]`;
+  if (x.unsent) return `${hi} Here is your ${work}: [estimate link]`;
   if (/viewed/.test(x.status)) return `${hi} Do you have any questions about your ${work}? You can approve it here: [estimate link]`;
   if (/expires/.test(x.status)) return `${hi} Your ${work} expires tomorrow. You can approve it here: [estimate link]`;
   if (/accepted/.test(x.status)) return `${hi} Thanks for approving your ${work}. What day works best for your first visit?`;
@@ -92,6 +99,22 @@ function DocSheet({ x, q, onClose }) {
   );
 }
 
+// Order a product that is running low, or give one its missing unit.
+function StockSheet({ x, q, onClose }) {
+  const [value, setValue] = useState(x.late ? '5' : '');
+  const lines = x.late ? [['On hand', '2 tubes'], ['Needed this week', '5 tubes']] : [];
+  return (
+    <Sheet open onClose={onClose} ariaLabel={x.name} swipeToClose>
+      <SheetHeader><span className="text-18 font-medium">{x.name}</span><Button variant="ghost" onClick={onClose}>Close</Button></SheetHeader>
+      <SheetBody>
+        {lines.map(([label, amount]) => <div key={label} className="flex justify-between border-0 border-b border-solid border-[var(--border-default)] py-4 text-16"><span>{label}</span><span className="u-nums">{amount}</span></div>)}
+        <Field label={x.late ? 'Tubes to order' : 'Unit'} className="mt-4">{x.late ? <Input inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} /> : <Select value={value} onChange={(e) => setValue(e.target.value)}><option value="" />{['Bag', 'Pound', 'Ounce'].map((u) => <option key={u}>{u}</option>)}</Select>}</Field>
+      </SheetBody>
+      <SheetFooter><Button className="w-full" disabled={!value.trim()} onClick={() => q.finish(x, x.late ? 'ordered' : 'fixed')}>{x.late ? 'Order' : 'Save'}</Button></SheetFooter>
+    </Sheet>
+  );
+}
+
 function useQueue() {
   const [gone, setGone] = useState([]);
   const [called, setCalled] = useState([]);
@@ -106,6 +129,8 @@ function useQueue() {
     const text = { key: 'text', label: 'Text', 'aria-label': `Text ${x.name}`, onClick: () => setTexting(x) };
     const view = x.doc && !inDoc && { key: 'view', label: 'View', 'aria-label': `View ${x.doc.toLowerCase()} for ${x.name}`, onClick: () => { setTexting(null); setViewing(x); } };
     const done = !inDoc && { key: 'done', label: 'Done', 'aria-label': `Done with ${x.name}`, onClick: () => finish(x, 'done') };
+    if (x.doc === 'Stock') return [{ ...view, label: x.late ? 'Order' : 'Fix', 'aria-label': `${x.late ? 'Order' : 'Fix'} ${x.name}` }, done];
+    if (x.unsent) return [{ ...text, label: 'Send', 'aria-label': `Send to ${x.name}` }, view, done].filter(Boolean);
     return [call, text, view, done].filter(Boolean);
   };
   const lastGone = gone[gone.length - 1];
@@ -113,7 +138,7 @@ function useQueue() {
   const undo = () => { setGone((g) => g.slice(0, -1)); setCalled((c) => c.filter((id) => id !== last.id)); };
   const send = (x) => finish(x, 'sent');
   const closeText = () => setTexting(null);
-  return { open, actionsFor, texting, send, closeText, called, viewing, closeView: () => { setViewing(null); setTexting(null); }, query, setQuery, last, undo };
+  return { open, finish, actionsFor, texting, send, closeText, called, viewing, closeView: () => { setViewing(null); setTexting(null); }, query, setQuery, last, undo };
 }
 
 function Row({ x, q }) {
@@ -122,7 +147,7 @@ function Row({ x, q }) {
   return (
     <CallRow id={x.id} name={x.name} status={badge(x, q)} at={x.at} preview={x.about} strong open={open} onToggle={() => setOpen(!open)}
       actions={texting ? [] : q.actionsFor(x)} note={texting ? <TextBox x={x} q={q} /> : null}>
-      <div className="px-4 pb-3"><Place x={x} /></div>
+      {x.doc !== 'Stock' && <div className="px-4 pb-3"><Place x={x} /></div>}
     </CallRow>
   );
 }
@@ -146,20 +171,17 @@ function Notifications({ q, onClose }) {
           {!q.open.length && <Card><CardBody>All clear</CardBody></Card>}
         </UiSurface>
       </div>
-      {q.viewing && <DocSheet x={q.viewing} q={q} onClose={q.closeView} />}
+      {q.viewing && (q.viewing.doc === 'Stock' ? <StockSheet x={q.viewing} q={q} onClose={q.closeView} /> : <DocSheet x={q.viewing} q={q} onClose={q.closeView} />)}
     </div>
   );
 }
 
-const NEEDS = [['8', 'overdue visits'], ['$1,500', 'overdue invoices'], ['12', 'leads waiting']];
-// Same strip as KeyNumbers.jsx TodayStrip.
+// Same strip as KeyNumbers.jsx TodayStrip, without its three arrow rows: those are notifications now.
 const Today = () => (
   <Card className="overflow-hidden"><div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-5 p-4">
     <div><div className="u-nums text-28 font-semibold leading-none text-[var(--waves-navy)]">$0</div><div className="mt-1.5 text-14 text-ink-secondary">per tech today</div></div>
     <div><div className="mb-1.5 flex gap-1" aria-hidden>{[0, 1, 2, 3].map((i) => <span key={i} className="h-3 min-w-0 flex-1 rounded-[3px]" style={{ background: 'var(--border-default)' }} />)}</div><div className="text-14 text-ink-secondary"><b className="font-semibold text-zinc-900">0 of 4</b> stops done</div></div>
   </div>
-  <ul aria-label="Needs you" className="m-0 list-none border-0 border-t border-solid border-[var(--border-default)] p-0">{NEEDS.map(([value, label], i) => (
-    <li key={label} className={`flex min-h-[48px] items-center gap-2 border-0 border-solid border-[var(--border-default)] px-4 text-16 ${i ? 'border-t' : ''}`}><b className="u-nums font-semibold text-[var(--waves-navy)]">{value}</b><span className="min-w-0 flex-1 text-14 text-ink-secondary">{label}</span><ChevronRight size={18} aria-hidden /></li>))}</ul>
   </Card>
 );
 
