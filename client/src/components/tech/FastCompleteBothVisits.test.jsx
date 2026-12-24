@@ -69,7 +69,6 @@ function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ suc
     })],
     ['/tech-rating-allowed', () => ({ allowed: true, firstVisit: false })],
     ['/tech-tips', () => ({ available: false })],
-    ['/promises', () => ({ available: false, promises: [] })],
     ['/blog-posts', () => ({ available: false, posts: [] })],
     ['/photos', () => ({ photos: [] })],
     ['/treatment-zone', () => ({ enabled: true, treatmentZone: null })],

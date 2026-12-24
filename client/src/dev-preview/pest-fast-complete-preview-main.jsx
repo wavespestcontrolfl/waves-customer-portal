@@ -104,7 +104,6 @@ async function request(path, options = {}) {
   if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
-  if (bare.endsWith('/promises')) return { available: false, promises: [] };
   if (bare.includes('/blog-posts')) return { available: true, posts: [{ id: 'b1', title: 'Why ghost ants come inside after rain', url: 'https://www.wavespestcontrol.com/blog/ghost-ants-after-rain/' }] };
   if (bare.endsWith('/photos')) return { photos: [] };
   if (bare.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
