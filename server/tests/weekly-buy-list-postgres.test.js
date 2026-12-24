@@ -92,7 +92,7 @@ jest.setTimeout(60000);
     // Three booked pest visits (cancelled, completed, moved, no-show, skipped, hold, past and next-week ones are not counted;
     // the pending booking with a customer is): 3.75 fl oz of CrossCheck.
     expect(tech.warnings).toEqual([
-      '1 visit of types this list does not plan yet', // the roach job; the assessment applies nothing
+      '1 visit needs products with no set amount, so check those by hand', // the roach job; the assessment applies nothing
       'The pest house mix is missing from the catalog (surfactant, taurus sc), so it is left out', // only CrossCheck is in this fixture catalog
       'An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.', // the placing stake order
     ]);

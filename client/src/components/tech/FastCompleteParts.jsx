@@ -11,9 +11,10 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
-import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
+import { UNIT_CHOICES } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
+import { blockText } from '../../lib/bait-blocks';
 import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
@@ -24,9 +25,10 @@ import SlideRow from './SlideRow';
 import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
-import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
+import TapBar, { TapTools } from './TapBar';
+import FastCompleteProductPicker from './FastCompleteProductPicker';
+import { Plus } from 'lucide-react';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { WavesFace } from '../WavesIcons';
 import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
@@ -503,10 +505,10 @@ export function quickAmountsForUnit(unit) {
   return QUICK_AMOUNTS_BY_UNIT[String(unit || '').toLowerCase()] || [];
 }
 
-function QuickAmountChips({ unit, value, disabled, onPick }) {
+function QuickAmountChips({ unit, blocks, value, disabled, onPick }) {
   const presets = quickAmountsForUnit(unit);
   if (!presets.length) return null;
-  const labelUnit = unitLabel(unit);
+  const labelUnit = blocks ? 'blocks' : unitLabel(unit);
   return (
     <SlideRow role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
       {presets.map((preset) => {
@@ -515,7 +517,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
           <Chip
             key={text}
             disabled={disabled}
-            label={`${text} ${labelUnit}`.trim()}
+            label={blocks ? blockText(preset) : `${text} ${labelUnit}`.trim()}
             pressed={String(value ?? '').trim() === text}
             onClick={() => onPick(text)}
           />
@@ -570,7 +572,7 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
           ))}
         </div>
       </div>
-      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />}
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} blocks={row.dimension === 'block'} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />}
       <SuggestedDoseChip
         suggestedDose={suggestedDose}
         value={row.totalAmount}
@@ -585,14 +587,15 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
 // "Edit amounts": every product's amount in its own measure's units, and
 // its rate. A label rate in mL is neither shown nor recorded (owner ruling
 // 2026-09-27): rowRate leaves such a row without a rate unit.
-export function AmountRow({ row, rate, onChange, quickAmounts = false, suggestedDose = null, disabled = false }) {
+// `inLine`: under the product's own line, which already names it, so the labels say only what the box is.
+export function AmountRow({ row, rate, onChange, quickAmounts = false, suggestedDose = null, disabled = false, inLine = false }) {
   const inputId = useId();
   const rateId = useId();
   const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
   return (
     <div className="tech-visit-amount-block">
       <div className="tech-visit-amount-row">
-        <label htmlFor={inputId} className="tech-visit-amount-label">{row.name}</label>
+        <label htmlFor={inputId} className="tech-visit-amount-label">{inLine ? 'Amount' : row.name}</label>
         <Input
           id={inputId}
           className="tech-visit-control"
@@ -615,7 +618,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
           {UNIT_CHOICES[row.dimension].map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
       </div>
-      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={disabled} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} blocks={row.dimension === 'block'} value={row.totalAmount} disabled={disabled} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
       <SuggestedDoseChip
         suggestedDose={suggestedDose}
         value={row.totalAmount}
@@ -625,7 +628,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
       />
       {rate.rateUnit ? (
         <div className="tech-visit-amount-row">
-          <label htmlFor={rateId} className="tech-visit-amount-label">{`${row.name} rate`}</label>
+          <label htmlFor={rateId} className="tech-visit-amount-label">{inLine ? 'Rate' : `${row.name} rate`}</label>
           <Input
             id={rateId}
             className="tech-visit-control"
@@ -718,8 +721,8 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
     const ordered = [...methods.filter((choice) => choice.common), ...methods.filter((choice) => !choice.common)];
     const known = ordered.some((choice) => choice.value === row.method);
     return (
-      <div>
-        <label htmlFor={methodId} className="tech-product-editor-label">How</label>
+      <div className="tech-visit-amount-row tech-visit-method-row">
+        <label htmlFor={methodId} className="tech-visit-amount-label">How</label>
         <Select
           id={methodId}
           aria-label={`Method for ${row.name}`}
@@ -770,7 +773,6 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
 // its aria attributes (`ariaProps`: pressed for a toggle, expanded for a tile
 // that opens an editor).
 export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, ariaProps, disabled, onClick }) {
-  const outOfStock = row.active && isOutOfStock(row.product);
   return (
     <Button
       ref={tileRef}
@@ -780,7 +782,6 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
         'tech-visit-product--off': off,
         'tech-visit-product--added': added,
         'tech-visit-product--editing': editing,
-        'tech-visit-product--stock': outOfStock,
       })}
       disabled={disabled}
       onClick={onClick}
@@ -792,12 +793,6 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>
-      {outOfStock && (
-        <>
-          {' '}
-          <span className="tech-visit-stock-flag"><WarningIcon />0 in stock</span>
-        </>
-      )}
     </Button>
   );
 }
@@ -1017,13 +1012,16 @@ export function RecoveredCompletion({ submission }) {
   );
 }
 
-export function ChoiceSection({ title, action, columns = 2, children }) {
+// `quietTitle`: the choices speak for themselves, so the title is for screen readers only.
+export function ChoiceSection({ title, action, columns = 2, quietTitle = false, children }) {
   return (
-    <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">{title}</h3>
-        {action}
-      </div>
+    <section className={cn('tech-visit-choice-section', quietTitle && 'tech-visit-choice-section--quiet')}>
+      {quietTitle ? <h3 className="sr-only">{title}</h3> : (
+        <div className="tech-visit-section-head">
+          <h3 className="tech-visit-section-title">{title}</h3>
+          {action}
+        </div>
+      )}
       <div className={cn('tech-visit-tile-grid', `tech-visit-tile-grid--${columns}`)}>{children}</div>
     </section>
   );
@@ -1054,10 +1052,11 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, placeholder = 'What you treated, where, and what you saw',
+  micInside = false, addPhoto = null, placeholder = 'What you treated and saw',
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
+  const [talking, setTalking] = useState(false);
   const maxHeight = useCallback(() => noteMaxHeight(noteRef.current), []);
   useAutoGrowTextarea(noteRef, note, maxHeight);
   const text = (
@@ -1066,7 +1065,7 @@ export function VisitNote({
       id={noteId}
       data-own-mic="true"
       className="tech-visit-control"
-      rows={3}
+      rows={micInside ? 1 : 3}
       value={note}
       disabled={locked}
       onChange={(e) => onChange(e.target.value)}
@@ -1075,19 +1074,24 @@ export function VisitNote({
   );
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title"><label htmlFor={noteId}>Tell me about the visit</label></h3>
-      </div>
+      {/* The box's own placeholder asks for the note, so its title is for screen readers only (owner 2026-12-24). */}
+      <h3 className="sr-only"><label htmlFor={noteId}>Tell me about the visit</label></h3>
       <div className={cn('tech-visit-note-row', micInside && 'tech-visit-note-row--inside')}>
         {micInside ? (
-          // The mic sits in the text area's own corner, so photos in the box (children) never run under it.
+          // The mic and the photo plus sit in the text area's own corner while the box is in use, so photos in the box
+          // (children) never run under them. `addPhoto`: { onAdd, disabled }, on a sheet with photos in the box.
           (() => {
             const field = (
-              <div className="tech-visit-note-field">
+              <div className="tech-visit-note-field tech-tap">
                 {text}
-                <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
-                </span>
+                <TapTools busy={talking} className="tech-visit-note-mic">
+                  {addPhoto && !talking && (
+                    <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '40px' }} title="Add a photo" aria-label="Add a photo" disabled={addPhoto.disabled} onClick={addPhoto.onAdd}>
+                      <Plus size={22} aria-hidden />
+                    </button>
+                  )}
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} onActiveChange={setTalking} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
+                </TapTools>
               </div>
             );
             return children ? <div className="tech-visit-note-box">{field}{children}</div> : field;
@@ -1224,20 +1228,10 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // `onPendingChange`, `error`.
 // Search-only before typing (owner rulings 2026-10-12 & 2026-12-19): no pre-listed
 // tip chips above the search box; section heading is "Tips".
-function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
-  const input = (
-    <Input
-      className={quiet ? 'tech-visit-control !pl-10 !pr-10' : 'tech-visit-control !pr-10'}
-      type="search"
-      aria-label={quiet ? 'Search tips' : undefined}
-      value={query}
-      disabled={locked}
-      onChange={(e) => onQuery(e.target.value)}
-    />
-  );
+function TipBrowsePanel({ library, query, q, results, serviceId, locked, onQuery, onPick }) {
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field relative"><WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      <TapBar title="Tips" label="Search tips" value={query} locked={locked} serviceId={serviceId} onChange={onQuery} />
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />
@@ -1272,21 +1266,19 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
   );
   const picked = tipId ? everyTip.find((tip) => tip.id === tipId) : null;
   const results = q ? rankTechTips(everyTip, q) : [];
-  const hasPick = Boolean(tipId || customTip.trim());
   const writingOwn = Boolean((allowCustom && writing) || customTip);
-  const headNote = hasPick ? '1 picked' : (quiet ? '' : 'Pick 1 (optional)');
   return (
     <section className="tech-visit-choice-section" aria-label="Tips" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
-      <div className="tech-visit-section-head">
+      {/* The search bar carries the title until a tip is picked. */}
+      <div className={picked ? 'tech-visit-section-head' : 'sr-only'}>
         <h3 className="tech-visit-section-title">Tips</h3>
-        {headNote && <span className="tech-visit-muted">{headNote}</span>}
       </div>
       {picked ? (
         <div className="tech-visit-tip-list">
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} />
+        <TipBrowsePanel library={library} query={query} q={q} results={results} serviceId={mic?.serviceId} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
       <TipFooterControls
         picked={picked}

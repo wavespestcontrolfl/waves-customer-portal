@@ -6,7 +6,7 @@
     "server/services/bouncie-mileage-crons.js": 3,
     "server/services/equipment-crons.js": 2,
     "server/services/lawn-visit-delivery.js": 1,
-    "server/services/scheduler.js": 378,
+    "server/services/scheduler.js": 373,
     "server/services/time-tracking-crons.js": 5
   },
   "internalsExports": {
@@ -89,10 +89,8 @@
     "server/services/day-replan/apply.js": 1,
     "server/services/day-replan/close-gaps.js": 1,
     "server/services/day-replan/fill-list.js": 1,
-    "server/services/day-replan/fill-winback-candidates.js": 1,
     "server/services/day-replan/index.js": 1,
     "server/services/day-replan/open-blocks-alert.js": 1,
-    "server/services/day-replan/open-hours-board.js": 1,
     "server/services/day-replan/rain-note.js": 1,
     "server/services/day-replan/route-check.js": 1,
     "server/services/discount-engine.js": 1,

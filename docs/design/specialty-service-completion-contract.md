@@ -200,9 +200,9 @@ types with 2+ visits only; dates + each visit's own frozen Today's Result
 headline from the matching customer-visible snapshot, derived from the same
 bounded history series as the gauge; one-shot types and first visits render
 none) → What we did / products → Photos → Reentry/advisory (when products
-applied) → Review CTA → footer. Never: Pest Pressure card, pressure trend,
-lawn program cards. Metrics band swaps pressure_index for the activity level
-(gauge types) or drops it (non-gauge) and must look intentional with few
+applied) → Review CTA → footer. Never: lawn
+program cards. Metrics band adds the activity level on gauge types
+and has none on the rest, and must look intentional with few
 metrics.
 
 SMS copy (short, service-specific):

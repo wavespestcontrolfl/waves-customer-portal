@@ -225,6 +225,8 @@ const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-
 const { PLUGGING_AREA_REQUIRED_REASON, MOSQUITO_LOT_AT_RECORD_CAP_TEXT } = require('../services/pricing-engine/service-pricing');
 // customQuoteReason the engine stamps on every top dressing line (estimate-engine.js).
 const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
+const { isCountyBaitReview, vouchForBaitWalls, REASONS: COUNTY_BAIT_REASONS } = require('../services/pricing-engine/termite-bait-length');
+const sameMessage = (reasons, message) => Object.fromEntries(reasons.map((reason) => [reason, message]));
 const PALM_ASSESSMENT_REQUIRED_REASON = 'palm_injection_assessment_required';
 // Reasons the office prices by hand: a keyed quote-on-request product and top
 // dressing (quote-only since 2026-10-29, owner). Both reuse the existing
@@ -638,6 +640,8 @@ function stripWaivedRodentSetupFromDraft(estimateDataObj = {}) {
 
 function isManualQuoteLine(line = {}) {
   if (line?.quoteRequired === true || line?.requiresManualReview === true) return true;
+  // A bait count the county drawing and the photo do not settle: the office checks it before a price goes out.
+  if (isCountyBaitReview(line)) return true;
   // Priced commercial programs (commercial_lawn / commercial_tree_shrub /
   // commercial_pest auto_estimate — owner directive: ALL commercial auto-prices)
   // carry an annual and flow as normal priced recurring lines shown to the lead.
@@ -1355,6 +1359,7 @@ const RESIDENTIAL_VERIFICATION_REASONS = new Set([
   'low_confidence_turf_requires_field_verification',
   'unknown_grass_type_priced_st_augustine',
   'lawn_v13_bahia_no_program',
+  ...Object.values(COUNTY_BAIT_REASONS),
 ]);
 // The RESIDENTIAL Tree & Shrub open-parcel holds (Codex #6398 r22): a
 // lot-inferred bed with no server-trusted footprint, or a footprint over
@@ -1390,6 +1395,17 @@ const RESIDENTIAL_VERIFICATION_LABELS = Object.freeze({
   lawn_v13_bahia_no_program: 'Bahia grass needs manual review',
   open_parcel_basis_unconfirmed_footprint: 'needs home footprint check',
   open_parcel_basis_footprint_over_half_lot: 'needs planting-bed area check',
+  ...sameMessage(Object.values(COUNTY_BAIT_REASONS), 'termite station count needs check'),
+});
+// What a held website quote says, by reason; the reasons not listed here are worded in the /calculate answer.
+const MANUAL_QUOTE_MESSAGES = Object.freeze({
+  low_confidence_turf_requires_field_verification: 'Lawn pricing depends on your treatable turf area, and we could not measure it reliably from records alone — the Waves team will confirm it and send your exact price shortly.',
+  [PLUGGING_AREA_REQUIRED_REASON]: 'Lawn plugging is priced by the square feet that need plugs — the Waves team will confirm that area with you and send your exact price shortly.',
+  ...sameMessage(['unknown_grass_type_priced_st_augustine', 'lawn_v13_bahia_no_program'], 'Your grass type needs a quick look from our team before we finalize lawn pricing — we\'ll send your exact price shortly.'),
+  ...sameMessage(['lot_size_requires_verification', 'mosquito_treatable_area_unverified'], 'Your property\'s outdoor area needs a quick confirmation before we price this service — the Waves team will follow up with your exact price.'),
+  ...sameMessage(['home_size_above_public_limit', 'stories_estimated', 'flea_home_over_4000_sqft_review'], 'A home this size is priced by our team — we\'ll review it and send your exact price shortly.'),
+  ...sameMessage(Object.values(COUNTY_BAIT_REASONS), 'Termite stations are counted from the outside walls of your home, and we want to check that measurement first — we\'ll send your exact price shortly.'),
+  mosquito_lot_above_2_acres: 'Mosquito control for a property this size is priced by our team — we\'ll review your lot and send your exact price shortly.',
 });
 function residentialVerificationLabel(reason) {
   const key = String(reason || '').trim();
@@ -2168,6 +2184,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       };
     }
     if (services.termite) {
+      // The server's own cached lookup only, never the posted profile.
+      engineInput.termiteBaitWalls = vouchForBaitWalls(trustedTurf.termiteBaitWalls);
       engineInput.services.termite = {
         // FORCED, not defaulted (codex P1): this route mints NEW quotes from an
         // unauthenticated body, so nothing the caller sends (system, rental,
@@ -4081,7 +4099,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         // token attached this form to. The new-lead re-alert (new-lead-reminder.js intakeMarked) then counts a person's
         // contact from the lead's creation, not only from this bell, and only within 15 minutes of that creation.
         // bannerKind: a row that rings also sends ONE phone banner, at any hour, like a web form lead (bell-banners.js
-        // kind new_lead_quote). The option is never stored, so the bell row is written exactly as without it.
+        // kind new_lead_quote); the row keeps it as `choiceKey`, for that alert's own setting.
         { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
       );
     } catch (e) {
@@ -4608,18 +4626,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             : `${keyedService?.name || serviceInterest} is priced by our team, not the calculator — we'll send your estimate shortly.`)
           : quoteRequiredReason === 'unit_in_multi_unit_building'
           ? 'Condo and multi-unit pricing is set per unit, not per building — the Waves team will confirm the exact price for your unit.'
-          : quoteRequiredReason === 'low_confidence_turf_requires_field_verification'
-          ? 'Lawn pricing depends on your treatable turf area, and we could not measure it reliably from records alone — the Waves team will confirm it and send your exact price shortly.'
-          : quoteRequiredReason === PLUGGING_AREA_REQUIRED_REASON
-          ? 'Lawn plugging is priced by the square feet that need plugs — the Waves team will confirm that area with you and send your exact price shortly.'
-          : (quoteRequiredReason === 'unknown_grass_type_priced_st_augustine' || quoteRequiredReason === 'lawn_v13_bahia_no_program')
-          ? 'Your grass type needs a quick look from our team before we finalize lawn pricing — we\'ll send your exact price shortly.'
-          : (quoteRequiredReason === 'lot_size_requires_verification' || quoteRequiredReason === 'mosquito_treatable_area_unverified')
-          ? 'Your property\'s outdoor area needs a quick confirmation before we price this service — the Waves team will follow up with your exact price.'
-          : (quoteRequiredReason === 'home_size_above_public_limit' || quoteRequiredReason === 'stories_estimated' || quoteRequiredReason === 'flea_home_over_4000_sqft_review')
-          ? 'A home this size is priced by our team — we\'ll review it and send your exact price shortly.'
-          : quoteRequiredReason === 'mosquito_lot_above_2_acres'
-          ? 'Mosquito control for a property this size is priced by our team — we\'ll review your lot and send your exact price shortly.'
+          : MANUAL_QUOTE_MESSAGES[quoteRequiredReason]
+          ? MANUAL_QUOTE_MESSAGES[quoteRequiredReason]
           : (!RESIDENTIAL_VERIFICATION_REASONS.has(quoteRequiredReason) && isResidentialVerificationHold(quoteRequiredReason, manualQuoteLine))
           ? 'Tree & shrub pricing depends on your planting-bed area, and we could not confirm your home\'s footprint from records alone — the Waves team will confirm it and send your exact price shortly.'
           // A stale single-visit flea request (retired offer key) prices the

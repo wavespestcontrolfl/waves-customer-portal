@@ -55,6 +55,8 @@ const PROPERTY_ACTION_TOOL_NAMES = new Set(['add_customer_property', 'update_cus
 const IRREVERSIBLE_TOOL_NAMES = new Set([
   // Grouping visits is retired, so a separated service can't be put back.
   'split_visit',
+  // No page edits or deletes a saved expense.
+  'enter_expense',
   // A removed saved property has no restore in the portal or the bar, and the
   // same address cannot be added again (the add path dedups against it).
   'remove_customer_property',
@@ -147,6 +149,12 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'mark_en_route',
   // The customer is texted their report (and may be asked for a review).
   'complete_visit',
+  // The customer is phoned once the operator answers and presses 1.
+  'place_call',
+  // The customer gets an email or a text with a link to the document.
+  'send_contract',
+  // The customer gets an email or a text with a link to the new document.
+  'new_contract',
   'reply_via_sms',
   'trigger_review_request',
   // The confirmed run emails and/or texts the customer their paid receipt.
@@ -201,6 +209,14 @@ CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
 // complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
 CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
+// place_call: its card lines come from its own preview (place-call-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('place_call');
+// send_contract: its card lines come from its own preview (send-contract-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('send_contract');
+// new_contract: its card lines come from its own preview (new-contract-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('new_contract');
+// enter_expense: its card lines come from its own preview (enter-expense-tools.js cardLines). It messages nobody.
+CURATED_PREVIEW_TOOL_NAMES.add('enter_expense');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
 for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) CURATED_PREVIEW_TOOL_NAMES.add(name);
 // The invoice reminder and payment-plan cards: their card lines come from their own previews (invoice-reminder-tools.js and
@@ -237,13 +253,8 @@ const JOB_EFFECTS = {
     ['billing', 'Inserts a runtime-dependent set of price_approvals rows for the approval queue (nothing is approved or purchased by this action)'],
   ],
   run_tax_advisor: [
-    ['operational', 'Generates and stores a fresh AI tax-advisor report (15–30 s; paid model + search calls)'],
-    // Conditional by the sender's own rules (GH r11 P2): tax-advisor.js
-    // texts only when the report carries a high-severity compliance alert
-    // or high-priority savings item, skips silently without ADMIN_PHONE,
-    // and swallows provider failures — a routine report sends nothing, so
-    // the card must not promise an unconditional SMS.
-    ['comms', 'MAY text a summary to the admin phone — only if the report finds a high-severity compliance alert or high-priority savings item (internal alert, not a customer message; best-effort send)'],
+    ['operational', 'Saves a fresh tax report built from portal records (no AI or search charge, no message)'],
+    ['operational', 'Adds or updates alerts for upcoming filings, the next 10 at most, and clears duplicate alerts. A filing already past due is included only while an extended date on file is still ahead'],
   ],
 };
 
@@ -316,6 +327,10 @@ const ACTION_LABELS = {
   mark_en_route: 'Mark a visit En route (messages the customer)',
   split_visit: 'Separate a service into its own visit',
   complete_visit: 'Complete a pest visit',
+  place_call: 'Call a customer or lead',
+  send_contract: 'Send a document to a customer',
+  new_contract: 'Make and send a new document',
+  enter_expense: 'Record a business expense',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
   unarchive_invoice: 'Unarchive an invoice (sends nothing)',
@@ -410,6 +425,14 @@ const OWN_CARD_LINES = {
   split_visit: (p) => require('./split-visit-tools').cardLines(p),
   // Every product and amount, the report word for word, what the customer is sent, and the bill.
   complete_visit: (p) => require('./complete-visit-tools').cardLines(p),
+  // Who is called, at which number, and whose phone rings first.
+  place_call: (p) => require('./place-call-tools').cardLines(p),
+  // Which document, to which address, the message itself, and what happens to the old link.
+  send_contract: (p) => require('./send-contract-tools').cardLines(p),
+  // Every blank filled in, the whole document, where it goes, and any open one like it.
+  new_contract: (p) => require('./new-contract-tools').cardLines(p),
+  // The amount, who was paid, the category and any look-alike already in the books.
+  enter_expense: (p) => require('./enter-expense-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

@@ -22,13 +22,13 @@ const fmtMoney = (n) => (n == null ? "--" : `$${Number(n).toLocaleString(undefin
 function FunnelSection({ funnelData }) {
   const entries = Object.entries(funnelData?.funnel || {}).filter(([, v]) => Number(v) > 0);
   if (!funnelData || (entries.length === 0 && !funnelData.totalLeads)) {
-    return <div className="text-ui-body text-ink-secondary">No funnel data yet.</div>;
+    return <div className="text-ui-body text-ink-secondary">No leads in the last 30 days.</div>;
   }
   const maxVal = Number(funnelData.totalLeads) || Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
   const roasTone = Number(funnelData.roas) >= 2 ? "text-ink-primary" : "text-amber-700";
   return (
     <div className="flex flex-col gap-3">
-      <div className="text-ui-body font-medium text-ink-primary">Acquisition funnel (30d)</div>
+      <div className="text-ui-body font-medium text-ink-primary">Acquisition funnel</div>
       <div className="flex flex-col gap-2">
         {entries.map(([stage, count]) => {
           const pct = Math.min(100, Math.round((Number(count) / maxVal) * 100));
@@ -36,7 +36,7 @@ function FunnelSection({ funnelData }) {
           return (
             <div key={stage} className="flex flex-col gap-1 text-ui-body">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="capitalize text-ink-secondary">{stage.replace(/_/g, " ")}</span>
+                <span className="text-ink-secondary">{(stage.charAt(0).toUpperCase() + stage.slice(1)).replace(/_/g, " ")}</span>
                 <span className={`font-medium u-nums ${lost ? "text-alert-fg" : "text-ink-primary"}`}>{fmt(count)}</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200">
@@ -70,12 +70,12 @@ const logoKey = (sourceKey) => (sourceKey === "website" ? null : sourceKey);
 function SourcesSection({ revenueData }) {
   const sources = revenueData?.sources || [];
   if (sources.length === 0) {
-    return <div className="text-ui-body text-ink-secondary">No revenue attribution data yet.</div>;
+    return <div className="text-ui-body text-ink-secondary">No revenue by source in the last 30 days.</div>;
   }
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-ui-body font-medium text-ink-primary">Revenue by source (month)</span>
+        <span className="text-ui-body font-medium text-ink-primary">Revenue by source</span>
         <span data-metric="revenue" className="text-ui-body font-medium text-ink-primary u-nums">
           Total {fmtMoney(revenueData.totalRevenue)}
         </span>
@@ -134,9 +134,9 @@ export default function AdsFunnelAttributionCard() {
   return (
     <Card className="p-4 flex flex-col gap-3" data-qa="ads-funnel-attribution-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-18 font-medium text-ink-primary">Funnel &amp; sources (30d)</h2>
-        <Button variant="ghost" aria-expanded={open} onClick={toggle}>
-          {open ? "Hide funnel & sources" : "Show funnel & sources"}
+        <h2 className="m-0 text-18 font-medium text-ink-primary">Funnel &amp; sources (30 days)</h2>
+        <Button variant="ghost" aria-expanded={open} aria-label={open ? "Hide funnel & sources" : "Show funnel & sources"} onClick={toggle}>
+          {open ? "Hide" : "Show"}
         </Button>
       </div>
       {open && (
@@ -150,8 +150,8 @@ export default function AdsFunnelAttributionCard() {
               </ActionFeedback>
             )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <FunnelSection funnelData={funnelData} />
-              <SourcesSection revenueData={revenueData} />
+              {!errors.includes("funnel") && <FunnelSection funnelData={funnelData} />}
+              {!errors.includes("revenue attribution") && <SourcesSection revenueData={revenueData} />}
             </div>
           </div>
         )

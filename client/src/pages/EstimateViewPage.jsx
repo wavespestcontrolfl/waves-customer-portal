@@ -89,6 +89,7 @@ import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPoints
 import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
 import WalkthroughPhotosStrip, { walkthroughPageState } from '../components/estimate/WalkthroughPhotosStrip';
 import PhotoAssessmentSection from '../components/estimate/PhotoAssessmentSection';
+import CustomerNoteCard from '../components/estimate/CustomerNoteCard';
 import FieldFindingPhotoCard, { hasFieldFindingPhoto } from '../components/estimate/FieldFindingPhotoCard';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
 import ProposalDetailCard from '../components/estimate/ProposalDetailCard';
@@ -5348,6 +5349,8 @@ const SERVICE_CARD_HEADLINES = {
   rodent_bait: 'Rodent Defense by Waves — exterior stations monitored on schedule',
   palm_injection: 'Palm Care by Waves — injection care timed to your palms',
 };
+// A card with one choice does not ask the customer to pick a program.
+const HEADLINES_BY_CHOICES = { 1: { lawn_care: 'Lawn Care by Waves' } };
 
 // One-time work that belongs to a service renders INSIDE that service's box
 // (owner directive 2026-07-10: the Advance Installation lives with Termite
@@ -6102,7 +6105,7 @@ export function ServiceSection({
           // flow on phones.
           paddingRight: showTierBadge && !compactTierBadge ? 170 : 0,
         }}>
-          {SERVICE_CARD_HEADLINES[sectionSlug]
+          {{ ...SERVICE_CARD_HEADLINES, ...HEADLINES_BY_CHOICES[frequencies.length] }[sectionSlug]
             || (frozen ? 'Same protection — at today\'s price' : 'Same protection — pick the rhythm that fits your home')}
         </h2>
         {showSlider ? (
@@ -10830,7 +10833,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               : (cta?.commercialFirstVisit?.state === 'booked' ? firstVisitLabel(cta.commercialFirstVisit.visit) : null)}
             appointmentServiceType={existingAppointment?.serviceType || null}
           />
-          <AcceptanceRecordCard acceptance={data.acceptance} /><PhotoAssessmentSection assessment={data.photoAssessment} />
+          <AcceptanceRecordCard acceptance={data.acceptance} /><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
           <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
           {data.referral ? <EstimateReferralCard referral={data.referral} token={token} staffView={readOnlyPreview} /> : null}
           <AppShowcaseCard />
@@ -10859,7 +10862,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             ask-bar condition below. */}
         {data.returnVisit
           ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={showAskBar && !isRegulatedCertificateSurface} />
-          : null}<PhotoAssessmentSection assessment={data.photoAssessment} />
+          : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11043,7 +11046,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* aiPanelBlock below renders the Ask bar on this branch (regulated
             certificate surfaces excepted), so the action follows that. */}
-        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<PhotoAssessmentSection assessment={data.photoAssessment} />
+        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11639,7 +11642,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       {(ctaPhase === 'review' || (ctaPhase === 'submitting' && inlineCardIntent)) && reservation ? (
         reviewContent
       ) : (
-        <><PhotoAssessmentSection assessment={data.photoAssessment} />
+        <><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
           {/* One-time mode toggle — only rendered when admin opted this
               estimate into the one-time option AND there's a non-zero
               one-time price to offer. Default mode is 'recurring' so

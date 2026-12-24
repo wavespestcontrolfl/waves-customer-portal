@@ -1160,44 +1160,9 @@ function usePropertyAlerts() {
 }
 
 // =========================================================================
-// OVERALL SCORE RING — circular progress indicator
-// =========================================================================
-function ScoreRing({ score, size = 90, stroke = 7, label }) {
-  const radius = (size - stroke) / 2;
-  const circumference = radius * 2 * Math.PI;
-  // Draws the real score on the first render. The old 0 -> score sweep
-  // (100 ms timer + 1.2 s transition) replayed on every mount and ignored
-  // Reduce Motion (motion audit 2026-11-02, owner pick 3A).
-  const offset = circumference - ((score || 0) / 100) * circumference;
-  const color = score >= 75 ? B.green : score >= 50 ? B.orange : B.red;
-
-  return (
-    <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none"
-          stroke={B.grayLight} strokeWidth={stroke} />
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none"
-          stroke={color} strokeWidth={stroke}
-          strokeDasharray={circumference} strokeDashoffset={offset}
-          strokeLinecap="round" />
-      </svg>
-      <div style={{
-        position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-        alignItems: 'center', justifyContent: 'center',
-      }}>
-        <div style={{ fontSize: size * 0.28, fontWeight: 700, color: B.navy, lineHeight: 1 }}>
-          {score || 0}
-        </div>
-        {label && <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, marginTop: 2, fontWeight: 600 }}>{label}</div>}
-      </div>
-    </div>
-  );
-}
-
-// =========================================================================
-// PROPERTY SCORE CARD — one card, every protection domain. Condition
-// components carry numbers from their own engines; protection components
-// (termite/mosquito) show presence; irrigation shows the snapshot status.
+// PROPERTY SCORE CARD — one card, every protection domain. Protection
+// components (pest/termite/mosquito) show presence; irrigation shows the
+// snapshot status.
 // "Not monitored" is deliberately quiet copy — factual, not a pitch.
 // =========================================================================
 // YYYY-MM-DD → "Aug 1, 2026". Noon-UTC anchor so the date-only string never
@@ -1211,8 +1176,7 @@ function formatScoreDate(dateOnly) {
 function PropertyScoreCard({ data, compact }) {
   if (!data?.available) return null;
   const components = data.components || [];
-  const overall = data.overall || {};
-  const anyContent = overall.score != null || components.some(c => c && c.status !== 'not_monitored');
+  const anyContent = components.some(c => c && c.status !== 'not_monitored');
   if (!anyContent) return null;
 
   const card = { ...PORTAL_CARD_STYLE, position: 'relative' };
@@ -1225,14 +1189,8 @@ function PropertyScoreCard({ data, compact }) {
     watch: { background: '#FFF7ED', border: '#FED7AA', color: '#9A3412' },
     quiet: { background: GLASS_SUBTLE, border: PORTAL_SHELL.border, color: muted },
   };
-  const scoreTone = (score) => (score >= 75 ? 'good' : score >= 50 ? 'watch' : 'watch');
 
   const chipFor = (c) => {
-    if (c.status === 'scored' && c.key === 'pest' && c.pressure != null) {
-      const text = `${Number(c.pressure).toFixed(1)}/${c.maxPressure || 5}${c.pressureLabel ? ` ${c.pressureLabel}` : ''}`;
-      return { text, tone: c.score != null ? scoreTone(c.score) : 'quiet' };
-    }
-    if (c.status === 'scored' && c.score != null) return { text: String(c.score), tone: scoreTone(c.score) };
     if (c.status === 'active') return { text: 'Active', tone: 'good' };
     if (c.status === 'pending') return { text: 'Coming soon', tone: 'quiet' };
     if (c.status === 'status') {
@@ -1242,22 +1200,11 @@ function PropertyScoreCard({ data, compact }) {
     return { text: 'Not monitored', tone: 'quiet' };
   };
 
-  const deltaLine = overall.delta == null ? null
-    : overall.delta > 0 ? `Up ${overall.delta} point${overall.delta === 1 ? '' : 's'} since your last visits`
-    : overall.delta < 0 ? `Down ${Math.abs(overall.delta)} point${overall.delta === -1 ? '' : 's'} since your last visits`
-    : 'Holding steady since your last visits';
-
   return (
     <section data-glass="card" style={{ ...card, padding: 20 }}>
       <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-        {overall.score != null && <ScoreRing score={overall.score} size={72} stroke={6} />}
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={labelStyle}><Icon name="house" size={14} strokeWidth={2} />Property Health</div>
-          {deltaLine && (
-            <div style={{ marginTop: 6, fontSize: 14, fontWeight: 700, color: overall.delta >= 0 ? B.green : B.orange }}>
-              {deltaLine}
-            </div>
-          )}
           {data.rain?.note && (
             <div style={{ marginTop: 4, fontSize: 14, color: muted }}>{data.rain.note}</div>
           )}
@@ -4460,10 +4407,12 @@ const SCHEDULE_TREATMENT_DESCRIPTIONS = {
     'Bait station inspection + replenishment — exterior perimeter',
     'Rodent exclusion check + bait rotation',
   ],
-  'Termite': [
-    'Annual termite inspection + monitoring station check',
-    'Sentricon station monitoring + bait replenishment',
-  ],
+  // First match wins, so 'Termite' stays last: an inspection or trenching visit promises no station check or treatment.
+  'Termite Bait Station Service': ['Termite station check, bait replaced when needed'],
+  'Termite Active Bait Station': ['Termite station check, bait replaced when needed'],
+  'Termite Bait Monitoring': ['Termite station check, bait replaced when needed'],
+  'Termite Monitoring': ['Termite station check'],
+  'Termite': ['Scheduled termite visit'],
 };
 
 function getScheduleVisitDescription(serviceType, visitNumber) {
@@ -11554,8 +11503,9 @@ const SERVICE_CATALOG = [
   },
   {
     id: 'termite', name: 'Termite Bait Monitoring', icon: 'shield',
-    frequencies: ['Basic (annual inspection)', 'Premier (quarterly monitoring)'],
-    basePrice: 35, description: 'Bait station installation and quarterly monitoring. Coverage follows your signed termite agreement',
+    // Yearly and quarterly plans are both live, and the catalog cannot tell which one a customer is on.
+    frequencies: ['Station checks on your plan’s schedule'],
+    basePrice: 35, description: 'Bait station installation and monitoring. Coverage follows your signed termite agreement',
   },
   // Rodent bait is billed separately and excluded from WaveGuard plan
   // coverage (PLAN_NON_QUALIFIER_RE mirrors the server classifier), so this
@@ -11611,7 +11561,7 @@ const SERVICE_COVERAGE = {
   lawn_care: { summary: 'Fertilization, weed control, fungicide. Callbacks for breakthrough weeds.', details: ['Custom fertilization for your turf type', 'Pre-emergent and post-emergent weed control', 'Fungicide treatments as needed', 'Thatch monitoring, plus soil testing when a lawn is not responding (any other soil test is an added fee)', 'Callback for breakthrough weeds between visits'] },
   mosquito: { summary: 'Barrier treatments for seasonal or year-round plans. Re-spray within 14 days of heavy rain.', details: ['Perimeter barrier spray on foliage and shaded areas', 'Standing water treatment with larvicide', 'Foliage and shrub line application', 'Free re-spray within 14 days of heavy rain', 'Event spray available on request'] },
   tree_shrub: { summary: 'Deep root feeding, insect & disease treatment, and ornamental care.', details: ['Deep root fertilization', 'Insect and disease treatment', 'Ornamental shrub and tree care', 'Seasonal monitoring and reporting'] },
-  termite: { summary: 'Bait station installation and monitoring. Coverage follows your signed termite agreement.', details: ['Bait station installation around perimeter', 'Quarterly monitoring inspections', 'Coverage follows your signed termite agreement', 'Annual re-certification report'] },
+  termite: { summary: 'Bait station installation and monitoring. Coverage follows your signed termite agreement.', details: ['Bait station installation around perimeter', 'Station checks on your plan’s schedule', 'Coverage follows your signed termite agreement', 'Annual re-certification report'] },
   rodent_bait: { summary: 'Exterior bait stations inspected and replenished on every visit.', details: ['Exterior rodent bait station inspection', 'Bait replenishment and rotation', 'Exclusion check around entry points'] },
 };
 
@@ -11631,10 +11581,10 @@ const SERVICE_COVERAGE = {
 // lawn_care also has NO entry: 4x/year lawn plans are retired (9x and 12x
 // plans are active), so falling back to [0, 2, 5, 8] fabricated a 4-visit
 // calendar whenever a lawn customer's schedule had not loaded or seeded yet.
+// termite has NO entry either: new plans are checked once a year, older ones quarterly.
 const SERVICE_SCHEDULE_MONTHS = {
   pest_control: [0, 3, 6, 9],        // Jan, Apr, Jul, Oct (quarterly)
   mosquito: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Feb-Oct (seasonal 9-visit program)
-  termite: [0, 3, 6, 9],              // Quarterly
 };
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -19643,4 +19593,4 @@ export default function PortalPage() {
 
 // Focused exports keep partial-failure behavior directly testable without
 // mounting the entire authenticated shell.
-export { buildArticles, useLearnArticles, SERVICE_CATALOG, SERVICE_COVERAGE, ScoreRing, LawnHealthCard, ChatWidget, LocalConditionsSlot, WeatherPestWidget, ScheduleTab, BillingTab, LearnTab, PropertyScopeSelect, MyPlanTab, MyRequestsCard, PropertyTab, DocumentSection, DashboardTab, ReferTab, ServiceTracker, ServicesTab, VisitsTab, ReportIssueOverlay, PortalGlassContext };
+export { buildArticles, useLearnArticles, SERVICE_CATALOG, SERVICE_COVERAGE, LawnHealthCard, ChatWidget, LocalConditionsSlot, WeatherPestWidget, ScheduleTab, BillingTab, LearnTab, PropertyScopeSelect, MyPlanTab, MyRequestsCard, PropertyTab, DocumentSection, DashboardTab, ReferTab, ServiceTracker, ServicesTab, VisitsTab, ReportIssueOverlay, PortalGlassContext };

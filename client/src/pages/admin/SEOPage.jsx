@@ -5,8 +5,8 @@ import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { etDateString, formatETDate, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { SeoReadState, SeoRefreshFailed, useSeoAction, useSeoRead } from "./seo/seoRequests";
 import {
-  Link,
   Search,
   UploadCloud,
 } from "lucide-react";
@@ -15,6 +15,8 @@ import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from ".
 import NamedSearchesTable from "../../components/admin/NamedSearchesTable";
 import { SourceLabel, sourceMark } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { LINKS_SECTIONS, SEO_SECTIONS, resolveSeoView, seoSearch, seoUsageTab } from "./seo/seoSections";
 import {
   ActionFeedback,
   Button,
@@ -36,6 +38,7 @@ import {
   Textarea,
   UiSurface,
 } from "../../components/ui";
+import { VisitsExhibit, useVisits } from "./seo/SeoExhibits";
 const SEODashboardPage = lazyPanel(() => import("./SEODashboardPage"));
 // Pillar 3 V2 — real Google-map heat map overlay. Lazy so the Maps SDK only
 // loads when a user opens the Geo-Grid tab's Map view (not on every SEO page).
@@ -70,6 +73,7 @@ function adminFetch(path, options = {}) {
         /* keep default message */
       }
       const err = new Error(message);
+      err.status = r.status;
       if (code) err.code = code;
       if (review) err.review = review;
       throw err;
@@ -134,286 +138,6 @@ function KpiCard({ label, value, sub, color }) {
     </UiCard>
   );
 }
-// A sub-tab's read state: loading, then its failure element, else the content.
-function SubTabLoad({ loading, failure, children }) {
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading...
-      </div>
-    );
-  return failure || children;
-}
-const WORKSPACES = [
-  {
-    key: "command",
-    label: "Command",
-    sections: [
-      {
-        key: "dashboard",
-        label: "Dashboard",
-      },
-      {
-        key: "advisor",
-        label: "Advisor",
-      },
-    ],
-  },
-  {
-    key: "strategy",
-    label: "Strategy",
-    sections: [
-      {
-        key: "actions",
-        label: "Actions",
-      },
-      {
-        key: "content-qa",
-        label: "Quality",
-      },
-      {
-        key: "refresh-audit",
-        label: "Refresh",
-      },
-    ],
-  },
-  {
-    key: "performance",
-    label: "Rankings",
-    sections: [
-      {
-        key: "rankings-monitor",
-        label: "Monitor",
-      },
-      {
-        key: "geo-grid",
-        label: "Grid",
-      },
-    ],
-  },
-  {
-    key: "authority",
-    label: "Authority",
-    sections: [
-      {
-        key: "backlinks",
-        label: "Links",
-      },
-    ],
-  },
-  {
-    key: "technical",
-    label: "Technical",
-    sections: [
-      {
-        key: "url-intel",
-        label: "URLs",
-      },
-      {
-        key: "indexation",
-        label: "Indexation",
-      },
-      {
-        key: "site-audit",
-        label: "Health",
-      },
-    ],
-  },
-  {
-    key: "measurement",
-    label: "Measurement",
-    sections: [
-      {
-        key: "analytics",
-        label: "Analytics",
-      },
-      {
-        key: "by-site",
-        label: "Sites",
-      },
-    ],
-  },
-];
-const SEO_WORKSPACES = WORKSPACES.map((workspace) => ({
-  ...workspace,
-  className: "!h-11 !min-h-11 !text-14 !normal-case !tracking-normal",
-  sections: workspace.sections.map((section) => ({
-    ...section,
-    className: "!h-11 !min-h-11 !text-14 !normal-case !tracking-normal",
-  })),
-}));
-const WORKSPACE_BY_KEY = Object.fromEntries(
-  SEO_WORKSPACES.map((workspace) => [workspace.key, workspace]),
-);
-function defaultViewForWorkspace(key) {
-  return WORKSPACE_BY_KEY[key]?.sections?.[0]?.key || "dashboard";
-}
-// Retired views the SEO dashboard replaced: an old link opens the dashboard.
-const DASHBOARD_VIEWS = new Set(["rankings", "ai-overview"]);
-const PRIMARY_DOMAIN = "wavespestcontrol.com";
-
-// ── GSC Dashboard ──
-function DashboardTab({ domain }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState(28);
-  const [queryFilter, setQueryFilter] = useState("all");
-  useEffect(() => {
-    setLoading(true);
-    adminFetch(
-      `/admin/seo/dashboard?period=${period}${domain ? `&domain=${domain}` : ""}`,
-    )
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, [period, domain]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading SEO data...
-      </div>
-    );
-  const cur = data?.current || {};
-  const chg = data?.change || {};
-  const posColor = (v) => (v >= 0 ? "#15803D" : "#991B1B");
-  const filteredQueries = (data?.topQueries || []).filter((q) => {
-    if (queryFilter === "nonbrand") return !q.is_branded;
-    if (queryFilter === "branded") return q.is_branded;
-    return true;
-  });
-  return (
-    <div className="flex flex-col [gap:20px]">
-      {" "}
-      <div className="flex [gap:4px] bg-zinc-100 rounded-md [padding:3px] self-start">
-        {[7, 28, 90].map((p) => (
-          <Button
-            key={p}
-            onClick={() => setPeriod(p)} aria-pressed={period === p}
-          >
-            {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "90 Days"}
-          </Button>
-        ))}
-      </div>{" "}
-      <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:14px]">
-        {" "}
-        <KpiCard
-          label="Total Clicks"
-          value={cur.clicks?.toLocaleString() || "0"}
-          sub={
-            chg.clicks
-              ? {
-                  text: `${chg.clicks >= 0 ? "+" : ""}${chg.clicks}% vs prev`,
-                  color: posColor(chg.clicks),
-                }
-              : null
-          }
-        />{" "}
-        <KpiCard
-          label="Impressions"
-          value={cur.impressions?.toLocaleString() || "0"}
-        />{" "}
-        <KpiCard
-          label="Avg CTR"
-          value={((cur.ctr || 0) * 100).toFixed(2) + "%"}
-        />{" "}
-        <KpiCard
-          label="Non-Brand Clicks"
-          value={cur.nonbrandClicks?.toLocaleString() || "0"}
-          color={"#18181B"}
-        />{" "}
-      </div>{" "}
-      <UiCard className="p-6">
-        {" "}
-        <div className="flex justify-between items-center [margin-bottom:16px]">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900">
-            Top Queries
-          </div>{" "}
-          <div className="flex [gap:4px]">
-            {[
-              ["all", "All"],
-              ["nonbrand", "Non-Brand"],
-              ["branded", "Branded"],
-            ].map(([k, l]) => (
-              <Button
-                key={k}
-                onClick={() => setQueryFilter(k)} aria-pressed={queryFilter === k}
-              >
-                {l}
-              </Button>
-            ))}
-          </div>{" "}
-        </div>{" "}
-        <div className="overflow-x-auto">
-          {" "}
-          <Table className="[width:100%] [border-collapse:collapse]">
-            <THead>
-              <TR>
-                <TH>Query</TH>
-                <TH className="text-right u-nums">Clicks</TH>
-                <TH className="text-right u-nums">Impr</TH>
-                <TH className="text-right u-nums">CTR</TH>
-                <TH className="text-right u-nums">Position</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {filteredQueries.slice(0, 25).map((q, i) => {
-                const pos = parseFloat(q.avg_position).toFixed(1);
-                return (
-                  <TR key={i}>
-                    <TD>
-                      {q.query}{" "}
-                      {q.is_branded && (
-                        <span
-                          style={{
-                            background: "#18181B" + "22",
-                          }}
-                          className="text-ui-body [padding:1px_5px] rounded-xs text-zinc-900 [margin-left:4px]"
-                        >
-                          BRAND
-                        </span>
-                      )}
-                    </TD>
-                    <TD className="text-right u-nums">{parseInt(q.clicks)}</TD>
-                    <TD className="text-right u-nums">
-                      {parseInt(q.impressions).toLocaleString()}
-                    </TD>
-                    <TD className="text-right u-nums">
-                      {parseInt(q.impressions) > 0
-                        ? (
-                            (parseInt(q.clicks) / parseInt(q.impressions)) *
-                            100
-                          ).toFixed(1) + "%"
-                        : "0%"}
-                    </TD>
-                    <TD
-                      style={{
-                        color:
-                          pos <= 3
-                            ? "#15803D"
-                            : pos <= 10
-                              ? "#18181B"
-                              : pos <= 20
-                                ? "#A16207"
-                                : "#991B1B",
-                      }}
-                      className="text-right u-nums"
-                    >
-                      {pos}
-                    </TD>
-                  </TR>
-                );
-              })}
-            </TBody>
-          </Table>{" "}
-        </div>{" "}
-      </UiCard>{" "}
-    </div>
-  );
-}
-
 // ── Stub tabs that fetch from existing endpoints ──
 function SyncHealthCard() {
   return (
@@ -598,58 +322,6 @@ function AdvisorTab() {
     </div>
   );
 }
-function SimpleTableTab({ endpoint, title, columns, emptyMsg }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    adminFetch(endpoint)
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, []);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading...
-      </div>
-    );
-  if (!data)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">{emptyMsg || "No data yet."}</div>
-      </UiCard>
-    );
-  return (
-    <div className="flex flex-col [gap:16px]">
-      {data.summary && (
-        <div
-          className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [gap:12px]"
-          style={{
-            gridTemplateColumns: `repeat(${Math.min(Object.keys(data.summary).length, 5)}, 1fr)`,
-          }}
-        >
-          {Object.entries(data.summary).map(([k, v]) => (
-            <KpiCard
-              key={k}
-              label={k.replace(/([A-Z])/g, " $1").trim()}
-              value={typeof v === "number" ? v.toLocaleString() : v}
-            />
-          ))}
-        </div>
-      )}
-      <UiCard className="p-6">
-        <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
-          {title}
-        </div>
-        <div className="text-ui-body text-ink-secondary">
-          Data loaded from {endpoint}
-        </div>
-      </UiCard>{" "}
-    </div>
-  );
-}
 function GeoStat({ label, value }) {
   return (
     <div>
@@ -709,9 +381,6 @@ function GeoGridTab() {
   const [cfg, setCfg] = useState(null);
   const [office, setOffice] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [heat, setHeat] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [running, setRunning] = useState(false);
   const [view, setView] = useState("grid"); // "grid" | "map"
   const [scanGridSize, setScanGridSize] = useState(5); // N for the NEXT scan
   const [editingKw, setEditingKw] = useState(false);
@@ -724,97 +393,66 @@ function GeoGridTab() {
       .then(setNamed)
       .catch(() => setNamed(null));
   };
-  useEffect(() => {
+  // The offices, keywords and grid size the view opens on.
+  const config = useSeoRead(() => {
     loadNamed();
-    adminFetch("/admin/seo/geo-grid")
-      .then((d) => {
-        setCfg(d);
-        if (d?.offices?.length) setOffice(d.offices[0].id);
-        if (d?.keywords?.length) setKeyword(d.keywords[0]);
-        if (d?.gridSize) setScanGridSize(d.gridSize);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, []);
-  const loadHeat = () => {
-    if (!office || !keyword) return;
-    // Commit only while this office+keyword is still selected: a slow
-    // Bradenton response must not paint over Sarasota.
-    const stillSelected = () =>
-      selRef.current.office === office && selRef.current.keyword === keyword;
+    return adminFetch("/admin/seo/geo-grid").then((d) => {
+      setCfg(d);
+      if (d?.offices?.length) setOffice(d.offices[0].id);
+      if (d?.keywords?.length) setKeyword(d.keywords[0]);
+      if (d?.gridSize) setScanGridSize(d.gridSize);
+    });
+  });
+  const loadHeat = () =>
     adminFetch(
       `/admin/seo/geo-grid/heatmap?office=${encodeURIComponent(office)}&keyword=${encodeURIComponent(keyword)}`,
-    )
-      .then((d) => {
-        if (stillSelected()) setHeat(d);
-      })
-      .catch(() => {
-        if (stillSelected()) setHeat(null);
-      });
-  };
-  // Current selection mirror — so an in-flight scan poll doesn't write results
-  // for a selection the user has since changed away from.
-  const selRef = useRef({
-    office,
-    keyword,
-  });
-  useEffect(() => {
-    selRef.current = {
-      office,
-      keyword,
-    };
-    setHeat(null);
-    loadHeat();
-  }, [office, keyword]);
-  const runScan = async () => {
-    const scanned = {
-      office,
-      keyword,
-    };
-    setRunning(true);
-    try {
+    );
+  // Asked once the offices have loaded. While another office or keyword is on its way,
+  // the old map is not shown under the new choice.
+  const heatRead = useSeoRead(loadHeat, cfg && `${office}|${keyword}`);
+  const heat = heatRead.loading ? null : heatRead.data;
+  const scan = useSeoAction();
+  const running = scan.busy;
+  const poll = useRef(null);
+  useEffect(() => () => clearInterval(poll.current), []);
+  const runScan = () =>
+    scan.run(async () => {
       const r = await adminFetch("/admin/seo/geo-grid/run", {
         method: "POST",
         body: { officeId: office, keyword, gridSize: scanGridSize },
       });
-      if (r?.started === false) {
-        setRunning(false);
-        return;
-      }
+      if (r?.started === false) throw new Error("A scan is already running.");
+      clearInterval(poll.current);
       let n = 0;
-      const t = setInterval(async () => {
-        n += 1;
-        const s = await adminFetch("/admin/seo/geo-grid").catch(() => null);
-        const done = !s?.scanning;
-        // The button gives up after about six minutes (tick 19), but a large
-        // grid can run longer and only a finished scan counts: keep checking
-        // for up to 30 more minutes and reload once the server says it is done.
-        if (done || n > 108) clearInterval(t);
-        if (done || n === 19) {
-          setRunning(false);
-          loadNamed();
-          // Only reload if the user hasn't switched office/keyword since starting.
-          if (
-            selRef.current.office === scanned.office &&
-            selRef.current.keyword === scanned.keyword
-          )
-            loadHeat();
-        }
-      }, 20000);
-    } catch {
-      setRunning(false);
-    }
-  };
+      // The button waits here until the scan ends or six minutes pass (tick 19). A large
+      // grid can run longer and only a finished scan counts, so the check goes on for up
+      // to 30 more minutes and the map is read again once the server says it is done.
+      await new Promise((release) => {
+        poll.current = setInterval(async () => {
+          n += 1;
+          // A status read that fails says nothing about the scan, so it cannot end the wait.
+          const s = await adminFetch("/admin/seo/geo-grid").catch(() => null);
+          const done = s && !s.scanning;
+          if (done || n > 108) clearInterval(poll.current);
+          if (done || n === 19) {
+            release();
+            loadNamed();
+            heatRead.reload();
+          }
+        }, 20000);
+      });
+    });
 
   // CSV of the current office+keyword heat map. Plain fetch (not adminFetch,
   // which JSON-parses) → blob → download, carrying the admin bearer token.
-  const downloadCsv = async () => {
-    try {
+  const csv = useSeoAction();
+  const downloadCsv = () =>
+    csv.run(async () => {
       const res = await fetch(
         `${API_BASE}/admin/seo/geo-grid/export?office=${encodeURIComponent(office)}&keyword=${encodeURIComponent(keyword)}`,
         { headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` } },
       );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`The export failed (${res.status}).`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -824,10 +462,7 @@ function GeoGridTab() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-    } catch {
-      /* surfaced via the disabled-state; a failed export is non-critical */
-    }
-  };
+    });
   const openKwEditor = () => {
     setKwDraft((cfg?.keywords || []).join(", "));
     setKwErr("");
@@ -863,24 +498,12 @@ function GeoGridTab() {
       setKwSaving(false);
     }
   };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading geo-grid…
-      </div>
-    );
-  if (!cfg)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">Geo-grid unavailable.</div>
-      </UiCard>
-    );
-  const size = heat?.gridSize || cfg.gridSize;
+  if (!cfg) return <SeoReadState read={config} what="Grid" />;
+  const { gridSize: size = cfg.gridSize, pins = [], stats } = heat || {};
   const byCell = {};
-  (heat?.pins || []).forEach((p) => {
+  pins.forEach((p) => {
     byCell[`${p.pin_row}-${p.pin_col}`] = p;
   });
-  const stats = heat?.stats;
   const officeCenter = cfg.offices.find((o) => o.id === office);
   return (
     <div>
@@ -923,16 +546,12 @@ function GeoGridTab() {
         </Button>
         <Button
           onClick={downloadCsv}
-          disabled={!heat?.pins?.length}
+          disabled={!pins.length}
           title="Export this heat map to CSV"
         >
           Export
         </Button>
-        {cfg.gated && (
-          <span className="text-zinc-700 text-ui-body">
-            Gated off — set GATE_GEO_GRID=true to run.
-          </span>
-        )}
+        {cfg.gated && <span className="text-zinc-700 text-ui-body">Scans are switched off.</span>}
         <div className="[margin-left:auto] inline-flex rounded-sm overflow-hidden border-hairline border-zinc-200">
           {["grid", "map"].map((v) => (
             <Button
@@ -944,6 +563,9 @@ function GeoGridTab() {
           ))}
         </div>
       </div>
+      {scan.error && <ActionFeedback error className="[margin-bottom:16px]">{scan.error}</ActionFeedback>}
+      {csv.error && <ActionFeedback error className="[margin-bottom:16px]">{csv.error}</ActionFeedback>}
+      <SeoRefreshFailed read={heatRead} what="Heat map" className="[margin-bottom:16px]" />
 
       {editingKw && (
         <UiCard className="[padding:14px] [margin-bottom:16px]">
@@ -987,13 +609,11 @@ function GeoGridTab() {
       )}
 
       <UiCard className="p-6">
-        {!heat?.pins?.length ? (
+        {!heat ? (
+          <SeoReadState read={heatRead} what="Heat map" />
+        ) : !pins.length ? (
           <div className="text-ink-secondary [padding:30px] text-center">
-            No scan yet for this office + keyword.{" "}
-            {cfg.gated
-              ? "Enable GATE_GEO_GRID (and seoIntelligence), then "
-              : ""}
-            click “Run scan”.
+            No scan yet for this office and keyword.
           </div>
         ) : view === "map" ? (
           <Suspense
@@ -1004,7 +624,7 @@ function GeoGridTab() {
             }
           >
             <GeoGridMap
-              pins={heat.pins}
+              pins={pins}
               center={
                 officeCenter && officeCenter.latitude != null
                   ? {
@@ -1235,47 +855,45 @@ function MonitorTable({ title, rows, accent }) {
 }
 function RankingsMonitorTab() {
   const [period, setPeriod] = useState(90);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  useEffect(() => {
-    setLoading(true);
-    setError(null);
-    adminFetch(`/admin/seo/rankings-monitor?period=${period}`)
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch((e) => {
-        setError(e.message);
-        setLoading(false);
-      });
-  }, [period]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading rankings monitor...
+  const read = useSeoRead(() => adminFetch(`/admin/seo/rankings-monitor?period=${period}`), period);
+  const data = read.data;
+  // The period buttons stay on screen in every state, so a failed or empty window can be left.
+  const periodRow = (dates) => (
+    <div className="flex items-center [gap:12px] flex-wrap">
+      <div className="flex [gap:4px] bg-zinc-100 rounded-md [padding:3px]">
+        {[7, 28, 90].map((p) => (
+          <Button key={p} onClick={() => setPeriod(p)} aria-pressed={period === p}>
+            {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "3 Months"}
+          </Button>
+        ))}
       </div>
-    );
-  if (error)
+      {dates}
+    </div>
+  );
+  if (read.loading || !data)
     return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-alert-fg">{error}</div>
-      </UiCard>
+      <div className="flex flex-col [gap:16px]">
+        {periodRow()}
+        <SeoReadState read={read} what="Monitor" />
+      </div>
     );
   // pages holds only visible movers — an all-flat window arrives with
   // pages empty but pages_tracked > 0, and that's healthy data (the
   // no-movement card below covers it), not missing GSC data.
-  if (!data?.pages?.length && !data?.summary?.pages_tracked)
+  if (!data.pages?.length && !data.summary?.pages_tracked)
     return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">
-          No page data in this window yet. GSC syncs daily at 6am ET; data
-          publishes with a ~3 day lag.
-        </div>
-      </UiCard>
+      <div className="flex flex-col [gap:16px]">
+        {periodRow()}
+        <UiCard className="[padding:40px] text-center">
+          <div className="text-ink-secondary">
+            No page data in this window yet. GSC syncs daily at 6am ET; data
+            publishes with a ~3 day lag.
+          </div>
+        </UiCard>
+      </div>
     );
   const s = data.summary || {};
+  const { current, prior } = data.window || {};
   const wins = data.pages.filter((p) => p.movement === "win");
   // Pages that vanished from GSC entirely are the hardest losses — they
   // share the Losses table, marked GONE.
@@ -1293,22 +911,11 @@ function RankingsMonitorTab() {
   };
   return (
     <div className="flex flex-col [gap:16px]">
-      <div className="flex items-center [gap:12px] flex-wrap">
-        <div className="flex [gap:4px] bg-zinc-100 rounded-md [padding:3px]">
-          {[7, 28, 90].map((p) => (
-            <Button
-              key={p}
-              onClick={() => setPeriod(p)} aria-pressed={period === p}
-            >
-              {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "3 Months"}
-            </Button>
-          ))}
-        </div>
+      {periodRow(
         <div className="text-ui-body text-ink-secondary">
-          {data.window?.current?.from} → {data.window?.current?.to} vs{" "}
-          {data.window?.prior?.from} → {data.window?.prior?.to}
-        </div>
-      </div>
+          {current?.from} → {current?.to} vs {prior?.from} → {prior?.to}
+        </div>,
+      )}
       <div className="text-ui-body text-ink-secondary">
         Google Search Console publishes data with a ~3 day lag — the most recent
         days shown will be 2–3 days behind today. Chips mark shipped page
@@ -2353,11 +1960,10 @@ function CitationsPanel({ data, canRunSeoActions, editor }) {
   );
 }
 
-function BacklinksTab() {
+function BacklinksTab({ subTab }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
-  const [subTab, setSubTab] = useState("overview");
   const [llmDash, setLlmDash] = useState(null);
   const [llmError, setLlmError] = useState(false);
   const [llmScanning, setLlmScanning] = useState(false);
@@ -2438,51 +2044,11 @@ function BacklinksTab() {
   };
   return (
     <div className="flex flex-col [gap:16px]">
-      {/* Sub-tabs */}
-      <div className="flex flex-col items-stretch [gap:8px]">
-        {" "}
-        <div className="seo-sub-tabs flex w-full [justify-content:safe_center] [&>button]:shrink-0 [gap:4px] overflow-x-auto">
-          {[
-            {
-              key: "overview",
-              label: "Overview",
-            },
-            {
-              key: "citations",
-              label: "Citations",
-            },
-            {
-              key: "gaps",
-              label: "Gaps",
-            },
-            {
-              key: "llm",
-              label: "Mentions",
-            },
-            {
-              key: "prospects",
-              label: "Outreach",
-            },
-            {
-              key: "agent",
-              label: "Agent",
-            },
-          ].map((t) => (
-            <Button
-              key={t.key}
-              onClick={() => setSubTab(t.key)}
-              className="whitespace-nowrap shrink-0" aria-pressed={subTab === t.key}
-            >
-              {t.label}
-            </Button>
-          ))}
-        </div>{" "}
-        {canRunSeoActions && (
-          <Button onClick={handleScan} disabled={scanning} className="self-end">
-            {scanning ? "Scanning..." : "Scan Backlinks"}
-          </Button>
-        )}{" "}
-      </div>
+      {canRunSeoActions && (
+        <Button onClick={handleScan} disabled={scanning} className="self-end">
+          {scanning ? "Scanning..." : "Scan Backlinks"}
+        </Button>
+      )}
       <BacklinkStatsRow data={data} />
       {subTab === "overview" && (
         <BacklinkOverviewPanel data={data} sevColor={sevColor} />
@@ -5683,186 +5249,6 @@ function BacklinkAgentPanel() {
     </div>
   );
 }
-function ContentQATab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/qa")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "QA scores failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading QA scores...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`Content QA unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
-  if (!data || data.total === 0)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">
-          No QA scores yet. Run Content QA to populate scored URLs, fix-first
-          items, and publish readiness.
-        </div>
-      </UiCard>
-    );
-  const scores = data.scores || [];
-  const fixFirst = data.fixFirst || [];
-  const gc = {
-    A: "var(--waves-ring-quality)",
-    B: "var(--text-primary)",
-    C: "var(--waves-ring-gold)",
-    D: "var(--text-primary)",
-    F: "var(--waves-ring-alert)",
-  };
-  const avgScore = scores.length
-    ? Math.round(
-        scores.reduce((sum, row) => sum + Number(row.total_score || 0), 0) /
-          scores.length,
-      )
-    : 0;
-  return (
-    <div className="flex flex-col [gap:16px]">
-      <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
-        <KpiCard label="Scored URLs" value={fmt(data.total)} />
-        <KpiCard
-          label="Avg Latest 50"
-          value={avgScore}
-          color={
-            avgScore >= 38 ? "var(--waves-ring-quality)" : avgScore >= 30 ? "var(--waves-ring-gold)" : "var(--waves-ring-alert)"
-          }
-        />
-        <KpiCard
-          label="Publish Ready"
-          value={
-            (data.gradeDistribution?.A || 0) + (data.gradeDistribution?.B || 0)
-          }
-          color={"var(--waves-ring-quality)"}
-        />
-        <KpiCard
-          label="Top Fixes"
-          value={fixFirst.length}
-          color={fixFirst.length ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
-        />
-      </div>
-
-      <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
-        {Object.entries(data.gradeDistribution || {}).map(([g, c]) => (
-          <KpiCard key={g} label={`Grade ${g}`} value={c} color={gc[g]} />
-        ))}
-      </div>
-
-      {fixFirst.length > 0 && (
-        <UiCard className="p-6">
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Top Fixes
-          </div>
-          <div className="overflow-x-auto">
-            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-              <THead>
-                <TR>
-                  <TH>URL</TH>
-                  <TH className="text-right u-nums">Score</TH>
-                  <TH>Grade</TH>
-                  <TH>Recommendation</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {fixFirst.map((row) => (
-                  <TR key={row.id || row.blog_post_id || row.url}>
-                    <TD
-                      title={row.url}
-                      className="[max-width:420px] overflow-hidden text-ellipsis whitespace-nowrap"
-                    >
-                      {row.url || `Blog post ${row.blog_post_id}`}
-                    </TD>
-                    <TD data-label="Score"
-                      style={{
-                        color: gc[row.grade] || "var(--text-primary)",
-                      }}
-                      className="text-right u-nums"
-                    >
-                      {row.total_score}/50
-                    </TD>
-                    <TD data-label="Grade" className="u-nums">{row.grade || "—"}</TD>
-                    <TD data-label="Recommendation">{row.recommendation || "—"}</TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        </UiCard>
-      )}
-
-      {scores.length > 0 && (
-        <UiCard className="p-6">
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Latest Scores
-          </div>
-          <div className="overflow-x-auto">
-            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-              <THead>
-                <TR>
-                  <TH>URL</TH>
-                  <TH className="text-right u-nums">Total</TH>
-                  <TH className="text-right u-nums">Technical</TH>
-                  <TH className="text-right u-nums">On Page</TH>
-                  <TH className="text-right u-nums">Local</TH>
-                  <TH>Grade</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {scores.slice(0, 20).map((row) => (
-                  <TR key={`score-${row.id || row.blog_post_id || row.url}`}>
-                    <TD
-                      title={row.url}
-                      className="[max-width:420px] overflow-hidden text-ellipsis whitespace-nowrap"
-                    >
-                      {row.url || `Blog post ${row.blog_post_id}`}
-                    </TD>
-                    <TD data-label="Total" className="text-right u-nums">{row.total_score}/50</TD>
-                    <TD data-label="Technical" className="text-right u-nums">
-                      {row.technical_score ?? "—"}
-                    </TD>
-                    <TD data-label="On Page" className="text-right u-nums">
-                      {row.onpage_score ?? "—"}
-                    </TD>
-                    <TD data-label="Local" className="text-right u-nums">
-                      {row.local_score ?? "—"}
-                    </TD>
-                    <TD data-label="Grade"
-                      style={{
-                        color: gc[row.grade] || "var(--text-primary)",
-                      }}
-                    >
-                      {row.grade || "—"}
-                    </TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        </UiCard>
-      )}
-    </div>
-  );
-}
-
 // Pillar 4 — Refresh Audit. Ranks published pages by refresh priority (age + QA
 // gap + decay) and queues a chosen page into the existing autonomous refresh
 // engine (opportunity_queue). Reuses content-qa + content-decay signals.
@@ -6379,6 +5765,7 @@ function AnalyticsTab() {
   const [dataManagerResult, setDataManagerResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
+  const [visits, loadVisits] = useVisits(days);
   useEffect(() => {
     setLoading(true);
     Promise.all([
@@ -6403,6 +5790,7 @@ function AnalyticsTab() {
       adminFetch(`/admin/analytics/data-manager/readiness?period=${days}`).catch((e) => ({
         error: e.message,
       })),
+      loadVisits(),
     ])
       .then(([o, t, p, l, dm]) => {
         setOverview(o);
@@ -6754,13 +6142,11 @@ function AnalyticsTab() {
           </UiCard>
         </>
       )}
+      <VisitsExhibit windows={visits} days={days} onRetry={loadVisits} />
       {/* KPI Row */}
       <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px]">
         {[
-          {
-            label: "Sessions",
-            value: fmt(data.sessions),
-          },
+          { label: "Sessions", value: fmt(data.sessions) },
           {
             label: "Users",
             value: fmt(data.users),
@@ -6769,12 +6155,6 @@ function AnalyticsTab() {
             label: "New Users",
             value: fmt(data.newUsers),
           },
-        ].map((k) => (
-          <KpiCard key={k.label} label={k.label} value={k.value} />
-        ))}
-      </div>{" "}
-      <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px]">
-        {[
           {
             label: "Bounce Rate",
             value: pct(data.bounceRate),
@@ -6795,7 +6175,7 @@ function AnalyticsTab() {
               ? Number(data.pageviewsPerSession).toFixed(1)
               : "—",
           },
-        ].map((k) => (
+        ].filter((k) => visits?.now == null || k.label !== "Sessions").map((k) => (
           <KpiCard
             key={k.label}
             label={k.label}
@@ -6912,52 +6292,17 @@ function AnalyticsTab() {
   );
 }
 function SiteAuditTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [running, setRunning] = useState(false);
+  const read = useSeoRead(() => adminFetch("/admin/seo/audit"));
+  const data = read.data;
+  const audit = useSeoAction();
+  const running = audit.busy;
   const [filter, setFilter] = useState("all"); // all, critical, warning, healthy
   const [expandedPage, setExpandedPage] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const canRunSeoActions = isAdminUser();
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/audit")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "Site audit failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-  const runAudit = async () => {
-    if (!canRunSeoActions) return;
-    setRunning(true);
-    try {
-      await adminPost("/admin/seo/audit/run", {});
-      const d = await adminFetch("/admin/seo/audit");
-      setData(d);
-    } catch {
-      // Keep current dashboard data visible; adminFetch has already rejected.
-    } finally {
-      setRunning(false);
-    }
-  };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading site audit...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`Site audit unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
-  if (!data?.hasData)
+  // A failed run keeps the last audit on screen and says why it failed.
+  const runAudit = () => audit.run(() => adminPost("/admin/seo/audit/run", {}).then(read.reload));
+  if (!data) return <SeoReadState read={read} what="Site audit" />;
+  if (!data.hasData)
     return (
       <UiCard className="text-center [padding:60px]">
         <div className="text-[18px] font-medium text-zinc-900 [margin-bottom:8px]">
@@ -6968,12 +6313,11 @@ function SiteAuditTab() {
             {running ? "Auditing..." : "Run Site Audit"}
           </Button>
         )}{" "}
+        {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
+        <SeoRefreshFailed read={read} what="Site audit" />
       </UiCard>
     );
-  const run = data.latestRun || {};
-  const pages = data.pages || [];
-  const issues = data.issues || [];
-  const history = data.history || [];
+  const { latestRun: run, pages, issues, history } = data;
   const scoreColor = (s) =>
     s >= 80 ? "var(--waves-ring-quality)" : s >= 50 ? "var(--waves-ring-gold)" : "var(--waves-ring-alert)";
   const severityColor = {
@@ -7079,7 +6423,7 @@ function SiteAuditTab() {
         {" "}
         <div className="text-ui-body text-ink-secondary">
           Last audit:{" "}
-          {run.run_date ? new Date(run.run_date).toLocaleString() : "N/A"}
+          {run.run_date ? formatETDateTime(run.run_date) : "N/A"}
         </div>{" "}
         {canRunSeoActions && (
           <Button onClick={runAudit} disabled={running}>
@@ -7087,6 +6431,8 @@ function SiteAuditTab() {
           </Button>
         )}{" "}
       </div>
+      {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
+      <SeoRefreshFailed read={read} what="Site audit" />
       {/* Top Issues Summary */}
       {issues.length > 0 && (
         <UiCard className="p-6">
@@ -7112,9 +6458,9 @@ function SiteAuditTab() {
                   <div className="text-ui-body text-zinc-900 font-medium">
                     {iss.issue_type?.replace(/_/g, " ")}
                   </div>
-                  {iss.details && (
-                    <div className="text-ui-body text-ink-secondary [margin-top:2px] overflow-hidden text-ellipsis whitespace-nowrap">
-                      {iss.details}
+                  {iss.recommendation && (
+                    <div className="text-ui-body text-ink-secondary [margin-top:2px]">
+                      {iss.recommendation}
                     </div>
                   )}
                 </div>{" "}
@@ -7361,11 +6707,11 @@ function SiteAuditTab() {
                             <div>
                               {" "}
                               <div className="text-ui-body text-zinc-900">
-                                {iss.message || iss.type?.replace(/_/g, " ")}
+                                {iss.type?.replace(/_/g, " ")}
                               </div>
-                              {iss.details && (
+                              {iss.recommendation && (
                                 <div className="text-ui-body text-ink-secondary [margin-top:1px]">
-                                  {iss.details}
+                                  {iss.recommendation}
                                 </div>
                               )}
                             </div>{" "}
@@ -7408,10 +6754,7 @@ function SiteAuditTab() {
               >
                 {" "}
                 <div className="text-ui-body text-ink-secondary">
-                  {new Date(h.date).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                  })}
+                  {formatETDate(h.date, { month: "short", day: "numeric" })}
                 </div>{" "}
                 <div
                   style={{
@@ -7438,1754 +6781,34 @@ function SiteAuditTab() {
   );
 }
 
-// ── URL Intelligence Tab ──
-function UrlIntelTab({ domain }) {
-  const [data, setData] = useState(null);
-  const [scanData, setScanData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [subTab, setSubTab] = useState("overview");
-  const [diagnosisFilter, setDiagnosisFilter] = useState("");
-  const [scanPage, setScanPage] = useState(0);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const canRefresh = isAdminUser();
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch(`/admin/seo/url-intelligence/dashboard?domain=${domain}`)
-      .then(setData)
-      .catch((e) => {
-        setData(null);
-        setLoadError(e.message || "URL Intelligence failed to load.");
-      })
-      .finally(() => setLoading(false));
-  }, [domain, reloadKey]);
-  useEffect(() => {
-    if (subTab === "diagnosis" || subTab === "priority") {
-      const diag = subTab === "priority" ? "" : diagnosisFilter;
-      const qs = `diagnosis=${diag}&domain=${domain}&limit=25&offset=${scanPage * 25}`;
-      adminFetch(`/admin/seo/url-intelligence/scan?${qs}`)
-        .then(setScanData)
-        .catch(() => setScanData(null));
-    }
-  }, [subTab, diagnosisFilter, scanPage, domain]);
-  function handleRefresh() {
-    adminPost("/admin/seo/url-intelligence/refresh", { domain })
-      .then(() => {
-        adminFetch(`/admin/seo/url-intelligence/dashboard?domain=${domain}`).then(setData);
-      })
-      .catch(() => {});
-  }
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading URL Intelligence...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`URL Intelligence unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
-  if (!data)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        No data — run a refresh to populate.
-      </div>
-    );
-  const subTabs = [
-    {
-      key: "overview",
-      label: "Overview",
-    },
-    {
-      key: "diagnosis",
-      label: "Diagnosis",
-    },
-    {
-      key: "priority",
-      label: "Priority",
-    },
-    {
-      key: "duplicates",
-      label: "Duplicates",
-    },
-    {
-      key: "intent",
-      label: "Intent",
-    },
-  ];
-  const diagnosisLabels = {
-    indexation_problem: "Indexation",
-    canonical_problem: "Canonical",
-    duplicate_content: "Duplicate",
-    technical_performance: "Technical",
-    cannibalization: "Cannibalization",
-    ranking_decay: "Decay",
-    ctr_problem: "CTR",
-    thin_local_proof: "Thin Local",
-    structured_data: "Schema",
-    internal_linking: "Internal Links",
-    freshness: "Freshness",
-    low_value: "Low Value",
-    healthy: "Healthy",
-    unknown: "Unknown",
-  };
-  const statusColors = {
-    healthy: "var(--waves-ring-quality)",
-    needs_technical_fix: "var(--waves-ring-alert)",
-    needs_canonical_fix: "var(--waves-ring-gold)",
-    needs_content_refresh: "var(--waves-ring-gold)",
-    needs_indexation_fix: "var(--waves-ring-alert)",
-    low_priority: "var(--text-secondary)",
-    review_required: "var(--waves-ring-gold)",
-    unknown: "var(--text-secondary)",
-  };
-  return (
-    <div className="[padding:24px] flex flex-col [gap:20px]">
-      <div className="flex flex-col items-stretch [gap:8px]">
-        <div className="seo-sub-tabs flex w-full [justify-content:safe_center] [&>button]:shrink-0 [gap:8px] overflow-x-auto">
-          {subTabs.map((st) => (
-            <Button
-              key={st.key}
-              onClick={() => {
-                setSubTab(st.key);
-                setScanPage(0);
-              }} aria-pressed={subTab === st.key}
-            >
-              {st.label}
-            </Button>
-          ))}
-        </div>
-        {canRefresh && (
-          <Button onClick={handleRefresh} className="self-end">
-            Refresh Domain
-          </Button>
-        )}
-      </div>
-
-      {subTab === "overview" && (
-        <>
-          <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:16px]">
-            <KpiCard label="Total URLs" value={fmt(data.total_urls)} />
-            <KpiCard
-              label="Healthy"
-              value={`${data.by_status.find((s) => s.status === "healthy")?.count || 0}`}
-              color={"var(--waves-ring-quality)"}
-            />
-            <KpiCard
-              label="Needs Fix"
-              value={`${data.total_urls - (data.by_status.find((s) => s.status === "healthy")?.count || 0) - (data.by_status.find((s) => s.status === "unknown")?.count || 0)}`}
-              color={"var(--waves-ring-alert)"}
-            />
-            <KpiCard
-              label="Indexation Gap"
-              value={`${data.indexation_gap?.gap_pct || 0}%`}
-              color={data.indexation_gap?.gap_pct > 20 ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
-            />
-          </div>
-
-          <UiCard className="p-6">
-            <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-              Diagnosis Breakdown
-            </div>
-            <div className="grid [grid-template-columns:repeat(auto-fill,_minmax(180px,_1fr))] [gap:10px]">
-              {data.by_diagnosis
-                .filter((d) => d.count > 0)
-                .map((d) => (
-                  <div
-                    key={d.diagnosis}
-                    onClick={() => {
-                      setSubTab("diagnosis");
-                      setDiagnosisFilter(d.diagnosis);
-                      setScanPage(0);
-                    }}
-                    className="[padding:12px] rounded-md cursor-pointer flex justify-between items-center border-hairline border-zinc-200"
-                  >
-                    <span className="text-ui-body text-zinc-900">
-                      {diagnosisLabels[d.diagnosis] || d.diagnosis}
-                    </span>
-                    <span className="text-ui-body font-medium text-zinc-900">
-                      {d.count}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          </UiCard>
-
-          {data.top_issues?.length > 0 && (
-            <UiCard className="p-6">
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-                Top Priority Issues
-              </div>
-              <div className="overflow-x-auto">
-                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-                  <THead>
-                    <TR>
-                      <TH>URL</TH>
-                      <TH>Diagnosis</TH>
-                      <TH className="text-right u-nums">Priority</TH>
-                      <TH>Action</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {data.top_issues.map((row) => (
-                      <TR key={row.id}>
-                        <TD className="[max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.url}
-                        </TD>
-                        <TD data-label="Diagnosis" className="u-nums">
-                          <span
-                            style={{
-                              background: statusColors[row.primary_status]
-                                ? `color-mix(in srgb, ${statusColors[row.primary_status]} 18%, transparent)`
-                                : "var(--surface-hover)",
-                              color: "var(--text-primary)",
-                            }}
-                            className="[padding:2px_8px] rounded-sm text-ui-body font-medium"
-                          >
-                            {diagnosisLabels[row.primary_diagnosis] ||
-                              row.primary_diagnosis}
-                          </span>
-                        </TD>
-                        <TD data-label="Priority" className="text-right u-nums">
-                          {row.priority_score}
-                        </TD>
-                        <TD data-label="Action" className="text-ui-body [max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.recommended_action}
-                        </TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </div>
-            </UiCard>
-          )}
-
-          {data.canonical_conflicts > 0 && (
-            <UiCard className="p-6 border-l border-hairline border-zinc-200">
-              <div className="text-ui-body text-zinc-700 font-medium">
-                {data.canonical_conflicts} canonical conflict
-                {data.canonical_conflicts > 1 ? "s" : ""} detected
-              </div>
-              <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                Switch to the Indexation tab → Canonical Conflicts to review.
-              </div>
-            </UiCard>
-          )}
-        </>
-      )}
-
-      {(subTab === "diagnosis" || subTab === "priority") && (
-        <UiCard className="p-6">
-          {subTab === "diagnosis" && (
-            <div className="[margin-bottom:16px] flex [gap:8px] items-center">
-              <span className="text-ui-body text-ink-secondary">Filter:</span>
-              <Select
-                className="!w-auto"
-                value={diagnosisFilter}
-                onChange={(e) => {
-                  setDiagnosisFilter(e.target.value);
-                  setScanPage(0);
-                }}
-              >
-                <option value="">All</option>
-                {Object.entries(diagnosisLabels).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          )}
-
-          {subTab === "priority" && (
-            <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-              Priority Queue — highest impact first
-            </div>
-          )}
-
-          {scanData?.urls?.length > 0 ? (
-            <>
-              <div className="overflow-x-auto">
-                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-                  <THead>
-                    <TR>
-                      <TH>URL</TH>
-                      <TH>Status</TH>
-                      <TH>Diagnosis</TH>
-                      <TH className="text-right u-nums">Priority</TH>
-                      <TH className="text-right u-nums">Clicks 28d</TH>
-                      <TH className="text-right u-nums">Position</TH>
-                      {subTab === "priority" && <TH>Recommended Action</TH>}
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {scanData.urls.map((row) => (
-                      <TR key={row.id}>
-                        <TD className="[max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.url}
-                        </TD>
-                        <TD data-label="Status" className="u-nums">
-                          <span
-                            style={{
-                              background: statusColors[row.primary_status]
-                                ? `color-mix(in srgb, ${statusColors[row.primary_status]} 18%, transparent)`
-                                : "var(--surface-hover)",
-                              color: "var(--text-primary)",
-                            }}
-                            className="[padding:2px_8px] rounded-sm text-ui-body"
-                          >
-                            {row.primary_status}
-                          </span>
-                        </TD>
-                        <TD data-label="Diagnosis" className="u-nums">
-                          {diagnosisLabels[row.primary_diagnosis] ||
-                            row.primary_diagnosis}
-                        </TD>
-                        <TD data-label="Priority" className="text-right u-nums">
-                          {row.priority_score}
-                        </TD>
-                        <TD data-label="Clicks 28d" className="text-right u-nums">
-                          {fmt(row.gsc_clicks_28d)}
-                        </TD>
-                        <TD data-label="Position" className="text-right u-nums">
-                          {row.gsc_avg_position_28d
-                            ? parseFloat(row.gsc_avg_position_28d).toFixed(1)
-                            : "—"}
-                        </TD>
-                        {subTab === "priority" && (
-                          <TD data-label="Recommended Action" className="text-ui-body [max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
-                            {row.recommended_action}
-                          </TD>
-                        )}
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </div>
-              <div className="flex [gap:8px] [margin-top:16px] items-center">
-                <Button
-                  disabled={scanPage === 0}
-                  onClick={() => setScanPage((p) => Math.max(0, p - 1))}
-                  variant="ghost"
-                >
-                  Prev
-                </Button>
-                <span className="text-ui-body text-ink-secondary">
-                  {scanPage * 25 + 1}–
-                  {Math.min((scanPage + 1) * 25, scanData.total)} of{" "}
-                  {scanData.total}
-                </span>
-                <Button
-                  disabled={(scanPage + 1) * 25 >= scanData.total}
-                  onClick={() => setScanPage((p) => p + 1)}
-                  variant="ghost"
-                >
-                  Next
-                </Button>
-              </div>
-            </>
-          ) : (
-            <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-              {scanData ? "No URLs match the current filter." : "Loading..."}
-            </div>
-          )}
-        </UiCard>
-      )}
-
-      {subTab === "duplicates" && <DuplicatesSubTab domain={domain} />}
-
-      {subTab === "intent" && <IntentSubTab domain={domain} />}
-    </div>
-  );
-}
-function DuplicatesSubTab({ domain }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    adminFetch(`/admin/seo/url-intelligence/duplicate-clusters?domain=${domain}`)
-      .then(setData)
-      .catch(() => setData([]))
-      .finally(() => setLoading(false));
-  }, [domain]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading...
-      </div>
-    );
-  return (
-    <UiCard className="p-6">
-      <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-        Duplicate Content Clusters — body similarity &gt; 80%
-      </div>
-      {data && data.length > 0 ? (
-        <div className="overflow-x-auto">
-          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-            <THead>
-              <TR>
-                <TH>URL</TH>
-                <TH>Domain</TH>
-                <TH className="text-right u-nums">Similarity</TH>
-                <TH>City</TH>
-                <TH>Service</TH>
-                <TH>Page Type</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {data.map((row) => (
-                <TR key={row.id}>
-                  <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
-                    {row.url}
-                  </TD>
-                  <TD data-label="Domain" className="u-nums">{row.domain}</TD>
-                  <TD data-label="Similarity" className="text-right u-nums">
-                    {row.body_similarity_max != null
-                      ? `${row.body_similarity_max}%`
-                      : "—"}
-                  </TD>
-                  <TD data-label="City" className="u-nums">{row.city || "—"}</TD>
-                  <TD data-label="Service" className="u-nums">{row.service || "—"}</TD>
-                  <TD data-label="Page Type" className="u-nums">{row.page_type || "—"}</TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      ) : (
-        <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-          No duplicate clusters detected. Run duplicate detection to populate.
-        </div>
-      )}
-    </UiCard>
-  );
-}
-function IntentSubTab({ domain }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [severityFilter, setSeverityFilter] = useState("");
-  useEffect(() => {
-    const qs = severityFilter ? `&severity=${severityFilter}` : "";
-    adminFetch(`/admin/seo/url-intelligence/intent-routes?domain=${domain}${qs}&limit=50`)
-      .then(setData)
-      .catch(() => setData([]))
-      .finally(() => setLoading(false));
-  }, [domain, severityFilter]);
-  const severityColors = {
-    severe: "var(--waves-ring-alert)",
-    moderate: "var(--waves-ring-gold)",
-    mild: "var(--text-secondary)",
-    none: "var(--waves-ring-quality)",
-  };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading...
-      </div>
-    );
-  return (
-    <UiCard className="p-6">
-      <div className="flex justify-between items-center [margin-bottom:16px]">
-        <div className="text-ui-body font-medium text-zinc-900">
-          Intent Routing — Query → Page Alignment
-        </div>
-        <Select
-          className="!w-auto"
-          value={severityFilter}
-          onChange={(e) => setSeverityFilter(e.target.value)}
-        >
-          <option value="">All</option>
-          <option value="severe">Severe</option>
-          <option value="moderate">Moderate</option>
-          <option value="mild">Mild</option>
-        </Select>
-      </div>
-      {data && data.length > 0 ? (
-        <div className="overflow-x-auto">
-          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-            <THead>
-              <TR>
-                <TH>Query Cluster</TH>
-                <TH>Intent</TH>
-                <TH>Expected</TH>
-                <TH>Actual Winner</TH>
-                <TH>Misroute</TH>
-                <TH>Severity</TH>
-                <TH className="text-right u-nums">Impressions</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {data.map((row) => (
-                <TR key={row.id}>
-                  <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
-                    {row.query_cluster}
-                  </TD>
-                  <TD data-label="Intent" className="u-nums">{row.intent_type}</TD>
-                  <TD data-label="Expected" className="u-nums">{row.expected_page_type}</TD>
-                  <TD data-label="Actual Winner" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
-                    {row.actual_winner_url}
-                  </TD>
-                  <TD data-label="Misroute" className="u-nums">{row.misroute_type}</TD>
-                  <TD data-label="Severity" className="u-nums">
-                    {row.misroute_severity &&
-                      row.misroute_severity !== "none" && (
-                        <span
-                          style={{
-                            background: `color-mix(in srgb, ${severityColors[row.misroute_severity] || "var(--text-secondary)"} 18%, transparent)`,
-                            color: "var(--text-primary)",
-                          }}
-                          className="[padding:2px_8px] rounded-sm text-ui-body"
-                        >
-                          {row.misroute_severity}
-                        </span>
-                      )}
-                  </TD>
-                  <TD data-label="Impressions" className="text-right u-nums">
-                    {fmt(row.impressions_total)}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      ) : (
-        <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-          No intent routes found. Run intent map builder to populate.
-        </div>
-      )}
-    </UiCard>
-  );
-}
-
-// ── Actions Tab ──
-function ActionsTab({ domain }) {
-  const [subTab, setSubTab] = useState("queue");
-  const [summary, setSummary] = useState(null);
-  const [actions, setActions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  // Outcome of the last mutation: { error: boolean, text }.
-  const [feedback, setFeedback] = useState(null);
-  // A mutation can finish after the operator switched tabs, so it reloads
-  // through this key (the effect runs the current tab's loadData), never by
-  // calling the loadData it captured when it started.
-  const [reloadKey, setReloadKey] = useState(0);
-  const canAdmin = isAdminUser();
-  // Only the newest load may write: a slow Experiments read must not land
-  // in Queue after the operator switches back (its ids are not action ids).
-  const loadRequest = useRef(0);
-  const loadData = () => {
-    const request = ++loadRequest.current;
-    const current = () => request === loadRequest.current;
-    setLoading(true);
-    setLoadError(null);
-    Promise.all([
-      adminFetch(`/admin/seo/actions/summary?domain=${domain}`),
-      subTab === "drafts"
-        ? adminFetch(`/admin/seo/actions?domain=${domain}&type=rewrite_title_meta&limit=50`)
-        : subTab === "progress"
-        ? Promise.all([
-          // Approved but not done: queued, manual work, or a failed run.
-          adminFetch(`/admin/seo/actions?domain=${domain}&approval_status=approved&execution_status=queued,in_progress,manual_required,failed&limit=50`),
-          adminFetch(`/admin/seo/actions?domain=${domain}&execution_status=done&limit=25`),
-        ]).then(([open, done]) => [...open, ...done])
-        : subTab === "experiments"
-        ? adminFetch(`/admin/seo/url-intelligence/experiments?limit=50`)
-        : adminFetch(`/admin/seo/actions?domain=${domain}&approval_status=pending&limit=50`),
-    ])
-      .then(([s, a]) => {
-        if (!current()) return;
-        setSummary(s);
-        setActions(Array.isArray(a) ? a : []);
-      })
-      .catch((e) => {
-        if (!current()) return;
-        setSummary(null);
-        setActions([]);
-        setLoadError(e.message || "Actions failed to load.");
-      })
-      .finally(() => {
-        if (current()) setLoading(false);
-      });
-  };
-
-  useEffect(loadData, [domain, subTab, reloadKey]);
-  function changeSubTab(key) {
-    if (key === subTab) return;
-    // Clear the old tab's rows in the same render that switches tabs.
-    setActions([]);
-    setLoading(true);
-    setFeedback(null);
-    setSubTab(key);
-  }
-  // Every mutation shows its failure (or a 200 { error }) and reloads on success.
-  function reportMutation(pending, { failure, notice = null }) {
-    setFeedback(null);
-    pending
-      .then((result) => {
-        if (result?.error) setFeedback({ error: true, text: result.error });
-        else if (notice) setFeedback({ error: false, text: notice(result) });
-        setReloadKey((n) => n + 1);
-      })
-      .catch((e) => setFeedback({ error: true, text: e.message || failure }));
-  }
-  function handleAction(id, verb) {
-    reportMutation(adminPost(`/admin/seo/actions/${id}/${verb}`, {}), {
-      failure: "Action failed.",
-      notice: verb === "approve"
-        ? () => "Approved. The action stays in Progress until it is done."
-        : null,
-    });
-  }
-  const subTabs = [
-    {
-      key: "queue",
-      label: "Queue",
-    },
-    {
-      key: "drafts",
-      label: "Drafts",
-    },
-    {
-      key: "progress",
-      label: "Progress",
-    },
-    {
-      key: "experiments",
-      label: "Experiments",
-    },
-  ];
-  const loadFailure = loadError && (
-    <ActionFeedback
-      error
-      onRetry={loadData}
-      className="justify-center [padding:40px] text-center"
-    >
-      {`SEO actions unavailable: ${loadError}`}
-    </ActionFeedback>
-  );
-  // Per-tab admin buttons, picked by the active sub-tab.
-  const toolbar = {
-    queue: (
-      <div className="flex flex-wrap justify-end [gap:8px]">
-        <Button
-          onClick={() =>
-            reportMutation(adminPost("/admin/seo/actions/generate", { domain }), {
-              failure: "Action generation failed.",
-            })
-          }
-        >
-          Generate Actions
-        </Button>
-        <Button
-          onClick={() =>
-            reportMutation(adminPost("/admin/seo/actions/auto-approve", { domain }), {
-              failure: "Auto-approve failed.",
-              notice: (r) =>
-                `Auto-approved ${fmt(r?.auto_approved)}. Approved actions stay in Progress until they are done.`,
-            })
-          }
-        >
-          Auto-Approve
-        </Button>
-      </div>
-    ),
-    drafts: (
-      <Button
-        onClick={() =>
-          reportMutation(adminPost("/admin/seo/actions/generate-drafts", {}), {
-            failure: "Draft generation failed.",
-          })
-        }
-        className="self-end"
-      >
-        Generate Drafts
-      </Button>
-    ),
-    progress: (
-      <Button
-        onClick={() =>
-          reportMutation(adminPost("/admin/seo/actions/auto-execute", { domain }), {
-            failure: "Auto-execute failed.",
-            notice: (r) =>
-              `Auto-execute: ${fmt(r?.auto_executed)} done, ${fmt(r?.manual_required)} need manual work, ${fmt(r?.failed)} failed.`,
-          })
-        }
-        className="self-end"
-      >
-        Run Auto-Execute
-      </Button>
-    ),
-  };
-  const tierColors = {
-    auto: "var(--waves-ring-quality)",
-    editor: "var(--text-secondary)",
-    seo: "var(--waves-ring-gold)",
-    owner: "var(--waves-ring-alert)",
-  };
-  return (
-    <div className="[padding:24px] flex flex-col [gap:20px]">
-      <div className="flex flex-col items-stretch [gap:8px]">
-        <div className="seo-sub-tabs flex w-full [justify-content:safe_center] [&>button]:shrink-0 [gap:8px] overflow-x-auto">
-          {subTabs.map((st) => (
-            <Button
-              key={st.key}
-              onClick={() => changeSubTab(st.key)} aria-pressed={subTab === st.key}
-            >
-              {st.label}
-            </Button>
-          ))}
-        </div>
-        {canAdmin && toolbar[subTab]}
-      </div>
-
-      {feedback && (
-        <ActionFeedback error={feedback.error}>{feedback.text}</ActionFeedback>
-      )}
-
-      {summary && (
-        <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:16px]">
-          <KpiCard
-            label="Pending Auto"
-            value={fmt(summary.pending_by_tier?.auto)}
-            color={"var(--waves-ring-quality)"}
-          />
-          <KpiCard
-            label="Pending Editor"
-            value={fmt(summary.pending_by_tier?.editor)}
-          />
-          <KpiCard
-            label="Pending SEO"
-            value={fmt(summary.pending_by_tier?.seo)}
-            color={"var(--waves-ring-gold)"}
-          />
-          <KpiCard label="Done" value={fmt(summary.done)} color={"var(--waves-ring-quality)"} />
-        </div>
-      )}
-
-      <SubTabLoad loading={loading} failure={loadFailure}>
-        <UiCard className="p-6">
-          {subTab === "queue" && (
-            <>
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-                Pending Actions — by priority
-              </div>
-              {actions.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-                    <THead>
-                      <TR>
-                        <TH>URL</TH>
-                        <TH>Issue</TH>
-                        <TH>Action</TH>
-                        <TH className="text-right u-nums">Priority</TH>
-                        <TH>Tier</TH>
-                        {canAdmin && <TH>Actions</TH>}
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {actions.map((a) => (
-                        <TR key={a.id}>
-                          <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
-                            {a.url}
-                          </TD>
-                          <TD data-label="Issue" className="u-nums">{a.issue_type}</TD>
-                          <TD data-label="Action" className="u-nums">
-                            {a.action_type.replace(/_/g, " ")}
-                          </TD>
-                          <TD data-label="Priority" className="text-right u-nums">
-                            {a.priority_score}
-                          </TD>
-                          <TD data-label="Tier" className="u-nums">
-                            <span
-                              style={{
-                                background: `color-mix(in srgb, ${tierColors[a.approval_tier] || "var(--text-secondary)"} 18%, transparent)`,
-                                color: "var(--text-primary)",
-                              }}
-                              className="[padding:2px_8px] rounded-sm text-ui-body"
-                            >
-                              {a.approval_tier}
-                            </span>
-                          </TD>
-                          {canAdmin && (
-                            <TD className="u-nums">
-                              <div className="flex [gap:4px]">
-                                <Button
-                                  onClick={() => handleAction(a.id, "approve")}
-                                >
-                                  Approve
-                                </Button>
-                                <Button
-                                  onClick={() => handleAction(a.id, "reject")}
-                                  className="text-alert-fg"
-                                  variant="ghost"
-                                >
-                                  Reject
-                                </Button>
-                              </div>
-                            </TD>
-                          )}
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-                  No pending actions. Run the pipeline to generate.
-                </div>
-              )}
-            </>
-          )}
-
-          {subTab === "drafts" && (
-            <>
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-                AI Title/Meta Drafts
-              </div>
-              {actions.filter((a) => a.ai_draft).length > 0 ? (
-                <div className="flex flex-col [gap:16px]">
-                  {actions
-                    .filter((a) => a.ai_draft)
-                    .map((a) => {
-                      let draft = {};
-                      try {
-                        draft =
-                          typeof a.ai_draft === "string"
-                            ? JSON.parse(a.ai_draft)
-                            : a.ai_draft || {};
-                      } catch {}
-                      let detail = {};
-                      try {
-                        detail =
-                          typeof a.detail === "string"
-                            ? JSON.parse(a.detail)
-                            : a.detail || {};
-                      } catch {}
-                      return (
-                        <div
-                          key={a.id}
-                          className="rounded-md [padding:16px] border-hairline border-zinc-200"
-                        >
-                          <div className="text-ui-body text-ink-secondary [margin-bottom:8px]">
-                            {a.url}
-                          </div>
-                          <div className="grid [grid-template-columns:1fr_1fr] [gap:16px]">
-                            <div>
-                              <div className="text-ui-body text-ink-secondary font-medium [margin-bottom:4px]">
-                                Current
-                              </div>
-                              <div className="text-ui-body text-zinc-900">
-                                {detail.current_title || "—"}
-                              </div>
-                              <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                                {detail.current_meta || "—"}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-ui-body text-zinc-900 font-medium [margin-bottom:4px]">
-                                Proposed
-                              </div>
-                              <div className="text-ui-body text-zinc-900 font-medium">
-                                {draft.title || "—"}
-                              </div>
-                              <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                                {draft.meta_description || "—"}
-                              </div>
-                            </div>
-                          </div>
-                          {draft.reasoning && (
-                            <div className="text-ui-body text-ink-secondary [margin-top:8px] [font-style:italic]">
-                              {draft.reasoning}
-                            </div>
-                          )}
-                          {a.approval_status !== "pending" ? (
-                            <div className="text-ui-body text-ink-secondary [margin-top:12px]">
-                              {a.approval_status === "approved"
-                                ? `Approved. ${a.execution_status === "done" ? "Done." : "Track it in Progress."}`
-                                : `Status: ${a.approval_status}`}
-                            </div>
-                          ) : canAdmin && (
-                            <div className="flex [gap:8px] [margin-top:12px]">
-                              <Button
-                                onClick={() => handleAction(a.id, "approve")}
-                              >
-                                Approve
-                              </Button>
-                              <Button
-                                onClick={() => handleAction(a.id, "reject")}
-                                className="text-alert-fg"
-                                variant="ghost"
-                              >
-                                Reject
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                </div>
-              ) : (
-                <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-                  No AI drafts yet. Click "Generate Drafts" to create title/meta
-                  suggestions.
-                </div>
-              )}
-            </>
-          )}
-
-          {subTab === "progress" && (
-            <>
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-                Approved Actions — not done first
-              </div>
-              {actions.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-                    <THead>
-                      <TR>
-                        <TH>URL</TH>
-                        <TH>Action</TH>
-                        <TH>Status</TH>
-                        <TH>Executor</TH>
-                        <TH>Completed</TH>
-                        <TH>Notes</TH>
-                        {canAdmin && <TH>Next step</TH>}
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {actions.map((a) => (
-                        <TR key={a.id}>
-                          <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
-                            {a.url}
-                          </TD>
-                          <TD data-label="Action" className="u-nums">
-                            {a.action_type.replace(/_/g, " ")}
-                          </TD>
-                          <TD data-label="Status" className="u-nums">
-                            <span
-                              style={{
-                                background:
-                                  a.execution_status === "done"
-                                    ? "var(--waves-tint-success-bg)"
-                                    : "var(--waves-tint-warn-bg)",
-                                color:
-                                  a.execution_status === "done"
-                                    ? "var(--waves-ring-quality)"
-                                    : "var(--waves-ring-gold)",
-                              }}
-                              className="[padding:2px_8px] rounded-sm text-ui-body"
-                            >
-                              {a.execution_status.replace(/_/g, " ")}
-                            </span>
-                          </TD>
-                          <TD data-label="Executor" className="u-nums">{a.executor || "—"}</TD>
-                          <TD data-label="Completed" className="u-nums">
-                            {a.completed_at
-                              ? new Date(a.completed_at).toLocaleDateString()
-                              : "—"}
-                          </TD>
-                          <TD data-label="Notes" className="text-ui-body [max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
-                            {a.execution_notes || "—"}
-                          </TD>
-                          {canAdmin && (
-                            <TD className="u-nums">
-                              {a.execution_status !== "done" && (
-                                <Button
-                                  onClick={() =>
-                                    reportMutation(adminPost(`/admin/seo/actions/${a.id}/execute`, {}), {
-                                      failure: "Could not mark the action done.",
-                                    })
-                                  }
-                                >
-                                  Done
-                                </Button>
-                              )}
-                            </TD>
-                          )}
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-                  No approved actions yet. Approve actions in Queue.
-                </div>
-              )}
-            </>
-          )}
-
-          {subTab === "experiments" && (
-            <>
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-                SEO Experiments
-              </div>
-              {actions.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-                    <THead>
-                      <TR>
-                        <TH>URL</TH>
-                        <TH>Action</TH>
-                        <TH>Published</TH>
-                        <TH className="text-right u-nums">Pre Clicks</TH>
-                        <TH className="text-right u-nums">Post Clicks</TH>
-                        <TH className="text-right u-nums">Pre Pos</TH>
-                        <TH className="text-right u-nums">Post Pos</TH>
-                        <TH>Status</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {actions.map((e) => (
-                        <TR key={e.id}>
-                          <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
-                            {e.url}
-                          </TD>
-                          <TD data-label="Action" className="u-nums">
-                            {e.action_type.replace(/_/g, " ")}
-                          </TD>
-                          <TD data-label="Published" className="u-nums">{e.publish_date || "—"}</TD>
-                          <TD data-label="Pre Clicks" className="text-right u-nums">
-                            {fmt(e.pre_28d_clicks)}
-                          </TD>
-                          <TD data-label="Post Clicks" className="text-right u-nums">
-                            {e.post_28d_clicks != null
-                              ? fmt(e.post_28d_clicks)
-                              : "—"}
-                          </TD>
-                          <TD data-label="Pre Pos" className="text-right u-nums">
-                            {e.pre_28d_position
-                              ? parseFloat(e.pre_28d_position).toFixed(1)
-                              : "—"}
-                          </TD>
-                          <TD data-label="Post Pos" className="text-right u-nums">
-                            {e.post_28d_position
-                              ? parseFloat(e.post_28d_position).toFixed(1)
-                              : "—"}
-                          </TD>
-                          <TD data-label="Status" className="u-nums">
-                            <span
-                              style={{
-                                background:
-                                  e.status === "accepted"
-                                    ? "var(--waves-tint-success-bg)"
-                                    : e.status === "rejected"
-                                      ? "var(--waves-tint-alert-bg)"
-                                      : "var(--waves-tint-warn-bg)",
-                                color:
-                                  e.status === "accepted"
-                                    ? "var(--waves-ring-quality)"
-                                    : e.status === "rejected"
-                                      ? "var(--waves-ring-alert)"
-                                      : "var(--waves-ring-gold)",
-                              }}
-                              className="[padding:2px_8px] rounded-sm text-ui-body"
-                            >
-                              {e.status}
-                            </span>
-                          </TD>
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-                  No experiments yet. Complete actions to create experiments.
-                </div>
-              )}
-            </>
-          )}
-        </UiCard>
-      </SubTabLoad>
-    </div>
-  );
-}
-
-// ── Indexation Tab ──
-function IndexationTab({ domain }) {
-  const [subTab, setSubTab] = useState("gap");
-  const [gapData, setGapData] = useState(null);
-  const [conflictsData, setConflictsData] = useState(null);
-  const [crawledNotIndexed, setCrawledNotIndexed] = useState(null);
-  const [inspectUrl, setInspectUrl] = useState("");
-  const [inspectData, setInspectData] = useState(null);
-  const [inspectLoading, setInspectLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const loadRequest = useRef(0);
-  useEffect(() => {
-    const read =
-      subTab === "gap"
-        ? adminFetch(`/admin/seo/url-intelligence/indexation-gap?domain=${domain}`)
-        : subTab === "conflicts"
-          ? adminFetch(`/admin/seo/url-intelligence/canonical-conflicts?domain=${domain}`)
-          : subTab === "crawled"
-            ? adminFetch(`/admin/seo/url-intelligence/scan?diagnosis=indexation_problem&domain=${domain}&limit=50`)
-            : null;
-    if (!read) return;
-    const setResult = {
-      gap: setGapData,
-      conflicts: setConflictsData,
-      crawled: setCrawledNotIndexed,
-    }[subTab];
-    // Only the newest read may set the shared loading/error state.
-    const request = ++loadRequest.current;
-    const current = () => request === loadRequest.current;
-    setLoading(true);
-    setLoadError(null);
-    read
-      .then((d) => {
-        if (current()) setResult(d);
-      })
-      .catch((e) => {
-        if (!current()) return;
-        setResult(null);
-        setLoadError(e.message || "Indexation data failed to load.");
-      })
-      .finally(() => {
-        if (current()) setLoading(false);
-      });
-  }, [subTab, domain, reloadKey]);
-  const loadFailure = loadError && (
-    <ActionFeedback
-      error
-      onRetry={() => setReloadKey((n) => n + 1)}
-      className="justify-center [padding:40px] text-center"
-    >
-      {`Indexation data unavailable: ${loadError}`}
-    </ActionFeedback>
-  );
-  function handleInspect() {
-    if (!inspectUrl.trim()) return;
-    setInspectLoading(true);
-    setInspectData(null);
-    adminFetch(`/admin/seo/url-intelligence/inspect?url=${encodeURIComponent(inspectUrl.trim())}`)
-      .then(setInspectData)
-      .catch(() =>
-        setInspectData({
-          _error: true,
-        }),
-      )
-      .finally(() => setInspectLoading(false));
-  }
-  const subTabs = [
-    {
-      key: "gap",
-      label: "Gap",
-    },
-    {
-      key: "conflicts",
-      label: "Conflicts",
-    },
-    {
-      key: "crawled",
-      label: "Unindexed",
-    },
-    {
-      key: "sitemap",
-      label: "Sitemap",
-    },
-    {
-      key: "inspector",
-      label: "Inspector",
-    },
-  ];
-  return (
-    <div className="[padding:24px] flex flex-col [gap:20px]">
-      <div className="seo-sub-tabs flex w-full [justify-content:safe_center] [&>button]:shrink-0 [gap:8px] overflow-x-auto">
-        {subTabs.map((st) => (
-          <Button
-            key={st.key}
-            onClick={() => setSubTab(st.key)} aria-pressed={subTab === st.key}
-          >
-            {st.label}
-          </Button>
-        ))}
-      </div>
-
-      {subTab === "gap" && (
-        <SubTabLoad loading={loading} failure={loadFailure}>
-          {gapData && (
-            <UiCard className="p-6">
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:20px]">
-                Indexation Gap — {gapData.domain}
-              </div>
-              <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:16px] [margin-bottom:24px]">
-                <KpiCard label="Submitted" value={fmt(gapData.submitted)} />
-                <KpiCard
-                  label="Indexed"
-                  value={fmt(gapData.indexed)}
-                  color={"var(--waves-ring-quality)"}
-                />
-                <KpiCard
-                  label="Gap"
-                  value={fmt(gapData.gap)}
-                  color={gapData.gap > 0 ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
-                />
-                <KpiCard
-                  label="Gap %"
-                  value={`${gapData.gap_pct}%`}
-                  color={
-                    gapData.gap_pct > 20
-                      ? "var(--waves-ring-alert)"
-                      : gapData.gap_pct > 10
-                        ? "var(--waves-ring-gold)"
-                        : "var(--waves-ring-quality)"
-                  }
-                />
-              </div>
-
-              {gapData.gap_pct > 20 && (
-                <div className="[padding:12px] rounded-md [margin-bottom:16px] bg-alert-bg border-hairline border-zinc-200">
-                  <span className="text-ui-body text-alert-fg font-medium">
-                    Indexation gap above 20% — indicates quality, duplication,
-                    or crawl-budget issues.
-                  </span>
-                </div>
-              )}
-
-              {gapData.by_coverage_state?.length > 0 && (
-                <>
-                  <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-                    By Coverage State
-                  </div>
-                  <Table className="[width:100%] [border-collapse:collapse]">
-                    <THead>
-                      <TR>
-                        <TH>Coverage State</TH>
-                        <TH className="text-right u-nums">Count</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {gapData.by_coverage_state.map((row) => (
-                        <TR key={row.coverage_state}>
-                          <TD className="u-nums">{row.coverage_state}</TD>
-                          <TD className="text-right u-nums">{row.count}</TD>
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                </>
-              )}
-            </UiCard>
-          )}
-        </SubTabLoad>
-      )}
-
-      {subTab === "conflicts" && (
-        <SubTabLoad loading={loading} failure={loadFailure}>
-          <UiCard className="p-6">
-            <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-              Canonical Conflicts — Hub / Spoke
-            </div>
-            {conflictsData?.length > 0 ? (
-              <div className="overflow-x-auto">
-                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-                  <THead>
-                    <TR>
-                      <TH>Spoke URL</TH>
-                      <TH>Hub URL</TH>
-                      <TH className="text-right u-nums">Body Sim %</TH>
-                      <TH>Google Canonical</TH>
-                      <TH>Status</TH>
-                      <TH>Fix</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {conflictsData.map((row) => (
-                      <TR key={row.id}>
-                        <TD data-label="Spoke URL" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.spoke_url}
-                        </TD>
-                        <TD data-label="Hub URL" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.hub_url}
-                        </TD>
-                        <TD data-label="Body Sim %" className="text-right u-nums">
-                          {row.body_similarity_pct != null
-                            ? `${row.body_similarity_pct}%`
-                            : "—"}
-                        </TD>
-                        <TD data-label="Google Canonical" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.google_selected_canonical || "—"}
-                        </TD>
-                        <TD data-label="Status" className="u-nums">
-                          <span
-                            style={{
-                              background:
-                                row.status === "open"
-                                  ? "var(--waves-tint-warn-bg)"
-                                  : "var(--waves-tint-success-bg)",
-                              color:
-                                row.status === "open" ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)",
-                            }}
-                            className="[padding:2px_8px] rounded-sm text-ui-body"
-                          >
-                            {row.status}
-                          </span>
-                        </TD>
-                        <TD data-label="Fix" className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.recommended_fix}
-                        </TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </div>
-            ) : (
-              <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-                No canonical conflicts detected. Run a refresh + conflict
-                detection to populate.
-              </div>
-            )}
-          </UiCard>
-        </SubTabLoad>
-      )}
-
-      {subTab === "crawled" && (
-        <SubTabLoad loading={loading} failure={loadFailure}>
-          <UiCard className="p-6">
-            <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-              Not Indexed — Priority URLs
-            </div>
-            {crawledNotIndexed?.urls?.length > 0 ? (
-              <div className="overflow-x-auto">
-                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-                  <THead>
-                    <TR>
-                      <TH>URL</TH>
-                      <TH>Coverage State</TH>
-                      <TH className="text-right u-nums">Priority</TH>
-                      <TH>In Sitemap</TH>
-                      <TH>Action</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {crawledNotIndexed.urls.map((row) => (
-                      <TR key={row.id}>
-                        <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.url}
-                        </TD>
-                        <TD data-label="Coverage State" className="u-nums">{row.coverage_state || "—"}</TD>
-                        <TD data-label="Priority" className="text-right u-nums">
-                          {row.priority_score}
-                        </TD>
-                        <TD data-label="In Sitemap" className="u-nums">
-                          {row.in_sitemap ? "Yes" : "No"}
-                        </TD>
-                        <TD data-label="Action" className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
-                          {row.recommended_action}
-                        </TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </div>
-            ) : (
-              <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-                No indexation problems found — or data not yet populated.
-              </div>
-            )}
-          </UiCard>
-        </SubTabLoad>
-      )}
-
-      {subTab === "sitemap" && <SitemapIssuesSubTab domain={domain} />}
-
-      {subTab === "inspector" && (
-        <UiCard className="p-6">
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-            URL Inspector
-          </div>
-          <div className="flex [gap:8px] [margin-bottom:20px]">
-            <Input
-              type="text"
-              value={inspectUrl}
-              onChange={(e) => setInspectUrl(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleInspect()}
-              placeholder="Enter URL to inspect..."
-              className="[flex:1]"
-            />
-            <Button onClick={handleInspect} disabled={inspectLoading}>
-              {inspectLoading ? "Inspecting..." : "Inspect"}
-            </Button>
-          </div>
-
-          {inspectData && !inspectData._error && (
-            <div className="flex flex-col [gap:16px]">
-              {/* Status banner */}
-              <div
-                style={{
-                  background:
-                    inspectData.primary_status === "healthy"
-                      ? "var(--waves-tint-success-bg)"
-                      : "var(--waves-tint-warn-bg)",
-                  border: `1px solid ${inspectData.primary_status === "healthy" ? "var(--waves-tint-success-border)" : "var(--waves-tint-warn-border)"}`,
-                }}
-                className="[padding:16px] rounded-md"
-              >
-                <div className="text-ui-body font-medium text-zinc-900">
-                  {inspectData.url}
-                </div>
-                <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                  Status: <strong>{inspectData.primary_status}</strong> ·
-                  Diagnosis: <strong>{inspectData.primary_diagnosis}</strong> ·
-                  Priority: <strong>{inspectData.priority_score}</strong>
-                </div>
-              </div>
-
-              {/* Detail sections */}
-              <div className="seo-audit-expanded-grid grid max-sm:!grid-cols-1 [grid-template-columns:1fr_1fr] [gap:16px]">
-                <div className="flex flex-col [gap:8px]">
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    Identity
-                  </div>
-                  {[
-                    ["Domain", inspectData.domain],
-                    ["Type", inspectData.hub_or_spoke],
-                    ["Page Type", inspectData.page_type],
-                    ["City", inspectData.city || "—"],
-                    ["Service", inspectData.service || "—"],
-                  ].map(([k, v]) => (
-                    <div key={k} className="flex justify-between text-ui-body">
-                      <span className="text-ink-secondary">{k}</span>
-                      <span className="text-zinc-900">{v}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-col [gap:8px]">
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    Indexation
-                  </div>
-                  {[
-                    ["Coverage", inspectData.coverage_state || "—"],
-                    ["Indexing State", inspectData.indexing_state || "—"],
-                    ["In Sitemap", inspectData.in_sitemap ? "Yes" : "No"],
-                    [
-                      "Canonical Match",
-                      inspectData.canonical_match === true
-                        ? "Yes"
-                        : inspectData.canonical_match === false
-                          ? "No"
-                          : "—",
-                    ],
-                    ["Status Code", inspectData.status_code || "—"],
-                  ].map(([k, v]) => (
-                    <div key={k} className="flex justify-between text-ui-body">
-                      <span className="text-ink-secondary">{k}</span>
-                      <span className="text-zinc-900">{v}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-col [gap:8px]">
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    Performance (28d)
-                  </div>
-                  {[
-                    ["Clicks", fmt(inspectData.gsc_clicks_28d)],
-                    ["Impressions", fmt(inspectData.gsc_impressions_28d)],
-                    [
-                      "CTR",
-                      inspectData.gsc_ctr_28d != null
-                        ? `${(parseFloat(inspectData.gsc_ctr_28d) * 100).toFixed(1)}%`
-                        : "—",
-                    ],
-                    [
-                      "Avg Position",
-                      inspectData.gsc_avg_position_28d
-                        ? parseFloat(inspectData.gsc_avg_position_28d).toFixed(
-                            1,
-                          )
-                        : "—",
-                    ],
-                    ["Backlinks", fmt(inspectData.backlinks_count)],
-                  ].map(([k, v]) => (
-                    <div key={k} className="flex justify-between text-ui-body">
-                      <span className="text-ink-secondary">{k}</span>
-                      <span className="text-zinc-900">{v}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-col [gap:8px]">
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    Scores
-                  </div>
-                  {[
-                    ["Technical QA", inspectData.technical_qa_score ?? "—"],
-                    ["Content QA", inspectData.content_qa_score ?? "—"],
-                    ["Local QA", inspectData.local_qa_score ?? "—"],
-                    [
-                      "Word Count",
-                      inspectData.word_count
-                        ? fmt(inspectData.word_count)
-                        : "—",
-                    ],
-                    ["Approval", inspectData.approval_level || "—"],
-                  ].map(([k, v]) => (
-                    <div key={k} className="flex justify-between text-ui-body">
-                      <span className="text-ink-secondary">{k}</span>
-                      <span className="text-zinc-900">{v}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Recommended action */}
-              {inspectData.recommended_action && (
-                <div className="[padding:16px] rounded-md [background:var(--surface-hover)] border-hairline border-zinc-200">
-                  <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:6px]">
-                    RECOMMENDED ACTION
-                  </div>
-                  <div className="text-ui-body text-zinc-900">
-                    {inspectData.recommended_action}
-                  </div>
-                  {inspectData.alternative_action && (
-                    <div className="text-ui-body text-ink-secondary [margin-top:6px]">
-                      Alt: {inspectData.alternative_action}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Canonical detail */}
-              {(inspectData.user_declared_canonical ||
-                inspectData.google_selected_canonical) && (
-                <div className="[padding:16px] rounded-md border-hairline border-zinc-200">
-                  <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:8px]">
-                    CANONICAL
-                  </div>
-                  <div className="text-ui-body text-ink-secondary">
-                    User declared:{" "}
-                    <span className="text-zinc-900">
-                      {inspectData.user_declared_canonical || "—"}
-                    </span>
-                  </div>
-                  <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                    Google selected:{" "}
-                    <span className="text-zinc-900">
-                      {inspectData.google_selected_canonical || "—"}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Title / Meta */}
-              <div className="[padding:16px] rounded-md border-hairline border-zinc-200">
-                <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:8px]">
-                  CONTENT
-                </div>
-                <div className="text-ui-body text-ink-secondary">
-                  Title:{" "}
-                  <span className="text-zinc-900">
-                    {inspectData.title || "—"}
-                  </span>
-                </div>
-                <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                  H1:{" "}
-                  <span className="text-zinc-900">{inspectData.h1 || "—"}</span>
-                </div>
-                <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                  Meta:{" "}
-                  <span className="text-zinc-900">
-                    {inspectData.meta_description || "—"}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {inspectData?._error && (
-            <div className="text-alert-fg text-ui-body [padding:20px] text-center">
-              URL not found in intelligence layer. Run a domain refresh first.
-            </div>
-          )}
-        </UiCard>
-      )}
-    </div>
-  );
-}
-function SitemapIssuesSubTab({ domain }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    adminFetch(`/admin/seo/url-intelligence/sitemap-issues?domain=${domain}`)
-      .then(setData)
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
-  }, [domain]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading...
-      </div>
-    );
-  if (!data)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        No sitemap issues data. Run validation first.
-      </div>
-    );
-  const severityColor = {
-    critical: "var(--waves-ring-alert)",
-    warning: "var(--waves-ring-gold)",
-  };
-  return (
-    <div className="flex flex-col [gap:20px]">
-      <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:16px]">
-        <KpiCard
-          label="Total Issues"
-          value={fmt(data.total_issues)}
-          color={data.total_issues > 0 ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
-        />
-        <KpiCard
-          label="Critical"
-          value={fmt(
-            data.by_severity?.find((s) => s.severity === "critical")?.count ||
-              0,
-          )}
-          color={"var(--waves-ring-alert)"}
-        />
-        <KpiCard
-          label="Warning"
-          value={fmt(
-            data.by_severity?.find((s) => s.severity === "warning")?.count || 0,
-          )}
-          color={"var(--waves-ring-gold)"}
-        />
-        <KpiCard label="Issue Types" value={fmt(data.by_type?.length || 0)} />
-      </div>
-
-      {data.issues?.length > 0 ? (
-        <UiCard className="p-6">
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-            Sitemap Issues — {data.domain}
-          </div>
-          <div className="overflow-x-auto">
-            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-              <THead>
-                <TR>
-                  <TH>URL</TH>
-                  <TH>Issue</TH>
-                  <TH>Severity</TH>
-                  <TH>Detail</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {data.issues.map((row) => (
-                  <TR key={row.id}>
-                    <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
-                      {row.page_url}
-                    </TD>
-                    <TD data-label="Issue" className="u-nums">
-                      {row.issue_type.replace(/_/g, " ")}
-                    </TD>
-                    <TD data-label="Severity" className="u-nums">
-                      <span
-                        style={{
-                          background: `color-mix(in srgb, ${severityColor[row.severity] || "var(--text-secondary)"} 18%, transparent)`,
-                          color: "var(--text-primary)",
-                        }}
-                        className="[padding:2px_8px] rounded-sm text-ui-body"
-                      >
-                        {row.severity}
-                      </span>
-                    </TD>
-                    <TD data-label="Detail" className="text-ui-body [max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
-                      {row.detail}
-                    </TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        </UiCard>
-      ) : (
-        <UiCard className="p-6">
-          <div className="text-ink-secondary text-ui-body [padding:20px] text-center">
-            No sitemap issues found.
-          </div>
-        </UiCard>
-      )}
-    </div>
-  );
-}
-
 // ── Main Page ──
+
+// Views with nothing of their own to pass in. Dashboard and Links render below.
+const VIEW_PANELS = {
+  advisor: AdvisorTab,
+  "rankings-monitor": RankingsMonitorTab,
+  "refresh-audit": RefreshAuditTab,
+  "geo-grid": GeoGridTab,
+  analytics: AnalyticsTab,
+  "by-site": BySiteTab,
+  "site-audit": SiteAuditTab,
+};
 
 export default function SEOPage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const requestedWorkspace = searchParams.get("workspace");
-  const requestedView = searchParams.get("view");
-  const workspace = Object.hasOwn(WORKSPACE_BY_KEY, requestedWorkspace) && !DASHBOARD_VIEWS.has(requestedView)
-    ? requestedWorkspace
-    : "command";
-  const [activeViews, setActiveViews] = useState(() =>
-    Object.fromEntries(
-      SEO_WORKSPACES.map((item) => [
-        item.key,
-        defaultViewForWorkspace(item.key),
-      ]),
-    ),
-  );
-  const activeWorkspace = WORKSPACE_BY_KEY[workspace] || SEO_WORKSPACES[0];
-  const activeView = activeWorkspace.sections.some(
-    (section) => section.key === requestedView,
-  )
-    ? requestedView
-    : defaultViewForWorkspace(workspace);
-
-  useEffect(() => {
-    setActiveViews((prev) =>
-      prev[workspace] === activeView
-        ? prev
-        : { ...prev, [workspace]: activeView },
-    );
-  }, [activeView, workspace]);
-
-  function handleWorkspaceChange(key) {
-    if (!Object.hasOwn(WORKSPACE_BY_KEY, key) || key === workspace) return;
-    const nextView = activeViews[key] || defaultViewForWorkspace(key);
-    const next = new URLSearchParams(searchParams);
-    next.set("workspace", key);
-    next.set("view", nextView);
+  const { view, linksTab } = resolveSeoView(searchParams);
+  // An old or mistyped link opens a view its address does not name: record
+  // the view on screen, not the address.
+  useRenderedTabBeacon("/admin/seo", seoUsageTab({ view, linksTab }), [searchParams]);
+  const open = (nextView, nextLinksTab) =>
     navigate({
       pathname: location.pathname,
-      search: `?${next.toString()}`,
+      search: seoSearch(searchParams, nextView, nextLinksTab),
       hash: location.hash,
     });
-  }
-  function handleViewChange(key) {
-    if (
-      key === activeView ||
-      !activeWorkspace.sections.some((section) => section.key === key)
-    )
-      return;
-    setActiveViews((prev) => ({
-      ...prev,
-      [workspace]: key,
-    }));
-    const next = new URLSearchParams(searchParams);
-    next.set("workspace", workspace);
-    next.set("view", key);
-    navigate({
-      pathname: location.pathname,
-      search: `?${next.toString()}`,
-      hash: location.hash,
-    });
-  }
+  const Panel = VIEW_PANELS[view];
   return (
     <UiSurface
       density="comfortable"
@@ -9195,18 +6818,16 @@ export default function SEOPage() {
       <AdminCommandHeader
         title="SEO"
         icon={Search}
-        sections={SEO_WORKSPACES}
-        activeKey={workspace}
-        onSectionChange={handleWorkspaceChange}
+        sections={SEO_SECTIONS}
+        activeKey={view}
+        onSectionChange={(key) => key !== view && open(key)}
         ariaLabel="SEO section"
-        navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
-        secondarySections={activeWorkspace.sections.length > 1 ? activeWorkspace.sections : []}
-        secondaryActiveKey={activeView}
-        onSecondaryChange={handleViewChange}
-        secondaryAriaLabel={`${activeWorkspace.label} SEO view`}
-        secondaryNavGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-5"
+        secondarySections={view === "backlinks" ? LINKS_SECTIONS : []}
+        secondaryActiveKey={linksTab}
+        onSecondaryChange={(key) => key !== linksTab && open("backlinks", key)}
+        secondaryAriaLabel="Links section"
       />
-      {activeView === "dashboard" && (
+      {view === "dashboard" && (
         <Suspense
           fallback={
             <div className="text-ink-secondary [padding:40px] text-center">
@@ -9214,21 +6835,11 @@ export default function SEOPage() {
             </div>
           }
         >
-          <SEODashboardPage domain={PRIMARY_DOMAIN} />
+          <SEODashboardPage />
         </Suspense>
       )}
-      {activeView === "advisor" && <AdvisorTab />}
-      {activeView === "rankings-monitor" && <RankingsMonitorTab />}
-      {activeView === "backlinks" && <BacklinksTab />}
-      {activeView === "content-qa" && <ContentQATab />}
-      {activeView === "refresh-audit" && <RefreshAuditTab />}
-      {activeView === "geo-grid" && <GeoGridTab />}
-      {activeView === "analytics" && <AnalyticsTab />}
-      {activeView === "by-site" && <BySiteTab />}
-      {activeView === "url-intel" && <UrlIntelTab domain={PRIMARY_DOMAIN} />}
-      {activeView === "actions" && <ActionsTab domain={PRIMARY_DOMAIN} />}
-      {activeView === "indexation" && <IndexationTab domain={PRIMARY_DOMAIN} />}
-      {activeView === "site-audit" && <SiteAuditTab />}
+      {view === "backlinks" && <BacklinksTab subTab={linksTab} />}
+      {Panel && <Panel />}
     </MobileActionScope></UiSurface>
   );
 }

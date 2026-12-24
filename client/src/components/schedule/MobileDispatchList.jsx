@@ -14,7 +14,8 @@
 import { rangeTotals } from './rangeTotals';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MoreHorizontal } from 'lucide-react';
-import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
+import { HoldUntilFresh, useKeepLastList, usePhoneListPosition } from '../../hooks/usePhoneListReturn';
+import { readLastList } from '../../lib/adminReadCache';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles } from '../ui';
 import { TierMark } from '../admin/TierShield';
@@ -458,6 +459,7 @@ export function VisitFactTags({ service, done, owesCompletion }) {
   return (
     <>
       <TierMark tier={service.tier} />
+      {service.linkedJobs && <Badge tone="accent">Linked</Badge>}
       {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
       {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}
       {hasPrepaid && (
@@ -586,7 +588,7 @@ function AppointmentRow(props) {
 
   return (
     <div
-      data-place-id={service.id} data-place-name={displayName} data-place-detail={formatWindow(service)}
+      data-place-id={service.id}
       className={'flex items-stretch bg-white border-b border-hairline border-zinc-200' + (dayCard && !folds ? ' phone-day-stop' : '')}
     >
       <span
@@ -855,6 +857,8 @@ function useWeekList({ mode, date, refreshKey, onStatsChange }) {
   const [error, setError] = useState(null);
 
   const weekStart = useMemo(() => mode === 'week' ? mondayOfETWeek(date) : null, [mode, date]);
+  // The week as last seen, held until its own rows arrive.
+  const last = weekStart && weekData?.startDate !== weekStart ? readLastList(`week:${weekStart}`) : null;
 
   useEffect(() => {
     if (mode !== 'week') return undefined;
@@ -885,15 +889,18 @@ function useWeekList({ mode, date, refreshKey, onStatsChange }) {
     const days = weekData.days || [];
     onStatsChange?.(rangeTotals({ startDate: weekStart, dayCount: days.length, services: days.flatMap((d) => d.services || []) }));
   }, [weekReady, weekData, weekStart, onStatsChange]);
-  return { weekData, setWeekData, weekReady, error };
+  useKeepLastList(`week:${weekStart}`, weekData, weekReady);
+  return { weekData: last || weekData, setWeekData, weekReady, held: Boolean(last), error };
 }
 
-export default function MobileDispatchList({ mode, routeFocus, onlyTechId, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
-  const { weekData, setWeekData, weekReady, error } = useWeekList({ mode, date, refreshKey, onStatsChange });
+export default function MobileDispatchList({ mode, routeFocus, onlyTechId, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, held = false, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
+  const { weekData, setWeekData, weekReady, held: weekHeld, error } = useWeekList({ mode, date, refreshKey, onStatsChange });
 
   const listReady = mode === 'day' ? dayReady && !offlineSnapshotAt : weekReady;
-  const move = listReady ? onReschedule : undefined;
-  usePhoneListPosition(outlet, 'schedule', place, listReady, { date, viewMode: mode });
+  // A held list draws the same rows and buttons, locked.
+  const listShown = listReady || held || weekHeld;
+  const move = listShown ? onReschedule : undefined;
+  usePhoneListPosition(outlet, 'schedule', place, listShown, { date, viewMode: mode });
 
   const handleEnRoute = useCallback(async (service) => {
     const succeeded = await onEnRoute?.(service);
@@ -915,7 +922,7 @@ export default function MobileDispatchList({ mode, routeFocus, onlyTechId, compa
 
   if (mode === 'day') {
     return (
-      <div className="bg-white [&_button]:appearance-none" data-compact-day={compactDay}>
+      <HoldUntilFresh held={held}><div className="bg-white [&_button]:appearance-none" data-compact-day={compactDay}>
         <DaySegment
           routeFocus={routeFocus} onlyTechId={onlyTechId} compactDay={compactDay} dayWeather={dayWeather} dayPlan={dayPlan} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
           onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
@@ -931,7 +938,7 @@ export default function MobileDispatchList({ mode, routeFocus, onlyTechId, compa
           onCreateSlot={onCreateSlot}
           bookingHours={bookingHours}
         />
-      </div>
+      </div></HoldUntilFresh>
     );
   }
 
@@ -939,14 +946,12 @@ export default function MobileDispatchList({ mode, routeFocus, onlyTechId, compa
     return <div className="py-10 text-center text-14 text-alert-fg">{error}</div>;
   }
   if (!weekData) {
-    return <PhoneListPreview place={place}>
-      <div className="py-10 text-center text-14 text-ink-secondary">Loading week</div>
-    </PhoneListPreview>;
+    return <div className="py-10 text-center text-14 text-ink-secondary">Loading week</div>;
   }
 
   const days = weekData.days || [];
   return (
-    <div className="bg-white [&_button]:appearance-none">
+    <HoldUntilFresh held={weekHeld}><div className="bg-white [&_button]:appearance-none">
       {days.map((d) => (
         <DaySegment
           key={d.date}
@@ -965,11 +970,11 @@ export default function MobileDispatchList({ mode, routeFocus, onlyTechId, compa
           onOpenStopMenu={onOpenStopMenu}
           onRefresh={onRefresh}
           // A week still loading shows the previous week's rows: no booking from them.
-          onCreateSlot={listReady ? onCreateSlot : undefined}
+          onCreateSlot={listShown ? onCreateSlot : undefined}
           outTechIds={d.outTechIds || []}
           bookingHours={weekData.bookingHours}
         />
       ))}
-    </div>
+    </div></HoldUntilFresh>
   );
 }

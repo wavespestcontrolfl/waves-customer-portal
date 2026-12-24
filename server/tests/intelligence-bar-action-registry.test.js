@@ -366,7 +366,7 @@ const SCOPE_SNAPSHOT = {
     // route's PII list): alert bodies, error text, log lines, targeting
     // predicates, trip traces, redacted call quotes still keyed by call id.
     'explain_switch', 'get_growthbook_experiments', 'get_growthbook_features', 'get_managed_agent_runs', 'get_railway_logs', 'get_scheduled_job_health',
-    'get_sentry_issue_detail', 'get_sentry_new_issues', 'get_sentry_top_issues', 'get_truck_trips', 'get_twilio_alerts', 'search_call_research',
+    'get_sentry_issue_detail', 'get_sentry_new_issues', 'get_sentry_top_issues', 'get_truck_trips', 'get_twilio_alerts',
     // list_gap_reports' free-text summary/attempted fields are cleaned but not
     // customer-proven — a gap report can still carry an operator's phrasing.
     'list_gap_reports',
@@ -469,6 +469,12 @@ const SCOPE_SNAPSHOT = {
     'set_customer_service_contact',
     // update_customer_irrigation carries customer_id (and optional property_id): the irrigation record it updates is that customer's own.
     'update_customer_irrigation',
+    // place_call carries customer_id or lead_id: the number called is that record's own.
+    'place_call',
+    // send_contract carries customer_id: the document must be that customer's own.
+    'send_contract',
+    // new_contract carries customer_id: the document is made for that customer.
+    'new_contract',
     // schedule_sms carries customer_id: the queued text is that customer's own.
     'schedule_sms',
     // mark_en_route carries appointment_id: the visit is that customer's own.

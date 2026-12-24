@@ -7,14 +7,48 @@ const truck = (over = {}) => ({ id: 'v1', name: 'Truck A', technicianId: 't1', t
 const row = (services, visits, truckDay = { trucks: [truck()] }) => buildTruckRows({ services, visits, truckDay })[0];
 
 describe('truck day', () => {
-  it('counts each short product, missing tool and gate code once, and names their stops', () => {
+  it('counts each short product, missing tool and gate code once, across stops', () => {
     const hold = { productId: 'p1', name: 'Product A', status: 'hold', share: 0, note: 'Out of stock' };
     const sam = row([visit('a'), visit('b')], { a: check({ stock: [hold] }), b: check({ stock: [{ ...hold }] }) },
       { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Ladder'] }, { serviceId: 'b', tools: ['Ladder'] }] })], missingGateCodes: ['b'] });
-    expect(sam).toMatchObject({ short: 3, state: 'short', tools: [{ tool: 'Ladder', stops: [1, 2] }] });
-    expect(sam.products).toEqual([{ productId: 'p1', name: 'Product A', unit: 'oz', need: 1.2, stops: [1, 2] }]);
+    expect(sam).toMatchObject({ short: 3, state: 'short', tools: ['Ladder'] });
+    expect(sam.products).toEqual([{ productId: 'p1', name: 'Product A', unit: 'oz', need: 1.2 }]);
     expect(sam.stops.map((stop) => stop.short)).toEqual([2, 3]);
     expect(sam.stock).toEqual([{ ...hold, ordersReadAt: 'read' }]);
+  });
+
+  it('names each tool to bring once, and leaves one the truck is known to lack under Missing', () => {
+    const sprayer = { key: 'bg_sprayer', name: 'B&G sprayer', checklist: 'B&G 1 gal sprayer' };
+    const light = { key: 'flashlight', name: 'Flashlight', checklist: 'Flashlight' };
+    const sam = row([visit('a'), visit('b')], { a: check({ gear: [sprayer, light] }), b: check({ gear: [sprayer] }) },
+      { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Flashlight'] }] })], gearPhotos: { bg_sprayer: 'photo' } });
+    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', photo: 'photo' }]);
+    expect(sam.tools).toEqual(['Flashlight']);
+    expect(row([visit('a')], { a: check({ gear: null }) }).bring).toEqual([]);
+  });
+
+  it('stops on the way for low gas and for a store with an order waiting, not for what is only short', () => {
+    const store = { name: 'SiteOne', website: null, stopKey: 'siteone:9' };
+    const visits = { a: check({ stock: [{ productId: 'p1', name: 'Product A', status: 'hold' }] }) };
+    const errands = (percent, pickups) => row([visit('a')], visits, { trucks: [truck()], gas: { t1: { percent } }, pickups }).errands;
+    expect(errands(25, [store])).toMatchObject([{ key: 'gas', gas: 25 }, { key: 'siteone:9', store }]);
+    expect(errands(26, [])).toEqual([]);
+    // No reading, or no stops left: nothing is guessed.
+    expect(row([visit('a')], visits).errands).toEqual([]);
+    expect(row([], {}, { trucks: [truck()], gas: { t1: { percent: 5 } }, pickups: [store] }).errands).toEqual([]);
+  });
+
+  it('a stop someone added: mine says when, a store taken by someone else says who, and a finished one is gone', () => {
+    const store = { name: 'SiteOne', website: null, stopKey: 'siteone:9' };
+    const errands = (addedStops, more = {}) => row([visit('a')], {}, { trucks: [truck()], pickups: [store], addedStops, ...more }).errands;
+    const mine = { stopKey: 'siteone:9', technicianId: 't1', technicianName: 'Sam', status: 'active', id: 'r1', time: '10:05' };
+    expect(errands([mine])).toMatchObject([{ key: 'siteone:9', added: { id: 'r1', time: '10:05' }, takenBy: null }]);
+    expect(errands([{ ...mine, technicianId: 't2', technicianName: 'Alex' }])).toMatchObject([{ added: null, takenBy: 'Alex' }]);
+    expect(errands([{ ...mine, technicianId: 't2', status: 'completed' }])).toEqual([]);
+    // The last visit is done and the stop is still ahead.
+    expect(row([visit('a', { status: 'completed' })], {}, { trucks: [truck()], pickups: [store], addedStops: [mine] }).errands).toMatchObject([{ key: 'siteone:9', added: { id: 'r1' } }]);
+    // Added on a later day, where nothing else says to stop.
+    expect(errands([{ ...mine, stopKey: 'gas', title: 'Get gas' }], { pickups: [] })).toMatchObject([{ key: 'gas', title: 'Get gas', added: { id: 'r1' } }]);
   });
 
   it('low stock is not short', () => {
@@ -35,8 +69,8 @@ describe('truck day', () => {
 
   it('leaves out finished stops, keeps the day’s numbers, and lists a truck with no stops', () => {
     const rows = buildTruckRows({ services: [visit('a', { status: 'completed' }), visit('b'), visit('c', { technicianId: null })], visits: { b: check() },
-      truckDay: { trucks: [truck(), truck({ id: 'v2', technicianId: 't2', technicianName: 'Alex' }), truck({ id: 'v3', technicianId: null })], gas: { t2: { percent: 40 } } } });
-    expect(rows.map((r) => [r.name, r.stops.map((stop) => stop.number), r.gas?.percent])).toEqual([['Alex', [], 40], ['Sam', [2], undefined]]);
+      truckDay: { trucks: [truck(), truck({ id: 'v2', technicianId: 't2', technicianName: 'Alex' }), truck({ id: 'v3', technicianId: null })] } });
+    expect(rows.map((r) => [r.name, r.stops.map((stop) => stop.number)])).toEqual([['Alex', []], ['Sam', [2]]]);
   });
 
   it('adds amounts only when every visit states one in the same unit', () => {

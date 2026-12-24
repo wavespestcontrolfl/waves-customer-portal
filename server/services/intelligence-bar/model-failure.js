@@ -46,6 +46,7 @@ const tagged = new WeakMap();
  * An error keeps its first tag. Returns the same value.
  */
 function tagModelCallError(err, provider = 'anthropic') {
+  if (err?.notSent) return err; // no model failed: the call was refused here (spoken-wallet.js)
   if (err && typeof err === 'object' && !tagged.has(err)) tagged.set(err, provider === 'openai' ? 'openai' : 'anthropic');
   return err;
 }

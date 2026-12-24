@@ -6,8 +6,7 @@
  * the data the rest of the report is built from. This layer mirrors the Lawn
  * Report V2 narrative pattern for the PEST report's summary: deterministic
  * grounding facts decide WHAT can be said — the stored recap (the tech's
- * message), the Pest Pressure trend the report already computed, the visit's
- * customer-visible findings, and the next same-line appointment — and the
+ * message), the visit's customer-visible findings, and the next same-line appointment — and the
  * VOICE model rewrites only the PROSE. Output is run through the shared
  * banned-copy guard; any miss falls back to the deterministic summary (recap
  * + a plain next-visit sentence), so the report is always safe and complete
@@ -15,7 +14,7 @@
  *
  * Generation is keyed by a hash of the grounding facts, so the same visit
  * yields the same copy across re-views (report tokens are permanent), while a
- * reschedule or new pressure score produces fresh copy. Process-local cache,
+ * reschedule produces fresh copy. Process-local cache,
  * same posture as lawn-report-narrative.
  */
 
@@ -99,21 +98,9 @@ function groundingFacts({
   recap,
   serviceTypeDisplay,
   areasServiced = [],
-  pestPressure = null,
   findings = [],
   nextAppointment = null,
 } = {}) {
-  const pressure = pestPressure && pestPressure.enabled && pestPressure.displayScore != null
-    ? {
-      displayScore: pestPressure.displayScore,
-      maxScore: pestPressure.maxScore || 5,
-      label: cleanText(pestPressure.label) || null,
-      // 'rescaled' asserts no trend (earlier scores were on another scale).
-      trend: pestPressure.trend === 'rescaled' ? null : (cleanText(pestPressure.trend) || null),
-      trendDelta: pestPressure.trendDelta ?? null,
-      summary: cleanText(pestPressure.summary) || null,
-    }
-    : null;
   const visibleFindings = (Array.isArray(findings) ? findings : [])
     .map((finding) => ({
       title: cleanText(finding.title),
@@ -132,7 +119,6 @@ function groundingFacts({
     recap: cleanText(recap),
     serviceTypeDisplay: cleanText(serviceTypeDisplay) || 'pest control service',
     areasServiced: (Array.isArray(areasServiced) ? areasServiced : []).map(cleanText).filter(Boolean).slice(0, 10),
-    pressure,
     findings: visibleFindings,
     nextVisit: nextVisit && nextVisit.date ? nextVisit : null,
   };
@@ -155,12 +141,12 @@ const SYSTEM_PROMPT = `You rewrite the Visit Summary paragraph for a Waves Pest 
 ${HUMAN_PROSE_RULES}
 
 
-You are given grounding facts: the technician's recap message, the service type, treated areas, the property's Pest Pressure reading (a 0-5 index where lower is better, with a trend vs. prior visits), customer-visible findings, and the next scheduled visit.
+You are given grounding facts: the technician's recap message, the service type, treated areas, customer-visible findings, and the next scheduled visit.
 
 Rules:
 - One friendly paragraph, 3 to 5 short sentences, plain language, no greeting, no headings, no markdown.
 - The technician's recap is the source of truth for what happened — reweave it, never contradict it, never invent work that is not in the facts.
-- If a Pest Pressure reading is provided, work its meaning in naturally (e.g. activity trending down since the last visit). Never invent a trend that is not in the facts.
+- Never state a pest activity level or a trend that is not in the facts.
 - If findings are provided, you may reference at most one, briefly and calmly.
 - If a next visit is provided, close with it, including the date (and arrival window if given).
 - Never mention product names, chemical names, application rates, prices, or EPA details.

@@ -90,6 +90,24 @@ const source = {
   totalLeads: 12,
 };
 
+const MONTHS = ["2026-04-01", "2026-05-01", "2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01"];
+const speedFixture = {
+  months: MONTHS.map((month, i) => ({ month, minutes: [95, 64, 71, 38, 22, 14][i], leads: [31, 36, 44, 40, 38, 22][i] })),
+  reach: { cohort: 38, reachedWithin: 21, reachedLater: 11, neverReached: 6, notJudged: 2, withinMinutes: 15 },
+  recentDays: 30,
+  booked: [{ key: "min15", leads: 96, won: 40 }, { key: "hour", leads: 58, won: 18 }, { key: "day", leads: 71, won: 14 }, { key: "later", leads: 24, won: 2 }],
+};
+const resultsFixture = {
+  months: MONTHS.map((month, i) => ({
+    month,
+    accepted: { count: [14, 18, 21, 19, 24, 12][i], value: [8400, 11200, 13900, 12100, 15800, 7300][i] },
+    expired: { count: [9, 7, 11, 8, 10, 6][i], value: [5100, 3900, 6700, 4600, 6100, 3500][i] },
+    declined: { count: [4, 5, 3, 6, 4, 3][i], value: [2300, 3100, 1600, 3700, 2200, 1900][i] },
+  })),
+  recentDays: 30,
+  steps: { sent: 44, viewed: 36, accepted: 17 },
+};
+
 function bodyFor(url, method) {
   const p = url.pathname;
   if (p === "/api/admin/auth/me")
@@ -99,6 +117,8 @@ function bodyFor(url, method) {
   if (p.endsWith("/unread-count")) return { count: 0, conversations: 0 };
   if (p === "/api/admin/usage/track") return { ok: true };
   if (p === "/api/admin/leads") return { leads: [url.searchParams.get("id") === linkedLead.id ? linkedLead : lead], total: 1 };
+  if (p === "/api/admin/leads/analytics/speed") return speedFixture;
+  if (p === "/api/admin/estimates/results") return resultsFixture;
   if (p === "/api/admin/leads/sources") return { sources: [source] };
   if (p === "/api/admin/customers") return { customers: [customer], total: 1 };
   if (p === "/api/admin/dispatch/technicians") return { technicians: [] };

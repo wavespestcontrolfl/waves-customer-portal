@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Fast Complete: any product on the sheet. "+ Other product" opens a picker
-// over the sheet (most-used first, search, hidden non-applied items), an
+// Fast Complete: any product on the sheet. The Products bar searches the catalog
+// (hidden non-applied items excepted), an
 // added product records only the amount the tech typed in a unit a truck can
 // measure (never mL; tsp goes as fl oz), its own way of going down, and a
 // tracked stock at zero holds Complete. The house mix, validation and the
@@ -8,20 +8,20 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { amountBox, dropProduct, openLine, pickProduct, productLine, rateBox, searchProducts, unitBox } from './productLinesTestKit';
 import FastCompleteSheet, { isSendableRateUnit } from './FastCompleteSheet';
 import { mergeRowPatch, normalizeRowAmountPatch } from './FastCompleteProductSizing';
 import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
 import { productUnits } from '../../lib/fast-complete-products';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import { formatMeasuredAmount } from '../../lib/mix-amount';
+import { pickedFeetByStop } from '../../lib/pest-tanks';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
-const DESKTOP_WIDTH = window.innerWidth;
 afterEach(() => {
   cleanup();
+  pickedFeetByStop.clear();
   vi.restoreAllMocks();
-  // innerWidth is [Replaceable] in jsdom — plain assignment shadows it.
-  window.innerWidth = DESKTOP_WIDTH;
 });
 
 const CATALOG = [
@@ -112,20 +112,15 @@ async function openSheet(request = makeRequest(), props = {}) {
   return request;
 }
 
-const otherProductButton = () => screen.getByRole('button', { name: '+ Other product' });
-function openPicker() {
-  fireEvent.click(otherProductButton());
-  return screen.getByRole('dialog', { name: 'Add a product' });
-}
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const option = (picker, name) => within(picker).getByRole('button', { name: new RegExp(`^${escapeRe(name)}\\b`) });
 const optionNames = (group) => within(group).getAllByRole('button')
   .map((button) => button.querySelector('.tech-product-option-name').textContent);
 
-// Adds a product through the picker and returns its editor.
+// Adds a product from the bar and returns its line.
 function addProduct(name) {
-  fireEvent.click(option(openPicker(), name));
-  return screen.getByRole('group', { name });
+  pickProduct(name);
+  return productLine(name);
 }
 function enterAmount(editor, amount, unit) {
   if (unit) fireEvent.click(within(within(editor).getByRole('group', { name: 'Unit' })).getByRole('button', { name: unit }));
@@ -149,108 +144,53 @@ function expectNoRate(product) {
   expect(product).not.toHaveProperty('rateUnit');
 }
 
-describe('FastCompleteSheet + Other product picker', () => {
-  test('opens on the sheet, most-used first with its usual amount, then every pest product A–Z', async () => {
-    const onFullForm = vi.fn();
-    await openSheet(makeRequest(), { onFullForm });
-    const picker = openPicker();
-
-    expect(onFullForm).not.toHaveBeenCalled();
-    expect(otherProductButton().getAttribute('aria-expanded')).toBe('true');
-    // At desktop width it is a popover that takes the search box.
-    expect(document.activeElement).toBe(within(picker).getByLabelText('Search products'));
-    expect(within(picker).getByLabelText('Search products').placeholder).toBe('Search');
-
-    const mostUsed = within(picker).getByRole('group', { name: 'Used most on pest visits' });
-    expect(optionNames(mostUsed)).toEqual(['Alpine WSG', 'Delta Dust', 'Gentrol IGR', 'Demand CS', 'Onslaught Fastcap']);
-    // The usual amount in the product's own measure: a liquid's bare oz is
-    // a fluid ounce.
-    expect(option(picker, 'Alpine WSG').textContent).toContain('Insecticide · usually 5 g');
-    expect(option(picker, 'Delta Dust').textContent).toContain('Insecticide · usually 4 g');
-    expect(option(picker, 'Gentrol IGR').textContent).toContain('IGR · usually 1 fl oz');
-    expect(option(picker, 'Demand CS').textContent).toContain('Insecticide · usually 4 fl oz');
-    expect(option(picker, 'Onslaught Fastcap').textContent).toContain('Insecticide · usually 2 fl oz');
-
-    const allPest = within(picker).getByRole('group', { name: 'All pest products' });
-    expect(optionNames(allPest)).toEqual([
-      'Advion Ant Bait Gel', 'Atticus Talak 7.9 F', 'Bifen XTS', 'Contrac Blox', 'Cyzmic CS', 'Imidacloprid 2F',
-      'LESCO 90/10 Nonionic Surfactant', 'LESCO Crosscheck Plus', 'Quali-Pro Imidacloprid 2F', 'Taurus SC', 'Tekko Pro', 'Temprid FX', 'TREE-age G4',
-    ]);
-    expect(option(picker, 'Tekko Pro').textContent).toContain('IGR');
-  });
-
-  test('never lists supplies, cleaner, traps or termite monitors; other products wait behind a button', async () => {
+describe('FastCompleteSheet products bar', () => {
+  test('never lists supplies, cleaner, traps or termite monitors, and shows a usual amount in the product\'s own measure', async () => {
     await openSheet();
-    const picker = openPicker();
-    const hidden = ['Yard Sign', 'Tank Neutralizer', 'Snap Trap', 'Termite Monitor'];
-
-    expect(within(picker).queryByText('Celsius WG')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
-    expect(optionNames(within(picker).getByRole('group', { name: 'Other products' }))).toEqual(['Celsius WG']);
-    for (const name of hidden) expect(within(picker).queryByText(name)).toBeNull();
-
-    // Search reaches the whole catalog, hidden items excepted.
-    const search = within(picker).getByLabelText('Search products');
-    fireEvent.change(search, { target: { value: 'trap' } });
-    expect(within(picker).getByText('No products match.')).toBeTruthy();
-    fireEvent.change(search, { target: { value: 'sign' } });
-    expect(within(picker).queryByText('Yard Sign')).toBeNull();
+    expect(screen.queryByRole('button', { name: '+ Other product' })).toBeNull();
+    for (const text of ['Yard Sign', 'Tank Neutralizer', 'Snap Trap', 'Termite Monitor']) expect(searchProducts(text)).toBeNull();
+    expect(screen.getByText('No products match.')).toBeTruthy();
+    // A liquid's bare oz is a fluid ounce.
+    expect(option(searchProducts('gentrol'), 'Gentrol IGR').textContent).toContain('IGR · usually 1 fl oz');
+    expect(option(searchProducts('alpine'), 'Alpine WSG').textContent).toContain('Insecticide · usually 5 g');
   });
 
   test('search ranks a name start, then the name, short name, active ingredient and category', async () => {
     await openSheet();
-    const picker = openPicker();
-    const search = within(picker).getByLabelText('Search products');
-
-    fireEvent.change(search, { target: { value: 'IMIDA' } });
-    const results = () => within(picker).getByRole('group', { name: 'Matching products' });
-    expect(optionNames(results())).toEqual(['Imidacloprid 2F', 'Quali-Pro Imidacloprid 2F', 'Bifen XTS', 'Temprid FX']);
-
-    fireEvent.change(search, { target: { value: 'igr' } });
-    expect(optionNames(results())).toEqual(['Gentrol IGR', 'Tekko Pro']);
-
+    expect(optionNames(searchProducts('IMIDA'))).toEqual(['Imidacloprid 2F', 'Quali-Pro Imidacloprid 2F', 'Bifen XTS', 'Temprid FX']);
+    expect(optionNames(searchProducts('igr'))).toEqual(['Gentrol IGR', 'Tekko Pro']);
     // Not a pest product, still found by name.
-    fireEvent.change(search, { target: { value: 'celsius' } });
-    expect(optionNames(results())).toEqual(['Celsius WG']);
+    expect(optionNames(searchProducts('celsius'))).toEqual(['Celsius WG']);
   });
 
   test('a product already on the sheet cannot be added twice', async () => {
     const request = await openSheet();
-    let picker = openPicker();
-    const taurus = option(picker, 'Taurus SC');
+    const taurus = option(searchProducts('taurus'), 'Taurus SC');
     expect(taurus.disabled).toBe(true);
     expect(taurus.textContent).toContain('Already on the sheet');
 
-    fireEvent.click(option(picker, 'Alpine WSG'));
-    picker = openPicker();
-    const alpine = option(picker, 'Alpine WSG');
+    pickProduct('Alpine WSG');
+    const alpine = option(searchProducts('alpine'), 'Alpine WSG');
     expect(alpine.disabled).toBe(true);
     expect(alpine.textContent).toContain('Already on the sheet');
     fireEvent.click(alpine);
-    fireEvent.keyDown(document, { key: 'Escape' });
-
-    enterAmount(screen.getByRole('group', { name: 'Alpine WSG' }), 5);
+    enterAmount(productLine('Alpine WSG'), 5);
     fillVisit();
     const body = await completeBody(request);
     expect(body.products.filter((p) => p.productId === 'alpine')).toHaveLength(1);
   });
 
-  test('a tracked stock at zero is flagged, and Complete names it until the product comes off', async () => {
+  test('without stockAdvisory a tracked stock at zero holds: Complete names it until the product comes off', async () => {
     await openSheet();
-    const picker = openPicker();
-    expect(option(picker, 'Demand CS').textContent).toContain('0 in stock');
-    expect(option(picker, 'Alpine WSG').textContent).not.toContain('0 in stock');
-
-    fireEvent.click(option(picker, 'Demand CS'));
-    const editor = screen.getByRole('group', { name: 'Demand CS' });
+    const editor = addProduct('Demand CS');
     enterAmount(editor, 4);
     fillVisit();
-    const tile = screen.getByRole('button', { name: /Demand CS — 4 fl oz 0 in stock/ });
+    const tile = screen.getByRole('button', { name: 'Demand CS — 4 fl oz' });
     // Name and amount are separate lines on the tile; the amount keeps its unit.
     expect(tile.querySelector('.tech-visit-product-name').textContent).toBe('Demand CS');
     expect(tile.querySelector('.tech-visit-product-amount').textContent).toBe('4 fl oz');
     const hold = screen.getByText('Demand CS shows 0 in stock. Update inventory or remove it.');
-    // A warning, not a hint: the footer reason reads amber like the tile.
+    // A warning, not a hint: the footer reason reads amber.
     expect(hold.classList.contains('tech-visit-status--warn')).toBe(true);
     const submit = screen.getByRole('button', { name: 'Send and finish' });
     expect(submit.disabled).toBe(true);
@@ -259,8 +199,8 @@ describe('FastCompleteSheet + Other product picker', () => {
     expect(screen.queryByRole('button', { name: /Demand CS/ })).toBeNull();
     expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
     expect(submit.disabled).toBe(false);
-    // With the product gone, focus lands on the way to add another.
-    expect(document.activeElement).toBe(otherProductButton());
+    // With the product gone, focus stays in the Products section.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Products' }).closest('section'));
   });
 
   test('a house-mix stock at zero holds Complete too, and Check stock re-reads it once restocked', async () => {
@@ -279,7 +219,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' })).toBeTruthy();
     // Only the sheet's first read asks for the most-used aggregate; the stock
     // re-read (and the recap modal, which shares the endpoint) never does.
     const contextReads = request.calls.map((c) => c.path).filter((p) => p.includes('/pest-recap/context'));
@@ -293,26 +233,25 @@ describe('FastCompleteSheet + Other product picker', () => {
   });
 
   // Owner 2026-10-20, "dont block": /complete takes the stock below zero instead.
-  test('stockAdvisory: a house-mix stock at zero holds nothing; the line says the office will restock it', async () => {
+  test('stockAdvisory: a house-mix stock at zero holds nothing and says nothing', async () => {
     const request = makeRequest({ products: CATALOG.map((p) => (p.id === 'taurus' ? { ...p, inventory_on_hand: '0.0000' } : p)), stockAdvisory: true });
     await openSheet(request);
     fillVisit();
-    expect(screen.getByText('Taurus SC shows 0 in stock. You can still send. The office will restock it.')).toBeTruthy();
-    expect(screen.queryByText(/Update inventory or remove it/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Check stock' })).toBeTruthy();
+    expect(screen.queryByText(/in stock/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
     const body = await completeBody(request);
     expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz' });
   });
 
-  test('a stock the amount can\'t be counted against is flagged but never holds Complete', async () => {
+  test('a stock the amount can\'t be counted against never holds Complete', async () => {
     // The server deducts only an amount it can convert to the stock's unit:
     // a gel weighed in grams against tubes counted "each" is never refused.
     const request = await openSheet(makeRequest({ products: [...CATALOG, VENDETTA] }));
     const editor = addProduct('Vendetta Plus');
     enterAmount(editor, 2);
     fillVisit();
-    expect(screen.getByRole('button', { name: /Vendetta Plus — 2 g 0 in stock/ })).toBeTruthy();
-    expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Vendetta Plus — 2 g' })).toBeTruthy();
+    expect(screen.queryByText(/in stock/)).toBeNull();
 
     const body = await completeBody(request);
     expect(productIn(body, 'vendetta')).toMatchObject({ totalAmount: 2, amountUnit: 'g', applicationMethod: 'bait_placement' });
@@ -325,7 +264,6 @@ describe('FastCompleteSheet added product amounts', () => {
     const editor = addProduct('Gentrol IGR');
     // Fresh from the picker, the amount is the next thing to enter.
     expect(document.activeElement).toBe(within(editor).getByLabelText('How much?'));
-    expect(within(editor).getByText('IGR · added by you')).toBeTruthy();
     const units = within(editor).getByRole('group', { name: 'Unit' });
     expect(within(units).getAllByRole('button').map((b) => b.textContent)).toEqual(['tsp', 'fl oz', 'gal']);
     // Its usual unit is preselected, never its amount.
@@ -366,12 +304,10 @@ describe('FastCompleteSheet added product amounts', () => {
         { productId: 'advion', visits: 7, usualUnit: 'oz', usualAmount: 2 },
       ],
     }));
-    const picker = openPicker();
-    expect(option(picker, 'Tekko Pro').textContent).toContain('usually 1½ tsp');
-    expect(option(picker, 'Delta Dust').textContent).toContain('usually 14.2 g');
+    expect(option(searchProducts('tekko'), 'Tekko Pro').textContent).toContain('usually 1½ tsp');
+    expect(option(searchProducts('delta'), 'Delta Dust').textContent).toContain('usually 14.2 g');
     // A gel bait is recorded in grams, so its usual weight reads in grams.
-    expect(option(picker, 'Advion Ant Bait Gel').textContent).toContain('usually 56.7 g');
-    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(option(searchProducts('advion'), 'Advion Ant Bait Gel').textContent).toContain('usually 56.7 g');
 
     const pressedUnit = (editor) => within(within(editor).getByRole('group', { name: 'Unit' }))
       .getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
@@ -398,11 +334,11 @@ describe('FastCompleteSheet added product amounts', () => {
   test('the house mix keeps its own units: a usual unit never relabels a house total', async () => {
     // Taurus usually logged in gal: its house 0.292 fl oz must not open as 0.292 gal.
     const request = await openSheet(makeRequest({ commonProducts: [{ productId: 'taurus', visits: 120, usualUnit: 'gal', usualAmount: 1 }] }));
-    expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
-    // The surfactant's 0.125 fl oz is ¾ tsp on its tile and in Edit amounts.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
-    expect(screen.getByLabelText('Unit for LESCO 90/10 Nonionic Surfactant').value).toBe('tsp');
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' })).toBeTruthy();
+    // The surfactant's 0.125 fl oz is ¾ tsp on its line and in its exact amount.
+    openLine('LESCO 90/10 Nonionic Surfactant', { mix: true });
+    expect(amountBox('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
+    expect(unitBox('LESCO 90/10 Nonionic Surfactant').value).toBe('tsp');
 
     fillVisit();
     const body = await completeBody(request);
@@ -446,9 +382,10 @@ describe('FastCompleteSheet added product amounts', () => {
     const products = CATALOG.map((p) => (p.id === 'crosscheck' ? { ...p, default_rate_per_1000: '0.5', default_unit: 'fl_oz/1000sf' } : p));
     const request = await openSheet(makeRequest({ products }));
     enterAmount(addProduct('Cyzmic CS'), 2);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.queryByLabelText('LESCO Crosscheck Plus rate')).toBeNull();
-    expect(screen.queryByLabelText('Cyzmic CS rate')).toBeNull();
+    openLine('LESCO Crosscheck Plus', { mix: true });
+    expect(rateBox('LESCO Crosscheck Plus')).toBeNull();
+    openLine('Cyzmic CS', { mix: true });
+    expect(rateBox('Cyzmic CS')).toBeNull();
     fillVisit();
     const body = await completeBody(request);
     expect(productIn(body, 'cyzmic')).toMatchObject({ totalAmount: 2, amountUnit: 'fl_oz' });
@@ -458,23 +395,22 @@ describe('FastCompleteSheet added product amounts', () => {
 
   test('an added product records a rate only when the tech types one, in its label unit', async () => {
     // Advion's label band starts at 0.1 g/spot. The product's editor shows no
-    // rate, so none goes on the record unless the tech types one in Edit
-    // amounts. Gentrol's catalog row names no rate unit: at spot the resolver
+    // rate, so none goes on the record unless the tech types one under
+    // Different mix. Gentrol's catalog row names no rate unit: at spot the resolver
     // falls back to a bare "oz", and at perimeter to the house default (the
     // house mix's 4 oz). Neither is its label, so it has no rate row at any
     // How (an "oz" rate beside a product kept in tsp would mislead).
     const request = await openSheet();
     enterAmount(addProduct('Gentrol IGR'), 1);
     enterAmount(addProduct('Advion Ant Bait Gel'), 2);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.queryByLabelText('Gentrol IGR rate')).toBeNull();
-    expect(screen.getByLabelText('Advion Ant Bait Gel rate').value).toBe('');
     fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
     fillVisit();
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '100' } });
-    expect(screen.queryByLabelText('Gentrol IGR rate')).toBeNull();
-    expect(screen.getByLabelText('Advion Ant Bait Gel rate').value).toBe('');
-    fireEvent.change(screen.getByLabelText('Advion Ant Bait Gel rate'), { target: { value: '0.5' } });
+    expect(within(openLine('Gentrol IGR')).queryByRole('button', { name: 'Different mix' })).toBeNull();
+    expect(rateBox('Gentrol IGR')).toBeNull();
+    openLine('Advion Ant Bait Gel', { mix: true });
+    expect(rateBox('Advion Ant Bait Gel').value).toBe('');
+    fireEvent.change(rateBox('Advion Ant Bait Gel'), { target: { value: '0.5' } });
 
     const body = await completeBody(request);
     expectNoRate(productIn(body, 'gentrol'));
@@ -488,33 +424,32 @@ describe('FastCompleteSheet added product amounts', () => {
     // could never see — let alone confirm — this rate.
     const products = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '6-24', default_unit: 'ml/gal' } : p));
     const request = await openSheet(makeRequest({ products }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.queryByLabelText('Taurus SC rate')).toBeNull();
+    openLine('Taurus SC', { mix: true });
+    expect(amountBox('Taurus SC')).toBeTruthy();
+    expect(rateBox('Taurus SC')).toBeNull();
     fillVisit();
     const taurus = productIn(await completeBody(request), 'taurus');
     expect(taurus).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz' });
     expectNoRate(taurus);
   });
 
-  test('Done closes the editor, the tile opens it again, and Remove takes the product off the record', async () => {
+  test('a tap closes the line, another opens it again, and Remove takes the product off the record', async () => {
     const request = await openSheet();
     const editor = addProduct('Alpine WSG');
     // A fresh product's reason is a hint, not the amber stock warning.
     const hint = screen.getByText('Enter the amount for Alpine WSG.');
     expect(hint.classList.contains('tech-visit-status--warn')).toBe(false);
     enterAmount(editor, 5);
-    fireEvent.click(within(editor).getByRole('button', { name: 'Done' }));
-    expect(screen.queryByRole('group', { name: 'Alpine WSG' })).toBeNull();
     const tile = screen.getByRole('button', { name: 'Alpine WSG — 5 g' });
-    expect(document.activeElement).toBe(tile);
+    fireEvent.click(tile);
+    expect(within(editor).queryByLabelText('How much?')).toBeNull();
     expect(tile.getAttribute('aria-expanded')).toBe('false');
 
     fireEvent.click(tile);
     expect(tile.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(within(screen.getByRole('group', { name: 'Alpine WSG' })).getByRole('button', { name: 'Remove' }));
+    dropProduct('Alpine WSG');
     expect(screen.queryByRole('button', { name: /Alpine WSG/ })).toBeNull();
-    expect(option(openPicker(), 'Alpine WSG').disabled).toBe(false);
-    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(option(searchProducts('alpine'), 'Alpine WSG').disabled).toBe(false);
 
     fillVisit();
     const body = await completeBody(request);
@@ -524,13 +459,13 @@ describe('FastCompleteSheet added product amounts', () => {
 });
 
 describe('gallons sprayed from the two pest tanks', () => {
-  const tank = (name) => screen.getByRole('group', { name: `${name} tank: gallons sprayed?` });
+  const tank = (name) => within(openLine(name)).getByRole('group', { name: 'Gallons sprayed' });
 
   test('nothing is picked in advance, and a visit closed without a tap records no gallons', async () => {
     const request = await openSheet();
-    for (const name of ['Taurus', 'Crosscheck']) {
+    expect(screen.queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
+    for (const name of ['Taurus SC', 'LESCO Crosscheck Plus']) {
       expect(within(tank(name)).queryAllByRole('button', { pressed: true })).toEqual([]);
-      expect(within(tank(name)).getByRole('status').textContent).toMatch(/^Planned .+ gal\. Tap what you sprayed\.$/);
     }
     fillVisit();
     const body = await completeBody(request);
@@ -540,9 +475,22 @@ describe('gallons sprayed from the two pest tanks', () => {
     }
   });
 
+  test('Didn’t use takes the product off the record and its line puts it back', async () => {
+    const request = await openSheet();
+    const line = openLine('Taurus SC');
+    fireEvent.click(within(line).getByRole('button', { name: 'Didn’t use' }));
+    const tile = within(line).getByRole('button', { name: 'Taurus SC — not used' });
+    expect(document.activeElement).toBe(tile);
+    fireEvent.click(tile);
+    expect(within(line).getByRole('group', { name: 'Gallons sprayed' })).toBeTruthy();
+    fireEvent.click(within(line).getByRole('button', { name: 'Didn’t use' }));
+    fillVisit();
+    expect(productIn(await completeBody(request), 'taurus')).toBeUndefined();
+  });
+
   test('one tap records the whole tank: Crosscheck and its surfactant, not Taurus', async () => {
     const request = await openSheet();
-    fireEvent.click(within(tank('Crosscheck')).getByRole('button', { name: '4' }));
+    fireEvent.click(within(tank('LESCO Crosscheck Plus')).getByRole('button', { name: '4' }));
     fillVisit();
     const body = await completeBody(request);
     expect(productIn(body, 'crosscheck')).toMatchObject({ sprayedGallons: 4, totalAmount: 2.5, rate: 0.625, rateUnit: 'fl_oz/gal' });
@@ -556,7 +504,7 @@ describe('gallons sprayed on an added product', () => {
   const TAURUS_BY_THE_GALLON = { id: 'demand', name: 'Demand CS', category: 'insecticide', formulation: 'CS', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
 
   test('the gallons work out the amount, show beside it, and both are recorded with the rate', async () => {
-    const request = await openSheet(makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] }));
+    const request = await openSheet(makeRequest({ products: [...CATALOG.filter((p) => p.id !== 'demand'), TAURUS_BY_THE_GALLON] }));
     const editor = addProduct('Demand CS');
     fireEvent.click(within(gallons(editor)).getByRole('button', { name: '1½' }));
     expect(within(editor).getByLabelText('How much?').value).toBe('0.3');
@@ -566,7 +514,7 @@ describe('gallons sprayed on an added product', () => {
   });
 
   test('Other stays open while the gallons are typed', async () => {
-    await openSheet(makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] }));
+    await openSheet(makeRequest({ products: [...CATALOG.filter((p) => p.id !== 'demand'), TAURUS_BY_THE_GALLON] }));
     const editor = addProduct('Demand CS');
     fireEvent.click(within(gallons(editor)).getByRole('button', { name: 'Other' }));
     for (const value of ['1', '12']) fireEvent.change(within(editor).getByLabelText('Gallons sprayed'), { target: { value } });
@@ -587,7 +535,7 @@ describe('gallons sprayed on an added product', () => {
   });
 
   test('an amount typed over it stands, with no gallons or rate recorded beside it', async () => {
-    const request = await openSheet(makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] }));
+    const request = await openSheet(makeRequest({ products: [...CATALOG.filter((p) => p.id !== 'demand'), TAURUS_BY_THE_GALLON] }));
     const editor = addProduct('Demand CS');
     fireEvent.click(within(gallons(editor)).getByRole('button', { name: '2' }));
     enterAmount(editor, 1);
@@ -600,7 +548,7 @@ describe('gallons sprayed on an added product', () => {
 
   test('the visit card sets the strength, not the bottom of the label; two cards that differ leave it to the technician', async () => {
     const openWith = async (cardStartRate) => {
-      const request = makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] });
+      const request = makeRequest({ products: [...CATALOG.filter((p) => p.id !== 'demand'), TAURUS_BY_THE_GALLON] });
       await openSheet(vi.fn(async (url, options) => (String(url).includes('/default-products')
         ? { source: 'none', programKey: 'pest', products: [], cardRates: [{ id: 'demand', cardStartRate }] }
         : request(url, options))));
@@ -614,7 +562,7 @@ describe('gallons sprayed on an added product', () => {
   });
 
   test('a full tank of each sprayer on the visit card is stated: 0.4 fl oz a gallon is 1.6 in the FlowZone', async () => {
-    const request = makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] });
+    const request = makeRequest({ products: [...CATALOG.filter((p) => p.id !== 'demand'), TAURUS_BY_THE_GALLON] });
     await openSheet(vi.fn(async (url, options) => (String(url).includes('/default-products')
       ? { source: 'none', programKey: 'pest', products: [], cardRates: [{ id: 'demand', cardStartRate: 0.4 }], cardSprayers: [{ id: 'demand', sprayers: ['bg_1_gal', 'flowzone_4_gal'] }, { id: 'x', sprayers: ['mist_blower_3_gal'] }] }
       : request(url, options))));
@@ -633,13 +581,6 @@ describe('gallons sprayed on an added product', () => {
 });
 
 describe('FastCompleteSheet added product method', () => {
-  // Weed killers and fertilizers sit behind the picker's search.
-  const searchProduct = (name) => {
-    const picker = openPicker();
-    fireEvent.change(within(picker).getByLabelText('Search products'), { target: { value: name } });
-    fireEvent.click(option(picker, name));
-    return screen.getByRole('group', { name });
-  };
   const waysOf = (editor) => within(within(editor).getByRole('group', { name: 'How' })).getAllByRole('button').map((b) => b.textContent);
 
   test.each([
@@ -654,12 +595,12 @@ describe('FastCompleteSheet added product method', () => {
       { id: 'feed', name: 'Example 24-0-11', category: 'fertilizer', formulation: 'granular' },
       { id: 'flo', name: 'Example Green Flo', category: 'fertilizer', formulation: 'liquid' }];
     await openSheet(makeRequest({ products }));
-    expect(waysOf(searchProduct(name))).toEqual(ways);
+    expect(waysOf(addProduct(name))).toEqual(ways);
   });
 
   test('a weed killer never follows a perimeter spray picked for the visit', async () => {
     const request = await openSheet();
-    const editor = searchProduct('Celsius WG');
+    const editor = addProduct('Celsius WG');
     enterAmount(editor, 1);
     fillVisit();
     fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
@@ -757,20 +698,114 @@ describe('FastCompleteSheet added product method', () => {
     expect(productIn(body, 'alpine')).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150, areaUnit: 'linear_ft' });
   });
 
+  // Onslaught Fastcap at a 240 ft home: 1 fl oz. `hints` adds to the home's own facts, `saveFeet` answers the size saves.
+  const openAtHome = (hints = {}, saveFeet = async (feet) => ({ feet })) => {
+    const base = makeRequest({ products: CATALOG.map((product) => (product.id === 'onslaught' ? { ...product, epa_reg_number: '1021-2574' } : product)) });
+    return openSheet(vi.fn(async (path, options) => {
+      if (path.endsWith('/home-feet')) return saveFeet(JSON.parse(options.body).feet);
+      const data = await base(path, options);
+      return path.split('?')[0].endsWith('/pest-recap/context') ? { ...data, dosageHints: { linearFtPerimeter: 240, ...hints }, propertySizedAutofill: true } : data;
+    }));
+  };
+  const NO_SIZE = { linearFtPerimeter: null, feetUnknown: true };
+  const onslaught = () => within(productLine('Onslaught Fastcap')).getAllByRole('button')[0].textContent;
+  const visitHow = (label) => fireEvent.click(within(visitHowRow()).getByRole('button', { name: label }));
+  const feetChoice = () => screen.queryByRole('group', { name: 'Feet around the home' });
+  const tapFeet = (label) => fireEvent.click(within(feetChoice()).getByRole('button', { name: label }));
+
+  test('an outside spray added before the How row is set gets its amount for the home when the tech picks Perimeter spray', async () => {
+    await openAtHome();
+    addProduct('Onslaught Fastcap');
+    expect(onslaught()).toContain('How much?');
+    visitHow('Perimeter spray');
+    expect(onslaught()).toContain('1 fl oz');
+    visitHow('Spot treatment');
+    expect(onslaught()).toContain('How much?');
+    // The home's size is on file, so nothing is asked.
+    visitHow('Perimeter spray');
+    expect(feetChoice()).toBeNull();
+  });
+
+  test('with no size on file the tech picks the feet once: it sizes the spray and is saved for the home', async () => {
+    const saved = [];
+    await openAtHome(NO_SIZE, async (feet) => { saved.push(feet); return { feet }; });
+    addProduct('Onslaught Fastcap');
+    visitHow('Perimeter spray');
+    expect(onslaught()).toContain('How much?');
+    expect(screen.getByText(/^No home size on file\./)).toBeTruthy();
+    tapFeet('240 ft');
+    expect(onslaught()).toContain('1 fl oz');
+    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+    expect(screen.queryByText(/^No home size on file\./)).toBeNull();
+    expect(saved).toEqual([240]);
+    visitHow('Spot treatment');
+    visitHow('Perimeter spray');
+    expect(onslaught()).toContain('1 fl oz');
+  });
+
+  test('two quick taps on the feet are saved in the order tapped, so the last one stays', async () => {
+    const waiting = [];
+    await openAtHome(NO_SIZE, (feet) => new Promise((resolve) => { waiting.push({ feet, finish: () => resolve({ feet }) }); }));
+    visitHow('Perimeter spray');
+    addProduct('Onslaught Fastcap');
+    tapFeet('400 ft');
+    tapFeet('240 ft');
+    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400]));
+    waiting[0].finish();
+    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400, 240]));
+    expect(screen.queryByText('Size saved for this home.')).toBeNull();
+    waiting[1].finish();
+    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+  });
+
+  test("a product's own How takes the worked-out amount back, and leaves one the tech entered", async () => {
+    await openAtHome();
+    visitHow('Perimeter spray');
+    const editor = addProduct('Onslaught Fastcap');
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    expect(onslaught()).toContain('How much?');
+    fireEvent.click(howChoice(editor, 'Perimeter spray'));
+    expect(onslaught()).toContain('1 fl oz');
+    enterAmount(editor, 3);
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    expect(onslaught()).toContain('3 fl oz');
+  });
+
+  test("an amount from gallons the tech picked stays when the How changes, both ways", async () => {
+    await openAtHome();
+    visitHow('Perimeter spray');
+    const editor = addProduct('Onslaught Fastcap');
+    fireEvent.click(within(within(editor).getByRole('group', { name: 'How many gallons did you spray?' })).getByRole('button', { name: '1' }));
+    const picked = onslaught();
+    expect(picked).toContain('1 gal · 3 tsp');
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    expect(onslaught()).toBe(picked);
+    fireEvent.click(howChoice(editor, 'Perimeter spray'));
+    expect(onslaught()).toBe(picked);
+  });
+
+  test("a typed rate is held to the most the label allows at a tested sprayer's own output", async () => {
+    // 6 gal per 1,000 sq ft carries 1 fl oz per 1,000 at 0.1666 fl oz a gallon.
+    await openAtHome({ pestBand: { status: 'tested', galPer1000: 6, crosscheckPerGal: 0.3 } });
+    visitHow('Perimeter spray');
+    addProduct('Onslaught Fastcap');
+    fireEvent.change(rateBox('Onslaught Fastcap'), { target: { value: '0.2' } });
+    expect(screen.getByText('> label max 0.1666')).toBeTruthy();
+  });
+
   test('a rate typed for one way of going down is cleared when the tech picks another', async () => {
-    // Tekko Pro's label rate is per gallon at spot. At perimeter the only
-    // rate is the house default's oz, which is the house mix's and not this
-    // label's, so the added row has no rate there; a typed 0.5 fl oz/gal
-    // must never become 0.5 oz, nor come back when the tech returns to spot.
+    // Tekko Pro has no rule around the home, so its rate is blank there for
+    // the tech to read off the label. A rate typed for spot work must not
+    // carry over, nor come back when the tech returns to spot.
     const request = await openSheet();
     const editor = addProduct('Tekko Pro');
     enterAmount(editor, 1);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByLabelText('Tekko Pro rate'), { target: { value: '0.5' } });
+    openLine('Tekko Pro', { mix: true });
+    fireEvent.change(rateBox('Tekko Pro'), { target: { value: '0.5' } });
     fireEvent.click(howChoice(editor, 'Perimeter spray'));
-    expect(screen.queryByLabelText('Tekko Pro rate')).toBeNull();
+    expect(rateBox('Tekko Pro').value).toBe('');
     fireEvent.click(howChoice(editor, 'Spot treatment'));
-    expect(screen.getByLabelText('Tekko Pro rate').value).toBe('');
+    expect(rateBox('Tekko Pro').value).toBe('');
     fireEvent.click(howChoice(editor, 'Perimeter spray'));
     fillVisit();
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '80' } });
@@ -781,61 +816,15 @@ describe('FastCompleteSheet added product method', () => {
   });
 });
 
-describe('FastCompleteSheet picker dismissal', () => {
-  test('Escape and × close only the picker, and focus returns to + Other product', async () => {
-    const onClose = vi.fn();
-    await openSheet(makeRequest(), { onClose });
-
-    openPicker();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: 'Add a product' })).toBeNull();
-    expect(screen.getByRole('dialog', { name: 'Complete re-service' })).toBeTruthy();
-    expect(onClose).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(otherProductButton());
-    expect(otherProductButton().getAttribute('aria-expanded')).toBe('false');
-
-    fireEvent.click(within(openPicker()).getByRole('button', { name: 'Close product list' }));
-    expect(screen.queryByRole('dialog', { name: 'Add a product' })).toBeNull();
-    expect(document.activeElement).toBe(otherProductButton());
-
-    // The popover also closes on a press anywhere else on the sheet.
-    openPicker();
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Ants' }));
-    expect(screen.queryByRole('dialog', { name: 'Add a product' })).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  test('on a phone the picker is a sheet over the form, which is out of reach until it closes', async () => {
-    window.innerWidth = 390; // useIsMobile reads innerWidth on mount
-    await openSheet();
-    const picker = openPicker();
-    const body = document.querySelector('.tech-visit-body');
-    const footer = document.querySelector('.tech-visit-footer');
-
-    expect(body.contains(picker)).toBe(false);
-    expect(body.hasAttribute('inert')).toBe(true);
-    expect(footer.getAttribute('aria-hidden')).toBe('true');
-    // The sheet's header stays in view and in reach.
-    expect(screen.getByRole('button', { name: 'Full form' }).closest('[inert]')).toBeNull();
-    // Focus goes to the sheet itself, so the keyboard does not cover the list.
-    expect(document.activeElement).toBe(picker);
-
-    fireEvent.click(within(picker).getByRole('button', { name: 'Close product list' }));
-    expect(body.hasAttribute('inert')).toBe(false);
-    expect(document.activeElement).toBe(otherProductButton());
-  });
-});
-
 test('nothing on the sheet is in mL', async () => {
   await openSheet();
   enterAmount(addProduct('TREE-age G4'), 2);
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  const units = screen.getByLabelText('Unit for TREE-age G4');
-  expect([...units.options].map((o) => o.textContent)).toEqual(['tsp', 'fl oz', 'gal']);
-  expect([...screen.getByLabelText('Unit for Taurus SC').options].map((o) => o.value)).toEqual(['tsp', 'fl_oz', 'gal']);
+  openLine('Taurus SC', { mix: true });
+  expect([...unitBox('Taurus SC').options].map((o) => o.value)).toEqual(['tsp', 'fl_oz', 'gal']);
   // Its label rate is kept in mL: not shown.
-  expect(screen.queryByLabelText('TREE-age G4 rate')).toBeNull();
-  openPicker();
+  expect(within(openLine('TREE-age G4')).queryByRole('button', { name: 'Different mix' })).toBeNull();
+  expect(document.body.textContent).not.toMatch(/\bml\b/i);
+  searchProducts('tree');
 
   expect(document.body.textContent).not.toMatch(/\bml\b/i);
   for (const node of document.querySelectorAll('option')) {
@@ -850,10 +839,7 @@ describe('FastCompleteSheet catalog formulation and rate units', () => {
     // unit of its own (Codex on #5313: Heritage G, Pillar G Intrinsic).
     const products = [...CATALOG, { id: 'heritage', name: 'Heritage G', category: 'fungicide', formulation: 'granular' }];
     const request = await openSheet(makeRequest({ products }));
-    const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
-    fireEvent.click(option(picker, 'Heritage G'));
-    const editor = screen.getByRole('group', { name: 'Heritage G' });
+    const editor = addProduct('Heritage G');
     const units = within(editor).getByRole('group', { name: 'Unit' });
     expect(within(units).getAllByRole('button').map((b) => b.textContent)).toEqual(['g', 'oz', 'lb']);
     expect(howChoice(editor, 'Granular').getAttribute('aria-pressed')).toBe('true');

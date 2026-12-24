@@ -5,7 +5,7 @@ const logger = require('./logger');
 const { loadCloseoutDosageHints } = require('./closeout-dosage-hints');
 const { taurusYearlyCount } = require('./taurus-yearly-count');
 
-const SIZE_FIELDS = ['homeSqft', 'firstFloorSqft', 'linearFtPerimeter', 'pestBand'];
+const SIZE_FIELDS = ['homeSqft', 'firstFloorSqft', 'firstFloorSource', 'linearFtPerimeter', 'feetUnknown', 'pestBand'];
 
 /** Spread onto the visit card. Nothing on another service; an unknown size or count is null and the page says so. */
 async function pestSizingForCard(facts, dbh = db, options = {}) {

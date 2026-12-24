@@ -73,7 +73,7 @@ async function sendScoreboardPushIfAllowed(technicianId, notice, { dedupeKey, no
   });
   if (!claimed.sent) return claimed;
   const beforeHandoff = async () => { if (!gateOn()) return false; const live = await readTechPushState(conn, technicianId, today); return live.clockedIn && !live.driving; };
-  await push.sendToAdminUser(technicianId, { title: notice.title, body: notice.body, url: notice.url || SCOREBOARD_URL, tag: key, priority: 'low', ephemeral: true, alertRef: require('./shown-alerts').alertRef('card', claimed.notificationId) }, { beforeHandoff })
+  await push.sendToAdminUser(technicianId, { title: notice.title, body: notice.body, url: notice.url || SCOREBOARD_URL, tag: key, techAlert: 'tech_recap', priority: 'low', ephemeral: true, alertRef: require('./shown-alerts').alertRef('card', claimed.notificationId) }, { beforeHandoff })
     .catch((err) => logger.warn(`[scoreboard-v3-push] push failed (${err.code || err.name || 'err'})`));
   return claimed;
 }

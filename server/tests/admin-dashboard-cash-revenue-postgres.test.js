@@ -103,4 +103,50 @@ postgres('dashboard cash revenue against migrated PostgreSQL', () => {
     expect(after.total - before.total).toBeCloseTo(145, 2);
     expect(after.daily - before.daily).toBeCloseTo(145, 2);
   });
+
+  test('totals the last 12 months on the same basis, this month so far last', async () => {
+    const { etDateString, etMonthStart } = require('../utils/datetime-et');
+    const layer = require('../routes/admin-dashboard').stack.find((entry) => entry.route?.path === '/revenue-by-month');
+    const months = async () => {
+      let body;
+      await layer.route.stack.at(-1).handle({}, { json: (sent) => { body = sent; } }, (err) => { throw err; });
+      return body.months;
+    };
+    const before = await months();
+    const ordinary = await customer('Synthetic', 'Fixture');
+    await trx('payments').insert([
+      { customer_id: ordinary, payment_date: etDateString(), amount: 100, status: 'paid' },
+      { customer_id: ordinary, payment_date: etMonthStart(new Date(), -1), amount: 40, status: 'paid' },
+      { customer_id: ordinary, payment_date: etMonthStart(new Date(), -12), amount: 999, status: 'paid' },
+    ]);
+    const after = await months();
+    expect(after.map((m) => m.month)).toEqual(Array.from({ length: 12 }, (_, i) => etMonthStart(new Date(), i - 11)));
+    expect(after.map((m, i) => Math.round((m.total - before[i].total) * 100) / 100)).toEqual([...Array(10).fill(0), 40, 100]);
+  });
+
+  test('totals completed work by service and month, without test customers, unfinished visits or older months', async () => {
+    const { etDateString, etMonthStart } = require('../utils/datetime-et');
+    const layer = require('../routes/admin-dashboard').stack.find((entry) => entry.route?.path === '/revenue-by-service');
+    const months = async () => {
+      let body;
+      await layer.route.stack.at(-1).handle({}, { json: (sent) => { body = sent; } }, (err) => { throw err; });
+      return body.months;
+    };
+    const before = await months();
+    const ordinary = await customer('Synthetic', 'Fixture');
+    const [first, ...rest] = INTERNAL_TEST_CUSTOMERS[0].split(' ');
+    const internal = await customer(first, rest.join(' '));
+    const visit = (service_type, revenue, fields = {}) => ({ customer_id: ordinary, service_date: etDateString(), status: 'completed', service_type, revenue, ...fields });
+    await trx('service_records').insert([
+      visit('Quarterly Pest Control', 100), visit('General Pest Control', 50), visit('Commercial Turf Treatment Program', 80), visit('Lawn Care', null),
+      visit('Mosquito Treatment', 60, { service_date: etMonthStart(new Date(), -1) }),
+      visit('Lawn Care', 900, { customer_id: internal }), visit('Lawn Care', 900, { status: 'incomplete' }), visit('Lawn Care', 900, { service_date: etMonthStart(new Date(), -12) }),
+    ]);
+    const after = await months();
+    const gained = (i, service) => (after.at(i).services[service] || 0) - (before.at(i).services[service] || 0);
+    expect(after).toHaveLength(12);
+    expect([gained(-1, 'Pest Control'), gained(-1, 'Lawn Care'), gained(-2, 'Mosquito')]).toEqual([150, 80, 60]);
+    expect(after.at(-1).unpriced - before.at(-1).unpriced).toBe(1);
+    expect(after.slice(0, 10)).toEqual(before.slice(0, 10));
+  });
 });

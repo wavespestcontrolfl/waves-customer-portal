@@ -9,7 +9,6 @@ const {
   REENTRY_EDIT_MAX_MINUTES,
   parseJsonObject,
   completionAllowsTechnicianPestRating,
-  pestPressureConfigAllowsTechnicianRating,
   completionOwnershipError,
   techTipsGateOn,
   backfillCompletionPlan,
@@ -103,9 +102,8 @@ const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-d
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
 const { detectServiceLine, getAdvisoryDefaults, SERVICE_LINE_IDS } = require('../services/service-report/service-line-configs');
 
-const { loadActiveConfig: loadPestPressureConfig } = require('../services/pest-pressure/store');
-const { customerHasPriorVisitOnLine } = require('../services/pest-pressure/first-visit');
-const { resolveLabel: resolvePestPressureLabel } = require('../services/pest-pressure/label');
+const { loadActivityRatingSettings, activityRatingAllowed, ACTIVITY_SCALE_LABELS } = require('../services/technician-activity-rating');
+const { customerHasPriorVisitOnLine } = require('../services/visit-history/performed-visits');
 
 const { TIPS, tipsForVisit, registryLineFor, lawnFindingsFromAssessment, lawnFindingsFromRun } = require('../services/service-report/tip-library');
 const { loadTechTipYard } = require('../services/service-report/tech-tip-yard');
@@ -257,7 +255,7 @@ function reentryEditPlan({ exteriorMinutes, interiorMinutes, service = {} } = {}
   return { exterior, interior };
 }
 
-function technicianPestRatingAllowedForService({ completionProfile = null, pestPressureConfig = null, serviceLine = null } = {}) {
+function technicianPestRatingAllowedForService({ completionProfile = null, settings = null, serviceLine = null } = {}) {
   const deliveryPosture = resolveCompletionDeliveryPosture({
     typedFindingsType: completionProfile?.findingsType || null,
     completionMode: completionProfile?.completionMode || null,
@@ -266,7 +264,7 @@ function technicianPestRatingAllowedForService({ completionProfile = null, pestP
   return completionAllowsTechnicianPestRating({
     typedFindingsType: completionProfile?.findingsType || null,
     isInternalOnlyCompletion: deliveryPosture.isInternalOnly,
-  }) && pestPressureConfigAllowsTechnicianRating({ pestPressureConfig, serviceLine });
+  }) && activityRatingAllowed({ settings, serviceLine });
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -302,10 +300,10 @@ router.param('serviceId', async (req, res, next, serviceId) => {
 // shown for THIS specific scheduled service. Returns `{ allowed: bool }`.
 //
 // Single source of truth: the server applies the same gates the
-// completion handler would apply on write — (a) feature flag
-// `allowTechnicianClientRatingEntry`, (b) service_line resolved via the
+// completion handler would apply on write — (a) rating entry switched on
+// in the saved settings, (b) service_line resolved via the
 // SAME `detectServiceLine` classifier the completion path uses, against
-// the active `enabledServiceLines` allow-list. The client previously
+// the saved service-line allow-list. The client previously
 // gated locally with `detectServiceCategory`, but that classifier maps
 // rodent labels to `pest` while the backend records them as `rodent` —
 // resulting in a picker that shows up only to have its data silently
@@ -329,14 +327,14 @@ router.get('/:serviceId/tech-rating-allowed', async (req, res, next) => {
     if (!svc) {
       return res.status(404).json({ error: 'Service not found' });
     }
-    const [config, completionProfile] = await Promise.all([
-      loadPestPressureConfig(db),
+    const [settings, completionProfile] = await Promise.all([
+      loadActivityRatingSettings(db),
       resolveCompletionProfileForScheduledService(svc),
     ]);
     const serviceLine = detectServiceLine(svc.service_type);
     const allowed = technicianPestRatingAllowedForService({
       completionProfile,
-      pestPressureConfig: config,
+      settings,
       serviceLine,
     });
     const mayReadHistory = !completionOwnershipError({
@@ -347,12 +345,8 @@ router.get('/:serviceId/tech-rating-allowed', async (req, res, next) => {
     const firstVisit = allowed && mayReadHistory
       ? !(await customerHasPriorVisitOnLine(db, { customerId: svc.customer_id, serviceLine }))
       : false;
-    // The picker caption names what each tap means using the ACTIVE labels,
-    // so a label set edited in Settings never contradicts the report.
-    const scaleLabels = allowed
-      ? [0, 1, 2, 3, 4, 5].map((n) => resolvePestPressureLabel(n, config?.labels)?.name || null)
-      : null;
-    res.json({ allowed, firstVisit, scaleLabels });
+    // The picker caption names what each tap means.
+    res.json({ allowed, firstVisit, scaleLabels: allowed ? ACTIVITY_SCALE_LABELS : null });
   } catch (err) { next(err); }
 });
 
@@ -596,7 +590,7 @@ async function loadPreviousRecommendations({ customerId, serviceType, serviceId,
 // hub posts matching every typed word, newest first, at most eight, each as
 // { id, title, url } under the one link rule (report-blog-post.js). The pick
 // rides /complete as blogPostId and is frozen there for every service but
-// WDO, termite pre-treat, and tree, shrub & palm (blogPostAllowedFor,
+// WDO, termite pre-treat, and palm-only visits (blogPostAllowedFor,
 // the completion's own rule), so any other visit answers { available: false }
 // too. Read-only; off = the answer is { available: false } with no database
 // read.
@@ -829,11 +823,8 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       date: /^\d{4}-\d{2}-\d{2}$/.test(visitDay || '') ? visitDay : new Date(),
       yard,
     });
-    // The 90-day window is ET calendar days: the database's own current
-    // date follows the session zone (UTC on Railway) and would roll the
-    // cutoff a day early through the Eastern evening. service_date is a
-    // DATE column, so the bound is the ET day string itself.
-    const sentSinceDay = etDateString(addETDays(new Date(), -90));
+    // Every tip this customer was ever sent, with no cut-off: the picker
+    // repeats none until all were seen (owner 2026-12-24).
     let sentRows = [];
     let prefs = null;
     if (svc.customer_id) {
@@ -847,7 +838,6 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
           .whereRaw("COALESCE(structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'")
           // an incomplete closeout freezes its picks but delivers no report
           .whereRaw("COALESCE(structured_notes->>'visitOutcome', '') <> 'incomplete'")
-          .where('service_date', '>=', sentSinceDay)
           .orderBy('service_date', 'desc')
           .select('service_date', db.raw("structured_notes->'techTips' AS tech_tips"))
           .catch(() => []),
@@ -4456,6 +4446,15 @@ async function settleRecapSupplies(serviceId, result) {
     }
   } catch (err) { logger.error(`[dispatch] recap supplies consumption failed: ${err.message}`); }
 }
+
+// The feet around the home a technician tapped, kept for that home's next visits.
+router.post('/:serviceId/home-feet', async (req, res, next) => {
+  try {
+    if (!(await assertRecapOwnership(req, res))) return;
+    const { ok, status, ...body } = await require('../services/pest-home-feet').saveHomeFeet(req.params.serviceId, req.body?.feet, { actorId: req.technicianId || null });
+    res.status(ok ? 200 : status).json(body);
+  } catch (err) { next(err); }
+});
 
 router.post('/:serviceId/pest-recap', async (req, res, next) => {
   try {

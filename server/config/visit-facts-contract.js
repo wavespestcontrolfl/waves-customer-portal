@@ -520,7 +520,7 @@ function genericCompletionFacts(opts = {}) {
         { file: REPORT_VIEW_PAGE, section: 'From the Waves blog card', readerSymbol: 'blogPost' },
       ],
       whenMissing: 'hidden',
-      notes: 'The form sends the post id (blogPostId); the server checks it against the one link rule (report-blog-post.js: published, live on the hub, live URL on the site\'s own host) and freezes the title and URL. Every service but WDO, termite pre-treat, and tree, shrub & palm (report-blog-post.js blogPostAllowedFor; lawn allowed 2026-10-04).',
+      notes: 'The form sends the post id (blogPostId); the server checks it against the one link rule (report-blog-post.js: published, live on the hub, live URL on the site\'s own host) and freezes the title and URL. Every service but WDO, termite pre-treat, and palm-only visits (report-blog-post.js blogPostAllowedFor; lawn allowed 2026-10-04, tree & shrub 2026-12-24).',
     },
     {
       key: 'report_note',
@@ -755,7 +755,7 @@ function pestActivityRatingFact() {
     capture: ['prefill', 'voice', 'tap'],
     storage: 'service_records.client_pest_rating',
     writers: [COMPLETE_SERVICE, via(SCHEDULE_PAGE, 'clientPestRating'), via(FAST_COMPLETE_SHEET, 'clientPestRating')],
-    readers: [{ file: REPORT_DATA, section: 'Activity rating / pest pressure' }],
+    readers: [{ file: REPORT_DATA, section: 'Activity rating' }],
     whenMissing: 'hidden',
     notes: 'First visits prefill 5 unless the tech clears the picker (clientPestRatingPrefilled / clientPestRatingCleared).',
   };
@@ -1802,7 +1802,7 @@ const VISIT_FACTS_CONTRACT = {
     catalogKeys: ['bora_care'],
     voiceFill: true,
     // No pestActivityRatingFact: detectServiceLine reads "bora" as termite
-    // (service-line-configs.js), and the Pest Pressure rating is enabled
+    // (service-line-configs.js), and the technician's activity rating is enabled
     // only for its configured service lines (default pest + mosquito), so a
     // Bora-Care completion never captures one.
     facts: [

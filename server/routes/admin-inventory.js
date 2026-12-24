@@ -10,6 +10,8 @@ const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibilit
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
 const itemAsks = require('../services/item-asks');
+const itemLookups = require('../services/item-lookups');
+const itemFinds = require('../services/item-lookup-finds');
 const logger = require('../services/logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../services/llm/anthropic-wire');
@@ -17,6 +19,7 @@ const { buildWaveGuardInventoryForecast, forecastForTechnician, DEFAULT_FORECAST
 const { passwordWriteAction, vendorCredentialKey, encryptedPasswordRaw } = require('../services/vendor-credentials');
 const {
   normalizeInventoryUnit,
+  productRateUnit,
   unitDefinition,
 } = require('../services/inventory-units');
 const { applyInventoryUnitFix, looksLiquidProduct } = require('../services/inventory-unit-review');
@@ -723,8 +726,8 @@ function mapProduct(product, vendorPricing = []) {
     bestPriceStatus: product.best_price_status || null,
     costPerUnit: product.cost_per_unit != null ? parseFloat(product.cost_per_unit) : null,
     costUnit: product.cost_unit || null,
-    unitSizeOz: product.unit_size_oz || null,
-    unitType: product.unit_type || null,
+    unitSizeOz: product.unit_size_oz || null, unitWeightOz: numberOrNull(product.unit_weight_oz),
+    unitType: product.unit_type || null, rateUnit: productRateUnit(product),
     monthlyCost: product.monthly_cost_estimate || null,
     inventoryOnHand,
     inventoryUnit: product.inventory_unit || null,
@@ -772,8 +775,7 @@ function mapProduct(product, vendorPricing = []) {
     irrigationNotes: product.irrigation_notes || null,
     postApplicationWatering: product.post_application_watering || null,
     mowHoldDays: product.mow_hold_days ?? null,
-    // Shown on the Bid kit product list under "Products proposed for bid work" (owner 2026-10-28).
-    bidList: product.bid_list === true,
+    bidList: product.bid_list === true, noRestock: product.no_restock === true,
     localRuleSensitivity: product.local_rule_sensitivity === true,
   };
 }
@@ -3376,6 +3378,13 @@ router.post('/item-asks', technicianOnly, require('../middleware/staff-chat-uplo
 // POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
 router.post('/item-asks/:id/action', requireAdmin,
   itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));
+// POST /item-lookups — { name, registration? } (admin-only): EPA's record for a new product. Adds nothing to the catalog.
+router.post('/item-lookups', requireAdmin,
+  itemAskRoute((req) => itemLookups.startLookup({ body: req.body, adminId: req.technicianId })));
+// POST /item-finds — { kind, name, size?, registration? }; GET /item-finds/:id (admin-only): web pages and store prices for a new
+// item, looked up by the office Mac. They are shown and never saved.
+router.post('/item-finds', requireAdmin, itemAskRoute((req) => itemFinds.askForFinds({ body: req.body, adminId: req.technicianId })));
+router.get('/item-finds/:id', requireAdmin, itemAskRoute((req) => itemFinds.readFinds(req.params.id)));
 
 // POST /restock-requests/:id/action — update request status and optionally receive stock (admin-only).
 router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next) => {
@@ -4029,13 +4038,14 @@ function postApplicationWateringPatch(body, actor) {
 }
 
 // products_catalog.bid_list — an admin ticks a product to print it on the Bid kit product list under "Products proposed for bid
-// work" (owner 2026-10-28). A real true or false only: anything else is a 400 before any write. Returns { skip } when the body
-// does not mention the field, { error } for a 400, else { value }.
-function bidListFlag(body) {
-  const raw = body?.bidList;
-  if (raw === undefined) return { skip: true };
-  if (typeof raw !== 'boolean') return { error: 'Invalid bidList: must be true or false' };
-  return { value: raw };
+// work" (owner 2026-10-28). products_catalog.no_restock: left out of Running low. A real true or false only: anything else is a
+// 400 before any write. Returns the columns to write, only for the fields the body names.
+const PRODUCT_FLAGS = [['bidList', 'bid_list'], ['noRestock', 'no_restock']];
+function flagPatch(body) {
+  const sent = PRODUCT_FLAGS.filter(([field]) => body[field] !== undefined);
+  const wrong = sent.find(([field]) => typeof body[field] !== 'boolean');
+  if (wrong) throw Object.assign(new Error(`Invalid ${wrong[0]}: must be true or false`), { statusCode: 400, isOperational: true });
+  return Object.fromEntries(sent.map(([field, column]) => [column, body[field]]));
 }
 
 // products_catalog.mow_hold_days — the days the product LABEL says to hold off
@@ -4087,8 +4097,16 @@ async function auditMowHoldDaysChange(req, product, mowHoldPatch, trx = null) {
   }
 }
 
+// A finished visit copies the ingredient into service_products.active_ingredient, which holds this many characters.
+const INGREDIENT_MAX = 100;
+const TOO_LONG = `The active ingredient can be up to ${INGREDIENT_MAX} characters, so it fits on a visit record.`;
+const tooLong = (body) => String(body?.activeIngredient || '').length > INGREDIENT_MAX;
+const ingredientFits = (req, res, next) => (tooLong(req.body) ? res.status(400).json({ error: TOO_LONG }) : next());
+router.put('/:id', ingredientFits);
+
 // POST / — create a new product
 router.post('/', async (req, res, next) => {
+  if (tooLong(req.body)) return res.status(400).json({ error: TOO_LONG });
   try {
     const {
       name,
@@ -4112,9 +4130,10 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
+    const found = await itemLookups.fieldsFromLookup({ lookupId: req.body.lookupId, epaUnknown: req.body.epaUnknown, name, epaRegNumber });
     const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
-      defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold,
+      defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold, ...found,
     }, { trx, actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null }));
     if (!product) return res.status(409).json({ error: 'An active product with this name already exists' });
 
@@ -4291,9 +4310,7 @@ router.put('/:id', async (req, res, next) => {
     const mowHoldPatch = mowHoldDaysPatch(req.body);
     if (mowHoldPatch.error) return res.status(400).json({ error: mowHoldPatch.error });
     if (!mowHoldPatch.skip) upd.mow_hold_days = mowHoldPatch.value;
-    const bidListPatch = bidListFlag(req.body);
-    if (bidListPatch.error) return res.status(400).json({ error: bidListPatch.error });
-    if (!bidListPatch.skip) upd.bid_list = bidListPatch.value;
+    Object.assign(upd, flagPatch(req.body));
     // The inline editor sends containerSize alone, and scoreVendorRows treats
     // a positive unit_size_oz as authoritative (Codex #3974 r3 P1): a
     // container edit without an explicit unitSizeOz re-derives it from the

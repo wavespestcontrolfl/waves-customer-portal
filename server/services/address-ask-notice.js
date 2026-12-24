@@ -11,10 +11,15 @@
  * never hides a different address the caller gave. Anything that cannot be
  * compared shows.
  *
- * Display only: this decides no routing, booking hold, card filing or closing.
+ * A person's pick (Keep, Confirm, Change) is remembered per saved address
+ * and heard street (address-pick.js), so the same mishearing never asks twice
+ * and a new street always does. mismatchedCallIds is the one definition of a
+ * real mismatch: the sweep and the call verdict never close such a card (owner
+ * 2026-12-24). Nothing here decides routing, booking holds or card filing.
  */
 const { formatETDate } = require('../utils/datetime-et');
 const { canonicalizeStreetWords, streetKey } = require('./customer-property-address-keys');
+const { effectiveServiceAddress } = require('./stamped-address');
 const { homesDiffer } = require('./customer-address-fanout');
 const { sameHouseNumberStreet } = require('./call-triage-flags');
 const { localityCitiesAgree } = require('./call-onfile-locality');
@@ -25,8 +30,17 @@ const {
 
 // Screen priority, first match wins across a customer's calls.
 const KIND_ORDER = ['differs', 'other_customer', 'unit', 'incomplete', 'other_home', 'which_home', 'unconfirmed'];
+const OPEN_CARD_STATES = ['open', 'in_progress'];
+const ADDRESS_CONFIRMATION_REASONS = [
+  'missing_unit_number', 'address_unverified', 'missing_service_address',
+  'low_confidence_address', 'address_validation_unavailable',
+  'address_unverifiable', 'address_not_validated', 'on_file_proof_customer_mismatch',
+  'address_recovered', 'address_readback', 'on_file_house_number_conflict',
+];
 const OTHER_HOME_REASONS = ['second_service_address', 'multi_property_call'];
 const READBACK_REASONS = ['address_recovered', 'address_readback', 'low_confidence_address'];
+// Cards that need a fix, not a yes: Confirm never closes a call that has one.
+const NEEDS_A_FIX = ['missing_unit_number', 'on_file_house_number_conflict', 'on_file_proof_customer_mismatch'];
 const ACCEPTED_AV = ['validated_accept', 'corrected'];
 const MOVE_TEXT = /\b(?:mov(?:e|ed|ing) (?:in|into|out)|(?:is|are|was) moving(?! (?:the|a|an|his|her|their) )|relocat(?:ed|ing)|(?:new|another|other|second|different) (?:home|house|property|address))\b/i;
 const ORDINAL_WORDS = {
@@ -35,6 +49,7 @@ const ORDINAL_WORDS = {
 };
 const DIRECTIONS = new Set(['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest']);
 // A house token may carry a letter, a range or a fraction (12A, 12-14, 12 1/2).
+const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const HOUSE_RE = /^(\d+[a-z]?(?:-\d+[a-z]?)?(?:\s+\d\/\d)?)\b\s*/i;
 
 const text = (v) => String(v ?? '').trim();
@@ -93,6 +108,19 @@ function addressesDiffer(heard, saved) {
   const [h, s] = [streetParts(heard.line1, heard.line2), streetParts(saved.line1, saved.line2)];
   return streetsDiffer(h, s) || Boolean(h.unit && s.unit && h.unit !== s.unit) || placesDiffer(heard, saved);
 }
+
+/** The same door, spelled any way. A person's pick covers this and nothing near it. */
+function sameDoor(a, b) {
+  const [x, y] = [streetParts(a.line1, a.line2), streetParts(b.line1, b.line2)];
+  return x.house === y.house && x.unit === y.unit && x.words.join(' ') === y.words.join(' ')
+    && (x.words.length > 0 || x.line === y.line) && !placesDiffer(a, b);
+}
+
+/** Did a person already choose the pick's address over this reading? A town the first hearing lacked is judged as the kept one. */
+const coversReading = (pick, reading) => pick.heard.some((h) => sameDoor(
+  { ...h, city: h.city || pick.address.city, zip: h.zip || pick.address.zip }, reading,
+));
+const picksFor = (picks, home) => picks.filter((p) => sameDoor(p.address, home));
 
 function formatAddress({ line1, line2, city, zip }) {
   return [[line1, line2].map(text).filter(Boolean).join(' '), text(city), text(zip)].filter(Boolean).join(', ');
@@ -172,15 +200,42 @@ const candidatesText = (cards) => {
   return list.length ? ` Possible matches: ${list.join('; ')}.` : '';
 };
 
-function differsVerdict(group, ctx, reading) {
+/** The heard street as Google wrote it when Google accepted that very address, else as heard with the saved town. */
+function heardAddress(reading, call, selected) {
+  const av = call?.ai_address_validation || {};
+  const n = av.normalized || {};
+  const google = { line1: n.street_line_1, line2: reading.line2, city: n.city, zip: n.postal_code };
+  const ready = ACCEPTED_AV.includes(av.status) && !missingParts(google).length && sameDoor(
+    { ...reading, city: reading.city || google.city, zip: reading.zip || google.zip }, google,
+  );
+  const { line1, line2, city, zip } = ready ? google : { ...reading, city: reading.city || selected.city, zip: reading.zip || selected.zip };
+  return { ready, address: { line1: text(line1), line2: text(line2), city: text(city), zip: zip5(zip) } };
+}
+
+const streetLine = (a) => [a.line1, a.line2].map(text).filter(Boolean).join(' ');
+
+/** What the buttons say and save for two different addresses. `heard` = every street the pick settles. */
+function differsChoices(group, { selected }, readings, home) {
+  const heard = heardAddress(readings[0], group.call, selected);
+  const sameStreet = streetLine(selected).toLowerCase() === streetLine(heard.address).toLowerCase();
+  const name = sameStreet ? formatAddress : streetLine;
+  return {
+    keep: name(selected), change: name(heard.address), when: group.when, address: heard.address, ready: heard.ready,
+    homeId: home?.id ?? null, heard: readings.map(({ line1, line2, city, zip }) => ({ line1, line2, city, zip })),
+  };
+}
+
+function differsVerdict(group, ctx, readings) {
   const { selected } = ctx;
+  const [reading] = readings;
   const home = ctx.homes.find((h) => addressesDiffer(selected, h) && !missingParts(h).length && !addressesDiffer(reading, h));
   const label = home && text(home.label);
   const homeText = home ? ` That matches another home on this account: ${label ? `${label}, ` : ''}${formatAddress(home)}.` : '';
   return {
     kind: 'differs',
     heading: 'Two different addresses',
-    message: `${ctx.source}: ${formatAddress(selected)}. Heard on the ${group.when} call: ${reading.label}.${homeText}${home ? '' : candidatesText(group.cards)}`,
+    message: `${ctx.source}: ${formatAddress(selected)}.\nHeard on the ${group.when} call: ${readings.map((r) => r.label).join('; also ')}.${homeText}${home ? '' : candidatesText(group.cards)}`,
+    choices: differsChoices(group, ctx, readings, home),
   };
 }
 
@@ -217,8 +272,8 @@ function noStreetVerdict(group, ctx) {
   return null;
 }
 
-function otherCustomerVerdict(group, { belongs, selected }) {
-  if (belongs || !group.reasons.includes('on_file_proof_customer_mismatch')) return null;
+function otherCustomerVerdict(group, { belongs, vouched, selected }) {
+  if (belongs || vouched || !group.reasons.includes('on_file_proof_customer_mismatch')) return null;
   return {
     kind: 'other_customer',
     heading: 'This address was checked for a different customer',
@@ -227,7 +282,7 @@ function otherCustomerVerdict(group, { belongs, selected }) {
 }
 
 function unconfirmedVerdict(group, ctx) {
-  if (ctx.belongs) return null;
+  if (ctx.belongs || ctx.vouched) return null;
   // A unit now on the address answers the hold its missing unit caused.
   if (group.reasons.includes('missing_unit_number')) return null;
   const heading = unconfirmedHeading(group.reasons, group.call?.ai_address_validation?.status);
@@ -239,19 +294,35 @@ function unconfirmedVerdict(group, ctx) {
 }
 
 /** The verdict for one call's open cards. */
-function callVerdict(group, ctx) {
-  const readings = heardReadings(group.cards, group.call);
+function callVerdict(group, base) {
+  const picks = picksFor(base.picks, base.selected);
+  const ctx = { ...base, vouched: picks.length > 0 };
+  const everyReading = heardReadings(group.cards, group.call);
+  const readings = everyReading.filter((r) => !picks.some((p) => coversReading(p, r)));
   const missing = missingParts(ctx.selected);
   const comparable = hasStreet(ctx.selected);
-  const different = comparable && readings.find((r) => addressesDiffer(r, ctx.selected));
-  if (different) return differsVerdict(group, ctx, different);
+  // The same street in two spellings is one hearing.
+  const different = comparable ? readings.filter((r) => addressesDiffer(r, ctx.selected))
+    .filter((r, i, all) => all.findIndex((x) => coversReading({ heard: [x], address: ctx.selected }, r)) === i) : [];
+  if (different.length) return differsVerdict(group, ctx, different);
   const early = otherCustomerVerdict(group, ctx) || (comparable && unitVerdict(group, ctx, readings));
   if (early) return early;
   if (missing.length) {
-    const heard = readings[0] ? ` Heard on the ${group.when} call: ${readings[0].label}.` : '';
-    return { kind: 'incomplete', heading: 'This address is incomplete', message: `Missing: ${missing.join(', ')}.${heard}` };
+    const lines = [`Missing: ${missing.join(', ')}.`, ...[formatAddress(ctx.selected)].filter(Boolean).map((a) => `${ctx.source}: ${a}.`),
+      ...readings.slice(0, 1).map((r) => `Heard on the ${group.when} call: ${r.label}.`)];
+    return { kind: 'incomplete', heading: 'This address is incomplete', message: lines.join('\n') };
   }
-  return readings.length ? unconfirmedVerdict(group, ctx) : noStreetVerdict(group, ctx);
+  return everyReading.length ? unconfirmedVerdict(group, ctx) : noStreetVerdict(group, ctx);
+}
+
+/** The buttons a box may offer beside Confirm. `edit`: whose address Edit changes, the customer's 'file', this 'estimate', or neither. */
+function actionsFor(verdict, edit) {
+  const change = verdict.choices?.homeId ? 'use_home' : edit && 'change';
+  const byKind = {
+    differs: ['keep', change], unconfirmed: [edit && 'change'], other_customer: [edit && 'change'],
+    unit: [edit && 'unit'], incomplete: [edit && 'change'],
+  };
+  return (byKind[verdict.kind] || []).filter(Boolean);
 }
 
 // A house-number card a later pass cleared stands only for its unbooked
@@ -268,35 +339,54 @@ function groupByCall(cards, calls, siblings) {
     const key = card.call_log_id || `card:${card.id}`;
     groups.set(key, [...(groups.get(key) || []), { ...card, payload: parseJson(card.payload) }]);
   }
-  return [...groups].map(([key, all]) => ({ key, cards: liveCards(all) })).filter((g) => g.cards.length).map((g) => {
+  return [...groups].map(([key, all]) => ({ key, all, cards: liveCards(all) })).filter((g) => g.cards.length).map((g) => {
     const call = calls.find((c) => c.id === g.key);
     return {
       ...g,
       call: call && { ...call, ai_address_validation: parseJson(call.ai_address_validation) },
       reasons: g.cards.map((c) => c.reason_code),
       siblingReasons: siblings.filter((s) => s.call_log_id === g.key).map((s) => s.reason_code),
-      when: formatETDate(new Date(call?.created_at || g.cards[0].created_at)),
+      when: formatETDate(new Date(call?.created_at || g.cards[0].created_at)).replace(/^([A-Z][a-z]{2})[a-z]*/, '$1'),
     };
   });
+}
+
+/** The cards one yes answers: every call that heard this address, or the one call that may mean another home. */
+function confirmableCards(verdicts, selected) {
+  const [top] = verdicts;
+  if (!['unconfirmed', 'other_home'].includes(top.kind)) return null;
+  const answered = top.kind === 'unconfirmed' ? verdicts.filter((v) => v.kind === 'unconfirmed') : [top];
+  const groups = answered.map((v) => v.group).filter((g) => !g.all.some((c) => NEEDS_A_FIX.includes(c.reason_code)));
+  if (!groups.includes(top.group)) return null;
+  // Call order: every writer that locks several calls takes them sorted.
+  const cards = groups.sort((a, b) => (a.key < b.key ? -1 : 1)).flatMap((g) => g.all);
+  return { address: formatAddress(selected), cards: cards.map((c) => ({ id: c.id, updated_at: c.updated_at })) };
 }
 
 /**
  * Pure. `cards` newest first; `selected` {line1,line2,city,zip}; `homes` the
  * customer's active homes in the same shape; `picked` = staff chose this
- * address; `belongs` = the customer typed it, accepted a quote showing it, or
- * a visit was completed there; `source` names where `selected` came from. Returns { kind, cardId, callId, heading,
- * message } or null.
+ * address; `saved` = it is one of the customer's saved addresses; `belongs` = the customer typed it, accepted a quote showing it, or
+ * a visit was completed there; `picks` what people chose before; `source` names where `selected` came from.
+ * Returns { kind, cardId, callId, heading, message, selected, edit, actions, choices?, confirm } or null;
+ * `confirm` = the cards a staff yes to this address closes, or null.
  */
-function addressAskNotice({ cards = [], calls = [], siblings = [], selected = {}, homes = [], picked = false, belongs = false, source = 'On file' }) {
+function addressAskNotice({ cards = [], calls = [], siblings = [], selected = {}, homes = [], picks = [], picked = false, saved = false, belongs = false, source = 'On file', edit }) {
   const verdicts = groupByCall(cards, calls, siblings).map((group) => {
-    const verdict = callVerdict(group, { selected, homes, picked, belongs, source });
-    return verdict && { ...verdict, cardId: group.cards[0].id ?? null, callId: group.cards[0].call_log_id ?? null };
+    const verdict = callVerdict(group, { selected, homes, picks, picked, belongs, source });
+    return verdict && {
+      ...verdict, cardId: group.cards[0].id ?? null, callId: group.cards[0].call_log_id ?? null,
+      selected, edit, actions: actionsFor(verdict, edit), group,
+    };
   }).filter(Boolean);
   verdicts.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-  return verdicts[0] || null;
+  if (!verdicts.length) return null;
+  const { group: _group, ...notice } = verdicts[0];
+  const oneAddress = saved && (picked || homes.length < 2);
+  return { ...notice, confirm: oneAddress ? confirmableCards(verdicts, selected) : null };
 }
 
-const fromRow = (r) => ({ label: r?.label, line1: r?.address_line1, line2: r?.address_line2, city: r?.city, zip: r?.zip });
+const fromRow = (r) => ({ id: r?.id, label: r?.label, line1: r?.address_line1, line2: r?.address_line2, city: r?.city, zip: r?.zip });
 // Text, or the web form's own { line1, line2, city, zip } snapshot.
 const fromText = (raw) => {
   const p = (raw?.line1 ? raw : parseRawAddress(text(raw))) || {};
@@ -305,11 +395,67 @@ const fromText = (raw) => {
 const ordinalRow = (a) => ({ address_line1: streetParts(a.line1).line, address_line2: a.line2 || splitStreetLineUnit(text(a.line1)).unit, city: a.city, zip: a.zip });
 const sameHome = (a, b) => hasStreet(a) && !homesDiffer(ordinalRow(a), ordinalRow(b));
 
-function selectAddress({ customer, properties, propertyId, serviceAddress }) {
-  if (serviceAddress !== undefined) return { selected: fromText(serviceAddress), picked: true };
+/** The address on the screen, who picked it, and whose record an edit would change. */
+function selectAddress({ customer, properties, propertyId, serviceAddress, visit }) {
+  const file = fromRow(customer);
+  if (serviceAddress !== undefined) {
+    const selected = fromText(serviceAddress);
+    return { selected, picked: true, source: 'On this estimate', edit: hasStreet(selected) && sameDoor(selected, file) ? 'file' : 'estimate' };
+  }
+  if (visit) {
+    const at = effectiveServiceAddress(visit, customer);
+    return { selected: at, picked: true, source: 'On this visit', edit: sameDoor(at, file) ? 'file' : null };
+  }
   const property = properties.find((p) => String(p.id) === String(propertyId || ''))
     || (properties.length === 1 && text(properties[0].address_line1) ? properties[0] : null);
-  return { selected: fromRow(property || customer), picked: Boolean(property) };
+  const selected = fromRow(property || customer);
+  const onFile = (!property || property.is_primary) && sameDoor(selected, file);
+  return { selected, picked: Boolean(property), source: 'On file', edit: onFile ? 'file' : null };
+}
+
+/** What people already chose for these customers: Map of customer id -> [{ address, heard }]. */
+async function loadPicks(conn, customerIds) {
+  const rows = await conn('triage_items as t').join('call_log as c', 'c.id', 't.call_log_id')
+    .whereIn('c.customer_id', customerIds).whereRaw("t.payload->'address_pick' IS NOT NULL")
+    .select('c.customer_id', conn.raw("t.payload->'address_pick' as pick"));
+  const picks = new Map();
+  for (const { customer_id: id, pick } of rows) {
+    const p = parseJson(pick);
+    if (p.address) picks.set(id, [...(picks.get(id) || []), { address: p.address, heard: p.heard || [] }]);
+  }
+  return picks;
+}
+
+/** Pure: one call heard a street that is none of the customer's saved homes, and nobody has settled it. */
+function callMismatched({ cards, call, homes, picks }) {
+  const saved = homes.filter(hasStreet);
+  return saved.length > 0 && heardReadings(liveCards(cards), call).some((r) => saved.every((h) => addressesDiffer(r, h)
+    && !picksFor(picks, h).some((p) => coversReading(p, r))));
+}
+
+/**
+ * Of these calls, the ones whose open address cards are a real mismatch: only a
+ * person's pick, or an address edit that makes them equal, ends one.
+ */
+async function mismatchedCallIds(conn, callIds) {
+  const ids = [...new Set(callIds.filter(Boolean))];
+  if (!ids.length) return new Set();
+  const cards = await conn('triage_items').whereIn('call_log_id', ids).whereIn('status', OPEN_CARD_STATES)
+    .whereIn('reason_code', ADDRESS_CONFIRMATION_REASONS).select('id', 'call_log_id', 'reason_code', 'payload');
+  const calls = await conn('call_log as cl').join('customers as c', 'c.id', 'cl.customer_id')
+    .whereIn('cl.id', [...new Set(cards.map((c) => c.call_log_id))])
+    .select('cl.id', 'cl.customer_id', 'cl.ai_extraction', 'cl.ai_extraction_enriched', 'c.address_line1', 'c.address_line2', 'c.city', 'c.zip');
+  if (!calls.length) return new Set();
+  const customerIds = [...new Set(calls.map((c) => c.customer_id))];
+  const saved = await conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true })
+    .select('customer_id', 'address_line1', 'address_line2', 'city', 'zip');
+  const picks = await loadPicks(conn, customerIds);
+  return new Set(calls.filter((call) => callMismatched({
+    call,
+    cards: cards.filter((c) => c.call_log_id === call.id).map((c) => ({ ...c, payload: parseJson(c.payload) })),
+    homes: [call, ...saved.filter((p) => p.customer_id === call.customer_id)].map(fromRow),
+    picks: picks.get(call.customer_id) || [],
+  })).map((call) => call.id));
 }
 
 /** Evidence the selected address is this customer's, never merely that it exists. */
@@ -336,35 +482,46 @@ async function customerBelongs(conn, customerId, selected) {
 }
 
 /** Load what the rule needs for one customer's open cards. Read-only. */
-async function loadAddressAskNotice(conn, { customerId, propertyId, serviceAddress, cards }) {
-  if (!cards.length) return null;
+async function loadAddressAskNotice(conn, { customerId, propertyId, serviceAddress, visitId, cards: open }) {
+  if (!open.length) return null;
+  // Newest first; cards one pass filed together share a time, and every read must judge them in the same order.
+  const cards = [...open].sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || String(a.id).localeCompare(String(b.id)));
   const callIds = [...new Set(cards.map((c) => c.call_log_id).filter(Boolean))];
-  const [customer, properties, calls, siblings] = await Promise.all([
+  const [customer, properties, calls, siblings, picks, visit] = await Promise.all([
     conn('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip'),
     conn('customer_properties').where({ customer_id: customerId, active: true })
-      .select('id', 'label', 'address_line1', 'address_line2', 'city', 'zip'),
+      .select('id', 'label', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip'),
     conn('call_log').whereIn('id', callIds)
       .select('id', 'created_at', 'call_summary', 'ai_extraction', 'ai_extraction_enriched', 'ai_address_validation'),
     conn('triage_items').whereIn('call_log_id', callIds).whereIn('reason_code', OTHER_HOME_REASONS).select('call_log_id', 'reason_code'),
+    loadPicks(conn, [customerId]),
+    UUID_RE.test(visitId) && conn('scheduled_services').where({ id: visitId, customer_id: customerId }).first(),
   ]);
-  const { selected, picked } = selectAddress({ customer, properties, propertyId, serviceAddress });
+  const { selected, picked, source, edit } = selectAddress({ customer, properties, propertyId, serviceAddress, visit });
   const belongs = await customerBelongs(conn, customerId, selected);
-  const source = serviceAddress === undefined ? 'On file' : 'On this estimate';
-  return addressAskNotice({ cards, calls, siblings, selected, homes: properties.map(fromRow), picked, belongs, source });
+  // A yes to an address typed on an estimate says nothing about a different one on file.
+  const saved = [customer, ...properties].some((row) => sameHome(fromRow(row), selected));
+  return addressAskNotice({
+    cards, calls, siblings, selected, homes: properties.map(fromRow), picks: picks.get(customerId) || [], picked, saved, belongs, source, edit,
+  });
 }
 
 /**
  * What GET /admin/triage adds when a booking or estimate screen asks about one
  * customer's address: property_id = a saved home, service_address = the text
- * on the estimate. Every other list read gets nothing.
+ * on the estimate, service_id = a booked visit. Every other list read gets nothing.
  */
 async function addressNoticeAnswer(conn, query, cards) {
   if (!query.customer_id || query.address_confirmation !== 'true') return {};
   return {
     address_notice: await loadAddressAskNotice(conn, {
-      customerId: query.customer_id, propertyId: query.property_id, serviceAddress: query.service_address, cards,
+      customerId: query.customer_id, propertyId: query.property_id, serviceAddress: query.service_address,
+      visitId: query.service_id, cards,
     }),
   };
 }
 
-module.exports = { addressAskNotice, loadAddressAskNotice, addressNoticeAnswer };
+module.exports = {
+  addressAskNotice, loadAddressAskNotice, addressNoticeAnswer, callMismatched, mismatchedCallIds, missingParts, sameDoor, addressesDiffer, streetParts, parseJson,
+  ADDRESS_CONFIRMATION_REASONS, OPEN_CARD_STATES,
+};

@@ -333,6 +333,11 @@ describe("labelTargetLines", () => {
     expect(unclassified).toEqual([]);
   });
 
+  it("reads cutworms as a lawn pest, so Asenra opens on the three caterpillars its opening rate controls", () => {
+    const targets = ["Fall armyworms", "Tropical sod webworms", "Cutworms", "White grubs"];
+    expect(filterLabelTargetsForLine(targets, lines("Lawn Care")).slice(0, 3)).toEqual(targets.slice(0, 3));
+  });
+
   it("keeps the oleander caterpillar off a lawn visit", () => {
     const targets = ["Oleander caterpillar", "Armyworms", "Sod webworms"];
     expect(filterLabelTargetsForLine(targets, lines("Lawn Care"))).toEqual(["Armyworms", "Sod webworms"]);
@@ -857,27 +862,28 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
   });
 });
 
-describe("isAdjuvantProduct — no 4-oz house default for surfactants", () => {
+describe("isAdjuvantProduct — no pest default for surfactants", () => {
   it("screens adjuvants by category and by name", () => {
     expect(isAdjuvantProduct({ name: "Non-ionic Surfactant", category: "adjuvant" })).toBe(true);
     expect(isAdjuvantProduct({ name: "LESCO 90/10 Nonionic Surfactant" })).toBe(true);
     expect(isAdjuvantProduct({ name: "Talstar P", category: "insecticide" })).toBe(false);
   });
 
-  it("keeps the surfactant's rate blank instead of the pest 4-oz insecticide default", () => {
+  it("keeps the surfactant's rate blank, with no label note, where an insecticide opens at its rule", () => {
     const resolved = resolveRatePrefill(
       { name: "Non-ionic Surfactant", category: "adjuvant" },
       { applicationMethod: "perimeter_spray", serviceLine: "pest" },
     );
     expect(resolved.usePestSprayDefault).toBe(false);
     expect(resolved.rate).toBe("");
-    // A liquid insecticide with no catalog rate still gets the house default.
+    expect(resolved.checkLabel).toBeUndefined();
+    // A liquid insecticide opens at its label's rule for the band, not at 4.
     const insecticide = resolveRatePrefill(
-      { name: "Adjourn SC", category: "insecticide" },
+      { name: "Adjourn SC", category: "insecticide", epa_reg_number: "91234-243" },
       { applicationMethod: "perimeter_spray", serviceLine: "pest" },
     );
-    expect(insecticide.usePestSprayDefault).toBe(true);
-    expect(insecticide.rate).toBe(4);
+    expect(insecticide.usePestSprayDefault).toBe(false);
+    expect(insecticide).toMatchObject({ rate: 0.5, rateUnit: "fl_oz/gal" });
   });
 });
 

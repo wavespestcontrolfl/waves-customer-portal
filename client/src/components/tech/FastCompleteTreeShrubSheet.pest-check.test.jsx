@@ -7,6 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { dropProduct } from './productLinesTestKit';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
 
@@ -149,7 +150,7 @@ describe('the block', () => {
     await readyVisit(request);
     await useProduct('Merit 2F');
     tick('No');
-    fireEvent.click(screen.getByRole('button', { name: /^Merit 2F/ }));
+    dropProduct('Merit 2F');
     expect(screen.queryByText('Live insects found?')).toBeNull();
     const body = await completeBody(request);
     expect(JSON.stringify(body)).not.toContain('pestCheck');

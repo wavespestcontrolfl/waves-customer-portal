@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from "react";
 import { ActionFeedback, Badge, Button, Card, useConfirmDialog } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
@@ -105,7 +106,7 @@ export default function AdsGapRulePanel({ onHoldChanged }) {
 
   if (failed) {
     return (
-      <Card className="p-6" aria-label="Active budget holds">
+      <Card className="p-4" aria-label="Active budget holds">
         <ActionFeedback error onRetry={load}>Budget holds did not load.</ActionFeedback>
       </Card>
     );
@@ -116,7 +117,7 @@ export default function AdsGapRulePanel({ onHoldChanged }) {
     if (onHoldChanged) await onHoldChanged();
   };
   return (
-    <Card className="p-6" aria-label="Active budget holds">
+    <Card className="p-4" aria-label="Active budget holds">
       <div className="flex flex-col [gap:12px]">
         <div className="text-ui-body font-medium text-zinc-900">Active budget holds</div>
         <div className="text-ui-body text-ink-secondary">These manual holds are still honored by automatic budget checks until cleared or expired.</div>

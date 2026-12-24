@@ -78,18 +78,20 @@ const NO_MAP = [new Error('network')];
 const values = (sent) => sent.structuredFindings.values;
 
 describe('rodent trapping short form', () => {
-  test('a first visit asks only for the traps and a photo of one, and the record is one the server accepts', async () => {
+  test('a first visit asks only for the traps, and the record is one the server accepts', async () => {
     const { body } = await open({ maps: NO_MAP });
     for (const gone of ['Traps', 'Which rodent?', 'How active?']) expect(screen.queryByRole('heading', { name: gone })).toBeNull();
     for (const gone of ['Customer declined', 'Add Anything else photo']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
-    expect(page()).toContain('Signs or way in · Optional');
+    expect(page()).toContain('Signs or way in');
     note('Roof rat droppings in the attic. Reset the garage door. Set traps in the attic. Recommend sealing the roof gap.');
     expect(footer().disabled).toBe(true);
     expect(page()).toContain('How many traps did you set?');
     type('Traps set', '0');
     expect(footer().disabled).toBe(true);
     type('Traps set', '8 traps');
-    expect(footer().textContent).toBe('Add the required photo');
+    // Photos are optional (owner 2026-12-24).
+    expect(footer().disabled).toBe(false);
+    expect(screen.queryByText(/take the photos/)).toBeNull();
     await addPhoto('Traps');
     await finish();
 
@@ -111,7 +113,6 @@ describe('rodent trapping short form', () => {
   ])('a visit %s is a check; a missing count is a reminder, not a hold', async (_when, setup) => {
     const { body } = await open({ ...setup, maps: NO_MAP });
     note('Reset the attic traps.');
-    tap('Can’t take the photos?');
     expect(page()).toContain('No trap count yet.');
     expect(footer().disabled).toBe(false);
     type('Traps checked', '8');
@@ -142,7 +143,6 @@ describe('the trap map on the form', () => {
     // The traps this visit placed do not turn it into a check.
     expect(screen.queryByLabelText('Traps set')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Trap 1' })).toBeNull();
-    tap('Can’t take the photos?');
     await finish();
     expect(values(body())).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '2' });
     expect(body().termiteStations).toEqual([{ id: 't1', status: 'ok' }, { id: 't2', status: 'ok' }]);
@@ -154,7 +154,6 @@ describe('the trap map on the form', () => {
     tap('Trap 3'); tap('Trap 3: Capture'); tap('Trap 3: Serviced');
     expect(screen.queryByLabelText('Traps checked')).toBeNull();
     note('Removed all the traps.');
-    tap('Can’t take the photos?');
     await finish();
     expect(body().termiteStations).toEqual([{ id: 't1', status: 'activity', touched: true }, { id: 't2', status: 'ok' }, { id: 't3', status: 'inaccessible', touched: true }]);
     expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '2', trap_actions: 'All traps removed (final check)' });
@@ -174,6 +173,48 @@ describe('the trap map on the form', () => {
     tap('Save map');
     await trapCard().findByText('1 trap on the map');
     expect(saved().stations).toEqual([{ id: 't2', retire: true }]);
+  });
+});
+
+describe('Victor traps and inventory', () => {
+  const minus = () => tap('One less trap');
+
+  test('on a check, minus three puts three back; plus takes them off; a zero sends nothing', async () => {
+    const { body } = await open({ maps: [mapWith(1, 2, 3)] });
+    minus(); minus(); minus();
+    expect(screen.getByLabelText('Victor traps').value).toBe('-3');
+    expect(page()).toContain('3 back in inventory');
+    await finish();
+    expect(body().trapsUsed).toBe(-3);
+    expect(values(body())).toMatchObject({ trap_visit_type: 'Follow-up check', traps_checked: '3' });
+
+    cleanup();
+    const second = await open({ serviceKey: 'rodent_trapping_followup', maps: NO_MAP });
+    tap('One more trap'); tap('One more trap');
+    expect(page()).toContain('2 off inventory');
+    minus(); minus();
+    await finish();
+    expect(second.body()).not.toHaveProperty('trapsUsed');
+  });
+
+  test('a minus on what looked like a setup makes it a check', async () => {
+    const { body } = await open({ maps: NO_MAP });
+    type('Traps set', '-3');
+    expect(screen.getByLabelText('Victor traps').value).toBe('-3');
+    await finish();
+    expect(body().trapsUsed).toBe(-3);
+    expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
+  });
+
+  test('a setup sends its count on the record only, and an inspection only has no box', async () => {
+    const { body } = await open({ maps: NO_MAP });
+    type('Traps set', '8');
+    tap('Inspection only');
+    expect(screen.queryByRole('button', { name: 'One less trap' })).toBeNull();
+    tap('Completed');
+    await finish();
+    expect(body()).not.toHaveProperty('trapsUsed');
+    expect(values(body())).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '8' });
   });
 });
 

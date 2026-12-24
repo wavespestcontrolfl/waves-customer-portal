@@ -28,6 +28,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
+import ItemLookup from "./InventoryItemLookup";
 import { OrderAddCard } from "./InventoryOrderSection";
 import MissedStockTab from "./InventoryMissedStock";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
@@ -53,6 +54,8 @@ import {
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
 import PhotoEditor from "../../components/admin/PhotoEditor";
 import ProductStockPanel from "./ProductStockPanel";
+import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
+import { readStock } from "../../lib/dry-ounces";
 import {
   ActionFeedback,
   Badge,
@@ -603,7 +606,7 @@ function LawnFactsTab({ showToast }) {
                   </TD>
                   <TD data-label="Product">
                     {row.product ? (
-                      <BesideProductPhoto productId={row.product.id}>
+                      <BesideProductPhoto productId={row.product.id} enlarge={row.product.name}>
                         <div className="font-medium text-zinc-900">
                           {row.product.name}
                         </div>
@@ -1041,7 +1044,7 @@ function WaveGuardForecastTab({
               {products.map((product) => (
                 <TR key={product.productId}>
                   <TD>
-                    <BesideProductPhoto productId={product.productId}>
+                    <BesideProductPhoto productId={product.productId} enlarge={product.productName}>
                       <strong>{product.productName}</strong>
                       <div className="text-ink-secondary text-ui-body">{product.category || "Product"}</div>
                     </BesideProductPhoto>
@@ -1201,7 +1204,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
   return (
     <TR>
       <TD>
-        <BesideProductPhoto productId={row.productId}>
+        <BesideProductPhoto productId={row.productId} enlarge={row.name}>
           <strong>{row.name}</strong>
           <div className="text-ink-secondary text-ui-body">
             {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
@@ -1446,7 +1449,7 @@ function UnitReviewTab({ showToast }) {
                   return (
                     <TR key={product.id}>
                       <TD>
-                        <BesideProductPhoto productId={product.id}>
+                        <BesideProductPhoto productId={product.id} enlarge={product.name}>
                           <strong>{product.name}</strong>
                           <div className="text-ink-secondary text-ui-body">{product.category || "Product"} · {product.formulation || "unspecified"}</div>
                         </BesideProductPhoto>
@@ -1507,7 +1510,7 @@ function UnitReviewTab({ showToast }) {
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
-                  <BesideProductPhoto productId={row.productId}>
+                  <BesideProductPhoto productId={row.productId} enlarge={row.productName}>
                     <strong className="text-zinc-900">{row.productName}</strong>:{" "}
                     {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
                     could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
@@ -1529,8 +1532,9 @@ function UnitReviewTab({ showToast }) {
 const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
+const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];
 const NEW_PRODUCT = {
-  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
+  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
 };
 export function ProductsTab({
@@ -1583,7 +1587,7 @@ export function ProductsTab({
   const loadSequence = useRef(0);
   const [editing, setEditing] = useState(null);
   const [editForm, setEditForm] = useState({});
-  // The values the open edit row started from (saveEdit sends only changes).
+  // The values the open edit row started from (saveEdit sends only changes), and `held`: the count then, as the server has it.
   const editStart = useRef({});
   const [vendors, setVendors] = useState([]);
   const [newProduct, setNewProduct] = useState({ ...NEW_PRODUCT, name: ask.name });
@@ -1684,12 +1688,12 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, p[field] ?? ""]));
-    editStart.current = form;
+    const form = { inBlocks: !!blocksPerStockUnit(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
+    editStart.current = { ...form, held: p.inventoryOnHand ?? "", product: p };
     setEditing(p.id);
     setEditForm(form);
   };
-  const saveEdit = async (id) => {
+  const saveEdit = async (p) => {
     if (!hasName(editForm)) return;
     // The row was filled from the list as it loaded, and a visit closeout
     // since then may have used stock, so an untouched count sent back would
@@ -1705,11 +1709,11 @@ export function ProductsTab({
       setEditing(null);
       return;
     }
-    if ("inventoryOnHand" in changes)
-      changes.inventoryOnHandBefore = start.inventoryOnHand;
+    for (const field of STOCK_AMOUNTS) if (field in changes) Object.assign(changes, { [field]: storedStock(start.product, changes[field]) }, blocksPerStockUnit(start.product) && { expectedInventoryUnit: start.product.inventoryUnit });
+    if ("inventoryOnHand" in changes) changes.inventoryOnHandBefore = start.held;
     setSaving(true);
     try {
-      await adminFetch(`/admin/inventory/${id}`, {
+      await adminFetch(`/admin/inventory/${p.id}`, {
         method: "PUT",
         body: JSON.stringify(changes),
       });
@@ -1764,7 +1768,7 @@ export function ProductsTab({
       {canAuthor && showAddForm && (
         <Card className="mb-4">
           <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
-            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct} />
+            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct}><ItemLookup form={newProduct} setForm={setNewProduct} /></ProductForm>
         </Card>
       )}
       <div className="inv-products-table-wrap">
@@ -1794,7 +1798,7 @@ export function ProductsTab({
                 <TR key={p.id} className="inv-expanded-row">
                   <TD colSpan={11}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
-                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p.id)} />
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
                 </TR>
               );
@@ -2444,6 +2448,7 @@ function settingsPayload(form) {
     perCompletionServiceLines: form.perCompletionServiceLines,
     serviceLines: form.serviceLines,
     bidList: form.bidList,
+    noRestock: form.noRestock,
   };
 }
 function productSettings(product) {
@@ -2456,6 +2461,7 @@ function productSettings(product) {
     perCompletionServiceLines: linesOf(product.perCompletionServiceLines),
     serviceLines: linesOf(product.serviceLines),
     bidList: product.bidList === true,
+    noRestock: product.noRestock === true,
   };
 }
 function changedSettings(form, saved) {
@@ -2464,7 +2470,7 @@ function changedSettings(form, saved) {
     .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
 }
 
-// Reordering, per-visit supplies, the tech lists and the bid kit list share one
+// Reordering, restocking, per-visit supplies, the tech lists and the bid kit list share one
 // Save, which sends only what was changed here.
 function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged }) {
   const [form, setForm] = useState(() => productSettings(product));
@@ -2490,6 +2496,10 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
   return (
     <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
       <AutoReorderFields product={product} vendors={vendors} unit={unit} form={form} change={change} />
+      {/* products_catalog.no_restock: left out of Running low and the weekly low-stock alert, unless a booked visit needs it. */}
+      <DetailSection title="Restock">
+        <Checkbox label="Don't restock. List it only when a booked visit needs it" checked={form.noRestock} onChange={(e) => change({ noRestock: e.target.checked })} />
+      </DetailSection>
       <DetailSection title="Left at every visit">
         <Field label={`Used per visit${unit}`}>
           <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.perCompletionUsage} onChange={(e) => change({ perCompletionUsage: e.target.value })} />
@@ -2618,14 +2628,14 @@ function VendorPriceRow({ vp }) {
 }
 
 function ProductFacts({ product }) {
-  const unit = unitText(product.inventoryUnit);
+  const low = readStock(product, product.lowStockThreshold);
   const facts = [
     ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],
     ["Stock", formatStockText(product)],
-    ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
+    ["Low at", product.lowStockThreshold != null && `${low.amount} ${unitText(low.unit)}`],
   ];
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 pb-3 text-ui-body">

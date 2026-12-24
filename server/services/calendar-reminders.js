@@ -128,6 +128,7 @@ function serializeReminder(row, isAdmin) {
     reminderTime: row.reminder_time || null,
     durationMinutes: Number(row.duration_minutes) || DEFAULT_DURATION_MINUTES,
     address: row.address || null,
+    googlePlaceId: row.google_place_id || null,
     lat,
     lng,
     geocodeAttemptedAt: row.geocode_attempted_at || null,
@@ -236,11 +237,15 @@ async function listReminders({ date, assignedToId = null, status = null, actor }
   return rows.map((row) => serializeReminder(row, isAdmin));
 }
 
-async function createReminder({ input, actor }) {
+// The columns of a stop added from the Truck page (truck-stops.js), which has already found its place.
+const placeColumns = (place) => (place ? { stop_key: place.stopKey, google_place_id: place.placeId, lat: place.lat, lng: place.lng } : {});
+
+// `place`: never from a request body. The person's own words go in `input`.
+async function createReminder({ input, actor, place = null, conn = db }) {
   const isAdmin = actor?.role === 'admin';
   const clean = validateCreateInput(input, actor);
 
-  const assignee = await db('technicians')
+  const assignee = await conn('technicians')
     .where({ id: clean.assignedToId, active: true })
     .select('id', 'name', 'role')
     .first();
@@ -250,7 +255,7 @@ async function createReminder({ input, actor }) {
   const now = new Date();
   const initialStatus = needsApproval ? 'pending_approval' : 'active';
 
-  const serialized = await db.transaction(async (trx) => {
+  const serialized = await conn.transaction(async (trx) => {
     const [inserted] = await trx('calendar_reminders')
       .insert({
         kind: clean.kind,
@@ -267,6 +272,7 @@ async function createReminder({ input, actor }) {
         approved_at: isAdmin ? now : null,
         created_at: now,
         updated_at: now,
+        ...placeColumns(place),
       })
       .returning('*');
 
@@ -289,9 +295,12 @@ async function createReminder({ input, actor }) {
     }
 
     return out;
+  }).catch((err) => {
+    if (err.code === '23505' && err.constraint === 'calendar_reminders_one_live_stop') throw makeError('Already added.', 409, 'ALREADY_ADDED');
+    throw err;
   });
 
-  if (serialized.address) {
+  if (serialized.address && !place) {
     scheduleReminderGeocode({ id: serialized.id, address: serialized.address });
   }
   return serialized;

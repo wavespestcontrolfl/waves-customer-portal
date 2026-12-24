@@ -707,8 +707,9 @@ const CUSTOMER_VALUE_LABELS = {
 const REQUIRED_FINDINGS_FIELDS = {
   pest_inspection: ['severity'],
   one_time_pest_treatment: ['activity_level', 'work_completed'],
-  // No activity level: the owner dropped the question (2026-12-23). One that is sent still leads the report.
-  mosquito_event: ['standing_water'],
+  // No activity level (owner 2026-12-23) and no standing water (owner 2026-12-24): neither is asked. One that is sent
+  // still shows on the report.
+  mosquito_event: [],
   palm_injection: ['palm_condition'],
   // No lawn condition: the owner dropped the question (2026-12-24). One that is sent still shows on the report.
   one_time_lawn_treatment: [],
@@ -1102,13 +1103,13 @@ function validateRodentTrappingSetup(values, errors) {
 }
 
 // What a termite treatment's method makes required: the strength for a liquid
-// dilution, the feet for work with a length, the foundation and treatment depth
-// for soil treated along it (owner 2026-12-23).
+// dilution, the feet for work with a length, the treatment depth for soil
+// treated along the foundation (owner 2026-12-23). The foundation itself is
+// optional (owner 2026-12-24).
 function termiteMethodMissing(values, method) {
   const needs = {
     percent_solution: TERMITE_LIQUID_DILUTION_METHODS.includes(method),
     linear_feet_or_stations: !!method && !TERMITE_NO_LENGTH_METHODS.includes(method),
-    foundation_type: TERMITE_PERIMETER_METHODS.includes(method),
     treatment_depth_ft: TERMITE_PERIMETER_METHODS.includes(method),
   };
   return Object.keys(needs).filter((key) => needs[key] && String(values[key] ?? '').trim() === '');

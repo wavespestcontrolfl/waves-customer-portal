@@ -68,6 +68,16 @@ const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes
   const confirm = (alertId, preview) => executeDispatchAlertTool('resolve_dispatch_alert', { alert_id: alertId, confirmed: true, _verified_dispatch_alert_version: preview._version }, { ...ADMIN, technicianId: techId });
   const read = (id) => db('dispatch_alerts').where({ id }).first();
   const settle = () => new Promise((r) => setTimeout(r, 50));
+  // Until another connection waits on a lock this transaction holds. A fixed sleep loses the race on a busy machine.
+  async function untilBlockedOn(trx) {
+    const { rows: [{ pid }] } = await trx.raw('SELECT pg_backend_pid() AS pid');
+    for (let tries = 0; tries < 600; tries += 1) {
+      const { rows } = await db.raw('SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))', [pid]);
+      if (rows.length) return;
+      await settle();
+    }
+    throw new Error('nothing waited on the lock');
+  }
 
   test('the card resolves the alert as the confirming admin, once, and broadcasts after commit', async () => {
     const alert = await alertRow();
@@ -112,8 +122,7 @@ const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes
     await db.transaction(async (trx) => {
       await trx('dispatch_alerts').where({ id: alert.id }).forUpdate().first();
       confirming = confirm(alert.id, preview).then((r) => { confirmDone = true; return r; });
-      await settle();
-      await new Promise((r) => setTimeout(r, 300));
+      await untilBlockedOn(trx);
       expect(confirmDone).toBe(false);
       // The other dispatcher's resolve lands while the confirm waits for the lock.
       await trx('dispatch_alerts').where({ id: alert.id }).update({ resolved_at: trx.fn.now(), resolved_by: techId });

@@ -620,17 +620,49 @@ const PRE_STAMP_TERMITE_INSTALL_KNOBS = Object.freeze({
   installMultiplier: TERMITE_INSTALL_BUILDUP.multiplier,
   minStations: 8,
 });
+// The county wall length a quote counted its stations on. No stored length = the
+// quote was priced another way and replays that way; it is never looked up.
+function storedBaitLengthKnob(stamp) {
+  const baitLength = require('./pricing-engine/termite-bait-length').keptBaitLength(stamp?.baitLength);
+  return baitLength ? { baitLength } : {};
+}
+
+// The saved quote's termite bait line: { baitLength? }, or null when it has none.
+function savedBaitLine(storedEstimateData) {
+  const stored = storedEstimateData && storedTermiteResult(storedEstimateData);
+  return stored ? storedBaitLengthKnob(stored.stamp) : null;
+}
+
+// Absent on a quote counted before the 20 ft rule (owner 2026-12-24): the engine then keeps its old spacing.
+function storedSpacingKnobs(stamp) {
+  return Number(stamp.spacingFt) > 0 ? { spacingFt: Number(stamp.spacingFt), lineAllowanceFt: Number(stamp.lineAllowanceFt) || 0 } : {};
+}
+
+// A quote that kept only its inputs and asks for termite bait was sold before the 20 ft rule, the same reading as the
+// 2026-11-28 termite discount stamp: an empty snapshot keeps its old spacing and pins nothing else.
+function inputsOnlyTermiteKnobs(estData) {
+  const kept = require('./estimate-result-container').storedEstimateContainer(estData);
+  // Plan rows alone (no tmBait, no engine line) are a sold termite line in the oldest shape.
+  const sold = kept?.recurring?.services;
+  if (Array.isArray(sold) && sold.some((row) => row?.service === 'termite_bait' || /termite bait/i.test(row?.name || ''))) return {};
+  if (kept && require('./estimate-pricing-audit').hasPricedLines(kept)) return null; // an empty placeholder holds no prices
+  return require('./estimate-floor-signal-replay').storedRequestsTermiteBait(estData) ? {} : null;
+}
+
 function termiteKnobSignalForReplay(estData = {}) {
   const stored = storedTermiteResult(estData);
-  if (!stored) return null;
+  if (!stored) return inputsOnlyTermiteKnobs(estData);
   const stamp = stored.stamp && typeof stored.stamp === 'object' ? stored.stamp : null;
   const stampedCost = stamp ? Number(stamp.stationCost) : NaN;
   if (Number.isFinite(stampedCost) && stampedCost > 0) {
     const knob = (key) => (Number.isFinite(Number(stamp[key])) ? Number(stamp[key]) : PRE_STAMP_TERMITE_INSTALL_KNOBS[key]);
     const planKnobs = (stored.plan === 'annual_protection' || stored.plan === 'annual_monitoring')
       ? {
-        plan: stored.plan, setupPerStation: knob('setupPerStation'), annualBase: knob('annualBase'),
-        annualStep: knob('annualStep'), bracketStations: knob('bracketStations'), bracketFloor: knob('bracketFloor'),
+        // Verbatim: the engine checks each one and gives a missing key the code default (setup: flat).
+        plan: stored.plan, setupPerStation: stamp.setupPerStation,
+        setupFirstStations: stamp.setupFirstStations, setupPerStationAfter: stamp.setupPerStationAfter,
+        annualBase: stamp.annualBase, annualStep: stamp.annualStep,
+        bracketStations: stamp.bracketStations, bracketFloor: stamp.bracketFloor,
         ...(stored.plan === 'annual_protection' ? {
           coverageMonths: stored.planTerms?.coverageMonths, visitsPerYear: stored.planTerms?.visitsPerYear,
           label: stored.planLabel,
@@ -644,6 +676,8 @@ function termiteKnobSignalForReplay(estData = {}) {
       misc: knob('misc'),
       installMultiplier: knob('installMultiplier'),
       minStations: knob('minStations'),
+      ...storedBaitLengthKnob(stamp),
+      ...storedSpacingKnobs(stamp),
       // The annual plan's own constants replay from day one (plan §A2).
       ...planKnobs,
     };
@@ -1128,6 +1162,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
 
 module.exports = {
   termiteKnobSignalForReplay,
+  savedBaitLine,
   mistingKnobSignalForReplay,
   preSlabTermiticideKnobSignalForReplay,
   preSlabLargeRulesSignalForReplay,

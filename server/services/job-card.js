@@ -40,7 +40,7 @@ const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
 // visit is 'pest' there, so the history filter must agree.
 const { detectServiceLine } = require('./service-report/service-line-configs');
-const { SEVERITY_RANK } = require('./service-report/pressure-trend');
+const { SEVERITY_RANK } = require('./service-report/premium-experience');
 const { addETDays, etDateString, etCalendarDayOf, parseETDateTime, formatETTime } = require('../utils/datetime-et');
 const contextAggregator = require('./context-aggregator');
 const { awayWatchCardLines } = require('./away-watch');
@@ -1704,13 +1704,8 @@ function buildProcedureFieldGuide(visit, catalog, lines) {
 }
 
 // isFollowup: the visit was booked as a follow-up of a finished visit (it carries that visit's name), so it gets the program's follow-up card.
-function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { programKey = null, serviceKey = null, isFollowup } = {}) {
-  const match = followupVisitMatch(matchServiceProtocol(protocols, serviceType, { serviceKey }), isFollowup);
-  const program = programKey ? protocols?.[programKey] : match?.program;
-  if (!program) return { visit: null, lines: [] };
-  const ruleVisit = match && (!programKey || match.programKey === programKey) ? match.matchedVisit : null;
-  const visit = seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0];
-  if (!visit) return { visit: null, lines: [] };
+// Every product one protocol visit names.
+function protocolVisitLines(visit, catalog) {
   const lines = linesFromLineMeta(visit, catalog);
   // Protocol visits without lineMeta (tree & shrub, termite …) name their
   // products in the text itself — the same parse + catalog match the plan
@@ -1718,6 +1713,61 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
   for (const line of linesFromProtocolText(visit, catalog)) {
     if (!lines.some((l) => l.product.id === line.product.id)) lines.push(line);
   }
+  return lines;
+}
+
+// Product ids one protocol visit names, in its lines or only in its mix table.
+function protocolVisitProductIds(visit, catalog) {
+  const lines = protocolVisitLines(visit, catalog);
+  const guide = buildProcedureFieldGuide(visit, catalog, lines);
+  const rows = entryMixRateRows(guide ? { fieldGuide: guide } : procedureMixRatesField(visit, catalog, lines));
+  return new Set([...lines.map((line) => line.product.id), ...rows.map((row) => row.productId)].filter(Boolean).map(String));
+}
+
+/**
+ * What one booked visit takes from the shelf, for the buy list (procurement/weekly-buy-list.js), by the card's own lines and
+ * amounts. A lawn service is left to the lawn forecast; `hostPlanned` leaves the visit's own service out too (the pest house
+ * mix is planned there), so only its add-ons are read. { items: [{ productId, need, unit }], open }: `open` when something it
+ * may use has no set amount, so nothing reads as complete.
+ */
+function plannedVisitUse(facts, { catalog, protocols = require('../config/protocols.json'), hostPlanned = false }) {
+  const own = hostPlanned ? null : ownServiceEntry(facts, { catalog, protocols });
+  const addons = (facts.addons || []).map((addon) => {
+    const { lines, report } = resolveAddOnLines(addon, { facts, protocols, catalog });
+    return { name: addon.name, isAddon: true, procedure: report.procedure, lines, unknown: addonProgramKey(addon.category, addon.name, protocols, addon.serviceKey) === 'lawn' };
+  });
+  const entries = [own, ...addons].filter(Boolean);
+  const lines = [...reconcileMixRowLines(entries.flatMap((entry) => entry.lines), entries), ...requiredMixRateLines(entries, catalog)]
+    .map((line) => ({ ...line, tankNeed: backpackNeed(line, entries) }));
+  const items = plannedProducts(mergeProductLines(lines).filter((line) => line.selected !== false));
+  const unitOf = new Map(lines.map((line) => [String(line.product.id), line.product.inventory_unit]));
+  // Products are named and none is sure to be used: which ones is settled on site.
+  const undecided = !items.length && entries.some((entry) => entry.lines.length || entryMixRateRows(entry).length);
+  return {
+    items: items.filter((item) => item.need).map(({ productId, need }) => ({ productId, need, unit: unitOf.get(productId) })),
+    open: undecided || entries.some((entry) => entry.unknown) || items.some((item) => !item.need),
+  };
+}
+
+// The visit's own service as one entry of plannedVisitUse, or null for one the lawn forecast plans. `unknown`: no protocol claims
+// it, so what it takes is not known. An inspection or a mechanical job takes nothing, which is.
+function ownServiceEntry(facts, { catalog, protocols }) {
+  const { serviceType: name, serviceKey } = facts;
+  const key = primaryProgramKey({ service_key: serviceKey, service_type: name, service_category: facts.serviceCategory }, protocols);
+  if (key === 'lawn' || (key === undefined && detectServiceLine(name) === 'lawn')) return null;
+  const { visit = null, lines = [], procedure = null } = key === null ? {}
+    : resolveProtocolLines(name, facts.scheduledDate, protocols, catalog, { programKey: key || null, serviceKey, isFollowup: facts.isFollowup });
+  return { name, isAddon: false, procedure, lines, unknown: !visit && matchServiceProtocol(protocols, name, { serviceKey }).reason === 'no_protocol' };
+}
+
+function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { programKey = null, serviceKey = null, isFollowup } = {}) {
+  const match = followupVisitMatch(matchServiceProtocol(protocols, serviceType, { serviceKey }), isFollowup);
+  const program = programKey ? protocols?.[programKey] : match?.program;
+  if (!program) return { visit: null, lines: [] };
+  const ruleVisit = match && (!programKey || match.programKey === programKey) ? match.matchedVisit : null;
+  const visit = seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0];
+  if (!visit) return { visit: null, lines: [] };
+  const lines = protocolVisitLines(visit, catalog);
   // An area add-on visit (protocols.json area_addon) states the label facts the card
   // shows beside its product: rate, area basis, yearly limit, safety line, and the
   // grass its rate is bound to. The rate is a label text, never a tank amount.
@@ -2403,6 +2453,12 @@ function planIssues({ blocks, planReason, stockHeld }) {
   return label ? [{ kind: 'plan', status: 'hold', label }] : [];
 }
 
+// The visit's products as visit-gear.js reads them: which sprayers each one's mix rows name, and whether it goes in a tank.
+const gearUses = (lines, entries) => lines.map((line) => ({
+  product: line.product, selected: line.selected !== false, tank: isTankMixable(line.product),
+  sprayers: entryMixRateRows(entryForLine(line, entries)).filter((row) => String(row.productId) === String(line.product.id)).flatMap((row) => row.sprayers || []).map(normalizeSprayerKey),
+}));
+
 function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = null, sprayCheck, tank, isToday, now }) {
   const issues = [];
   // Why a lawn plan lists nothing, when it is known: said in place of "No products resolved" and "Plan blocked".
@@ -2522,13 +2578,12 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
     .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
   if (isToday && products.length) {
-    const shadow = sprayCheck;
     const names = new Map(products.map((p) => [p.id, p.name]));
     Promise.resolve()
       .then(() => (deps.recordSprayRainShadow || require('./spray-rain-rule-shadow').recordSprayRainShadow)({
         dbh, facts, products, hourly, serviceInstant,
         live: { hold: sprayCheck.hold, issue: weatherIssue(sprayCheck, isToday, names) },
-        shadow: { verdicts: shadow.verdicts, issue: weatherIssue(shadow, isToday, names) },
+        shadow: { verdicts: sprayCheck.verdicts, issue: weatherIssue(sprayCheck, isToday, names) },
       }))
       .catch((err) => logger.warn(`[job-card] rain rule shadow not recorded: ${err.message}`));
   }
@@ -2537,7 +2592,8 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     // Truck kit (docs/tool-inventory-tracker-scope.md PR 2): a required tool
     // the assigned truck lacks is a hold like stock or weather (add-ons and
     // the never-fatal read live in truck-kit.js).
-    return require('./truck-kit').addReadinessToolIssue(readiness, facts, dbh);
+    const gear = await require('./visit-gear').gearForVisit({ facts, conn: dbh, products: gearUses(cardLines, procedureEntries) });
+    return require('./truck-kit').addReadinessToolIssue({ ...readiness, gear }, facts, dbh);
   }
   const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
@@ -3982,6 +4038,9 @@ module.exports = {
   resolveVisitProducts,
   mergeProductLines,
   resolveVisitLines,
+  protocolVisitProductIds,
+  plannedVisitUse,
+  loadCatalog,
   describeLine,
   BILLING_ONLY_KEYS,
   addonProgramKey,

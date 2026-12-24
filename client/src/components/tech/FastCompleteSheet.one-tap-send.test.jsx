@@ -16,6 +16,7 @@ vi.mock('./TechServicePhotosModal', () => ({
 
 import FastCompleteSheet from './FastCompleteSheet';
 import { buildVisitFooterConfig, hydrateProductRowsFromUndo, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
+import { rowAmountText } from './FastCompleteProductSizing';
 import { putFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { useDrivewaySheetBridge } from '../../pages/tech/sameDrivewayFlow';
 
@@ -359,7 +360,8 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     const stageCall = calls.find((c) => c.path.endsWith('/stage-complete'));
     expect(stageCall.body.idempotencyKey).not.toBe('idem-undo-1');
     expect(stageCall.body.autoReportContext.rawNote).toBe('Treated foundation, swept webs, and spot-treated kitchen entry.');
-    expect(stageCall.body.sendCompletionSms).toBe(false);
+    // The completion text always goes (owner 2026-12-24), whatever an older draft says.
+    expect(stageCall.body.sendCompletionSms).toBe(true);
     expect(stageCall.body.requestReview).toBe(false);
     expect(stageCall.body.reentryExteriorMinutes).toBe(45);
     expect(stageCall.body.reentryInteriorMinutes).toBe(90);
@@ -393,6 +395,16 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(restored({ sprayedGallons: 1.5 })).toMatchObject({ sprayedGallons: 1.5, gallonsOther: false, mixRate: '0.8' });
     expect(restored({ sprayedGallons: 1.25 })).toMatchObject({ sprayedGallons: 1.25, gallonsOther: true });
     expect(restored({})).toMatchObject({ sprayedGallons: '', gallonsOther: false });
+  });
+
+  test('Undo brings back bait saved in pounds as pounds, and bait saved in blocks as blocks', () => {
+    const restored = (sent) => hydrateProductRowsFromUndo(
+      [{ productId: 'tomcat', name: 'Tomcat', active: true, dimension: 'block', amountUnit: 'each', totalAmount: '' }],
+      { autoGenerateReport: true, products: [{ productId: 'tomcat', ...sent }] },
+    )[0];
+    expect(rowAmountText(restored({ totalAmount: 1, amountUnit: 'lb' }))).toBe('1 lb');
+    expect(restored({ totalAmount: 1, amountUnit: 'lb' })).toMatchObject({ dimension: 'weight', amountUnit: 'lb' });
+    expect(rowAmountText(restored({ totalAmount: 8, amountUnit: 'each' }))).toBe('8 blocks');
   });
 
   test('buildVisitFooterConfig blocks one-tap Send and finish when voiceHolds has pending product confirms or checks', () => {

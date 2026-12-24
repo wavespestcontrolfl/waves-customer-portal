@@ -39,6 +39,7 @@ on:
     types: [reopened, labeled, unlabeled]
   push:
     branches: [main]
+  workflow_dispatch: # one run for several PRs, started by merge-batch.yml on a merge-batch/ branch
 
 # Only PR runs cancel their superseded predecessor. On main every push shares
 # the one ref, and merges land faster than a full run finishes, so
@@ -57,15 +58,19 @@ permissions:
 
 # Installs are cached between runs (2026-11-20, owner *a*): .github/actions/npm-install.
 # Kept only if 20 first-try PR runs show the median run 30 s or more faster.
-# Jest's cache folder is NOT restored: it also holds Jest's saved test times, which
-# reorder the files in each shard (slowest and last-failed first). With it, a
-# server-unit (4) worker crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
+# Of Jest's cache only the prepared code is restored (.github/actions/jest-transforms).
+# NOT the rest: it holds Jest's saved test times, which reorder the files in each
+# shard (slowest and last-failed first). With them, a server-unit (4) worker
+# crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
 jobs:
   # Fast diff-only scope classifier (no npm install, blobless checkout).
   # Every scope defaults to fail-open ('true' / 'full') on empty/unreadable diff,
   # lockfile/manifest changes, or cross-directory imports. `gates` always runs
   # unconditionally so no workflow run can ever finish with all jobs skipped.
+  # While batches are on (docs/merge-lock.md), a PR's own run skips every job: the PR is tested in a batch. Except with
+  # the tests-alone label, and for a fork, which never joins one. Each job must look at `scope`, or it would still run.
   scope:
+    if: ${{ (github.event_name != 'pull_request' || vars.MERGE_BATCH != 'on' || contains(github.event.pull_request.labels.*.name, 'tests-alone') || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -82,7 +87,7 @@ jobs:
       - name: Classify changed paths
         id: scope
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
           EVENT_NAME: ${{ github.event_name }}
           PUSH_AFTER: ${{ github.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -91,7 +96,7 @@ jobs:
 
   server:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_db != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -150,6 +155,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433 5434'
@@ -215,7 +221,7 @@ jobs:
       # private schema; those suites run in the `server-pg` job. This job
       # keeps the commands that need a database of their own: the audit-clone
       # suites refuse any database not named waves_audit_*, the IB workflow
-      # baseline wants a waves_ib_workflow_* database, and the lead history
+      # baseline and the every-button suite each want a waves_ib_workflow_* database, and the lead history
       # suite wants an empty waves_qa_leadhistory_* one. The first
       # command copies the freshly migrated database to both before any suite
       # writes to it. Nothing else connects to this server, so the copy
@@ -234,7 +240,10 @@ jobs:
           REPAIR_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
         run: |
-          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5433/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_audit_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_qa_leadhistory_c1c1c1c1')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
+          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5433/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_audit_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_buttons TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_qa_leadhistory_c1c1c1c1')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
+          # Every Intelligence Bar write button, on its own database, beside the suites below; `wait` fails the step if it failed.
+          IB_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_ib_workflow_buttons npx jest --ci --silent --runInBand tests/intelligence-bar-every-button-db.test.js &
+          buttons=$!
           DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_audit_ci CONSULTATION_STATS_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_audit_ci npx jest --ci --silent --runInBand \
             tests/admin-customers-archive-billing-winddown.test.js \
             tests/admin-customers-churn-canonical-winddown.test.js \
@@ -259,6 +268,7 @@ jobs:
           IB_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_ib_workflow_ci npx jest --ci --silent --runInBand tests/intelligence-bar-workflow-baseline-db.test.js
           # Creates and drops its own leads table, so it gets an empty database, never waves_test.
           LEAD_HISTORY_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_qa_leadhistory_c1c1c1c1 npx jest --ci --silent --runInBand tests/lead-linked-history.test.js
+          wait $buttons
       # Right after the migration, on purpose: the reconcile reads the WHOLE
       # customer/subscriber tables (its counts assume only migration seeds)
       # and its write-mode cases would import or link any row another suite
@@ -415,7 +425,7 @@ jobs:
   # to give these suites a schema.
   server-pg:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_db != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -475,6 +485,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433 5434'
@@ -620,8 +631,10 @@ jobs:
             tests/estimate-followup-average-note-migration-postgres.test.js \
             tests/estimate-proposal-delivery-copy-migration-postgres.test.js \
             tests/estimate-proposal-delivery-subject-migration-postgres.test.js \
+            tests/agent-usage-read-postgres.test.js \
             tests/llm-cost.test.js \
             tests/misting-layouts-migration-postgres.test.js \
+            tests/model-releases-postgres.test.js \
             tests/misting-layouts-service-postgres.test.js
           U=postgresql://waves:waves@localhost:5433/waves_test
           DATABASE_URL=$U ACTIVITY_TIMELINE_TEST_DATABASE_URL=$U ANNUAL_PLAN_DOCUMENT_TEST_DATABASE_URL=$U BLOG_RECONCILE_TEST_DATABASE_URL=$U COPY_AUDIT_TEST_DATABASE_URL=$U DISCLAIMED_HOLDS_TEST_DATABASE_URL=$U DISCOUNT_STACK_PROVENANCE_TEST_DATABASE_URL=$U IB_TEST_DATABASE_URL=$U LAWN_COPY_V6_TEST_DATABASE_URL=$U LAWN_GATE_TEST_DATABASE_URL=$U LAWN_VISIT_MEMORY_TEST_DATABASE_URL=$U LEAD_EMAIL_LINKS_TEST_DATABASE_URL=$U MANUAL_SMS_TEST_DATABASE_URL=$U RECAP_TEST_DATABASE_URL=$U SIBLING_RESPLIT_TEST_DATABASE_URL=$U SMS_OPERATIONS_TEST_DATABASE_URL=$U TEST_SCHEDULE_DB_URL=$U TS_FIELD_TEST_DATABASE_URL=$U UPDATE_DETAILS_DISCOUNT_TEST_DATABASE_URL=$U UPDATE_DETAILS_NEGATIVE_MONEY_TEST_DATABASE_URL=$U VOICE_RECOVERY_TEST_DATABASE_URL=$U \
@@ -649,6 +662,9 @@ jobs:
             tests/intelligence-bar-en-route-postgres.test.js \
             tests/intelligence-bar-split-visit-postgres.test.js \
             tests/intelligence-bar-complete-visit-postgres.test.js \
+            tests/intelligence-bar-send-contract-postgres.test.js \
+            tests/intelligence-bar-new-contract-postgres.test.js \
+            tests/intelligence-bar-enter-expense-postgres.test.js \
             tests/intelligence-bar-property-access-postgres.test.js \
             tests/invoice-settlement-lock-order-postgres.test.js \
             tests/lawn-copy-v6.db.test.js \
@@ -786,7 +802,7 @@ jobs:
         working-directory: server
         env:
           IB_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/intelligence-bar-operational-postgres.test.js tests/intelligence-bar-target-validation-db.test.js tests/intelligence-bar-target-context-db.test.js tests/intelligence-bar-workflow-matrix.test.js tests/intelligence-bar-voice-spend-db.test.js tests/intelligence-bar-voice-fast-db.test.js
+        run: npx jest --ci --silent --runInBand tests/intelligence-bar-operational-postgres.test.js tests/intelligence-bar-target-validation-db.test.js tests/intelligence-bar-target-context-db.test.js tests/intelligence-bar-workflow-matrix.test.js tests/intelligence-bar-voice-spend-db.test.js tests/intelligence-bar-voice-fast-db.test.js tests/glasses-pass-db.test.js tests/glasses-commands-db.test.js
       - name: Intelligence Bar task recovery transaction tests
         working-directory: server
         env:
@@ -818,7 +834,7 @@ jobs:
   # balanced by server/tests/helpers/ci-shard-timings.json.
   server-db:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_db != 'false' }}
     name: server-db (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -872,6 +888,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433'
@@ -911,23 +928,25 @@ jobs:
       - name: Wait for both lanes (fails if either failed)
         wait-all:
 
-  # Step 1 of the two-step design: the full jest suite WITHOUT DATABASE_URL
+  # Step 1 of the two-step design: the jest suite WITHOUT DATABASE_URL
   # (no Postgres service here, on purpose). It was the long pole of the whole
-  # run (~16 of the server job's ~22 minutes), so it runs as four parallel
-  # shards (three until 2026-11-20). `--shard` with the time-balanced sequencer
+  # run (~16 of the server job's ~22 minutes), so it runs as parallel shards:
+  # five, and six until 2026-12-24, when tests/helpers/unit-test-filter.js began
+  # to leave out the ~920 suites that only skip themselves without a database. `--shard` with the time-balanced sequencer
   # (server/tests/helpers/time-balanced-sequencer.js) splits the test files by
   # recorded time: every file runs in exactly one shard. Split by path hash,
   # the three shards ran 342, 287 and 502 s on 2026-11-20. fail-fast is off so
   # one red shard does not cancel the others and hide their failures.
   server-unit:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server_unit != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_unit != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        # One shard is enough for the suites that read screen code (`client`).
+        shard: ${{ fromJSON(needs.scope.outputs.server_unit == 'client' && '[1]' || '[1, 2, 3, 4, 5]') }}
     env:
       NODE_ENV: test
       JWT_SECRET: ci-only-test-secret
@@ -938,6 +957,8 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
+        id: transforms
       - name: Server tests (no DB — golden masters keep in-memory semantics)
         working-directory: server
         # Recycle cumulative worker heaps between suites before V8 exhausts its limit.
@@ -959,11 +980,20 @@ jobs:
         # this file grows that large.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+          UNIT_TESTS: ${{ needs.scope.outputs.server_unit }}
+        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+      - name: Save Jest's prepared code (main, once a day)
+        # A PR cannot save: what it saved would only be visible to itself.
+        if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.transforms.outputs.save-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.transforms.outputs.path }}
+          key: ${{ steps.transforms.outputs.save-key }}
 
   client:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -975,11 +1005,11 @@ jobs:
       - uses: ./.github/actions/npm-install
       - name: Worktree and managed startup checks
         run: npm run test:dev-workflow
-      - name: Customer app coverage floor (the tests related to the gated files)
+      - name: Customer app coverage floor (the tests that import the gated files)
         # The whole vitest suite runs in the `client-unit` shards. A shard sees
         # a third of the tests, so it cannot measure the coverage floor in
         # client/vite.config.js; this step runs every test that imports one of
-        # the gated files and checks the floor on them.
+        # the gated files (scripts/coverage-floor-tests.js) and checks the floor.
         working-directory: client
         run: npm run test:coverage-floor
       - name: Customer app production build
@@ -987,19 +1017,20 @@ jobs:
         # service-worker asset failures that the jsdom test runtime cannot.
         run: npm run build
 
-  # The whole client suite (708 files, ~12 min on one runner, the longest job
-  # of the run once the server job ran in lanes) as four parallel shards.
+  # The whole client suite (1,710 files) as three parallel shards. Four until
+  # 2026-12-24: each one spends half a minute on setup, and all of them wait for
+  # the account's 40 machines.
   # `vitest --shard` splits the test files deterministically: every file runs
   # in exactly one shard. No coverage here; the floor is the `client` job's.
   client-unit:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -1009,13 +1040,13 @@ jobs:
       - uses: ./.github/actions/npm-install
       - name: Client tests (vitest)
         working-directory: client
-        run: npx vitest run --silent --shard=${{ matrix.shard }}/4
+        run: npx vitest run --silent --shard=${{ matrix.shard }}/3
 
   # Pure server/ PRs skip the full 4-runner client build + 708-file Vitest matrix
   # and run only the ~22 client tests that directly import or read ../server/ files.
   client-parity:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client == 'parity' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.client == 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1039,7 +1070,7 @@ jobs:
 
   browser-previews:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.browser != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.browser != 'false' }}
     runs-on: ubuntu-24.04
     # Match package-lock.json so Chromium, WebKit and their system libraries
     # are ready before the previews start. Update the image when Playwright changes.
@@ -1085,7 +1116,7 @@ jobs:
 
   application-qa:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.browser != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.browser != 'false' }}
     # ubuntu-24.04, not ubuntu-latest: on the Ubuntu 26.04 image (2026-10-31)
     # `playwright install` fails with "Playwright does not support chromium
     # on ubuntu26.04-x64". Move back once the pinned Playwright supports it.
@@ -1150,10 +1181,11 @@ jobs:
           retention-days: 7
 
   native-android:
-    # `scope` reports whether the PR touches anything the mobile builds read.
+    # `scope` reports whether the PR touches anything the mobile builds read. On
+    # main it also says yes after any change to client/ or shared/.
     # Fails open: no answer still builds.
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.mobile != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -1181,7 +1213,7 @@ jobs:
     # Same scope rule as native-android. macOS runners are capped at 5 at a
     # time on this plan, so a build nobody needs is the costliest one to queue.
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
+    if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.mobile != 'false' }}
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -1227,6 +1259,7 @@ jobs:
   # build (brand/domain/blog gates) or slipping through a bypassed pre-commit
   # hook (lint — `git commit -n` is a documented escape hatch).
   gates:
+    if: ${{ (github.event_name != 'pull_request' || vars.MERGE_BATCH != 'on' || contains(github.event.pull_request.labels.*.name, 'tests-alone') || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1257,9 +1290,9 @@ jobs:
         # eslint.config.js encodes that decision. Full-repo lint would flag
         # untouched legacy code. PR events only: a push to main already ran
         # this on its PR.
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
         run: |
           files=$(git diff --name-only --diff-filter=ACMR \
             "origin/${BASE_REF}...HEAD" -- \
@@ -1277,10 +1310,10 @@ jobs:
         # so baseline growth is checked against the actual previous tip.
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" != "push" ]; then
             node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
@@ -1292,15 +1325,29 @@ jobs:
         # CI without blocking edits inside pre-existing >80-line screens.
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || 'main' }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" != "push" ]; then
             node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --strict
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
             node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --strict
           fi
+
+  # Tells merge-batch.yml on main that this batch ended, red or green. GitHub sends no `workflow_run` event for a run
+  # that a workflow started, but it does let a workflow start another by hand. No code from the batch runs in this job.
+  batch-ended:
+    needs: [scope, server, server-pg, server-db, server-unit, client, client-unit, client-parity, browser-previews, application-qa, native-android, native-ios, gates]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'merge-batch/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run merge-batch.yml --repo "$GITHUB_REPOSITORY" --ref main -f ended="$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # Spaces out the full runs on main (2026-12-23, owner "ok do whatever you think").
   # Measured that evening: 18 full main runs back to back in 4.2 hours used 21% of
@@ -1310,6 +1357,7 @@ jobs:
   # open: later merges stay pending and only the newest one runs next.
   # A red run skips the wait, so the commit that fixes main is tested at once.
   # Every other job must be listed in `needs`. Undo: delete this job.
+  # scripts/release-live.js reads this job by name: once it is waiting, every job above has passed.
   space-main-runs:
     needs: [scope, server, server-pg, server-db, server-unit, client, client-unit, client-parity, browser-previews, application-qa, native-android, native-ios, gates]
     if: ${{ !cancelled() && github.event_name == 'push' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}

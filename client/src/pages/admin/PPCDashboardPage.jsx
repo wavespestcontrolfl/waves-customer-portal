@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import AdminLink from "../../components/admin/AdminLink";
-import { Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
+import { ActionFeedback, Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import AdsResultsCard from "../../components/admin/AdsResultsCard";
 import { SourceLabel } from "../../components/admin/brandMarks";
@@ -31,24 +31,14 @@ function ranInPeriod(c, period) {
   return Boolean(p && PERIOD_METRICS.some((k) => Number(p[k]) > 0));
 }
 
-function SyncHealthNotice({ loadErrors }) {
+function IntegrationsLink() {
   return (
-    <div className="flex flex-col gap-2">
-      {loadErrors.length > 0 && (
-        <div role="alert" className="waves-tint-alert p-3 text-ui-body text-alert-fg font-medium">
-          Couldn&apos;t load {loadErrors.join(", ")}. What&apos;s shown may be missing or out of date -- reload to try again.
-        </div>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
-        <span>Ad platform connections and sync status live in Settings &gt; Integrations.</span>
-        <AdminLink
-          href="/admin/settings?tab=integrations&category=ads"
-          className="font-medium text-[var(--waves-ocean)] underline"
-        >
-          Open Integrations
-        </AdminLink>
-      </div>
-    </div>
+    <AdminLink
+      href="/admin/settings?tab=integrations&category=ads"
+      className="flex min-h-11 w-fit items-center text-14 font-medium text-[var(--waves-ocean)] u-focus-ring"
+    >
+      Open Integrations
+    </AdminLink>
   );
 }
 
@@ -67,7 +57,7 @@ function KpiTile({ label, value, sub, metric, toneClass = "text-ink-primary" }) 
   return (
     <UiCard className="p-4 flex flex-col gap-1">
       <div className="text-ui-body text-ink-secondary">{label}</div>
-      <div data-metric={metric} className={`text-[22px] font-medium u-nums ${toneClass}`}>{value}</div>
+      <div data-metric={metric} className={`text-22 font-medium u-nums ${toneClass}`}>{value}</div>
       {sub && <div className="text-ui-body text-ink-secondary">{sub}</div>}
     </UiCard>
   );
@@ -91,23 +81,30 @@ const GOOGLE_CHANNEL_TYPES = {
   9: "Smart", 10: "Performance Max", 11: "Local Services", 14: "Demand Gen",
 };
 
+const STORED_TYPES = { google_lsa: "Local Services", google_search: "Search" };
+
+// The type is stored as Google's number, Meta's objective (OUTCOME_TRAFFIC) or our own key.
+function campaignType(stored) {
+  const raw = String(stored ?? "");
+  if (/^\d+$/.test(raw)) return GOOGLE_CHANNEL_TYPES[Number(raw)];
+  if (STORED_TYPES[raw]) return STORED_TYPES[raw];
+  const words = raw.replace(/^OUTCOME_/, "").replace(/_/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function campaignSubtitle(c) {
-  const type = /^\d+$/.test(String(c.campaign_type ?? ""))
-    ? GOOGLE_CHANNEL_TYPES[Number(c.campaign_type)]
-    : c.campaign_type;
-  return [c.target_area, type].filter(Boolean).join(" · ");
+  return [c.target_area, campaignType(c.campaign_type)].filter(Boolean).join(" · ");
 }
 
 function budgetModeBadge(mode) {
-  if (!mode) return null;
-  if (mode === "base") return { label: "Base", tone: "neutral", cls: "text-green-700" };
+  if (!mode || mode === "base") return null;
   if (mode === "spent") return { label: "Spent", tone: "neutral", cls: "text-amber-700" };
   if (mode === "stop") return { label: "Stop", tone: "alert", cls: "" };
   return { label: mode, tone: "neutral", cls: "" };
 }
 
 function statusBadgeMeta(status) {
-  if (status === "active") return { label: "Active", tone: "strong" };
+  if (status === "active") return null;
   if (status === "paused") return { label: "Paused", tone: "neutral" };
   return { label: status || "Unknown", tone: "neutral" };
 }
@@ -138,7 +135,7 @@ function CampaignRow({ campaign }) {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {modeBadge && <Badge tone={modeBadge.tone} className={modeBadge.cls}>{modeBadge.label}</Badge>}
-          <Badge tone={badge.tone}>{badge.label}</Badge>
+          {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
         </div>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-ui-body u-nums">
@@ -172,7 +169,7 @@ function CampaignsCard({ campaigns }) {
       {active.length > 0 && paused.length > 0 && (
         <div>
           <Button variant="ghost" aria-expanded={showPaused} onClick={() => setShowPaused((v) => !v)}>
-            {showPaused ? "Hide paused" : `Show ${paused.length} paused`}
+            {showPaused ? "Hide paused" : "Show paused"}
           </Button>
         </div>
       )}
@@ -186,23 +183,23 @@ function LsaLeadsRow({ summary }) {
     <div data-qa="lsa-leads-row" className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-zinc-200 u-nums">
       <div>
         <div data-metric="lsa-leads" className="text-22 font-medium text-ink-primary">{summary.leads}</div>
-        <div className="text-ui-body text-ink-secondary">LEADS</div>
+        <div className="text-ui-body text-ink-secondary">Leads</div>
         <div className="text-ui-body text-ink-secondary">{summary.matched} of {summary.leads} matched</div>
       </div>
       <div>
         <div data-metric="lsa-booked" className="text-22 font-medium text-ink-primary">{summary.booked}</div>
-        <div className="text-ui-body text-ink-secondary">BOOKED</div>
+        <div className="text-ui-body text-ink-secondary">Booked</div>
       </div>
       <div>
         <div data-metric="lsa-recurring" className="text-22 font-medium text-ink-primary">{summary.recurring}</div>
-        <div className="text-ui-body text-ink-secondary">RECURRING</div>
+        <div className="text-ui-body text-ink-secondary">Recurring</div>
       </div>
       <div>
         <div data-metric="lsa-cost-per-won" className="text-22 font-medium text-ink-primary">
           {summary.costPerWon == null ? "--" : fmtMoney(summary.costPerWon)}
         </div>
-        <div className="text-ui-body text-ink-secondary">COST / WON</div>
-        {summary.performanceMaxPresent && <div className="text-ui-body text-ink-secondary">PMax active — CPL n/a</div>}
+        <div className="text-ui-body text-ink-secondary">Cost / won</div>
+        {summary.performanceMaxPresent && <div className="text-ui-body text-ink-secondary">PMax active: no cost per lead</div>}
       </div>
     </div>
   );
@@ -220,23 +217,26 @@ function PlatformSplit({ campaigns, lsaSummary }) {
     const ld = typeCamps.reduce((s, c) => s + (c.last30d?.conversions || 0), 0);
     return (
       <UiCard key={type} data-qa={`platform-${type}`} className="p-4 flex flex-col gap-3">
-        <h2 className="m-0 text-18 font-medium text-ink-primary"><SourceLabel kind={type === "google_lsa" ? type : "google_ads"}>{label}</SourceLabel></h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 text-18 font-medium text-ink-primary"><SourceLabel kind={type === "google_lsa" ? type : "google_ads"}>{label}</SourceLabel></h2>
+          <span className="text-ui-body text-ink-secondary">30 days</span>
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 u-nums">
           <div>
             <div className="text-22 font-medium text-ink-primary">{fmtMoney(sp)}</div>
-            <div className="text-ui-body text-ink-secondary">SPEND</div>
+            <div className="text-ui-body text-ink-secondary">Spend</div>
           </div>
           <div>
             <div data-metric="revenue" className="text-22 font-medium text-ink-primary">{fmtMoney(rv)}</div>
-            <div className="text-ui-body text-ink-secondary">GOOGLE VALUE</div>
+            <div className="text-ui-body text-ink-secondary">Google value</div>
           </div>
           <div>
             <div className="text-22 font-medium text-ink-primary">{ld}</div>
-            <div className="text-ui-body text-ink-secondary">CONVERSIONS</div>
+            <div className="text-ui-body text-ink-secondary">Conversions</div>
           </div>
           <div>
             <div data-metric="roas" className="text-22 font-medium text-ink-primary">{sp > 0 ? `${(rv / sp).toFixed(1)}x` : "--"}</div>
-            <div className="text-ui-body text-ink-secondary">GOOGLE ROAS</div>
+            <div className="text-ui-body text-ink-secondary">Google ROAS</div>
           </div>
         </div>
         {type === "google_lsa" && <LsaLeadsRow summary={lsaSummary} />}
@@ -276,7 +276,7 @@ function BreakdownRow({ row }) {
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-ui-body u-nums">
         <div>
-          <div className="text-ink-secondary">30d spend</div>
+          <div className="text-ink-secondary">Spend</div>
           <div className="font-medium text-ink-primary">{fmtMoney(row.spend)}</div>
         </div>
         <div>
@@ -311,15 +311,15 @@ function Breakdowns30dCard({ campaigns }) {
     <UiCard className="p-4 flex flex-col gap-3" data-qa="breakdowns-30d-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-18 font-medium text-ink-primary">30-day service &amp; city breakdown</h2>
-        <Button variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? "Hide breakdown" : "Show breakdown"}
+        <Button variant="ghost" aria-expanded={open} aria-label={open ? "Hide breakdown" : "Show breakdown"} onClick={() => setOpen((v) => !v)}>
+          {open ? "Hide" : "Show"}
         </Button>
       </div>
       {open && (
         <div className="flex flex-col gap-5">
           {serviceRows.length > 0 && (
             <div className="flex flex-col gap-2">
-              <div className="text-ui-body font-medium text-ink-primary">By service (30d)</div>
+              <div className="text-ui-body font-medium text-ink-primary">By service</div>
               <ul className="list-none m-0 p-0">
                 {serviceRows.map((row) => <BreakdownRow key={row.name} row={row} />)}
               </ul>
@@ -327,7 +327,7 @@ function Breakdowns30dCard({ campaigns }) {
           )}
           {cityRows.length > 0 && (
             <div className="flex flex-col gap-2 border-t border-zinc-200 pt-4">
-              <div className="text-ui-body font-medium text-ink-primary">By city (30d)</div>
+              <div className="text-ui-body font-medium text-ink-primary">By city</div>
               <ul className="list-none m-0 p-0">
                 {cityRows.map((row) => <BreakdownRow key={row.name} row={row} />)}
               </ul>
@@ -342,40 +342,52 @@ function Breakdowns30dCard({ campaigns }) {
 function CallMatchingRow({ onOpenCallBridge }) {
   return (
     <UiCard className="p-4 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <div className="text-ui-body font-medium text-ink-primary">Call matching (Bridge)</div>
-        <div className="text-ui-body text-ink-secondary">Match Google Ads calls to CRM calls and run 31-90 day rescans.</div>
-      </div>
+      <div className="text-ui-body font-medium text-ink-primary">Call matching</div>
       {onOpenCallBridge ? (
-        <Button variant="ghost" onClick={onOpenCallBridge}>Open call matching</Button>
+        <Button aria-label="Open call matching" onClick={onOpenCallBridge}>Open</Button>
       ) : (
-        <AdminLink href="/admin/ppc?tab=call-bridge" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>
-          Open call matching
+        <AdminLink href="/admin/ppc?tab=call-bridge" aria-label="Open call matching" className={buttonStyles({ density: "comfortable" })}>
+          Open
         </AdminLink>
       )}
     </UiCard>
   );
 }
 
+// The campaigns read, when it is not simply done. A retry keeps the rest of the
+// page in place: Ad results and Ad health have their own reads.
+function CampaignsLoadState({ phase, onRetry }) {
+  if (phase === "ready") return null;
+  return (
+    <UiCard className="p-4">
+      {phase === "failed"
+        ? <ActionFeedback error onRetry={onRetry}>Campaigns did not load.</ActionFeedback>
+        : <ActionFeedback>Loading campaigns...</ActionFeedback>}
+    </UiCard>
+  );
+}
+
 export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
-  const [loading, setLoading] = useState(true);
+  // first | loading | ready | failed
+  const [phase, setPhase] = useState("first");
   const [campaigns, setCampaigns] = useState([]);
   const [lsaSummary, setLsaSummary] = useState(null);
-  const [loadErrors, setLoadErrors] = useState([]);
 
-  useEffect(() => {
-    setLoading(true);
-    const failed = [];
-    const guard = (label, fallback) => () => { failed.push(label); return fallback; };
-    adminFetch("/admin/ads/campaigns")
-      .catch(guard("campaigns", { campaigns: [] }))
+  const load = useCallback(() => {
+    setPhase((current) => (current === "first" ? current : "loading"));
+    return adminFetch("/admin/ads/campaigns")
       .then((campRes) => {
         setCampaigns(campRes?.campaigns || []);
         setLsaSummary(campRes?.lsaSummary || null);
-        setLoadErrors(failed);
-        setLoading(false);
+        setPhase("ready");
+      })
+      .catch(() => {
+        setCampaigns([]);
+        setLsaSummary(null);
+        setPhase("failed");
       });
   }, []);
+  useEffect(() => { load(); }, [load]);
 
   const totals = useMemo(() => computeTotals(campaigns), [campaigns]);
   const roasNum = totals.spent > 0 ? totals.revenue / totals.spent : NaN;
@@ -383,42 +395,32 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
   const overallCPL = !totals.cplUnavailable && totals.conversions > 0 ? fmtMoney(totals.spent / totals.conversions) : "--";
   const overallCTR = totals.impressions > 0 ? fmtPct((totals.clicks / totals.impressions) * 100) : "--";
 
-  if (loading) {
+  if (phase === "first") {
     return <div className="py-12 text-center text-ui-body text-ink-secondary">Loading PPC dashboard...</div>;
   }
-  if (campaigns.length === 0) {
-    return (
-      <div className="flex flex-col gap-4">
-        <SyncHealthNotice loadErrors={loadErrors} />
-        <AdsResultsCard />
-        {!loadErrors.includes("campaigns") && (
-          <UiCard className="p-8 text-center flex flex-col gap-2">
-            <div className="text-18 font-medium text-ink-primary">No Campaigns Yet</div>
-            <div className="text-ui-body text-ink-secondary">
-              Connect your Google Ads account and add campaigns to start tracking PPC performance.
-            </div>
-          </UiCard>
-        )}
-      </div>
-    );
-  }
+  const hasCampaigns = campaigns.length > 0;
 
+  // Ad results, Ad health and Call matching each have their own read, so they
+  // stay on screen when the campaigns read fails or returns nothing.
   return (
     <UiSurface className="flex flex-col gap-5 pb-8">
-      <SyncHealthNotice loadErrors={loadErrors} />
+      <IntegrationsLink />
+      <CampaignsLoadState phase={phase} onRetry={load} />
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        <KpiTile label="7-Day Spend" value={fmtMoney(totals.spent)} sub={`of ${fmtMoney(totals.budget)} base budget`} />
-        <KpiTile label="Reported value (7d)" value={fmtMoney(totals.revenue)} sub="ad-platform conversion value, not booked revenue" metric="revenue" />
-        <KpiTile label="Reported ROAS" value={overallROAS} sub="return on ad spend" metric="roas" toneClass={roasToneClass(roasNum)} />
-        <KpiTile label="Conversions" value={fmt(totals.conversions)} sub={`${fmt(totals.clicks)} clicks`} />
-        <KpiTile label="Cost per reported conversion" value={overallCPL} sub={totals.cplUnavailable ? "unavailable — LSA includes PMax" : "all campaigns"} />
-        <KpiTile label="Avg CTR" value={overallCTR} sub="search campaigns" />
-      </div>
+      {hasCampaigns && (
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <KpiTile label="7-day spend" value={fmtMoney(totals.spent)} sub={`of ${fmtMoney(totals.budget)} base budget`} />
+          <KpiTile label="Reported value (7d)" value={fmtMoney(totals.revenue)} sub="ad-platform conversion value, not booked revenue" metric="revenue" />
+          <KpiTile label="Reported ROAS" value={overallROAS} metric="roas" toneClass={roasToneClass(roasNum)} />
+          <KpiTile label="Conversions" value={fmt(totals.conversions)} sub={`${fmt(totals.clicks)} clicks`} />
+          <KpiTile label="Cost per reported conversion" value={overallCPL} sub={totals.cplUnavailable ? "unavailable: LSA includes PMax" : undefined} />
+          <KpiTile label="Avg CTR" value={overallCTR} />
+        </div>
+      )}
 
       <AdsResultsCard />
-      <CampaignsCard campaigns={campaigns} />
-      <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />
+      {(hasCampaigns || phase === "ready") && <CampaignsCard campaigns={campaigns} />}
+      {hasCampaigns && <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />}
       <AdsHealthCard />
       <Breakdowns30dCard campaigns={campaigns} />
       <CallMatchingRow onOpenCallBridge={onOpenCallBridge} />

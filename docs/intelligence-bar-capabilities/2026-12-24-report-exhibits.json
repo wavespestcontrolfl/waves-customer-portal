@@ -1,0 +1,42 @@
+[
+  {
+    "id": "1a8deaf53b951e5dd55fe467",
+    "module": "seo",
+    "ui": {
+      "file": "client/src/pages/admin/seo/SeoExhibits.jsx",
+      "line": 62,
+      "handler": "GoogleCharts"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/seo/weekly-clicks",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "3ZBqctVCHAoPp_jfpmdi8RaEfUYHc_cN4REKtysmvTY",
+    "exception": {
+      "review": "client/src/pages/admin/seo/SeoExhibits.test.jsx",
+      "reason": "Read-only: weekly clicks from Google search for the Organic Rankings chart. Changes nothing."
+    }
+  },
+  {
+    "id": "bceb7c9df4f05c4fbafa6217",
+    "module": "seo",
+    "ui": {
+      "file": "client/src/pages/admin/seo/SeoExhibits.jsx",
+      "line": 105,
+      "handler": "load"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/analytics/trends",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "jnGbRANJZpUKB7RBJt3YCITs_2t1WTTeX5cBRdWHyaI",
+    "exception": {
+      "review": "client/src/pages/admin/seo/SeoExhibits.test.jsx",
+      "reason": "Read-only: daily website visits for the Analytics chart. Changes nothing."
+    }
+  }
+]

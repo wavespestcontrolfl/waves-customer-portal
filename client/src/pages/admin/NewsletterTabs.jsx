@@ -30,6 +30,10 @@ import {
   Checkbox,
   UiSurface,
 } from "../../components/ui";
+import { BarColumns, Exhibit } from "../../components/dashboard/exhibits";
+import { MIN_BASE } from "../../lib/chartHeadlines";
+import { newsletterHeadline } from "../../lib/salesHeadlines";
+import { formatETDate } from "../../lib/timezone";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Mirrors the server QUIZ_TOKEN_PATTERN (newsletter-quiz.js) — matches
@@ -113,6 +117,23 @@ function adminFetch(path, options = {}) {
 }
 
 // ── History ────────────────────────────────────────────────────────
+
+// The last 8 newsletters that have had two days to be opened. A newer or tiny send would read as a false drop.
+const OPEN_WAIT_MS = 48 * 60 * 60 * 1000;
+function OpenRates({ sends }) {
+  const rows = sends
+    .filter((s) => s.status === "sent" && s.sent_at && s.delivered_count >= MIN_BASE && s.rates?.openRate != null)
+    .filter((s) => Date.now() - new Date(s.sent_at).getTime() >= OPEN_WAIT_MS)
+    .sort((a, b) => new Date(a.sent_at) - new Date(b.sent_at))
+    .slice(-8)
+    .map((s) => ({ key: s.id, value: s.rates.openRate, label: formatETDate(s.sent_at, { month: "short", day: "numeric" }) }));
+  if (rows.length < 3) return null;
+  return (
+    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" label="Open rate" headline={newsletterHeadline(rows.map((row) => row.value))}>
+      <BarColumns rows={rows} format={(rate) => `${Math.round(rate * 100)}%`} />
+    </Exhibit>
+  );
+}
 
 // History reads the page-level /sends payload (NewsletterPage re-reads it
 // when History opens, on focus, on an interval and after any action here),
@@ -281,9 +302,6 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
             <h3 className="text-16 font-medium text-zinc-900">
               Past sends
             </h3>{" "}
-            <p className="text-ui-body text-ink-tertiary mt-0.5">
-              Delivery health, scheduling, and subject-line results.
-            </p>{" "}
           </div>{" "}
           <span className="text-ui-body text-ink-tertiary u-nums">
             {sends.length} campaign{sends.length === 1 ? "" : "s"}
@@ -291,6 +309,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
         </div>
         {aggregate && aggregate.campaignCount > 0 && (
           <div className="border-b border-hairline border-zinc-200">
+            <OpenRates sends={sends} />
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-px bg-zinc-200">
               <AggStat
                 label="Delivery"

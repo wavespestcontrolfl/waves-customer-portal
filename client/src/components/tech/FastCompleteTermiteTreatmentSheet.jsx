@@ -2,7 +2,8 @@
 //
 // Fast Complete for TERMITE TREATMENTS (trenching, liquid, foam and spot visits),
 // laid out like the lawn and tree & shrub sheets (owner 2026-12-23): a note, the
-// photos, how the work was done, the products, the posted notice, who was home.
+// photos (optional), the feet and trench, the products, the posted notice, who was home. How the work was done and the
+// foundation are not asked (owner 2026-12-24): the booked service says the first unless the note does, and the second is left to the note.
 // New-construction pre-treats, WDO and the slab certificate keep the full form.
 //
 // The visit stays a TYPED termite_treatment completion through the full
@@ -18,23 +19,24 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/termite-treatment/fast-context. The sheet itself is shared
 // with the termite inspection (FastCompleteTermiteParts.jsx).
-import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useId, useMemo, useState } from 'react';
-import { amountText, categoryLabel, productUnits } from '../../lib/fast-complete-products';
+import { amountText, productUnits } from '../../lib/fast-complete-products';
 import {
-  FOUNDATIONS, PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
+  PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
-import { AmountEntry, OtherProductButton, ProductTileButton, useProductPicker } from './FastCompleteParts';
+import { AmountEntry, OtherProductButton, useProductPicker } from './FastCompleteParts';
+import ProductList, { useOpenProduct } from './ProductList';
+import ProductsHead from './ProductsHead';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Button, Input } from '../ui';
 
 const WORK = 'termite treatment';
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
 const PHOTO_SLOTS = [
-  { key: 'termite_before', label: 'Before', required: true, caption: 'The area before you treat', photoType: 'before' },
-  { key: 'termite_after', label: 'After', required: true, caption: 'The finished work', photoType: 'after' },
-  { key: 'termite_notice', label: 'Posted notice', required: false, caption: 'The notice where you placed it', photoType: 'after', reportCaption: 'Posted notice' },
+  { key: 'termite_before', label: 'Before', caption: 'The area before you treat', photoType: 'before' },
+  { key: 'termite_after', label: 'After', caption: 'The finished work', photoType: 'after' },
+  { key: 'termite_notice', label: 'Posted notice', caption: 'The notice where you placed it', photoType: 'after', reportCaption: 'Posted notice' },
 ];
 
 // The tech's words for the typed form's posted_notice options.
@@ -61,7 +63,9 @@ function treatmentContext(data) {
     products,
     rows: protocolRows(products),
     work: WORK_CHOICES.some((choice) => choice.value === data?.bookedWork) ? data.bookedWork : 'trench',
-    tracedFeet: Number(data?.tracedFeet) > 0 ? Number(data.tracedFeet) : null,
+    // The tech's own trace, else the feet on file for the home.
+    feet: [data?.tracedFeet, data?.homeFeet].map(Number).find((feet) => feet > 0) || '',
+    depth: Number(data?.quotedDepthFt) > 0 ? String(data.quotedDepthFt) : USUAL_DEPTH_FT,
   };
 }
 
@@ -81,11 +85,10 @@ function noticeHold(work, notice) {
   return isSoilRun(work) && notice !== 'Yes' ? 'Post the notice, then tap Yes.' : '';
 }
 
-// Trench and rod work: the feet, foundation and depth come before any gallons.
+// Trench and rod work: the feet and depth come before any gallons.
 function missingSoil(form) {
   if (!isSoilRun(form.work)) return '';
   if (!(Number(form.feet) > 0)) return 'Enter the feet treated.';
-  if (!form.foundation) return 'Pick the foundation type.';
   return Number(form.depth) > 0 ? '' : 'Enter the treatment depth.';
 }
 
@@ -118,8 +121,9 @@ export default function FastCompleteTermiteTreatmentSheet(props) {
 
 function TreatmentForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
-  const state = useTermiteForm({ service, initial: { work: ctx.work, feet: ctx.tracedFeet ? String(ctx.tracedFeet) : '', foundation: '', depth: '', notice: '' }, readNote: readTermiteNote });
-  const { form, setField, said, heard } = state;
+  const state = useTermiteForm({ service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: '' }, readNote: readTermiteNote });
+  const { setField, said, heard } = state;
+  const form = useMemo(() => ({ ...state.form, work: heard.work || ctx.work }), [state.form, heard.work, ctx.work]);
   const products = useProductRows(ctx, form);
   const { active } = products;
   const picker = useProductPicker({ products: ctx.products, commonProducts: [], rows: products.rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
@@ -131,7 +135,7 @@ function TreatmentForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      placeholder="What you treated, where, and what you saw"
+      placeholder="What you treated and saw"
       slots={PHOTO_SLOTS}
       state={state}
       heardNames={[said.termite, ...said.evidence, ...said.areas].filter(Boolean)}
@@ -142,8 +146,7 @@ function TreatmentForm(props) {
       applicationsRecorded={active.length > 0}
       picker={picker}
     >
-      <ChoiceChips title="How" choices={WORK_CHOICES} value={form.work} locked={locked} onPick={(value) => setField('work', value)} />
-      {isSoilRun(form.work) && <SoilSection form={form} traced={ctx.tracedFeet} locked={locked} setField={setField} />}
+      {isSoilRun(form.work) && <SoilSection form={form} locked={locked} setField={setField} />}
       <ProductsSection products={products} work={form.work} locked={locked} picker={picker} />
       <ChoiceChips title="Notice posted?" columns={3} choices={NOTICE_CHOICES} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
     </TermiteVisitForm>
@@ -157,48 +160,32 @@ function tileDetail(row) {
   return [row.where, 'Tap if applied'].filter(Boolean).join(' · ');
 }
 
-function SoilSection({ form, traced, locked, setField }) {
+function SoilSection({ form, locked, setField }) {
   const size = trenchSize(form);
-  const gallons = labelGallons(form);
   const box = (label, key, value = form[key]) => <NumberBox label={label} value={value} locked={locked} onChange={(next) => setField(key, next)} />;
   return (
-    <>
-      <ChoiceChips title="Foundation" columns={3} choices={FOUNDATIONS} value={form.foundation} locked={locked} onPick={(value) => setField('foundation', value)} />
-      <section className="tech-visit-choice-section">
-        <div className="tech-product-editor-actions">
-          {box('Feet treated', 'feet')}
-          {box('Treatment depth (ft)', 'depth')}
-        </div>
-        {traced && Number(form.feet) === traced && <p className="tech-visit-muted">From your map trace</p>}
-        <p className="tech-visit-muted">{gallons ? `${gallons} gal of mix: 4 gal per 10 ft, per foot of depth` : 'Depth is from the ground to the top of the footing, not the trench you dug.'}</p>
-        {size && (
-          <div className="tech-product-editor-actions">
-            {box('Trench width (in)', 'trenchWidth', size.width)}
-            {box('Trench depth (in)', 'trenchDepth', size.depth)}
-          </div>
-        )}
-      </section>
-    </>
+    <section className="tech-visit-choice-section">
+      <div className="tech-product-editor-actions">
+        {box('Feet treated', 'feet')}
+        {box('Treatment depth (ft)', 'depth')}
+        {size && box('Trench width (in)', 'trenchWidth', size.width)}
+        {size && box('Trench depth (in)', 'trenchDepth', size.depth)}
+      </div>
+    </section>
   );
 }
 
 function ProductsSection({ products, work, locked, picker }) {
-  const { rows, active, updateRow, removeRow } = products;
+  const { rows, updateRow, removeRow } = products;
+  const [openId, setOpenId] = useOpenProduct(rows);
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-        {rows.some((row) => !row.added) && <span className="tech-visit-muted">Termite protocol</span>}
-      </div>
-      {picker.inlineSearch}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
-        {rows.map((row) => (
-          <ProductTileButton key={row.productId} row={row} detail={tileDetail(row)} off={!row.active} added={row.added && row.active} ariaProps={{ 'aria-pressed': row.active }} disabled={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />
-        ))}
-      </div>
-      {active.map((row) => (
-        <ProductEditor key={row.productId} row={row} soilMixes={hasSoilMixes(row, work)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />
-      ))}
+      <ProductsHead search={picker.inlineSearch} />
+      <ProductList
+        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
+        onActive={(row, active) => updateRow(row.productId, { active })}
+        editor={(row) => <ProductEditor row={row} soilMixes={hasSoilMixes(row, work)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />}
+      />
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}
     </section>
   );
@@ -234,17 +221,11 @@ function recordLine(row) {
 }
 
 function ProductEditor({ row, soilMixes, locked, onChange, onRemove }) {
-  const nameId = useId();
   const amountId = useId();
   const mix = row.info.kind === 'mix';
   const line = recordLine(row);
   return (
-    <div role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{categoryLabel(row.product)}</span>
-      </div>
+    <div className="tech-product-editor">
       {mix ? (
         <NumberBox label="Gallons of mix" value={row.gallons} locked={locked} onChange={(gallons) => onChange({ gallons })} />
       ) : (

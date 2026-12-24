@@ -82,6 +82,7 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/tidy$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/outcome$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/when$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
   // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },
@@ -279,6 +280,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
   // The Truck page: the route gives a technician only their own truck and visits.
   { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
+  // Its Find gas and Add stop: the route plans only the login's own day, whatever the request names (tech-truck-day.js).
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(gas|stops)$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];

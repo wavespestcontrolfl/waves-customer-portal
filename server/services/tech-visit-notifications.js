@@ -48,7 +48,7 @@ const logger = require('./logger');
 const { stampedLine2Sql } = require('./stamped-address');
 const { gateEnvValue } = require('../config/feature-gates');
 const { isAssignable } = require('./technician-eligibility');
-const { parseETDateTime, TZ, etParts, etDateString } = require('../utils/datetime-et');
+const { parseETDateTime, TZ, etParts, etDateString, addETDays } = require('../utils/datetime-et');
 const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('./call-booking-source-actions');
 const { awaitingCustomerPick } = require('./scheduling/self-serve-notice');
 const { NOTICES_URL, visitAlertUrl } = require('./field-links');
@@ -346,7 +346,8 @@ function fitBody(text) {
 const SIGN_IN_STANDS_SQL = "CASE WHEN jsonb_typeof(ps.subscription_data::jsonb->'session_exp') = 'number' "
   + "THEN (ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM clock_timestamp()) ELSE false END";
 const routeData = (value) => (typeof value === 'string' ? value : JSON.stringify(value ?? null));
-function namedDeviceRows(technicianId, conn) {
+// `signInStands`: a caller with a longer sign-in of its own, which it checks itself, passes 'true' (glasses-commands.js).
+function namedDeviceRows(technicianId, conn, signInStands = SIGN_IN_STANDS_SQL) {
   const { STAFF_APP_BUNDLE_ID } = require('./apns');
   const { staffMfaPushFilter } = require('./push-notifications');
   return staffMfaPushFilter(conn('push_subscriptions as ps')
@@ -357,7 +358,7 @@ function namedDeviceRows(technicianId, conn) {
     .whereRaw('ps.staff_token_version = t.auth_token_version')
     .whereRaw("ps.subscription_data::jsonb->>'topic' = ?", [STAFF_APP_BUNDLE_ID])
     .whereRaw('NOT EXISTS (SELECT 1 FROM push_subscriptions o WHERE o.id <> ps.id AND lower(o.device_token) = lower(ps.device_token))')
-    .whereRaw(SIGN_IN_STANDS_SQL))
+    .whereRaw(signInStands))
     .select('ps.id', 'ps.device_token', 'ps.subscription_data');
 }
 const deviceMap = (rows = []) => new Map(rows.map((row) => [String(row.id), { token: row.device_token, data: routeData(row.subscription_data) }]));
@@ -657,6 +658,13 @@ async function newerCardExists(notice, conn) {
 // `liveBody()`, when given, is the details as the visit reads at this
 // recheck (the row checkCurrent just read), or null to keep the written one;
 // { title, body } when a verified device's title names the customer.
+// The push's kind (alert-sounds.js): a change that touches neither today nor tomorrow is its own, and starts on the list.
+function visitAlertKind(kind, payloads) {
+  const tomorrow = etDateString(addETDays(new Date(), 1));
+  const soon = ({ date, previous_date: left, prior_day_unknown: unknown }) => !date || unknown || date <= tomorrow || (left && left <= tomorrow);
+  return payloads.some(soon) ? `tech_visit_${kind}` : 'tech_visit_later';
+}
+
 async function pushCard(notice, { checkCurrent = null, liveBody = null, failClosedOnError = false } = {}) {
   try {
     const PushService = require('./push-notifications');
@@ -667,6 +675,7 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
       url: notice.url || NOTICES_URL,
       tag: `visit-${notice.visitId}`,
       priority: 'high',
+      techAlert: notice.kind ? visitAlertKind(notice.kind, [notice.card || {}]) : 'tech_leave_now', // no kind = the detector's tracking notice
       alertRef: require('./shown-alerts').alertRef('card', notice.cardId || []),
     };
     const firstLineOnly = { ...push, body: '' };
@@ -727,7 +736,7 @@ async function deliver(notices) {
       // A push that goes out now says what its card was just written with.
       if (card) {
         const parts = partsFromCard(card.payload, n.kind);
-        written.push({ ...n, cardId: card.id || null, pushBody: fitBody(pushDetail(parts)), url: visitPushUrl(n.kind, n.visitId, parts),
+        written.push({ ...n, cardId: card.id || null, card: card.payload, pushBody: fitBody(pushDetail(parts)), url: visitPushUrl(n.kind, n.visitId, parts),
           previousWhen: card.payload.previous_when || null });
       }
       else dropped += 1;
@@ -987,21 +996,25 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
   const byTech = new Map();
   for (const row of claimed) {
     const key = String(row.technician_id);
-    byTech.set(key, [...(byTech.get(key) || []), row.id]);
+    byTech.set(key, [...(byTech.get(key) || []), row]);
   }
   const PushService = require('./push-notifications');
   let pushed = 0;
-  for (const [technicianId, ids] of byTech) {
-    const n = ids.length;
+  for (const [technicianId, rows] of byTech) {
+    const ids = rows.map((row) => row.id);
     let delivered;
     try {
-      delivered = heldPushDelivered(await PushService.sendToAdminUser(technicianId, {
+      const quiet = await quietKinds(technicianId, rows);
+      const told = rows.filter((row) => !quiet.has(heldAlert(row)));
+      const n = told.length;
+      delivered = n > 0 && heldPushDelivered(await PushService.sendToAdminUser(technicianId, {
         title: `Auto-dispatch moved ${n} visit${n === 1 ? '' : 's'}`,
         body: '',
         url: NOTICES_URL,
         tag,
         priority: 'high',
-        alertRef: require('./shown-alerts').alertRef('card', ids),
+        techAlert: sharedAlert(told.map(heldAlert)),
+        alertRef: require('./shown-alerts').alertRef('card', told.map((row) => row.id)),
       }));
     } catch (err) {
       logger.warn(`[tech-visit-notifications] auto-dispatch summary push failed for tech ${technicianId}: ${err.message}`);
@@ -1062,6 +1075,20 @@ function bundleTitle(kinds) {
   return `${n} visits on your route changed`;
 }
 
+// The kind a held card's banner follows on the notification settings (alert-sounds.js TECH_ALERT_SOUNDS). A card held for
+// an auto-dispatch run is a move. A push for several takes one that touches today or tomorrow first.
+const heldAlert = (row) => visitAlertKind(row.payload.push_bundle?.kind || 'rescheduled', [row.payload]);
+const sharedAlert = (alerts) => alerts.find((alert) => alert !== 'tech_visit_later') || alerts[0];
+
+// The kinds in this bundle whose banner the technician turned down: their cards stay in the feed, and no push names them.
+async function quietKinds(technicianId, rows) {
+  const quiet = new Set();
+  for (const alert of new Set(rows.map(heldAlert))) {
+    if (await require('./alert-choice-scope').turnedDown(technicianId, alert)) quiet.add(alert);
+  }
+  return quiet;
+}
+
 // A held card as the notice its own push would have carried.
 function bundledNotice(technicianId, row) {
   const held = row.payload.push_bundle || {};
@@ -1072,6 +1099,7 @@ function bundledNotice(technicianId, row) {
     snapshot: held.snapshot || null,
     previousStatus: held.previous_status || null,
     cardId: row.id,
+    alert: heldAlert(row),
     pushTitle: PUSH_TITLE_BY_KIND[held.kind],
     parts: partsFromCard(row.payload, held.kind),
   };
@@ -1093,7 +1121,7 @@ const ON_ROUTE_KINDS = new Set(['assigned', 'rescheduled']);
 // (pushStillCurrent). Otherwise the notice to announce. It never depends on
 // the order of the bundle's own cards: a tie on created_at cannot pick the
 // wrong one (Codex #6459 r1).
-async function visitNotice(technicianId, visitId, cards, conn) {
+async function visitNotice(technicianId, visitId, cards, conn, quiet) {
   const ids = cards.map((card) => card.id);
   const later = await conn('tech_notifications as n')
     .where('n.technician_id', technicianId)
@@ -1106,7 +1134,7 @@ async function visitNotice(technicianId, visitId, cards, conn) {
   const open = new Set((await conn('tech_notifications').whereIn('id', ids).whereNull('dismissed_at').select('id')).map((row) => String(row.id)));
   const standing = [];
   for (const card of cards) {
-    if (!open.has(String(card.id))) continue;
+    if (!open.has(String(card.id)) || quiet.has(heldAlert(card))) continue;
     const notice = bundledNotice(technicianId, card);
     const row = await standingRow(notice, conn);
     if (!row) continue;
@@ -1127,6 +1155,7 @@ async function visitNotice(technicianId, visitId, cards, conn) {
 // visit whose recheck ERRORS stays in (owner steer: a missed alert is worse
 // than a rare stale one), unverified: the push then names no visit.
 async function bundlePlan(technicianId, rows, conn) {
+  const quiet = await quietKinds(technicianId, rows);
   const byVisit = new Map();
   for (const row of rows) {
     const key = String(row.payload.visit_id);
@@ -1134,12 +1163,14 @@ async function bundlePlan(technicianId, rows, conn) {
   }
   const plan = [];
   for (const [visitId, cards] of byVisit) {
+    const told = cards.filter((card) => !quiet.has(heldAlert(card)));
+    const cardIds = told.map((card) => card.id);
     try {
-      const notice = await visitNotice(technicianId, visitId, cards, conn);
-      if (notice) plan.push(notice);
+      const notice = await visitNotice(technicianId, visitId, cards, conn, quiet);
+      if (notice) plan.push({ ...notice, cardIds });
     } catch (err) {
       logger.warn(`[tech-visit-notifications] bundle recheck failed for visit ${visitId} (${errorTag(err)}); keeping it, unnamed`);
-      plan.push({ ...bundledNotice(technicianId, cards[cards.length - 1]), unverified: true });
+      if (told.length) plan.push({ ...bundledNotice(technicianId, told[told.length - 1]), cardIds, unverified: true });
     }
   }
   return plan;
@@ -1253,7 +1284,8 @@ async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   const plan = await bundlePlan(technicianId, rows, db);
   if (!plan.length) return false;
   const ids = rows.map((row) => row.id);
-  const push = { ...bundlePush(plan), alertRef: require('./shown-alerts').alertRef('card', ids) };
+  // A mixed bundle is a change to the route: its soonest-written card's kind stands for it, one that touches today or tomorrow first.
+  const push = { ...bundlePush(plan), techAlert: sharedAlert(plan.map((notice) => notice.alert)), alertRef: require('./shown-alerts').alertRef('card', plan.flatMap((notice) => notice.cardIds)) };
   const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;
@@ -1767,5 +1799,5 @@ module.exports = {
   staleVisitCardSql,
   rankedVisitCards,
   refreshVisitCards,
-  _test: { setCurrentAutoDispatchRun: (id) => { currentAutoDispatchRun = id; }, formatWhen, composeCard, describeActor, visitQueues, pushStillCurrent, newerCardExists, liveCard, moverText, pushDetail, partsFromVisit, fitBody, BODY_BYTE_BUDGET },
+  _test: { visitAlertKind, setCurrentAutoDispatchRun: (id) => { currentAutoDispatchRun = id; }, formatWhen, composeCard, describeActor, visitQueues, pushStillCurrent, newerCardExists, liveCard, moverText, pushDetail, partsFromVisit, fitBody, BODY_BYTE_BUDGET },
 };

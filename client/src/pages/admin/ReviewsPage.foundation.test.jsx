@@ -133,7 +133,7 @@ describe("Reviews workspace foundation", () => {
     vi.stubGlobal("fetch", fetch);
 
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     expect(labels("Reviews section")).toEqual(["Reviews", "Requests", "Incentives", "Texts", "GBP"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Requests" }));
@@ -160,9 +160,10 @@ describe("Reviews workspace foundation", () => {
         ),
       ).toBe(true),
     );
-    expect(
-      await screen.findByText("Flat $15 bonus per confirmed Google review."),
-    ).toBeInTheDocument();
+    expect((await screen.findByText("Bonus per review")).nextElementSibling).toHaveTextContent("$15");
+    // Totals and rules show when the tab opens: nothing sits behind a closed section.
+    for (const label of ["Pending", "Earned", "Paid", "Active since", "Cap per technician"]) expect(screen.getByText(label)).toBeVisible();
+    expect(document.querySelector("details")).toBeNull();
 
     const period = screen.getByRole("combobox");
     expect(period).toHaveValue("30");
@@ -195,7 +196,7 @@ describe("Reviews workspace foundation", () => {
 
     window.history.pushState({}, "", "/admin/reviews?tab=outreach");
     render(<ReviewsPage />);
-    expect(await screen.findByText("No reviews match your filters")).toBeInTheDocument();
+    expect(await screen.findByText("0 reviews")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reviews", current: "page" })).toBeInTheDocument();
   });
 
@@ -223,7 +224,7 @@ describe("Reviews workspace foundation", () => {
     }));
     window.history.pushState({}, "", "/admin/reviews?responded=all&review=rev-bell");
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     expect(labels("Reviews views")).toEqual(["Open", "Replied", "Removed", "All"]);
     expect(screen.getByRole("button", { name: "All", current: "page" })).toBeInTheDocument();
     expect(urls.at(-1)).toContain("review=rev-bell");
@@ -284,7 +285,7 @@ describe("Reviews workspace foundation", () => {
     vi.stubGlobal("fetch", fetch);
 
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     fireEvent.click(await screen.findByRole("button", { name: "Match" }));
     expect(await screen.findByText("Synthetic candidate failure")).toBeInTheDocument();
@@ -364,7 +365,7 @@ describe("Reviews workspace foundation", () => {
     vi.stubGlobal("fetch", fetch);
 
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     fireEvent.click(await screen.findByRole("button", { name: "Match" }));
     await screen.findByText("Dana Fenwick");
@@ -429,7 +430,7 @@ describe("Reviews workspace foundation", () => {
     vi.stubGlobal("fetch", fetch);
 
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("Possibly Dana Fenwick: close name")).toBeInTheDocument();
 
@@ -471,16 +472,17 @@ describe("Reviews workspace foundation", () => {
       [payout("p-ok"), payout("p-over", { overMonthlyCap: true })],
     ));
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
-    expect(screen.getByText("Over monthly cap \u2014 not paid")).toBeInTheDocument();
-    expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.getByText("Over monthly cap: not paid")).toBeInTheDocument();
+    // The total's label and the one payable row's status.
+    expect(screen.getAllByText("Pending")).toHaveLength(2);
 
     revisit();
     vi.stubGlobal("fetch", incentives({ enabled: true, amountCents: 500, monthlyCapCount: null }, []));
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("No monthly cap")).toBeInTheDocument();
 
@@ -496,7 +498,7 @@ describe("Reviews workspace foundation", () => {
       throw new Error(`Unexpected request: ${path}`);
     }));
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText(/Synthetic policy failure/)).toBeInTheDocument();
     expect(screen.queryByText("No monthly cap")).toBeNull();
@@ -518,7 +520,7 @@ describe("Reviews workspace foundation", () => {
       throw new Error(`Unexpected request: ${path}`);
     }));
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
     failing = true;
@@ -541,7 +543,7 @@ describe("Reviews workspace foundation", () => {
       }
       throw new Error(`Unexpected request: ${path}`);
     }));
-    const unknownShown = () => ["Pending Payroll", "Not configured", "No eligible post-launch Google reviews yet.", "Unavailable", /bonus per confirmed/]
+    const unknownShown = () => ["Pending", "Unmatched", "Bonus per review", "Not configured", "Unavailable"]
       .filter((text) => screen.queryByText(text));
     window.history.pushState({}, "", "/admin/reviews?tab=incentives");
     const first = render(<ReviewsPage />);
@@ -558,11 +560,11 @@ describe("Reviews workspace foundation", () => {
     down = null;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
-    expect(screen.getByText("Pending Payroll")).toBeInTheDocument();
+    expect(screen.getByText("Pending")).toBeInTheDocument();
     expect(screen.queryByText(/Synthetic incentives failure/)).toBeNull();
   }, 30000);
 
-  it("a successful Run Attribution replaces a failed or old cap on the card", async () => {
+  it("a successful Refresh replaces a failed or old cap on the card", async () => {
     let incentivesOk = false;
     let syncCap = 15;
     const dashboard = (cap) => ({ summary: { confirmedGoogleReviews: 1 }, payouts: [], leaderboard: [], policy: { enabled: true, amountCents: 1500, monthlyCapCount: cap } });
@@ -579,18 +581,18 @@ describe("Reviews workspace foundation", () => {
       throw new Error(`Unexpected request: ${path}`);
     }));
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText(/Synthetic policy failure/)).toBeInTheDocument();
     // A successful sync response carries the policy: the card shows the cap.
-    fireEvent.click(await screen.findByRole("button", { name: /Run Attribution/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
     // A run answers for the window it started with, so the window waits for it.
     expect(screen.getByRole("combobox", { name: "Time window" })).toBeDisabled();
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Time window" })).toBeEnabled();
     // A changed cap in the next sync response replaces the old one.
     syncCap = 10;
-    fireEvent.click(screen.getByRole("button", { name: /Run Attribution/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("10 reviews a month")).toBeInTheDocument();
     expect(screen.queryByText("15 reviews a month")).toBeNull();
     incentivesOk = true;
@@ -623,7 +625,7 @@ describe("Reviews workspace foundation", () => {
       throw new Error(`Unexpected request: ${path}`);
     }));
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     fireEvent.click(await screen.findByRole("button", { name: /Mark Pending Paid/ }));
     expect(posts).toEqual([]);
@@ -633,6 +635,38 @@ describe("Reviews workspace foundation", () => {
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/reviews/incentives/mark-paid"]));
     expect(posts[0].body).toEqual({ ids: ["p-ok"] });
     expect(await screen.findByText("Marked 1 paid; 2 skipped (over the monthly cap)")).toBeInTheDocument();
+  });
+
+  it("Incentives reads in staff words: office name, plain reason, bonuses ranked as bars, no explaining cards", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("/admin/reviews/incentives/attribution-queue?")) {
+        return response({ items: [{ id: "q-1", reviewerName: "Fixture Reviewer", reason: "missing_customer", starRating: 5, locationId: "bradenton", reviewCreatedAt: "2027-01-10T15:00:00Z" }] });
+      }
+      if (path.includes("/admin/reviews/incentives?")) {
+        return response({
+          summary: { confirmedGoogleReviews: 2, pendingCents: 1500, pendingCount: 1 },
+          payouts: [],
+          leaderboard: [{ technicianId: "t-1", technicianName: "Sample Alpha", earnedCents: 3000, reviewCount: 2 }],
+          policy: { enabled: true, amountCents: 1500, monthlyCapCount: 15 },
+        });
+      }
+      if (path.includes("/admin/reviews")) {
+        return response({ reviews: [], locations: [], stats: { totalReviews: 0, avgRating: 0, unresponded: 0, responded: 0 } });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+    window.history.pushState({}, "", "/admin/reviews?tab=incentives");
+    const { container } = render(<ReviewsPage />);
+    expect(await screen.findByText("No customer matched")).toBeInTheDocument();
+    expect(screen.getByText(/Lakewood Ranch$/)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/bradenton|missing.customer|Technician Review Incentives|No payout rows|No attributed|Attribution/);
+    const board = within(screen.getByRole("list", { name: "Leaderboard" }));
+    expect(board.getByText("Sample Alpha")).toBeInTheDocument();
+    expect(board.getByText("$30")).toBeInTheDocument();
+    expect(board.getByText("2 reviews")).toBeInTheDocument();
+    expect(screen.getByText("Pending").nextElementSibling).toHaveTextContent("$15");
+    expect(screen.getByText("1 unpaid")).toBeInTheDocument();
   });
 
   it("Post now requires confirmation with exact draft text, blocks double-click, and disables blind Post now without a draft", async () => {
@@ -732,11 +766,11 @@ describe("Reviews workspace foundation", () => {
     }));
 
     render(<ReviewsPage />);
-    await screen.findByText("No reviews match your filters");
+    await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
 
     // $0 amountCents is preserved (not coerced to $5 or $15).
-    expect(await screen.findByText("Flat $0 bonus per confirmed Google review.")).toBeInTheDocument();
+    expect((await screen.findByText("Bonus per review")).nextElementSibling).toHaveTextContent("$0");
     expect(screen.getByText(/Showing 50 of 55 payouts/)).toBeInTheDocument();
     expect(screen.queryByText("Tech 55")).toBeNull();
 
@@ -748,9 +782,11 @@ describe("Reviews workspace foundation", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(posts).toEqual([]);
 
-    // Expanding shows row 55.
-    fireEvent.click(screen.getByRole("button", { name: "Show all 55" }));
+    // Load lists the rest (row 55), then the notice and its button are gone.
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Tech 55")).toBeInTheDocument();
+    expect(screen.queryByText(/Showing 50 of 55 payouts/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
   });
 
   it("offers no Skip auto or Dismiss while Google has not said whether the reply landed", async () => {
@@ -775,6 +811,45 @@ describe("Reviews workspace foundation", () => {
     expect(waiting.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });
 
+  it("a removed review with no reply shows its badge and no empty reply block", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      reviews: [
+        { id: "rev-gone", reviewerName: "Quinn Removed", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          missingSince: "2026-12-01T15:00:00.000Z" },
+      ],
+      locations: [],
+      stats: { totalReviews: 1, avgRating: 5, unresponded: 0, responded: 0 },
+    })));
+    window.history.pushState({}, "", "/admin/reviews?tab=removed");
+    render(<ReviewsPage />);
+    const card = (await screen.findByText("Quinn Removed")).closest('[id="review-rev-gone"]');
+    expect(within(card).getByText("Removed from Google")).toBeInTheDocument();
+    for (const name of ["Reply", "AI Reply", "Dismiss"]) expect(within(card).queryByRole("button", { name })).toBeNull();
+    // Nothing is in the reply block, so its rule line and gap do not draw.
+    const replyBlock = card.querySelector(".border-t");
+    expect(replyBlock).toBeEmptyDOMElement();
+    expect(replyBlock).toHaveClass("empty:hidden");
+  });
+
+  it("Open leaves out a review Google removed: it is under Removed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      reviews: [
+        { id: "rev-open", reviewerName: "Avery Waiting", reviewText: "Sample", starRating: 5, locationId: "sarasota" },
+        { id: "rev-gone", reviewerName: "Quinn Removed", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          missingSince: "2026-12-01T15:00:00.000Z" },
+      ],
+      locations: [],
+      stats: { totalReviews: 1, avgRating: 5, unresponded: 1, responded: 0 },
+    })));
+    render(<ReviewsPage />);
+    expect(await screen.findByText("Avery Waiting")).toBeInTheDocument();
+    expect(screen.queryByText("Quinn Removed")).toBeNull();
+    expect(screen.getByText("1 review")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Removed" }));
+    expect(await screen.findByText("Quinn Removed")).toBeInTheDocument();
+    expect(screen.queryByText("Avery Waiting")).toBeNull();
+  });
+
   it("a dismissed review leaves the count of reviews still waiting on a reply", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => (options.method === "POST"
       ? response({ success: true })
@@ -788,8 +863,12 @@ describe("Reviews workspace foundation", () => {
       }))));
     render(<ReviewsPage />);
     const card = within((await screen.findByText("Riley Open")).closest('[id="review-rev-a"]'));
-    const waiting = () => screen.getByText("No Portal Reply").nextElementSibling;
+    const waiting = () => screen.getByText("No reply").nextElementSibling;
     expect(waiting()).toHaveTextContent(/^2$/);
+    // Every review total shows when the tab opens: nothing sits behind a closed section.
+    expect(screen.getByText("New This Month")).toBeVisible();
+    expect(screen.getByText("0 of 2 replied")).toBeVisible();
+    expect(document.querySelector("details")).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Dismiss this review?" })).getByRole("button", { name: "Dismiss Review" }));
     await waitFor(() => expect(screen.queryByText("Riley Open")).toBeNull());
@@ -891,8 +970,7 @@ describe("Reviews workspace foundation", () => {
 
       // Submitting reply updates stats: unresponded 1 -> 0, responded 0 -> 1.
       fireEvent.click(screen.getByRole("button", { name: "Reply" }));
-      await waitFor(() => expect(screen.getByText("1 of 1 replied")).toBeInTheDocument());
-      expect(screen.getByText("100%")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText("1 of 1 replied")).toBeVisible());
     } finally {
       window.history.replaceState({}, "", "/");
     }
@@ -975,4 +1053,26 @@ it("keeps the phone search and the open reply queue while clearing the review fi
   expect(search).toHaveValue("Taylor");
   expect(screen.getByRole("combobox", { name: "Rating" })).toHaveValue("all");
   expect(screen.getByRole("button", { name: "Open", current: "page" })).toBeInTheDocument();
+});
+
+it("Copy on an office shows the link when the browser refuses the copy, and confirms a copy that works", async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+  vi.stubGlobal("fetch", vi.fn(async () => response({
+    reviews: [],
+    locations: [{ id: "venice", name: "Venice", reviewUrl: "https://example.test/venice-review" }],
+    stats: {},
+  })));
+  render(<ReviewsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(await screen.findByText("Could not copy. The link for Venice: https://example.test/venice-review")).toBeInTheDocument();
+  expect(writeText).toHaveBeenCalledWith("https://example.test/venice-review");
+  // It used to open the link in a new tab without a word.
+  expect(opened).not.toHaveBeenCalled();
+  // A copy that works still says so.
+  fireEvent.click(screen.getByRole("button", { name: "OK" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  expect(await screen.findByText("Review link for Venice copied to clipboard!")).toBeInTheDocument();
+  opened.mockRestore();
 });

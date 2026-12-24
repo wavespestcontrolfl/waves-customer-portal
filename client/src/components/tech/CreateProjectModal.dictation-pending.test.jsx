@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('CreateProjectModal with a dictation in flight', () => {
-  it('holds Save Report from the tap until the words land', async () => {
+  it('holds Sign and send report from the tap until the words land', async () => {
     render(
       <CreateProjectModal
         theme="light" presentation="sheet" defaultCustomerId="9" defaultCustomerLabel="Test Customer"
@@ -44,11 +44,11 @@ describe('CreateProjectModal with a dictation in flight', () => {
         onClose={() => {}} onCreated={() => {}}
       />,
     );
-    const save = await screen.findByRole('button', { name: 'Save Report' });
+    const save = await screen.findByRole('button', { name: 'Sign and send report' });
     await waitFor(() => expect(save).toBeEnabled());
     act(() => setDictationPending('mic-under-test', true));
-    expect(screen.getByRole('button', { name: 'Save Report' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sign and send report' })).toBeDisabled();
     act(() => setDictationPending('mic-under-test', false));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Report' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign and send report' })).toBeEnabled());
   });
 });

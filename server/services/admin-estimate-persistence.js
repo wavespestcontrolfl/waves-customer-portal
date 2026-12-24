@@ -1329,8 +1329,8 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // adjustment metadata still claims otherwise. A manualDiscount already in
   // the stored inputs (admin-editor discounts) wins; internalReason is
   // audit-only and deliberately never injected.
-  require('./pricing-engine/operator-price-adjustments')
-    .applyAllowedOperatorReplayDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed);
+  await require('./pricing-engine/tech-catalog-discount')
+    .applySavedDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed, deps);
 
   // Saved Tree & Shrub knob state (v4.7), REPLAY PATHS ONLY. This recompute
   // is authoritative — membership-lapse reconciliation replaces the stored
@@ -1923,7 +1923,7 @@ function buildEstimatePersistenceFields(body, context = {}) {
     onetime_total: totals.onetimeTotal,
     waveguard_tier: body.waveguardTier,
     service_interest: serviceInterest,
-    notes: body.notes,
+    notes: require('./estimate-client-note').checkedNotes(body.notes, estimateData),
     satellite_url: body.satelliteUrl,
     show_one_time_option: !!body.showOneTimeOption,
     bill_by_invoice: !!body.billByInvoice,
@@ -2966,7 +2966,8 @@ async function resolveEstimateWritePayload({
   // Before anything downstream derives from the payload (quoteRequired reads
   // proposal.enabled through buildPricingBundle): the browser's proposal is
   // discarded, the row's own is restored.
-  stripClientProposal(trustedEstimateData, storedProposal); require('./exclusion-studio-snapshot').preserveServerOwnedExclusionStudio(trustedEstimateData, storedEstimateData, { storedEstimateRow, body }); await require('./field-finding-photo').preserveOrSeedFieldFinding(trustedEstimateData, storedEstimateData, { database, body });
+  // Termite bait counts on the server's own length, never a posted one; a revision keeps the length it was priced on.
+  stripClientProposal(trustedEstimateData, storedProposal); await require('./termite-bait-length-source').setSavedBaitLength(trustedEstimateData, { address: body.address, storedEstimateData, storedEstimateRow }); require('./exclusion-studio-snapshot').preserveServerOwnedExclusionStudio(trustedEstimateData, storedEstimateData, { storedEstimateRow, body }); await require('./field-finding-photo').preserveOrSeedFieldFinding(trustedEstimateData, storedEstimateData, { database, body });
   // Server-authoritative pest program floor: normalize client-stamped floor
   // metadata AND the client-baked lift in the totals BEFORE resolving the
   // billable preview, so CLIENT_FALLBACK persists collect per the live
@@ -3694,6 +3695,7 @@ function writeStampsUnverifiedPricing(writeFields) {
 }
 
 function assertNoFallbackRevisionOfLiveLink(row, writeFields) {
+  require('./termite-bait-length-source').assertLiveEstimateBaitChecked(row, writeFields);
   if (!row) return;
   const live = row.sent_at || row.viewed_at || String(row.status || '') === 'scheduled';
   if (!live) return;

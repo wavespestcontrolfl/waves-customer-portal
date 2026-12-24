@@ -23,7 +23,6 @@ const DEMO = {
     },
     primaryMove: { title: 'Pull mulch back from the front entry', dueLabel: 'Before next service' },
     bugFiles: [{ suspectLabel: 'Ghost ant', whereSeen: 'Front yard', whatWeDid: 'Perimeter spray', whyItMatters: 'They trail toward entry points.' }],
-    pressureReceipt: { headline: 'Since starting WaveGuard', stats: [{ label: 'Pressure down', value: '22%' }] },
     forecast: { monthName: 'June', headline: 'Warm, humid weather is pushing ant pressure up this week.', pests: [{ label: 'Ghost ant', level: 'high', trend: 'up' }] },
   },
 };

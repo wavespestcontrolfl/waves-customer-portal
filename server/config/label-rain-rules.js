@@ -169,6 +169,13 @@ const LABEL_RAIN_RULES = Object.freeze({
     read: '2026-10-30',
     waterIn: { page: 8, quote: 'For optimum control, if rainfall does not occur within 24 hours after application, irrigate to move the active ingredient through the thatch.' },
   },
+  // Pages of the EPA files read 2026-12-23. LESCO Bandit 2F is a listed name on the older Merit 2F registration.
+  '432-1312': { product: 'LESCO Bandit 2F', label: '000432-01312-20161024.pdf', waterIn: { page: 8, quote: 'For optimum control, if rainfall does not occur within 24 hours after application, irrigate to move the active ingredient through the thatch.' } },
+  '91234-58': { product: 'Defiance IGR', label: '091234-00058-20240809.pdf', wind: { mph: 15, page: 6, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
+  '89442-36': { product: 'Sulfentrazone 4SC Select', label: '089442-00036-20200707.pdf', wind: { mph: 10, page: 43, quote: 'To avoid drift, do not apply when wind speeds exceed 10 mph.' } },
+  '53883-379': { product: 'Quali-Pro Prodiamine 4L', label: '053883-00379-20220531.pdf', waterIn: { page: 6, quote: 'Weed control is most effective when Quali-Pro Prodiamine 4L is activated by at least 0.5 inches of rainfall or irrigation or shallow incorporation (1 to 2 inches for non-turf applications) before weed seeds germinate and within 14 days following application.' } },
+  '10404-122': { product: 'LESCO Stonewall 4L Herbicide', label: '010404-00122-20210617.pdf', waterIn: { page: 8, quote: 'For optimum weed control, this product should be activated by at least 0.5 inch of rainfall or irrigation before weed seeds germinate and within 14 days following application.' } },
+  '53883-371': { product: 'Quali-Pro Abamectin 0.15 EC', label: '053883-00371-20251008.pdf', wind: { mph: 15, page: 5, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
   '100-1323': { product: 'Heritage G', label: '000100-01323-20251117.pdf', waterIn: { page: 12, quote: 'Irrigate with at least 0.5 inches water within 24 hours after application if rainfall is not expected.' } },
   '100-1216': {
     product: 'Headway Fungicide',

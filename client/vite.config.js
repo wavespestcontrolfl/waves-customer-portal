@@ -137,7 +137,7 @@ export default defineConfig({
       // Split that page before adding it here; lowering this floor to include
       // thousands of unexercised lines would turn the gate into theatre.
       // The gated files live in coverage-floor-files.json: CI's
-      // `npm run test:coverage-floor` reads the same list to pick the tests.
+      // `npm run test:coverage-floor` runs the tests that import one of them.
       include: coverageFloorFiles,
       // Re-measured 2026-07-17 after the #2788 UI-only revert restored the
       // pre-audit shell components (whose #2788-era tests left with the new

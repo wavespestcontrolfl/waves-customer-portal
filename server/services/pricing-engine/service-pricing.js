@@ -417,6 +417,40 @@ function resolveTermiteFootprint(property = {}, options = {}) {
   });
 }
 
+// Today's formula for a home of this footprint, in whole feet.
+function termiteFormulaPerimeter(footprintSqFt, property, options) {
+  const complexity = normalizeTermiteComplexity(property, options);
+  const perimMult = (complexity === 'complex' || complexity === 'moderate')
+    ? TERMITE.perimeterMultiplier.complex
+    : TERMITE.perimeterMultiplier.standard;
+  return Math.round(4 * Math.sqrt(footprintSqFt) * perimMult);
+}
+
+// The county's wall length for this home, in the resolver's shape, or null.
+// Residential bait only; its office-check reasons never set requiresManualReview
+// (the converter drops a priced recurring line that carries it).
+function countyBaitPerimeter(property, options, { knobs, system }) {
+  const footprint = resolveTermiteFootprint(property, options).value;
+  const rule = resolveTermiteStationRule(TERMITE.systems[system], null);
+  const county = require('./termite-bait-length').resolveCountyBaitLength({
+    property,
+    knobs,
+    formulaFt: footprint === null ? null : termiteFormulaPerimeter(footprint, property, options),
+    stationsFor: (ft) => countTermiteStations(ft, { minStations: TERMITE.minStations, ...rule }),
+  });
+  return county && {
+    value: county.feet,
+    source: county.source,
+    wasDefaulted: false,
+    wasManualOverride: false,
+    requiresMeasurement: false,
+    requiresManualReview: false,
+    manualReviewReasons: county.reviewReasons,
+    warnings: [],
+    kept: county,
+  };
+}
+
 function resolveTermiteBaitPerimeter(property = {}, options = {}) {
   const manualValue = collectManualOverride(options, ['perimeterLF', 'perimeterLf', 'perimeter']);
   if (hasValue(manualValue)) {
@@ -458,12 +492,8 @@ function resolveTermiteBaitPerimeter(property = {}, options = {}) {
   const footprintResolution = resolveTermiteFootprint(property, options);
   if (footprintResolution.value === null) return footprintResolution;
 
-  const complexity = normalizeTermiteComplexity(property, options);
-  const perimMult = (complexity === 'complex' || complexity === 'moderate')
-    ? TERMITE.perimeterMultiplier.complex
-    : TERMITE.perimeterMultiplier.standard;
   return {
-    value: Math.round(4 * Math.sqrt(footprintResolution.value) * perimMult),
+    value: termiteFormulaPerimeter(footprintResolution.value, property, options),
     source: 'computed_from_footprint',
     wasDefaulted: false,
     wasManualOverride: false,
@@ -5778,6 +5808,18 @@ function priceMosquitoMisting(property, options = {}) {
 // which is what materialCostSource reports.
 // Install-price knobs for one quote: the replayed snapshot's values where
 // present and sane, else the live system/config values. See priceTermiteBait.
+// The station-count rule for one quote: { spacingFt, lineAllowanceFt }. `snap` is the
+// saved quote's snapshot or null; one from before the stamp keeps its old rule.
+function resolveTermiteStationRule(sys, snap) {
+  const live = { spacingFt: sys.spacingFt || TERMITE.stationSpacing, lineAllowanceFt: sys.lineAllowanceFt || 0 };
+  if (!snap) return live;
+  if (Number(snap.spacingFt) > 0) return { spacingFt: Number(snap.spacingFt), lineAllowanceFt: Math.max(0, Number(snap.lineAllowanceFt) || 0) };
+  return { spacingFt: sys.unstampedSpacingFt || live.spacingFt, lineAllowanceFt: 0 };
+}
+
+const countTermiteStations = (wallFt, { minStations, spacingFt, lineAllowanceFt }) => (
+  Math.max(minStations, Math.ceil((wallFt + lineAllowanceFt) / spacingFt)));
+
 function resolveTermiteInstallBasis(sys, selectedSystem, knobs) {
   const snap = knobs && typeof knobs === 'object' && (!knobs.system || knobs.system === selectedSystem) ? knobs : null;
   const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -5790,6 +5832,7 @@ function resolveTermiteInstallBasis(sys, selectedSystem, knobs) {
     misc: (snap && nonNegative(snap.misc)) ?? sys.misc,
     installMultiplier: (snap && positive(snap.installMultiplier)) ?? TERMITE.installMultiplier,
     minStations: (snap && positive(snap.minStations)) ?? TERMITE.minStations,
+    ...resolveTermiteStationRule(sys, snap),
   };
 }
 
@@ -5826,33 +5869,45 @@ function termiteProgramAnnualCostForStations(stations, system = TERMITE.defaultS
 // forged or corrupted stamp, never a saved config; it is ignored and the live
 // value (or default) prices instead. The engine is the dollar authority: a
 // replay stamp may pin WHICH saved constants price a quote, never invent
-// amounts the config could not hold.
+// amounts the config could not hold. A stamped yearly quote missing a key takes
+// the code default, never the live setting: a settings edit cannot move it.
+// setupPerStationAfter has no default of its own: unless all three setup values are usable, every station is at setupPerStation.
 const TERMITE_ANNUAL_PLAN_KNOBS = Object.freeze([
-  ['setupPerStation', 30], ['annualBase', 249], ['annualStep', 50], ['bracketStations', 5], ['bracketFloor', 10],
+  ['setupPerStation', 30], ['setupFirstStations', 8], ['setupPerStationAfter', null],
+  ['annualBase', 249], ['annualStep', 50], ['bracketStations', 5], ['bracketFloor', 10],
 ]);
 const TERMITE_ANNUAL_PLAN_MODES = new Set(['annual_protection', 'annual_monitoring']);
 function resolveTermiteAnnualPlanBasis(knobs) {
-  const live = TERMITE.annualPlan || {};
-  const bounds = TERMITE.annualPlanBounds || {};
-  const snap = TERMITE_ANNUAL_PLAN_MODES.has(knobs?.plan) ? knobs : null;
+  const { annualPlan: live, annualPlanBounds: bounds } = TERMITE;
+  // An empty snapshot is a saved quote that kept only its inputs: older than any settings change, like its 15 ft count.
+  const snap = TERMITE_ANNUAL_PLAN_MODES.has(knobs?.plan) || (knobs && Object.keys(knobs).length === 0) ? knobs : null;
+  const stampedCount = (key, max, fallback) => {
+    const n = Number(snap?.[key]);
+    if (Number.isInteger(n) && n >= 1 && n <= max) return n;
+    return Number(live[key]) > 0 ? Number(live[key]) : fallback;
+  };
   const basis = {
-    visitsPerYear: Number.isInteger(Number(snap?.visitsPerYear)) && Number(snap.visitsPerYear) >= 1 && Number(snap.visitsPerYear) <= 24
-      ? Number(snap.visitsPerYear) : (Number(live.visitsPerYear) > 0 ? Number(live.visitsPerYear) : 1),
-    coverageMonths: Number.isInteger(Number(snap?.coverageMonths)) && Number(snap.coverageMonths) >= 1 && Number(snap.coverageMonths) <= 120
-      ? Number(snap.coverageMonths) : (Number(live.coverageMonths) > 0 ? Number(live.coverageMonths) : 12),
+    visitsPerYear: stampedCount('visitsPerYear', 24, 1),
+    coverageMonths: stampedCount('coverageMonths', 120, 12),
     label: typeof snap?.label === 'string' && snap.label.trim() && snap.label.length <= 120
       ? snap.label : (live.label || 'Subterranean Termite Protection'),
   };
+  const source = snap || live;
   for (const [key, fallback] of TERMITE_ANNUAL_PLAN_KNOBS) {
     const { min = 0, max = Infinity, integer = false } = bounds[key] || {};
-    const accept = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n));
-    };
-    const stamped = snap && accept(snap[key]) ? Number(snap[key]) : null;
-    basis[key] = stamped ?? (accept(live[key]) ? Number(live[key]) : fallback);
+    // Numbers only: Number(null), Number('') and Number(true) would read as 0 and 1.
+    const accept = (v) => Number.isFinite(v) && v >= min && v <= max && (!integer || Number.isInteger(v));
+    basis[key] = accept(source[key]) ? source[key] : fallback;
   }
+  const slides = ['setupPerStation', 'setupFirstStations'].every((key) => basis[key] === source[key]);
+  basis.setupPerStationAfter = (slides && basis.setupPerStationAfter) || basis.setupPerStation;
   return basis;
+}
+
+// Station setup (owner 2026-12-24 "ok good"): one rate for the first stations, another for each one after them.
+function termiteSetupFeeForStations(stations, plan) {
+  const first = Math.min(stations, plan.setupFirstStations);
+  return Math.round(first * plan.setupPerStation + (stations - first) * plan.setupPerStationAfter);
 }
 
 // annual = base + step × max(0, ceil((stations − floor) / bracket)) — whole dollars.
@@ -5874,7 +5929,7 @@ function termiteAnnualPlanFeeForStations(stations, plan = resolveTermiteAnnualPl
 const billedMargin = (billed, cost) => (billed > 0 ? (billed - cost) / billed : 0);
 function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }) {
   const isProtection = mode === 'annual_protection';
-  const setupFee = Math.round(stations * annualPlan.setupPerStation);
+  const setupFee = termiteSetupFeeForStations(stations, annualPlan);
   const annualFee = termiteAnnualPlanFeeForStations(stations, annualPlan);
   return {
     plan: mode,
@@ -5894,10 +5949,13 @@ function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }
         planLabel: annualPlan.label,
         planTerms: { coverageMonths: annualPlan.coverageMonths, visitsPerYear: annualPlan.visitsPerYear, retreatOnly: true, subterraneanOnly: true, renewal: 'annual' },
       } : {}),
-      setup: { price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false },
+      setup: {
+        price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false,
+        firstStations: annualPlan.setupFirstStations, perStationAfter: annualPlan.setupPerStationAfter,
+      },
       annualFee,
     },
-    planKnobs: { plan: mode, setupPerStation: annualPlan.setupPerStation, annualBase: annualPlan.annualBase, annualStep: annualPlan.annualStep, bracketStations: annualPlan.bracketStations, bracketFloor: annualPlan.bracketFloor },
+    planKnobs: { plan: mode, ...Object.fromEntries(TERMITE_ANNUAL_PLAN_KNOBS.map(([key]) => [key, annualPlan[key]])) },
   };
 }
 
@@ -5973,19 +6031,19 @@ function termiteProgramCostModel({ stations, installMaterialCost, installLabor, 
 // property install modifiers, and the warning / review lists they produce.
 // Pure resolution — no price is computed here (extracted so the pricer
 // itself stays under the complexity limit, codex #4313 r9 P2).
-function resolveTermiteBaitContext(property, options, { system, monitoringTier, modifiers }) {
+function resolveTermiteBaitContext(property, options, { system, monitoringTier, modifiers, knobs = null }) {
   const systemResolution = normalizeTermiteSystem(system);
   const monitoringResolution = normalizeTermiteMonitoringTier(monitoringTier);
   const selectedSystem = systemResolution.selectedSystem;
   const selectedMonitoringTier = monitoringResolution.selectedMonitoringTier;
   const footprintResolution = resolveTermiteFootprint(property, options);
-  const perimeterResolution = resolveTermiteBaitPerimeter(property, options);
+  // A length staff typed for the bait wins; then the county's walls; then today's order.
+  const ownResolution = resolveTermiteBaitPerimeter(property, options);
+  const perimeterResolution = (!ownResolution.wasManualOverride && ownResolution.source !== 'manual_override'
+    && countyBaitPerimeter(property, options, { knobs, system: selectedSystem })) || ownResolution;
   const complexity = normalizeTermiteComplexity(property, options);
-  const perimMult = (complexity === 'complex' || complexity === 'moderate')
-    ? TERMITE.perimeterMultiplier.complex
-    : TERMITE.perimeterMultiplier.standard;
   const computedPerimeter = footprintResolution.value !== null
-    ? Math.round(4 * Math.sqrt(footprintResolution.value) * perimMult)
+    ? termiteFormulaPerimeter(footprintResolution.value, property, options)
     : null;
   const footprintRequired = perimeterResolution.source !== 'manual_override';
   const measurementState = footprintRequired
@@ -6059,7 +6117,7 @@ function priceTermiteBait(property, options = {}) {
     systemResolution, monitoringResolution, selectedSystem, selectedMonitoringTier,
     footprintResolution, perimeterResolution, complexity, computedPerimeter, footprintRequired,
     measurementState, constructionMult, foundationAdj, measurementWarnings, manualReviewReasons,
-  } = resolveTermiteBaitContext(property, options, { system, monitoringTier, modifiers });
+  } = resolveTermiteBaitContext(property, options, { system, monitoringTier, modifiers, knobs });
   if (perimeterResolution.value === null) {
     return {
       service: 'termite_bait',
@@ -6118,19 +6176,15 @@ function priceTermiteBait(property, options = {}) {
   const sys = TERMITE.systems[selectedSystem]
     || TERMITE.systems[TERMITE.defaultSystem]
     || TERMITE.systems.advance;
-  // Label-driven spacing per system (Trelona 15 ft, Advance 10 ft — owner
-  // 2026-07-28) wins over the legacy global; the DB termite_install row can
-  // still tune the FALLBACK spacing but never a system's label spacing.
-  const spacingFt = Number(sys.spacingFt) > 0 ? Number(sys.spacingFt) : TERMITE.stationSpacing;
   // Every install-price knob this quote prices under, resolved ONCE: a
   // replayed snapshot wins (only when it was stamped for THIS system — a
   // stored Trelona quote must never lend its basis to an Advance replay),
   // otherwise the live values (station cost possibly from the catalog). The
   // full set is stamped back as pricingKnobs so a later change to ANY of
-  // them — station cost, per-station buildup, multiplier, station floor —
+  // them — station cost, per-station buildup, multiplier, station floor, spacing —
   // cannot re-price an already-sent install on replay (codex #4313 r5 P1).
   const basis = resolveTermiteInstallBasis(sys, selectedSystem, knobs);
-  const stations = Math.max(basis.minStations, Math.ceil(perimeter / spacingFt));
+  const stations = countTermiteStations(perimeter, basis);
   const isAnnualPlan = plan === 'annual_protection';
   const isAnnualMonitoring = plan === 'annual_monitoring';
   const annualPlan = TERMITE_ANNUAL_PLAN_MODES.has(plan) ? resolveTermiteAnnualPlanBasis(knobs) : null;
@@ -6260,7 +6314,8 @@ function priceTermiteBait(property, options = {}) {
       laborMaterial: basis.laborMaterial,
       misc: basis.misc,
       installMultiplier: basis.installMultiplier,
-      minStations: basis.minStations,
+      baitLength: perimeterResolution.kept, // the county wall length it counted on; absent on every other source
+      minStations: basis.minStations, spacingFt: basis.spacingFt, lineAllowanceFt: basis.lineAllowanceFt,
       // The plan's own constants replay from day one (plan §A2 replay row).
       ...program.planKnobs,
     },

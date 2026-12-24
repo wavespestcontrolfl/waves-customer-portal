@@ -262,7 +262,7 @@ postgres('one-time job to plan offer, shadow step (live Postgres)', () => {
   });
 
   // The visit row says 'completed' also when the visit was closed without the service, so the visit's service
-  // record must say the service was performed (the shared outcome list of pest-pressure/first-visit.js).
+  // record must say the service was performed (the shared outcome list of visit-history/performed-visits.js).
   test.each([
     ['inspection only', { structured_notes: { visitOutcome: 'inspection_only' } }],
     ['declined by the customer', { structured_notes: { visitOutcome: 'customer_declined' } }],

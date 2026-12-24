@@ -1,0 +1,95 @@
+'use strict';
+
+/**
+ * /api/glasses — the two doors for an iPhone whose Waves Admin app is locked (owner 2026-12-21, GATE_GLASSES_COMMANDS,
+ * off). Bearer = the glasses pass of that iPhone (services/glasses-pass.js), nothing else:
+ *   POST /command  { id, words, at, visitId? }  -> { say, ends, cardId?, cardHash? }   what he said into the glasses
+ *   POST /press    { cardId, cardHash }         -> { done, say }                       press twice = yes to that card
+ * Order, before any body is read: switch off -> 404, dead or wrong pass -> 401 with the sentence to say, then the limit
+ * for one pass. Contract: docs/public-route-contracts.md. The work is in services/glasses-commands.js.
+ */
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const logger = require('../services/logger');
+const { glassesCommandsLive } = require('../config/feature-gates');
+const { noStore } = require('../middleware/no-store');
+const GlassesPass = require('../services/glasses-pass');
+const Commands = require('../services/glasses-commands');
+
+const router = express.Router();
+const WORDS_MAX = 1000;
+const ANSWER_WITHIN_MS = 24000; // the phone waits 25 seconds
+const HEARD_WITHIN_MS = 2 * 60 * 1000; // a command is never kept to run later
+
+const glassesGate = (req, res, next) => (glassesCommandsLive() ? next() : res.status(404).json({ error: 'Not found' }));
+
+async function glassesPassAuth(req, res, next) {
+  if (req.glassesPass) return next(); // checked before the body was read
+  const header = req.headers.authorization || '';
+  try {
+    req.glassesPass = header.startsWith('Bearer ') ? await GlassesPass.holderOf(header.slice(7)) : null;
+  } catch (err) {
+    logger.error(`[glasses-commands] pass check failed (${err.code || err.name || 'error'})`);
+    return res.status(503).json({ error: 'pass check unavailable', say: Commands.SAY.failed });
+  }
+  return req.glassesPass ? next() : res.status(401).json({ error: 'pass not valid', say: 'Commands are off. Open Waves on your phone and turn them on.' });
+}
+
+const glassesLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => `glasses:${req.glassesPass?.passId}`, message: { error: 'rate limit exceeded', say: Commands.SAY.failed } });
+
+const after = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
+
+const isText = (value, pattern) => typeof value === 'string' && pattern.test(value);
+const isId = (value) => isText(value, Commands.UUID_RE);
+
+/** The command in a request body, or why it is refused: { refused: [status, answer] }. */
+function readCommand({ id, words, at, visitId } = {}) {
+  if (!isId(id) || (visitId != null && !isId(visitId))) return { refused: [400, { error: 'id and visitId must be UUIDs' }] };
+  if (typeof words !== 'string' || !words.trim() || words.length > WORDS_MAX) return { refused: [400, { error: `words must be 1 to ${WORDS_MAX} characters` }] };
+  if (!Number.isFinite(at) || Math.abs(Date.now() - at) > HEARD_WITHIN_MS) return { refused: [409, { error: 'too late', say: Commands.SAY.late }] };
+  return { id: id.toLowerCase(), words: words.trim(), visitId: visitId?.toLowerCase() };
+}
+
+async function command(req, res, next) {
+  try {
+    const { refused, ...said } = readCommand(req.body);
+    if (refused) return res.status(refused[0]).json(refused[1]);
+    let late = false;
+    const phoneWaits = () => !late && !res.destroyed;
+    const work = Commands.run(req.glassesPass, said, phoneWaits);
+    const answer = await Promise.race([work, after(ANSWER_WITHIN_MS)]);
+    late = !answer;
+    if (!res.destroyed) res.json(answer || { say: Commands.SAY.later, ends: 'phone' });
+    if (!phoneWaits()) {
+      void work.then(() => Commands.tellPhone(req.glassesPass)).catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
+    }
+    return undefined;
+  } catch (err) { return next(err); }
+}
+
+async function press(req, res, next) {
+  try {
+    const { cardId, cardHash } = req.body || {};
+    if (!isId(cardId) || !isText(cardHash, /^[0-9a-f]{64}$/)) return res.status(400).json({ error: 'cardId and cardHash are required' });
+    return res.json(await Commands.press(req.glassesPass, { cardId: cardId.toLowerCase(), cardHash }));
+  } catch (err) { return next(err); }
+}
+
+router.use(noStore, glassesGate);
+router.post('/command', glassesPassAuth, command);
+router.post('/press', glassesPassAuth, press);
+
+function bodyError(err, req, res, next) {
+  if (!(err?.status >= 400 && err.status < 500)) return next(err);
+  return res.status(err.status).json({ error: err.type === 'entity.too.large' ? 'body too large (max 16kb)' : 'body must be JSON' });
+}
+
+// Mounted by server/index.js on /api/glasses ahead of the global limiter (the switch) and of the global body parsers (the
+// rest). Every body is read here as JSON, whatever type it says, so none reaches a larger parser.
+const glassesDarkGuard = [noStore, glassesGate];
+const glassesPreParsers = [glassesPassAuth, glassesLimiter, express.json({ limit: '16kb', type: () => true }), bodyError];
+
+module.exports = router;
+module.exports.glassesDarkGuard = glassesDarkGuard;
+module.exports.glassesPreParsers = glassesPreParsers;

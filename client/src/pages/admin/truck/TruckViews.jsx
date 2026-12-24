@@ -1,25 +1,18 @@
 // admin-ui-standard: v1
-// The two views of one truck, the same for its technician and for the office. Stock is never red.
-import { ProductPhotoById } from '../../../components/ProductPhoto';
-import { Check, Fuel } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, CardTitle, buttonStyles, cn, useUiDensity } from '../../../components/ui';
-import SegmentBar, { SEGMENTS } from '../../../components/schedule/SegmentBar';
+// One truck, the same for its technician and for the office. Stock is never red.
+import ProductPhoto from '../../../components/ProductPhoto';
+import { BatteryCharging, Check, Flashlight, Hand, KeyRound, Package, SprayCan, Wrench } from 'lucide-react';
+import { Badge, Button, Card, CardBody, buttonStyles, cn, useUiDensity } from '../../../components/ui';
+import SlideRow, { Slide } from '../../../components/schedule/SlideRow';
+import SegmentBar from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
-import { formatETTime } from '../../../lib/timezone';
-import { amountText } from './truckDay';
+import { useProductPhoto } from '../../../lib/productPhotos';
+import StopSlide from './StopSlide';
+import { CHARGED, amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
 
 const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'}`;
-export const stopCount = (n) => `${n} ${n === 1 ? 'stop' : 'stops'}`;
-const forStops = (stops) => `for ${stops.length === 1 ? 'stop' : 'stops'} ${stops.join(', ')}`;
-
-export function clock(time) {
-  const [hour, minute] = String(time || '').split(':').map(Number);
-  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return '';
-  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
-}
-
 // `open`: nothing is short, and not every check could answer, so it does not say Ready.
 export function StateTag({ state, short, long = false }) {
   if (state === 'short') return <Badge tone="warn" className="shrink-0">{`Short ${long ? things(short) : short}`}</Badge>;
@@ -28,149 +21,84 @@ export function StateTag({ state, short, long = false }) {
   return <span className="flex shrink-0 items-center gap-1 text-zinc-700"><Check size={16} aria-hidden="true" />Ready</span>;
 }
 
-export function GasLevel({ gas }) {
-  return (
-    <div className="flex items-center gap-2">
-      <Fuel size={18} aria-hidden="true" className="shrink-0 text-[var(--waves-ocean)]" />
-      <div className="min-w-0 flex-1"><SegmentBar filled={Math.max(1, Math.round((gas.percent / 100) * SEGMENTS))} /></div>
-      <span className="u-nums text-ink-secondary">{`${gas.percent}%`}</span>
-    </div>
-  );
-}
+// Every block reads alike: its title, then one thing at a time.
+const Section = ({ title, children }) => <Card><CardBody><SlideRow title={title}>{children}</SlideRow></CardBody></Card>;
 
-function Row({ title, note, error, bar, photo, children }) {
-  return (
-    <li className="flex items-center gap-3 border-t border-hairline border-zinc-200 px-4 py-3 first:border-t-0">
-      {photo}
-      <div className="min-w-0 flex-1">
-        <div className="break-words font-semibold text-zinc-900">{title}</div>
-        {bar}
-        {(error || note) && <div className={error ? 'text-alert-fg' : 'text-ink-secondary u-nums'} role={error ? 'alert' : undefined}>{error || note}</div>}
-      </div>
-      {children}
-    </li>
-  );
-}
+// The page says names, not sentences (owner 2026-12-24): an amount goes in parentheses after its name.
+const withAmount = (product) => [product.name, amountText(product) && `(${amountText(product).replace(/ /g, '\u00a0')})`].filter(Boolean).join(' ');
 
-export function Section({ title, children }) {
-  return (
-    <Card>
-      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
-      <ul className="m-0 list-none p-0">{children}</ul>
-    </Card>
-  );
-}
-
-function LoadRow({ product, item, stockOrders }) {
-  // The space stays without a picture, so the names line up.
-  const photo = <div className="w-11 shrink-0"><ProductPhotoById productId={(item || product).productId} size={44} /></div>;
-  const note = product ? [amountText(product) || 'Needed', forStops(product.stops)].join(' ') : '';
-  if (!item) return <Row photo={photo} title={product.name} note={note} />;
+// What the day's visits are low on: out, not enough for them, or not enough for the week's. Once each, and not again under Load.
+function LowSlide({ item, name, isAdmin, stockOrders }) {
   const state = stockOrders.stateOf(item);
-  const { request, orderSize, onList } = state.order || {};
-  const order = request ? `In the cart, ${orderSize.label}` : onList;
   return (
-    <Row photo={photo} title={item.name} error={state.error} bar={<SegmentBar filled={segmentsLeft(item.share)} />}
-      note={<><span className={cn(item.status === 'hold' && 'text-warn-fg')}>{item.note}</span>{note && <><br />{note}</>}{order && <><br />{order}</>}</>}>
+    <Slide picture={<ProductPicture productId={item.productId} />} name={name} error={state.error}
+      url={isAdmin ? `/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}` : null}
+      bar={<SegmentBar filled={segmentsLeft(item.share)} />} note={state.order?.request ? null : state.order?.onList}>
       <OrderControl item={item} state={state} stockOrders={stockOrders} />
-    </Row>
+    </Slide>
   );
+}
+
+function Low({ row, isAdmin }) {
+  const stockOrders = useStockOrders();
+  const uses = new Map(row.products.map((product) => [product.productId, product]));
+  return <Section title="Low">{row.stock.map((item) => <LowSlide key={item.productId} item={item} name={withAmount(uses.get(item.productId) || { name: item.name })} isAdmin={isAdmin} stockOrders={stockOrders} />)}</Section>;
 }
 
 const customerText = (customer) => customer?.customerPhone
   && `/admin/communications?phone=${encodeURIComponent(customer.customerPhone)}${customer.customerId ? `&customerId=${encodeURIComponent(customer.customerId)}` : ''}&action=sms#tab=sms`;
 
-function GateRow({ stop, isAdmin }) {
+function GateTile({ stop, isAdmin }) {
   const density = useUiDensity();
   const href = isAdmin && customerText(stop.customer);
   return (
-    <Row title={`Gate code, stop ${stop.number}`} note={`None saved for ${stop.customer.customerName || 'this customer'}`}>
-      {href && <a href={href} aria-label={`Text ${stop.customer.customerName || 'customer'}`} className={buttonStyles({ variant: 'primary', density, className: 'no-underline' })}>Text</a>}
-    </Row>
+    <Slide picture={<Icon of={KeyRound} />} name={`Gate code (${stop.customer.customerName || `stop ${stop.number}`})`}>
+      {href && <a href={href} aria-label={`Text ${stop.customer.customerName || 'customer'}`} className={buttonStyles({ variant: 'primary', density, className: 'box-border justify-center no-underline' })}>Text</a>}
+    </Slide>
   );
 }
 
-export function ReadyView({ row, isAdmin }) {
-  const stockOrders = useStockOrders();
-  const items = new Map(row.stock.map((item) => [item.productId, item]));
-  const planned = new Set(row.products.map((product) => product.productId));
-  const products = [...row.products].sort((a, b) => Number(items.has(b.productId)) - Number(items.has(a.productId)));
-  const optional = row.stock.filter((item) => !planned.has(item.productId));
-  const listed = products.length + optional.length > 0;
-  const bring = row.tools.length + row.gates.length > 0;
+// What stands in for a picture we do not have yet.
+const GEAR_ICONS = { flashlight: Flashlight, headlamp: Flashlight, gloves: Hand, milwaukee_batteries: BatteryCharging, backpack_sprayer: SprayCan, mist_blower: SprayCan, bg_sprayer: SprayCan, lawn_spray_gun: SprayCan };
+
+const Icon = ({ of: Shape }) => <Shape size={44} aria-hidden="true" />;
+
+function ProductPicture({ productId }) {
+  const url = useProductPhoto(productId);
+  return url ? <ProductPhoto url={url} size={96} /> : <Icon of={Package} />;
+}
+
+const gearPicture = ({ key, photo }) => (photo ? <ProductPhoto url={photo} size={96} /> : <Icon of={GEAR_ICONS[key] || Wrench} />);
+// The evening before, a battery is something to charge.
+const gearName = ({ key, name }, later) => (later && CHARGED.has(key) ? `Charge the ${name}` : name);
+
+// Gas when it is low and a store with an order waiting, then what the day is low on (owner 2026-12-24).
+export function TruckFirst({ row, isAdmin, plan }) {
   return (
-    <div className="space-y-4">
-      {!row.stops.length && <div className="text-ink-secondary">No stops left today.</div>}
-      {bring && (
+    <>
+      {row.errands.length > 0 && <Section title="Stops">{row.errands.map((errand) => <StopSlide key={errand.key} errand={errand} technicianId={row.technicianId} plan={plan} />)}</Section>}
+      {row.stock.length > 0 && <Low row={row} isAdmin={isAdmin} />}
+    </>
+  );
+}
+
+// Then what is missing, what to bring and what to load.
+export function TruckNeeds({ row, isAdmin, later }) {
+  const low = new Set(row.stock.map((item) => item.productId));
+  const load = row.products.filter((product) => !low.has(product.productId));
+  return (
+    <>
+      {!row.stops.length && !row.errands.length && <div className="text-ink-secondary">No stops.</div>}
+      {row.tools.length + row.gates.length > 0 && (
         <Section title="Missing">
-          {row.tools.map(({ tool, stops }) => <Row key={tool} title={tool} note={`Not on the truck, ${forStops(stops)}`} />)}
-          {row.gates.map((stop) => <GateRow key={stop.key} stop={stop} isAdmin={isAdmin} />)}
+          {row.tools.map((tool) => <Slide key={tool} picture={<Icon of={Wrench} />} name={tool} />)}
+          {row.gates.map((stop) => <GateTile key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
-      {listed && (
-        <Section title="Load">
-          {products.map((product) => <LoadRow key={product.productId} product={product} item={items.get(product.productId)} stockOrders={stockOrders} />)}
-          {optional.map((item) => <LoadRow key={item.productId} item={item} stockOrders={stockOrders} />)}
-        </Section>
-      )}
-      {row.gas && (
-        <Card>
-          <CardHeader><CardTitle>Gas</CardTitle></CardHeader>
-          <div className="px-4 py-3">
-            <GasLevel gas={row.gas} />
-            <div className="text-ink-secondary">{`Read at ${formatETTime(row.gas.readAt)}`}</div>
-          </div>
-        </Card>
-      )}
-      {row.stops.length > 0 && !row.truck?.toolsListed && <div className="text-ink-secondary">{row.truck ? 'No tool list for this truck.' : 'No truck assigned.'}</div>}
-    </div>
+      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} />)}</Section>}
+      {load.length > 0 && <Section title="Load">{load.map((product) => <Slide key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} />)}</Section>}
+    </>
   );
-}
-
-function StopLine({ name, value, short, photo }) {
-  return (
-    <li className={cn('flex items-center justify-between gap-3 py-1', short && 'font-semibold text-warn-fg')}>
-      {photo}
-      <span className="min-w-0 flex-1 break-words">{name}</span>
-      {value && <span className={cn('shrink-0 text-right u-nums', !short && 'text-ink-secondary')}>{value}</span>}
-    </li>
-  );
-}
-
-function StopCard({ stop }) {
-  const held = new Set(stop.stock.filter((item) => item.status === 'hold').map((item) => item.productId));
-  const lines = stop.products.length + stop.tools.length + Number(stop.gateCode) > 0;
-  return (
-    <Card data-testid={`truck-stop-${stop.number}`}>
-      <div className="flex items-start gap-3 px-4 py-3">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-900 font-semibold text-white u-nums" aria-label={`Stop ${stop.number}`}>{stop.number}</span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="break-words font-semibold text-zinc-900">{stop.services.join(', ')}</div>
-              <div className="text-ink-secondary">{[clock(stop.windowStart), stop.customer.city].filter(Boolean).join(', ')}</div>
-            </div>
-            <StateTag state={stop.state} short={stop.short} />
-          </div>
-          {lines && (
-            <ul className="m-0 mt-2 list-none p-0">
-              {stop.products.map((product) => {
-                const short = held.has(product.productId);
-                return <StopLine key={product.productId} name={product.name} short={short} photo={<span className="block w-10 shrink-0"><ProductPhotoById productId={product.productId} size={40} /></span>} value={[amountText(product), short && 'short'].filter(Boolean).join(', ')} />;
-              })}
-              {stop.tools.map((tool) => <StopLine key={tool} name={tool} value="Missing" short />)}
-              {stop.gateCode && <StopLine name="Gate code" value="None saved" short />}
-            </ul>
-          )}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-export function StopsView({ row }) {
-  if (!row.stops.length) return <div className="text-ink-secondary">No stops left today.</div>;
-  return <div className="space-y-3">{row.stops.map((stop) => <StopCard key={stop.key} stop={stop} />)}</div>;
 }
 
 export function TruckList({ rows, selectedId, onSelect }) {
@@ -184,11 +112,10 @@ export function TruckList({ rows, selectedId, onSelect }) {
               <span className="flex items-start justify-between gap-3">
                 <span className="min-w-0">
                   <span className="block break-words font-semibold text-zinc-900">{truckName(row)}</span>
-                  <span className="block text-ink-secondary">{row.stops.length ? [stopCount(row.stops.length), clock(row.stops[0].windowStart) && `first ${clock(row.stops[0].windowStart)}`].filter(Boolean).join(', ') : 'No stops left'}</span>
+                  {!row.stops.length && <span className="block text-ink-secondary">No stops</span>}
                 </span>
                 <StateTag state={row.state} short={row.short} long />
               </span>
-              {row.gas && <GasLevel gas={row.gas} />}
             </Button>
           </li>
         ))}

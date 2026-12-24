@@ -319,16 +319,3 @@ async function dropPushSubscription({ apiBase = '/api', token } = {}) {
 
   return { ok: true };
 }
-
-export async function sendTestPush({ apiBase = '/api', token } = {}) {
-  const authToken = token || localStorage.getItem('waves_admin_token');
-  const res = await fetch(`${apiBase}/admin/push/test`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || body.ok === false) {
-    throw new Error(body.error || body.message || `Test push failed (HTTP ${res.status})`);
-  }
-  return body;
-}

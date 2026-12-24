@@ -558,6 +558,15 @@ async function reconcilePublishedGroupSiblings(estimate, ordinaryGroupExpiry) {
   });
 }
 
+// What delivery's assertEstimateSendable refuses on a never-issued sibling, so the schedule hears it now (pre-push P1):
+// a barrel tile roof with no eave footage, or a termite station count nobody checked.
+function unreadySiblingCode(sibling) {
+  const data = parseEstimateData(sibling.estimate_data);
+  if (data?.proposal?.enabled !== true && estimateNeverIssued(sibling)
+    && require('../services/estimate-roof-style-replay').estimateHasUnmeasuredBarrelExclusion(data)) return 'BARREL_EAVE_FOOTAGE_REQUIRED';
+  return require('../services/termite-bait-length-source').siblingBaitUnchecked(sibling, data) ? 'BAIT_COUNT_UNCHECKED' : null;
+}
+
 async function findGroupSiblingBlockingSend(estimate, { database = db, autoSend = false, forUpdate = false, sendAt = null } = {}) {
   if (!estimate?.estimate_group_id) return null;
   // Two sets are judged (never re-claimed): the PUBLISHABLE siblings this
@@ -603,13 +612,8 @@ async function findGroupSiblingBlockingSend(estimate, { database = db, autoSend 
     // group claim would refuse it at delivery, so a schedule hears it now.
     if (['draft', 'scheduled', 'send_failed'].includes(sibling.status)) {
       try { assertSatellitePalmCountTyped(sibling, palmCountGateFor(sibling)); } catch (err) { return { sibling, statusCode: 409, code: err.code }; }
-      // …and a never-issued sibling with a barrel tile roof and no eave footage: delivery's assertEstimateSendable
-      // refuses it, so the schedule hears it now (pre-push P1).
-      const siblingData = parseEstimateData(sibling.estimate_data);
-      if (siblingData?.proposal?.enabled !== true && estimateNeverIssued(sibling)
-        && require('../services/estimate-roof-style-replay').estimateHasUnmeasuredBarrelExclusion(siblingData)) {
-        return { sibling, statusCode: 409, code: 'BARREL_EAVE_FOOTAGE_REQUIRED' };
-      }
+      const code = unreadySiblingCode(sibling);
+      if (code) return { sibling, statusCode: 409, code };
     }
     // A sibling under a clarify re-price hold blocks the group at REQUEST
     // time — schedule and immediate alike — so the operator hears it now,
@@ -656,6 +660,9 @@ function blockingSiblingMessage(blockingSibling, beforeWhat) {
   }
   if (['PALM_COUNT_REQUIRED', 'PALM_COUNT_MISMATCH'].includes(blockingSibling.code)) {
     return `Grouped estimate ${id} still prices a palm count from the satellite image that no admin count matches — rebuild it with the real palm count before ${beforeWhat}.`;
+  }
+  if (blockingSibling.code === 'BAIT_COUNT_UNCHECKED') {
+    return `Grouped estimate ${id} has a termite station count the county walls and the roof photo do not settle — check it, type the length in its termite bait "Perimeter LF Override" box and save before ${beforeWhat}.`;
   }
   if (blockingSibling.code === 'ADDRESS_UNVERIFIED') {
     return `Grouped estimate ${id} has a house number county records could not confirm — correct or confirm its address before ${beforeWhat}.`;
@@ -942,6 +949,19 @@ async function assertMoveEstimateSendable(conn, estimate) {
   }
 }
 
+// What staff must look at before a first send. The send dialog shows the message and sends once they confirm.
+function assertNoReviewPending(data) {
+  const messages = [];
+  if (data?.estimatorEngine?.lane === 'yellow') {
+    const reasons = (data.estimatorEngine.laneReasons || []).join('; ');
+    messages.push(`This AI draft is flagged for review${reasons ? ` (${reasons})` : ''}. Open AI Draft Review on the estimate, then confirm the send.`);
+  }
+  if (require('../services/termite-bait-length-source').uncheckedBaitLength(data)) {
+    messages.push('The county walls and the roof photo do not settle the termite station count. Check it on the photo, then confirm the send. To change it, type the length in the termite bait "Perimeter LF Override" box and save.');
+  }
+  if (messages.length) throw Object.assign(new Error(messages.join(' ')), { statusCode: 409, code: 'ENGINE_REVIEW_REQUIRED' });
+}
+
 function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, requireShareLink = true, ...palmCountGate } = {}) {
   assertBidSendDate(estimate);
   if (estimate.archived_at) {
@@ -1013,16 +1033,7 @@ function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, re
   // the first send — without this gate they read as ordinary priced drafts.
   // Green lanes stay one-click; a draft that already went out (sent_at) was
   // already reviewed, so resends/follow-ups don't re-prompt.
-  {
-    const engineReview = parseEstimateData(estimate.estimate_data || estimate.estimateData)?.estimatorEngine;
-    if (engineReview?.lane === 'yellow' && !estimate.sent_at && !engineReviewAcknowledged) {
-      const reasons = (engineReview.laneReasons || []).join('; ');
-      const err = new Error(`This AI draft is flagged for review${reasons ? ` (${reasons})` : ''}. Open AI Draft Review on the estimate, then confirm the send.`);
-      err.statusCode = 409;
-      err.code = 'ENGINE_REVIEW_REQUIRED';
-      throw err;
-    }
-  }
+  if (!estimate.sent_at && !engineReviewAcknowledged) assertNoReviewPending(parseEstimateData(estimate.estimate_data || estimate.estimateData));
   assertSatellitePalmCountTyped(estimate, palmCountGate);
   // Some rows have no share token (quote-wizard mirrors, legacy imports).
   // Without this gate the customer link is built by template literal and the
@@ -2494,7 +2505,7 @@ async function sendEstimateHandler(req, res, next) {
         }
         // The typed palm count must match the row this schedule locks, not
         // only the pre-read (a revision may have landed in between).
-        assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount });
+        assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount }); require('../services/termite-bait-length-source').assertBaitReviewUnchanged(estimate, lockedRow);
         if (attachPdf && !normalizeProposal(lockedRow).enabled
           && !(await emailPdfCopy().deliveryPdfCopyDecision(lockedRow, trx, { attachPdf: true }))) {
           return { pdfUnavailable: true };
@@ -4947,6 +4958,13 @@ router.get('/win-loss-slices', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/estimates/results: the Results card in Quotes, Estimates
+router.get('/results', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/quote-charts').estimateResults());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/estimates/source-performance — drafted→sent funnel, close
 // rate, send latency, and AI-draft edit stats per estimate source (learning
 // loop). Won/lost mirror win-loss-slices semantics; edit stats read the
@@ -5015,7 +5033,7 @@ function recurringPerApplicationLines(proposal) {
     && Number(l.amount) > 0 && Number(l.visitsPerYear) > 0 && l.taxable !== true)) return null;
   return recurring.map((l) => ({
     // The synthesized description is "<name> — N applications/yr"; the card prints the count itself.
-    label: String(l.description || '').replace(/\s+—\s+\d+\s+applications\/yr\s*$/, '').trim() || 'Recurring service',
+    label: String(l.description || '').replace(/\s+—\s+\d+\s+applications?\/yr\s*$/, '').trim() || 'Recurring service',
     amount: Math.round(Number(l.amount) * 100) / 100,
     visitsPerYear: Math.round(Number(l.visitsPerYear)),
   }));

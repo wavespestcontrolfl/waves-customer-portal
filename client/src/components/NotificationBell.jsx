@@ -18,6 +18,7 @@ import { CUSTOMER_SURFACE } from '../theme-customer';
 import { SolidBell } from './WavesIcons';
 import AdminBellPanel from './admin/AdminBellPanel';
 import useRecentlyDone from '../hooks/useRecentlyDone';
+import useBellSettings from '../hooks/useBellSettings';
 import {
   ACTIVITY_FEED_LINK_RE, CHANGED_NOTE, actionsFor, areaChipLabel, canMarkDone, customerNameFor, displayTitle,
   draftQuoteLinkFor, fullTextFor, linkFor, parsedMetadata, replyLinkFor, staffRoleFromToken,
@@ -35,13 +36,6 @@ function openBellLink(href, type, navigate, setOpen) {
   if (type === 'admin' && !confirmLeaveIfGuarded()) return;
   setOpen(false);
   navigateSpaOrFallback(navigate, href, redirectDocumentHref);
-}
-
-// Today → More mounts PushSettingsV2 for both staff roles. The server
-// scopes preferences to the signed-in account. Messages retired its tab.
-function notificationSettingsHref(type) {
-  const role = type === 'admin' ? staffRoleFromToken() : null;
-  return role === 'admin' || role === 'technician' ? '/admin/today/more#notifications' : null;
 }
 
 // Mirror a server-confirmed unread count onto the home-screen app icon
@@ -146,18 +140,22 @@ function takeAlertCall() {
 // runs, so a reload or Back never opens it again. Warm: the Waves Admin app sends the tap as a cancelable
 // 'wavesadmin:openlink' event (detail = { url }), which the layout answers with its own router navigation, so the bell
 // opens without cancelling it and clears the param once that navigation has landed.
+// ?bell=settings opens the same panel on the alert settings (the test alert's link).
 const OPEN_LINK_EVENT = 'wavesadmin:openlink';
+const BELL_VIEWS = ['open', 'settings'];
+const bellViewIn = (params) => BELL_VIEWS.find((view) => view === params.get('bell')) || null;
 function clearBellOpen() {
   let params;
-  try { params = new URLSearchParams(window.location.search); } catch { return false; }
-  if (params.get('bell') !== 'open') return false;
+  try { params = new URLSearchParams(window.location.search); } catch { return null; }
+  const view = bellViewIn(params);
+  if (!view) return null;
   params.delete('bell');
   const rest = params.toString();
   window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
-  return true;
+  return view;
 }
 function linkOpensBell(url) {
-  try { return new URL(url, window.location.origin).searchParams.get('bell') === 'open'; } catch { return false; }
+  try { return bellViewIn(new URL(url, window.location.origin).searchParams); } catch { return null; }
 }
 
 // Staff get the solid bell of the Waves icon set, colored by admin-bell.css. The customer portal keeps its outline.
@@ -487,9 +485,8 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     setLoadingMore(false);
   };
 
-  const { setDoneOpen, refreshDone, doneProps } = useRecentlyDone({
-    open, basePath, requestJson, loadNotifications, fetchCount,
-  });
+  const { alertSettings, setSettingsOpen } = useBellSettings({ type, open, reload: () => { loadNotifications(); fetchCount(); } });
+  const { setDoneOpen, refreshDone, doneProps } = useRecentlyDone({ open, basePath, requestJson, loadNotifications, fetchCount });
 
   const handleOpen = () => {
     if (!open) { loadNotifications(); setDoneOpen(false); }
@@ -660,21 +657,21 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     };
   }, [sessionReady]);
 
-  // The 8 AM banner's tap (see clearBellOpen): the panel opens on the Account tab with the list read again. Admin
-  // staff only, once the staff session is verified, on the web admin and in the Waves Admin app alike.
+  // A link's ?bell= (see clearBellOpen) opens the panel with the list read again: staff only, once the session is verified.
   useEffect(() => {
     if (type !== 'admin' || !sessionReady) return undefined;
-    const showList = () => {
+    const show = (view) => {
+      if (!view) return false;
       setDoneOpen(false);
+      setSettingsOpen(view === 'settings');
       setOpen(true);
       loadNotifications();
+      return true;
     };
-    if (clearBellOpen()) showList();
+    show(clearBellOpen());
     let timer;
     const onOpenLink = (event) => {
-      if (!linkOpensBell(event?.detail?.url)) return;
-      showList();
-      timer = setTimeout(clearBellOpen, 0);
+      if (show(linkOpensBell(event?.detail?.url))) timer = setTimeout(clearBellOpen, 0);
     };
     window.addEventListener(OPEN_LINK_EVENT, onOpenLink);
     return () => {
@@ -742,7 +739,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   };
 
   const trigger = isAdmin ? STAFF_TRIGGER : CUSTOMER_TRIGGER;
-  const settingsHref = notificationSettingsHref(type);
   const adminHelpers = isAdmin ? {
     linkFor, digestKindChip, areaChipLabel, displayTitle, reportLinkFor,
     draftQuoteLinkFor, fullTextFor, actionsFor, replyLinkFor,
@@ -815,7 +811,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
             helpers={adminHelpers}
             handlers={adminHandlers}
             doneProps={adminDoneProps}
-            settingsHref={settingsHref}
+            alertSettings={alertSettings}
           />
         ) : isMobile ? (
           // Customer: floating glass sheet (data-glass="modal" picks up the

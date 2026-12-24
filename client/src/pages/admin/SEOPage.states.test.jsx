@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -44,13 +45,14 @@ function route(handlers) {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace(/^\/api/, "");
     for (const [match, handler] of handlers) {
-      const hit = typeof match === "function" ? match(path, url) : path === match;
+      const hit = typeof match === "function" ? match(path, url, options) : path === match;
       if (hit) return handler(url, options);
     }
     return respond({});
   });
 }
 
+const posts = (wanted) => (path, _url, options) => path === wanted && options.method === "POST";
 const requested = (fragment) =>
   fetch.mock.calls.map(([input]) => String(input)).filter((u) => u.includes(fragment));
 
@@ -61,24 +63,6 @@ function renderPage(search) {
     </MemoryRouter>,
   );
 }
-
-const ACTIONS = "?workspace=strategy&view=actions";
-const PENDING = {
-  id: "action-1",
-  url: "https://example.test/pending-page",
-  issue_type: "not_indexed",
-  action_type: "submit_indexnow",
-  priority_score: 80,
-  approval_tier: "auto",
-  approval_status: "pending",
-  execution_status: "queued",
-};
-const EXPERIMENT = {
-  id: "experiment-1",
-  url: "https://example.test/experiment-page",
-  action_type: "rewrite_title_meta",
-  status: "running",
-};
 
 beforeEach(() => {
   localStorage.clear();
@@ -91,143 +75,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
-});
-
-describe("SEO Actions workflow", () => {
-  it("keeps a slow Experiments response out of Queue (SEO-07)", async () => {
-    const experiments = deferred();
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      ["/admin/seo/url-intelligence/experiments", () => experiments.promise],
-      ["/admin/seo/actions", (url) =>
-        respond(url.searchParams.get("approval_status") === "pending" ? [PENDING] : [])],
-    ]);
-    renderPage(ACTIONS);
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Experiments" }));
-    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-
-    await act(async () => {
-      experiments.resolve(reply([EXPERIMENT]));
-    });
-    expect(screen.queryByText(EXPERIMENT.url)).not.toBeInTheDocument();
-    expect(screen.getByText(PENDING.url)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
-  });
-
-  it("keeps an approved action visible in Progress with a Done step (SEO-03)", async () => {
-    let approved = false;
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      [`/admin/seo/actions/${PENDING.id}/approve`, () => {
-        approved = true;
-        return respond({ approved: true, id: PENDING.id });
-      }],
-      [`/admin/seo/actions/${PENDING.id}/execute`, () => respond({ executed: true, id: PENDING.id })],
-      ["/admin/seo/actions", (url) => {
-        const status = url.searchParams.get("approval_status");
-        if (status === "pending") return respond(approved ? [] : [PENDING]);
-        if (status === "approved") {
-          return respond(approved ? [{ ...PENDING, approval_status: "approved" }] : []);
-        }
-        return respond([]);
-      }],
-    ]);
-    renderPage(ACTIONS);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    expect(
-      await screen.findByText("Approved. The action stays in Progress until it is done."),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Progress" }));
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-    expect(screen.getByText("queued")).toBeInTheDocument();
-    expect(
-      requested("execution_status=queued,in_progress,manual_required,failed"),
-    ).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() =>
-      expect(requested(`/admin/seo/actions/${PENDING.id}/execute`)).toHaveLength(1),
-    );
-  });
-
-  it("reloads the tab on screen when a mutation finishes after a tab switch", async () => {
-    const autoExecute = deferred();
-    const APPROVED = { ...PENDING, id: "action-2", url: "https://example.test/approved-page", approval_status: "approved" };
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      ["/admin/seo/actions/auto-execute", () => autoExecute.promise],
-      ["/admin/seo/actions", (url) => {
-        const status = url.searchParams.get("approval_status");
-        if (status === "pending") return respond([PENDING]);
-        if (status === "approved") return respond([APPROVED]);
-        return respond([]);
-      }],
-    ]);
-    renderPage(ACTIONS);
-    await screen.findByText(PENDING.url);
-    fireEvent.click(screen.getByRole("button", { name: "Progress" }));
-    expect(await screen.findByText(APPROVED.url)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Run Auto-Execute" }));
-    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-
-    await act(async () => {
-      autoExecute.resolve(reply({ auto_executed: 0, manual_required: 1, failed: 0 }));
-    });
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-    expect(screen.queryByText(APPROVED.url)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
-  });
-
-  it("shows an approved draft's status instead of Approve and Reject (SEO-03)", async () => {
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      ["/admin/seo/actions", () => respond([{
-        ...PENDING,
-        action_type: "rewrite_title_meta",
-        approval_status: "approved",
-        ai_draft: { title: "Synthetic proposed title" },
-      }])],
-    ]);
-    renderPage(ACTIONS);
-    fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
-    expect(await screen.findByText("Synthetic proposed title")).toBeInTheDocument();
-    expect(screen.getByText("Approved. Track it in Progress.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-  });
-
-  it("shows a failed read as unavailable and a failed Generate Actions as an error (SEO-05)", async () => {
-    let failing = true;
-    route([
-      ["/admin/seo/actions/summary", () =>
-        (failing ? outage() : respond({ pending_by_tier: {}, done: 0 }))],
-      ["/admin/seo/actions/generate", () => respond({ error: "Action generation failed" }, 503)],
-      ["/admin/seo/actions", () => respond([])],
-    ]);
-    renderPage(ACTIONS);
-    expect(
-      await screen.findByText("SEO actions unavailable: Synthetic outage"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("No pending actions. Run the pipeline to generate."),
-    ).not.toBeInTheDocument();
-
-    failing = false;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(
-      await screen.findByText("No pending actions. Run the pipeline to generate."),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Generate Actions" }));
-    expect(await screen.findByText("Action generation failed")).toBeInTheDocument();
-  });
 });
 
 describe("SEO read views", () => {
@@ -235,7 +84,6 @@ describe("SEO read views", () => {
     ["Health", "?workspace=technical&view=site-audit", "/admin/seo/audit", "Site audit unavailable", /No Audit Data Yet/],
     ["Advisor", "?workspace=command&view=advisor", "/admin/seo/advisor", "SEO advisor unavailable", /No SEO reports yet/],
     ["Links", "?workspace=authority&view=backlinks", "/admin/seo/backlinks", "Backlinks unavailable", null],
-    ["Indexation", "?workspace=technical&view=indexation", "/admin/seo/url-intelligence/indexation-gap", "Indexation data unavailable", null],
   ])("%s shows a failed read as unavailable, then the normal view after Try again (SEO-05)", async (_view, search, path, failure, empty) => {
     let failing = true;
     route([[path, () => (failing ? outage() : respond({}))]]);
@@ -328,5 +176,224 @@ describe("SEO Geo-Grid", () => {
     });
     expect(officeSelect).toHaveValue("sarasota");
     expect(avgRank()).toHaveTextContent("15");
+  });
+});
+
+describe("Monitor", () => {
+  const windowOf = (from) => ({
+    window: { current: { from, to: "2026-12-20" }, prior: { from: "2026-06-01", to: "2026-09-01" } },
+    summary: { pages_tracked: 3, clicks: 10 },
+    pages: [],
+  });
+  const byPeriod = (answers) => ["/admin/seo/rankings-monitor", (url) => answers[url.searchParams.get("period")]()];
+
+  it("keeps the period buttons when a window is empty or fails, so it can be left", async () => {
+    route([byPeriod({
+      90: () => respond(windowOf("2026-09-21")),
+      28: () => outage(),
+      7: () => respond({ summary: { pages_tracked: 0 }, pages: [] }),
+    })]);
+    renderPage("?workspace=performance&view=rankings-monitor");
+    expect(await screen.findByText(/2026-09-21 → 2026-12-20/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "7 Days" }));
+    expect(await screen.findByText(/No page data in this window yet/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "28 Days" }));
+    expect(await screen.findByText("Monitor unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "3 Months" }));
+    expect(await screen.findByText(/2026-09-21 → 2026-12-20/)).toBeInTheDocument();
+  });
+
+  it("shows the period picked last when an earlier one answers late", async () => {
+    const week = deferred();
+    route([byPeriod({
+      90: () => respond(windowOf("2026-09-21")),
+      28: () => respond(windowOf("2026-11-22")),
+      7: () => week.promise,
+    })]);
+    renderPage("?workspace=performance&view=rankings-monitor");
+    await screen.findByText(/2026-09-21 → 2026-12-20/);
+
+    fireEvent.click(screen.getByRole("button", { name: "7 Days" }));
+    fireEvent.click(await screen.findByRole("button", { name: "28 Days" }));
+    expect(await screen.findByText(/2026-11-22 → 2026-12-20/)).toBeInTheDocument();
+
+    await act(async () => week.resolve(reply(windowOf("2026-12-13"))));
+    expect(screen.getByText(/2026-11-22 → 2026-12-20/)).toBeInTheDocument();
+    expect(screen.queryByText(/2026-12-13 → 2026-12-20/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Grid", () => {
+  const config = (scanning = false) => respond({
+    offices: [{ id: "bradenton", name: "Bradenton" }],
+    keywords: ["pest control"],
+    gridSize: 3,
+    gridSizeOptions: [3],
+    gated: false,
+    scanning,
+  });
+  const heat = () => respond({
+    gridSize: 3,
+    scanDate: "2026-12-20",
+    stats: { top3Pct: 0, avgRank: 7, solv: 10, found: 9, total: 9 },
+    pins: Array.from({ length: 9 }, (_, i) => ({ pin_row: Math.floor(i / 3), pin_col: i % 3, map_pack_rank: 7 })),
+  });
+  const named = ["/admin/seo/geo-grid/named-searches", () => respond({ searches: [] })];
+
+  it("says why the offices and keywords could not be read, and reads them again on Retry", async () => {
+    let failing = true;
+    route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => (failing ? outage() : config())]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    expect(await screen.findByText("Grid unavailable: Synthetic outage")).toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Run scan" })).toBeEnabled();
+    expect(await screen.findByText("Avg rank")).toBeInTheDocument();
+  });
+
+  it("says a failed heat map read failed, and never that no scan exists", async () => {
+    let failing = true;
+    route([named, ["/admin/seo/geo-grid/heatmap", () => (failing ? outage() : heat())], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    expect(await screen.findByText("Heat map unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.queryByText(/No scan yet/)).not.toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Avg rank")).toBeInTheDocument();
+  });
+
+  it("does not say there is no scan while the heat map is still on its way", async () => {
+    const slow = deferred();
+    route([named, ["/admin/seo/geo-grid/heatmap", () => slow.promise], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    await screen.findByRole("button", { name: "Run scan" });
+    expect(screen.getByText("Loading.")).toBeInTheDocument();
+    expect(screen.queryByText(/No scan yet/)).not.toBeInTheDocument();
+
+    await act(async () => slow.resolve(reply({ gridSize: 3, scanDate: null, pins: [], stats: null })));
+    expect(screen.getByText("No scan yet for this office and keyword.")).toBeInTheDocument();
+  });
+
+  it("says a scan is already running instead of doing nothing", async () => {
+    route([
+      named,
+      ["/admin/seo/geo-grid/heatmap", heat],
+      [posts("/admin/seo/geo-grid/run"), () => respond({ started: false, reason: "in_progress" })],
+      ["/admin/seo/geo-grid", () => config()],
+    ]);
+    renderPage("?workspace=performance&view=geo-grid");
+    fireEvent.click(await screen.findByRole("button", { name: "Run scan" }));
+    expect(await screen.findByText("A scan is already running.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run scan" })).toBeEnabled();
+  });
+
+  it("waits through a failed status read, ends on a finished scan, and stops asking once the view is left", async () => {
+    let status = () => outage();
+    route([
+      named,
+      ["/admin/seo/geo-grid/heatmap", heat],
+      [posts("/admin/seo/geo-grid/run"), () => respond({ started: true })],
+      ["/admin/seo/geo-grid", () => status()],
+    ]);
+    status = () => config();
+    const view = renderPage("?workspace=performance&view=geo-grid");
+    const run = await screen.findByRole("button", { name: "Run scan" });
+    await screen.findByText("Avg rank");
+
+    vi.useFakeTimers();
+    status = () => outage();
+    fireEvent.click(run);
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(screen.getByRole("button", { name: "Scanning…" })).toBeDisabled();
+
+    status = () => config(false);
+    const heatReads = requested("/geo-grid/heatmap").length;
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(screen.getByRole("button", { name: "Run scan" })).toBeEnabled();
+    expect(requested("/geo-grid/heatmap").length).toBe(heatReads + 1);
+
+    status = () => config(true);
+    fireEvent.click(screen.getByRole("button", { name: "Run scan" }));
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    const asked = fetch.mock.calls.length;
+    view.unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(fetch.mock.calls.length).toBe(asked);
+  });
+
+  it("keeps the last heat map and says so when the read after a scan fails", async () => {
+    let heatAnswer = heat;
+    route([
+      named,
+      ["/admin/seo/geo-grid/heatmap", () => heatAnswer()],
+      [posts("/admin/seo/geo-grid/run"), () => respond({ started: true })],
+      ["/admin/seo/geo-grid", () => config()],
+    ]);
+    renderPage("?workspace=performance&view=geo-grid");
+    const run = await screen.findByRole("button", { name: "Run scan" });
+    await screen.findByText("Avg rank");
+
+    vi.useFakeTimers();
+    heatAnswer = outage;
+    fireEvent.click(run);
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(screen.getByText("Heat map not refreshed: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("Avg rank")).toBeInTheDocument();
+    expect(screen.queryByText(/No scan yet/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Health", () => {
+  const audit = () => respond({
+    hasData: true,
+    latestRun: { run_date: "2026-12-20T10:00:00.000Z", avg_health_score: 80, pages_healthy: 0, pages_warning: 1, pages_critical: 0 },
+    pages: [{
+      url: "https://example.org/synthetic-page",
+      technical_health_score: 70,
+      issue_count_critical: 0,
+      issue_count_warning: 1,
+      issues: [{ category: "meta", type: "missing_description", severity: "warning", recommendation: "Add a meta description" }],
+    }],
+    issues: [{ issue_type: "missing_h1", severity: "critical", affected_count: 2, recommendation: "Add an H1 heading" }],
+    history: [{ date: "2026-12-20T10:00:00.000Z", score: 80 }],
+  });
+
+  it("shows the advice the audit wrote for each issue, and the run time in Eastern time", async () => {
+    route([["/admin/seo/audit", audit]]);
+    renderPage("?workspace=technical&view=site-audit");
+    expect(await screen.findByText("Add an H1 heading")).toBeInTheDocument();
+    expect(screen.getByText(/Last audit:/)).toHaveTextContent("5:00:00 AM");
+
+    fireEvent.click(screen.getByText("/synthetic-page"));
+    expect(screen.getByText("Add a meta description")).toBeInTheDocument();
+  });
+
+  it("keeps the last audit on screen and says why a new run failed", async () => {
+    route([["/admin/seo/audit", audit], [posts("/admin/seo/audit/run"), outage]]);
+    renderPage("?workspace=technical&view=site-audit");
+    fireEvent.click(await screen.findByRole("button", { name: "Re-run Audit" }));
+    expect(await screen.findByText("Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
+    expect(within(screen.getByText(/Last audit:/).parentElement).getByRole("button", { name: "Re-run Audit" })).toBeEnabled();
+  });
+
+  it("keeps the last audit on screen when the read after a new run fails, and reads again on Retry", async () => {
+    let reads = 0;
+    route([["/admin/seo/audit", () => (++reads === 2 ? outage() : audit())], [posts("/admin/seo/audit/run"), () => respond({ ok: true })]]);
+    renderPage("?workspace=technical&view=site-audit");
+    fireEvent.click(await screen.findByRole("button", { name: "Re-run Audit" }));
+    expect(await screen.findByText("Site audit not refreshed: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(/not refreshed/)).not.toBeInTheDocument());
+    expect(reads).toBe(3);
+    expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
   });
 });

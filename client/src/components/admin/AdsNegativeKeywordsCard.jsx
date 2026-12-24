@@ -247,8 +247,8 @@ function NegativeKeywordsCard({ highlightId }) {
   if (phase === "off" || phase === "loading") return null;
   if (phase === "error") {
     return (
-      <Card className="p-6" aria-label="Blocked search words">
-        <ActionFeedback error>Could not load the blocked search words.</ActionFeedback>
+      <Card className="p-4" aria-label="Blocked search words">
+        <ActionFeedback error onRetry={load}>Could not load the blocked search words.</ActionFeedback>
       </Card>
     );
   }
@@ -258,11 +258,11 @@ function NegativeKeywordsCard({ highlightId }) {
   const strayMessages = Object.entries(messages).filter(([id]) => !shownIds.has(id));
 
   return (
-    <Card className="p-6" aria-label="Blocked search words">
+    <Card className="p-4" aria-label="Blocked search words">
       <div className="flex flex-col [gap:16px]">
-        <div className="text-ui-body font-medium text-zinc-900">Blocked search words</div>
+        <h2 className="m-0 text-18 font-medium text-zinc-900">Blocked search words</h2>
         <div className="text-ui-body text-ink-secondary">
-          Ads stop showing for searches that contain these words. You can undo any block.
+          Ads stop showing for searches that contain these words.
         </div>
 
         {strayMessages.map(([id, text]) => (
@@ -271,12 +271,10 @@ function NegativeKeywordsCard({ highlightId }) {
           </ActionFeedback>
         ))}
 
-        <section aria-label="Waiting for you" className="flex flex-col [gap:8px]">
-          <div className="text-ui-body font-medium text-zinc-900">Waiting for you</div>
-          {pending.length === 0 ? (
-            <div className="text-ui-body text-ink-secondary">Nothing is waiting.</div>
-          ) : (
-            pending.map((item) => (
+        {pending.length > 0 && (
+          <section aria-label="Waiting for you" className="flex flex-col [gap:8px]">
+            <div className="text-ui-body font-medium text-zinc-900">Waiting for you</div>
+            {pending.map((item) => (
               <PendingItem
                 key={item.id}
                 item={item}
@@ -289,15 +287,13 @@ function NegativeKeywordsCard({ highlightId }) {
                 message={messages[item.id]}
                 onDecide={decide}
               />
-            ))
-          )}
-        </section>
+            ))}
+          </section>
+        )}
 
         <section aria-label="Your word list" className="flex flex-col [gap:8px]">
           <div className="text-ui-body font-medium text-zinc-900">Your word list</div>
-          {words.length === 0 ? (
-            <div className="text-ui-body text-ink-secondary">No words on your list yet.</div>
-          ) : (
+          {words.length > 0 && (
             <ul className="flex flex-wrap [gap:8px] list-none [margin:0] [padding:0]">
               {words.map((word) => {
                 const state = wordState(word);
@@ -344,9 +340,10 @@ function NegativeKeywordsCard({ highlightId }) {
             <Button
               variant="ghost"
               aria-expanded={showHistory}
+              aria-label={showHistory ? "Hide history" : "Show history"}
               onClick={() => setShowHistory((v) => !v)}
             >
-              {showHistory ? "Hide history" : "Show history"}
+              {showHistory ? "Hide" : "Show"}
             </Button>
           </div>
           {showHistory &&

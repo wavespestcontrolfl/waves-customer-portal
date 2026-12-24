@@ -13,10 +13,17 @@ const { INITIATOR, REASON_CODE } = require('../services/day-replan/apply');
 
 const T1 = '2026-11-04T08:40:00Z';
 
+// scheduled_services for the same-hour read: the visit is alone in its hour.
+function sameHourDb() {
+  const none = new Proxy({}, { get: (_t, prop) => { if (prop === 'then') return undefined; return prop === 'select' ? async () => [] : () => none; } });
+  return none;
+}
+
 // An in-memory reschedule_log filtered by the predicates the query sends (copied from the eligibility suite).
 function personPlacedDb(log) {
   const slotChanged = (r) => r.original_date !== r.new_date || r.original_window !== r.new_window;
   return (table) => {
+    if (table === 'scheduled_services') return sameHourDb();
     if (table !== 'reschedule_log') throw new Error(`unexpected table ${table}`);
     const preds = [];
     const chain = {

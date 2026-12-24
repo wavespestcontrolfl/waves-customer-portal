@@ -3,12 +3,15 @@ import AdminLink from "../../components/admin/AdminLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import { keepLastList, readLastList, warmLastList } from "../../lib/adminReadCache";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import React, {
   useState,
   useEffect,
   useCallback,
+  useLayoutEffect,
   useRef,
   useMemo,
 } from "react";
@@ -21,6 +24,8 @@ import LeadDetails from "../../components/admin/LeadDetails";
 import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import useIsMobile from "../../hooks/useIsMobile";
+import { isAdminLogin } from "../../lib/adminAuth";
+import { LeadSpeedChart } from "./quotes/QuoteCharts";
 import {
   ActionFeedback,
   Badge,
@@ -62,6 +67,10 @@ const DRAFT_HOLD_LABELS = {
   open_parcel_basis_unconfirmed_footprint: "Confirm bed area",
   low_confidence_turf_requires_field_verification: "Confirm lawn area",
   zero_turf_verified: "No turf verified",
+  termite_bait_county_photo_disagree: "Check station count",
+  termite_bait_photo_unavailable: "Check station count",
+  termite_bait_cage_unconfirmed: "Check station count",
+  termite_bait_length_unusual: "Check station count",
 };
 
 function leadDraftSummaryText(preview) {
@@ -869,6 +878,28 @@ function leadFiltersFromParams(params) {
       params.get("builder_warranty") === "expiring" ? "expiring" : "",
   };
 }
+
+function leadListPath(filters, id, search) {
+  const params = new URLSearchParams();
+  const narrow = { ...filters, id, search: search.trim() };
+  ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
+    if (narrow[key]) params.set(key, narrow[key]);
+  });
+  const sortField = { received_oldest: "first_contact_at", source_desc: "source" }[filters.sort] || filters.sort;
+  params.set("sort", sortField);
+  params.set("order", ["name", "source", "received_oldest"].includes(filters.sort) ? "asc" : "desc");
+  params.set("page", filters.page);
+  params.set("limit", String(LEAD_PAGE_SIZE));
+  return `/admin/leads?${params}`;
+}
+
+// The open leads load before the Quotes tab is tapped. Quotes is an owner tab.
+export function warmTab() {
+  if (!isAdminLogin()) return undefined;
+  const path = leadListPath(leadFiltersFromParams(new URLSearchParams()), "", "");
+  return warmLastList(path, () => adminFetch(path));
+}
+
 function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, onClearFilters }) {
   const details = [
     filters.source_name,
@@ -1114,27 +1145,23 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       // must never overwrite the current view's rows — only the newest
       // request commits.
       const requestId = ++leadsRequestRef.current;
+      const path = leadListPath(filters, linkedLeadId, debouncedSearch);
+      const showList = (list) => {
+        setLeads(list.leads || []);
+        setLeadsTotal(list.total || 0);
+        setConsultationGate(list.consultationLinksEnabled === true);
+      };
       try {
         if (!silent) {
+          const last = readLastList(path);
+          if (last) showList(last);
           setPipelineLoadError(null);
-          setPipelineLoadState("loading");
+          setPipelineLoadState(last ? "held" : "loading");
         }
-        const params = new URLSearchParams();
-        const narrow = { ...filters, id: linkedLeadId, search: debouncedSearch.trim() };
-        ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
-          if (narrow[key]) params.set(key, narrow[key]);
-        });
-        const sortField = { received_oldest: "first_contact_at", source_desc: "source" }[filters.sort] || filters.sort;
-        params.set("sort", sortField);
-        params.set("order", ["name", "source", "received_oldest"].includes(filters.sort) ? "asc" : "desc");
-        params.set("page", filters.page);
-        params.set("limit", String(LEAD_PAGE_SIZE));
-        const data = await adminFetch(`/admin/leads?${params}`);
+        const data = await adminFetch(path);
         if (requestId !== leadsRequestRef.current) return; // superseded
-        const total = data.total || 0;
-        setLeads(data.leads || []);
-        setLeadsTotal(total);
-        setConsultationGate(data.consultationLinksEnabled === true);
+        showList(data);
+        keepLastList(path, data);
         // A list reload follows every lead edit on this page — drop cached
         // availability so the expanded row re-probes against the edited lead
         // (Codex #4709 r7 P2). An in-flight mint keeps its entry. The 10-second
@@ -1206,13 +1233,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     loadTechs();
     loadServices();
   }, [loadTechs, loadServices]);
-  useEffect(() => {
+  // Before the first paint, so the last list never flashes a loading card. The refresh timer below
+  // ends with the same kind of effect: its cleanup must run before this read starts, not after.
+  useLayoutEffect(() => {
     void loadLeads();
   }, [loadLeads]);
   useEffect(() => {
     void loadSources();
   }, [loadSources]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const id = window.setInterval(() => {
       if (isPageVisible())
         void loadLeads({
@@ -1487,10 +1516,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       compact: ["identity", "status"],
       full: ALL_LEAD_TABLE_COLUMNS,
     }[columnMode];
-    const renderedColumns = LEAD_TABLE_COLUMNS.filter((column) =>
-      renderedColumnIds.includes(column.id),
-    );
     const renderedColumnSet = new Set(renderedColumnIds);
+    const renderedColumns = LEAD_TABLE_COLUMNS.filter((column) => renderedColumnSet.has(column.id));
     const renderedColumnWidth = renderedColumns.reduce(
       (sum, column) => sum + column.width,
       0,
@@ -1509,12 +1536,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             onShowAllLeads={showAllLeads}
             onClearFilters={clearFilters}
           />
+          <LeadSpeedChart />
           <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
             {{
               loading: "Loading leads…",
               error: "Lead results unavailable",
-              success: `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}`,
-            }[pipelineLoadState]}
+            }[pipelineLoadState] || `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}`}
           </div>
         </div>
         {pipelineLoadState === "loading" && (
@@ -1526,8 +1553,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             Loading leads…
           </Card>
         )}
-        {pipelineLoadState === "success" && (
-            <Card className="p-[0px]">
+        {["held", "success"].includes(pipelineLoadState) && (
+            <HoldUntilFresh held={pipelineLoadState === "held"}><Card className="p-[0px]">
               <Table
                 className="lead-queue-table table-fixed"
                 data-mode={columnMode}
@@ -2034,7 +2061,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                   )}
                 </TBody>
               </Table>{" "}
-            </Card>
+            </Card></HoldUntilFresh>
         )}
         {pipelineLoadState === "success" && leadsTotal > LEAD_PAGE_SIZE && (
           <TablePagination

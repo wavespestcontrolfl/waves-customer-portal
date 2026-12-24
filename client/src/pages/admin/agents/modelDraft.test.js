@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNPIN, buildMigrationSet, computeChanges, discoveredEntry, effectiveLegFor, envBlockOf, holdsFor, modelsInUse, selectorDraftFor, sourceLabel } from "./modelDraft";
+import { UNPIN, buildMigrationSet, computeChanges, discoveredEntry, effectiveLegFor, envBlockOf, holdsFor, selectorDraftFor, sourceLabel } from "./modelDraft";
 import { CATALOG, makeData } from "./modelDraft.fixture";
 
 const text = (providers) => ({ providers, cap: "text", deep: false });
@@ -340,16 +340,5 @@ describe("buildMigrationSet", () => {
     const shared = set.approval.find((e) => e.env === "MODEL_FLAGSHIP");
     expect(shared.lanes.map((l) => l.id)).toEqual(["sms_intent", "sms_draft"]);
     expect(shared.reasons).toEqual(["carries customer content"]);
-  });
-});
-
-describe("modelsInUse", () => {
-  it("counts every leg — backups and retries included — once per lane, most-used first", () => {
-    const data = makeData();
-    // SMS intent already runs m4 as its backup; a parallel arm on m4 is the same lane.
-    data.lanes[0].also = [{ model: "m4", selector: null, pinEnv: null, pinned: false }];
-    expect(modelsInUse(data)).toEqual([["m1", 5], ["m4", 2]]);
-    data.lanes[1].retry = { model: "m3", selector: null, pinEnv: null, pinned: false };
-    expect(modelsInUse(data)).toContainEqual(["m3", 1]);
   });
 });

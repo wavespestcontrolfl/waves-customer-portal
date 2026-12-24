@@ -5,7 +5,7 @@
 // with the gate off none of this runs and the page is exactly what it was.
 
 import COPY from '../../../../../shared/lawn-report-layout-copy.json';
-import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../../../constants/business';
+import { WAVES_SUPPORT_PHONE_DISPLAY } from '../../../constants/business';
 import { etDateString } from '../../../lib/timezone';
 
 export const LAYOUT_COPY = COPY;
@@ -27,9 +27,6 @@ export const LAYOUT_DECLINES = Object.freeze({
   typedReport: (data) => Boolean(data.typedReport),
   typedVisitTimeline: (data) => Boolean(data.typedVisitTimeline),
   activity: (data) => Boolean(data.activity),
-  // the Pest Pressure card renders under the same test the standard page uses for its gauge
-  pestPressure: (data) => Boolean(data.pestPressure) && data.pestPressure.enabled !== false && data.pestPressure.showOnCustomerReport !== false,
-  pressureTrend: (data) => Boolean(data.dynamicContext?.pressureTrend),
   companionReports: (data) => Array.isArray(data.companionReports) && data.companionReports.length > 0,
   stationMap: (data) => Array.isArray(data.stationMap?.stations) && data.stationMap.stations.length > 0,
   specialtyVisualV2: (data) => Boolean(data.specialtyVisualV2?.family),
@@ -187,7 +184,7 @@ export const INVITATIONS = Object.freeze({
 // SLOT_CLASS: every slot the page hands the layout, named in exactly one place: an instruction source, an
 // invitation, or information (a fact, not a task). lawnLayoutCoverage.test.js fails when a slot is in none.
 export const SLOT_CLASS = Object.freeze({
-  status: 'information', blog: 'information', recap: 'information', nearYou: 'information', recordedFindings: 'information',
+  status: 'information', blog: 'information', recap: 'information', nearYou: 'information',
   visitSummary: 'information', products: 'information', productsKind: 'information',
   tracedMap: 'information', markedPhotos: 'information', highlights: 'information', newSod: 'information',
   yourPart: 'instruction', recommendations: 'instruction', techNote: 'instruction',
@@ -261,6 +258,13 @@ export function insightsWithoutRepeats(insights, { banner, aftercare, nowMs, pri
     const kept = withoutSentences(card.customerAction, (sentence) => known.has(norm(sentence)));
     return kept === card.customerAction ? card : { ...card, customerAction: kept };
   });
+}
+
+/** A visit note less the sentences the banner carries prints, in either of its phases. */
+export function withoutBannerSentences(text, banner) {
+  if (!isText(text)) return null;
+  const shown = sentenceSet([...bannerWateringLines(banner), ...(banner?.later?.lines || []).filter(isText)]);
+  return withoutSentences(text, (sentence) => shown.has(norm(sentence)));
 }
 
 /**
@@ -488,14 +492,7 @@ export function treatmentMayHaveBeenApplied(data, productsKind) {
   return productsKind !== 'none' || data?.applicationMade === undefined;
 }
 
-/**
- * The approved call lines. "if the area we treated gets worse" is about a treatment, so it prints only when one
- * may have been applied; the damage line (no treatment in it) always prints. The approved sentences are not changed.
- */
-export function whenToCallLines({ treated = true } = {}) {
-  const lines = COPY.whenToCall.map((line) => fill(line, { phone: WAVES_SUPPORT_PHONE_DISPLAY }));
-  return treated ? lines : lines.filter((line) => !/\btreated\b/.test(line));
+/** The one call line. It speaks of "the area we treated" only when a treatment may have been applied. */
+export function whenToCallLine({ treated = true } = {}) {
+  return fill(treated ? COPY.whenToCall : COPY.whenToCallUntreated, { phone: WAVES_SUPPORT_PHONE_DISPLAY });
 }
-
-/** The office number as the report's footer prints it, for the block that has no sentence carrying it. */
-export const OFFICE_PHONE = { display: WAVES_SUPPORT_PHONE_DISPLAY, tel: WAVES_SUPPORT_PHONE_TEL };

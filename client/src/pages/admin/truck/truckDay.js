@@ -1,6 +1,6 @@
 // What the Truck page says, worked out from the day's visits, their readiness checks (the ones Schedule shows) and the
 // truck read. Pure. Nothing is guessed: a stop is Ready only when every check on it answered.
-import { TERMINAL_STATUSES, groupServicesIntoStops, stopWindow } from '../../tech/routeStops';
+import { TERMINAL_STATUSES, groupServicesIntoStops } from '../../tech/routeStops';
 
 const unique = (list) => [...new Set(list)];
 
@@ -36,6 +36,12 @@ function stockOf(checks) {
   return [...byId.values()].sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
 }
 
+// The equipment its visits call for, once each. A tool the truck is known to lack is under Missing, so it is not said again.
+function gearOf(checks, tools) {
+  const byKey = new Map(checks.flatMap((check) => check?.gear || []).map((item) => [item.key, item]));
+  return [...byKey.values()].filter((item) => !tools.includes(item.checklist));
+}
+
 const answered = (check) => Boolean(check) && !check.pending && Boolean(check.checkedAt);
 const hasGap = (check) => !check.products?.length || check.issues.some((issue) => issue.kind === 'stock' && issue.status === 'unknown');
 
@@ -55,9 +61,7 @@ function buildStop(stop, number, { visits, truck, missingGateCodes }) {
   const gateCode = (missingGateCodes || []).some((id) => ids.has(id));
   const short = stock.filter((item) => item.status === 'hold').length + tools.length + Number(gateCode);
   return {
-    key: stop.key, number, customer: stop.primary, services: unique(live.map((service) => service.serviceType).filter(Boolean)),
-    windowStart: stopWindow({ ...stop, services: live, primary: live[0], isVisit: live.length > 1 }).windowStart,
-    products: mergeProducts(checks), stock, tools, gateCode, short, checks,
+    key: stop.key, number, customer: stop.primary, gear: gearOf(checks, tools), stock, tools, gateCode, short, checks,
     state: stopState({ checks, short, toolsListed: truck?.toolsListed === true }),
   };
 }
@@ -68,17 +72,39 @@ function rowState(stops, short) {
   return stops.length > 0 && stops.every((stop) => stop.state === 'ready') ? 'ready' : 'open';
 }
 
+export const CHARGED = new Set(['flowzone_battery', 'milwaukee_batteries']);
+
+// At a quarter tank or less, gas comes first.
+const LOW_GAS_PERCENT = 25;
+
+// Where to stop on the way: gas when it is low, then each store with an order waiting. `added`: this technician's stop for it, once
+// they chose one, which stays until it is done or removed, visits left or not. `takenBy`: someone else already has that store that day. One that is done is not said again.
+function errandsOf({ stops, pickups, gas, addedStops = [], technicianId }) {
+  const mine = addedStops.filter((stop) => stop.technicianId === technicianId);
+  const theirs = addedStops.filter((stop) => stop.technicianId !== technicianId && stop.stopKey !== 'gas');
+  const due = !stops.length ? [] : [...(gas?.percent <= LOW_GAS_PERCENT ? [{ key: 'gas', stopKey: 'gas', gas: gas.percent }] : []),
+    ...(pickups || []).map((store) => ({ key: store.stopKey || store.name, stopKey: store.stopKey || null, store }))];
+  const more = mine.filter((stop) => !due.some((errand) => errand.stopKey === stop.stopKey)).map((stop) => ({ key: stop.stopKey, stopKey: stop.stopKey, title: stop.title }));
+  const find = (list, errand, status) => list.find((stop) => stop.stopKey === errand.stopKey && stop.status === status);
+  return [...due, ...more]
+    .map((errand) => ({ ...errand, added: find(mine, errand, 'active') || null, takenBy: find(theirs, errand, 'active')?.technicianName || null }))
+    .filter((errand) => errand.added || !(find(mine, errand, 'completed') || find(theirs, errand, 'completed')));
+}
+
 // One technician's truck: their stops still to do, numbered as the day started, and what those need.
-function buildRow({ technicianId, name, services, truck, gas }, day) {
+function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, pickups, addedStops, ...day }) {
   const stops = groupServicesIntoStops(services).map((stop, index) => (stop.liveCount ? buildStop(stop, index + 1, { ...day, truck }) : null)).filter(Boolean);
   const checks = stops.flatMap((stop) => stop.checks);
   const stock = stockOf(checks);
-  const forStops = (test) => stops.filter(test).map((stop) => stop.number);
-  const tools = unique(stops.flatMap((stop) => stop.tools)).map((tool) => ({ tool, stops: forStops((stop) => stop.tools.includes(tool)) }));
+  const tools = unique(stops.flatMap((stop) => stop.tools));
   const gates = stops.filter((stop) => stop.gateCode);
   const short = stock.filter((item) => item.status === 'hold').length + tools.length + gates.length;
-  const products = mergeProducts(checks).map((product) => ({ ...product, stops: forStops((stop) => stop.products.some((p) => p.productId === product.productId)) }));
-  return { technicianId, name, truck, gas, stops, stock, tools, gates, products, short, state: rowState(stops, short) };
+  const products = mergeProducts(checks);
+  const bring = [...new Map(stops.flatMap((stop) => stop.gear).map((item) => [item.key, item])).values()]
+    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null }));
+  // Batteries first: they have to be charged before anything is loaded.
+  bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
+  return { technicianId, name, truck, stops, stock, tools, gates, products, bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };
 }
 
 /** One row per technician with a visit today or a truck. `visits`: readiness by visit id. `truckDay`: GET /tech/truck-day. */
@@ -94,6 +120,6 @@ export function buildTruckRows({ services, visits, truckDay }) {
     if (person && !person.truck) person.truck = truck;
   }
   return [...people.values()]
-    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null }, { visits, missingGateCodes: truckDay?.missingGateCodes }))
+    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null }, { visits, missingGateCodes: truckDay?.missingGateCodes, gearPhotos: truckDay?.gearPhotos, pickups: truckDay?.pickups, addedStops: truckDay?.addedStops }))
     .sort((a, b) => b.short - a.short || a.name.localeCompare(b.name));
 }

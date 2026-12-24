@@ -78,13 +78,16 @@ The active Railway deployment should have:
 Avoid `railway up` for normal production releases. It creates a deployment
 from the local checkout/archive instead of the GitHub `main` integration.
 For routine changes, merge to `main`. The portal deploys the `live` branch, and
-`.github/workflows/release-live.yml` moves `live` up to `main` once an hour
-(about :21), so a merge is not live yet: merges share one restart (2026-12-23).
+`.github/workflows/release-live.yml` moves `live` forward once an hour (about
+:21), so a merge is not live yet: merges share one restart (2026-12-23). It goes
+to the newest commit whose full `tests` run on `main` passed (2026-12-24). While
+`main` is red or its tests are still queued, nothing new goes live.
 Check `meta.commitHash` of the running deployment before you say it is live.
 
 Urgent fix, right away:
-`gh workflow run release-live.yml -f urgent=true`. It also skips the quiet
-windows (3:50-4:20 AM ET daily, 6:40-7:15 AM ET Mondays).
+`gh workflow run release-live.yml -f urgent=true`. It releases the tip of `main`
+without waiting for its tests, and skips the quiet windows (3:50-4:20 AM ET
+daily, 6:40-7:15 AM ET Mondays).
 
 To go back to a deploy on every merge, set the portal service's branch in
 Railway to `main`.

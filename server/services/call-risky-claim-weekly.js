@@ -165,7 +165,7 @@ async function closeOlderRows(conn, now, keepKey) {
 }
 
 /**
- * Monday 8:15 AM ET cron entry point (shares lead-why-weekly cron slot).
+ * Monday 8:15 AM ET cron entry point.
  * Quiet when zero risky claims were flagged.
  */
 async function runWeeklyRiskyClaimBell({ now = new Date(), conn = defaultDb, alertFn = raiseAdminAlert } = {}) {

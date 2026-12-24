@@ -646,7 +646,7 @@ describe('runTriageAutoResolve — gate', () => {
     const mootItem = item({ customer_address_line1: '100 Main St', customer_zip: '34201' });
     const chain = (rows) => {
       const q = {};
-      for (const m of ['leftJoin', 'joinRaw', 'where', 'whereIn', 'whereRaw', 'whereNull', 'orderBy', 'forShare', 'forUpdate', 'select']) q[m] = () => q;
+      for (const m of ['join', 'leftJoin', 'joinRaw', 'where', 'whereIn', 'whereRaw', 'whereNull', 'orderBy', 'forShare', 'forUpdate', 'select']) q[m] = () => q;
       q.then = (res, rej) => Promise.resolve(rows).then(res, rej);
       return q;
     };

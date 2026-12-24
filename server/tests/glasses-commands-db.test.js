@@ -1,0 +1,394 @@
+/** Commands from the glasses (GATE_GLASSES_COMMANDS) against real Postgres: the real pass, door, login, card store and
+ * Intelligence Bar. Only the model and Apple's push are scripted. Run with IB_TEST_DATABASE_URL naming an isolated
+ * waves_ib_platform_* database (CI: waves_test). Made-up people only. */
+const crypto = require('crypto');
+const mockModel = jest.fn();
+const mockPush = jest.fn(async () => ({ ok: true }));
+jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns'), send: (...args) => mockPush(...args) }));
+
+const databaseUrl = process.env.IB_TEST_DATABASE_URL;
+const suite = databaseUrl ? describe : describe.skip;
+
+suite('commands from the glasses', () => {
+  let db, jwt, server, origin, owner, sid, staff, pass, MODELS, VoiceFast, addDays;
+  const made = { customers: [], visits: [] };
+  const originalEnv = { ...process.env };
+  const tag = crypto.randomUUID().slice(0, 6).replace(/\d/g, (d) => 'ghijklmnop'[d]);
+  const name = `Glassfix${tag}`;
+  const uuid = () => crypto.randomUUID();
+
+  const empty = () => Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
+  const heard = (fields) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ ...empty(), ...fields }) }], usage: { input_tokens: 1800, output_tokens: 200 } });
+  const unknown = () => heard({ action: 'none' });
+  const words = (text, usage = { input_tokens: 10000, output_tokens: 100 }) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }], usage });
+  const uses = (tool, input) => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: uuid(), name: tool, input }], usage: { input_tokens: 10000, output_tokens: 100 } });
+  const longCalls = () => mockModel.mock.calls.map(([params]) => params).filter((params) => params.model !== MODELS.VOICE_COMMAND);
+
+  const send = async (method, path, token, body, signal) => {
+    const response = await fetch(`${origin}${path}`, { method, signal, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const text = await response.text();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch { /* not every refusal is JSON */ }
+    return { status: response.status, body: parsed };
+  };
+  const say = (text, over = {}, token = pass) => send('POST', '/api/glasses/command', token, { id: uuid(), words: text, at: Date.now(), ...over });
+  const press = ({ cardId, cardHash }, token = pass) => send('POST', '/api/glasses/press', token, { cardId, cardHash });
+  const signIn = (over = {}) => jwt.sign({ type: 'access', tokenVersion: 1, technicianId: owner, role: 'admin', sid, jti: uuid(), ...over }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const turnOn = async (token = staff) => (await send('POST', '/api/admin/glasses/pass', token, { on: true })).body.pass;
+  const rows = () => db('glasses_commands').orderBy('seq', 'desc');
+  const visitDay = async (id) => (await db('scheduled_services').where({ id }).first(db.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS day"))).day;
+
+  async function visitFor(first, days = 3) {
+    const id = uuid(); const visitId = uuid();
+    made.customers.push(id); made.visits.push(visitId);
+    await db('customers').insert({ id, first_name: first, last_name: name, phone: `+155505${String(Math.floor(Math.random() * 1e5)).padStart(5, '0')}`, address_line1: `${100 + made.customers.length} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202', active: true });
+    await db('scheduled_services').insert({ id: visitId, customer_id: id, scheduled_date: addDays(days), window_start: '09:00', window_end: '10:00', service_type: 'Quarterly Pest Control Service', status: 'confirmed', is_recurring: false });
+    return { id, visitId };
+  }
+  const moveOf = (first) => heard({ action: 'move_visit', person: `${first} ${name}`, day: addDays(1), time: '15:00' });
+  async function moveCard(first) {
+    const { visitId } = await visitFor(first);
+    mockModel.mockResolvedValueOnce(moveOf(first));
+    const { body } = await say(`Move ${first} ${name} to tomorrow at three`);
+    expect(body).toMatchObject({ cardId: expect.any(String) });
+    return { visitId, ...body };
+  }
+
+  beforeAll(async () => {
+    const parsed = new URL(databaseUrl);
+    const ci = process.env.CI === 'true' && parsed.hostname === 'localhost' && parsed.pathname === '/waves_test';
+    if (!ci && !/^\/waves_ib_platform_[a-z0-9_]+$/.test(parsed.pathname)) throw new Error('An isolated IB development database is required');
+    Object.assign(process.env, { DATABASE_URL: databaseUrl, NODE_ENV: 'test', JWT_SECRET: crypto.randomBytes(32).toString('hex'), ANTHROPIC_API_KEY: 'scripted-model-only',
+      GATE_IB_PLATFORM: 'true', GATE_IB_THREADS: 'true', GATE_IB_WRITES_DISABLED: 'false', GATE_IB_OWNER_DIRECT: 'true', GATE_IB_VOICE_FAST: 'true', GATE_GLASSES_COMMANDS: 'true' });
+    db = require('../models/db');
+    jwt = require('jsonwebtoken');
+    MODELS = require('../config/models');
+    VoiceFast = require('../services/intelligence-bar/voice-fast');
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    addDays = (n) => etDateString(addETDays(new Date(), n));
+    owner = uuid();
+    process.env.IB_FULL_ACCESS_EMAILS = `owner-${owner.slice(0, 8)}@synthetic.test`;
+    await db('technicians').insert({ id: owner, name: 'Synthetic glasses owner', email: process.env.IB_FULL_ACCESS_EMAILS, role: 'admin', active: true, auth_token_version: 1 });
+    for (const [model, input, output, write] of [[MODELS.VOICE_COMMAND, 0.1, 0.5, 0.2], [MODELS.FLAGSHIP, 5, 25, 10]]) {
+      await db('llm_model_prices').insert({ model_key: model, provider: 'anthropic', source: 'test', source_model_id: model, input_per_mtok: input, output_per_mtok: output, cache_write_per_mtok: write, fetched_at: db.fn.now() }).onConflict('model_key').merge();
+    }
+    const express = require('express');
+    const app = express();
+    const door = require('../routes/glasses-commands');
+    app.use('/api/glasses', ...door.glassesDarkGuard, ...door.glassesPreParsers);
+    app.use(express.json());
+    app.use('/api/glasses', door);
+    app.use('/api/admin/glasses', require('../routes/admin-glasses'));
+    app.use('/api/admin/intelligence-bar', require('../routes/admin-intelligence-bar'));
+    app.use('/api/admin/customers', require('../routes/admin-customers'));
+    app.use('/api/admin/invoices', require('../routes/admin-invoices'));
+    app.use('/api/admin/payments', require('../routes/admin-payments-reconcile'));
+    app.use('/api/stripe/terminal', require('../routes/stripe-terminal'));
+    app.use('/api/customer-only', require('../middleware/auth').authenticate, (req, res) => res.json({ in: true }));
+    app.use((err, req, res, next) => res.status(500).json({ error: err.message }));
+    server = await new Promise((resolve) => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
+    origin = `http://127.0.0.1:${server.address().port}`;
+  }, 60000);
+  beforeEach(async () => {
+    mockModel.mockReset();
+    mockPush.mockClear();
+    process.env.GATE_GLASSES_COMMANDS = 'true';
+    await db('voice_command_log').del();
+    await db('technicians').where({ id: owner }).update({ auth_token_version: 1, employment_status: 'active', role: 'admin' });
+    sid = uuid();
+    staff = signIn();
+    pass = await turnOn();
+  });
+  afterAll(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    try {
+      await db('voice_command_log').del();
+      await db('llm_model_prices').whereIn('model_key', [MODELS.VOICE_COMMAND, MODELS.FLAGSHIP]).where({ source: 'test' }).del();
+      await db('push_subscriptions').where({ admin_user_id: owner }).del();
+      await db('glasses_passes').where({ technician_id: owner }).del();
+      await db('reschedule_log').whereIn('scheduled_service_id', made.visits).del();
+      await db('scheduled_services').whereIn('id', made.visits).del();
+      await db('customers').whereIn('id', made.customers).update({ deleted_at: db.fn.now(), active: false });
+      await db('technicians').where({ id: owner }).update({ active: false });
+    } finally {
+      if (db) await db.destroy(); // an open pool keeps jest, and its machine-wide test slot, forever
+    }
+    for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+    Object.assign(process.env, originalEnv);
+  }, 30000);
+
+  describe('the pass', () => {
+    test('a staff sign-in, a changed pass or an MCP key does not open the door', async () => {
+      const forged = jwt.sign(jwt.decode(pass), 'another-secret');
+      const { signMcpAdminKey } = require('../services/mcp-admin-key');
+      for (const token of [staff, forged, `${pass}x`, signMcpAdminKey({ technicianId: owner, tokenVersion: 1, jti: uuid() }, process.env.JWT_SECRET)]) {
+        expect(await say('hello', {}, token)).toMatchObject({ status: 401, body: { say: 'Commands are off. Open Waves on your phone and turn them on.' } });
+      }
+      expect(mockModel).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['a sign-out', () => require('../services/staff-token-revocation').revokeStaffToken({ jti: sid, technicianId: owner, expiresAt: new Date(Date.now() + 3600e3) })],
+      ['a password change', () => db('technicians').where({ id: owner }).update({ auth_token_version: 2 })],
+      ['the account switched off', () => db('technicians').where({ id: owner }).update({ employment_status: 'inactive' })],
+      ['the login no longer an admin', () => db('technicians').where({ id: owner }).update({ role: 'technician' })],
+      ['turning it off on this iPhone', () => send('DELETE', '/api/admin/glasses/pass', staff)],
+      ['a week without the page', () => db('glasses_passes').where({ session_sid: sid }).update({ expires_at: db.raw("now() - interval '1 second'") })],
+    ])('ends with %s, for a command and for a press', async (_label, stop) => {
+      mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: 'Nobody Known' }));
+      expect((await say('Move nobody')).status).toBe(200);
+      await stop();
+      mockModel.mockClear();
+      expect((await say('Move nobody')).status).toBe(401);
+      expect((await press({ cardId: uuid(), cardHash: 'a'.repeat(64) })).status).toBe(401);
+      expect(mockModel).not.toHaveBeenCalled();
+    });
+
+    test('with the switch off there is no door', async () => {
+      process.env.GATE_GLASSES_COMMANDS = 'false';
+      expect(await say('hello')).toMatchObject({ status: 404, body: { error: 'Not found' } });
+      expect((await press({ cardId: uuid(), cardHash: 'a'.repeat(64) })).status).toBe(404);
+    });
+  });
+
+  describe('a command', () => {
+    test('a spoken move makes one card, moves nothing, and is logged without his words', async () => {
+      const { visitId, say: said, ends, cardId, cardHash } = await moveCard('Ada');
+      expect(said).toMatch(new RegExp(`^Move Ada ${name}.* at 3 PM\\..*It waits on your phone\\.$`));
+      expect(ends).toBe('phone');
+      expect(await visitDay(visitId)).toBe(addDays(3));
+      const card = await db('ib_pending_actions').where({ id: cardId }).first();
+      expect(card).toMatchObject({ tool_name: 'reschedule_appointment', status: 'pending' });
+      const [row] = await rows();
+      expect(row).toMatchObject({ outcome: 'card', action: 'reschedule_appointment', card_id: cardId, card_hash: cardHash, ends: 'phone' });
+      expect(row.total_ms).toBeGreaterThan(0);
+      expect(JSON.stringify(row)).not.toContain(name);
+      expect(Number((await db('voice_command_log').where({ task_id: row.task_id }).first()).spent_usd)).toBeCloseTo(0.00028, 6);
+    }, 30000);
+
+    // Owner 2026-12-24: spoken words always show a card. In owner-direct mode the full bar saves a typed edit with none.
+    test('the server marks the words as spoken itself: the full bar makes a card, whatever the phone sends', async () => {
+      const { id } = await visitFor('Bea');
+      mockModel.mockResolvedValueOnce(unknown())
+        .mockResolvedValueOnce(uses('discover_capabilities', { query: 'update customer fields' }))
+        .mockResolvedValueOnce(uses('update_customer', { customer_id: id, updates: { notes: 'Spoken note' } }))
+        .mockResolvedValueOnce(words('Done.'));
+      const { body } = await say(`update Bea ${name} notes`, { dictation_used: false });
+      expect((await db('customers').where({ id }).first('crm_notes')).crm_notes).toBeNull();
+      expect(body).toMatchObject({ ends: 'phone', cardId: expect.any(String) });
+      expect(body.say).toMatch(/It waits on your phone\.$/);
+    }, 30000);
+
+    test('the same id runs once', async () => {
+      const id = uuid();
+      await visitFor('Cal');
+      mockModel.mockResolvedValue(moveOf('Cal'));
+      const both = await Promise.all([say(`Move Cal ${name} to tomorrow at three`, { id }), say(`Move Cal ${name} to tomorrow at three`, { id })]);
+      expect(both.map(({ body }) => body)).toContainEqual(expect.objectContaining({ cardId: expect.any(String) }));
+      expect(both.filter(({ body }) => body.say === 'I have that one already. Look at your phone.')).toHaveLength(1);
+      expect(mockModel).toHaveBeenCalledTimes(1);
+      expect(await rows().where({ request_id: id })).toHaveLength(1);
+    }, 30000);
+
+    test.each([['words two minutes old', { at: Date.now() - 200000 }, 409], ['no time', { at: undefined }, 409], ['no words', { words: ' ' }, 400], ['an id that is no UUID', { id: '1' }, 400], ['a visit that is no UUID', { visitId: 'x' }, 400], ['an id in a list', { id: [uuid()] }, 400], ['a visit in a list', { visitId: [uuid()] }, 400]])('%s never reach the bar', async (_label, over, status) => {
+      expect((await say('hello', over)).status).toBe(status);
+      expect(mockModel).not.toHaveBeenCalled();
+    });
+
+    test('every body is read as JSON of at most 16kb, whatever type it says', async () => {
+      const raw = (type, body) => fetch(`${origin}/api/glasses/command`, { method: 'POST', headers: { Authorization: `Bearer ${pass}`, 'Content-Type': type }, body }).then((response) => response.status);
+      expect(await raw('application/json', '{"id":')).toBe(400);
+      expect(await raw('application/x-www-form-urlencoded', 'words=hello')).toBe(400);
+      expect(await raw('application/x-www-form-urlencoded', `words=${'x'.repeat(20000)}`)).toBe(413);
+      expect(await raw('application/json', JSON.stringify({ words: 'x'.repeat(20000) }))).toBe(413);
+    });
+
+    test('a full answer: only its first line, only from marked tools', async () => {
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('query_stock', {})).mockResolvedValueOnce(words('Two products are low.\n\n- Fixol'));
+      expect((await say('what is low on stock')).body).toEqual({ say: 'Two products are low.', ends: null });
+      expect(JSON.stringify(longCalls()[0].system)).toContain('SPOKEN THROUGH GLASSES');
+      const { id } = await visitFor('Dee');
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('get_customer_detail', { customer_id: id })).mockResolvedValueOnce(words('Dee owes $120.'));
+      expect((await say(`what does Dee ${name} owe`)).body).toEqual({ say: "It's on your phone.", ends: 'phone' });
+    }, 30000);
+
+    test('a question he heard may be answered by the next command; any other command starts new', async () => {
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
+      expect((await say('how much do we have')).body.say).toBe('Which product do you mean?');
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('It is fine.'));
+      await say('the first one');
+      expect(JSON.stringify(longCalls().at(-1).messages)).toContain('Which product do you mean?');
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('It is fine.'));
+      await say('something else');
+      expect(JSON.stringify(longCalls().at(-1).messages)).not.toContain('Which product do you mean?');
+    }, 30000);
+
+    test('the choices he heard are in the conversation his answer goes with, in the same order', async () => {
+      await visitFor('Ida');
+      await visitFor('Ida');
+      mockModel.mockResolvedValueOnce(moveOf('Ida'));
+      const { body } = await say(`Move Ida ${name} to tomorrow at three`);
+      expect(body.say).toMatch(/\?.*; or .*\?$/);
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('It is fine.'));
+      await say('and what about the second one');
+      const turn = longCalls().at(-1).messages.map((m) => JSON.stringify(m.content)).find((content) => content.includes('; or '));
+      expect(turn).toContain(JSON.stringify(body.say).slice(1, -1));
+    }, 30000);
+
+    test('when the phone is gone, the work still ends and that iPhone gets one quiet notification with no name in it', async () => {
+      const { STAFF_APP_BUNDLE_ID } = require('../services/apns');
+      const device = (sessionSid, token) => ({ admin_user_id: owner, role: 'admin', platform: 'ios', active: true, device_token: token, staff_token_version: 1,
+        subscription_data: JSON.stringify({ topic: STAFF_APP_BUNDLE_ID, environment: 'production', session_sid: sessionSid, session_exp: Math.floor(Date.now() / 1000) - 3600 }) }); // the page was open yesterday; the pass still stands
+      await db('push_subscriptions').insert([device(sid, `this-${tag}`), device(uuid(), `other-${tag}`)]);
+      await visitFor('Eve');
+      let answer;
+      mockModel.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(moveOf('Eve')); }));
+      const gone = new AbortController();
+      const asked = send('POST', '/api/glasses/command', pass, { id: uuid(), words: `Move Eve ${name} to tomorrow at three`, at: Date.now() }, gone.signal).catch(() => 'gone');
+      const until = async (check) => { for (let i = 0; i < 200 && !check(); i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); }); };
+      await until(() => answer);
+      gone.abort();
+      expect(await asked).toBe('gone');
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      answer();
+      await until(() => mockPush.mock.calls.length);
+      expect(mockPush).toHaveBeenCalledTimes(1);
+      const [token, notice, route] = mockPush.mock.calls[0];
+      expect(token).toBe(`this-${tag}`);
+      expect(notice).toMatchObject({ silent: true, body: 'Your answer is ready.' });
+      expect(JSON.stringify(notice)).not.toContain(name);
+      expect(route).toEqual({ topic: STAFF_APP_BUNDLE_ID, production: true });
+      const holder = await require('../services/glasses-pass').holderOf(pass);
+      await send('DELETE', '/api/admin/glasses/pass', staff);
+      await require('../services/glasses-commands').tellPhone(holder);
+      expect(mockPush).toHaveBeenCalledTimes(1); // turned off meanwhile: that iPhone hears nothing more
+    }, 30000);
+
+    test('a question he never heard is not answered by his next command', async () => {
+      const Commands = require('../services/glasses-commands');
+      const holder = await require('../services/glasses-pass').holderOf(pass);
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
+      expect((await Commands.run(holder, { id: uuid(), words: 'how much do we have' }, () => false)).say).toBe('Which product do you mean?');
+      expect((await rows())[0]).toMatchObject({ outcome: 'answered', asked_aloud: false });
+    }, 30000);
+
+    test('the page gets the newest command with the session it ran in, so it can open what waits on the phone', async () => {
+      const { cardId } = await moveCard('Rufus');
+      const [row] = await rows();
+      const { body } = await send('GET', '/api/admin/glasses/last', staff);
+      expect(body.last).toMatchObject({ taskId: row.task_id, sessionId: jwt.decode(pass).passId, cardId, outcome: 'card' });
+      const task = await send('GET', `/api/admin/intelligence-bar/tasks/${body.last.taskId}?session_id=${body.last.sessionId}`, staff);
+      expect([task.status, JSON.stringify(task.body).includes(cardId)]).toEqual([200, true]);
+      expect((await send('GET', '/api/admin/glasses/last', pass)).status).toBe(401);
+      // A newer command without a task of its own (it runs still, or it failed at once) never shows the older card.
+      const [newer] = await db('glasses_commands').insert({ pass_id: row.pass_id, request_id: uuid() }).returning('seq');
+      expect((await send('GET', '/api/admin/glasses/last', staff)).body).toEqual({ last: null, running: true });
+      await db('glasses_commands').where({ seq: newer.seq }).update({ outcome: 'failed' });
+      expect((await send('GET', '/api/admin/glasses/last', staff)).body).toEqual({ last: null, running: false });
+    }, 30000);
+  });
+
+  describe('the money of a long answer', () => {
+    const spent = (usd) => db('voice_command_log').insert({ lane: 'another_glasses_lane', model: 'x', month: addDays(0).slice(0, 7), reserved_usd: usd, spent_usd: usd });
+    const paid = () => db('voice_command_log').where({ lane: 'glasses_full_bar' }).orderBy('created_at');
+    const ROUND = 0.05 + 0.0025;
+
+    test('each round reserves its most before it starts and is settled after, and so are the calls of its tools', async () => {
+      const before = [];
+      const noting = (answer) => async () => { before.push((await paid()).map((row) => row.spent_usd)); return answer; };
+      mockModel.mockResolvedValueOnce(unknown()).mockImplementationOnce(noting(uses('query_stock', {}))).mockImplementationOnce(noting(words('Two products are low.')));
+      expect((await say('what is low on stock')).body.say).toBe('Two products are low.');
+      expect(before).toEqual([[null, null], [null, expect.any(String), null]]); // the dollar paid ahead, then one more row for each round
+      const all = await paid();
+      expect(all.map((row) => row.model)).toEqual(['paid ahead', MODELS.FLAGSHIP, MODELS.FLAGSHIP]);
+      expect(all.map((row) => Number(row.spent_usd))).toEqual([0, expect.closeTo(ROUND, 5), expect.closeTo(ROUND, 5)]);
+      for (const row of all) expect(Number(row.reserved_usd)).toBeGreaterThan(Number(row.spent_usd));
+      expect(new Set(all.map((row) => row.task_id))).toEqual(new Set([(await rows())[0].task_id]));
+    }, 30000);
+
+    test('a run that meets the limit half way stops there, as the limit and not as a broken model', async () => {
+      await db('notifications').whereRaw("metadata->>'dedupeKey' = 'ib:model-failure'").del();
+      mockModel.mockResolvedValueOnce(unknown()).mockImplementationOnce(async () => { await spent(22.9); return uses('query_stock', {}); });
+      expect((await say('what is low on stock')).body).toEqual({ say: 'That one needs your phone.', ends: 'phone' });
+      expect(longCalls()).toHaveLength(1);
+      expect(await db('notifications').whereRaw("metadata->>'dedupeKey' = 'ib:model-failure'")).toHaveLength(0);
+      const task = await db('ib_tasks').where({ id: (await rows())[0].task_id }).first('state', 'response');
+      expect(task).toMatchObject({ state: 'responded', response: { spokenLimit: true, response: expect.stringMatching(/reached their limit/) } });
+    }, 30000);
+
+    test('a card made before the money ran out still waits on the phone', async () => {
+      const { id } = await visitFor('Jo');
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('discover_capabilities', { query: 'update customer fields' }))
+        .mockImplementationOnce(async () => { await spent(22.9); return uses('update_customer', { customer_id: id, updates: { notes: 'Spoken note' } }); });
+      expect((await say(`update Jo ${name} notes`)).body).toEqual({ say: 'That one needs your phone.', ends: 'phone' });
+      const { task_id: taskId, pass_id: session } = (await rows())[0];
+      const { body } = await send('GET', `/api/admin/intelligence-bar/tasks/${taskId}?session_id=${session}`, staff);
+      expect(body).toMatchObject({ taskState: 'awaiting_approval', response: expect.stringMatching(/reached their limit/) });
+      expect(body.pendingActions).toHaveLength(1);
+    }, 30000);
+
+    test('the last $2 are for short commands: past the limit no long call is made, he is told once, a short command still works', async () => {
+      await spent(22.5);
+      const notices = () => db('notifications').whereRaw("metadata->>'dedupeKey' LIKE 'glasses-commands-limit:%'");
+      await notices().del();
+      for (let i = 0; i < 2; i += 1) {
+        mockModel.mockResolvedValueOnce(unknown());
+        expect((await say('something long')).body).toEqual({ say: 'That one needs your phone.', ends: 'phone' });
+      }
+      expect(longCalls()).toEqual([]);
+      expect(await paid()).toEqual([]);
+      expect((await rows())[0]).toMatchObject({ outcome: 'limit' });
+      expect(await notices()).toHaveLength(1);
+      expect((await moveCard('Fay')).cardId).toEqual(expect.any(String));
+    }, 60000);
+
+    test('the bar on his phone is not held to it', async () => {
+      await spent(24.99);
+      mockModel.mockResolvedValueOnce(words('Fine.'));
+      const { body } = await send('POST', '/api/admin/intelligence-bar/query', staff, { prompt: 'hello there', context: 'schedule', session_id: uuid(), request_key: uuid(), pageData: { route: '/admin/schedule' } });
+      expect(body.response).toBe('Fine.');
+      expect(JSON.stringify(longCalls()[0].system)).not.toContain('SPOKEN THROUGH GLASSES');
+      expect(await paid()).toEqual([]);
+    }, 30000);
+  });
+
+  // No card is marked `press` yet (endsFor); these rows are marked by hand to hold the door's own rules.
+  describe('press twice', () => {
+    const mark = (cardId, over = {}) => db('glasses_commands').where({ card_id: cardId }).update({ ends: 'press', press_until: db.raw("now() + interval '60 seconds'"), ...over });
+    const notDone = { done: false, say: 'That did not go through. Look at your phone.' };
+
+    test('says yes once to the newest marked card, and it moves', async () => {
+      const card = await moveCard('Gil');
+      await mark(card.cardId);
+      const twice = await Promise.all([press(card), press(card)]);
+      expect(twice.map(({ body }) => body.done).sort()).toEqual([false, true]);
+      expect(twice.find(({ body }) => body.done).body.say).toBe('Done.');
+      expect(await visitDay(card.visitId)).toBe(addDays(1));
+      expect((await rows())[0]).toMatchObject({ press_outcome: 'completed' });
+    }, 30000);
+
+    test.each([
+      ['a card that ends on the phone', (card) => mark(card.cardId, { ends: 'phone' })],
+      ['a yes after its time', (card) => mark(card.cardId, { press_until: db.raw("now() - interval '1 second'") })],
+      ['another hash', async (card) => { await mark(card.cardId); card.cardHash = 'b'.repeat(64); }],
+      ['a card of an older command', async (card) => { await mark(card.cardId); mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: 'Nobody Known' })); await say('Move nobody'); }],
+    ])('%s is refused and moves nothing', async (_label, change) => {
+      const card = await moveCard('Hal');
+      await change(card);
+      expect((await press(card)).body).toEqual(notDone);
+      expect(await visitDay(card.visitId)).toBe(addDays(3));
+      await db('scheduled_services').where({ id: card.visitId }).del();
+      await db('customers').where({ first_name: 'Hal', last_name: name }).update({ deleted_at: db.fn.now(), active: false });
+    }, 30000);
+
+    test("another iPhone's pass cannot say yes to it", async () => {
+      const card = await moveCard('Quentin');
+      await mark(card.cardId);
+      sid = uuid();
+      expect((await press(card, await turnOn(signIn()))).body).toEqual(notDone);
+      expect(await visitDay(card.visitId)).toBe(addDays(3));
+    }, 30000);
+  });
+});

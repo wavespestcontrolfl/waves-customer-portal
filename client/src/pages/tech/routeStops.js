@@ -113,7 +113,8 @@ export function groupServicesIntoStops(services) {
 
 // A closeout in its 60 seconds is finished: the day moves on to the next stop.
 const isHeld = (s) => ['pending', 'committing'].includes(s.activeStagedHold?.status);
-const isFinishedStop = (st) => st.services.every((s) => TERMINAL_STATUSES.has(s.status) || isHeld(s));
+export const isFinishedVisit = (s) => TERMINAL_STATUSES.has(s.status) || isHeld(s);
+const isFinishedStop = (st) => st.services.every(isFinishedVisit);
 
 /** First stop with any non-terminal member — the tech's next stop. */
 export function nextStopOf(stops) {

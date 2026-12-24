@@ -1260,8 +1260,8 @@ function CampaignBuilderTab({ showToast, onSaved }) {
                   Build autonomous local posts
                 </div>
                 <div className="text-ui-body">
-                  The studio uses service facts, content history, pest pressure
-                  language, review proof, and competitor patterns.
+                  The studio uses service facts, content history,
+                  review proof, and competitor patterns.
                 </div>
               </div>
             </Card>

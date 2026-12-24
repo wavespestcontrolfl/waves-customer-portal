@@ -62,7 +62,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  test('Anita K.: custom review middle line shows 1-part GSM-7 preview and wait-day schedule', () => {
+  test('Anita K.: custom review middle line shows its preview, no part count, and wait-day schedule', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-07T15:00:00Z'));
     render(<ComposerHarness meta={ANITA_META} willReview />);
@@ -70,7 +70,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     fireEvent.change(noteBox, { target: { value: 'Swept the spider webs around your lanai' } });
     expect(screen.getByLabelText('Review text preview').textContent)
       .toContain("Hi Anita, it's Adam from Waves. Swept the spider webs around your lanai. Mind dropping a quick review?");
-    expect(screen.getByText(/1 part \(\$0 extra\)/i)).toBeTruthy();
+    expect(screen.queryByText(/parts? \(/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '3d' }));
     expect(screen.getByText(/Sends: Thu, Dec 10 · 10:00 AM ET/i)).toBeTruthy();
@@ -267,8 +267,9 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(screen.queryByText(/send-time preview has not loaded/i)).toBeNull();
     shouldFail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
-    fireEvent.change(await screen.findByLabelText(/Personal middle line/), { target: { value: 'Glad we handled those mud daubers for you.' } });
+    const noteBar = await screen.findByLabelText('Customize review text');
+    fireEvent.focus(noteBar);
+    fireEvent.change(noteBar, { target: { value: 'Glad we handled those mud daubers for you.' } });
     await waitFor(() => expect(screen.getByLabelText('Review text preview').textContent).toContain('mud daubers'));
   });
 
@@ -312,11 +313,12 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
       return <FastCompleteWrapUp wrapUp={latestWrapUp} />;
     }
     render(<AiHarness />);
-    // Review AI card stays behind 1-tap Customize review text until clicked (zero AI calls on mount)
+    // Review AI card waits for a line in the Customize bar (zero AI calls on mount)
     expect(screen.queryByRole('button', { name: 'Write with AI' })).toBeNull();
     expect(aiCalls).toBe(0);
-    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
-    fireEvent.change(await screen.findByLabelText(/Personal middle line/), { target: { value: 'Glad we handled those mud daubers for you.' } });
+    const noteBar = await screen.findByLabelText('Customize review text');
+    fireEvent.focus(noteBar);
+    fireEvent.change(noteBar, { target: { value: 'Glad we handled those mud daubers for you.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Another (1/3)' })).toBeTruthy());
     expect(aiCalls).toBe(1);
@@ -365,8 +367,8 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
       return <FastCompleteWrapUp wrapUp={latestWrapUp} />;
     }
     render(<SkipHarness />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
-    const textarea = await screen.findByPlaceholderText(/Swept the spider webs/i);
+    const textarea = await screen.findByLabelText('Customize review text');
+    fireEvent.focus(textarea);
     fireEvent.change(textarea, { target: { value: 'Customer was angry about billing' } });
     fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
     await waitFor(() => expect(screen.getByText(/Customer sounded upset/i)).toBeTruthy());
@@ -387,10 +389,10 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
       return <FastCompleteWrapUp wrapUp={wrapUp} />;
     }
     render(<ToggleHarness />);
-    const checkbox = screen.getByRole('checkbox', { name: 'Send completion text' });
+    const checkbox = screen.getByRole('checkbox', { name: 'Send review request' });
     expect(checkbox.checked).toBe(true);
     // Tapping the text label alone must NOT toggle the checkbox off
-    fireEvent.click(screen.getByText('Send completion text'));
+    fireEvent.click(screen.getByText('Send review request'));
     expect(checkbox.checked).toBe(true);
     // Tapping the checkbox itself DOES toggle it off
     fireEvent.click(checkbox);

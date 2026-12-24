@@ -317,6 +317,13 @@ describe('the history reader', () => {
     expect(out.byKey.bed_pre_emergent.dates).toHaveLength(2);
   });
 
+  test('an Asenra application counts toward the Acelepryn lawn insect preventive', async () => {
+    const catalog = [...CATALOG, { id: 'p-asenra', name: 'Asenra Insecticide', active: true, epa_reg_number: '91234-365' }];
+    const db = fakeDb(world({ products_catalog: catalog, property_application_history: [ledger('p-asenra', 25)] }));
+    const out = await service.loadAreaAddOnHistory(db, { customerId: CUSTOMER, propertyId: PROPERTY, asOf: TODAY, keys: ['lawn_insect_preventive'] });
+    expect(out.byKey.lawn_insect_preventive.dates).toEqual([daysBefore(25)]);
+  });
+
   test('a limited add-on whose product has no catalog row is an unreadable history, never an empty one', async () => {
     const catalog = CATALOG.filter((row) => row.id !== 'p-snap');
     await expect(load(world({ products_catalog: catalog, property_application_history: [ledger('p-snap', 25)] })))

@@ -124,7 +124,6 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
   });
 
   it.each([
-    ["Growth", "/admin/dashboard/funnel", "estimate funnel", "No estimates sent this period", { funnel: {}, rates: {} }, "No estimates sent this period"],
     ["Growth", "/admin/ads/capital-allocation", "lead sources", "No leads in the last 90 days", { channels: [] }, "No leads in the last 90 days"],
     ["Profit", "/admin/dashboard/service-mix", "service mix", "0 completed services this month", { mix: [], total_services: 8 }, "8 completed services this month"],
     ["Retention", "/admin/dashboard/review-trend", "reviews", "0 reviews · —★ avg", { trend: [], total: 12, avgRating: 5 }, "12 reviews · 5★ avg"],
@@ -227,13 +226,13 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(row.getByRole("button", { name: "This quarter" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("opens the section a ?tab= link names, and Key numbers without one", async () => {
+  it("opens the section a ?tab= link names, and the Overview without one", async () => {
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=cash"]}><DashboardPageV2 /></MemoryRouter>);
     await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("today")).not.toBeInTheDocument();
     cleanup();
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
-    expect(await screen.findByRole("list", { name: "Key numbers" })).toBeInTheDocument();
+    expect(await screen.findByText("Customers won")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reports" }));
     await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));

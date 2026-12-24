@@ -7,9 +7,9 @@
 // Like the pest V2 section, this is a visual ENHANCEMENT layer that sits ABOVE
 // the existing report. It does NOT re-render sections the legacy report already
 // owns (Products Applied + "why selected", Re-entry / readiness, Ask Waves,
-// photos, Report Tools). The hero's supporting metric is the at-a-glance version
-// of the pressure reading. The composed order tells the mosquito story:
-// how you're protected (status + reading + trend + narrative, ONE block) →
+// photos, Report Tools). The hero's supporting metric is a typed visit's
+// activity reading. The composed order tells the mosquito story:
+// how you're protected (status + reading + narrative, ONE block) →
 // the weather-driven outlook (kept here, unlike pest,
 // because weather IS the mosquito story). The "Where we protected" habitat
 // diagram is retired (owner 2026-08-27): the technician-traced satellite map
@@ -22,7 +22,7 @@ import {
 } from './MosquitoReportV2';
 import { FourteenDayTimeline } from '../livingVisuals/LivingVisuals';
 
-export default function MosquitoReportV2Section({ data, print = false, token = null, mode = 'live', pressureTrendSlot = null, reportSections = null, nextVisitLabel = null }) {
+export default function MosquitoReportV2Section({ data, print = false, reportSections = null, nextVisitLabel = null }) {
   if (!data) return null;
   return (
     // No inset: cards align edge-to-edge with the report's .sr-section cards
@@ -32,9 +32,6 @@ export default function MosquitoReportV2Section({ data, print = false, token = n
         status={data.status}
         supportingMetric={data.supportingMetric}
         aiSummary={data.aiSummary}
-        token={token}
-        mode={mode}
-        pressureTrendSlot={pressureTrendSlot}
         reportSections={reportSections}
         nextVisitLabel={nextVisitLabel}
         protectionStreak={data.protectionStreak}
