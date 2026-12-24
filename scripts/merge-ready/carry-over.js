@@ -91,6 +91,20 @@ function isAutomaticMerge(git, commit, [first, second], base) {
   return tree !== null && tree.trim() === git('rev-parse', `${commit}^{tree}`).trim();
 }
 
+/**
+ * The commit whose full `tests` count for this head: the newest one with a run, when every commit after it is an
+ * automatic merge of the base (owner 2026-12-24). A run on the head itself always decides, whatever it says.
+ */
+function testedCommit({ git, head, base, runsOf }) {
+  for (let sha = head; ;) {
+    const runs = runsOf(sha);
+    if (runs.some((r) => r.conclusion !== 'skipped')) return { sha, runs, carried: sha !== head };
+    const parents = git('rev-list', '--parents', '-n', '1', sha).trim().split(' ').slice(1);
+    if (parents.length !== 2 || !isAutomaticMerge(git, sha, parents, base)) return { sha: head, runs: [], carried: false };
+    [sha] = parents;
+  }
+}
+
 /** Walk every commit after the reviewed one. ok only when each is an automatic merge or an allowed fix. */
 function walk(git, reviewed, head, base) {
   let previous = reviewed;
@@ -132,4 +146,4 @@ function carriesOver({ review, reviewsComplete, head, base, git, tail }) {
   return { ok: true, status: 'TAIL_OK' };
 }
 
-module.exports = { carriesOver };
+module.exports = { carriesOver, testedCommit };
