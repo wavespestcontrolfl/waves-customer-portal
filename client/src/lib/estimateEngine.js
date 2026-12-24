@@ -1093,6 +1093,8 @@ export function applyServerTermiteMonitoringPricingConfig(config) {
 // aligned with server pricing.
 const TERMITE_ANNUAL_PLAN_DEFAULTS = Object.freeze({
   setupPerStation: 30,
+  setupFirstStations: 8,
+  setupPerStationAfter: null, // null = the same rate for every station
   annualBase: 249,
   annualStep: 50,
   bracketStations: 5,
@@ -1102,6 +1104,8 @@ let TERMITE_ANNUAL_PLAN = { ...TERMITE_ANNUAL_PLAN_DEFAULTS };
 
 const TERMITE_ANNUAL_PLAN_KNOBS = [
   ['setupPerStation', 'setup_per_station', (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null)],
+  ['setupFirstStations', 'setup_first_stations', (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : null)],
+  ['setupPerStationAfter', 'setup_per_station_after', (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null)],
   ['annualBase', 'annual_base', (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null)],
   ['annualStep', 'annual_step', (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v) * 100) / 100 : null)],
   ['bracketStations', 'bracket_stations', (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : null)],
@@ -2268,7 +2272,7 @@ function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
     minStations: TI.minStations,
     spacingFt: tmSystem === 'advance' ? 10 : TRELONA_SPACING_FT,
     lineAllowanceFt: tmSystem === 'advance' ? 0 : TRELONA_LINE_ALLOWANCE_FT,
-    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', setupPerStation: ap.setupPerStation, annualBase: ap.annualBase, annualStep: ap.annualStep, bracketStations: ap.bracketStations, bracketFloor: ap.bracketFloor } : {}),
+    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', setupPerStation: ap.setupPerStation, setupFirstStations: ap.setupFirstStations, setupPerStationAfter: ap.setupPerStationAfter ?? ap.setupPerStation, annualBase: ap.annualBase, annualStep: ap.annualStep, bracketStations: ap.bracketStations, bracketFloor: ap.bracketFloor } : {}),
   };
 }
 
@@ -2324,7 +2328,8 @@ function resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI) {
   const staAdv = Math.max(TI.minStations, Math.ceil(perim / 10));
   const staTre = Math.max(TI.minStations, Math.ceil((perim + TRELONA_LINE_ALLOWANCE_FT) / TRELONA_SPACING_FT));
   const sta = tmSystem === 'advance' ? staAdv : staTre;
-  const annualSetupFee = Math.round(sta * ap.setupPerStation);
+  const setupFirst = Math.min(sta, ap.setupFirstStations);
+  const annualSetupFee = Math.round(setupFirst * ap.setupPerStation + (sta - setupFirst) * (ap.setupPerStationAfter ?? ap.setupPerStation));
   const annualBrackets = Math.max(0, Math.ceil((sta - ap.bracketFloor) / ap.bracketStations));
   const annualPlanFee = Math.round(ap.annualBase + annualBrackets * ap.annualStep);
   const ai = isAnnualMonitoring ? annualSetupFee : Math.round((staAdv * (TI.advanceStationCost + TI.laborMaterial + TI.misc)) * TI.multiplier);

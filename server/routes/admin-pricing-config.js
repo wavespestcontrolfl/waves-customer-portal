@@ -189,6 +189,12 @@ const RETIRED_PEST_FEATURE_KEYS = [
   'large_driveway',
 ];
 
+// termite_annual_plan knobs: engine name (also the TERMITE.annualPlanBounds key) -> the row's one spelling.
+const TERMITE_ANNUAL_PLAN_ROW_KEYS = {
+  setupPerStation: 'setup_per_station', setupFirstStations: 'setup_first_stations', setupPerStationAfter: 'setup_per_station_after',
+  annualBase: 'annual_base', annualStep: 'annual_step', bracketStations: 'bracket_stations', bracketFloor: 'bracket_floor',
+};
+
 function normalizeIncomingConfigData(configKey, data) {
   if (configKey === 'pest_features' && data && typeof data === 'object' && !Array.isArray(data)) {
     const normalized = { ...data };
@@ -198,9 +204,8 @@ function normalizeIncomingConfigData(configKey, data) {
   if (configKey === 'termite_annual_plan' && data && typeof data === 'object' && !Array.isArray(data)) {
     // One spelling in the row (snake_case): the bridge accepts both, but the
     // client mirror and the audit read the row directly (codex #4424 r2 P1).
-    const aliases = { setupPerStation: 'setup_per_station', annualBase: 'annual_base', annualStep: 'annual_step', bracketStations: 'bracket_stations', bracketFloor: 'bracket_floor' };
     const normalized = { ...data };
-    for (const [camel, snake] of Object.entries(aliases)) {
+    for (const [camel, snake] of Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS)) {
       if (normalized[camel] !== undefined) {
         if (normalized[snake] === undefined) normalized[snake] = normalized[camel];
         delete normalized[camel];
@@ -485,12 +490,11 @@ function validatePricingConfigData(configKey, data, oldConfig) {
     // defaults) and the Pricing Logic panel can no longer edit the leaves.
     // Same plain-object precondition waveguard_tiers uses (codex #4424 P2).
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      return fail('termite_annual_plan must be an object of plan knobs (setup_per_station, annual_base, annual_step, bracket_stations, bracket_floor)');
+      return fail(`termite_annual_plan must be an object of plan knobs (${Object.values(TERMITE_ANNUAL_PLAN_ROW_KEYS).join(', ')})`);
     }
     // Direct PUTs normalize aliases first. Proposal leaf writes do not, so
     // reject noncanonical keys instead of approving a value the bridge ignores.
-    if (['setupPerStation', 'annualBase', 'annualStep', 'bracketStations', 'bracketFloor']
-      .some((key) => Object.hasOwn(data, key))) {
+    if (Object.keys(TERMITE_ANNUAL_PLAN_ROW_KEYS).some((key) => Object.hasOwn(data, key))) {
       return fail('termite_annual_plan requires canonical snake_case pricing keys');
     }
     // The bands live with the engine (TERMITE.annualPlanBounds) — the same
@@ -498,19 +502,9 @@ function validatePricingConfigData(configKey, data, oldConfig) {
     const bounds = TERMITE.annualPlanBounds;
     const withinBand = (b) => (v) => Number.isFinite(num(v)) && num(v) >= b.min && num(v) <= b.max
       && (!b.integer || Math.abs(num(v) - Math.round(num(v))) < 1e-9);
-    const checkPlan = (keys, b) => {
-      for (const key of keys) {
-        if (!Object.hasOwn(data, key)) continue;
-        if (!withinBand(b)(data[key])) return fail(`termite_annual_plan.${key} must be ${b.label}`);
-      }
-      return null;
-    };
-    const failedPlan = checkPlan(['setup_per_station', 'setupPerStation'], bounds.setupPerStation)
-      || checkPlan(['annual_base', 'annualBase'], bounds.annualBase)
-      || checkPlan(['annual_step', 'annualStep'], bounds.annualStep)
-      || checkPlan(['bracket_stations', 'bracketStations'], bounds.bracketStations)
-      || checkPlan(['bracket_floor', 'bracketFloor'], bounds.bracketFloor);
-    if (failedPlan) return failedPlan;
+    const badKnob = Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS)
+      .find(([knob, key]) => Object.hasOwn(data, key) && !withinBand(bounds[knob])(data[key]));
+    if (badKnob) return fail(`termite_annual_plan.${badKnob[1]} must be ${bounds[badKnob[0]].label}`);
   } else if (configKey === 'termite_bond') {
     // Warranty-bond quarterly rates by term (owner 2026-07-20). Strictly
     // positive dollars — the db-bridge sync coerces and overwrites runtime
