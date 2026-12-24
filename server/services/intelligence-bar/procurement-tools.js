@@ -1963,7 +1963,7 @@ function groundedStockTarget(preview, grounded) {
 //   { failed, modelResult }    a refusal: no card, nothing written.
 // `grounded` (a re-proposal) skips every reading of operator text.
 async function stockProposalTarget({ toolName, params, preview, prompt, pageData, actorId, threadId, threadSeq, grounded = null }) {
-  if (toolName === 'save_shelf_counts' && !isToolFailure(preview)) return require('./shelf-count-tools').groundedInWords({ preview, prompt, actorId, threadId, threadSeq });
+  if (toolName === 'save_shelf_counts' && !isToolFailure(preview)) return require('./shelf-count-tools').groundedInWords({ preview, prompt, grounded });
   if (grounded) return isToolFailure(preview) ? { failed: true, modelResult: preview } : groundedStockTarget(preview, grounded);
   if (isToolFailure(preview)) return (await offerProductChoice(toolName, preview, params, prompt)) || { failed: true, modelResult: preview };
   const target = await resolveStockWriteTarget({ toolName, prompt, pageData, preview, actorId, threadId, threadSeq });

@@ -3,7 +3,8 @@
  * server/services/shelf-count-words.js
  *
  * The one amount in his words, read here and never by the model: "a jug and a half" is 1.5 containers, "two 50 pound bags"
- * is 2 containers of 50 lb. Two amounts, or a number with no unit, is a question for him and never a guess.
+ * is 2 containers of 50 lb. It is a closed list, not a list of traps: every word of a count must be the product, the
+ * amount or a small word below, and so must every word around the counts. Anything else is a question for him, never a guess.
  */
 const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
   'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
@@ -17,7 +18,12 @@ const ANALYSIS_RE = /\b\d{1,2}[\s-]+\d{1,2}[\s-]+\d{1,2}\b/g;
 // A number with its unit: "40 ounces", "2 jugs".
 const AMOUNT_RE = /(?:\b\d+(?:\.\d+)?|\.\d+)\s*(?:fl\.?\s*oz|ounces?|oz|gal(?:lon)?s?|quarts?|qts?|pints?|pts?|pounds?|lbs?|grams?|gm?|kg|ml|liters?|l|bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?|each)\b/gi;
 
+// Words that never change what a count means. "Got" alone may be a purchase, so only "have got" is one of them.
+const SMALL_WORDS = new Set(('the of and a an we i have has is are were there theres here heres that thats this these those it its on in at for to my our you me so ok okay alright all right now then next also '
+  + 'left only just still total shelf shelves truck van shop garage storage walk count counts counted counting stock inventory save record log enter update set please hey hi thanks thank um uh today done '
+  + 'about around roughly approximately exactly full remaining').split(' '));
 const lower = (text) => String(text || '').toLowerCase();
+const clean = (text) => lower(text).replace(/['’]/g, '').replace(/\b(?:ive|weve|have|has) got\b/g, 'have');
 
 /** The strengths ("7.9", "20") and formulation codes ("wdg") in a name or in speech. A fertilizer's analysis is not one. */
 function strengthsIn(text) {
@@ -41,74 +47,74 @@ const STEPS = [
   [new RegExp(`\\b(${N}) and (0\\.\\d+)`, 'g'), sum],
   [/\bfl(?:uid|\.)?\s*(?:oz|ounces?)\b/g, 'fl_oz'], [/\bounces?\b/g, 'oz'], [/\bgal(?:lon)?s?\b/g, 'gal'], [/\b(?:quarts?|qts)\b/g, 'qt'], [/\b(?:pints?|pts)\b/g, 'pt'],
   [/\b(?:pounds?|lbs)\b/g, 'lb'], [/\b(?:grams?|gms?)\b/g, 'g'], [/\blit(?:er|re)s?\b/g, 'l'], [/\bpieces?\b/g, 'each'],
-  [/\b(?:bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?)\b/g, 'container'],
+  [/\b(?:full )?(?:bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?)\b/g, 'container'],
   [new RegExp(`(\\d)(${UNIT})\\b`, 'g'), '$1 $2'], [new RegExp(`\\ban? (?=(?:${UNIT})\\b)`, 'g'), '1 '],
   [new RegExp(`\\b(${N}) (${UNIT}) and (0\\.\\d+)(?! (?:${UNIT})\\b)`, 'g'), (all, a, unit, b) => `${sum(all, a, b)} ${unit}`],
 ];
 // "two 50 lb containers": the first number counts the containers, the second is the size of one.
 const EXPRESSION_RE = new RegExp(`\\b(${N}) (?:(${N}) (${UNIT}) container|(${UNIT}))\\b`, 'g');
 const LEFT_OVER_RE = new RegExp(`\\d|\\b(?:${UNIT.replace('|g|l|', '|')})\\b`);
-const NONE_RE = /\b(?:none|empty|out of|(?:all|are|re|is) out|no (?:more|container|[a-z]+ left))\b/;
+const NONE_RE = /\b(?:none|empty|out|no)\b/;
+const isNone = (words, names) => NONE_RE.test(words) && !/\b(?:about|around|roughly|approximately)\b/.test(words)
+  && !strangeWords(words.replace(/\b(?:none|empty|out|no|more|any|container)\b/g, ' '), names).length;
 
-/** The words without the numbers of the product's own name ("7.9 F", "90/10", "91-0-13"): those are never the amount. */
+const UNIT_WORDS = '(?:fl|oz|ounce|gal|gallon|quart|qt|pint|pt|pound|lb|gram|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b';
+const MORE_NUMBER_RE = new RegExp(`^\\s+(?:[\\d.½¼¾]|and\\b|half|quarter|hundred|dozen|${[...ONES, ...TENS].join('|')})`);
+
+/** The words without the numbers of the product's own name ("7.9 F", "90/10", "91-0-13", "XLR8"): those are never the amount. */
 function withoutNameNumbers(text, names) {
   const own = lower(names.join(' ')).match(/\d[\w./-]*/g) || [];
   const strengths = new RegExp(`\\b${N}\\s*(?:%|percent\\b|(?:${CODES}|se|me|sp|tg|f)\\b)`, 'g');
-  return own.reduce((words, number) => words.replace(new RegExp(`(?<![\\w.])${number.replace(/[.\\/-]/g, '\\$&')}(?![\\w]|\\.\\d|\\s*(?:fl|oz|ounce|gal|quart|qt|pint|pt|pound|lb|gram|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b)`, 'g'), ' '),
-    lower(text)).replace(ANALYSIS_RE, ' ').replace(strengths, ' ').replace(/\b[a-z]+\d[a-z0-9]*\b/g, ' '); // "In2Mix", "XLR8"
+  // A plain number that runs into another one ("Mefenoxam 2 1/2 gallons") could be the name's or the amount's: it stays, on its own.
+  const drop = (number) => (all, at, whole) => (/^[\d.]+$/.test(number) && MORE_NUMBER_RE.test(whole.slice(at + all.length)) ? `${number} ; ` : ' ');
+  return own.reduce((words, number) => words.replace(new RegExp(`(?<![\\w./])${number.replace(/[.\\/-]/g, '\\$&')}(?![\\w/]|\\.\\d|\\s*${UNIT_WORDS})`, 'g'), drop(number)), clean(text))
+    .replace(ANALYSIS_RE, ' ').replace(strengths, ' ').replace(/\b[a-z]+\d[a-z0-9]*\b/g, ' ');
 }
 
-// Nothing but the number, the product and small words: "3 traps", never "3 cases".
-const SMALL_WORDS = new Set(['the', 'of', 'and', 'a', 'an', 'we', 'i', 'have', 'got', 'has', 'is', 'are', 'there', 'on', 'in', 'at', 'here', 'now', 'left', 'only', 'just', 'total', 'shelf', 'truck', 'shop']);
-const isBare = (words, names) => (words.match(/[a-z]+/g) || []).every((word) => SMALL_WORDS.has(word) || lower(names.join(' ')).includes(word.replace(/s$/, '')));
+/** The words that are neither small nor the product's own. A case, a box or a pack never counts as its own. */
+function strangeWords(words, names) {
+  const own = new Set(clean(names.join(' ')).match(/[a-z]+/g));
+  const known = (word) => SMALL_WORDS.has(word) || ((own.has(word) || own.has(word.replace(/s$/, ''))) && !/^(?:case|box|boxe|pack|carton|pair)s?$/.test(word));
+  return (words.match(/[a-z]+/g) || []).filter((word) => !known(word));
+}
 
 /**
  * The one amount in the words: { amount, unit, size }, where unit is a stock unit or 'container' and size is what he said one
- * container holds. Otherwise { ask: 'none' | 'unit' | 'several', amount, bare }; bare: he named no other kind of container.
+ * container holds. Otherwise { ask: 'none' | 'unit' | 'several' | 'words', amount, words }, with the words nobody here knows.
  */
 function readAmount(text, names) {
   const words = STEPS.reduce((said, [pattern, to]) => said.replace(pattern, to), withoutNameNumbers(text, names)).replace(/\s+/g, ' ');
   const found = [...words.matchAll(EXPRESSION_RE)];
-  if (found.length === 1 && !LEFT_OVER_RE.test(words.replace(EXPRESSION_RE, ' '))) {
+  const rest = words.replace(EXPRESSION_RE, ' ');
+  const strange = strangeWords(rest, names).join(' ');
+  if (found.length === 1 && !LEFT_OVER_RE.test(rest)) {
     const [, amount, sizeAmount, sizeUnit, unit] = found[0];
+    if (strange) return { ask: 'words', words: strange };
     return { amount: Number(amount), unit: unit || 'container', size: sizeAmount ? { amount: Number(sizeAmount), unit: sizeUnit } : null };
   }
   const numbers = words.match(new RegExp(N, 'g')) || [];
-  if (!numbers.length) return NONE_RE.test(words) ? { amount: 0, unit: null, size: null } : { ask: 'none' };
+  if (!numbers.length) return isNone(words, names) ? { amount: 0, unit: null, size: null } : { ask: 'none' };
   if (found.length || numbers.length > 1) return { ask: 'several' };
-  return Number(numbers[0]) === 0 ? { amount: 0, unit: null, size: null } : { ask: 'unit', amount: Number(numbers[0]), bare: isBare(words, names) };
+  return Number(numbers[0]) === 0 && !strange ? { amount: 0, unit: null, size: null } : { ask: 'unit', amount: Number(numbers[0]), words: strange };
 }
 
-const COUNTED_RE = new RegExp(`^(?:\\d|(?:${[...ONES, ...TENS].join('|')}|hundred|dozen|couple|half|quarters?)$)`);
-// Words that make a number a purchase, a use or a "not", and so no count: "bought two jugs", "I don't have 3".
-const NOT_A_COUNT_RE = /\b(?:bought|buy(?:ing)?|purchased?|order(?:ed|ing)?|receiv(?:ed|ing)|deliver(?:ed|y)|arrived|restock(?:ed|ing)?|picked|took|used|using|sprayed|threw|tossed|lost|spilled|leaked|damaged|gave|sold|return(?:ed|ing)|not|never|dont|doesnt|didnt|isnt|arent|wasnt|werent|than|without|except|should|if)\b|\badd(?:ed|ing)?\b(?! (?:this |these |the |a |my |our )?(?:stock |shelf |inventory )?counts?\b)/;
-const LINKS = new Set(['and', 'a', 'an', 'of', 'plus']);
-/** The words, each with whether a comma or a full stop stands before it. */
-function spoken(text) {
-  const found = STEPS.slice(0, 5).reduce((said, [pattern, to]) => said.replace(pattern, to), lower(text).replace(/['’]/g, '')).match(/\d+(?:\.\d+)?(?:\/\d+)?[a-z]*|[a-z0-9]+|[,;:.!?\n]/g) || [];
-  return found.map((word, i) => ({ word, apart: i > 0 && word !== 'and' && /^\W$/.test(found[i - 1]) })).filter(({ word }) => /\w/.test(word));
-}
+/** The words of a message, numbers in one form ("1½" and "1 1/2" are the same). */
+const spoken = (text) => STEPS.slice(0, 5).reduce((said, [pattern, to]) => said.replace(pattern, to), clean(text)).match(/\d+(?:\.\d+)?(?:\/\d+)?[a-z]*|[a-z0-9]+/g) || [];
+
 /**
- * Do his words hold this quote as a count, with all of its amount? "two ounces" is not a quote of "forty two ounces", nor "a jug" of
- * "a jug and a half". `others` are the quotes of his other counts: a number that belongs to one of them is no part of this one.
+ * What his message says beyond the quoted counts: { missing } is a quote he did not say, { words } the words around the counts
+ * that are not small ones. "Bought", "not", a cut-off "and a half" or a forgotten count all show up here.
  */
-function quotedIn(text, quote, others = []) {
+function aroundCounts(text, quotes) {
   const said = spoken(text);
-  const places = (words) => said.map((_, i) => [i, i + words.length]).filter(([i]) => words.length && words.every(({ word }, k) => said[i + k]?.word === word));
-  const taken = others.flatMap((other) => places(spoken(other)));
-  const cut = (from, step) => {
-    let i = from;
-    const joined = () => said[i] && !said[step > 0 ? i : i + 1]?.apart && !taken.some(([a, b]) => i >= a && i < b);
-    while (joined() && LINKS.has(said[i].word)) i += step;
-    return Boolean(joined() && COUNTED_RE.test(said[i].word));
-  };
-  const counts = (start, end) => {
-    const from = said.findLastIndex(({ apart }, i) => apart && i <= start);
-    const to = said.findIndex(({ apart }, i) => apart && i >= end);
-    return !NOT_A_COUNT_RE.test(said.slice(Math.max(from, 0), to < 0 ? undefined : to).map(({ word }) => word).join(' '));
-  };
-  return places(spoken(quote)).some(([start, end]) => !cut(start - 1, -1) && !cut(end, 1) && counts(start, end));
+  const used = new Set();
+  for (const quote of [...quotes].sort((a, b) => b.length - a.length)) {
+    const words = spoken(quote);
+    const at = said.findIndex((_, i) => words.length && words.every((word, k) => said[i + k] === word && !used.has(i + k)));
+    if (at < 0) return { missing: quote };
+    words.forEach((_, k) => used.add(at + k));
+  }
+  return { words: said.filter((word, i) => !used.has(i) && !SMALL_WORDS.has(word)) };
 }
-const sameWords = (a, b) => spoken(a).map(({ word }) => word).join(' ') === spoken(b).map(({ word }) => word).join(' ');
 
-module.exports = { AMOUNT_RE, ANALYSIS_RE, quotedIn, readAmount, sameWords, strengthsIn };
+module.exports = { AMOUNT_RE, ANALYSIS_RE, aroundCounts, readAmount, strengthsIn };
