@@ -98,27 +98,34 @@ async function createAsk({ login, body, files = [] }) {
   return { id: (await findSent(ask.clientId, login.id)).id };
 }
 
-// The office only: an item already on file whose name holds every word of the ask, hidden products included.
-async function alreadyOnFile(ask) {
-  const words = ask.name.split(' ').filter((word) => word.length > 1).slice(0, 6).map((word) => `%${word.replace(/[\\%_]/g, '\\$&')}%`);
-  if (!words.length) return null;
-  const isTool = ask.kind === 'equipment';
-  const query = isTool ? db('equipment').whereNotIn('status', ['retired', 'sold', 'lost'])
-    : db('products_catalog').where((q) => q.where({ active: true }).orWhereNull('active'));
-  const columns = isTool ? 'name, make, model' : 'name, display_name, common_name';
-  words.forEach((word) => query.whereRaw(`concat_ws(' ', ${columns}) ILIKE ?`, [word]));
-  const row = await query.orderBy('name').first();
-  return row ? { name: row.name, hidden: !isTool && row.tech_selectable !== true } : null;
+// The office only: the first item on file whose name holds every word of an ask, hidden products included. The names are
+// read once for the whole list.
+async function onFileFinder(asks) {
+  const read = (kind, query) => (asks.some((ask) => ask.kind === kind) ? query() : []);
+  const [equipment, product] = await Promise.all([
+    read('equipment', () => db('equipment').whereNotIn('status', ['retired', 'sold', 'lost']).orderBy('name').select('name', 'make', 'model')),
+    read('product', () => db('products_catalog').where((q) => q.where({ active: true }).orWhereNull('active')).orderBy('name')
+      .select('name', 'display_name', 'common_name', 'tech_selectable')),
+  ]);
+  const onFile = { equipment, product };
+  return ({ kind, name }) => {
+    const words = name.toLowerCase().split(' ').filter((word) => word.length > 1);
+    const row = words.length && onFile[kind].find((item) => {
+      const text = [item.name, item.make, item.model, item.display_name, item.common_name].join(' ').toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+    return row ? { name: row.name, hidden: kind === 'product' && row.tech_selectable !== true } : null;
+  };
 }
 
-async function shape(row, isAdmin) {
+async function shape(row, findOnFile) {
   const ask = {
     id: row.id, kind: row.kind, name: row.name, quantity: row.quantity, reason: row.reason, status: row.status,
     createdAt: row.created_at, closedAt: row.closed_at,
     photos: await Promise.all((row.photos || []).map(async (photo) => ({ url: await PhotoService.getViewUrl(photo.key, 60 * 60) }))),
   };
-  if (!isAdmin) return ask;
-  return { ...ask, askedBy: row.technician_name, onFile: row.status !== 'open' ? null : await alreadyOnFile(row) };
+  if (!findOnFile) return ask;
+  return { ...ask, askedBy: row.technician_name, onFile: row.status === 'open' ? findOnFile(row) : null };
 }
 
 // active: what is still open, and for a technician also what was answered lately, so they see the answer. all: everything.
@@ -133,7 +140,9 @@ async function listAsks({ isAdmin, technicianId, status = 'active' }) {
     });
   } else if (status === 'all') query.limit(LIST_LIMIT); // only the full history is cut: an open ask always shows
   else query.where({ status: String(status) });
-  return Promise.all((await query).map((row) => shape(row, isAdmin)));
+  const rows = await query;
+  const findOnFile = isAdmin ? await onFileFinder(rows.filter((row) => row.status === 'open')) : null;
+  return Promise.all(rows.map((row) => shape(row, findOnFile)));
 }
 
 async function countOpenAsks({ technicianId } = {}) {

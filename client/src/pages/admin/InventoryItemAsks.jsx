@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // Asks for something that is not in Inventory or Equipment (owner 2026-12-23), as their own kind of line on the Order list:
 // the technician's own, and the office's side of them. Nothing here buys or adds anything by itself.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Package, Wrench } from "lucide-react";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { Button } from "../../components/ui";
@@ -9,6 +9,7 @@ import { formatETDate } from "../../lib/timezone";
 import { adminFetch } from "./inventoryCompactHelpers";
 
 const HOME = { product: "Inventory", equipment: "Equipment" };
+const PHOTO_RELOAD_MS = 50 * 60 * 1000; // photo links work for an hour (server/services/item-asks.js)
 const STATE = { open: "Asked", bought: "Bought", declined: "Not buying" };
 
 const day = (value) => formatETDate(value, { month: "short", day: "numeric" });
@@ -46,8 +47,15 @@ function AskPicture({ ask }) {
   return <span className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Icon size={22} aria-hidden="true" /></span>;
 }
 
-function ItemAskRow({ ask, canAuthor, busy, onAnswer, onDecline }) {
-  const [open, setOpen] = useState(false);
+// named: an alert opened the list for this ask, so it is open and in view.
+function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onDecline }) {
+  const [open, setOpen] = useState(named);
+  const line = useRef(null);
+  useEffect(() => {
+    if (!named) return;
+    setOpen(true);
+    line.current?.scrollIntoView?.({ block: "nearest" });
+  }, [named]);
   const words = (
     <span className="flex min-w-0 items-center gap-3">
       <AskPicture ask={ask} />
@@ -58,7 +66,7 @@ function ItemAskRow({ ask, canAuthor, busy, onAnswer, onDecline }) {
     </span>
   );
   return (
-    <li className="inv-line items-center" data-testid={`item-ask-${ask.id}`}>
+    <li ref={line} className="inv-line items-center" data-testid={`item-ask-${ask.id}`}>
       {canAuthor ? (
         <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
       ) : words}
@@ -72,8 +80,16 @@ function ItemAskRow({ ask, canAuthor, busy, onAnswer, onDecline }) {
   );
 }
 
-export function ItemAskList({ asks, canAuthor, askFirst, onChanged, showToast }) {
+export function ItemAskList({ asks, askId, canAuthor, askFirst, onChanged, showToast }) {
   const [busyId, setBusyId] = useState("");
+  const hasPhotos = Boolean(asks?.some((ask) => ask.photos.length));
+  const reload = useRef(onChanged);
+  useEffect(() => { reload.current = onChanged; });
+  useEffect(() => {
+    if (!hasPhotos) return undefined;
+    const timer = setInterval(() => reload.current(), PHOTO_RELOAD_MS);
+    return () => clearInterval(timer);
+  }, [hasPhotos]);
   if (!asks?.length) return null;
   const answer = async (ask, action) => {
     setBusyId(ask.id);
@@ -93,7 +109,7 @@ export function ItemAskList({ asks, canAuthor, askFirst, onChanged, showToast })
   return (
     <ul className="m-0 list-none border-0 border-b border-solid border-zinc-200 p-0" aria-label={canAuthor ? "Asked for, not listed" : "My asks, not listed"}>
       {asks.map((ask) => (
-        <ItemAskRow key={ask.id} ask={ask} canAuthor={canAuthor} busy={busyId === ask.id}
+        <ItemAskRow key={ask.id} ask={ask} canAuthor={canAuthor} named={ask.id === askId} busy={busyId === ask.id}
           onAnswer={answer} onDecline={decline} />
       ))}
     </ul>

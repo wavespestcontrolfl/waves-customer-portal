@@ -109,5 +109,7 @@ describe('the office', () => {
     act(() => go('/admin/inventory?tab=restock&ask=second'));
     expect(await screen.findByRole('button', { name: /^Synthetic wand/ })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /^Order.*2/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Synthetic wand/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /^Synthetic foam/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });

@@ -1903,7 +1903,7 @@ function RestockRequestsTab({
   requestId,
 }) {
   const [params, setSearchParams] = useSearchParams();
-  const askId = params.get("ask"); // an alert opened over this list: load it again, so the new ask is on it
+  const askId = params.get("ask"); // an alert opened over this list: load it again and open that ask
   const [requests, setRequests] = useState(null); // null = this view has not loaded yet
   const [extras, setExtras] = useState({}); // usual products, and asks for things that are not in Inventory or Equipment
   const [ordersRefreshId, setOrdersRefreshId] = useState(0);
@@ -2069,7 +2069,7 @@ function RestockRequestsTab({
       {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
         : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
           : !lines.length && !extras.itemAsks?.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
-      {requests && <ItemAskList asks={extras.itemAsks} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
+      {requests && <ItemAskList asks={extras.itemAsks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
       <ul className="m-0 list-none p-0" aria-label={listTitle}>
         {lines.map((request) => (
           <RestockRequestRow
