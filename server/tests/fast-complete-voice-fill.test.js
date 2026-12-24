@@ -463,6 +463,7 @@ describe('quantity and unit are checked together against what was said', () => {
       ['Each station got two blocks of Tomcat', 2],
       ['Placed Tomcat in four EVO stations', 4],
       ['Serviced four Tomcat bait stations', 4],
+      ['Two blocks of Tomcat a station, four stations', 2],
     ])('%s: never %p blocks in all', (transcript, amount) => {
       expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBeNull();
     });

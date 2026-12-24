@@ -6,8 +6,7 @@
 import React from 'react';
 import { pestFeetInUse, pestTankPatches, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
 import { gallonsText, pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
-import { blockText } from '../../lib/bait-blocks';
-import { amountText, hasAmount } from '../../lib/fast-complete-products';
+import { amountText, hasAmount, rowAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
 import GallonsPicker from './GallonsPicker';
@@ -17,8 +16,7 @@ import { Chip, isSendableRateUnit } from './FastCompleteParts';
 /** What a product's line says: "1½ gal · 0.6 fl oz", or just the amount. */
 export function rowAmountText(row) {
   if (!hasAmount(row)) return 'How much?';
-  if (row.dimension === 'block') return blockText(row.totalAmount);
-  const amount = amountText(row.totalAmount, row.amountUnit);
+  const amount = rowAmount(row);
   return gallonsOf(row) ? `${gallonsText(gallonsOf(row))} · ${amount}` : amount;
 }
 

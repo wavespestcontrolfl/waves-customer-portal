@@ -4,7 +4,7 @@
 // with its amount on the right, the tank on its own line, and a label limit marked above them. Edit opens the tiles.
 import React from 'react';
 import { Button } from '../ui';
-import { amountText, hasAmount } from '../../lib/fast-complete-products';
+import { hasAmount, rowAmount } from '../../lib/fast-complete-products';
 
 function ProductLines({ active, badge }) {
   return (
@@ -13,7 +13,7 @@ function ProductLines({ active, badge }) {
       {active.map((row) => (
         <li key={row.productId} className="tech-brief-row">
           <strong>{row.name}</strong>
-          <strong className="tech-brief-value">{hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'No amount'}</strong>
+          <strong className="tech-brief-value">{hasAmount(row) ? rowAmount(row) : 'No amount'}</strong>
         </li>
       ))}
       {badge?.tank && <li className="tech-brief-row"><strong>Tank</strong><strong className="tech-brief-value">{badge.tank}</strong></li>}

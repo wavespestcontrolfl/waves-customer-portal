@@ -161,7 +161,7 @@ function findUnitMatch(raw) {
 function hasAmbiguousTrailingUnit(raw, unitEnd) {
   const after = raw.slice(unitEnd).trim();
   if (!after) return false;
-  if (/\b(?:per|each|every|apiece)\b|\//i.test(after)) return true;
+  if (/\b(?:per|each|every|apiece)\b|\/|^an?\b/i.test(after)) return true;
   return UNIT_MATCHERS.some(([, re]) => re.test(after));
 }
 

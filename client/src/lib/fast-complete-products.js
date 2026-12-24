@@ -231,6 +231,9 @@ export function amountText(amount, unit) {
   return formatMeasuredAmount(amount, unit);
 }
 
+/** A row's amount as people read it: "4 fl oz", "8 blocks". */
+export const rowAmount = (row) => (row.dimension === "block" ? blockText(row.totalAmount) : amountText(row.totalAmount, row.amountUnit));
+
 /**
  * The usual amount on these visits as a number and a row unit ({ amount, unit }),
  * or null when the sheet knows none: the same figure usualAmountText words, for
