@@ -25,7 +25,7 @@ function JobRow({ job, busy, onChange }) {
           {[startLabel(job.start), job.title].filter(Boolean).join(' · ')}
         </div>
         <div className="text-ink-secondary break-words" style={{ fontSize: 14, marginTop: 2 }}>
-          {[job.sub, job.ownInvoice || usd(job.price)].filter(Boolean).join(' · ')}
+          {[job.sub, job.ownInvoice || (job.price == null ? 'No price' : usd(job.price))].filter(Boolean).join(' · ')}
         </div>
         <div className="flex gap-3">
           {job.done && <Badge density="comfortable">Done</Badge>}

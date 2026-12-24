@@ -9,12 +9,14 @@
  *  - Back-to-back jobs link by themselves. Another customer's live job in between, or more than an hour between one
  *    job's planned end and the next one's start, keeps them apart. When the order cannot be told, they stay apart.
  *  - There is one linked set per customer and day: the longest back-to-back run (the earliest when two are as long).
- *  - The office's Link or Unlink (linked_day_choices) beats that, for the day it was given on.
+ *  - The office's Link or Unlink (linked_day_choices) beats that, for the day it was given on. It saves an answer for
+ *    every job that day, so a move or a later Link never brings back a job the office had left out.
  *  - `ownInvoice` jobs never join: they bill the way they do today.
  */
 const db = require('../models/db');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
-const { predictCompletionBilling } = require('./billing-lane');
+const { predictCompletionBilling, siblingCoverageForSchedule, UNBILLED_MONEY_GAP_REASONS } = require('./billing-lane');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -63,12 +65,12 @@ function linkedSet(jobs, others) {
 }
 
 // Why a job bills on its own, as today: the words the box shows in place of a price, or null.
-function ownInvoiceReason(job, invoiced, annualCovered) {
+function ownInvoiceReason(job, { invoiced, sibling, annualCovered }) {
   if (job.payer) return 'Billed to someone else';
-  if (invoiced) return 'Invoiced';
+  if (invoiced || !['none', 'review'].includes(sibling)) return 'Invoiced';
   if (annualCovered || job.billing_mode === 'annual_prepay') return 'Annual prepay';
   const plain = LINKABLE_BILLING_MODES.includes(job.billing_mode) && !COMMERCIAL.includes(String(job.property_type || '').toLowerCase());
-  return plain ? null : 'Own invoice';
+  return plain && sibling === 'none' ? null : 'Own invoice';
 }
 
 // The jobs a live invoice already bills, by any of the links an invoice has to a visit.
@@ -82,6 +84,26 @@ async function invoicedIds(conn, ids) {
       union select id, first_application_invoice_id from scheduled_services where id = any(:ids::uuid[]))
     select distinct b.job_id from bills b join invoices i on i.id = b.invoice_id where i.status not in ('void', 'refunded', 'canceled', 'cancelled')`, { ids });
   return new Set(rows.map((r) => String(r.job_id)));
+}
+
+// Marks each job with why it bills on its own (`ownInvoice`) and whether it was closed with nothing to bill (`free`).
+async function markBilling(conn, jobs) {
+  const Prepay = require('./annual-prepay-renewals');
+  const ids = jobs.map((j) => j.id);
+  const invoiced = await invoicedIds(conn, ids);
+  const deferredCustomerIds = await Prepay.deferredPrepayHoldCustomerIds(conn, jobs.map((j) => j.customer_id));
+  const { rows: free } = await conn.raw(`
+    select scheduled_service_id as id from visit_billing_dispositions where scheduled_service_id = any(:ids::uuid[]) and disposition = 'intentionally_free'
+    union select id from (select distinct on (scheduled_service_id) scheduled_service_id as id, structured_notes::jsonb ->> 'visitOutcome' as outcome
+      from service_records where scheduled_service_id = any(:ids::uuid[]) order by scheduled_service_id, created_at desc) r
+    where outcome = any(:notDone)`, { ids, notDone: [...NON_PERFORMED_VISIT_OUTCOMES] });
+  const freeIds = new Set(free.map((r) => String(r.id)));
+  for (const job of jobs) {
+    const annualCovered = await Prepay.annualCoverageVerdictForPrediction(job, conn, { deferredCustomerIds });
+    const { coverage } = await siblingCoverageForSchedule({ svc: job, dbConn: conn });
+    job.ownInvoice = ownInvoiceReason(job, { invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true });
+    job.free = freeIds.has(String(job.id));
+  }
 }
 
 function dayRows(conn, days) {
@@ -114,13 +136,7 @@ async function loadDays(conn, days, customerId = null) {
   }
   const shared = [...byCustomerDay.values()].filter((jobs) => jobs.length > 1);
   if (!shared.length) return [];
-  const Prepay = require('./annual-prepay-renewals');
-  const invoiced = await invoicedIds(conn, shared.flat().map((j) => j.id));
-  const deferredCustomerIds = await Prepay.deferredPrepayHoldCustomerIds(conn, shared.map(([j]) => j.customer_id));
-  for (const job of shared.flat()) {
-    const annualCovered = await Prepay.annualCoverageVerdictForPrediction(job, conn, { deferredCustomerIds });
-    job.ownInvoice = ownInvoiceReason(job, invoiced.has(String(job.id)), annualCovered === true);
-  }
+  await markBilling(conn, shared.flat());
   return shared.map((jobs) => {
     const [{ customer_id: owner, day }] = jobs;
     const others = rows.filter((r) => r.day === day && !same(r.customer_id, owner));
@@ -135,13 +151,15 @@ async function linkedVisitIds(conn, days) {
   return new Set(found.flatMap((d) => [...d.linked]));
 }
 
-// What closing the job would still bill: the net amount after a recorded prepayment, 0 for a free or paid one.
+// What the job adds to the bill: the net amount after a recorded prepayment, 0 for a free or paid one, null with no price on file.
 function jobPrice(job) {
+  if (job.free) return 0;
   const billing = predictCompletionBilling({
     lane: job.billing_mode, billingMode: job.billing_mode, estimatedPrice: job.estimated_price, primaryLinePrice: job.primary_line_price,
     monthlyRate: job.monthly_rate, perApplicationFee: job.per_application_fee, isRecurring: job.is_recurring === true,
     isCallback: job.is_callback === true, serviceType: job.service_type, prepaidAmount: job.prepaid_amount, prepaidMethod: job.prepaid_method,
   });
+  if (UNBILLED_MONEY_GAP_REASONS.has(billing.reason)) return null;
   return ['invoice', 'auto_charge'].includes(billing.kind) ? Number(billing.amount) : 0;
 }
 
@@ -156,6 +174,13 @@ async function dayOf(req, visitId, conn) {
   return { found: found?.jobs.some((j) => same(j.id, visitId)) ? found : null };
 }
 
+// The linked jobs' total, or null when one is not the caller's to see or has no price yet.
+function totalOf(jobs, count) {
+  const prices = jobs.map(jobPrice);
+  if (prices.length !== count || prices.includes(null)) return null;
+  return Math.round(prices.reduce((sum, price) => sum + price, 0) * 100) / 100;
+}
+
 function boxOf(req, visitId, { jobs, linked }) {
   const office = req.techRole === 'admin';
   // A technician reads their own jobs only: another technician's job is counted, never shown, and hides the total.
@@ -165,7 +190,6 @@ function boxOf(req, visitId, { jobs, linked }) {
   const opened = jobs.find((j) => same(j.id, visitId));
   const canJoin = (job) => linked.size > 0 || (job !== opened && !opened.ownInvoice);
   const homes = new Set(mine.map((j) => j.address)).size;
-  const onInvoice = mine.filter((j) => linked.has(String(j.id)));
   return {
     jobs: mine.sort((a, b) => (a.start || '99').localeCompare(b.start || '99') || String(a.id).localeCompare(String(b.id))).map((j) => ({
       id: j.id,
@@ -179,7 +203,7 @@ function boxOf(req, visitId, { jobs, linked }) {
       canChange: office && !j.ownInvoice && canJoin(j),
     })),
     count: linked.size,
-    total: onInvoice.length === linked.size ? Math.round(onInvoice.reduce((sum, j) => sum + jobPrice(j), 0) * 100) / 100 : null,
+    total: totalOf(mine.filter((j) => linked.has(String(j.id))), linked.size),
   };
 }
 
@@ -197,16 +221,16 @@ async function setLink(req, visitId, { jobId, linked }, conn = db) {
     if (!day) return null;
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['linked.day', `${day.found?.customerId}|${day.found?.day}`]);
     const { found } = await dayOf(req, visitId, trx);
-    const byId = (id) => found?.jobs.find((j) => same(j.id, id));
-    const targets = [byId(jobId)];
-    const newSet = linked && !found?.linked.size;
-    if (newSet) targets.push(byId(visitId));
-    if (targets.some((job) => !job || job.ownInvoice)) throw refuse(409, 'not_linkable', 'This job changed. Refresh the visit.');
-    // An earlier Link whose set has since ended must not pull its job into this one.
-    if (newSet) await trx('linked_day_choices').whereIn('scheduled_service_id', found.jobs.map((j) => j.id)).where({ linked: true }).del();
+    const linkable = (found?.jobs || []).filter((j) => !j.ownInvoice).map((j) => String(j.id));
+    // With nothing linked yet, Link joins the job to the opened one.
+    const together = new Set(found?.linked.size || !linked ? found?.linked : [String(visitId).toLowerCase()]);
+    if (linked) together.add(String(jobId).toLowerCase()); else together.delete(String(jobId).toLowerCase());
+    if (!linkable.includes(String(jobId).toLowerCase()) || [...together].some((id) => !linkable.includes(id)) || (linked && together.size < 2)) {
+      throw refuse(409, 'not_linkable', 'This job changed. Refresh the visit.');
+    }
     const chosenAt = new Date();
-    await trx('linked_day_choices').insert([...new Set(targets)].map((job) => ({
-      scheduled_service_id: job.id, service_date: found.day, linked, chosen_by: req.technicianId || null, chosen_at: chosenAt,
+    await trx('linked_day_choices').insert(linkable.map((id) => ({
+      scheduled_service_id: id, service_date: found.day, linked: together.size > 1 && together.has(id), chosen_by: req.technicianId || null, chosen_at: chosenAt,
     }))).onConflict('scheduled_service_id').merge();
     return readBox(req, visitId, trx);
   });

@@ -105,6 +105,10 @@ describeOrSkip('the Same-day jobs box', () => {
     ]);
   });
   afterEach(async () => {
+    const jobs = [ids.a, ids.b, ids.c];
+    await db('visit_billing_dispositions').whereIn('scheduled_service_id', jobs).del();
+    await db('invoices').where({ customer_id: ids.customer }).del();
+    await db('service_records').whereIn('scheduled_service_id', jobs).del();
     await db('scheduled_services').whereIn('customer_id', [ids.customer, ids.other]).del();
     await db('customers').where({ id: ids.customer }).update({ billing_mode: 'per_visit' });
     if (priorGate === undefined) delete process.env.GATE_LINKED_JOBS_ONE_INVOICE; else process.env.GATE_LINKED_JOBS_ONE_INVOICE = priorGate;
@@ -175,6 +179,30 @@ describeOrSkip('the Same-day jobs box', () => {
     expect(onInvoice((await link('office', ids.b, true, ids.a)).body.box)).toBe('ab');
   });
 
+  test('Link from a job the office had left out joins only those two', async () => {
+    await link('office', ids.b, false);
+    expect(onInvoice((await link('office', ids.c, true, ids.b)).body.box)).toBe('bc');
+  });
+
+  test('a hand-made set survives a move later that day', async () => {
+    expect(onInvoice((await link('office', ids.c, true)).body.box)).toBe('abc');
+    await db('scheduled_services').where({ id: ids.b }).update({ window_start: '17:00', window_end: '18:00' });
+    expect(onInvoice(await box())).toBe('acb');
+  });
+
+  test('a job closed with nothing done, or marked free, adds nothing; one with no price hides the total', async () => {
+    await db('service_records').insert({ customer_id: ids.customer, scheduled_service_id: ids.a, technician_id: staff.tech.id, service_date: today, service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }) });
+    await db('scheduled_services').where({ id: ids.a }).update({ status: 'completed' });
+    expect(await box()).toMatchObject({ total: 50.5 });
+    await db('visit_billing_dispositions').insert({ scheduled_service_id: ids.b, disposition: 'intentionally_free' });
+    expect(await box()).toMatchObject({ total: 0 });
+    await db('visit_billing_dispositions').where({ scheduled_service_id: ids.b }).del();
+    await db('scheduled_services').where({ id: ids.b }).update({ estimated_price: null });
+    const found = await box();
+    expect(found.total).toBeNull();
+    expect(found.jobs[1]).toMatchObject({ price: null, ownInvoice: null });
+  });
+
   test('a part prepayment counts once, a free callback counts nothing, and the visit address wins', async () => {
     await db('scheduled_services').where({ id: ids.a }).update({ prepaid_amount: 20, prepaid_method: 'cash', service_address_line1: '9 Stamped Ct', service_address_line2: 'Unit 4' });
     await db('scheduled_services').where({ id: ids.b }).update({ prepaid_amount: 50.5, prepaid_method: 'cash' });
@@ -193,9 +221,6 @@ describeOrSkip('the Same-day jobs box', () => {
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Invoiced', 'Invoiced']);
     await db('invoices').where({ id: bill.id }).update({ status: 'void' });
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, null, null]);
-    await db('visit_billing_dispositions').where({ invoice_id: bill.id }).del();
-    await db('invoices').where({ id: bill.id }).del();
-    await db('service_records').where({ id: record.id }).del();
   });
 
   test('annual prepay, blank billing, another payer and an invoiced job stay on their own', async () => {
