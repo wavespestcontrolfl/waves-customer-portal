@@ -1388,7 +1388,7 @@ describe('NotificationBell admin "Recently done" (reopen an accidental Done)', (
 describe('NotificationBell admin "Mark all read" failures', () => {
   const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
 
-  it('shows a header alert on rejected Mark all read, preserves unread count and unrelated undo notices, and clears on retry success', async () => {
+  it('shows a header alert on rejected Mark all read, preserves the unread count, and clears on retry success', async () => {
     localStorage.setItem('waves_admin_token', staffToken('admin'));
     const version = '0123456789abcdef0123456789abcdef';
     let readAllAttempts = 0;
@@ -1396,10 +1396,6 @@ describe('NotificationBell admin "Mark all read" failures', () => {
     global.fetch = vi.fn(async (url, options = {}) => {
       const u = String(url);
       if (u.includes('/unread-count')) return jsonResponse({ count });
-      if (u.includes('/send-to-claude') && options.method === 'POST') {
-        count = 1;
-        return jsonResponse({ sent: true, at: '2026-12-19T12:00:00Z' });
-      }
       if (u.endsWith('/admin/notifications/read-all') && options.method === 'PUT') {
         readAllAttempts += 1;
         if (readAllAttempts === 1) return { ok: false, status: 500, json: async () => ({}) };
@@ -1408,7 +1404,7 @@ describe('NotificationBell admin "Mark all read" failures', () => {
       }
       return jsonResponse({
         notifications: [
-          { id: 's1', category: 'ops_digest', title: 'Sendable alert', body: 'Needs review.', created_at: new Date().toISOString(), read_at: null, version, sendToClaude: true },
+          { id: 's1', category: 'ops_digest', title: 'First unread alert', body: 'Needs review.', created_at: new Date().toISOString(), read_at: null, version },
           { id: 's2', category: 'alert', title: 'Second unread alert', body: 'Still unread.', created_at: new Date().toISOString(), read_at: null, version },
         ],
       });
@@ -1417,26 +1413,16 @@ describe('NotificationBell admin "Mark all read" failures', () => {
     render(<NotificationBell type="admin" />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications (2 unread)' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-    await screen.findByText('Sendable alert');
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
-    fireEvent.click(screen.getByRole('button', { name: 'Send to Claude' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('Sent to Claude.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    await screen.findByText('First unread alert');
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn\u2019t mark all read. Try again.');
-    expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Notifications (2 unread)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mark all read' })).toBeInTheDocument();
-    expect(screen.getByText('Sent to Claude.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull());
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByText('Sent to Claude.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
     expect(readAllAttempts).toBe(2);
   });
 
@@ -1890,325 +1876,6 @@ describe('NotificationBell 8 AM banner link (?bell=open)', () => {
     await act(async () => {});
     expect(screen.queryByRole('button', { name: 'Close notifications' })).toBeNull();
     expect(window.location.search).toBe('?bell=open');
-  });
-});
-
-describe('NotificationBell admin "Send to Claude"', () => {
-  const VERSION = 'c'.repeat(32);
-  const AT = '2026-11-03T15:00:00.000Z';
-  const rows = () => ([
-    { id: 's1', category: 'system', title: 'Estimator data canary: county parser regression', body: 'The county parser failed.',
-      sendToClaude: true, version: VERSION,
-      created_at: new Date().toISOString(), read_at: null, link: '/admin/estimates' },
-    { id: 's2', category: 'inbound_sms', title: 'Text from Diane Dizon', body: 'Can you come Tuesday?',
-      version: 'd'.repeat(32),
-      created_at: new Date().toISOString(), read_at: null, link: '/admin/communications' },
-    { id: 's3', category: 'system', title: 'Inventory sync is behind', body: 'The sync has not run today.', detail: 'Last run was yesterday.',
-      sendToClaude: true, version: 'e'.repeat(32), created_at: new Date().toISOString(), read_at: null, link: '/admin/inventory' },
-    { id: 's4', category: 'system', title: 'Backup check passed', body: 'All good.', version: 'f'.repeat(32),
-      created_at: new Date().toISOString(), read_at: null, link: '/admin/system' },
-  ]);
-  const setup = ({ send = () => jsonResponse({ sent: true, at: AT, message: 'Sent to Claude. A Claude tab opens on the Mac within about 10 minutes.' }), unsend = () => jsonResponse({ unsent: true }) } = {}) => {
-    global.fetch = vi.fn(async (url) => {
-      if (String(url).includes('/unread-count')) return jsonResponse({ count: 4 });
-      if (String(url).includes('/unsend-from-claude')) return unsend();
-      if (String(url).includes('/send-to-claude')) return send();
-      return jsonResponse({ notifications: rows() });
-    });
-  };
-  const open = () => fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-  const sendCalls = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('/send-to-claude'));
-  const unsendCalls = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('/unsend-from-claude'));
-  const listCalls = () => global.fetch.mock.calls.filter(([url]) => /\/admin\/notifications\?/.test(String(url)));
-  // The first Send to Claude button belongs to row s1 (list order); s3 is the second.
-  // Both live behind each row's compact More menu (owner 2026-12-19).
-  const openAllMore = async () => {
-    const moreButtons = await screen.findAllByRole('button', { name: 'More actions' });
-    for (const btn of moreButtons) fireEvent.click(btn);
-  };
-  const openNote = async (index = 0) => {
-    await openAllMore();
-    const buttons = await screen.findAllByRole('button', { name: 'Send to Claude' });
-    fireEvent.click(buttons[index]);
-  };
-
-  it('shows the button inside More on every row the server marked, and never on the others', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    // Hidden from the default row surface until More is opened.
-    await screen.findByText('Estimator data canary: county parser regression');
-    expect(screen.queryByRole('button', { name: 'Send to Claude' })).toBeNull();
-    await openAllMore();
-    expect(await screen.findAllByRole('button', { name: 'Send to Claude' })).toHaveLength(2);
-    expect(screen.queryByRole('button', { name: 'What to do' })).toBeNull();
-  });
-
-  it('a tap opens a note panel; Cancel closes it and sends nothing', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote();
-    expect(screen.getByLabelText('Note for Claude (optional)')).toBeInTheDocument();
-    expect(screen.getByText('0/500')).toBeInTheDocument();
-    expect(screen.getByText('Moves it out of your bell. A Claude tab opens on the Mac within about 10 minutes.')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Note for Claude (optional)'), { target: { value: 'Seen twice today' } });
-    expect(screen.getByText('16/500')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByLabelText('Note for Claude (optional)')).toBeNull();
-    expect(sendCalls()).toHaveLength(0);
-    // Escape closes the panel too, and only the panel.
-    await openNote();
-    fireEvent.keyDown(screen.getByLabelText('Note for Claude (optional)'), { key: 'Escape' });
-    expect(screen.queryByLabelText('Note for Claude (optional)')).toBeNull();
-    expect(sendCalls()).toHaveLength(0);
-  });
-
-  it('Send posts the version and the note, moves the row out and says so', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote();
-    fireEvent.change(screen.getByLabelText('Note for Claude (optional)'), { target: { value: '  Seen twice today  ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText(/Sent to Claude\./)).toBeInTheDocument();
-    expect(sendCalls()).toHaveLength(1);
-    expect(sendCalls()[0][0]).toContain('/admin/notifications/s1/send-to-claude');
-    expect(sendCalls()[0][1]).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify({ version: VERSION, note: 'Seen twice today' }) }));
-    expect(screen.queryByText('Estimator data canary: county parser regression')).toBeNull();
-    expect(screen.getByText('Text from Diane Dizon')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Undo' }).closest('.admin-bell-scroll')).toBeNull();
-  });
-
-  it('a send with no note omits it', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await screen.findByRole('button', { name: 'Undo' });
-    expect(sendCalls()[0][0]).toContain('/admin/notifications/s3/send-to-claude');
-    expect(sendCalls()[0][1].body).toBe(JSON.stringify({ version: 'e'.repeat(32) }));
-  });
-
-  it('Undo posts the send\'s time, reads the list again and says the row is back', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    const undo = await screen.findByRole('button', { name: 'Undo' });
-    const before = listCalls().length;
-    fireEvent.click(undo);
-    expect(await screen.findByText('Back in your bell.')).toBeInTheDocument();
-    expect(unsendCalls()).toHaveLength(1);
-    expect(unsendCalls()[0][0]).toContain('/admin/notifications/s1/unsend-from-claude');
-    expect(unsendCalls()[0][1]).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify({ at: AT }) }));
-    await waitFor(() => expect(listCalls().length).toBeGreaterThan(before));
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-  });
-
-  it('Undo after Claude started says so; any other undo failure says the row stays with Claude', async () => {
-    setup({ unsend: () => ({ ok: false, status: 409, json: async () => ({ error: 'started' }) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-    expect(await screen.findByText('Claude already started on it.')).toBeInTheDocument();
-    cleanup();
-    setup({ unsend: () => ({ ok: false, status: 500, json: async () => ({}) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-    expect(await screen.findByText("Couldn't undo. It stays with Claude.")).toBeInTheDocument();
-  });
-
-  it('the Undo goes away after 10 seconds', async () => {
-    setup();
-    const spy = vi.spyOn(globalThis, 'setTimeout');
-    try {
-      render(<NotificationBell type="admin" />);
-      open();
-      await openNote();
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-      await screen.findByRole('button', { name: 'Undo' });
-      const timer = spy.mock.calls.find(([, ms]) => ms === 10000);
-      expect(timer).toBeTruthy();
-      await act(async () => { timer[0](); });
-    } finally {
-      spy.mockRestore();
-    }
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-    expect(screen.getByText('Sent to Claude.')).toBeInTheDocument();
-  });
-
-  it('a row that changed re-reads the list with a note; it stays until the list says otherwise', async () => {
-    setup({ send: () => ({ ok: false, status: 409, json: async () => ({ error: 'changed' }) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote();
-    const before = listCalls().length;
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('That alert changed \u2014 the list was refreshed.')).toBeInTheDocument();
-    await waitFor(() => expect(listCalls().length).toBeGreaterThan(before));
-  });
-
-  it('any other failure keeps the row and the note and says so in the panel', async () => {
-    setup({ send: () => ({ ok: false, status: 500, json: async () => ({}) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openNote();
-    fireEvent.change(screen.getByLabelText('Note for Claude (optional)'), { target: { value: 'keep me' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText("Couldn't send it. Try again.")).toBeInTheDocument();
-    expect(screen.getByText('Estimator data canary: county parser regression')).toBeInTheDocument();
-    expect(screen.getByLabelText('Note for Claude (optional)')).toHaveValue('keep me');
-    expect(screen.getByRole('button', { name: 'Send' })).not.toBeDisabled();
-  });
-});
-
-describe('NotificationBell admin "Send a copy to Claude (read-only)"', () => {
-  const AT = '2026-11-04T15:00:00.000Z';
-  const COPY_ID = 'copy-1';
-  const rows = () => ([
-    // Step 1 refuses this one (customer contact): the server marks it for a copy.
-    { id: 'c1', category: 'inbound_sms', title: 'Text from a fixture sender', body: 'A fixture message.',
-      sendCopyToClaude: true, version: 'a'.repeat(32), created_at: new Date().toISOString(), read_at: null, link: '/admin/communications' },
-    { id: 'c2', category: 'system', title: 'Inventory sync is behind', body: 'The sync has not run today.', detail: 'Last run was yesterday.',
-      sendToClaude: true, version: 'b'.repeat(32), created_at: new Date().toISOString(), read_at: null, link: '/admin/inventory' },
-    // A row marked both: step 1 wins, the copy button never shows.
-    { id: 'c3', category: 'system', title: 'Marked for both', body: 'Both marks.', detail: 'More.',
-      sendToClaude: true, sendCopyToClaude: true, version: 'c'.repeat(32), created_at: new Date().toISOString(), read_at: null, link: '/admin/system' },
-    { id: 'c4', category: 'system', title: 'Backup check passed', body: 'All good.', version: 'd'.repeat(32),
-      created_at: new Date().toISOString(), read_at: null, link: '/admin/system' },
-  ]);
-  const setup = ({ send = () => jsonResponse({ sent: true, id: COPY_ID, at: AT, message: 'Copy sent to Claude.' }), cancel = () => jsonResponse({ cancelled: true }) } = {}) => {
-    global.fetch = vi.fn(async (url) => {
-      if (String(url).includes('/unread-count')) return jsonResponse({ count: 4 });
-      if (String(url).includes('/cancel-copy')) return cancel();
-      if (String(url).includes('/send-copy-to-claude')) return send();
-      return jsonResponse({ notifications: rows() });
-    });
-  };
-  const open = () => fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-  const sendCalls = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('/send-copy-to-claude'));
-  const cancelCalls = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('/cancel-copy'));
-  const listCalls = () => global.fetch.mock.calls.filter(([url]) => /\/admin\/notifications\?/.test(String(url)));
-  const COPY = 'Send a copy to Claude (read-only)';
-  const openAllMore = async () => {
-    const moreButtons = await screen.findAllByRole('button', { name: 'More actions' });
-    for (const btn of moreButtons) fireEvent.click(btn);
-  };
-  const openCopyPanel = async () => {
-    await openAllMore();
-    fireEvent.click(await screen.findByRole('button', { name: COPY }));
-  };
-
-  it('shows the copy button inside More only on a row marked sendCopyToClaude that step 1 did not mark; step 1 keeps its own button', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await screen.findByText('Text from a fixture sender');
-    expect(screen.queryByRole('button', { name: COPY })).toBeNull();
-    await openAllMore();
-    expect(await screen.findAllByRole('button', { name: COPY })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Send to Claude' })).toHaveLength(2);
-  });
-
-  it('a tap opens the same note panel with the read-only hint; Cancel sends nothing', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    expect(screen.getByLabelText('Note for Claude (optional)')).toBeInTheDocument();
-    expect(screen.getByText(/Your alert stays in your bell\./)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByLabelText('Note for Claude (optional)')).toBeNull();
-    expect(sendCalls()).toHaveLength(0);
-  });
-
-  it('Send posts the version and note to the copy route; the alert STAYS in the list and Undo shows', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    fireEvent.change(screen.getByLabelText('Note for Claude (optional)'), { target: { value: '  Read the thread  ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText(/Copy sent to Claude\./)).toBeInTheDocument();
-    expect(sendCalls()).toHaveLength(1);
-    expect(sendCalls()[0][0]).toContain('/admin/notifications/c1/send-copy-to-claude');
-    expect(sendCalls()[0][1]).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify({ version: 'a'.repeat(32), note: 'Read the thread' }) }));
-    expect(screen.getByText('Text from a fixture sender')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
-  });
-
-  it('Undo posts the COPY\'s id and the send\'s time, reads the list again and says the copy is cancelled', async () => {
-    setup();
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    const undo = await screen.findByRole('button', { name: 'Undo' });
-    const before = listCalls().length;
-    fireEvent.click(undo);
-    expect(await screen.findByText('Copy cancelled.')).toBeInTheDocument();
-    expect(cancelCalls()).toHaveLength(1);
-    expect(cancelCalls()[0][0]).toContain(`/admin/notifications/${COPY_ID}/cancel-copy`);
-    expect(cancelCalls()[0][1]).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify({ at: AT }) }));
-    await waitFor(() => expect(listCalls().length).toBeGreaterThan(before));
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-  });
-
-  it('Undo after Claude started says so; another undo failure says it stays with Claude', async () => {
-    setup({ cancel: () => ({ ok: false, status: 409, json: async () => ({ error: 'started' }) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-    expect(await screen.findByText('Claude already started on it.')).toBeInTheDocument();
-    cleanup();
-    setup({ cancel: () => ({ ok: false, status: 500, json: async () => ({}) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-    expect(await screen.findByText("Couldn't undo. It stays with Claude.")).toBeInTheDocument();
-  });
-
-  it('a copy already with Claude says so and offers no Undo', async () => {
-    setup({ send: () => jsonResponse({ duplicate: true, id: COPY_ID }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('A copy of this alert is already with Claude.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-    expect(screen.getByText('Text from a fixture sender')).toBeInTheDocument();
-  });
-
-  it('a changed alert re-reads the list with a note; any other failure keeps the panel with an error', async () => {
-    setup({ send: () => ({ ok: false, status: 409, json: async () => ({ error: 'changed' }) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    const before = listCalls().length;
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('That alert changed \u2014 the list was refreshed.')).toBeInTheDocument();
-    await waitFor(() => expect(listCalls().length).toBeGreaterThan(before));
-    cleanup();
-    setup({ send: () => ({ ok: false, status: 500, json: async () => ({}) }) });
-    render(<NotificationBell type="admin" />);
-    open();
-    await openCopyPanel();
-    fireEvent.change(screen.getByLabelText('Note for Claude (optional)'), { target: { value: 'keep me' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText("Couldn't send it. Try again.")).toBeInTheDocument();
-    expect(screen.getByLabelText('Note for Claude (optional)')).toHaveValue('keep me');
   });
 });
 
@@ -2760,7 +2427,6 @@ describe('NotificationBell admin V2 styling, close consolidation, and More Escap
       created_at: new Date().toISOString(),
       version: 1,
       actions: [{ id: 'called_back', label: 'Called back', kind: 'close_note' }],
-      sendToClaude: true,
     };
     global.fetch = vi.fn(async (url) => {
       if (String(url).includes('/unread-count')) return jsonResponse({ count: 1 });
@@ -2776,7 +2442,6 @@ describe('NotificationBell admin V2 styling, close consolidation, and More Escap
     const moreBtn = within(dialog).getByRole('button', { name: 'More actions' });
     fireEvent.click(moreBtn);
     expect(within(dialog).getByRole('button', { name: 'Show full text' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Send to Claude' })).toBeInTheDocument();
 
     // Escape while More is open closes only More, keeping the bell dialog open.
     moreBtn.focus();

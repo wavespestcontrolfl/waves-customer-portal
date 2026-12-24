@@ -1,0 +1,229 @@
+/**
+ * What a small service's close-out takes off stock, through the real completeScheduledService transaction: a trapping setup
+ * takes its trap count off the Victor snap traps (trap-stock-usage.js), and the bait blocks, Bora-Care and mosquito products
+ * a visit logs come off in the unit each is stocked in. Runs against a migrated, private Postgres.
+ *
+ * Wiring copied from complete-scheduled-service-termite-short-form-postgres.test.js.
+ */
+jest.mock('../models/marker-db', () => () => require('../models/db'));
+jest.mock('../models/db', () => {
+  const db = (table, ...args) => mockPg(table, ...args);
+  for (const name of ['raw', 'transaction', 'queryBuilder', 'ref']) db[name] = (...args) => mockPg[name](...args);
+  for (const name of ['schema', 'fn']) Object.defineProperty(db, name, { get: () => mockPg[name] });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/weather-forecast', () => ({
+  ...jest.requireActual('../services/weather-forecast'), getDailyRainOutlookBounded: jest.fn(async () => null),
+}));
+jest.mock('../sockets', () => ({ getIo: jest.fn(() => null) }));
+jest.mock('../services/service-report/application-conditions', () => ({ fetchApplicationConditions: jest.fn(async () => null) }));
+jest.mock('../services/recap-visit-context', () => ({ buildRecapVisitContext: jest.fn(async () => '') }));
+jest.mock('../services/messaging/send-customer-message', () => ({
+  sendCustomerMessage: jest.fn(async () => ({ sent: true, channel: 'sms', providerMessageId: 'SM-fixture', sid: 'SM-fixture' })),
+}));
+jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn(),
+  savedCardChargeSuppressesAlternateCollection: jest.fn(() => false),
+  assertNoInvoiceChargeReconciliationPending: jest.fn(async () => {}),
+  retrievePaymentIntent: jest.fn(async () => null),
+  cancelPaymentIntent: jest.fn(async () => null),
+}));
+jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
+jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
+jest.mock('../services/admin-unread', () => ({ getUnreadCountForAdmin: jest.fn(async () => ({ count: 0, at: Date.now() })) }));
+jest.mock('../services/customer-card', () => ({ ensureCardForCompletion: jest.fn(async () => {}) }));
+jest.mock('../services/tree-shrub-assessment', () => ({
+  ...jest.requireActual('../services/tree-shrub-assessment'),
+  scoreAndStoreTreeShrubAssessment: jest.fn(async () => null),
+}));
+jest.mock('../services/referral-engine', () => ({ creditReferralOnFirstService: jest.fn(async () => {}) }));
+jest.mock('../services/new-recurring-welcome-sms', () => ({
+  isNewRecurringSignupCandidate: jest.fn(async () => false), sendNewRecurringWelcome: jest.fn(async () => {}),
+}));
+jest.mock('../services/account-membership-email', () => ({ sendMembershipStarted: jest.fn(async () => {}), sendMembershipRenewalReminder: jest.fn(async () => {}) }));
+jest.mock('../services/tech-visit-notifications', () => ({ notifyTechVisitChange: jest.fn(async () => {}) }));
+jest.mock('../services/email-template-library', () => ({
+  sendTemplate: jest.fn(), loadTemplateByKey: jest.fn(async () => null), activeSuppressionFor: jest.fn(async () => null),
+}));
+jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
+
+
+const knex = require('knex');
+const { randomUUID } = require('crypto');
+const { etDateString } = require('../utils/datetime-et');
+
+// Verified private clone only, never a shared or production URL. The literal
+// `const SKIP = !process.env.DATABASE_URL` line is the marker the CI "DB-gated suites" step greps.
+const SKIP = !process.env.DATABASE_URL;
+const connection = process.env.DATABASE_URL;
+if (connection) {
+  const url = new URL(connection);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (!(local && (url.pathname === '/waves_termite_short_test' || (process.env.CI === 'true' && url.pathname === '/waves_test')))) {
+    throw new Error("Small service stock Postgres tests require their own waves_termite_short_test or CI's waves_test.");
+  }
+}
+const postgres = SKIP ? describe.skip : describe;
+let mockPg;
+jest.setTimeout(90000);
+
+async function seedVisit(serviceKey) {
+  const f = { customerId: randomUUID(), techId: randomUUID(), serviceId: randomUUID() };
+  const catalog = await mockPg('services').where({ service_key: serviceKey }).first('id', 'name');
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Stock', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+    email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
+  const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
+  await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
+  await mockPg('scheduled_services').insert({ id: f.serviceId, customer_id: f.customerId, property_id: property.id, technician_id: f.techId, service_id: catalog.id,
+    service_type: catalog.name, scheduled_date: etDateString(new Date()), window_start: '09:00', window_end: '10:00', status: 'confirmed', estimated_duration_minutes: 60 });
+  return f;
+}
+
+async function cleanup(f) {
+  const records = await mockPg('service_records').where({ customer_id: f.customerId }).pluck('id');
+  await mockPg('notifications').whereRaw("metadata->>'customerId' = ?", [f.customerId]).del().catch(() => {});
+  await mockPg('service_products').whereIn('service_record_id', records).del().catch(() => {});
+  await mockPg('service_activity_scores').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('service_completion_attempts').where('service_id', f.serviceId).del().catch(() => {});
+  await mockPg('service_records').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('audit_log').where({ resource_type: 'scheduled_services', resource_id: f.serviceId }).del().catch(() => {});
+  await mockPg('scheduled_services').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('customer_properties').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('technicians').where({ id: f.techId }).del().catch(() => {});
+  await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
+}
+
+const complete = (f, body) => require('../services/complete-scheduled-service').completeScheduledService({
+  serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
+  body: {
+    visitOutcome: 'completed', technicianNotes: 'Fixture visit.', products: [], completionPhotos: [], customerInteraction: 'not_home', techTips: [],
+    sendCompletionSms: false, requestReview: false, ...body,
+  },
+});
+
+const TRAP = 'Victor Expanded Trigger Rat Snap Trap';
+const trapping = (values, extra = {}) => ({
+  activityScore: 2, structuredFindings: { type: 'rodent_trapping', values: { species: 'Roof rat', ...values } }, ...extra,
+});
+const setup = (count, extra) => trapping({ trap_visit_type: 'Initial setup', traps_checked: String(count) }, extra);
+
+// Products production added by hand, so no migration seeds them: made for the test when the database has none.
+const BY_HAND = {
+  [TRAP]: { category: 'rodent_trap', default_unit: 'each' },
+  'Tomcat Bait Chunx with Bromethalin': { category: 'rodenticide', unit_weight_oz: 1, epa_reg_number: '12455-132' },
+  'Advion Ant Bait Gel': { category: 'bait', formulation: 'gel bait', epa_reg_number: '100-1498' },
+  'Trelona Compressed Termite Bait Cartridges': { category: 'termite bait', default_unit: 'each/station' },
+};
+const made = [];
+
+// Runs one completion with a product stocked at `stock`, and gives back what the visit did to it. The product row is put back.
+async function stockAfterVisit({ serviceKey, product: name, stock, unit, body, status = 200 }) {
+  const f = await seedVisit(serviceKey);
+  const product = await mockPg('products_catalog').where({ name, active: true }).first();
+  try {
+    await mockPg('products_catalog').where({ id: product.id }).update({ inventory_on_hand: stock, inventory_unit: unit });
+    const out = await complete(f, typeof body === 'function' ? body(product) : body);
+    expect([out.status, out.body?.code, out.body?.error]).toEqual([status, undefined, undefined]);
+    const left = await mockPg('products_catalog').where({ id: product.id }).first('inventory_on_hand');
+    const movements = await mockPg('product_inventory_movements').where({ product_id: product.id, scheduled_service_id: f.serviceId });
+    const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+    const lines = await mockPg('service_products').where({ service_record_id: record.id });
+    const alerts = await mockPg('notifications').whereRaw("metadata->>'scheduledServiceId' = ?", [f.serviceId]);
+    return { left: left.inventory_on_hand == null ? null : Number(left.inventory_on_hand), movements, record, lines, alerts, out };
+  } finally {
+    await mockPg('product_inventory_movements').where({ scheduled_service_id: f.serviceId }).del();
+    await mockPg('property_application_history').where({ customer_id: f.customerId }).del();
+    await mockPg('notifications').whereRaw("metadata->>'scheduledServiceId' = ?", [f.serviceId]).del();
+    await mockPg('products_catalog').where({ id: product.id }).update({ inventory_on_hand: product.inventory_on_hand, inventory_unit: product.inventory_unit });
+    await cleanup(f);
+  }
+}
+
+postgres('what a small service takes off stock', () => {
+  beforeAll(async () => {
+    process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
+    mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 4 } });
+    for (const [name, columns] of Object.entries(BY_HAND)) {
+      if (await mockPg('products_catalog').where({ name, active: true }).first('id')) continue;
+      const [row] = await mockPg('products_catalog').insert({ name, active: true, ...columns }).returning('id');
+      made.push(row.id);
+    }
+  });
+  afterAll(async () => {
+    if (!mockPg) return;
+    await mockPg('products_catalog').whereIn('id', made).del();
+    await mockPg.destroy();
+  });
+
+  const trapVisit = (stock, body, extra = {}) => stockAfterVisit({ serviceKey: 'rodent_trapping', product: TRAP, stock, unit: 'each', body, ...extra });
+
+  test('a setup of 8 takes 15 traps to 7, once, and adds no product to the report', async () => {
+    const visit = await trapVisit(15, setup(8));
+    expect(visit.left).toBe(7);
+    expect(visit.movements).toHaveLength(1);
+    expect(visit.movements[0]).toMatchObject({ movement_type: 'usage', unit: 'each', service_record_id: visit.record.id, service_product_id: null });
+    expect([visit.movements[0].quantity, visit.movements[0].stock_before, visit.movements[0].stock_after].map(Number)).toEqual([8, 15, 7]);
+    expect(visit.lines).toEqual([]);
+  });
+
+  test('a check, traps taken out, and a visit that set nothing leave the traps alone', async () => {
+    for (const body of [
+      trapping({ trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '1' }),
+      trapping({ trap_visit_type: 'Follow-up check', traps_removed: '8', trap_actions: 'All traps removed (final check)' }),
+      setup(8, { visitOutcome: 'inspection_only' }),
+    ]) {
+      const visit = await trapVisit(15, body);
+      expect([visit.left, visit.movements]).toEqual([15, []]);
+    }
+  });
+
+  test('a setup booked with sealing takes its traps off too', async () => {
+    const visit = await trapVisit(15, setup(6), { serviceKey: 'rodent_trapping_exclusion' });
+    expect(visit.left).toBe(9);
+  });
+
+  test('traps the technician logged as a product are taken off once', async () => {
+    const visit = await trapVisit(15, (product) => setup(8, {
+      products: [{ productId: product.id, applicationMethod: 'station_check', totalAmount: 6, amountUnit: 'each', applicationArea: 'Attic', targets: [] }],
+    }));
+    expect([visit.left, visit.movements.length]).toEqual([9, 1]);
+  });
+
+  test('more traps than the count says still completes, goes below zero and alerts the office', async () => {
+    const visit = await trapVisit(5, setup(8));
+    expect(visit.left).toBe(-3);
+    expect(visit.alerts).toHaveLength(1);
+  });
+
+  test('traps that were never counted stay uncounted', async () => {
+    const visit = await trapVisit(null, setup(8));
+    expect([visit.left, visit.movements]).toEqual([null, []]);
+  });
+
+  const line = (method, totalAmount, amountUnit, extra = {}) => (product) => ([
+    { productId: product.id, applicationMethod: method, totalAmount, amountUnit, applicationArea: 'Fixture area', targets: [], ...extra },
+  ]);
+  const baitStation = { activityScore: 2, structuredFindings: { type: 'rodent_bait_station', values: { stations_checked: '4', station_actions: 'Refilled', bait_consumption: 'Moderate', bait_replaced: 'Yes' } } };
+  const FOAM = {
+    products_used: 'Termidor Foam', epa_registration: '499-563', gallons_or_amount: '20 fl oz Termidor Foam',
+    treatment_method: 'Foam / void injection', percent_solution: '0.005%', posted_notice: 'Not applicable',
+  };
+  const mosquitoPlan = { structuredObservations: ['No standing-water source found'], protocolActionsCompleted: ['Directed barrier treatment'], areasServiced: ['Shrubs / landscape beds'] };
+
+  // [what, service, product, stock before, its unit, product line, other fields, stock after]
+  test.each([
+    ['bait blocks stocked by the block', 'rodent_bait_quarterly', 'Tomcat Bait Chunx with Bromethalin', 64, 'each', line('bait_placement', 24, 'each'), baitStation, 40],
+    ['bait blocks stocked by the pound', 'rodent_bait_quarterly', 'Tomcat Bait Chunx with Bromethalin', 4, 'lb', line('bait_placement', 24, 'each'), baitStation, 2.5],
+    ['Bora-Care', 'bora_care', 'Bora-Care', 5, 'gal', line('wood_spray', 256, 'fl_oz'), {}, 3],
+    ['termite foam', 'foam_drill', 'Termidor Foam', 60, 'fl_oz', line('foam', 20, 'fl_oz'), { structuredFindings: { type: 'termite_treatment', values: FOAM } }, 40],
+    ['the mosquito barrier spray', 'mosquito_monthly', 'Suspend Polyzone', 64, 'fl_oz', line('foliar_spray', 4.7, 'fl_oz', { applicationArea: 'Shrubs / landscape beds', areaValue: 6500, areaUnit: 'sqft' }), mosquitoPlan, 59.3],
+    ['mosquito dunks', 'mosquito_monthly', 'Summit Mosquito Dunk Tablets', 20, 'each', line('spot_treatment', 3, 'each', { applicationArea: 'Standing-water source' }), mosquitoPlan, 17],
+    ['ant gel stocked in grams', 'pest_general_quarterly', 'Advion Ant Bait Gel', 30, 'g', line('bait_placement', 5, 'g', { targets: ['ants'] }), {}, 25],
+    ['In2Care refills', 'mosquito_monthly', 'In2Care In2Mix Refill Sachets', 25, 'each', line('station_check', 4, 'each', { applicationArea: 'Shrubs / landscape beds' }), { ...mosquitoPlan, protocolActionsCompleted: ['Mosquito stations installed or serviced'] }, 21],
+  ])('%s: stock goes down by what the visit logs', async (_what, serviceKey, name, stock, unit, products, extra, left) => {
+    const visit = await stockAfterVisit({ serviceKey, product: name, stock, unit, body: (product) => ({ ...extra, products: products(product) }) });
+    expect(visit.movements).toHaveLength(1);
+    expect(visit.left).toBeCloseTo(left, 3);
+  });
+});

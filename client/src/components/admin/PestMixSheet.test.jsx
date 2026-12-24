@@ -62,7 +62,7 @@ describe("the pest mix sheet", () => {
     expect(section(TAURUS).queryByText(/mixed weaker/)).toBeNull();
     expect(screen.getByText(/"sprayer":"Crosscheck is mixed weaker."/)).toBeInTheDocument();
     const row = { productId: "x", name: "LESCO Crosscheck Plus" };
-    expect(pestTankPatches([row], 220, pestBand).x).toMatchObject({ totalAmount: "1.25", rateInput: "0.5", sprayedGallons: 2.5 });
+    expect(pestTankPatches([row], 220, pestBand).x).toMatchObject({ totalAmount: "1.25", rateInput: "0.5", plannedGallons: 2.5 });
   });
 
   it("splits a bigger home into fills, never a double dose in one tank", () => {

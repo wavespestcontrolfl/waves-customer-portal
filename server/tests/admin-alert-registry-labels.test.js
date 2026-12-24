@@ -12,7 +12,6 @@ const routing = require('../services/admin-alert-routing');
 const retention = require('../services/admin-alert-retention');
 const bellPolicy = require('../services/notification-bell-policy');
 const NotificationService = require('../services/notification-service');
-const { sendRefusal } = require('../services/admin-alert-send-to-claude');
 const { AREAS, SEVERITIES, WHO, DONE_WHEN } = require('../services/admin-alert-compose');
 
 const entries = Object.entries(TRIGGER_REGISTRY).filter(([, t]) => t.rule);
@@ -189,13 +188,5 @@ describe('needs-me, the morning banner and the Monday review read the stored lab
     const dropped = entries.filter(([key]) => mondayCounts(key, false) && !mondayCounts(key, true)).map(([k]) => k).sort();
     expect(dropped).toEqual(entries.filter(([, t]) => t.rule.who === 'claude' && t.rule.severity === 'broken').map(([k]) => k).sort());
     for (const key of CUSTOMER_KEYS) expect(mondayCounts(key, true)).toBe(true);
-  });
-});
-
-describe('Send to Claude: a customer row is still refused, labelled or not', () => {
-  test.each(CUSTOMER_KEYS)('%s', (key) => {
-    for (const labels of [false, true]) {
-      expect(sendRefusal(rowFor(key, metaFor(key, { labels })))).toBe('customer_contact');
-    }
   });
 });

@@ -1282,8 +1282,8 @@ const alertPromises = (conn, { ids = [] }) => conn('call_commitments as cc').joi
 const customerCommsLink = (customerId) => `/admin/customers?customerId=${encodeURIComponent(customerId)}&tab=comms`;
 
 // One lock per customer's alert, taken before its promise list is read, so a ring and a close for one customer
-// never work from the same list. It is the alert service's own lock for the customer's key (notifyAdmin, and the
-// bell's "Send to Claude", take it before they touch the row), so every writer locks the key first and the row
+// never work from the same list. It is the alert service's own lock for the customer's key (notifyAdmin takes
+// it before it touches the row), so every writer locks the key first and the row
 // second. Always taken after the customer, text and promise row locks.
 const lockCustomerAlert = (trx, customerId) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${smsCustomerAlertKey(customerId)}`]);
 
