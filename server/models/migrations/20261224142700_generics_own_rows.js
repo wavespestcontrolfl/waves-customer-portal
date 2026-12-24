@@ -8,7 +8,7 @@
  * alone. Some brand rows carry the generic's price; they keep it here, because a brand's price can feed a customer's quote.
  * down() is a no-op: these rows are admin-editable, and audit_log holds what was written.
  */
-const TAG = 'migration:20261224120000';
+const TAG = 'migration:20261224142700';
 const READ_AT = '2026-12-23T00:00:00.000Z';
 const READ_BY = 'label-check-2026-12-23';
 const EPA = 'https://www3.epa.gov/pesticides/chem_search/ppls/';

@@ -1,11 +1,11 @@
-// Migration 20261224120000 on real Postgres. Runs inside a transaction that is always rolled back.
+// Migration 20261224142700 on real Postgres. Runs inside a transaction that is always rolled back.
 const SKIP = !process.env.DATABASE_URL;
 
 // Eight products with their prices run on every up(), which can pass the usual five seconds on a busy machine.
 jest.setTimeout(30000);
 
 (SKIP ? describe.skip : describe)('generics get their own rows (real PG)', () => {
-  const migration = require('../models/migrations/20261224120000_generics_own_rows');
+  const migration = require('../models/migrations/20261224142700_generics_own_rows');
   const { validateRule, rulesForTargets } = require('../services/service-report/lawn-watering-rule');
   const { calculateProductMix, resolveProductUseSites } = require('../services/product-use-rates');
   const { PRODUCTS } = migration;
@@ -87,7 +87,7 @@ jest.setTimeout(30000);
     expect(await trx('product_limits').where({ product_id: prodiamine.id })).toEqual([expect.objectContaining({
       match_type: 'active_ingredient', match_value: 'prodiamine', limit_type: 'annual_max_rate', limit_value: '1.1000', limit_unit: 'fl oz/1000sf/year', severity: 'hard_block',
     })]);
-    expect(await trx('audit_log').where({ action: 'migration:20261224120000:second_name_moved' })).toHaveLength(NAMES.length);
+    expect(await trx('audit_log').where({ action: 'migration:20261224142700:second_name_moved' })).toHaveLength(NAMES.length);
   }));
 
   test('the Price Match list points at the new products, and what is all right to buy does not change', () => rolledBack(async (trx) => {
