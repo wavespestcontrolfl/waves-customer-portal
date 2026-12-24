@@ -65,7 +65,6 @@ export function findOtherOpenOnSiteStop(servicesOrData, targetService) {
   );
 }
 
-const customerOf = (svc, fallback) => String(svc.customerName || svc.customer_name || fallback).trim();
 const dayOf = (svc) => String(svc.scheduledDate || svc.scheduled_date || "").slice(0, 10);
 
 // The same technician's other stops that day, in the order the schedule shows them. A visit with no time has no place in that order. A closeout in its 60 seconds is finished.
@@ -83,19 +82,14 @@ export function enRouteQuestion(servicesOrData, target) {
   const services = Array.isArray(servicesOrData) ? servicesOrData : servicesOrData?.services;
   if (!Array.isArray(services) || !target) return null;
   const { others, earlier } = otherStopsOfDay(services, target);
-  const onSite = findOtherOpenOnSiteStop(services, target);
-  const enRoute = others.find((s) => s.status === "en_route");
-  let why = null;
-  if (onSite) why = `${customerOf(onSite, "Previous stop")} is still on site.`;
-  else if (enRoute) why = `${customerOf(enRoute, "Another stop")} is still en route.`;
-  else if (earlier.length) why = earlier.length === 1 ? "1 earlier stop is still open." : `${earlier.length} earlier stops are still open.`;
-  if (!why) return null;
-  return { title: `Head to ${customerOf(target, "the next stop")}?`, message: `${why}\nThis notifies the customer.` };
+  const underWay = findOtherOpenOnSiteStop(services, target) || others.find((s) => s.status === "en_route");
+  if (underWay) return `Leave ${String(underWay.customerName || underWay.customer_name || "the last stop").trim()}?`;
+  return earlier.length ? `Skip ${earlier.length} ${earlier.length === 1 ? "stop" : "stops"}?` : null;
 }
 
 export async function confirmEnRoute(services, targetService, confirmFn) {
   const question = enRouteQuestion(services, targetService);
-  return !question || confirmFn(question.message, { title: question.title, confirmLabel: "En route" });
+  return !question || confirmFn(question, { confirmLabel: "En route" });
 }
 
 export function shouldMarkCompletionStatusDone(response) {

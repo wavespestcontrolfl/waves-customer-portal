@@ -61,7 +61,7 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     const cancelConfirm = vi.fn(async () => false);
     expect(await confirmEnRoute(stops, stops[1], cancelConfirm)).toBe(false);
     expect(cancelConfirm).toHaveBeenCalledTimes(1);
-    expect(cancelConfirm.mock.calls[0][0]).toContain("Open Home is still on site.");
+    expect(cancelConfirm.mock.calls[0][0]).toBe("Leave Open Home?");
 
     const sameHomeConfirm = vi.fn(() => false);
     expect(await confirmEnRoute(stops, stops[2], sameHomeConfirm)).toBe(true);
@@ -83,8 +83,7 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
       const stops = day();
       const confirmFn = vi.fn(async () => false);
       expect(await confirmEnRoute(stops, stops[3], confirmFn)).toBe(false);
-      expect(confirmFn.mock.calls[0][0]).toContain("3 earlier stops are still open.");
-      expect(confirmFn.mock.calls[0][1].title).toBe("Head to Home 4?");
+      expect(confirmFn.mock.calls[0][0]).toBe("Skip 3 stops?");
       expect(await confirmEnRoute(stops, stops[0], confirmFn)).toBe(true);
       expect(confirmFn).toHaveBeenCalledTimes(1);
     });
@@ -92,7 +91,7 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     it("asks while another stop is en route, whichever comes first in the day", () => {
       const stops = day({ status: "completed" });
       stops[3].status = "en_route";
-      expect(enRouteQuestion(stops, stops[1]).message).toContain("Home 4 is still en route.");
+      expect(enRouteQuestion(stops, stops[1])).toBe("Leave Home 4?");
     });
 
     it("goes straight through once the earlier stops are finished, skipped or cancelled", () => {

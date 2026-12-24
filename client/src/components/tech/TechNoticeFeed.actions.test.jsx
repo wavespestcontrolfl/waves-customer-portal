@@ -176,7 +176,7 @@ it('En route asks first while another stop is still on site, and Cancel sends no
   answers['/admin/schedule?date='] = () => ({ services: [{ ...VISIT, technicianId: 't1' }, { ...VISIT, id: 'v0', technicianId: 't1', customerId: 'c0', customerName: 'Riley Example', address: '9 Other Rd', status: 'on_site' }] });
   show(card('follow_through_tracking', WAITS));
   await tap('En route');
-  expect(await screen.findByText(/Riley Example is still on site/)).toBeInTheDocument();
+  expect(await screen.findByText(/Leave Riley Example\?/)).toBeInTheDocument();
   await tap('Cancel');
   expect(sent('PUT', '/status')).toHaveLength(0);
 });

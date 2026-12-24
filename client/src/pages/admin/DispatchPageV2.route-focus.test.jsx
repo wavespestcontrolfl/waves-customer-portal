@@ -214,7 +214,7 @@ describe('Today on an office phone', () => {
     expect(statusWrites()).toEqual([['/admin/schedule/visit-1/status', 'en_route']]);
   });
 
-  it('asks before leaving a stop still on site, and opens Maps only once the answer is yes', async () => {
+  it('asks before leaving a stop Leave Pat Open, and opens Maps only once the answer is yes', async () => {
     const opened = [];
     const onClick = (event) => { const link = event.target.closest('a[href*="maps"]'); if (link && !event.defaultPrevented) { opened.push(link.href); event.preventDefault(); } };
     window.addEventListener('click', onClick);
@@ -222,10 +222,10 @@ describe('Today on an office phone', () => {
       { ...ACTIVE_STOP, customerId: 'c2', customerName: 'Pat Open', address: '9 Elm St, Parrish', windowStart: '08:00', technicianId: null }];
     renderPage({ role: 'admin' });
     expect(fireEvent.click(await screen.findByRole('link', { name: 'Go' }))).toBe(false);
-    expect(await screen.findByText(/still on site/)).toBeVisible();
+    expect(await screen.findByText(/Leave Pat Open/)).toBeVisible();
     expect(statusWrites()).toEqual([]);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText(/still on site/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Leave Pat Open/)).toBeNull());
     expect([statusWrites(), opened]).toEqual([[], []]);
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     fireEvent.click(screen.getByRole('link', { name: 'Go' }));
